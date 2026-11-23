@@ -22,6 +22,7 @@
 #include <LibWeb/CSS/StyleValues/CalculatedStyleValue.h>
 #include <LibWeb/CSS/StyleValues/LengthStyleValue.h>
 #include <LibWeb/CSS/StyleValues/PercentageStyleValue.h>
+#include <LibWeb/CSS/Units.h>
 #include <LibWeb/CSS/ValueType.h>
 #include <LibWeb/DOM/AbstractElement.h>
 #include <LibWeb/DOM/CommitMessages.h>
@@ -47,6 +48,7 @@
 #include <LibWeb/Painting/ScrollSnap.h>
 #include <LibWeb/SVG/AttributeNames.h>
 #include <LibWeb/SVG/FragmentIdentifier.h>
+#include <LibWeb/SVG/SVGAngle.h>
 #include <LibWeb/SVG/SVGCircleElement.h>
 #include <LibWeb/SVG/SVGClipPathElement.h>
 #include <LibWeb/SVG/SVGDecodedImageData.h>
@@ -457,6 +459,8 @@ static RustFFI::FfiSvgAttributeFacts build_svg_attribute_facts(DOM::Element& dom
         marker.units = dom_node.get_attribute_value(SVG::AttributeNames::markerUnits) == "userSpaceOnUse"sv
             ? RustFFI::FfiSvgMarkerUnits::UserSpaceOnUse
             : RustFFI::FfiSvgMarkerUnits::StrokeWidth;
+        if (auto angle = SVG::SVGAngle::parse(dom_node.get_attribute_value(SVG::AttributeNames::orient)); angle.has_value())
+            marker.orientation.angle.radians = static_cast<float>(CSS::ratio_between_units(angle->unit.value_or(CSS::AngleUnit::Deg), CSS::AngleUnit::Rad) * angle->factor);
     }
 
     return {
