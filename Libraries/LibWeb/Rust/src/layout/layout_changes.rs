@@ -10,7 +10,7 @@
 use super::LayoutNodeArena;
 use super::math_formatting_context::FfiMathAttributeFacts;
 use super::node_data::{NodeFlag, NodeSlotId};
-use super::svg_formatting_context::{FfiFloatPoint, FfiSvgAttributeFacts, FfiSvgTextPosition};
+use super::svg_formatting_context::{FfiFloatPoint, FfiSvgAttributeFacts, FfiSvgStyleReferences, FfiSvgTextPosition};
 use super::tree_mutation::{HostCalls, HostWorkDue, OwedHostWork};
 use super::used_values::FfiCssPixelPoint;
 use crate::css::css_pixels::CssPixelPoint;
@@ -114,7 +114,7 @@ pub(crate) enum LayoutChange {
     /// The resources an SVG graphics element's style names: its mask, clip path, fill and stroke.
     SvgStyleReferences {
         element: StyleNodeID,
-        references: [u32; 4],
+        references: FfiSvgStyleReferences,
     },
     LocalMaskLayers {
         element: StyleNodeID,
@@ -801,19 +801,12 @@ pub unsafe extern "C" fn render_state_set_svg_attribute_facts(
 pub extern "C" fn render_state_set_svg_style_references(
     host: &DocumentHost,
     element: u32,
-    mask: u32,
-    clip_path: u32,
-    fill: u32,
-    stroke: u32,
+    references: FfiSvgStyleReferences,
 ) {
     let Some(element) = StyleNodeID::from_raw(element) else {
         return;
     };
-    let change = LayoutChange::SvgStyleReferences {
-        element,
-        references: [mask, clip_path, fill, stroke],
-    };
-    queue(host, change);
+    queue(host, LayoutChange::SvgStyleReferences { element, references });
 }
 
 #[unsafe(no_mangle)]

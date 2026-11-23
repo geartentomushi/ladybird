@@ -211,12 +211,12 @@ static Vector<Optional<Utf16FlyString>> local_mask_layer_fragments(DOM::Element 
     return fragments;
 }
 
-static Array<CSS::StyleAtomID, 4> svg_style_reference_atoms(DOM::Element& element)
+static RustFFI::FfiSvgStyleReferences svg_style_reference_atoms(DOM::Element& element)
 {
     if (!is<SVG::SVGElement>(element)) {
-        Array<CSS::StyleAtomID, 4> atoms {};
-        atoms[1] = svg_style_reference_fragment_atom(element, css_box_clip_path_url(element));
-        return atoms;
+        RustFFI::FfiSvgStyleReferences references {};
+        references.clip_path = svg_style_reference_fragment_atom(element, css_box_clip_path_url(element)).value();
+        return references;
     }
     if (!is<SVG::SVGGraphicsElement>(element))
         return {};
@@ -227,10 +227,10 @@ static Array<CSS::StyleAtomID, 4> svg_style_reference_atoms(DOM::Element& elemen
             urls[0].clear();
     }
     return {
-        svg_style_reference_fragment_atom(element, urls[0]),
-        svg_style_reference_fragment_atom(element, urls[1]),
-        svg_style_reference_fragment_atom(element, urls[2]),
-        svg_style_reference_fragment_atom(element, urls[3]),
+        .mask = svg_style_reference_fragment_atom(element, urls[0]).value(),
+        .clip_path = svg_style_reference_fragment_atom(element, urls[1]).value(),
+        .fill = svg_style_reference_fragment_atom(element, urls[2]).value(),
+        .stroke = svg_style_reference_fragment_atom(element, urls[3]).value(),
     };
 }
 
@@ -449,10 +449,7 @@ static RustFFI::FfiSvgAttributeFacts build_svg_attribute_facts(DOM::Element& dom
         .text_length = to_ffi_svg_length_value(text_length.text_length),
         .text_length_adjusts_glyphs = text_length.adjusts_glyphs,
         .reference_fragment_atom = reference_fragment.value(),
-        .mask_reference_atom = style_references[0].value(),
-        .clip_path_reference_atom = style_references[1].value(),
-        .fill_reference_atom = style_references[2].value(),
-        .stroke_reference_atom = style_references[3].value(),
+        .style_references = style_references,
         .before_clip_path_reference_atom = 0,
         .after_clip_path_reference_atom = 0,
         .text_path_start_offset = to_ffi_number_percentage(start_offset),
@@ -683,18 +680,11 @@ void publish_math_attribute_facts(DOM::Element const& element)
 void publish_svg_style_references(DOM::Element& element)
 {
     VERIFY(element.style_node_id() != 0);
-    auto references = svg_style_reference_atoms(element);
     if (!is<SVG::SVGElement>(element)) {
         if (auto fragment = css_box_clip_path_fragment(element); fragment.has_value())
             element.document().register_svg_resource_referrer(*fragment, element);
     }
-    RustFFI::render_state_set_svg_style_references(
-        element.document().layout_node_arena().host(),
-        element.style_node_id().value(),
-        references[0].value(),
-        references[1].value(),
-        references[2].value(),
-        references[3].value());
+    RustFFI::render_state_set_svg_style_references(element.document().layout_node_arena().host(), element.style_node_id().value(), svg_style_reference_atoms(element));
     auto fragments = local_mask_layer_fragments(element, element.style_record_groups());
     Vector<u32> atoms;
     atoms.ensure_capacity(fragments.size());

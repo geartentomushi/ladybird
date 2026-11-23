@@ -412,6 +412,16 @@ struct SvgElementFacts {
     visible_stroke_width: f32,
 }
 
+/// The interned fragment identifiers of the SVG resources named by a graphics element's style.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[repr(C)]
+pub struct FfiSvgStyleReferences {
+    pub mask: u32,
+    pub clip_path: u32,
+    pub fill: u32,
+    pub stroke: u32,
+}
+
 /// The SVG attributes one element parses, as the document last published them under
 /// its style node. They are element data, not layout output: the document writes them when the
 /// style tree names the element and whenever an attribute changes, so a running pass reads the
@@ -458,13 +468,8 @@ pub struct FfiSvgAttributeFacts {
     /// URL's decoded fragment, interned as the atom an element's id is indexed under. Zero when
     /// the element names nothing, or names a URL with no fragment.
     pub reference_fragment_atom: u32,
-    /// The resources this element's style names, in the same form. These come from `mask`,
-    /// `clip-path`, `fill` and `stroke`, so they are republished whenever the element's style
-    /// record is replaced rather than when an attribute changes.
-    pub mask_reference_atom: u32,
-    pub clip_path_reference_atom: u32,
-    pub fill_reference_atom: u32,
-    pub stroke_reference_atom: u32,
+    /// The style references are republished whenever the style record is replaced.
+    pub style_references: FfiSvgStyleReferences,
     pub before_clip_path_reference_atom: u32,
     pub after_clip_path_reference_atom: u32,
     /// The `startOffset` of a `<textPath>`, against the length of the path it follows.
