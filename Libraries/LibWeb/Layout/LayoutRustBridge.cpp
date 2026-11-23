@@ -230,7 +230,16 @@ static RustFFI::FfiSvgStyleReferences svg_style_reference_atoms(DOM::Element& el
     if (!is<SVG::SVGGraphicsElement>(element))
         return {};
     auto urls = svg_style_reference_urls(element, element.style_record_groups());
-    // TODO: Track marker IDs so changes to the target can rebuild the referring shapes.
+    auto atom = [&](Utf16FlyString const& id) -> u32 {
+        return id.is_empty() ? 0 : element.document().style_computer().style_engine().intern_atom(id).value();
+    };
+    Array<Utf16FlyString, 3> marker_ids {
+        svg_style_reference_fragment(urls[4]).value_or({}),
+        svg_style_reference_fragment(urls[5]).value_or({}),
+        svg_style_reference_fragment(urls[6]).value_or({}),
+    };
+    if (element.is_connected())
+        static_cast<SVG::SVGElement&>(element).set_referenced_marker_ids(marker_ids);
     if (auto const& mask = urls[0]; mask.has_value() && !mask->url().starts_with('#')) {
         auto resolved = element.document().encoding_parse_url(mask->url());
         if (!resolved.has_value() || !resolved->equals(element.document().url(), URL::ExcludeFragment::Yes))
@@ -241,9 +250,9 @@ static RustFFI::FfiSvgStyleReferences svg_style_reference_atoms(DOM::Element& el
         .clip_path = svg_style_reference_fragment_atom(element, urls[1]).value(),
         .fill = svg_style_reference_fragment_atom(element, urls[2]).value(),
         .stroke = svg_style_reference_fragment_atom(element, urls[3]).value(),
-        .marker_start = svg_style_reference_fragment_atom(element, urls[4]).value(),
-        .marker_mid = svg_style_reference_fragment_atom(element, urls[5]).value(),
-        .marker_end = svg_style_reference_fragment_atom(element, urls[6]).value(),
+        .marker_start = atom(marker_ids[0]),
+        .marker_mid = atom(marker_ids[1]),
+        .marker_end = atom(marker_ids[2]),
     };
 }
 
