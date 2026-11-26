@@ -925,8 +925,8 @@ pub(crate) struct Planner<'a> {
     layout_top_layer: bool,
     /// Whether the walk is inside an `<svg>`, and not inside a `<foreignObject>` in it.
     has_svg_root: bool,
-    /// Whether the next element the walk plans is the root of a mask or clip path resource.
-    layout_svg_mask_or_clip_path: bool,
+    /// Whether the next element is an SVG resource root planned with `has_svg_root` forced on.
+    layout_svg_resource_with_forced_root: bool,
     /// Whether the next element the walk plans is the root of a pattern resource.
     layout_svg_pattern: bool,
     nested_mask_resource_budget: Option<usize>,
@@ -1068,7 +1068,7 @@ impl<'a> Planner<'a> {
             writing_suggestion_parent: None,
             layout_top_layer: false,
             has_svg_root: false,
-            layout_svg_mask_or_clip_path: false,
+            layout_svg_resource_with_forced_root: false,
             layout_svg_pattern: false,
             nested_mask_resource_budget: None,
             latest_resource_boxes: Default::default(),
@@ -1477,7 +1477,7 @@ impl<'a> Planner<'a> {
                         if starts_mask_branch {
                             planner.nested_mask_resource_budget = Some(MAX_MASK_RESOURCE_EXPANSIONS_PER_BRANCH);
                         }
-                        planner.plan_svg_mask_or_clip_path(identity, root_index, mask);
+                        planner.plan_svg_resource_with_forced_root(identity, root_index, mask);
                         if starts_mask_branch {
                             planner.nested_mask_resource_budget = None;
                         }
@@ -1571,7 +1571,7 @@ impl<'a> Planner<'a> {
             && (self.engine.first_dom_child(element).is_some() || self.engine.shadow_root_of(element).is_some())
             && !self.inside_svg_content
             && !self.has_svg_root
-            && !self.layout_svg_mask_or_clip_path
+            && !self.layout_svg_resource_with_forced_root
             && !self.layout_svg_pattern
             && !self.layout_top_layer
             && kind != NodeKind::InlineNode
@@ -1840,7 +1840,7 @@ impl<'a> Planner<'a> {
         {
             // NB: The runs after the first are jobs.
         } else if !long_list.is_empty()
-            && !self.layout_svg_mask_or_clip_path
+            && !self.layout_svg_resource_with_forced_root
             && !self.layout_svg_pattern
             && !self.in_unit_list
         {
@@ -2152,7 +2152,7 @@ impl<'a> Planner<'a> {
                 self.engine,
                 arena,
                 element,
-                self.layout_svg_mask_or_clip_path,
+                self.layout_svg_resource_with_forced_root,
                 self.layout_svg_pattern,
             );
             let Some(style) = prepared.style else {
@@ -2265,7 +2265,7 @@ impl<'a> Planner<'a> {
             self.engine,
             self.arena,
             element,
-            self.layout_svg_mask_or_clip_path,
+            self.layout_svg_resource_with_forced_root,
             self.layout_svg_pattern,
         );
         assert_eq!(
@@ -2304,7 +2304,7 @@ impl<'a> Planner<'a> {
                 self.engine,
                 self.arena,
                 element,
-                self.layout_svg_mask_or_clip_path,
+                self.layout_svg_resource_with_forced_root,
                 self.layout_svg_pattern,
             )
         });
@@ -2386,7 +2386,7 @@ impl<'a> Planner<'a> {
         match layout_kind {
             // Only direct mask and clip-path uses inherit this construction mode.
             ElementLayoutKind::SvgMask | ElementLayoutKind::SvgClipPath => {
-                self.layout_svg_mask_or_clip_path = false;
+                self.layout_svg_resource_with_forced_root = false;
             }
             // Only the directly referenced pattern inherits this construction mode.
             ElementLayoutKind::SvgPattern => self.layout_svg_pattern = false,
@@ -2998,7 +2998,7 @@ impl<'a> Planner<'a> {
             reference(references.stroke, element_adjustment_fact::IS_SVG_PATTERN_ELEMENT),
         ];
         for resource in masks.into_iter().flatten() {
-            self.plan_svg_mask_or_clip_path(referrer, node, resource);
+            self.plan_svg_resource_with_forced_root(referrer, node, resource);
         }
         let mut seen_content_elements: smallvec::SmallVec<[StyleNodeID; 2]> = smallvec::SmallVec::new();
         for pattern in patterns.into_iter().flatten() {
@@ -3040,7 +3040,7 @@ impl<'a> Planner<'a> {
                 if starts_mask_branch {
                     self.nested_mask_resource_budget = Some(MAX_MASK_RESOURCE_EXPANSIONS_PER_BRANCH);
                 }
-                self.plan_svg_mask_or_clip_path(referrer, node, resource);
+                self.plan_svg_resource_with_forced_root(referrer, node, resource);
                 if starts_mask_branch {
                     self.nested_mask_resource_budget = None;
                 }
@@ -3048,17 +3048,16 @@ impl<'a> Planner<'a> {
         }
     }
 
-    /// Plans the box of `resource`, the `<mask>` or `<clipPath>` that `referrer` references, as a child of the box of
-    /// `referrer`, `node`.
-    fn plan_svg_mask_or_clip_path(&mut self, referrer: StyleNodeID, node: NodeSlotId, resource: StyleNodeID) {
+    /// Plans the referenced SVG resource as a child of `referrer`'s box, `node`.
+    fn plan_svg_resource_with_forced_root(&mut self, referrer: StyleNodeID, node: NodeSlotId, resource: StyleNodeID) {
         let is_mask =
             self.engine.element_adjustment_facts(resource) & element_adjustment_fact::IS_SVG_MASK_ELEMENT != 0;
         if is_mask && self.nested_mask_resource_budget == Some(0) {
             return;
         }
-        let enclosing_mode = self.layout_svg_mask_or_clip_path;
+        let enclosing_mode = self.layout_svg_resource_with_forced_root;
         let enclosing_has_svg_root = self.has_svg_root;
-        self.layout_svg_mask_or_clip_path = true;
+        self.layout_svg_resource_with_forced_root = true;
         self.has_svg_root = true;
         self.tree.open_parent(node);
         if !self.resource_box_is_being_built(resource) {
@@ -3070,7 +3069,7 @@ impl<'a> Planner<'a> {
         }
         self.tree.close_parent();
         self.has_svg_root = enclosing_has_svg_root;
-        self.layout_svg_mask_or_clip_path = enclosing_mode;
+        self.layout_svg_resource_with_forced_root = enclosing_mode;
     }
 
     /// Plans the box of the `<clipPath>` that `atom` names, which the `clip-path` of `element` or of one of its
@@ -3083,7 +3082,7 @@ impl<'a> Planner<'a> {
         };
         let in_unit_list = std::mem::take(&mut self.in_unit_list);
         let preceding_content_length = self.preceding_content.len();
-        self.plan_svg_mask_or_clip_path(element, node, clip_path);
+        self.plan_svg_resource_with_forced_root(element, node, clip_path);
         self.preceding_content.truncate(preceding_content_length);
         self.in_unit_list = in_unit_list;
     }
@@ -4242,13 +4241,13 @@ fn row_box_shape(arena: &LayoutNodeArena, row: NodeSlotId) -> Option<BoxShape> {
     })
 }
 
-/// Reads what the walk needs of `element` to plan its box, for a walk that plans the content of an SVG mask or clip
-/// path, or of an SVG pattern, as `layout_svg_mask_or_clip_path` and `layout_svg_pattern` say.
+/// Reads what the walk needs of `element` to plan its box. `layout_svg_resource_with_forced_root` and
+/// `layout_svg_pattern` select the construction mode for the root of an SVG resource.
 fn prepare_element(
     engine: &RetainedState,
     arena: &LayoutNodeArena,
     element: StyleNodeID,
-    layout_svg_mask_or_clip_path: bool,
+    layout_svg_resource_with_forced_root: bool,
     layout_svg_pattern: bool,
 ) -> PreparedElement {
     let inputs = engine.element_layout_inputs(element);
@@ -4284,7 +4283,7 @@ fn prepare_element(
     let layout_kind = crate::layout::tree_builder::element_layout_kind(
         has_content_replacement,
         type_facts,
-        layout_svg_mask_or_clip_path,
+        layout_svg_resource_with_forced_root,
         layout_svg_pattern,
     );
     prepared_style.layout_kind = layout_kind;
