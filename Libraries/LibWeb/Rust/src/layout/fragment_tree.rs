@@ -163,6 +163,12 @@ pub(crate) struct SvgColorGlyph {
     pub(crate) rotation: Option<(libgfx_rust::AffineTransform, libgfx_rust::FloatRect)>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct SvgMarkerPlacement {
+    pub(crate) marker: NodeSlotId,
+    pub(crate) viewport_to_host: libgfx_rust::AffineTransform,
+}
+
 #[derive(Clone, Default)]
 pub(crate) struct SvgPayload {
     pub(crate) facts: CommittedSvgFacts,
@@ -181,6 +187,7 @@ pub(crate) struct SvgPayload {
 
 pub(crate) struct CommittedSvgPath {
     pub(crate) path: libgfx_rust::path::Path,
+    pub(crate) marker_placements: Box<[SvgMarkerPlacement]>,
     latest_stroke_outline: std::sync::Mutex<Option<StrokeOutline>>,
 }
 
@@ -193,6 +200,7 @@ impl CommittedSvgPath {
     pub(crate) fn new(path: libgfx_rust::path::Path) -> Self {
         Self {
             path,
+            marker_placements: Box::default(),
             latest_stroke_outline: std::sync::Mutex::new(None),
         }
     }
@@ -226,7 +234,7 @@ impl std::ops::Deref for CommittedSvgPath {
 
 impl PartialEq for CommittedSvgPath {
     fn eq(&self, other: &Self) -> bool {
-        self.path == other.path
+        self.path == other.path && self.marker_placements == other.marker_placements
     }
 }
 
