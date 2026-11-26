@@ -425,6 +425,13 @@ pub struct FfiSvgStyleReferences {
     pub marker_end: u32,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[repr(C)]
+pub struct FfiSvgMarkerAttributes {
+    pub width: FfiSvgLengthValue,
+    pub height: FfiSvgLengthValue,
+}
+
 /// The SVG attributes one element parses, as the document last published them under
 /// its style node. They are element data, not layout output: the document writes them when the
 /// style tree names the element and whenever an attribute changes, so a running pass reads the
@@ -486,6 +493,7 @@ pub struct FfiSvgAttributeFacts {
     pub has_view_box_aspect_ratio: bool,
     pub view_box_aspect_ratio_numerator: CssPixels,
     pub view_box_aspect_ratio_denominator: CssPixels,
+    pub marker: FfiSvgMarkerAttributes,
 }
 
 pub const SVG_GEOMETRY_KIND_NONE: u8 = 0;
@@ -1977,6 +1985,23 @@ impl<'pass> SvgFormattingContext<'pass> {
             viewport_width: self.viewport_width,
             viewport_height: self.viewport_height,
         }
+    }
+
+    fn marker_viewport_size(&self, marker: Node, attributes: &FfiSvgAttributeFacts) -> (CssPixels, CssPixels) {
+        // https://svgwg.org/svg2-draft/painting.html#MarkerElement
+        // The ‘markerWidth’ and ‘markerHeight’ attributes represent the size of the SVG viewport into which the
+        // marker is to be fitted according to the ‘viewBox’ and ‘preserveAspectRatio’ attributes.
+        let dimension = |value: FfiSvgLengthValue, basis: CssPixels| {
+            let length = match value.kind {
+                SVG_LENGTH_KIND_PERCENTAGE => (basis.to_double() * value.value / 100.0) as f32,
+                _ => self.resolve_length_attribute(marker, value, basis),
+            };
+            CssPixels::nearest_value_for_f32(length.max(0.0))
+        };
+        (
+            dimension(attributes.marker.width, self.viewport_width),
+            dimension(attributes.marker.height, self.viewport_height),
+        )
     }
 
     /// The geometry a shape element draws, in the user units of the viewport it sits in.
@@ -4287,6 +4312,7 @@ impl<'pass> SvgFormattingContext<'pass> {
         // published even without a viewBox so viewBox changes stay value-only for the tree. A
         // pattern's used size is its tile size, so the same computation maps its viewBox onto the
         // tile.
+        // TODO: Fit marker contents into the viewport using viewBox and preserveAspectRatio.
         let box_establishes_viewport = kind == NodeKind::SVGSVGBox
             || (kind_is_svg_graphics_box(kind) && attributes.is_fit_to_view_box)
             || (kind == NodeKind::SVGPatternBox && attributes.is_fit_to_view_box);
@@ -4813,8 +4839,9 @@ impl<'pass> SvgFormattingContext<'pass> {
         self.commit_svg_element_facts(resource, facts, attributes);
         self.commit_resource_facts_for_target(resource, &attributes, target_bounding_box);
 
-        // TODO: Size marker viewports from markerWidth and markerHeight.
-        let (width, height) = if kind == NodeKind::SVGPatternBox && attributes.has_active_view_box {
+        let (width, height) = if kind == NodeKind::SVGMarkerBox {
+            self.marker_viewport_size(resource, attributes)
+        } else if kind == NodeKind::SVGPatternBox && attributes.has_active_view_box {
             if attributes.pattern_units == SVG_UNITS_USER_SPACE_ON_USE {
                 (
                     CssPixels::nearest_value_for_f32(
