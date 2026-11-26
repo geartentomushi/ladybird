@@ -4452,7 +4452,7 @@ impl<'pass> SvgFormattingContext<'pass> {
             let rect = rect.to_float_rect();
             self.layout_mask_resources(run, child, rect);
             if let Some(clip) = self.first_child_of_kind(child, NodeKind::SVGClipBox) {
-                self.layout_mask_or_clip(run, clip, rect);
+                self.layout_svg_resource(run, clip, rect);
             }
             // NB: The foreign object's fragment arrives from its own run, so its geometry goes to its parent alone.
             return Some(self.geometry_of(child, rect, rect));
@@ -4550,11 +4550,11 @@ impl<'pass> SvgFormattingContext<'pass> {
 
         self.layout_mask_resources(run, graphics_box, geometry.object_bounding_box);
         if let Some(clip) = self.first_child_of_kind(graphics_box, NodeKind::SVGClipBox) {
-            self.layout_mask_or_clip(run, clip, geometry.object_bounding_box);
+            self.layout_svg_resource(run, clip, geometry.object_bounding_box);
         }
         for child in self.run.pass.children(graphics_box) {
             if self.node_kind(child) == NodeKind::SVGPatternBox {
-                self.layout_mask_or_clip(run, child, geometry.object_bounding_box);
+                self.layout_svg_resource(run, child, geometry.object_bounding_box);
             }
         }
         geometry
@@ -4791,12 +4791,12 @@ impl<'pass> SvgFormattingContext<'pass> {
                 .and_then(|resource| indices_by_resource.remove(&resource))
                 .map(std::sync::Arc::from);
             self.update_svg_payload_of(resource, |svg| svg.mask_layer_indices = indices);
-            self.layout_mask_or_clip(run, resource, bounds);
+            self.layout_svg_resource(run, resource, bounds);
         }
     }
 
     /// Lays out `resource`, a mask, clip or pattern of an element whose object bounding box is `target_bounding_box`.
-    fn layout_mask_or_clip(
+    fn layout_svg_resource(
         &mut self,
         run: &FormattingContextRun<'pass>,
         resource: Node,
@@ -5068,7 +5068,7 @@ pub(crate) fn lay_out_svg_resources_in_user_space(
     });
     context.layout_mask_resources(run, target, object_bounding_box);
     if pass.node_data(last).kind.get() == NodeKind::SVGClipBox {
-        context.layout_mask_or_clip(run, last, object_bounding_box);
+        context.layout_svg_resource(run, last, object_bounding_box);
     }
 }
 
