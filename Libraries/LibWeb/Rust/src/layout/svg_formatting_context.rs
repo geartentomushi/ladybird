@@ -439,6 +439,8 @@ pub enum FfiSvgMarkerUnits {
 pub struct FfiSvgMarkerAttributes {
     pub width: FfiSvgLengthValue,
     pub height: FfiSvgLengthValue,
+    pub ref_x: FfiSvgLengthValue,
+    pub ref_y: FfiSvgLengthValue,
     pub units: FfiSvgMarkerUnits,
 }
 
@@ -2072,10 +2074,24 @@ impl<'pass> SvgFormattingContext<'pass> {
 
     // https://svgwg.org/svg2-draft/painting.html#MarkerElement
     fn marker_reference_point(&self, marker: Node, attributes: &FfiSvgAttributeFacts) -> FloatPoint {
-        // TODO: Resolve refX and refY. Both default to zero.
-        let reference = FloatPoint { x: 0.0, y: 0.0 };
+        // The ‘refX’ and ‘refY’ attributes define the reference point of the marker, which is to be placed exactly
+        // at the marker's position on the shape.
+        let resolve_coordinate = |value: FfiSvgLengthValue, basis: f64| match value.kind {
+            SVG_LENGTH_KIND_NUMBER => value.value as f32,
+            SVG_LENGTH_KIND_PERCENTAGE => (basis * value.value / 100.0) as f32,
+            SVG_LENGTH_KIND_LENGTH => resolve_svg_length_in_user_units(&self.run.pass, marker, value) as f32,
+            _ => 0.0,
+        };
+        let resolve_reference = |width, height| FloatPoint {
+            x: resolve_coordinate(attributes.marker.ref_x, width),
+            y: resolve_coordinate(attributes.marker.ref_y, height),
+        };
+
         let view_box = attributes.active_view_box;
         if attributes.has_active_view_box && view_box.width > 0.0 && view_box.height > 0.0 {
+            // Percentage values must be interpreted as being a percentage of the viewBox width for ‘refX’ or a
+            // percentage of the viewBox height for ‘refY’.
+            let reference = resolve_reference(view_box.width, view_box.height);
             // The reference point is interpreted as being in the coordinate system of the marker contents, after
             // application of the ‘viewBox’ and ‘preserveAspectRatio’ attributes.
             let viewport_transform = view_box_transform(
@@ -2086,7 +2102,10 @@ impl<'pass> SvgFormattingContext<'pass> {
             );
             return libgfx_rust::AffineTransform::from(viewport_transform).map_point(reference);
         }
-        reference
+
+        // AD-HOC: SVG 2 specifies the percentage basis only for an explicit viewBox. Use the referencing
+        // SVG viewport when the marker has none.
+        resolve_reference(self.viewport_width.to_double(), self.viewport_height.to_double())
     }
 
     // https://svgwg.org/svg2-draft/painting.html#RenderingMarkers
@@ -5206,12 +5225,16 @@ fn document_element_style<'pass>(pass: &LayoutPass<'pass>, node: Node) -> Option
     None
 }
 
-/// The pixels an absolute or relative `<length>` an SVG element's attribute gives resolves to.
 fn resolve_svg_length(pass: &LayoutPass<'_>, node: Node, length: FfiSvgLengthValue) -> CssPixels {
+    CssPixels::nearest_value_for(resolve_svg_length_in_user_units(pass, node, length))
+}
+
+/// Resolve an absolute or relative SVG length before rounding to layout pixels.
+fn resolve_svg_length_in_user_units(pass: &LayoutPass<'_>, node: Node, length: FfiSvgLengthValue) -> f64 {
     let context = length_resolution_context(pass, node, length.unit);
     let absolutized =
         crate::css::style_compute::absolutize_length_for_calc(length.value, length.unit as usize, &context);
-    CssPixels::nearest_value_for(absolutized.px)
+    absolutized.px
 }
 
 /// Lays out the box of the `<clipPath>` that `target`, a CSS box with the physical border box size `border_box_size`,
