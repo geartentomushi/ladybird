@@ -3201,9 +3201,10 @@ impl<'a> Follower<'a> {
             let facts = carried.get_or_insert_with(|| self.facts_carried(node, side, with_subtree));
             self.map.arrival_candidates(facts.as_deref())
         } else {
-            SmallVec::from_slice(self.map.arrival_fallback())
+            Some(SmallVec::from_slice(self.map.arrival_fallback()))
         };
-        for query in candidates {
+        let all_queries = candidates.is_none().then(|| self.map.queries()).into_iter().flatten();
+        for query in candidates.iter().flatten().copied().chain(all_queries) {
             let entry = self.map.relative(query);
             let (reads_positions, reads_emptiness) = (entry.reads_positions, entry.reads_emptiness);
             let nested_reaches_out = entry.nested_reaches_out;

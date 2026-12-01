@@ -1354,20 +1354,28 @@ impl InvalidationMap {
         &self.arrival_fallback
     }
 
-    /// The queries an element arriving or leaving can reach, in query order.
-    pub(super) fn arrival_candidates(&self, carried: Option<&[Trigger]>) -> SmallVec<[u32; 8]> {
-        let Some(carried) = carried else {
-            return self.queries().collect();
-        };
-        let mut candidates = self.arrival_fallback.clone();
-        for key in carried {
+    /// The queries an element arriving or leaving can reach, in query order, or none to scan them all.
+    pub(super) fn arrival_candidates(&self, carried: Option<&[Trigger]>) -> Option<SmallVec<[u32; 8]>> {
+        let mut matching = SmallVec::<[&[u32]; 8]>::new();
+        let mut count = self.arrival_fallback.len();
+        for key in carried? {
             if let Some(queries) = self.arrivals_by_key.get(key) {
-                candidates.extend_from_slice(queries);
+                count += queries.len();
+                // With overlapping keys it can be cheaper to scan each query once.
+                if count >= self.query_count() {
+                    return None;
+                }
+                matching.push(queries);
             }
+        }
+        let mut candidates = SmallVec::with_capacity(count);
+        candidates.extend_from_slice(&self.arrival_fallback);
+        for queries in matching {
+            candidates.extend_from_slice(queries);
         }
         candidates.sort_unstable();
         candidates.dedup();
-        candidates
+        Some(candidates)
     }
 
     /// The `:has()` query `query`.
