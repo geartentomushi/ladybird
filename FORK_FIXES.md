@@ -186,7 +186,7 @@ Status tags:
 ## Testing, Tooling & Linters
 
 ### [PR #43](https://github.com/geartentomushi/ladybird/pull/43) — Fix C++ formatting failures in fork CI *(Active)*
-- **Issue**: The fork's code lint failed on five C++ files after the CI workflows landed on master.
+- **Issue**: The fork's code lint failed on five C++ files after the CI workflows were merged into master.
 - **Why it existed**: The files had include ordering and whitespace that did not match the project's formatting rules.
 - **Fix**: Reformatted the five Fetch and media files with clang-format. No application behavior changed.
 
