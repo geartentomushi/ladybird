@@ -2645,7 +2645,10 @@ impl<'context> InlineFormattingContext<'context> {
                 low = amount;
             } else {
                 high = amount;
-                if count == line_count && new_last <= available && new_penultimate.min(new_last) > last {
+                if count == line_count
+                    && new_penultimate.max(new_last) <= available
+                    && new_penultimate.min(new_last) > last
+                {
                     best = Some(reduction);
                 }
             }
