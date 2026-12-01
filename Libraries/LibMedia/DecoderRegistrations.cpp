@@ -21,22 +21,28 @@
 
 namespace Media {
 
-static DecoderErrorOr<NonnullOwnPtr<VideoDecoder>> create_remote_video_decoder(CodecID codec_id, ReadonlyBytes codec_initialization_data)
+static DecoderErrorOr<NonnullOwnPtr<VideoDecoder>> create_remote_video_decoder(CodecID codec_id, ReadonlyBytes codec_initialization_data, VideoDecoderOptions const&)
 {
     return NonnullOwnPtr<VideoDecoder> { TRY(RemoteVideoDecoder::try_create(codec_id, codec_initialization_data)) };
 }
 
 ReadonlySpan<VideoDecoderRegistration> remote_video_decoders()
 {
+    // The decoder server's hardware decoders on Linux decode into dma-bufs, which this process cannot read back.
+#ifdef AK_OS_LINUX
+    static constexpr bool outputs_frames_that_read_back = false;
+#else
+    static constexpr bool outputs_frames_that_read_back = true;
+#endif
     static Array const decoders {
-        VideoDecoderRegistration { RemoteVideoDecoder::capabilities, create_remote_video_decoder },
+        VideoDecoderRegistration { RemoteVideoDecoder::capabilities, create_remote_video_decoder, false, outputs_frames_that_read_back },
     };
     return decoders;
 }
 
-static DecoderErrorOr<NonnullOwnPtr<VideoDecoder>> create_ffmpeg_video_decoder(CodecID codec_id, ReadonlyBytes codec_initialization_data)
+static DecoderErrorOr<NonnullOwnPtr<VideoDecoder>> create_ffmpeg_video_decoder(CodecID codec_id, ReadonlyBytes codec_initialization_data, VideoDecoderOptions const& options)
 {
-    return NonnullOwnPtr<VideoDecoder> { TRY(FFmpeg::FFmpegVideoDecoder::try_create(codec_id, codec_initialization_data)) };
+    return NonnullOwnPtr<VideoDecoder> { TRY(FFmpeg::FFmpegVideoDecoder::try_create(codec_id, codec_initialization_data, options)) };
 }
 
 ReadonlySpan<VideoDecoderRegistration> ffmpeg_video_decoders()

@@ -279,7 +279,7 @@ WebIDL::ExceptionOr<void> VideoDecoder::configure(VideoDecoderConfig const& conf
         if (auto self = weak_this.ptr())
             self->codec_chunk_dequeued(codec_generation);
     };
-    m_codec_id = m_media_client->create_webcodecs_video_decoder(codec, description.value().bytes(), move(callbacks));
+    m_codec_id = m_media_client->create_webcodecs_video_decoder(codec, description.value().bytes(), config.optimize_for_latency.value_or(false), move(callbacks));
     return {};
 }
 
@@ -521,7 +521,8 @@ WebIDL::ExceptionOr<GC::Ref<WebIDL::Promise>> VideoDecoder::is_config_supported(
         resolve(false);
         return promise;
     }
-    auto capabilities = media_client.value()->request_decoder_capabilities(codec.bytes_as_string_view());
+    // NB: Only decoders whose frames can be read back are used for WebCodecs.
+    auto capabilities = media_client.value()->request_decoder_capabilities(codec.bytes_as_string_view(), true);
     capabilities->when_resolved([resolve](Optional<Media::DecoderCapabilities>& capabilities) {
         resolve(capabilities.has_value());
     });

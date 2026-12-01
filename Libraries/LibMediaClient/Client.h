@@ -62,7 +62,7 @@ public:
     using FileMediaSupportPromise = Core::Promise<Media::MediaSupportInfo>;
     NonnullRefPtr<FileMediaSupportPromise> request_file_media_support(String const& type, String const& subtype, Optional<String const&> codecs_parameter);
     using DecoderCapabilitiesPromise = Core::Promise<Optional<Media::DecoderCapabilities>>;
-    NonnullRefPtr<DecoderCapabilitiesPromise> request_decoder_capabilities(StringView codecs_parameter);
+    NonnullRefPtr<DecoderCapabilitiesPromise> request_decoder_capabilities(StringView codecs_parameter, bool requires_frames_that_read_back = false);
 
     // Linear PCM decoded by the server, one channel after another in shared memory.
     struct DecodedAudioData {
@@ -88,7 +88,7 @@ public:
         // Runs when the server starts decoding a chunk, so that the next one may be sent. See WebCodecsLimits.h.
         Function<void()> on_chunk_dequeued;
     };
-    u64 create_webcodecs_video_decoder(String const& codec, ReadonlyBytes description, WebCodecsVideoDecoderCallbacks);
+    u64 create_webcodecs_video_decoder(String const& codec, ReadonlyBytes description, bool optimize_for_latency, WebCodecsVideoDecoderCallbacks);
     size_t webcodecs_video_decoder_count() const { return m_webcodecs_video_decoders.size(); }
     void webcodecs_video_decoder_decode(u64 decoder_id, bool is_key, i64 timestamp, Optional<u64> duration, ReadonlyBytes data);
     void webcodecs_video_decoder_flush(u64 decoder_id, u64 flush_id);
