@@ -2945,7 +2945,7 @@ impl<'context> InlineFormattingContext<'context> {
             None,
             None,
             None,
-            checkpoint.item_state,
+            checkpoint.item_state.clone(),
             false,
             None,
         );
@@ -3207,7 +3207,7 @@ impl<'context> InlineFormattingContext<'context> {
                         line_start: self.current_line_start.get(),
                         builder: line_builder.clone(),
                         item_index: item_count - iterator.items().len(),
-                        item_state,
+                        item_state: item_state.clone(),
                         state: self.state_before_finding_line_breaks(),
                     });
                 }
