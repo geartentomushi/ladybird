@@ -10,6 +10,7 @@
 #include <LibCore/StandardPaths.h>
 #include <LibCore/System.h>
 #include <LibFileSystem/FileSystem.h>
+#include <LibTest/TemporaryDirectory.h>
 #include <LibTest/TestCase.h>
 
 static ErrorOr<Core::Directory> create_temp_directory()
@@ -65,3 +66,23 @@ TEST_CASE(directory_open_and_stat)
 
     TRY_OR_FAIL(FileSystem::remove(directory_path, FileSystem::RecursionMode::Allowed));
 }
+
+#ifndef AK_OS_WINDOWS
+TEST_CASE(recursive_remove_does_not_follow_directory_symlinks)
+{
+    Test::TemporaryDirectory root { "TestRecursiveRemove"sv };
+    auto directory_path = root.path().append("directory"sv);
+    auto target_path = root.path().append("target"sv);
+    auto target_file = target_path.append("keep.txt"sv);
+
+    (void)TRY_OR_FAIL(Core::Directory::create(directory_path, Core::Directory::CreateDirectories::Yes));
+    (void)TRY_OR_FAIL(Core::Directory::create(target_path, Core::Directory::CreateDirectories::Yes));
+    (void)TRY_OR_FAIL(Core::File::open(target_file.string(), Core::File::OpenMode::Write));
+    TRY_OR_FAIL(Core::System::symlink(target_path.string(), directory_path.append("link"sv).string()));
+
+    TRY_OR_FAIL(FileSystem::remove(directory_path.string(), FileSystem::RecursionMode::Allowed));
+
+    EXPECT(!FileSystem::exists(directory_path.string()));
+    EXPECT(FileSystem::is_regular_file(target_file.string()));
+}
+#endif
