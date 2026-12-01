@@ -1,26 +1,38 @@
 <!DOCTYPE html>
 <script src="../include.js"></script>
 <style>
-    #anchor:has(> :is(.hit, .other-hit)) { opacity: 0.5 }
+    #keyed:has(> :is(.hit, .other-hit)) { opacity: 0.5 }
     #anchor:has(> .box:empty) { color: green }
     #anchor:has(> .box:nth-child(2)) { z-index: 3 }
     #anchor:has(> :is(.marker + .box)) { visibility: hidden }
     #anchor:has(> :not(.box)) { font-style: italic }
     #anchor:has(+ #next) { font-weight: 700 }
 </style>
+<div id="keyed"></div>
 <div id="anchor"><span id="box" class="box"></span></div>
 <div id="next"></div>
 <script>
     test(() => {
+        const keyed = document.getElementById("keyed");
+        const match = document.createElement("span");
+        println(getComputedStyle(keyed).opacity);
+        for (const className of ["hit", "other-hit", "hit other-hit"]) {
+            match.className = className;
+            keyed.append(match);
+            println(getComputedStyle(keyed).opacity);
+            match.remove();
+            println(getComputedStyle(keyed).opacity);
+        }
+
         const anchor = document.getElementById("anchor");
         const box = document.getElementById("box");
         const marker = document.createElement("span");
-        marker.className = "marker hit other-hit";
+        marker.className = "marker";
         const child = document.createElement("span");
         const separator = document.createElement("div");
         const reportStyle = () => {
             const style = getComputedStyle(anchor);
-            println([style.opacity, style.color, style.zIndex, style.visibility, style.fontStyle, style.fontWeight].join("; "));
+            println([style.color, style.zIndex, style.visibility, style.fontStyle, style.fontWeight].join("; "));
         };
 
         reportStyle();
