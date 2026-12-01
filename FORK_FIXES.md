@@ -185,6 +185,11 @@ Status tags:
 
 ## Testing, Tooling & Linters
 
+### [PR #47](https://github.com/geartentomushi/ladybird/pull/47) — Check that scoped WebDriver headers preserve User-Agent Client Hints *(Active)*
+- **Issue**: The WebDriver BiDi test failed when a request with a custom `User-Agent` still sent the browser's default User-Agent Client Hints.
+- **Why it existed**: The test expected `network.setExtraHeaders` to remove the hints, but the command only sets the named headers. The upstream sync restored header processing that leaves the other headers unchanged.
+- **Fix**: Check that the three default hints are present before the override and that their values stay the same afterward. Keep verifying the custom `User-Agent` and scope header in both tabs and the child frame.
+
 ### [PR #43](https://github.com/geartentomushi/ladybird/pull/43) — Fix C++ formatting failures in fork CI *(Active)*
 - **Issue**: The fork's code lint failed on five C++ files after the CI workflows were merged into master.
 - **Why it existed**: The files had include ordering and whitespace that did not match the project's formatting rules.
