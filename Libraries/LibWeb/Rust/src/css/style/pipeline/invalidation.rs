@@ -958,10 +958,12 @@ pub(super) struct InvalidationMap {
     /// tests, after the compounds of every part.
     memo_starts: SmallVec<[(u32, u32, u32); 4]>,
     memo_slot_count: u32,
-    /// See [`Self::arrival_bits`].
-    arrival_bits: u64,
-    /// See [`Self::every_query_needs_an_arrival_key`].
-    every_query_needs_an_arrival_key: bool,
+    /// See [`Self::keyed_arrival_bits`].
+    keyed_arrival_bits: u64,
+    /// The queries an element carrying each key can affect by arriving or leaving.
+    arrivals_by_key: HashMap<Trigger, SmallVec<[u32; 2]>>,
+    /// The queries an element can affect without carrying a key of the query.
+    arrival_fallback: SmallVec<[u32; 8]>,
 }
 
 impl InvalidationMap {
@@ -1041,15 +1043,28 @@ impl InvalidationMap {
         let shape_count: u32 = self.parts().map(|(_, map, _)| map.shape_count).sum();
         let (mut compounds, mut shapes, mut chains) = (0u32, compound_count, compound_count + shape_count);
         let mut memo_starts = SmallVec::new();
-        let (mut arrival_bits, mut every_query_needs_an_arrival_key) = (0, true);
-        for (_, map, _) in self.parts() {
+        let mut keyed_arrival_bits = 0;
+        let mut arrivals_by_key = HashMap::<_, SmallVec<[u32; 2]>>::default();
+        let mut arrival_fallback = SmallVec::new();
+        for (part, map, _) in self.parts() {
             reads_positions.add(map.reads_positions);
             query_slots.push(queries);
             queries += map.relative.len() as u32;
-            for query in (0..map.relative.len()).map(|query| &map.relative[query]) {
-                arrival_bits |= query.arrival_bits;
-                every_query_needs_an_arrival_key &=
-                    !(query.reads_positions || query.reads_emptiness || query.nested_reaches_out);
+            for local in 0..map.relative.len() {
+                let query = &map.relative[local];
+                let number = tag(part, local as u32);
+                if let Some(keys) = &query.arrival_keys
+                    && !query.reads_positions
+                    && !query.reads_emptiness
+                    && !query.nested_reaches_out
+                {
+                    keyed_arrival_bits |= query.arrival_bits;
+                    for &key in keys {
+                        arrivals_by_key.entry(key).or_default().push(number);
+                    }
+                } else {
+                    arrival_fallback.push(number);
+                }
             }
             memo_starts.push((compounds, shapes, chains));
             compounds += map.compounds.len() as u32;
@@ -1061,7 +1076,9 @@ impl InvalidationMap {
         query_slots.push(queries);
         self.reads_positions = reads_positions;
         self.query_slots = query_slots;
-        (self.arrival_bits, self.every_query_needs_an_arrival_key) = (arrival_bits, every_query_needs_an_arrival_key);
+        self.keyed_arrival_bits = keyed_arrival_bits;
+        self.arrivals_by_key = arrivals_by_key;
+        self.arrival_fallback = arrival_fallback;
     }
 
     /// The map of `part`, with the number its entries start from in the index.
@@ -1084,8 +1101,13 @@ impl InvalidationMap {
 
     /// The bytes of the map's own part, the segments' being the process's.
     pub(super) fn heap_size(&self) -> usize {
-        use crate::heap_size::{small_vec_bytes, vec_bytes};
-        self.base.heap_size() + vec_bytes(&self.segments) + small_vec_bytes(&self.query_slots)
+        use crate::heap_size::{map_bytes, small_vec_bytes, vec_bytes};
+        self.base.heap_size()
+            + vec_bytes(&self.segments)
+            + small_vec_bytes(&self.query_slots)
+            + map_bytes(&self.arrivals_by_key)
+            + self.arrivals_by_key.values().map(small_vec_bytes).sum::<usize>()
+            + small_vec_bytes(&self.arrival_fallback)
     }
 
     /// The map of the user agent's entries and the document's own.
@@ -1323,16 +1345,29 @@ impl InvalidationMap {
         (self.query_slots[part] + local) as usize
     }
 
-    /// The union of the queries' [`RelativeEntry::arrival_bits`].
-    pub(super) fn arrival_bits(&self) -> u64 {
-        self.arrival_bits
+    /// The union of the indexed queries' [`RelativeEntry::arrival_bits`].
+    pub(super) fn keyed_arrival_bits(&self) -> u64 {
+        self.keyed_arrival_bits
     }
 
-    /// Whether an element arriving or leaving reaches a query only by carrying one of its
-    /// `arrival_keys`: no query reads positions or emptiness, or reaches out through a selector
-    /// nested in its argument.
-    pub(super) fn every_query_needs_an_arrival_key(&self) -> bool {
-        self.every_query_needs_an_arrival_key
+    pub(super) fn arrival_fallback(&self) -> &[u32] {
+        &self.arrival_fallback
+    }
+
+    /// The queries an element arriving or leaving can reach, in query order.
+    pub(super) fn arrival_candidates(&self, carried: Option<&[Trigger]>) -> SmallVec<[u32; 8]> {
+        let Some(carried) = carried else {
+            return self.queries().collect();
+        };
+        let mut candidates = self.arrival_fallback.clone();
+        for key in carried {
+            if let Some(queries) = self.arrivals_by_key.get(key) {
+                candidates.extend_from_slice(queries);
+            }
+        }
+        candidates.sort_unstable();
+        candidates.dedup();
+        candidates
     }
 
     /// The `:has()` query `query`.

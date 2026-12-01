@@ -3196,25 +3196,26 @@ impl<'a> Follower<'a> {
         anchors: &mut RelativeAnchors,
     ) {
         let bits = self.bits_carried(node, side, with_subtree);
-        // NB: Where every query needs a key of the element's to be reached, one sharing no bit with
-        //     any of them carries none.
-        if self.map.every_query_needs_an_arrival_key() && bits & self.map.arrival_bits() == 0 {
-            return;
-        }
-        // NB: What the element carries is gathered where a query's keys may be among it.
         let mut carried = None;
-        for query in self.map.queries().collect::<SmallVec<[u32; 8]>>() {
+        let candidates = if bits & self.map.keyed_arrival_bits() != 0 {
+            let facts = carried.get_or_insert_with(|| self.facts_carried(node, side, with_subtree));
+            self.map.arrival_candidates(facts.as_deref())
+        } else {
+            SmallVec::from_slice(self.map.arrival_fallback())
+        };
+        for query in candidates {
             let entry = self.map.relative(query);
             let (reads_positions, reads_emptiness) = (entry.reads_positions, entry.reads_emptiness);
             let nested_reaches_out = entry.nested_reaches_out;
             let across = entry.nested_steps_sideways || reads_positions;
             if bits & entry.arrival_bits != 0
-                && carries_any(
-                    entry.arrival_keys.as_ref(),
-                    carried
-                        .get_or_insert_with(|| self.facts_carried(node, side, with_subtree))
-                        .as_deref(),
-                )
+                && (entry.arrival_keys.is_none()
+                    || carries_any(
+                        entry.arrival_keys.as_ref(),
+                        carried
+                            .get_or_insert_with(|| self.facts_carried(node, side, with_subtree))
+                            .as_deref(),
+                    ))
             {
                 self.reach_anchors(query, node, side, false, anchors);
             }
