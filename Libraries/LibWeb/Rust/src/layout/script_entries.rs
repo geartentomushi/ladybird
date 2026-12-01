@@ -256,7 +256,7 @@ pub unsafe extern "C" fn layout_script_text_geometry_sources(
     host: &DocumentHost,
     primary: NodeSlotId,
     context: *mut c_void,
-    push_source: unsafe extern "C" fn(*mut c_void, *const c_void, i32, i32),
+    push_source: unsafe extern "C" fn(*mut c_void, *const crate::layout::inline_content::InlineContent, i32, i32),
 ) -> bool {
     read_rows(host, |arena| {
         let fragments = arena.text_fragments(primary);
@@ -277,7 +277,7 @@ pub unsafe extern "C" fn layout_script_text_geometry_sources(
                 return false;
             }
             let position = crate::painting::paintable_geometry::absolute_line_root_position(arena, block, 0);
-            let retained = std::sync::Arc::into_raw(content.clone()).cast::<c_void>();
+            let retained = std::sync::Arc::into_raw(content.clone());
             // SAFETY: The consumer takes ownership of the reference, and copies the position synchronously.
             unsafe { push_source(context, retained, position.x.raw_value(), position.y.raw_value()) };
         }
@@ -286,17 +286,11 @@ pub unsafe extern "C" fn layout_script_text_geometry_sources(
 }
 
 /// Releases a reference to line content that layout_script_text_geometry_sources() handed out.
-///
-/// # Safety
-///
-/// `content` must be a reference layout_script_text_geometry_sources() pushed, released only once.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn layout_release_inline_content(content: *const c_void) {
-    if content.is_null() {
-        return;
-    }
-    // SAFETY: The caller passes a reference from Arc::into_raw() in layout_script_text_geometry_sources(), once.
-    drop(unsafe { std::sync::Arc::from_raw(content.cast::<crate::layout::inline_content::InlineContent>()) });
+pub extern "C" fn layout_release_inline_content(
+    content: crate::css::ffi_support::OwnedArc<crate::layout::inline_content::InlineContent>,
+) {
+    drop(content);
 }
 
 /// Calls `push_position` with each DOM offset (in UTF-16 code units) of the text node `primary` that one of its
@@ -722,8 +716,10 @@ pub extern "C" fn layout_script_generated_content_accessible_text(
     ak::Utf16String::from_utf16(&text).into_raw()
 }
 
-/// Where `query` occurs in the searchable text below `viewport`, each match handed to `append`. The text of a DOM
-/// text node `is_searchable` turns down is not searched.
+/// Where `query` occurs in the searchable text below `viewport`, each match handed to `append`, which returns
+/// whether it takes the match. The text of a DOM text node `is_searchable` turns down is not searched.
+/// `compare_to_search_start` compares a DOM position to the search start, and a match that starts before the search
+/// start is not handed over.
 ///
 /// # Safety
 ///
@@ -736,8 +732,10 @@ pub unsafe extern "C" fn layout_script_find_matching_text(
     query: FfiUtf16View,
     case_sensitive: bool,
     is_searchable: unsafe extern "C" fn(*mut c_void, u32) -> bool,
+    compare_to_search_start: Option<unsafe extern "C" fn(*mut c_void, u32, usize) -> i8>,
+    first_match_only: bool,
     context: *mut c_void,
-    append: unsafe extern "C" fn(*mut c_void, FfiDomTextRange),
+    append: unsafe extern "C" fn(*mut c_void, FfiDomTextRange) -> bool,
 ) {
     // SAFETY: The host lends the query for this synchronous call.
     let query = query.to_utf16().expect("query carries no storage");
@@ -753,13 +751,34 @@ pub unsafe extern "C" fn layout_script_find_matching_text(
         .filter(|text| !unsafe { is_searchable(context, text.raw()) })
         .collect();
     excluded.sort_unstable();
-    let matches = read_arena(host, |arena| {
-        crate::layout::text_queries::find_matching_text(arena, viewport, &query, case_sensitive, &excluded)
-    });
-    for range in matches {
-        // SAFETY: The host resolves each identity's DOM node itself, synchronously.
-        unsafe { append(context, range) };
-    }
+    let mut search = crate::layout::text_queries::TextSearch::new(&query, case_sensitive);
+    // SAFETY: The host resolves each identity's DOM node itself, synchronously.
+    let mut compare = |text_node, offset| {
+        let compare_to_search_start = compare_to_search_start.expect("a search start is compared to");
+        unsafe { compare_to_search_start(context, text_node, offset) }.cmp(&0)
+    };
+    let mut start_position_at = |candidate: &crate::layout::text_queries::TextMatchCandidate, offset| {
+        read_arena(host, |arena| {
+            crate::layout::text_queries::start_position_at(arena, candidate, offset)
+        })
+    };
+    let search_start = compare_to_search_start
+        .is_some()
+        .then_some(crate::layout::text_queries::SearchStart {
+            compare: &mut compare,
+            start_position_at: &mut start_position_at,
+        });
+    crate::layout::text_queries::select_matches(
+        |position, limit| {
+            read_arena(host, |arena| {
+                search.candidates(arena, viewport, &excluded, position, limit)
+            })
+        },
+        search_start,
+        first_match_only,
+        // SAFETY: As above.
+        |range| unsafe { append(context, range) },
+    );
 }
 
 /// A min or max sizing property, whose anchor-size() functions the abspos engine resolves.
@@ -787,7 +806,7 @@ pub fn layout_script_anchor_resolved_size(
         }
         arena.with_committed_fragment_link(slot, |link| {
             let link = link?;
-            let inputs = link.placement.abspos_layout_inputs.as_ref()?;
+            let inputs = link.placement.abspos_layout_inputs()?;
             let sizes = inputs.resolved_anchor_sizes;
             // NB: The sizes lie in the frame the box was laid out in, whose axes a vertical writing mode transposes.
             let (physical_width, physical_height) = if inputs.frame.is_transposed() {

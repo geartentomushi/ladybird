@@ -1321,6 +1321,7 @@ WindowToolbar::WindowToolbar(WebView::IsPrivate is_private, QWidget* parent)
     m_sidebar_slot = new QWidget(m_toolbar);
     m_sidebar_slot->setProperty(WINDOW_DRAG_REGION_PROPERTY, true);
     auto* sidebar_slot_layout = new QHBoxLayout(m_sidebar_slot);
+    sidebar_slot_layout->setAlignment(Qt::AlignLeft);
     // The Ladybird button keeps as clear of the traffic lights as on the tab strip.
     auto sidebar_slot_leading_margin = 0;
     if constexpr (use_native_macos_window_controls())
@@ -1777,6 +1778,9 @@ void WindowToolbar::show_tab(Tab& tab)
 
     m_navigate_back_action.bind(tab.view().navigate_back_action());
     m_navigate_forward_action.bind(tab.view().navigate_forward_action());
+    // NB: The History menu's Back and Forward actions own the shortcuts.
+    m_navigate_back_action.action().setShortcuts({});
+    m_navigate_forward_action.action().setShortcuts({});
     m_zoom_level_action.bind(tab.view().reset_zoom_action());
     m_reload_button->show_loading_at_once(tab.is_loading());
     m_performance_monitor->set_stats(tab.performance_stats());

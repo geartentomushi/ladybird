@@ -24,16 +24,12 @@
 #include <LibWeb/Editing/EditingHistory.h>
 #include <LibWeb/Editing/SpellCheckController.h>
 #include <LibWeb/Editing/WritingSuggestionController.h>
-#include <LibWeb/HTML/CustomElements/CustomElementReactionNames.h>
 #include <LibWeb/HTML/Focus.h>
 #include <LibWeb/HTML/FormAssociatedElement.h>
 #include <LibWeb/HTML/HTMLButtonElement.h>
 #include <LibWeb/HTML/HTMLDataListElement.h>
-#include <LibWeb/HTML/HTMLFieldSetElement.h>
 #include <LibWeb/HTML/HTMLFormElement.h>
 #include <LibWeb/HTML/HTMLInputElement.h>
-#include <LibWeb/HTML/HTMLLegendElement.h>
-#include <LibWeb/HTML/HTMLSelectElement.h>
 #include <LibWeb/HTML/HTMLTextAreaElement.h>
 #include <LibWeb/HTML/LocalNavigable.h>
 #include <LibWeb/HTML/Parser/HTMLParser.h>
@@ -43,6 +39,7 @@
 #include <LibWeb/Infra/SerializedURL.h>
 #include <LibWeb/Layout/TextNode.h>
 #include <LibWeb/Page/EventHandler.h>
+#include <LibWeb/Page/Page.h>
 #include <LibWeb/Painting/BoxViews.h>
 #include <LibWeb/Selection/CaretNavigation.h>
 #include <LibWeb/UIEvents/InputTypes.h>
@@ -65,16 +62,15 @@ FormAssociatedElement::FACERareData const& FormAssociatedElement::face_rare_data
     return rare_data && rare_data->face_rare_data ? *rare_data->face_rare_data : *empty_data;
 }
 
+// NB: libweb_rust keeps the form owner, see Rust/src/html/form_owner.rs.
 HTMLFormElement* FormAssociatedElement::form()
 {
-    auto* rare_data = form_associated_rare_data();
-    return rare_data ? rare_data->form.ptr().ptr() : nullptr;
+    return static_cast<HTMLFormElement*>(const_cast<DOM::Node*>(DOM::RustFFI::rust_html_form_owner(&form_associated_element_to_html_element())));
 }
 
 HTMLFormElement const* FormAssociatedElement::form() const
 {
-    auto const* rare_data = form_associated_rare_data();
-    return rare_data ? rare_data->form.ptr().ptr() : nullptr;
+    return static_cast<HTMLFormElement const*>(DOM::RustFFI::rust_html_form_owner(&form_associated_element_to_html_element()));
 }
 
 void FormAssociatedElement::set_custom_validity_error_message(Badge<ElementInternals>, Utf16View value)
@@ -136,62 +132,30 @@ static WebIDL::ExceptionOr<void> validate_selection_direction_applies(FormAssoci
     return {};
 }
 
-// https://html.spec.whatwg.org/multipage/forms.html#form-associated-element
+// NB: HTML::HTMLElement answers these from the categories of its class.
 bool FormAssociatedElement::is_form_associated_element() const
 {
-    return form_associated_element_to_html_element().is_form_associated_custom_element();
+    return form_associated_element_to_html_element().is_form_associated_element();
 }
 
-// https://html.spec.whatwg.org/multipage/forms.html#category-listed
 bool FormAssociatedElement::is_listed() const
 {
-    return form_associated_element_to_html_element().is_form_associated_custom_element();
+    return form_associated_element_to_html_element().is_listed();
 }
 
-// https://html.spec.whatwg.org/multipage/forms.html#category-submit
 bool FormAssociatedElement::is_submittable() const
 {
-    return form_associated_element_to_html_element().is_form_associated_custom_element();
+    return form_associated_element_to_html_element().is_submittable();
 }
 
-// https://html.spec.whatwg.org/multipage/forms.html#category-reset
 bool FormAssociatedElement::is_resettable() const
 {
-    return form_associated_element_to_html_element().is_form_associated_custom_element();
+    return form_associated_element_to_html_element().is_resettable();
 }
 
-// https://html.spec.whatwg.org/multipage/custom-elements.html#custom-elements-core-concepts%3Aconcept-form-reset-control
-void FormAssociatedElement::reset_algorithm()
+bool FormAssociatedElement::is_autocapitalize_and_autocorrect_inheriting() const
 {
-    // The reset algorithm for form-associated custom elements is to enqueue a custom element callback reaction with
-    // the element, callback name "formResetCallback", and « ».
-    auto& html_element = form_associated_element_to_html_element();
-    if (!html_element.is_form_associated_custom_element())
-        return;
-
-    html_element.enqueue_a_custom_element_callback_reaction(CustomElementReactionNames::formResetCallback);
-}
-
-void FormAssociatedElement::set_form(HTMLFormElement* form)
-{
-    auto& element = form_associated_element_to_html_element();
-    GC::Ptr<HTMLFormElement> old_form { this->form() };
-    if (old_form)
-        old_form->remove_associated_element({}, element);
-    if (form)
-        ensure_form_associated_rare_data().form = form;
-    else if (auto* rare_data = form_associated_rare_data())
-        rare_data->form = nullptr;
-
-    auto in_associated_elements_list = form && &element.root() == &form->root();
-    if (in_associated_elements_list)
-        form->add_associated_element({}, element);
-    if (auto* rare_data = form_associated_rare_data())
-        rare_data->in_associated_elements_list = in_associated_elements_list;
-    if (old_form.ptr() != form) {
-        element.document().bump_form_controls_version();
-        form_associated_element_form_owner_changed();
-    }
+    return form_associated_element_to_html_element().is_autocapitalize_and_autocorrect_inheriting();
 }
 
 // https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#dom-cva-validity
@@ -220,272 +184,46 @@ void FormAssociatedElement::set_custom_validity(Utf16String error)
     CSS::Invalidation::invalidate_style_after_validity_change(form_associated_element_to_html_element());
 }
 
+// https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#concept-fe-disabled
+// NB: libweb_rust works out whether a form control is disabled, see Rust/src/html/form_controls.rs.
+bool FormAssociatedElement::is_button() const
+{
+    return DOM::RustFFI::rust_html_is_button(&form_associated_element_to_html_element());
+}
+
+Optional<Utf16String> FormAssociatedElement::optional_value_from_rust() const
+{
+    if (auto raw = DOM::RustFFI::rust_html_optional_value(&form_associated_element_to_html_element()))
+        return Utf16String::from_raw(raw);
+    return {};
+}
+
 bool FormAssociatedElement::enabled() const
 {
-    // https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#concept-fe-disabled
-    auto const& html_element = form_associated_element_to_html_element();
-
-    // A form control is disabled if any of the following are true:
-    // - The element is a button, input, select, textarea, or form-associated custom element, and the disabled attribute is specified on this element (regardless of its value); or
-    if ((is<HTMLButtonElement>(html_element) || is<HTMLInputElement>(html_element) || is<HTMLSelectElement>(html_element) || is<HTMLTextAreaElement>(html_element) || form_associated_element_to_html_element().is_form_associated_custom_element()) && html_element.has_attribute(HTML::AttributeNames::disabled))
-        return false;
-
-    // - The element is a descendant of a fieldset element whose disabled attribute is specified, and is not a descendant of that fieldset element's first legend element child, if any.
-    for (auto* fieldset_ancestor = html_element.first_ancestor_of_type<HTMLFieldSetElement>(); fieldset_ancestor; fieldset_ancestor = fieldset_ancestor->first_ancestor_of_type<HTMLFieldSetElement>()) {
-        if (fieldset_ancestor->has_attribute(HTML::AttributeNames::disabled)) {
-            auto* first_legend_element_child = fieldset_ancestor->first_child_of_type<HTMLLegendElement>();
-            if (!first_legend_element_child || !html_element.is_descendant_of(*first_legend_element_child))
-                return false;
-        }
-    }
-
-    return true;
-}
-
-void FormAssociatedElement::set_parser_inserted(Badge<HTMLParser>)
-{
-    ensure_form_associated_rare_data().parser_inserted = true;
-}
-
-// https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#association-of-controls-and-forms:nodes-are-inserted
-void FormAssociatedElement::form_node_was_inserted()
-{
-    // 1. If the form-associated element's parser inserted flag is set, then return.
-    auto* rare_data = form_associated_rare_data();
-    if (rare_data && rare_data->parser_inserted) {
-        if (auto* form = this->form()) {
-            if (!rare_data->in_associated_elements_list) {
-                form->add_associated_element({}, form_associated_element_to_html_element());
-                rare_data->in_associated_elements_list = true;
-            }
-            if (is_submit_button())
-                form->default_button_state_maybe_changed();
-        }
-        return;
-    }
-
-    // 2. Reset the form owner of the form-associated element.
-    reset_form_owner();
-}
-
-// https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#association-of-controls-and-forms:nodes-are-removed
-void FormAssociatedElement::form_node_was_removed()
-{
-    // 1. If the form-associated element has a form owner and the form-associated element and its form owner are no longer in the same tree, then reset the form owner of the form-associated element.
-    auto* form = this->form();
-    if (form && &form_associated_element_to_html_element().root() != &form->root())
-        reset_form_owner();
-}
-
-// https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#association-of-controls-and-forms:attr-fae-form-2
-void FormAssociatedElement::form_node_was_moved()
-{
-    // When a listed form-associated element's form attribute is set, changed, or removed, then the user agent must reset the form owner of that element.
-    auto* form = this->form();
-    if (form && &form_associated_element_to_html_element().root() != &form->root())
-        reset_form_owner();
-    else if (form && is_submit_button())
-        form->default_button_state_maybe_changed();
+    return !DOM::RustFFI::rust_html_is_disabled_form_control(&form_associated_element_to_html_element());
 }
 
 void FormAssociatedElement::reposition_associated_elements_after_move(Badge<DOM::Element>, DOM::Node& moved_subtree_root)
 {
-    GC::RootHashMap<GC::Ref<HTMLFormElement>, GC::RootVector<GC::Ref<HTMLElement>>> moved_elements_by_form;
-    moved_subtree_root.for_each_in_inclusive_subtree_of_type<HTMLElement>([&](HTMLElement& element) {
-        if (!element.is_form_associated_element())
-            return TraversalDecision::Continue;
-
-        FormAssociatedElement& form_associated_element = element;
-        auto const* rare_data = form_associated_element.form_associated_rare_data();
-        if (!rare_data || !rare_data->in_associated_elements_list)
-            return TraversalDecision::Continue;
-
-        if (auto* form = form_associated_element.form())
-            moved_elements_by_form.ensure(*form).append(element);
-        return TraversalDecision::Continue;
-    });
-
-    for (auto& [form, moved_elements] : moved_elements_by_form)
-        form->reposition_moved_associated_elements({}, moved_elements);
+    DOM::RustFFI::rust_html_reposition_associated_elements_after_move(&moved_subtree_root);
 }
 
 void FormAssociatedElement::submit_button_state_changed()
 {
-    auto const* rare_data = form_associated_rare_data();
-    if (!rare_data || !rare_data->in_associated_elements_list)
-        return;
-
-    if (auto* form = this->form())
-        form->associated_element_submit_button_state_changed({}, form_associated_element_to_html_element());
+    DOM::RustFFI::rust_html_submit_button_state_changed(&form_associated_element_to_html_element());
 }
 
-// https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#association-of-controls-and-forms:category-listed-3
-void FormAssociatedElement::form_node_attribute_changed(Utf16FlyString const& name, Optional<Utf16String> const& value)
+bool FormAssociatedElement::is_submit_button() const
 {
-    // When a listed form-associated element's form attribute is set, changed, or removed, then the user agent must
-    // reset the form owner of that element.
-    if (name == HTML::AttributeNames::form) {
-        auto& html_element = form_associated_element_to_html_element();
-
-        if (value.has_value())
-            html_element.document().add_form_associated_element_with_form_attribute(*this);
-        else
-            html_element.document().remove_form_associated_element_with_form_attribute(*this);
-
-        reset_form_owner();
-    }
-}
-
-// https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#association-of-controls-and-forms:category-listed-4
-void FormAssociatedElement::element_id_changed(Badge<DOM::Document>)
-{
-    // When a listed form-associated element has a form attribute and the ID of any of the elements in the tree changes,
-    // then the user agent must reset the form owner of that form-associated element.
-    VERIFY(form_associated_element_to_html_element().has_attribute(HTML::AttributeNames::form));
-    reset_form_owner();
-}
-
-// https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#association-of-controls-and-forms:category-listed-5
-void FormAssociatedElement::element_with_id_was_added_or_removed(Badge<DOM::Document>)
-{
-    // When a listed form-associated element has a form attribute and an element with an ID is inserted into or removed
-    // from the Document, then the user agent must reset the form owner of that form-associated element.
-    VERIFY(form_associated_element_to_html_element().has_attribute(HTML::AttributeNames::form));
-    reset_form_owner();
-}
-
-static HTMLFormElement* nearest_form_ancestor(HTMLElement& element)
-{
-    auto* subtree_insertion_scope = element.document().subtree_insertion_scope();
-    for (auto* ancestor = element.parent(); ancestor; ancestor = ancestor->parent()) {
-        if (subtree_insertion_scope && ancestor == &subtree_insertion_scope->parent())
-            return subtree_insertion_scope->nearest_inclusive_form_ancestor_of_parent().ptr();
-        if (auto* form = as_if<HTMLFormElement>(*ancestor))
-            return form;
-    }
-    return nullptr;
-}
-
-// https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#reset-the-form-owner
-void FormAssociatedElement::reset_form_owner()
-{
-    auto& html_element = form_associated_element_to_html_element();
-    GC::Ptr<HTMLFormElement> old_form { form() };
-
-    // 1. Unset element's parser inserted flag.
-    if (auto* rare_data = form_associated_rare_data())
-        rare_data->parser_inserted = false;
-
-    // 2. If all of the following conditions are true
-    //    - element's form owner is not null
-    //    - element is not listed or its form content attribute is not present
-    //    - element's form owner is its nearest form element ancestor after the change to the ancestor chain
-    //    then do nothing, and return.
-    if (auto* form = this->form(); form
-        && (!is_listed() || !html_element.has_attribute(HTML::AttributeNames::form))
-        && nearest_form_ancestor(html_element) == form) {
-        if (is_submit_button())
-            form->default_button_state_maybe_changed();
-        return;
-    }
-
-    // AD-HOC: The spec states:
-    //         - When the user agent resets the form owner of a form-associated custom element and doing so changes the
-    //           form owner, its formAssociatedCallback is called, given the new form owner (or null if no owner) as an
-    //           argument.
-    //         However, this is not specified as algorithmic steps, so we have to do this ourselves.
-    //         Spec issue: https://github.com/whatwg/html/issues/12169
-    // 3. Set element's form owner to null.
-    // OPTIMIZATION: An element with no form owner has nothing to unset.
-    if (old_form)
-        set_form(nullptr);
-
-    // 4. If element is listed, has a form content attribute, and is connected, then:
-    // OPTIMIZATION: The subtree attribute name filter rules out the attribute for most elements without a lookup.
-    auto might_have_form_attribute = (html_element.subtree_name_filter() & DOM::Element::name_filter_bit(HTML::AttributeNames::form)) != 0;
-    if (might_have_form_attribute && is_listed() && html_element.is_connected() && html_element.has_attribute(HTML::AttributeNames::form)) {
-        // 1. If the first element in element's tree, in tree order, to have an ID that is identical to element's form content attribute's value, is a form element, then associate the element with that form element.
-        auto form_value = html_element.attribute(HTML::AttributeNames::form);
-        html_element.root().for_each_in_inclusive_subtree_of_type<HTMLElement>([this, &form_value](auto& element) {
-            if (element.id() == form_value) {
-                if (is<HTMLFormElement>(element))
-                    set_form(as<HTMLFormElement>(&element));
-                return TraversalDecision::Break;
-            }
-
-            return TraversalDecision::Continue;
-        });
-    }
-
-    // 5. Otherwise, if element has an ancestor form element, then associate element with the nearest such ancestor form element.
-    else {
-        if (auto* form_ancestor = nearest_form_ancestor(html_element))
-            set_form(form_ancestor);
-    }
-
-    // See the AD-HOC comment above.
-    auto* new_form = form();
-    if (new_form != old_form.ptr() && html_element.is_form_associated_custom_element())
-        html_element.enqueue_a_form_associated_callback_reaction(new_form);
-
-    if ((old_form || new_form) && is_submit_button()) {
-        if (old_form)
-            old_form->default_button_state_maybe_changed();
-        if (new_form && new_form != old_form.ptr())
-            new_form->default_button_state_maybe_changed();
-    }
-}
-
-void FormAssociatedElement::form_associated_element_was_inserted()
-{
-    update_face_disabled_state();
-}
-
-void FormAssociatedElement::form_associated_element_was_removed(DOM::Node*)
-{
-    update_face_disabled_state();
-}
-
-void FormAssociatedElement::form_associated_element_was_moved(GC::Ptr<DOM::Node>)
-{
-    update_face_disabled_state();
-}
-
-void FormAssociatedElement::form_associated_element_form_owner_changed()
-{
-}
-
-void FormAssociatedElement::form_associated_element_attribute_changed(Utf16FlyString const& name, Optional<Utf16String> const&, Optional<Utf16String> const&, Optional<Utf16FlyString> const&)
-{
-    if (name == HTML::AttributeNames::disabled)
-        update_face_disabled_state();
-}
-
-// AD-HOC: The specification states that when the disabled state of a form-associated custom element is changed,
-//         its formDisabledCallback should be enqueued. However, there are no explicit algorithmic steps for this
-//         outside of "upgrade an element". We track the disabled state and enqueue the callback when it changes.
-//         See: https://github.com/whatwg/html/issues/12169
-void FormAssociatedElement::update_face_disabled_state()
-{
-    auto& html_element = form_associated_element_to_html_element();
-    if (!html_element.is_form_associated_custom_element())
-        return;
-
-    bool is_disabled = !enabled();
-    if (is_disabled == face_rare_data().disabled_state)
-        return;
-
-    ensure_face_rare_data().disabled_state = is_disabled;
-
-    html_element.enqueue_a_form_disabled_callback_reaction(is_disabled);
+    return DOM::RustFFI::rust_html_is_submit_button(&form_associated_element_to_html_element());
 }
 
 // https://w3c.github.io/webdriver/#dfn-clear-algorithm
+// NB: libweb_rust runs the clear algorithm of a class that has one in Rust, or else the reset algorithm, which the
+//     class defines in either language, see Rust/src/html/form_controls.rs.
 void FormAssociatedElement::clear_algorithm()
 {
-    // When the clear algorithm is invoked for an element that does not define its own clear algorithm, its reset
-    // algorithm must be invoked instead.
-    reset_algorithm();
+    DOM::RustFFI::rust_html_run_clear_algorithm(&form_associated_element_to_html_element());
 }
 
 // https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#dom-fs-formaction
@@ -553,6 +291,9 @@ Utf16String FormAssociatedElement::validation_message() const
         return rare_data->custom_validity_error_message;
     }
 
+    if (suffering_from_being_missing())
+        return "Complete this required field."_utf16;
+
     // FIXME: Return more specific localized messages
     return "Invalid form"_utf16;
 }
@@ -589,21 +330,44 @@ bool FormAssociatedElement::report_validity_steps()
         // 2. If report is true, then report the problems with the constraints of this element to the user. When reporting the problem with the constraints to the user,
         //    the user agent may run the focusing steps for element, and may change the scrolling position of the document, or perform some other action that brings
         //    element to the user's attention. User agents may report more than one constraint violation, if element suffers from multiple problems at once.
-        // FIXME: Does this align with other browsers?
-        if (report && element.check_visibility({})) {
-            run_focusing_steps(&element);
-            DOM::Element::ScrollIntoViewOptions scroll_options;
-            scroll_options.block = DOM::Element::ScrollLogicalPosition::Nearest;
-            scroll_options.inline_ = DOM::Element::ScrollLogicalPosition::Nearest;
-            scroll_options.behavior = DOM::Element::ScrollBehavior::Instant;
-            element.scroll_into_view(scroll_options, nullptr);
-        }
+        if (report)
+            show_validation_message();
 
         // 3. Return false.
         return false;
     }
 
     // 2. Return true.
+    return true;
+}
+
+bool FormAssociatedElement::show_validation_message()
+{
+    auto& element = form_associated_element_to_html_element();
+    auto validation_anchor = face_rare_data().validation_anchor.ptr();
+    auto& anchor = validation_anchor ? *validation_anchor : element;
+    if (!anchor.check_visibility({}))
+        return false;
+    run_focusing_steps(&anchor);
+    // A focus handler can hide the anchor. Keep the focus decision, and omit the prompt for the hidden field.
+    if (!anchor.check_visibility({}))
+        return true;
+    DOM::Element::ScrollIntoViewOptions options;
+    options.block = DOM::Element::ScrollLogicalPosition::Nearest;
+    options.inline_ = DOM::Element::ScrollLogicalPosition::Nearest;
+    options.behavior = DOM::Element::ScrollBehavior::Instant;
+    anchor.scroll_into_view(options, nullptr);
+
+    auto& document = anchor.document();
+    auto navigable = document.navigable();
+    if (!navigable || !document.is_fully_active() || !anchor.is_connected())
+        return false;
+    auto message = element.is_form_associated_custom_element() ? face_validation_message() : validation_message();
+    if (message.is_empty())
+        return false;
+    auto rect = anchor.get_bounding_client_rect();
+    auto position = navigable->to_page_position(CSSPixelPoint { rect.left(), rect.bottom() });
+    document.page().client().page_did_show_validation_message(navigable->local_root()->id(), position, move(message));
     return true;
 }
 
@@ -819,6 +583,17 @@ void FormAssociatedElement::RareData::visit_edges(JS::Cell::Visitor& visitor)
             visitor.visit(file);
         },
         [](auto&) { });
+}
+
+void FormAssociatedTextControlElement::set_value_was_last_changed_by_user_edit(bool value)
+{
+    if (m_value_was_last_changed_by_user_edit == value)
+        return;
+    m_value_was_last_changed_by_user_edit = value;
+
+    // NB: The minlength and maxlength constraints only apply to a value that a user edit changed last, so this can
+    //     change which validity pseudo-classes match, even when the value itself stays the same.
+    CSS::Invalidation::invalidate_style_after_validity_change(text_control_to_html_element());
 }
 
 // https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#concept-textarea/input-relevant-value
@@ -1093,6 +868,11 @@ WebIDL::ExceptionOr<void> FormAssociatedTextControlElement::set_range_text(Utf16
     if (end > relevant_value_length)
         end = relevant_value_length;
 
+    // NB: Edits, undo, and redo replace text through here too, so only a call from script is a script's change. And
+    //     a replacement that leaves the value as it was doesn't change who changed it last.
+    if (the_relevant_value.substring_view(start, end - start) != replacement)
+        set_value_was_last_changed_by_user_edit(selection_source != SelectionSource::DOM);
+
     // 7. Let selection start be the current value of the selectionStart attribute.
     auto selection_start = this->selection_start();
 
@@ -1302,6 +1082,14 @@ void FormAssociatedTextControlElement::handle_insert(Utf16FlyString const& input
     auto text_node = form_associated_element_to_text_node();
     if (!text_node || !static_cast<FormAssociatedElement&>(text_control_to_html_element()).is_mutable())
         return;
+
+    // NB: A script can insert text on its own, such as with execCommand(), and that is not the user typing.
+    if (!text_control_to_html_element().document().is_inside_script_edit_on_its_own()) {
+        if (auto* input = as_if<HTMLInputElement>(text_control_to_html_element()))
+            input->user_typed_in_web_authentication_field();
+        else if (auto* textarea = as_if<HTMLTextAreaElement>(text_control_to_html_element()))
+            textarea->user_typed_in_web_authentication_field();
+    }
 
     Utf16View data_for_insertion = data;
     Optional<Utf16String> truncated_data_for_insertion;
@@ -1695,7 +1483,14 @@ void FormAssociatedTextControlElement::move_cursor_by_page(bool forward, Collaps
 #ifdef AK_OS_MACOS
     distance = max(distance, page_height - 40);
 #endif
-    move_cursor_on_lines(forward ? Layout::RustFFI::FfiTextCaretMovement::NextPage : Layout::RustFFI::FfiTextCaretMovement::PreviousPage, collapse, max(distance, 1));
+    distance = max(distance, 1);
+
+    // NB: Moving the cursor by a page scrolls the text control by the same page, so the cursor keeps its place in the
+    //     view. Extending the selection by a page only reveals its end, as any selection change does.
+    if (collapse == CollapseSelection::Yes)
+        element.set_scroll_top(element.scroll_top() + (forward ? distance : -distance));
+
+    move_cursor_on_lines(forward ? Layout::RustFFI::FfiTextCaretMovement::NextPage : Layout::RustFFI::FfiTextCaretMovement::PreviousPage, collapse, distance);
 }
 
 void FormAssociatedTextControlElement::move_cursor_to_physical_line_boundary(bool left, CollapseSelection collapse)

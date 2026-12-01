@@ -17,14 +17,16 @@
 #include <AK/OwnPtr.h>
 #include <AK/RefPtr.h>
 #include <AK/Utf16String.h>
-#include <LibGfx/Font/RasterizerData.h>
 #include <LibGfx/Font/Typeface.h>
+#include <LibGfx/RasterizerData.h>
 #include <LibGfx/ShapeFeature.h>
 
 struct hb_font_t;
 struct hb_buffer_t;
 
 namespace Gfx {
+
+struct FontRasterizerData;
 
 struct FontPixelMetrics {
     float x_height { 0 };
@@ -39,6 +41,10 @@ struct FontPixelMetrics {
 
     // Number of pixels the font recommends as extra spacing between lines.
     float line_gap { 0 };
+
+    // The average and maximum horizontal advances of the font. A font that does not give one has 0.
+    float average_character_advance { 0 };
+    float maximum_character_advance { 0 };
 };
 
 // https://learn.microsoft.com/en-us/typography/opentype/spec/os2#uswidthclass
@@ -70,8 +76,6 @@ public:
     u8 slope() const { return m_style.slope; }
     u16 weight() const { return m_style.weight; }
     u16 width() const { return m_style.width; }
-    bool contains_glyph(u32 code_point) const { return m_typeface->glyph_id_for_code_point(code_point) > 0; }
-    u32 glyph_id_for_code_point(u32 code_point) const { return m_typeface->glyph_id_for_code_point(code_point); }
     int x_height() const { return m_point_height; } // FIXME: Read from font
     float width(Utf16View const&) const;
     FlyString const& family() const { return m_typeface->family(); }
@@ -90,15 +94,13 @@ public:
     bool is_emoji_font() const;
 
     // The constants of the OpenType MATH table and the underline thickness of the post table, read on first use.
-    struct MathData;
-    MathData const& math_data() const;
 
     // Called by AtomicRefCounted when the last reference goes away.
     void will_be_destroyed() const;
 
     // What a rasterizer keeps with this font. The first call makes it.
-    template<typename T, typename Callback>
-    T& rasterizer_data(Callback make) const { return m_rasterizer_data.get<T>(make); }
+    template<typename Callback>
+    FontRasterizerData& rasterizer_data(Callback make) const { return m_rasterizer_data.get(make); }
 
 private:
     friend class Typeface;
@@ -111,15 +113,12 @@ private:
 
     hb_font_t* m_harfbuzz_font { nullptr };
 
-    RasterizerDataSlot m_rasterizer_data;
+    RasterizerDataSlot<FontRasterizerData> m_rasterizer_data;
 
     // A layout pass classifies fonts while the document thread may be doing the same to the same
     // font, so the verdict is a single atomic byte. Either winner is correct: the classification
     // reads only the face's immutable tables.
     mutable Atomic<TriState> m_is_emoji_font { TriState::Unknown };
-
-    mutable OnceFlag m_math_data_once;
-    mutable OwnPtr<MathData> m_math_data;
 
     NonnullRefPtr<Typeface const> m_typeface;
     float m_point_width { 0.0f };

@@ -9,6 +9,7 @@
 pub mod character_types;
 mod column;
 mod fast_hash;
+pub mod format;
 mod generic_lexer;
 pub mod math;
 pub mod perf_map;
@@ -74,6 +75,7 @@ const _: () = assert!(std::mem::offset_of!(Utf16StringDataHeader, hash) == 12);
 const _: () = assert!(std::mem::offset_of!(Utf16StringDataHeader, flags) == 16);
 
 /// A borrowed view of an `AK::Utf16String` or `AK::Utf16FlyString`.
+#[derive(Clone, Copy)]
 pub enum Utf16StringUnits<'a> {
     /// One byte per code unit, all of them ASCII.
     Ascii(&'a [u8]),
@@ -121,7 +123,8 @@ unsafe extern "C" {
     ) -> u8;
     fn ladybird_encode_base64_to_utf16(data: *const u8, length: usize, url: bool, omit_padding: bool) -> usize;
     fn ladybird_release_unused_allocator_memory();
-    fn ladybird_set_idle_thread_memory_release(release: extern "C" fn());
+    fn ladybird_add_idle_thread_memory_release(release: extern "C" fn());
+    fn ladybird_release_idle_thread_memory();
     fn ladybird_convert_to_decimal_exponential_form(
         value: f64,
         sign: *mut bool,
@@ -380,6 +383,18 @@ impl Utf16String {
 
     pub fn to_ascii_lowercase(&self) -> Self {
         match self.as_units() {
+            Utf16StringUnits::Ascii(units) | Utf16StringUnits::Latin1(units)
+                if !units.iter().any(u8::is_ascii_uppercase) =>
+            {
+                self.clone()
+            }
+            Utf16StringUnits::Ascii(units) if units.len() < size_of::<usize>() => {
+                let mut bytes = [0; size_of::<usize>()];
+                let bytes = &mut bytes[..units.len()];
+                bytes.copy_from_slice(units);
+                bytes.make_ascii_lowercase();
+                Self::from_short_ascii(bytes)
+            }
             Utf16StringUnits::Ascii(units) => Self::from_ascii(&units.to_ascii_lowercase()),
             Utf16StringUnits::Latin1(units) => Self::from_latin1(&units.to_ascii_lowercase()),
             Utf16StringUnits::Utf16(units) => Self::from_utf16(
@@ -397,6 +412,7 @@ impl Utf16String {
     /// Creates a string in AK's native representation from the Latin-1 bytes of `pieces` one after the other, which
     /// add up to `length` bytes, copying each piece into the string's storage directly. `is_ascii` tells whether
     /// every byte is ASCII.
+    #[inline]
     pub fn from_latin1_concatenation<'a>(
         length: usize,
         is_ascii: bool,
@@ -534,11 +550,18 @@ pub fn release_unused_allocator_memory() {
     unsafe { ladybird_release_unused_allocator_memory() }
 }
 
-/// Sets the function that a thread pool calls on a thread that goes idle. It gives back the memory that the calling
-/// thread keeps outside the allocator for its next jobs, and does nothing on a thread that keeps none.
-pub fn set_idle_thread_memory_release(release: extern "C" fn()) {
-    // SAFETY: Any thread may set the function, which stays valid for as long as the process runs.
-    unsafe { ladybird_set_idle_thread_memory_release(release) }
+/// Adds a function that a thread pool calls on a thread that goes idle (see `release_idle_thread_memory()`). It gives
+/// back the memory that the calling thread keeps outside the allocator for its next jobs, and does nothing on a thread
+/// that keeps none. Adding a function a second time does nothing.
+pub fn add_idle_thread_memory_release(release: extern "C" fn()) {
+    // SAFETY: Any thread may add a function, which stays valid for as long as the process runs.
+    unsafe { ladybird_add_idle_thread_memory_release(release) }
+}
+
+/// Calls all the functions added with `add_idle_thread_memory_release()` on the calling thread.
+pub fn release_idle_thread_memory() {
+    // SAFETY: Takes no arguments, and any thread may call it.
+    unsafe { ladybird_release_idle_thread_memory() }
 }
 
 /// Maps in, in one go, the pages of the room `vector` has past its elements for `additional` more, for writes about to

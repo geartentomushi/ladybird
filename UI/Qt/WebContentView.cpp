@@ -30,6 +30,7 @@
 #include <LibWebCommon/CSS/SystemColor.h>
 #include <LibWebCommon/UIEvents/KeyCode.h>
 #include <LibWebCommon/UIEvents/MouseButton.h>
+#include <LibWebCommon/UIEvents/PhysicalKey.h>
 #include <LibWebView/Application.h>
 #include <LibWebView/CrashReport.h>
 #include <LibWebView/Utilities.h>
@@ -64,6 +65,7 @@
 #    include "AccessibilityInterface.h"
 #endif
 
+#include <QAction>
 #include <QApplication>
 #include <QCursor>
 #include <QEvent>
@@ -72,6 +74,8 @@
 #include <QInputDevice>
 #include <QKeySequence>
 #include <QLabel>
+#include <QMainWindow>
+#include <QMenuBar>
 #include <QMimeData>
 #include <QMouseEvent>
 #include <QNativeGestureEvent>
@@ -247,24 +251,40 @@ WebContentView::WebContentView(QWidget* window, Optional<u64> hub_view_id, WebCo
         // (on Linux, AT-SPI's org.a11y.Status reports IsEnabled or ScreenReaderEnabled, which Gecko's a11y::
         // ShouldA11yBeEnabled() checks too) or has queried a window (-[QNSView activateQtAccessibility] on macOS). One
         // that turns up later gets the tree from accessibilityActiveChanged().
-        if (QAccessible::isActive())
-            fetch_accessibility_tree();
+        if (!QAccessible::isActive())
+            return;
+        // Once asked for the tree, WebContent sends every change to it, a new document's whole tree included, and sends
+        // the changes still waiting ahead of the load finishing (PageClient::page_did_finish_loading()). So the tree held
+        // is the loaded document's already: Announce the load from it rather than have the whole tree built and sent
+        // again.
+        if (m_requested_accessibility_tree) {
+            if (!m_accessibility_whole_tree_pending)
+                did_update_accessibility_tree(Vector<i64> {});
+            return;
+        }
+        fetch_accessibility_tree();
     };
     add_navigation_listener(AK::move(navigation_listener));
     QAccessible::installActivationObserver(this);
 #endif
 
-    on_accessibility_tree_received = [this](u64 sequence, auto nodes) {
+    on_accessibility_tree_received = [this](u64 sequence, auto const& tree) {
+        auto nodes = tree.decode();
+        if (nodes.is_error()) {
+            dbgln("Unable to decode the accessibility tree: {}", nodes.error());
+            return;
+        }
         m_accessibility_whole_tree_pending = false;
-        m_accessibility_manager->update_tree(AK::move(nodes), sequence);
+        m_accessibility_manager->update_tree(nodes.release_value(), sequence);
         did_update_accessibility_tree({});
     };
 
-    on_accessibility_tree_changed = [this](u64 base_sequence, u64 sequence, auto delta) {
+    on_accessibility_tree_changed = [this](u64 base_sequence, u64 sequence, auto const& encoded_delta) {
         // Once the whole tree has been asked for, every change before it arrives is to a tree this view doesn't hold.
         if (m_accessibility_whole_tree_pending)
             return;
-        auto removed_ids = m_accessibility_manager->apply_delta(delta, base_sequence, sequence);
+        auto delta = encoded_delta.decode();
+        auto removed_ids = delta.is_error() ? Optional<Vector<i64>> {} : m_accessibility_manager->apply_delta(delta.value(), base_sequence, sequence);
         if (!removed_ids.has_value()) {
             // A change to a tree this view doesn't hold (one it dropped while it didn't display the tab, e.g.), or one
             // that doesn't fit the tree it holds: Start over from the whole tree.
@@ -371,6 +391,11 @@ WebContentView::WebContentView(QWidget* window, Optional<u64> hub_view_id, WebCo
         select_dropdown_closed(selected_item_id);
     };
 
+    on_show_validation_message = [this](Gfx::IntPoint position, Utf16String const& message) {
+        if (isVisible() && this->window()->isActiveWindow())
+            show_tooltip(map_point_to_global_position(position), qstring_from_utf16_string(message), *this);
+    };
+
     on_request_select_dropdown = [this](Gfx::IntPoint content_position, i32 minimum_width, Vector<Web::HTML::SelectItem> items) {
         // NB: The view has a native window of its own, which Qt refuses as the transient parent of a popup. The
         //     dropdown opens from the top-level window instead, which can change when the tab moves to another one.
@@ -382,6 +407,11 @@ WebContentView::WebContentView(QWidget* window, Optional<u64> hub_view_id, WebCo
 
 WebContentView::~WebContentView()
 {
+#if defined(Q_OS_MACOS)
+    // An assistive technology can still hold elements of this view's accessibility tree, which goes away with it.
+    uninstall_accessibility(this);
+#endif
+
 #ifdef LADYBIRD_QT_USE_IOSURFACE_LAYER
     destroy_iosurface_layer();
 #elif defined(LADYBIRD_QT_USE_VULKAN_WINDOW)
@@ -418,6 +448,8 @@ void WebContentView::prepare_for_window_move()
     QCoreApplication::sendEvent(this, &window_about_to_change_event);
 
     destroy();
+#elif defined(LADYBIRD_QT_USE_VULKAN_WINDOW)
+    release_vulkan_window_surface_for_move();
 #endif
 }
 
@@ -434,6 +466,9 @@ void WebContentView::finish_window_move()
     install_accessibility(this);
 #    endif
     show();
+#elif defined(LADYBIRD_QT_USE_VULKAN_WINDOW)
+    if (m_vulkan_window && QGuiApplication::platformName().startsWith(QStringLiteral("wayland")))
+        schedule_vulkan_window_update();
 #endif
 }
 
@@ -766,14 +801,33 @@ static Web::UIEvents::KeyCode get_keycode_from_qt_key_event(QKeyEvent const& eve
     return Web::UIEvents::Key_Invalid;
 }
 
-static bool is_browser_reserved_shortcut(QKeyEvent const& event)
+static bool is_menu_bar_mnemonic(QKeyEvent const& event, QWidget const& window)
+{
+    if (event.modifiers() != Qt::AltModifier)
+        return false;
+
+    auto const* main_window = qobject_cast<QMainWindow const*>(&window);
+    auto const* menu_bar = main_window ? qobject_cast<QMenuBar const*>(main_window->menuWidget()) : nullptr;
+    if (!menu_bar || !menu_bar->isVisible() || menu_bar->isNativeMenuBar())
+        return false;
+
+    auto const shortcut = QKeySequence(event.keyCombination());
+
+    return any_of(menu_bar->actions(), [&](auto const* action) {
+        return action->isVisible() && action->isEnabled() && QKeySequence::mnemonic(action->text()) == shortcut;
+    });
+}
+
+static bool is_browser_reserved_shortcut(QKeyEvent const& event, QWidget const& window)
 {
     // Browser chrome shortcuts that manage tabs, windows, focus, or chrome visibility should not wait for
     // WebContent to decide whether the page wants to suppress them.
     if (event.matches(QKeySequence::StandardKey::Close)
         || event.matches(QKeySequence::StandardKey::New)
-        || event.matches(QKeySequence::StandardKey::Quit))
+        || event.matches(QKeySequence::StandardKey::Quit)
+        || is_menu_bar_mnemonic(event, window)) {
         return true;
+    }
 
     auto const modifiers = event.modifiers() & (Qt::ControlModifier | Qt::ShiftModifier | Qt::AltModifier | Qt::MetaModifier);
     auto const key = event.key();
@@ -804,6 +858,9 @@ static bool is_browser_reserved_shortcut(QKeyEvent const& event)
         return true;
 
     if (modifiers == (Qt::ControlModifier | Qt::ShiftModifier) && (key == Qt::Key_BracketLeft || key == Qt::Key_BracketRight))
+        return true;
+#else
+    if (modifiers == Qt::ControlModifier && key == Qt::Key_F4)
         return true;
 #endif
 
@@ -2453,10 +2510,21 @@ void WebContentView::update_cursor(Gfx::Cursor cursor)
         case Gfx::StandardCursor::DragCopy:
             setCursor(Qt::DragCopyCursor);
             break;
+        case Gfx::StandardCursor::DragLink:
+            setCursor(Qt::DragLinkCursor);
+            break;
         case Gfx::StandardCursor::Move:
-            setCursor(Qt::DragMoveCursor);
+            setCursor(Qt::SizeAllCursor);
             break;
         case Gfx::StandardCursor::Wait:
+#ifdef AK_OS_MACOS
+            // NB: macOS has no native wait cursor for apps, and Qt draws its own image for Qt::WaitCursor there.
+            setCursor(Qt::BusyCursor);
+#else
+            setCursor(Qt::WaitCursor);
+#endif
+            break;
+        case Gfx::StandardCursor::Progress:
             setCursor(Qt::BusyCursor);
             break;
         case Gfx::StandardCursor::Disallowed:
@@ -2619,7 +2687,14 @@ bool WebContentView::event(QEvent* event)
 
     if (event->type() == QEvent::ShortcutOverride) {
         auto* key_event = static_cast<QKeyEvent*>(event);
-        if (is_browser_reserved_shortcut(*key_event)) {
+        if (is_browser_reserved_shortcut(*key_event, *window())) {
+            event->ignore();
+            return false;
+        }
+
+        // Qt has no shortcuts for keys it cannot map, so there is nothing to override. Accepting one anyway can keep the
+        // platform from handling the key press as a system shortcut.
+        if (key_event->key() == Qt::Key_unknown) {
             event->ignore();
             return false;
         }
@@ -2766,6 +2841,21 @@ struct KeyData : Web::BrowserInputData {
     NonnullOwnPtr<QKeyEvent> event;
 };
 
+static Web::UIEvents::KeyCode get_physical_key_from_qt_key_event(QKeyEvent const& event)
+{
+#if defined(AK_OS_MACOS)
+    return Web::UIEvents::physical_key_from_macos_virtual_key(event.nativeVirtualKey());
+#elif defined(AK_OS_WINDOWS)
+    return Web::UIEvents::physical_key_from_scan_code(event.nativeScanCode());
+#else
+    // NB: Qt reports an XKB keycode here, which is the evdev key code plus 8.
+    auto keycode = event.nativeScanCode();
+    if (keycode < 8)
+        return Web::UIEvents::KeyCode::Key_Invalid;
+    return Web::UIEvents::physical_key_from_scan_code(keycode - 8);
+#endif
+}
+
 void WebContentView::enqueue_native_event(Web::KeyEvent::Type type, QKeyEvent const& event)
 {
     auto keycode = get_keycode_from_qt_key_event(event);
@@ -2790,6 +2880,7 @@ void WebContentView::enqueue_native_event(Web::KeyEvent::Type type, QKeyEvent co
     };
 
     auto web_event = to_web_event();
+    web_event.physical_key = get_physical_key_from_qt_key_event(event);
 #ifdef AK_OS_MACOS
     if (type == Web::KeyEvent::Type::KeyDown) {
         auto binding = m_native_text_editing_bindings.commands_for_key_event(event);

@@ -32,6 +32,7 @@ pub type Gfx_IntRect = libgfx_rust::IntRect;
 pub type Gfx_FloatRect = libgfx_rust::FloatRect;
 pub type Gfx_Color = libgfx_rust::Color;
 pub type Compositing_VisualContextTree = Arc<VisualContextTree>;
+pub type Compositing_RasterInsideContext = crate::display_list::raster_inside_context::RasterInsideContext;
 pub type Compositing_ScrollStateSnapshot = crate::scrolling::ScrollStateSnapshot;
 pub type Compositing_DisplayList = SharedDisplayList;
 pub type Compositing_LayerPlan = LayerPlanOnWire;
@@ -173,6 +174,7 @@ include!(concat!(env!("OUT_DIR"), "/KeyCode.rs"));
 include!(concat!(env!("OUT_DIR"), "/MouseButton.rs"));
 include!(concat!(env!("OUT_DIR"), "/TextEditingCommand.rs"));
 include!(concat!(env!("OUT_DIR"), "/Types.rs"));
+include!(concat!(env!("OUT_DIR"), "/UIOverlays.rs"));
 
 include!(concat!(env!("OUT_DIR"), "/CompositorControlServerEndpoint.rs"));
 include!(concat!(env!("OUT_DIR"), "/CompositorPresentationClientEndpoint.rs"));

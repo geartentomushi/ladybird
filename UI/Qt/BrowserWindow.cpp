@@ -12,6 +12,7 @@
 #include <AK/Platform.h>
 #include <AK/StdLibExtras.h>
 #include <AK/TypeCasts.h>
+#include <AK/Vector.h>
 #include <LibCore/BrowserVersion.h>
 #include <LibCore/EventLoop.h>
 #include <LibWebView/Application.h>
@@ -45,9 +46,11 @@
 #include <QApplication>
 #include <QContextMenuEvent>
 #include <QCursor>
+#include <QFocusEvent>
 #include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QIcon>
+#include <QKeyEvent>
 #include <QLabel>
 #include <QMenuBar>
 #include <QMouseEvent>
@@ -68,8 +71,6 @@
 
 namespace Ladybird {
 
-static constexpr auto AUDIO_STATE_BUTTON_POSITION = QTabBar::LeftSide;
-static constexpr auto TAB_CLOSE_BUTTON_POSITION = QTabBar::RightSide;
 static constexpr int LADYBIRD_MENU_WIDTH = 280;
 static constexpr int WINDOW_RESIZE_BORDER_WIDTH = 6;
 static constexpr int WINDOW_RESIZE_CORNER_WIDTH = WINDOW_RESIZE_BORDER_WIDTH * 2;
@@ -503,6 +504,8 @@ void BrowserWindow::initialize_application_actions()
     addAction(application.toggle_bookmark_bar_action());
     addAction(application.toggle_sidebar_action());
     addAction(application.open_location_action());
+    addAction(application.navigate_back_action());
+    addAction(application.navigate_forward_action());
     addAction(application.reload_action());
     addAction(application.reload_bypassing_cache_action());
     addAction(application.find_in_page_action());
@@ -513,23 +516,46 @@ void BrowserWindow::initialize_application_actions()
     addAction(application.reset_zoom_action());
     addAction(application.quit_action());
 
-    for (int i = 0; i < 8; ++i) {
-        new QShortcut(QKeySequence(Qt::CTRL | static_cast<Qt::Key>(Qt::Key_1 + i)), this, [this, i]() {
+    // On Linux, Alt+number is the conventional shortcut for selecting a tab.
+    Vector<Qt::KeyboardModifier, 2> tab_selection_modifiers { Qt::ControlModifier };
+#if !defined(AK_OS_MACOS) && !defined(AK_OS_WINDOWS)
+    tab_selection_modifiers.append(Qt::AltModifier);
+#endif
+
+    for (auto modifier : tab_selection_modifiers) {
+        for (int i = 0; i < 8; ++i) {
+            new QShortcut(QKeySequence(modifier | static_cast<Qt::Key>(Qt::Key_1 + i)), this, [this, i]() {
+                if (m_tabs_container->count() > 1)
+                    m_tabs_container->set_current_index(min(i, m_tabs_container->count() - 1));
+            });
+        }
+
+        new QShortcut(QKeySequence(modifier | Qt::Key_9), this, [this]() {
             if (m_tabs_container->count() > 1)
-                m_tabs_container->set_current_index(min(i, m_tabs_container->count() - 1));
+                m_tabs_container->set_current_index(m_tabs_container->count() - 1);
         });
     }
-
-    new QShortcut(QKeySequence(Qt::CTRL | Qt::Key_9), this, [this]() {
-        if (m_tabs_container->count() > 1)
-            m_tabs_container->set_current_index(m_tabs_container->count() - 1);
-    });
 }
 
 void BrowserWindow::initialize_application_menu()
 {
     setMenuBar(Application::the().create_application_menu_bar(Application::ForBrowserWindow::Yes));
     menuBar()->setObjectName("LadybirdMenuBar");
+
+#if defined(AK_OS_MACOS)
+    // Like any Mac app's Window menu, this one sits before the Help menu, and AppKit adds its own window commands to it.
+    auto* window_menu = new QMenu("&Window", menuBar());
+    menuBar()->insertMenu(Application::the().help_menu()->menuAction(), window_menu);
+
+    auto* minimize_action = window_menu->addAction("Minimize");
+    minimize_action->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_M));
+    connect(minimize_action, &QAction::triggered, this, [this] { showMinimized(); });
+
+    auto* zoom_action = window_menu->addAction("Zoom");
+    connect(zoom_action, &QAction::triggered, this, [this] { toggle_window_maximized(); });
+
+    register_windows_menu(*window_menu, *this);
+#endif
 
     create_menu_bar_window_controls();
     update_menu_bar_visibility();
@@ -1247,14 +1273,7 @@ void BrowserWindow::discard_tab(Tab& tab)
             other_tab->did_replace_tab(tab, *discarded_tab);
     }
 
-    // NB: The tab bar only hides a tab button that another takes the place of, and the old one refers to the old tab.
     uninitialize_tab(&tab);
-    auto* tab_bar = m_tabs_container->tab_bar();
-    if (auto* close_button = tab_bar->tabButton(index, TAB_CLOSE_BUTTON_POSITION)) {
-        tab_bar->setTabButton(index, TAB_CLOSE_BUTTON_POSITION, nullptr);
-        close_button->deleteLater();
-    }
-
     m_tabs_container->replace_tab(index, discarded_tab);
     initialize_tab(discarded_tab);
     tab_title_changed(index, discarded_tab->title());
@@ -1408,6 +1427,17 @@ void BrowserWindow::update_chrome_style()
         m_ladybird_menu_zoom_row->update_style();
 }
 
+void BrowserWindow::initialize_tab_buttons(Tab* tab)
+{
+    auto index = m_tabs_container->index_of(tab);
+    m_tabs_container->set_tab_icon(index, tab->tab_icon());
+
+    // A pinned tab has no close button.
+    m_tabs_container->tab_bar()->set_tab_close_button(index, tab->is_pinned() ? nullptr : create_tab_close_button(*tab));
+    m_tabs_container->update_tab_button_visibility();
+    update_tab_audio_button(*tab);
+}
+
 TabBarButton* BrowserWindow::create_tab_close_button(Tab& tab)
 {
     auto* close_button = new TabBarButton(create_chrome_icon(ChromeIcon::TabClose, Theme::chrome_palette(*this)), TabBarButton::Role::Close);
@@ -1419,46 +1449,24 @@ TabBarButton* BrowserWindow::create_tab_close_button(Tab& tab)
     return close_button;
 }
 
-void BrowserWindow::initialize_tab_buttons(Tab* tab)
-{
-    auto index = m_tabs_container->index_of(tab);
-    m_tabs_container->set_tab_icon(index, tab->tab_icon());
-
-    // A pinned tab has no close button.
-    m_tabs_container->tab_bar()->setTabButton(index, TAB_CLOSE_BUTTON_POSITION, tab->is_pinned() ? nullptr : create_tab_close_button(*tab));
-    m_tabs_container->update_tab_button_visibility();
-    update_tab_audio_button(*tab);
-}
-
 void BrowserWindow::update_tab_close_button(Tab& tab)
 {
     auto index = m_tabs_container->index_of(&tab);
     if (index < 0)
         return;
 
-    auto* tab_bar = m_tabs_container->tab_bar();
-    auto* close_button = tab_bar->tabButton(index, TAB_CLOSE_BUTTON_POSITION);
-    if (tab.is_pinned() && close_button) {
-        tab_bar->setTabButton(index, TAB_CLOSE_BUTTON_POSITION, nullptr);
-        close_button->deleteLater();
-    } else if (!tab.is_pinned() && !close_button) {
-        tab_bar->setTabButton(index, TAB_CLOSE_BUTTON_POSITION, create_tab_close_button(tab));
-    }
+    m_tabs_container->tab_bar()->set_tab_close_button(index, tab.is_pinned() ? nullptr : create_tab_close_button(tab));
     m_tabs_container->update_tab_button_visibility();
 }
 
 void BrowserWindow::update_tab_button_icons()
 {
     for (int index = 0; index < m_tabs_container->count(); ++index) {
-        if (auto* button = m_tabs_container->tab_bar()->tabButton(index, TAB_CLOSE_BUTTON_POSITION)) {
-            if (auto* tab_bar_button = qobject_cast<TabBarButton*>(button))
-                tab_bar_button->setIcon(create_chrome_icon(ChromeIcon::TabClose, Theme::chrome_palette(*this)));
-        }
+        if (auto* button = m_tabs_container->tab_bar()->tab_close_button(index))
+            button->setIcon(create_chrome_icon(ChromeIcon::TabClose, Theme::chrome_palette(*this)));
 
-        if (auto* button = m_tabs_container->tab_bar()->tabButton(index, AUDIO_STATE_BUTTON_POSITION)) {
-            if (auto* tab_bar_button = qobject_cast<TabBarButton*>(button))
-                tab_bar_button->setIcon(icon_for_page_mute_state(*m_tabs_container->tab(index)));
-        }
+        if (auto* button = m_tabs_container->tab_bar()->tab_audio_button(index))
+            button->setIcon(icon_for_page_mute_state(*m_tabs_container->tab(index)));
     }
 }
 
@@ -1500,9 +1508,93 @@ void BrowserWindow::create_menu_bar_window_controls()
     }
 }
 
+void BrowserWindow::handle_menu_bar_event(QWidget& widget, QEvent& event)
+{
+    switch (event.type()) {
+    case QEvent::ShortcutOverride:
+    case QEvent::KeyPress: {
+        // WebContentView sends unhandled keys to its parent after the page has seen them.
+        if (!event.spontaneous())
+            break;
+
+        auto const& key_event = static_cast<QKeyEvent const&>(event);
+        if (key_event.key() != Qt::Key_Alt) {
+            // A shortcut can consume the key press, so cancel the Alt tap on ShortcutOverride as well.
+            m_alt_key_pressed_alone = false;
+        } else if (event.type() == QEvent::KeyPress && !key_event.isAutoRepeat()) {
+            m_alt_key_pressed_alone = key_event.modifiers() == Qt::AltModifier && !QApplication::activePopupWidget();
+        }
+
+        break;
+    }
+
+    case QEvent::KeyRelease: {
+        if (!event.spontaneous())
+            break;
+
+        auto const& key_event = static_cast<QKeyEvent const&>(event);
+        if (key_event.key() != Qt::Key_Alt || key_event.isAutoRepeat() || !exchange(m_alt_key_pressed_alone, false))
+            break;
+        if (key_event.modifiers() != Qt::NoModifier)
+            break;
+
+        if (m_menu_bar_temporarily_visible) {
+            QTimer::singleShot(0, this, &BrowserWindow::hide_temporary_menu_bar);
+        } else if (menuBar()->isHidden()) {
+            // Qt has already chosen the recipient of this release. Focus the bar before it routes the next key.
+            reveal_menu_bar_temporarily();
+        }
+
+        break;
+    }
+
+    case QEvent::MouseButtonPress:
+    case QEvent::MouseButtonDblClick:
+        m_alt_key_pressed_alone = false;
+        if (m_menu_bar_temporarily_visible && &widget != menuBar() && !menuBar()->isAncestorOf(&widget))
+            QTimer::singleShot(0, this, &BrowserWindow::hide_temporary_menu_bar);
+        break;
+
+    case QEvent::FocusOut:
+        if (m_menu_bar_temporarily_visible && &widget == menuBar() && static_cast<QFocusEvent const&>(event).reason() != Qt::PopupFocusReason)
+            QTimer::singleShot(0, this, &BrowserWindow::hide_temporary_menu_bar);
+        break;
+
+    default:
+        break;
+    }
+}
+
+void BrowserWindow::reveal_menu_bar_temporarily()
+{
+    if (!isActiveWindow() || isFullScreen() || QApplication::activePopupWidget() || !menuBar()->isHidden() || menuBar()->isNativeMenuBar())
+        return;
+
+    m_focus_before_menu_bar = focusWidget();
+    m_menu_bar_temporarily_visible = true;
+    update_menu_bar_visibility();
+
+    // Qt only tracks Alt while the menu bar is visible. Replay the events it uses to enter keyboard navigation.
+    QKeyEvent shortcut_override(QEvent::ShortcutOverride, Qt::Key_Alt, Qt::NoModifier);
+    QApplication::sendEvent(this, &shortcut_override);
+    QKeyEvent key_release(QEvent::KeyRelease, Qt::Key_Alt, Qt::AltModifier);
+    QApplication::sendEvent(this, &key_release);
+}
+
+void BrowserWindow::hide_temporary_menu_bar()
+{
+    if (!exchange(m_menu_bar_temporarily_visible, false))
+        return;
+
+    if (auto previous_focus = exchange(m_focus_before_menu_bar, {}); previous_focus && previous_focus->window() == this && focusWidget() == menuBar())
+        previous_focus->setFocus(Qt::MenuBarFocusReason);
+
+    update_menu_bar_visibility();
+}
+
 void BrowserWindow::update_menu_bar_visibility()
 {
-    auto show_menu_bar = show_menu_bar_option_available() && Application::settings().appearance().show_menu_bar;
+    auto show_menu_bar = show_menu_bar_option_available() && (Application::settings().appearance().show_menu_bar || m_menu_bar_temporarily_visible);
 
     // Update the controls first so the menu bar measures its corner widgets with the controls visible when shown.
     if (m_menu_bar_window_controls)
@@ -1611,24 +1703,22 @@ void BrowserWindow::update_tab_audio_button(Tab& tab)
     auto* tab_bar = m_tabs_container->tab_bar();
     auto shows_playing_audio = tab.is_loaded() && tab.view().tab_indicator_visible(WebView::TabIndicator::PlayingAudio);
 
+    auto* button = tab_bar->tab_audio_button(index);
     if (!tab.is_loaded() || (!shows_playing_audio && tab.view().page_mute_state() == Web::HTML::MuteState::Unmuted)) {
-        // The tab bar only hides the button it lets go of.
-        if (auto* button = tab_bar->tabButton(index, AUDIO_STATE_BUTTON_POSITION)) {
-            button->deleteLater();
-            tab_bar->setTabButton(index, AUDIO_STATE_BUTTON_POSITION, nullptr);
+        if (button) {
+            tab_bar->set_tab_audio_button(index, nullptr);
             m_tabs_container->update_tab_button_visibility();
         }
         return;
     }
 
-    auto* button = qobject_cast<TabBarButton*>(tab_bar->tabButton(index, AUDIO_STATE_BUTTON_POSITION));
     if (!button) {
         button = new TabBarButton(icon_for_page_mute_state(tab), TabBarButton::Role::Audio);
         button->setObjectName("LadybirdAudioState");
         connect(button, &QPushButton::clicked, this, [&tab]() {
             tab.view().toggle_page_mute_state();
         });
-        tab_bar->setTabButton(index, AUDIO_STATE_BUTTON_POSITION, button);
+        tab_bar->set_tab_audio_button(index, button);
         m_tabs_container->update_tab_button_visibility();
     }
     button->setIcon(icon_for_page_mute_state(tab));
@@ -1827,6 +1917,8 @@ bool BrowserWindow::event(QEvent* event)
         });
     } else if (event->type() == QEvent::WindowDeactivate || event->type() == QEvent::Hide) {
         clear_resize_cursor();
+        m_alt_key_pressed_alone = false;
+        hide_temporary_menu_bar();
     }
 
     return QMainWindow::event(event);
@@ -1837,6 +1929,8 @@ bool BrowserWindow::eventFilter(QObject* object, QEvent* event)
     auto* widget = as_if<QWidget>(object);
     if (!widget || widget->window() != this)
         return QMainWindow::eventFilter(object, event);
+    if constexpr (show_menu_bar_option_available())
+        handle_menu_bar_event(*widget, *event);
     if (!has_chrome_in_titlebar())
         return QMainWindow::eventFilter(object, event);
 
@@ -2068,6 +2162,10 @@ void BrowserWindow::changeEvent(QEvent* event)
         update_menu_bar_window_control_icons();
         update_tab_button_icons();
     } else if (event->type() == QEvent::WindowStateChange) {
+        if (isFullScreen()) {
+            m_alt_key_pressed_alone = false;
+            hide_temporary_menu_bar();
+        }
         update_menu_bar_visibility();
         update_menu_bar_window_control_icons();
         m_tabs_container->update_window_button_icons();
@@ -2091,14 +2189,23 @@ void BrowserWindow::changeEvent(QEvent* event)
 
 void BrowserWindow::appearance_changed()
 {
-    SystemAppearance::the().apply_interface_theme(Application::settings().appearance().interface_theme);
-    SystemAppearance::the().apply_color_theme(Application::settings().appearance().color_theme);
-    update_menu_bar_visibility();
+    auto const& appearance = Application::settings().appearance();
+    SystemAppearance::the().apply_interface_theme(appearance.interface_theme);
+    SystemAppearance::the().apply_color_theme(appearance.color_theme);
 
+    update_menu_bar_visibility();
+    m_tabs_container->update_toolbar_button_visibility();
     m_tabs_container->update_bookmarks_bar_visibility();
+
     for_each_tab([](Tab& tab) {
         tab.view().update_palette();
     });
+}
+
+void BrowserWindow::new_tab_page_url_changed()
+{
+    if (Application::settings().appearance().show_bookmarks_bar == WebView::ShowBookmarksBar::OnNewTabPage)
+        m_tabs_container->update_bookmarks_bar_visibility();
 }
 
 void BrowserWindow::config_variable_changed(WebView::ConfigVariableID variable)

@@ -11,25 +11,24 @@
 #include <AK/Noncopyable.h>
 #include <AK/Vector.h>
 #include <AK/Weakable.h>
+#include <LibFetch/Fetch/Engine/FetchEngineRecord.h>
+#include <LibFetch/Fetch/Engine/Ids.h>
+#include <LibFetch/Fetch/Infrastructure/FetchControllerToken.h>
 #include <LibGC/Function.h>
 #include <LibGC/Ptr.h>
 #include <LibGC/Root.h>
+#include <LibGC/Weak.h>
 #include <LibWeb/Export.h>
-#include <LibWeb/Fetch/Engine/FetchEngineRecord.h>
-#include <LibWeb/Fetch/Engine/Ids.h>
-#include <LibWeb/Fetch/Infrastructure/FetchControllerToken.h>
 #include <LibWeb/Forward.h>
 
 namespace Web::Fetch::Infrastructure {
 
-// The fetch controllers of one agent, by token. Nothing in it keeps them alive but the main fetch steps it defers.
+// Tracks one agent's controllers by token and roots each started fetch's controller until the fetch ends.
 class WEB_API FetchControllerRegistry : public Weakable<FetchControllerRegistry> {
     AK_MAKE_NONCOPYABLE(FetchControllerRegistry);
     AK_MAKE_NONMOVABLE(FetchControllerRegistry);
 
 public:
-    using DeferredMainFetchSteps = GC::Function<void(NonnullRefPtr<Engine::FetchEngineRecord>)>;
-
     FetchControllerRegistry();
 
     [[nodiscard]] FetchControllerToken add(Badge<FetchController>, FetchController&);
@@ -39,14 +38,17 @@ public:
 
     [[nodiscard]] Vector<GC::Root<FetchController>> controllers() const;
 
-    // Keeps main fetch's in-parallel steps alive while they wait to be taken.
-    [[nodiscard]] Engine::FetchId defer_main_fetch_steps(GC::Ref<DeferredMainFetchSteps> steps);
-    [[nodiscard]] GC::Root<DeferredMainFetchSteps> take_deferred_main_fetch_steps(Engine::FetchId);
+    // Keeps the controller of a fetch that has started alive until the fetch is released.
+    void root_fetch(Engine::FetchId, GC::Ref<FetchController>);
+    // Does nothing for a fetch it does not root.
+    void release_fetch(Engine::FetchId);
+    [[nodiscard]] bool roots(FetchControllerToken) const;
 
 private:
     u64 m_id { 0 };
-    HashMap<u64, GC::RawPtr<FetchController>> m_controllers;
-    HashMap<Engine::FetchId, GC::Root<DeferredMainFetchSteps>> m_deferred_main_fetch_steps;
+    HashMap<u64, GC::Weak<FetchController>> m_controllers;
+
+    HashMap<Engine::FetchId, GC::Root<FetchController>> m_rooted_fetches;
 };
 
 }

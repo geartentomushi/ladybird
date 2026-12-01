@@ -761,7 +761,10 @@ class SiteSmokeTests(unittest.TestCase):
             ):
                 self.assertEqual(smoke.run_gate(args, output, {"revision": "baseline"}), 2)
             build.assert_called_once()
-            validate.assert_called_once_with(args.baseline_webdriver, smoke.ROOT / "Build/release/bin/WebDriver")
+            expected_driver = smoke.ROOT / "Build/release/bin/ladybird-driver"
+            if not expected_driver.is_file():
+                expected_driver = smoke.ROOT / "Build/release/bin/WebDriver"
+            validate.assert_called_once_with(args.baseline_webdriver, expected_driver)
             self.assertIn("Contaminated SiteSmoke baseline", errors.getvalue())
             report = json.loads((output / "gate-summary.json").read_text())
             self.assertFalse(report["passed"])

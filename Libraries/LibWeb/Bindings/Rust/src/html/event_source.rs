@@ -60,7 +60,6 @@ enum ReadyState {
 
 // https://html.spec.whatwg.org/multipage/server-sent-events.html#eventsource
 #[derive(Trace)]
-#[gc(crate = libjs_rust)]
 pub(crate) struct EventSource {
     event_target: CppEventTarget,
     realm: Gc<Realm>,
@@ -684,7 +683,6 @@ impl EventSource {
             event_init,
             Some(origin.clone()),
         );
-        event.event().set_is_trusted(true);
 
         // 7. Set the data buffer and the event type buffer to the empty string.
         event_type.clear();

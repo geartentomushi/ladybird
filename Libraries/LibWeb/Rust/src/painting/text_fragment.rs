@@ -6,6 +6,7 @@
 
 use crate::css::css_pixels::CssPixelRect;
 use crate::css::css_pixels::CssPixels;
+use crate::layout::inline_content::ClusterGeometry;
 use crate::layout::node_data::NodeSlotId;
 use crate::layout::node_facts;
 use crate::painting::paint_read::PaintRead;
@@ -80,6 +81,12 @@ pub(crate) fn is_horizontal(fragment: &FragmentRecord) -> bool {
     fragment.writing_mode == crate::css::css_enums::writing_mode::HORIZONTAL_TB
 }
 
+/// Whether the inline axis of a vertical fragment runs upwards, as in sideways-lr, whose glyphs are turned a quarter
+/// turn counterclockwise: Its text starts at the bottom of the fragment, and the line-over side is on the left.
+pub(crate) fn runs_upwards(fragment: &FragmentRecord) -> bool {
+    fragment.writing_mode == crate::css::css_enums::writing_mode::SIDEWAYS_LR
+}
+
 fn primary_size(rect: CssPixelRect, horizontal: bool) -> CssPixels {
     if horizontal { rect.width } else { rect.height }
 }
@@ -108,7 +115,18 @@ pub(crate) fn range_rect(
         start_offset_in_code_units,
         end_offset_in_code_units,
     ) {
-        Some(offsets) => rect_for_selection_offsets(layout_arena, fragment, offsets),
+        Some(offsets) => {
+            // CSSOM geometry measures rendered text. Selection painting can extend into trimmed whitespace.
+            let length = fragment.length_in_code_units;
+            rect_for_selection_offsets(
+                layout_arena,
+                fragment,
+                SelectionOffsets {
+                    start: offsets.start.min(length),
+                    end: offsets.end.min(length),
+                },
+            )
+        }
         None => CssPixelRect::default(),
     }
 }
@@ -261,21 +279,23 @@ pub(crate) fn for_each_dom_offset_x(
     let Some(rendered_text) = layout_arena.rendered_text(fragment.layout_node) else {
         return;
     };
-    let geometry = run.cluster_geometry();
     let length = fragment.length_in_code_units;
     let x = absolute_rect(layout_arena, fragment).x.to_float();
-    rendered_text.for_each_rendered_text_offset_of_dom_offsets(
-        fragment.dom_start_offset_in_node,
-        fragment.dom_end_offset_in_node,
-        crate::layout::RenderedTextBoundary::End,
-        |dom_offset, rendered_offset| {
-            let offset_in_fragment = rendered_offset.clamp(fragment.start, fragment.start + length) - fragment.start;
-            let inline_x = geometry
-                .x_for_offset(offset_in_fragment, true)
-                .unwrap_or_else(|| geometry.end_x(length));
-            callback(dom_offset, x + inline_x);
-        },
-    );
+    run.with_cluster_geometry(|geometry| {
+        rendered_text.for_each_rendered_text_offset_of_dom_offsets(
+            fragment.dom_start_offset_in_node,
+            fragment.dom_end_offset_in_node,
+            crate::layout::RenderedTextBoundary::End,
+            |dom_offset, rendered_offset| {
+                let offset_in_fragment =
+                    rendered_offset.clamp(fragment.start, fragment.start + length) - fragment.start;
+                let inline_x = geometry
+                    .x_for_offset(offset_in_fragment, true)
+                    .unwrap_or_else(|| geometry.end_x(length));
+                callback(dom_offset, x + inline_x);
+            },
+        );
+    });
 }
 
 pub(crate) fn rect_for_selection_offsets(
@@ -288,8 +308,21 @@ pub(crate) fn rect_for_selection_offsets(
 
 fn rect_for_selection_offsets_of_fragment_at(
     fragment: &FragmentRecord,
+    rect: CssPixelRect,
+    offsets: SelectionOffsets,
+) -> CssPixelRect {
+    rect_for_selection_offsets_in_geometry(fragment, rect, offsets, || {
+        fragment.glyph_run.as_ref().map(|run| run.cluster_geometry())
+    })
+}
+
+/// Like `rect_for_selection_offsets()`, for the fragment at `rect`, with `geometry` giving the geometry of its glyph run
+/// when the offsets need it.
+pub(crate) fn rect_for_selection_offsets_in_geometry<'geometry>(
+    fragment: &FragmentRecord,
     mut rect: CssPixelRect,
     offsets: SelectionOffsets,
+    geometry: impl FnOnce() -> Option<&'geometry ClusterGeometry>,
 ) -> CssPixelRect {
     let horizontal = is_horizontal(fragment);
     let length = fragment.length_in_code_units;
@@ -303,8 +336,8 @@ fn rect_for_selection_offsets_of_fragment_at(
         pixel_offset = CssPixels::from_raw(0);
         pixel_width = primary_size(rect, horizontal);
     } else {
-        let (left, right) = fragment.glyph_run.as_ref().map_or((0.0, 0.0), |run| {
-            run.cluster_geometry().range_extent(start_in_text, end_in_text, length)
+        let (left, right) = geometry().map_or((0.0, 0.0), |geometry| {
+            geometry.range_extent(start_in_text, end_in_text, length)
         });
         pixel_offset = CssPixels::nearest_value_for_f32(left);
         pixel_width = CssPixels::nearest_value_for_f32(right - left);
@@ -330,6 +363,9 @@ fn rect_for_selection_offsets_of_fragment_at(
     if horizontal {
         rect.x += pixel_offset;
         rect.width = pixel_width;
+    } else if runs_upwards(fragment) {
+        rect.y = rect.bottom() - pixel_offset - pixel_width;
+        rect.height = pixel_width;
     } else {
         rect.y += pixel_offset;
         rect.height = pixel_width;
@@ -361,6 +397,13 @@ pub(crate) fn glyph_rect_of_fragment_at(
             rect.y + fragment.baseline + pixel(glyph.y),
             pixel(glyph.width),
             pixel(glyph.height),
+        )
+    } else if runs_upwards(fragment) {
+        CssPixelRect::new(
+            rect.x + fragment.baseline + pixel(glyph.y),
+            rect.bottom() - pixel(glyph.x + glyph.width),
+            pixel(glyph.height),
+            pixel(glyph.width),
         )
     } else {
         CssPixelRect::new(
@@ -417,6 +460,9 @@ pub(crate) fn rects_for_selection_offsets(
             if horizontal {
                 piece.x = origin.x + offset;
                 piece.width = size;
+            } else if runs_upwards(fragment) {
+                piece.y = origin.bottom() - offset - size;
+                piece.height = size;
             } else {
                 piece.y = origin.y + offset;
                 piece.height = size;
@@ -474,6 +520,8 @@ pub(crate) fn index_in_node_for_point(
     let rect = absolute_rect(layout_arena, fragment);
     let x = if is_horizontal(fragment) {
         (position.x - rect.x).to_float()
+    } else if runs_upwards(fragment) {
+        (rect.bottom() - position.y).to_float()
     } else {
         (position.y - rect.y).to_float()
     };

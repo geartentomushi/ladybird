@@ -42,7 +42,7 @@ fn take_over_transport(_: &str) -> Result<Transport> {
     unsafe { std::env::remove_var("SOCKET_TAKEOVER") };
     // NB: The Browser gave this process its end of a connected socket, which nothing else here owns.
     let socket = unsafe { UnixStream::from_raw_fd(fd) };
-    Ok(Transport::new(socket)?)
+    Ok(Transport::new(socket.into())?)
 }
 
 #[cfg(windows)]
@@ -106,7 +106,7 @@ pub unsafe extern "C" fn webrtc_client_run(
     match run(mach_server_name, network_access) {
         Ok(()) => 0,
         Err(error) => {
-            eprintln!("WebRTCClient: {error:#}");
+            ak::warnln!("WebRTCClient: {error:#}");
             1
         }
     }

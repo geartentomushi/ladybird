@@ -28,6 +28,7 @@
 #include <LibWebView/BrowserProcess.h>
 #include <LibWebView/CanonicalTraversable.h>
 #include <LibWebView/CrashReport.h>
+#include <LibWebView/CrashReportOutbox.h>
 #include <LibWebView/CrashReportStore.h>
 #include <LibWebView/FaviconStore.h>
 #include <LibWebView/HistoryStore.h>
@@ -40,8 +41,8 @@
 #    include <AK/AtomicRefCounted.h>
 #    include <LibCore/MachPort.h>
 #    include <LibIPC/MachBootstrapListener.h>
+#    include <LibIPC/Transport.h>
 #    include <LibIPC/TransportBootstrapMach.h>
-#    include <LibIPC/TransportMachPort.h>
 #    include <LibWebView/MediaSessionPlatformBackendMacOS.h>
 #    include <LibWebView/NotificationBackendMacOS.h>
 #    include <mach/mach.h>
@@ -49,6 +50,7 @@
 #    include <LibWebView/NotificationBackendFreedesktop.h>
 #endif
 #include <LibWebView/NoOpNotificationBackend.h>
+#include <LibWebView/SystemDescription.h>
 #include <LibWebView/Translator.h>
 #include <LibWebView/URL.h>
 #include <LibWebView/Utilities.h>
@@ -126,6 +128,7 @@
 #include <QScreen>
 #include <QShortcut>
 #include <QStandardPaths>
+#include <QStringDecoder>
 #include <QTimer>
 
 #if defined(AK_OS_MACOS)
@@ -418,7 +421,13 @@ public:
         update_reopen_recently_closed_action();
 
         m_close_current_tab_action = make_action("&Close Current Tab");
-        m_close_current_tab_action->setShortcuts(QKeySequence::keyBindings(QKeySequence::StandardKey::Close));
+        auto close_tab_shortcuts = QKeySequence::keyBindings(QKeySequence::StandardKey::Close);
+#if !defined(AK_OS_MACOS)
+        QKeySequence control_f4(Qt::CTRL | Qt::Key_F4);
+        if (!close_tab_shortcuts.contains(control_f4))
+            close_tab_shortcuts.append(control_f4);
+#endif
+        m_close_current_tab_action->setShortcuts(close_tab_shortcuts);
         QObject::connect(m_close_current_tab_action, &QAction::triggered, this, []() {
             auto* tab = Application::the().active_tab();
             if (!tab)
@@ -495,6 +504,8 @@ public:
         m_toggle_bookmark_bar_action = create_application_action(*m_application_widget, Application::bookmarks().toggle_bookmark_bar_action(), IncludeActionIcon::No);
         m_toggle_sidebar_action = create_application_action(*m_application_widget, application.toggle_vertical_tabs_expanded_action(), IncludeActionIcon::No);
 
+        m_navigate_back_action = create_application_action(*m_application_widget, application.navigate_back_action(), IncludeActionIcon::No);
+        m_navigate_forward_action = create_application_action(*m_application_widget, application.navigate_forward_action(), IncludeActionIcon::No);
         m_reload_action = create_application_action(*m_application_widget, application.reload_action(), IncludeActionIcon::No);
         m_reload_bypassing_cache_action = create_application_action(*m_application_widget, application.reload_bypassing_cache_action(), IncludeActionIcon::No);
 
@@ -540,6 +551,7 @@ public:
         m_bookmarks_menu = create_application_menu(*m_application_widget, Application::bookmarks().menu());
 
         m_history_menu = create_application_menu(*m_application_widget, application.history_menu());
+        add_history_navigation_actions(*m_history_menu, *m_navigate_back_action, *m_navigate_forward_action);
         QObject::connect(m_history_menu, &QMenu::aboutToShow, this, [this]() {
             auto* tab = Application::the().active_tab();
             update_history_menu(*m_history_menu, tab ? &tab->view() : nullptr);
@@ -548,8 +560,21 @@ public:
         m_inspect_menu = create_application_menu(*m_application_widget, application.inspect_menu());
         m_debug_menu = create_application_menu(*m_application_widget, application.debug_menu());
 
-        m_help_menu = new QMenu("Help", m_application_widget);
-        m_help_menu->addAction(create_application_action(*m_application_widget, application.report_website_issue_action(), IncludeActionIcon::No));
+        m_help_menu = new QMenu("&Help", m_application_widget);
+        // The ways to send feedback are those of the toolbar's feedback panel.
+        auto* send_feedback_menu = m_help_menu->addMenu("Send Feedback");
+        send_feedback_menu->addAction(create_application_action(*m_application_widget, application.report_website_issue_action(), IncludeActionIcon::No));
+        auto* report_bug_action = make_action("Report a Bug…");
+        QObject::connect(report_bug_action, &QAction::triggered, this, [] {
+            open_feedback_page(Application::the().new_bug_report_url());
+        });
+        send_feedback_menu->addAction(report_bug_action);
+        m_review_crash_reports_action = make_action({});
+        QObject::connect(m_review_crash_reports_action, &QAction::triggered, this, [] {
+            open_feedback_page(URL::URL::about("crashes"sv));
+        });
+        send_feedback_menu->addAction(m_review_crash_reports_action);
+        update_review_crash_reports_action();
         m_help_menu->addSeparator();
         m_help_menu->addAction(create_application_action(*m_application_widget, application.open_about_page_action(), IncludeActionIcon::No));
 
@@ -627,6 +652,29 @@ public:
             repopulate_application_menu(*m_bookmarks_menu, Application::bookmarks().menu());
     }
 
+    // A page of the Send Feedback menu opens next to the current tab, or in a new window while there is none.
+    static void open_feedback_page(URL::URL const& url)
+    {
+        auto& application = Application::the();
+        if (auto* window = application.active_window_if_any()) {
+            window->new_tab_from_url(url, Web::HTML::ActivateTab::Yes, BrowserWindow::TabLocation::after_current_tab());
+            window->bring_to_front();
+        } else {
+            application.new_window({ url }, application.configuration_for_new_window());
+        }
+    }
+
+    // Like the feedback panel, the menu offers the crash reports only while some are waiting.
+    void update_review_crash_reports_action()
+    {
+        // NB: The reports can change before the menus exist, which then start out with the count.
+        if (!m_review_crash_reports_action)
+            return;
+        auto count = WebView::CrashReportOutbox::the().waiting_report_count();
+        m_review_crash_reports_action->setText(QString("Crash Reports (%1 to Review)").arg(count));
+        m_review_crash_reports_action->setVisible(count > 0);
+    }
+
 private:
     friend Application;
 
@@ -646,6 +694,7 @@ private:
     QMenu* m_inspect_menu { nullptr };
     QMenu* m_debug_menu { nullptr };
     QMenu* m_help_menu { nullptr };
+    QAction* m_review_crash_reports_action { nullptr };
 
     QAction* m_new_tab_action { nullptr };
     QAction* m_new_window_action { nullptr };
@@ -662,6 +711,8 @@ private:
     QAction* m_toggle_bookmark_bar_action { nullptr };
     QAction* m_toggle_sidebar_action { nullptr };
     QAction* m_open_location_action { nullptr };
+    QAction* m_navigate_back_action { nullptr };
+    QAction* m_navigate_forward_action { nullptr };
     QAction* m_reload_action { nullptr };
     QAction* m_reload_bypassing_cache_action { nullptr };
     QAction* m_stop_action { nullptr };
@@ -757,7 +808,7 @@ struct HubBootstrap : public AtomicRefCounted<HubBootstrap> {
 
 ErrorOr<ByteString> Application::hub_executable_path()
 {
-    for (auto const& path : TRY(WebView::get_paths_for_helper_process("Hub"sv))) {
+    for (auto const& path : TRY(WebView::get_paths_for_helper_process("ladybird-hub"sv))) {
         if (!Core::System::access(path, X_OK).is_error())
             return path;
     }
@@ -791,6 +842,7 @@ Hub::UIInfo Application::current_ui_info() const
     info.reports_scroll_momentum = platform_reports_scroll_momentum();
     info.scrolls_elastically = platform_scrolls_elastically();
     info.scrollbar_track_press_jumps = platform_scrollbar_track_press_jumps();
+    info.scrollbars_always_shown = platform_scrollbars_always_shown();
     info.prefers_reduced_motion = platform_prefers_reduced_motion();
     info.prefers_more_contrast = platform_prefers_more_contrast();
     info.preferred_languages = platform_preferred_languages();
@@ -886,7 +938,7 @@ ErrorOr<void> Application::connect_to_hub(Main::Arguments const& arguments)
         [[maybe_unused]] auto time_before_round = UnixDateTime::now();
 
         Core::ProcessSpawnOptions spawn_options {
-            .name = "Hub"sv,
+            .name = "ladybird-hub"sv,
             .executable = hub_path,
             .arguments = round_arguments,
         };
@@ -898,7 +950,9 @@ ErrorOr<void> Application::connect_to_hub(Main::Arguments const& arguments)
         auto port_b_send = TRY(port_b_recv.insert_right(Core::MachPort::MessageRight::MakeSend));
 
         // The Hub may receive startup messages before it has constructed its transport.
-        IPC::TransportMachPort::raise_receive_queue_limit(port_b_recv);
+        IPC::Transport::raise_receive_queue_limit(port_b_recv);
+
+        auto transport = TRY(IPC::Transport::create(move(port_a_recv), move(port_b_send)));
 
         Optional<Core::Process> spawned_process;
         {
@@ -907,8 +961,6 @@ ErrorOr<void> Application::connect_to_hub(Main::Arguments const& arguments)
             hub_bootstrap->server.register_child_transport(spawned_process->pid(), IPC::TransportBootstrapMachPorts { move(port_b_recv), move(port_a_send) });
         }
         auto process = spawned_process.release_value();
-
-        auto transport = make<IPC::Transport>(move(port_a_recv), move(port_b_send));
 #    else
         int socket_fds[2] {};
         TRY(Core::System::socketpair(AF_LOCAL, SOCK_STREAM | SOCK_CLOEXEC, 0, socket_fds));
@@ -919,9 +971,7 @@ ErrorOr<void> Application::connect_to_hub(Main::Arguments const& arguments)
         TRY(Core::Environment::unset("SOCKET_TAKEOVER"sv));
         TRY(Core::System::close(socket_fds[1]));
 
-        auto ipc_socket = TRY(Core::LocalSocket::adopt_fd(socket_fds[0]));
-        TRY(ipc_socket->set_blocking(true));
-        auto transport = make<IPC::Transport>(move(ipc_socket));
+        auto transport = TRY(IPC::Transport::adopt_fd(socket_fds[0]));
 #    endif
         m_hub_connection = adopt_ref(*new HubConnection(move(transport)));
 
@@ -1043,6 +1093,9 @@ ErrorOr<void> Application::connect_to_hub(Main::Arguments const& arguments)
     QObject::connect(&SystemAppearance::the(), &SystemAppearance::interface_appearance_changed, send_ui_info);
     QObject::connect(&SystemAppearance::the(), &SystemAppearance::reduced_motion_changed, send_ui_info);
     QObject::connect(&SystemAppearance::the(), &SystemAppearance::contrast_changed, send_ui_info);
+    // Pages take the font of system-ui from the application font, which can arrive from the desktop's settings portal
+    // after startup.
+    QObject::connect(&SystemAppearance::the(), &SystemAppearance::interface_font_changed, send_ui_info);
     // The Hub may have started with what we told it before a change that came in the meantime.
     send_ui_info();
     s_browser_has_started = true;
@@ -1355,6 +1408,12 @@ void Application::will_create_event_loop(Main::Arguments& arguments)
     qputenv("NO_AT_BRIDGE", "1");
 #endif
     m_application = make<LadybirdQApplication>(arguments);
+    // NB: Qt names the application after its executable by default, but accessibility tools and window managers know
+    //     it by this name.
+    QCoreApplication::setApplicationName(QStringLiteral("Ladybird"));
+    auto qt_version = WebView::version_number_from(StringView { qVersion(), strlen(qVersion()) });
+    auto ui_toolkit = qt_version.is_empty() ? "Qt"_string : MUST(String::formatted("Qt {}", qt_version));
+    WebView::set_ui_toolkit_for_reports(move(ui_toolkit), ak_string_from_qstring(QGuiApplication::platformName()));
 #if defined(AK_OS_MACOS)
     // NB: Qt owns its converters, and deletes them along with the QApplication.
     new PNGMimeConverter;
@@ -1375,6 +1434,10 @@ void Application::did_create_event_loop(Core::EventLoop& event_loop)
 #endif
 #if defined(AK_OS_MACOS)
     Ladybird::on_scrollbar_track_press_behavior_change([] {
+        if (auto* hub = HubConnection::the_if_connected())
+            hub->async_ui_info_changed(Application::the().current_ui_info());
+    });
+    Ladybird::on_scrollbar_visibility_change([] {
         if (auto* hub = HubConnection::the_if_connected())
             hub->async_ui_info_changed(Application::the().current_ui_info());
     });
@@ -1424,6 +1487,15 @@ bool Application::platform_scrollbar_track_press_jumps() const
     if (!m_application)
         return false;
     return scrollbar_track_press_jumps();
+#else
+    return false;
+#endif
+}
+
+bool Application::platform_scrollbars_always_shown() const
+{
+#if defined(AK_OS_MACOS)
+    return scrollbars_always_shown();
 #else
     return false;
 #endif
@@ -1524,6 +1596,9 @@ void Application::present_window(BrowserWindow& window, WindowConfiguration cons
 
         window.activateWindow();
         window.raise();
+
+        if (m_openssl_mismatch_awaiting_window.has_value())
+            show_openssl_mismatch_card(window);
     }
 }
 
@@ -2016,6 +2091,8 @@ void Application::reopen_recently_closed_tab(BrowserWindow* target_window, Optio
 void Application::crash_reports_changed()
 {
     update_feedback_buttons();
+    if (m_application)
+        static_cast<LadybirdQApplication&>(*m_application).update_review_crash_reports_action();
 }
 
 void Application::update_feedback_buttons()
@@ -2433,6 +2510,7 @@ void Application::open_urls_in_new_tabs(ReadonlySpan<URL::URL> urls) const
     }
 
     auto& window = active_window();
+    auto deferred_tab_updates = window.tab_widget().defer_tab_updates();
     auto* previous_tab = window.current_tab();
     for (auto const& url : urls) {
         auto location = previous_tab
@@ -2515,6 +2593,27 @@ void Application::display_download_confirmation_dialog(StringView download_name,
 void Application::display_error_dialog(StringView error_message) const
 {
     create_message_box(QMessageBox::Warning, error_message, active_window_if_any())->open();
+}
+
+// A system curl that has moved on to another OpenSSL than the one Ladybird was built against. RequestServer then leaves
+// curl's TLS configuration alone, so pages still load, but only rebuilding Ladybird brings its own checks back.
+void Application::display_openssl_mismatch(String const& curl_openssl_version, String const& linked_openssl_version)
+{
+    m_openssl_mismatch_awaiting_window = OpenSSLMismatch { curl_openssl_version, linked_openssl_version };
+    // Without a window, the next one that opens shows it. Under WebDriver, the warning that the Hub logged has to do.
+    if (auto* window = active_window_if_any())
+        show_openssl_mismatch_card(*window);
+}
+
+void Application::show_openssl_mismatch_card(BrowserWindow& window)
+{
+    auto mismatch = m_openssl_mismatch_awaiting_window.release_value();
+
+    Vector<PageCard::Button> buttons;
+    buttons.append({ "Dismiss", PageCard::ButtonRole::Primary, {} });
+    auto text = qformatted("Ladybird was built against OpenSSL {}, but your system's curl uses OpenSSL {}. Secure connections work without some of Ladybird's own checks until Ladybird is rebuilt.",
+        mismatch.linked_openssl_version, mismatch.curl_openssl_version);
+    window.show_page_card(BrowserWindow::PageCardSlot::RebuildNeeded, "This build of Ladybird is out of date", text, move(buttons));
 }
 
 #if defined(LADYBIRD_HAS_UPDATE_CHECK)
@@ -2747,17 +2846,51 @@ void Application::set_clipboard_text(String text, ClipboardType type)
 
 Web::Clipboard::SystemClipboardItem Application::clipboard_item() const
 {
-    Vector<Web::Clipboard::SystemClipboardRepresentation> representations;
-    auto const* clipboard = QGuiApplication::clipboard();
-
-    auto const* mime_data = clipboard->mimeData();
+    auto const* mime_data = QGuiApplication::clipboard()->mimeData();
     if (!mime_data)
         return {};
+    return clipboard_item_from_mime_data(*mime_data);
+}
 
-    if (mime_data->hasUrls()) {
+// QStringDecoder holds on to a character its input ends partway through, as if more input were to come, rather than
+// taking it as an error, and it has no call that finishes the input. So this reads whether a character was left over.
+class FinishingStringDecoder final : public QStringDecoder {
+public:
+    using QStringDecoder::QStringDecoder;
+
+    bool ends_partway_through_a_character() const { return state.remainingChars != 0; }
+};
+
+static bool is_utf8_plain_text(Web::MimeSniff::MimeType const& mime_type)
+{
+    auto charset = mime_type.parameters().get("charset"sv);
+    return !charset.has_value() || charset->equals_ignoring_ascii_case("utf-8"sv);
+}
+
+// The page reads plain text as UTF-8, so text in another charset is decoded from that charset first. Text in a charset
+// Qt doesn't know reads as empty, so that another type the text is offered under is read instead.
+static ByteString plain_text_as_utf8(QByteArray const& data, Web::MimeSniff::MimeType const& mime_type)
+{
+    if (is_utf8_plain_text(mime_type))
+        return ak_byte_string_from_qbytearray(data);
+
+    FinishingStringDecoder decoder(mime_type.parameters().get("charset"sv)->to_byte_string().characters());
+    if (!decoder.isValid())
+        return {};
+    QString text = decoder.decode(data);
+    if (decoder.hasError() || decoder.ends_partway_through_a_character())
+        return {};
+    return ak_byte_string_from_qstring(text);
+}
+
+Web::Clipboard::SystemClipboardItem clipboard_item_from_mime_data(QMimeData const& mime_data)
+{
+    Vector<Web::Clipboard::SystemClipboardRepresentation> representations;
+
+    if (mime_data.hasUrls()) {
         QMimeDatabase mime_database;
 
-        for (auto const& url : mime_data->urls()) {
+        for (auto const& url : mime_data.urls()) {
             if (!url.isLocalFile())
                 continue;
 
@@ -2773,17 +2906,44 @@ Web::Clipboard::SystemClipboardItem Application::clipboard_item() const
     }
 
     if (representations.is_empty()) {
-        for (auto const& format : mime_data->formats()) {
+        bool read_plain_text = false;
+
+        for (auto const& format : mime_data.formats()) {
             auto mime_type = ak_string_from_qstring(format);
             if (mime_type == "text/uri-list"sv)
                 continue;
 
             // Qt can expose X11 selection targets such as SAVE_TARGETS alongside MIME types. These are clipboard
             // protocol requests, not pasteable data, and reading them can block until Qt's Wayland pipe times out.
-            if (!Web::MimeSniff::MimeType::parse(mime_type).has_value())
+            auto parsed_mime_type = Web::MimeSniff::MimeType::parse(mime_type);
+            if (!parsed_mime_type.has_value())
                 continue;
 
-            auto data = ak_byte_string_from_qbytearray(mime_data->data(format));
+            // An app can offer its text under several types and answer only some of them, as with a password manager
+            // that offers text/plain;charset=utf-8 but answers only UTF8_STRING on X11. So the plain-text types are
+            // read in the order they're offered, and the first text one answers goes over as the one text/plain
+            // representation, rather than one for each type, where a type the app doesn't answer reads as empty text.
+            if (parsed_mime_type->essence() == "text/plain"sv) {
+                if (!exchange(read_plain_text, true)) {
+                    // The UTF-8 types are read first, so that text goes over as it's offered wherever it can.
+                    ByteString text;
+                    for (auto utf8 : { true, false }) {
+                        for (auto const& text_format : mime_data.formats()) {
+                            if (!text.is_empty())
+                                break;
+                            auto text_mime_type = Web::MimeSniff::MimeType::parse(ak_string_from_qstring(text_format));
+                            if (!text_mime_type.has_value() || text_mime_type->essence() != "text/plain"sv)
+                                continue;
+                            if (is_utf8_plain_text(*text_mime_type) == utf8)
+                                text = plain_text_as_utf8(mime_data.data(text_format), *text_mime_type);
+                        }
+                    }
+                    representations.empend("text/plain"_string, move(text));
+                }
+                continue;
+            }
+
+            auto data = ak_byte_string_from_qbytearray(mime_data.data(format));
             representations.empend(move(mime_type), move(data));
         }
     }
@@ -3219,6 +3379,8 @@ DEFINE_APP_MENU_GETTER(QAction, open_downloads_action);
 DEFINE_APP_MENU_GETTER(QAction, toggle_bookmark_bar_action);
 DEFINE_APP_MENU_GETTER(QAction, toggle_sidebar_action);
 DEFINE_APP_MENU_GETTER(QAction, open_location_action);
+DEFINE_APP_MENU_GETTER(QAction, navigate_back_action);
+DEFINE_APP_MENU_GETTER(QAction, navigate_forward_action);
 DEFINE_APP_MENU_GETTER(QAction, reload_action);
 DEFINE_APP_MENU_GETTER(QAction, reload_bypassing_cache_action);
 DEFINE_APP_MENU_GETTER(QAction, stop_action);

@@ -15,6 +15,7 @@
 #include <LibThreading/ThreadPool.h>
 #include <LibURL/Parser.h>
 #include <LibURL/Site.h>
+#include <LibWebCommon/Fetch/Infrastructure/HTTP/MIME.h>
 #include <LibWebCommon/Fetch/Infrastructure/URL.h>
 #include <LibWebCommon/HTML/BrowsingContext.h>
 #include <LibWebCommon/HTML/CrossOrigin/OpenerPolicyEnforcement.h>
@@ -116,6 +117,18 @@ Optional<NavigationLoader::ResponseDocument> NavigationLoader::response_document
         .permissions_policy = fetched_navigation_params.permissions_policy,
         .requests_oac = requests_oac,
     };
+}
+
+// NB: The process creating the document shows the response in the PDF viewer if its computed type is a PDF MIME type.
+//     Sniffing in a browsing context computes one only if the supplied type is one, or is undefined or unknown.
+bool NavigationLoader::response_may_be_shown_in_the_pdf_viewer() const
+{
+    auto const* navigation_params = result().navigation_params.get_pointer<Web::HTML::NavigationParamsDescriptor>();
+    if (!navigation_params)
+        return false;
+    auto header_list = m_response_header_list ? NonnullRefPtr { *m_response_header_list } : HTTP::HeaderList::create(navigation_params->response.headers);
+    auto supplied_type = Web::Fetch::Infrastructure::extract_mime_type(header_list);
+    return !supplied_type.has_value() || supplied_type->essence().is_one_of("application/pdf"sv, "text/pdf"sv, "unknown/unknown"sv, "application/unknown"sv);
 }
 
 static Web::HTML::NavigationResponseBodyHandle const* response_body_handle(Web::HTML::NavigationPopulationResult const& result)
@@ -439,57 +452,35 @@ void NavigationLoader::acquire_response_body(WebContentClient const& population_
     m_response_body_request = request;
 }
 
-// NB: The process that fetched a navigation's response to a file: URL ran the navigation's population steps for a
-//     source document that can be web content, so it did not read the file. The UI process reads it off its main
-//     thread, with the navigation's local file access, and hands its contents to the process creating the document.
+// NB: The UI process reads the file off its main thread.
 void NavigationLoader::read_local_file_for_response()
 {
-    if (m_local_file_access.has<Empty>() || m_requested_url.scheme() != "file"sv) {
+    if (m_may_read_local_file == MayReadLocalFile::No || m_requested_url.scheme() != "file"sv) {
         did_read_local_file_for_response(Error::from_errno(EACCES));
         return;
     }
 
-    Threading::ThreadPool::the().submit([weak_this = make_weak_ptr(), path = m_requested_url.file_path(), access = m_local_file_access, event_loop = Core::EventLoop::current_weak()] mutable {
+    Threading::ThreadPool::the().submit([weak_this = make_weak_ptr(), path = m_requested_url.file_path(), event_loop = Core::EventLoop::current_weak()] mutable {
         auto read_local_file = [&] -> ErrorOr<LocalFile> {
-            auto opened = TRY(access.has<UserSelectedLocalFile>()
-                    ? open_local_file_the_user_chose(path)
-                    : open_local_file_for_renderer(path, access.get<Vector<LocalFileRoot>>()));
-            auto file = TRY(Core::File::adopt_fd(opened.file.fd(), Core::File::OpenMode::Read));
-            (void)opened.file.take_fd();
+            auto file = TRY(Core::File::adopt_fd(TRY(open_local_file_for_renderer(path)).take_fd(), Core::File::OpenMode::Read));
             if (TRY(Core::Directory::is_valid_directory(file->fd())))
                 return Error::from_errno(EISDIR);
             auto stat = TRY(file->stat());
-            return LocalFile { TRY(file->read_until_eof()), stat.st_mtime, move(opened.canonical_path) };
+            return LocalFile { TRY(file->read_until_eof()), stat.st_mtime };
         };
         auto local_file = read_local_file();
 
-        auto origin_event_loop = event_loop->take();
-        if (!origin_event_loop.is_alive())
-            return;
-        origin_event_loop->deferred_invoke([weak_this = move(weak_this), local_file = move(local_file)] mutable {
+        event_loop->deferred_invoke([weak_this = move(weak_this), local_file = move(local_file)] mutable {
             if (auto* loader = weak_this.ptr())
                 loader->did_read_local_file_for_response(move(local_file));
         });
     });
 }
 
-Optional<LocalFileRoot> NavigationLoader::root_of_local_file(ByteString const& canonical_path) const
-{
-    if (m_local_file_access.has<UserSelectedLocalFile>())
-        return Application::local_file_grant_policy().root_for_opened_file(canonical_path);
-    return m_local_file_access.get<Vector<LocalFileRoot>>().first_matching([&](auto const& root) { return root.covers(canonical_path); }).copy();
-}
-
 void NavigationLoader::did_read_local_file_for_response(ErrorOr<LocalFile> local_file)
 {
     if (!m_completion_steps)
         return;
-
-    if (!local_file.is_error()) {
-        m_local_file_root = root_of_local_file(local_file.value().canonical_path);
-        if (!m_local_file_root.has_value())
-            local_file = Error::from_errno(EACCES);
-    }
 
     // NB: A file the UI process cannot read creates an error document, as a network error does.
     if (local_file.is_error()) {
@@ -726,6 +717,8 @@ void NavigationLoader::set_document(CanonicalDocument const& document, Canonical
 {
     VERIFY(m_result.has_value());
     m_result->document_id = document.id();
+    // NB: The process that created the navigation params has no say in the PDF viewer's origin.
+    m_result->pdf_viewer_origin = response_may_be_shown_in_the_pdf_viewer() ? URL::Origin::create_opaque() : Optional<URL::Origin> {};
     if (auto top_level_origin = document.top_level_origin(); top_level_origin.has_value())
         m_top_level_site = URL::Site::serialize_for_partitioning(*top_level_origin);
 

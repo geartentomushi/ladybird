@@ -4,23 +4,22 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
+#include <LibFetch/Fetch/Engine/EngineCommand.h>
+#include <LibFetch/Fetch/Engine/EngineEvent.h>
+#include <LibFetch/Fetch/Engine/FetchExecutor.h>
+#include <LibFetch/Fetch/Infrastructure/FetchParams.h>
 #include <LibGC/Heap.h>
 #include <LibJS/HostClassBuilder.h>
 #include <LibJS/Runtime/VM.h>
-#include <LibWeb/Fetch/Engine/EngineCommand.h>
-#include <LibWeb/Fetch/Engine/EngineEvent.h>
-#include <LibWeb/Fetch/Engine/FetchExecutor.h>
-#include <LibWeb/Fetch/Fetching/PendingResponse.h>
 #include <LibWeb/Fetch/Infrastructure/FetchAlgorithms.h>
 #include <LibWeb/Fetch/Infrastructure/FetchController.h>
-#include <LibWeb/Fetch/Infrastructure/FetchParams.h>
+#include <LibWeb/Fetch/Infrastructure/Task.h>
 #include <LibWeb/HTML/EventLoop/EventLoop.h>
 #include <LibWeb/HTML/Scripting/Agent.h>
 #include <LibWeb/HTML/Scripting/Environments.h>
 #include <LibWeb/HTML/StructuredSerialize.h>
 #include <LibWeb/Page/Page.h>
 #include <LibWeb/Page/RenderingStats.h>
-#include <LibWeb/WebDriver/BiDi/BiDi.h>
 #include <LibWeb/WebDriver/BiDi/Network.h>
 #include <LibWeb/WebIDL/DOMException.h>
 
@@ -53,6 +52,7 @@ GC::Ref<FetchController> FetchController::create(FetchControllerRegistry& regist
 void FetchController::visit_edges(JS::Cell::Visitor& visitor)
 {
     Base::visit_edges(visitor);
+    visitor.visit(m_realm);
     visitor.visit(m_report_timing_steps);
     if (m_awaited_end_of_body.has_value())
         visitor.visit(m_awaited_end_of_body->steps);
@@ -60,10 +60,7 @@ void FetchController::visit_edges(JS::Cell::Visitor& visitor)
     visitor.visit(m_algorithms);
     visitor.visit(m_task_destination);
     visitor.visit(m_page);
-    visitor.visit(m_preflighted_fetch_controller);
-    visitor.visit(m_pending_preloaded_response);
     visitor.visit(m_stop_steps);
-    visitor.visit(m_pending_responses);
 }
 
 void FetchController::finalize()
@@ -75,49 +72,35 @@ void FetchController::finalize()
         m_registry->remove({}, m_token);
 }
 
-void FetchController::set_algorithms(Badge<FetchParams>, GC::Ref<FetchAlgorithms const> algorithms)
+NonnullRefPtr<FetchParams> FetchController::create_fetch_params(NonnullRefPtr<Request> request, GC::Ref<FetchAlgorithms const> algorithms, NonnullRefPtr<FetchTimingInfo> timing_info, NonnullRefPtr<LoaderConfigSnapshot const> loader_config)
 {
     VERIFY(!m_algorithms);
+    VERIFY(!m_request);
+    VERIFY(!m_network_observation);
+
+    auto fetch_params = FetchParams::create(m_token, m_control_block, request, move(timing_info), move(loader_config));
     m_algorithms = algorithms;
-    m_control_block->set_body_intent({}, algorithms->body_intent());
+    m_control_block->set_body_intent(algorithms->body_intent());
+    m_network_observation = request->ensure_network_observation();
+    m_request = move(request);
+    return fetch_params;
 }
 
 void FetchController::retarget(TaskDestination task_destination, Engine::BodyIntent body_intent)
 {
     m_task_destination = move(task_destination);
-    m_control_block->set_body_intent({}, body_intent);
+    m_control_block->set_body_intent(body_intent);
 }
 
-void FetchController::set_original_fetch_params(Badge<FetchParams>, FetchParams const& fetch_params)
+NonnullRefPtr<NetworkObservation> FetchController::cors_preflight_network_observation(Engine::CorsPreflightId cors_preflight_id)
 {
-    m_original_fetch_params = fetch_params;
+    return m_cors_preflight_network_observations.ensure(cors_preflight_id, [] { return NetworkObservation::create(); });
 }
 
-void FetchController::set_network_observation(Badge<FetchParams>, NonnullRefPtr<NetworkObservation> network_observation)
+NonnullRefPtr<Request> FetchController::request() const
 {
-    VERIFY(!m_network_observation);
-    m_network_observation = move(network_observation);
-}
-
-void FetchController::report_webdriver_bidi_fetch_error(StringView error_text) const
-{
-    if (!WebDriver::BiDi::network_events_enabled())
-        return;
-    if (auto fetch_params = m_original_fetch_params.strong_ref())
-        WebDriver::BiDi::network_fetch_error(*fetch_params, error_text);
-}
-
-void FetchController::cancel_webdriver_bidi_network_interception() const
-{
-    if (!WebDriver::BiDi::is_active())
-        return;
-    if (auto fetch_params = original_fetch_params())
-        WebDriver::BiDi::cancel_network_interception(*fetch_params);
-}
-
-RefPtr<FetchParams> FetchController::original_fetch_params() const
-{
-    return m_original_fetch_params.strong_ref();
+    VERIFY(m_request);
+    return *m_request;
 }
 
 GC::Ref<FetchAlgorithms const> FetchController::algorithms() const
@@ -162,9 +145,37 @@ void FetchController::process_next_manual_redirect() const
     m_next_manual_redirect_steps->function()();
 }
 
-void FetchController::when_body_ends(Engine::DeliveryId delivery_id, Response& response, GC::Ptr<GC::Function<void(HighResolutionTime::DOMHighResTimeStamp)>> steps)
+void FetchController::resolve_redirect(Engine::Command::ResolveRedirect::Resolution resolution)
 {
-    m_awaited_end_of_body = AwaitedEndOfBody { delivery_id, response.make_weak_ptr<Response>(), steps };
+    auto continuation_id = exchange(m_redirect_continuation_id, {});
+    if (!continuation_id.has_value())
+        return;
+
+    VERIFY(m_started_fetch.has_value());
+    Engine::Command::ResolveRedirect resolve {
+        .fetch_id = m_started_fetch->fetch_id,
+        .continuation_id = *continuation_id,
+        .resolution = move(resolution),
+    };
+    m_started_fetch->fetch_executor->post(move(resolve));
+}
+
+void FetchController::resolve_network_interception(Engine::ContinuationId continuation_id, Engine::NetworkDecision decision)
+{
+    VERIFY(m_started_fetch.has_value());
+    Engine::Command::ResolveNetworkInterception resolve {
+        .fetch_id = m_started_fetch->fetch_id,
+        .continuation_id = continuation_id,
+        .decision = move(decision),
+    };
+    m_started_fetch->fetch_executor->post(move(resolve));
+}
+
+void FetchController::when_body_ends(Engine::DeliveryId delivery_id, GC::Ptr<GC::Function<void(HighResolutionTime::DOMHighResTimeStamp)>> steps)
+{
+    if (m_fetch_ended)
+        return;
+    m_awaited_end_of_body = AwaitedEndOfBody { delivery_id, steps };
 }
 
 void FetchController::did_end_body(Engine::Event::EndOfBody const& end_of_body)
@@ -172,12 +183,18 @@ void FetchController::did_end_body(Engine::Event::EndOfBody const& end_of_body)
     if (!m_awaited_end_of_body.has_value() || m_awaited_end_of_body->delivery_id != end_of_body.delivery_id)
         return;
     auto awaited = m_awaited_end_of_body.release_value();
-
-    if (auto response = awaited.response.strong_ref())
-        response->set_body_sizes(end_of_body.final_sizes.encoded_body_size, end_of_body.final_sizes.decoded_body_size);
-
     if (awaited.steps)
         awaited.steps->function()(end_of_body.end_time);
+}
+
+void FetchController::did_end_fetch()
+{
+    m_fetch_ended = true;
+    m_awaited_end_of_body.clear();
+
+    VERIFY(m_started_fetch.has_value());
+    if (auto* registry = m_registry.ptr())
+        registry->release_fetch(m_started_fetch->fetch_id);
 }
 
 // https://fetch.spec.whatwg.org/#extract-full-timing-info
@@ -195,9 +212,8 @@ NonnullRefPtr<FetchTimingInfo> FetchController::extract_full_timing_info() const
 void FetchController::abort(JS::Realm& realm, Optional<JS::Value> error)
 {
     // 1. Set controller’s state to "aborted".
-    m_control_block->set_state({}, State::Aborted);
-    report_webdriver_bidi_fetch_error("Fetch was aborted"sv);
-    cancel_webdriver_bidi_network_interception();
+    m_control_block->set_state(State::Aborted);
+    WebDriver::BiDi::network_fetch_stopped(*this, "Fetch was aborted"sv);
 
     // 2. Let fallbackError be an "AbortError" DOMException.
     auto fallback_error = WebIDL::AbortError::create("Fetch was aborted"_utf16);
@@ -224,16 +240,29 @@ void FetchController::abort(JS::Realm& realm, Optional<JS::Value> error)
 void FetchController::terminate()
 {
     // To terminate a fetch controller controller, set controller’s state to "terminated".
-    m_control_block->set_state({}, State::Terminated);
-    report_webdriver_bidi_fetch_error("Fetch was terminated"sv);
-    cancel_webdriver_bidi_network_interception();
+    m_control_block->set_state(State::Terminated);
+    WebDriver::BiDi::network_fetch_stopped(*this, "Fetch was terminated"sv);
 
     stop_request();
 }
 
 void FetchController::set_started_fetch(Engine::FetchId fetch_id, Engine::FetchExecutor& fetch_executor)
 {
+    VERIFY(!m_started_fetch.has_value());
     m_started_fetch = StartedFetch { fetch_id, fetch_executor };
+}
+
+Optional<Engine::FetchId> FetchController::started_fetch_id() const
+{
+    if (!m_started_fetch.has_value())
+        return {};
+    return m_started_fetch->fetch_id;
+}
+
+Engine::FetchExecutor& FetchController::started_fetch_executor() const
+{
+    VERIFY(m_started_fetch.has_value());
+    return *m_started_fetch->fetch_executor;
 }
 
 void FetchController::stop_fetch()
@@ -241,9 +270,8 @@ void FetchController::stop_fetch()
     if (m_control_block->is_canceled())
         return;
 
-    m_control_block->set_state({}, State::Stopped);
-    report_webdriver_bidi_fetch_error("Fetch was stopped"sv);
-    cancel_webdriver_bidi_network_interception();
+    m_control_block->set_state(State::Stopped);
+    WebDriver::BiDi::network_fetch_stopped(*this, "Fetch was stopped"sv);
 
     // AD-HOC: Some HTML elements need to stop an ongoing fetching process without causing any network error to be raised
     //         (which abort() and terminate() will both do). This is tricky because the fetch process runs across several
@@ -296,25 +324,19 @@ void FetchController::stop_request()
     m_started_fetch->fetch_executor->post(stop_command(state(), m_started_fetch->fetch_id));
 }
 
-void FetchController::fetch_task_queued(u64 fetch_task_id, HTML::TaskID event_id)
+// https://fetch.spec.whatwg.org/#queue-a-fetch-task
+// AD-HOC: This allows tracking the queued task within the fetch controller so that we may cancel queued tasks when the
+//         spec indicates that we must stop an ongoing fetch.
+void FetchController::queue_fetch_task(GC::Ref<GC::Function<void()>> algorithm)
 {
-    m_ongoing_fetch_tasks.set(fetch_task_id, event_id);
-}
+    auto fetch_task_id = m_next_fetch_task_id++;
 
-void FetchController::fetch_task_complete(u64 fetch_task_id)
-{
-    m_ongoing_fetch_tasks.remove(fetch_task_id);
-}
+    auto html_task_id = Infrastructure::queue_fetch_task(m_task_destination, GC::create_function<void()>(GC::Heap::the(), GC::captures(GC::Ref { *this }, fetch_task_id, algorithm), [](auto& fetch_controller, auto fetch_task_id, auto& algorithm) {
+        fetch_controller->m_ongoing_fetch_tasks.remove(fetch_task_id);
+        algorithm->function()();
+    }));
 
-void FetchController::add_pending_response(Badge<Fetching::PendingResponse>, GC::Ref<Fetching::PendingResponse> pending_response)
-{
-    VERIFY(!m_pending_responses.contains_slow(pending_response));
-    m_pending_responses.append(pending_response);
-}
-
-void FetchController::remove_pending_response(Badge<Fetching::PendingResponse>, GC::Ref<Fetching::PendingResponse> pending_response)
-{
-    m_pending_responses.remove_first_matching([&](auto entry) { return entry == pending_response; });
+    m_ongoing_fetch_tasks.set(fetch_task_id, html_task_id);
 }
 
 GC_DEFINE_ALLOCATOR(FetchControllerHolder);

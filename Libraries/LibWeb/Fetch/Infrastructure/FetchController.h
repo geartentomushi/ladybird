@@ -9,29 +9,25 @@
 #include <AK/Badge.h>
 #include <AK/HashMap.h>
 #include <AK/WeakPtr.h>
+#include <LibFetch/Fetch/Engine/FetchByteChannel.h>
+#include <LibFetch/Fetch/Engine/FetchExecutor.h>
+#include <LibFetch/Fetch/Engine/Ids.h>
+#include <LibFetch/Fetch/Engine/NetworkActivity.h>
+#include <LibFetch/Fetch/Engine/NetworkInterception.h>
+#include <LibFetch/Fetch/Infrastructure/FetchControlBlock.h>
+#include <LibFetch/Fetch/Infrastructure/FetchTimingInfo.h>
+#include <LibFetch/Fetch/Infrastructure/NetworkObservation.h>
 #include <LibGC/Function.h>
 #include <LibGC/Ptr.h>
 #include <LibJS/Forward.h>
 #include <LibJS/Heap/Cell.h>
 #include <LibJS/Runtime/VM.h>
 #include <LibWeb/Export.h>
-#include <LibWeb/Fetch/Engine/FetchByteChannel.h>
-#include <LibWeb/Fetch/Engine/FetchExecutor.h>
-#include <LibWeb/Fetch/Engine/Ids.h>
-#include <LibWeb/Fetch/Infrastructure/FetchControlBlock.h>
 #include <LibWeb/Fetch/Infrastructure/FetchControllerRegistry.h>
-#include <LibWeb/Fetch/Infrastructure/FetchTimingInfo.h>
-#include <LibWeb/Fetch/Infrastructure/NetworkObservation.h>
 #include <LibWeb/Fetch/Infrastructure/Task.h>
 #include <LibWeb/Forward.h>
 #include <LibWeb/HTML/EventLoop/Task.h>
 #include <LibWeb/HTML/StructuredSerializeTypes.h>
-
-namespace Web::Fetch::Fetching {
-
-class PendingResponse;
-
-}
 
 namespace Web::Fetch::Infrastructure {
 
@@ -59,25 +55,55 @@ public:
     void report_timing(JS::Object&) const;
     void process_next_manual_redirect() const;
 
-    // Once the network has delivered all of the delivery's body, records its sizes in the response, if still alive, then
-    // runs the steps given its end time. An abort, termination or stop of the fetch, or a later call, drops this first.
-    void when_body_ends(Engine::DeliveryId, Response&, GC::Ptr<GC::Function<void(HighResolutionTime::DOMHighResTimeStamp)>> steps);
+    // Posts the answer to the manual redirect handed over last, unless it was answered before.
+    void resolve_redirect(Engine::Command::ResolveRedirect::Resolution);
+
+    void resolve_network_interception(Engine::ContinuationId, Engine::NetworkDecision);
+    [[nodiscard]] bool has_unanswered_redirect() const { return m_redirect_continuation_id.has_value(); }
+    // The continuation of the manual redirect handed over last, if it waits for an answer.
+    void set_redirect_continuation_id(Optional<Engine::ContinuationId> continuation_id) { m_redirect_continuation_id = continuation_id; }
+
+    // Once the network has delivered all of the delivery's body, runs the steps given its end time, unless the fetch has
+    // ended. An abort, termination, stop or later call drops it.
+    void when_body_ends(Engine::DeliveryId, GC::Ptr<GC::Function<void(HighResolutionTime::DOMHighResTimeStamp)>> steps);
     void did_end_body(Engine::Event::EndOfBody const&);
+    void did_end_fetch();
     [[nodiscard]] NonnullRefPtr<FetchTimingInfo> extract_full_timing_info() const;
     void abort(JS::Realm&, Optional<JS::Value>);
     Optional<HTML::IPCSerializationRecord> const& serialized_abort_reason() const { return m_serialized_abort_reason; }
     void terminate();
 
-    void set_algorithms(Badge<FetchParams>, GC::Ref<FetchAlgorithms const>);
+    // Creates the controller's fetch params, whose fetch runs the algorithms. Called once.
+    [[nodiscard]] NonnullRefPtr<FetchParams> create_fetch_params(NonnullRefPtr<Request>, GC::Ref<FetchAlgorithms const>, NonnullRefPtr<FetchTimingInfo>, NonnullRefPtr<LoaderConfigSnapshot const>);
+
     [[nodiscard]] GC::Ref<FetchAlgorithms const> algorithms() const;
 
-    // The fetch params created with the controller, for which WebDriver BiDi reports errors and intercepts requests.
-    void set_original_fetch_params(Badge<FetchParams>, FetchParams const&);
-    [[nodiscard]] RefPtr<FetchParams> original_fetch_params() const;
+    // The request the controller's fetch params were created with.
+    [[nodiscard]] NonnullRefPtr<Request> request() const;
+
+    // The realm that started the fetch.
+    void set_realm(JS::Realm& realm) { m_realm = realm; }
+    [[nodiscard]] JS::Realm& realm() const
+    {
+        VERIFY(m_realm);
+        return *m_realm;
+    }
+
+    // AD-HOC: Whether the preload whose response the fetch consumes reports its own timing to Resource Timing.
+    [[nodiscard]] bool preload_reports_timing() const { return m_preload_reports_timing; }
+    void set_preload_reports_timing(bool preload_reports_timing) { m_preload_reports_timing = preload_reports_timing; }
 
     // The network observation of the request the controller's fetch params were created with.
-    void set_network_observation(Badge<FetchParams>, NonnullRefPtr<NetworkObservation>);
     [[nodiscard]] RefPtr<NetworkObservation> const& network_observation() const { return m_network_observation; }
+
+    // The network observation of one of the fetch's CORS preflights, which the controller keeps from the preflight's
+    // first network event on.
+    [[nodiscard]] NonnullRefPtr<NetworkObservation> cors_preflight_network_observation(Engine::CorsPreflightId);
+
+    // The fetch's own request as its latest network event reported it, or as it was when main fetch handed the fetch to
+    // its engine.
+    [[nodiscard]] Optional<Engine::Event::ObservedRequest> const& observed_request() const { return m_observed_request; }
+    void set_observed_request(Engine::Event::ObservedRequest observed_request) { m_observed_request = move(observed_request); }
 
     [[nodiscard]] TaskDestination const& task_destination() const { return m_task_destination; }
     void set_task_destination(TaskDestination task_destination) { m_task_destination = move(task_destination); }
@@ -86,8 +112,6 @@ public:
     [[nodiscard]] GC::Ref<Page> page() const;
     void set_page(Page& page) { m_page = page; }
 
-    void set_preflighted_fetch_controller(FetchController& controller) { m_preflighted_fetch_controller = controller; }
-
     // Moves the fetch, before its response has arrived, to another task destination and body intent.
     void retarget(TaskDestination, Engine::BodyIntent);
 
@@ -95,24 +119,20 @@ public:
     void set_keepalive(bool is_keepalive) { m_is_keepalive = is_keepalive; }
 
     [[nodiscard]] bool response_arrived() const { return m_control_block->response_arrived(); }
-    [[nodiscard]] GC::Ptr<Fetching::PendingResponse> pending_preloaded_response() const { return m_pending_preloaded_response; }
-    void set_pending_preloaded_response(GC::Ptr<Fetching::PendingResponse> pending_preloaded_response) { m_pending_preloaded_response = pending_preloaded_response; }
 
     bool requires_network() const { return m_control_block->requires_network(); }
     bool has_started_request() const { return m_control_block->has_started_request(); }
-    // The fetch this controller's fetch params started last, and the executor its start was posted to. The controller's
-    // stops are posted there, for that fetch.
+    // The fetch this controller's fetch params started, and the executor its start was posted to. The controller's
+    // stops and redirect answers are posted there, for that fetch.
     void set_started_fetch(Engine::FetchId, Engine::FetchExecutor&);
+    [[nodiscard]] Optional<Engine::FetchId> started_fetch_id() const;
+    [[nodiscard]] Engine::FetchExecutor& started_fetch_executor() const;
 
     void stop_fetch();
+    void stop_request();
     void set_stop_steps(GC::Ref<GC::Function<void()>> stop_steps) { m_stop_steps = stop_steps; }
 
-    u64 next_fetch_task_id() { return m_next_fetch_task_id++; }
-    void fetch_task_queued(u64 fetch_task_id, HTML::TaskID event_id);
-    void fetch_task_complete(u64 fetch_task_id);
-
-    void add_pending_response(Badge<Fetching::PendingResponse>, GC::Ref<Fetching::PendingResponse>);
-    void remove_pending_response(Badge<Fetching::PendingResponse>, GC::Ref<Fetching::PendingResponse>);
+    void queue_fetch_task(GC::Ref<GC::Function<void()>>);
 
 private:
     explicit FetchController(FetchControllerRegistry&);
@@ -120,15 +140,14 @@ private:
     virtual void visit_edges(JS::Cell::Visitor&) override;
     virtual void finalize() override;
 
-    void report_webdriver_bidi_fetch_error(StringView error_text) const;
-    void cancel_webdriver_bidi_network_interception() const;
-    void stop_request();
-
     WeakPtr<FetchControllerRegistry> m_registry;
     FetchControllerToken m_token;
     NonnullRefPtr<FetchControlBlock> m_control_block;
-    WeakPtr<FetchParams> m_original_fetch_params;
+    RefPtr<Request> m_request;
+    GC::Ptr<JS::Realm> m_realm;
     RefPtr<NetworkObservation> m_network_observation;
+    HashMap<Engine::CorsPreflightId, NonnullRefPtr<NetworkObservation>> m_cors_preflight_network_observations;
+    Optional<Engine::Event::ObservedRequest> m_observed_request;
 
     // https://fetch.spec.whatwg.org/#fetch-controller-report-timing-steps
     // report timing steps (default null)
@@ -137,10 +156,10 @@ private:
 
     struct AwaitedEndOfBody {
         Engine::DeliveryId delivery_id;
-        WeakPtr<Response> response;
         GC::Ptr<GC::Function<void(HighResolutionTime::DOMHighResTimeStamp)>> steps;
     };
     Optional<AwaitedEndOfBody> m_awaited_end_of_body;
+    bool m_fetch_ended { false };
 
     // https://fetch.spec.whatwg.org/#fetch-controller-report-timing-steps
     // serialized abort reason (default null)
@@ -151,6 +170,9 @@ private:
     // next manual redirect steps (default null)
     //     Null or an algorithm accepting nothing.
     GC::Ptr<GC::Function<void()>> m_next_manual_redirect_steps;
+
+    // The continuation of the manual redirect opened last, until it is answered.
+    Optional<Engine::ContinuationId> m_redirect_continuation_id;
 
     // AD-HOC: The fetch params' algorithms are kept on their controller, which every copy of the fetch params shares.
     // https://fetch.spec.whatwg.org/#fetch-params-process-request-body
@@ -176,15 +198,8 @@ private:
     TaskDestination m_task_destination;
     GC::Ptr<Page> m_page;
 
-    // A CORS preflight's controller keeps alive the controller of the fetch the preflight is for, which the
-    // preflight's requests report to.
-    GC::Ptr<FetchController> m_preflighted_fetch_controller;
-
     bool m_is_keepalive { false };
-
-    // NB: Assumes one waiting consumer for a pending preloaded response.
-    // Widen this if preload handoff ever supports multiple consumers.
-    GC::Ptr<Fetching::PendingResponse> m_pending_preloaded_response;
+    bool m_preload_reports_timing { false };
 
     struct StartedFetch {
         Engine::FetchId fetch_id;
@@ -197,9 +212,6 @@ private:
 
     // AD-HOC: Run when the fetch is stopped, for whatever was waiting on its response.
     GC::Ptr<GC::Function<void()>> m_stop_steps;
-
-    // The pending responses of this fetch whose callbacks have yet to run.
-    Vector<GC::Ref<Fetching::PendingResponse>> m_pending_responses;
 };
 
 class FetchControllerHolder : public JS::Cell {
