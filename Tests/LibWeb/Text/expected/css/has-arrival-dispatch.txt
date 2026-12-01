@@ -1,0 +1,10 @@
+1
+0.5
+1
+0.5
+1
+0.5
+1
+rgb(0, 128, 0); auto; visible; normal; 700
+rgb(0, 0, 0); 3; hidden; italic; 400
+rgb(0, 128, 0); auto; visible; normal; 700

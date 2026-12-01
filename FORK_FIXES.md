@@ -152,6 +152,11 @@ Status tags:
 - **Why it existed**: Canceled provisional transitions (including on pseudo-elements) were still published after the transition decision, causing style stabilization to loop or hit an assertion.
 - **Fix**: Stopped publishing canceled provisional transitions once the transition decision is made and added crash tests for both elements and pseudo-elements.
 
+### [PR #39](https://github.com/geartentomushi/ladybird/pull/39) — Reduce selector checks on Rakuten *(Active)*
+- **Issue**: Rakuten took noticeably longer to load in Ladybird.
+- **Why it existed**: As the page added or removed elements, Ladybird checked thousands of CSS `:has()` conditions, including many the change could not affect.
+- **Fix**: Use features such as the changed elements' classes to narrow the checks, and still scan all conditions when needed.
+
 ---
 
 ## Loading, Compatibility & Web APIs
@@ -179,6 +184,11 @@ Status tags:
 ---
 
 ## Testing, Tooling & Linters
+
+### [PR #42](https://github.com/geartentomushi/ladybird/pull/42) — Fix hosted CTest cleanup and view-source synchronization *(Active)*
+- **Issue**: Hosted Linux CTest could fail while removing a directory containing a directory symlink, and the view-source regression test could race when fragment JavaScript ran before the source tab finished loading.
+- **Why it existed**: Recursive FileSystem::remove() followed symlinks reported as directories and then passed the symlink to rmdir(). The view-source test treated the source tab's URL becoming about:srcdoc as proof that loading had finished, although document activation and session-history setup could still be pending.
+- **Fix**: Recursive removal now removes directory links without touching their targets, with a regression test to check this. The view-source test now waits for the source tab's load-finished callback before running the JavaScript.
 
 ### [PR #4](https://github.com/geartentomushi/ladybird/pull/4) — Add top-100 real-site smoke harness and fix-batch gate *(Active)*
 - **Issue**: No automated way to verify that Ladybird fixes don't regress real-world websites.

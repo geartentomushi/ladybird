@@ -546,6 +546,11 @@ impl Live {
         (!self.pending_everything && !self.pending_index_rebuild).then_some(&*self.invalidation)
     }
 
+    #[cfg(test)]
+    pub(super) fn set_arrival_posting_budget(&mut self, budget: usize) {
+        Arc::make_mut(&mut self.invalidation).refresh(budget);
+    }
+
     /// Note what a transaction restyles, for the pass after it, while what it replaced is at hand:
     /// the projection's side of the transaction from before it shows the facts and the tree as
     /// they were.
@@ -3196,25 +3201,27 @@ impl<'a> Follower<'a> {
         anchors: &mut RelativeAnchors,
     ) {
         let bits = self.bits_carried(node, side, with_subtree);
-        // NB: Where every query needs a key of the element's to be reached, one sharing no bit with
-        //     any of them carries none.
-        if self.map.every_query_needs_an_arrival_key() && bits & self.map.arrival_bits() == 0 {
-            return;
-        }
-        // NB: What the element carries is gathered where a query's keys may be among it.
         let mut carried = None;
-        for query in self.map.queries().collect::<SmallVec<[u32; 8]>>() {
+        let candidates = if bits & self.map.keyed_arrival_bits() != 0 {
+            let facts = carried.get_or_insert_with(|| self.facts_carried(node, side, with_subtree));
+            self.map.arrival_candidates(facts.as_deref())
+        } else {
+            self.map.arrival_fallback(bits).map(SmallVec::from_slice)
+        };
+        let all_queries = candidates.is_none().then(|| self.map.queries()).into_iter().flatten();
+        for query in candidates.iter().flatten().copied().chain(all_queries) {
             let entry = self.map.relative(query);
             let (reads_positions, reads_emptiness) = (entry.reads_positions, entry.reads_emptiness);
             let nested_reaches_out = entry.nested_reaches_out;
             let across = entry.nested_steps_sideways || reads_positions;
             if bits & entry.arrival_bits != 0
-                && carries_any(
-                    entry.arrival_keys.as_ref(),
-                    carried
-                        .get_or_insert_with(|| self.facts_carried(node, side, with_subtree))
-                        .as_deref(),
-                )
+                && (entry.arrival_keys.is_none()
+                    || carries_any(
+                        entry.arrival_keys.as_ref(),
+                        carried
+                            .get_or_insert_with(|| self.facts_carried(node, side, with_subtree))
+                            .as_deref(),
+                    ))
             {
                 self.reach_anchors(query, node, side, false, anchors);
             }
