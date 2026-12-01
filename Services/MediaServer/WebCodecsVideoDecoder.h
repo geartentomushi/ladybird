@@ -19,8 +19,8 @@
 #include <LibGfx/ShareableBitmap.h>
 #include <LibMediaCodecs/CodecParameters.h>
 #include <LibMediaCodecs/DecoderError.h>
-#include <LibMediaCodecs/VideoDecoder.h>
 #include <LibMediaCodecs/DecoderLatency.h>
+#include <LibMediaCodecs/VideoDecoder.h>
 #include <LibThreading/Thread.h>
 
 namespace MediaServer {

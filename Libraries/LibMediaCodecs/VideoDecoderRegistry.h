@@ -13,10 +13,10 @@
 #include <LibMediaCodecs/CodecParameters.h>
 #include <LibMediaCodecs/DecoderCapabilities.h>
 #include <LibMediaCodecs/DecoderError.h>
+#include <LibMediaCodecs/DecoderLatency.h>
 #include <LibMediaCodecs/DecoderSelection.h>
 #include <LibMediaCodecs/Export.h>
 #include <LibMediaCodecs/VideoDecoder.h>
-#include <LibMediaCodecs/DecoderLatency.h>
 
 namespace Media {
 
