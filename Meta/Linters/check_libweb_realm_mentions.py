@@ -103,11 +103,13 @@ ALLOWED_REALM_MENTIONS = {
     ),
     "SVG": (2, 8, "SVG length objects still store/use realms for detached/reflected JS/CSS materialization"),
     "ServiceWorker": (
-        10,
-        48,
+        14,
+        55,
         "service worker jobs, caches, and container promises still materialize results in selected realms, and "
         "ExtendableEvent waits for waitUntil() promises in the service worker's realm; "
-        "ServiceWorkerRegistration schedules unregister() on the VM of the binding-provided promise's realm",
+        "ServiceWorkerRegistration schedules unregister() on the VM of the binding-provided promise's realm; "
+        "postMessage serializes transfers in the caller's realm, and the message relay creates ExtendableMessageEvent "
+        "in the service worker's realm",
     ),
     "StorageAPI": (2, 3, "the C++ glue of the Rust StorageManager creates one in a realm"),
     "Streams": (7, 17, "the C++ facade of the Rust streams creates streams and promises in caller-selected realms"),

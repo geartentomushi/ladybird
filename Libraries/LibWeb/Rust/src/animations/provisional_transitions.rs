@@ -68,7 +68,10 @@ impl ProvisionalTransitions {
                 matches!(
                     state.action,
                     FfiTransitionActionKind::Cancel | FfiTransitionActionKind::CancelRemoveAndStart
-                ) && state.committed.as_ref().is_some_and(|committed| committed.is(animation))
+                ) && state
+                    .committed
+                    .as_ref()
+                    .is_some_and(|committed| committed.is(animation))
             })
         })
     }
