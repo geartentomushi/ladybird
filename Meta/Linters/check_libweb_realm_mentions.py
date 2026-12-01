@@ -110,11 +110,11 @@ ALLOWED_REALM_MENTIONS = {
         "Rust TimeEvent creates it in a given realm",
     ),
     "ServiceWorker": (
-        10,
-        48,
-        "service worker jobs, caches, and container promises still materialize results in selected realms, and "
-        "ExtendableEvent waits for waitUntil() promises in the service worker's realm; "
-        "ServiceWorkerRegistration schedules unregister() on the VM of the binding-provided promise's realm",
+        14,
+        55,
+        "service worker jobs, caches, and container promises still materialize results in selected realms; "
+        "ExtendableEvent and ExtendableMessageEvent operate in the service worker's realm; "
+        "ServiceWorker::post_message and ServiceWorkerRegistration::unregister use the caller's realm",
     ),
     "StorageAPI": (2, 3, "the C++ glue of the Rust StorageManager creates one in a realm"),
     "Streams": (7, 17, "the C++ facade of the Rust streams creates streams and promises in caller-selected realms"),

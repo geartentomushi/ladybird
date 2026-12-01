@@ -7,6 +7,7 @@
 #pragma once
 
 #include <LibJS/Forward.h>
+#include <LibWeb/Bindings/EncodedVideoChunk.h>
 #include <LibWeb/Bindings/RTCEncodedVideoFrame.h>
 #include <LibWeb/Bindings/Wrappable.h>
 #include <LibWeb/Export.h>

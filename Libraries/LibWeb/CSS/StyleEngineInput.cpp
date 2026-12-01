@@ -2549,7 +2549,7 @@ void record_style_rule_inserted(RustRule const& rule, StyleSheetState& source_sh
 
 void record_imported_style_sheet_loaded(u64 import_rule_identity, StyleSheetState& source_sheet)
 {
-    record_style_rule_inserted(import_rule_identity, true, MayNameLayers::Yes, source_sheet);
+    record_style_rule_inserted(import_rule_identity, true, source_sheet);
 }
 
 // A rule left. Retire the identities it compiled into, so nothing it decided keeps deciding.
