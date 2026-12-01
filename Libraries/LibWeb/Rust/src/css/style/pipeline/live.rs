@@ -3206,7 +3206,7 @@ impl<'a> Follower<'a> {
             let facts = carried.get_or_insert_with(|| self.facts_carried(node, side, with_subtree));
             self.map.arrival_candidates(facts.as_deref())
         } else {
-            self.map.arrival_fallback().map(SmallVec::from_slice)
+            self.map.arrival_fallback(bits).map(SmallVec::from_slice)
         };
         let all_queries = candidates.is_none().then(|| self.map.queries()).into_iter().flatten();
         for query in candidates.iter().flatten().copied().chain(all_queries) {

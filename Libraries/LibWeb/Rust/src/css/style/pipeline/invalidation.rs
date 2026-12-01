@@ -953,11 +953,7 @@ impl ArrivalIndex {
         for local in 0..map.relative.len() {
             let query = &map.relative[local];
             let number = tag(part, local as u32);
-            if let Some(keys) = &query.arrival_keys
-                && !query.reads_positions
-                && !query.reads_emptiness
-                && !query.nested_reaches_out
-            {
+            if let Some(keys) = query.indexed_arrival_keys() {
                 if keys.len() > *remaining {
                     return false;
                 }
@@ -1005,8 +1001,10 @@ pub(super) struct InvalidationMap {
     /// tests, after the compounds of every part.
     memo_starts: SmallVec<[(u32, u32, u32); 4]>,
     memo_slot_count: u32,
-    /// Absent when the bindings exceed the posting budget and arrivals must scan all queries.
+    /// Absent when the bindings exceed the posting budget.
     arrival_index: Option<ArrivalIndex>,
+    /// When every unindexed query needs an arrival key, the union of those keys' dispatch bits.
+    unindexed_arrival_bits: Option<u64>,
 }
 
 impl InvalidationMap {
@@ -1106,6 +1104,14 @@ impl InvalidationMap {
         query_slots.push(queries);
         self.reads_positions = reads_positions;
         self.query_slots = query_slots;
+        self.unindexed_arrival_bits = if arrival_index.is_none() {
+            self.queries().try_fold(0, |bits, number| {
+                let query = self.relative(number);
+                query.indexed_arrival_keys().map(|_| bits | query.arrival_bits)
+            })
+        } else {
+            None
+        };
         self.arrival_index = arrival_index;
     }
 
@@ -1376,8 +1382,15 @@ impl InvalidationMap {
         self.arrival_index.as_ref().map_or(0, |index| index.keyed_bits)
     }
 
-    pub(super) fn arrival_fallback(&self) -> Option<&[u32]> {
-        self.arrival_index.as_ref().map(|index| index.fallback.as_slice())
+    /// The queries to check without a keyed lookup, or none to scan them all.
+    pub(super) fn arrival_fallback(&self, bits: u64) -> Option<&[u32]> {
+        if let Some(index) = &self.arrival_index {
+            Some(index.fallback.as_slice())
+        } else if self.unindexed_arrival_bits.is_some_and(|keys| bits & keys == 0) {
+            Some(&[])
+        } else {
+            None
+        }
     }
 
     /// The queries an element arriving or leaving can reach, in query order, or none to scan them all.
@@ -1529,6 +1542,13 @@ pub(super) struct RelativeEntry {
 }
 
 impl RelativeEntry {
+    fn indexed_arrival_keys(&self) -> Option<&[Trigger]> {
+        if self.reads_positions || self.reads_emptiness || self.nested_reaches_out {
+            return None;
+        }
+        self.arrival_keys.as_deref()
+    }
+
     /// The relative selector, of a query of the entry `entry` is the selector of.
     pub(super) fn argument<'a>(&self, entry: EntrySelector<'a>) -> Selector<'a> {
         let selector = match self.bound {

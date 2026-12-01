@@ -1023,9 +1023,12 @@ fn arrivals_and_departures_restyle_has_anchors_when_the_index_exceeds_its_budget
 
     let live = engine.retained.live_style.as_deref_mut().unwrap();
     live.set_arrival_posting_budget(2);
-    assert!(live.current_invalidation().unwrap().arrival_fallback().is_some());
+    let map = live.current_invalidation().unwrap();
+    assert!(map.arrival_fallback(u64::MAX).is_some());
     live.set_arrival_posting_budget(1);
-    assert!(live.current_invalidation().unwrap().arrival_fallback().is_none());
+    let map = live.current_invalidation().unwrap();
+    assert!(map.arrival_fallback(u64::MAX).is_none());
+    assert_eq!(map.arrival_fallback(0), Some(&[][..]));
 
     let child = allocate_nodes(&mut engine, 1)[0];
     let child_relations = relations(Some(nodes[0]), None, Some(nodes[1]));
