@@ -13,8 +13,8 @@
 #include <LibMediaCodecs/CodecParameters.h>
 #include <LibMediaCodecs/DecoderCapabilities.h>
 #include <LibMediaCodecs/DecoderError.h>
-#include <LibMediaCodecs/VideoDecoder.h>
 #include <LibMediaCodecs/DecoderLatency.h>
+#include <LibMediaCodecs/VideoDecoder.h>
 
 namespace Media::FFmpeg {
 
