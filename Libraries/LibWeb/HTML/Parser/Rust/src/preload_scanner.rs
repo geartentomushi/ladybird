@@ -824,6 +824,13 @@ mod tests {
     }
 
     #[test]
+    fn skips_lazy_images_but_preloads_eager_images() {
+        let urls = collect_urls(r#"<img loading="LaZy" src="./lazy.png"><img src="./eager.png">"#, true);
+
+        assert_eq!(urls, vec!["./eager.png".to_string()]);
+    }
+
+    #[test]
     fn does_not_scan_markup_inside_script_text() {
         let urls = collect_urls(
             r#"

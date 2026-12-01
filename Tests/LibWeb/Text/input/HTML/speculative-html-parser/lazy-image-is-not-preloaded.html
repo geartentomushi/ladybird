@@ -13,16 +13,19 @@
         const eager = await echo("eager.png", "image/png", "");
         const page = await echo("page.html", "text/html", `<!DOCTYPE html>
             <script src="${blocker}"><\/script>
-            <img loading="LaZy" src="${lazy}">
+            <div style="height: 100000px"></div>
+            <img loading="LaZy" src="${lazy}" width="1" height="1">
             <img src="${eager}">`);
         const requestCount = async url => (await fetch(server.recordedRequestCountURL(url))).json();
 
         const frame = document.createElement("iframe");
+        const frameLoaded = new Promise(resolve => frame.addEventListener("load", resolve, { once: true }));
         frame.src = page;
         document.body.appendChild(frame);
         await server.waitForRequest(eager);
-        println(await requestCount(lazy) ? "Lazy image requested" : "Lazy image not requested");
         await fetch(`${server.baseURL}/unblock/${gate}`);
+        await frameLoaded;
+        println(await requestCount(lazy) ? "Lazy image requested" : "Lazy image not requested");
         done();
     });
 </script>
