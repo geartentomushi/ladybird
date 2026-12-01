@@ -180,7 +180,7 @@ Status tags:
 
 ## Testing, Tooling & Linters
 
-### [PR: TBD] — Fix hosted CTest cleanup and view-source synchronization *(Active)*
+### [PR #42](https://github.com/geartentomushi/ladybird/pull/42) — Fix hosted CTest cleanup and view-source synchronization *(Active)*
 - **Issue**: Hosted Linux CTest could fail while removing a directory containing a directory symlink, and the view-source regression test could race when fragment JavaScript ran before the source tab finished loading.
 - **Why it existed**: Recursive FileSystem::remove() followed symlinks reported as directories and then passed the symlink to rmdir(). The view-source test treated the source tab's URL becoming about:srcdoc as proof that loading had finished, although document activation and session-history setup could still be pending.
 - **Fix**: Recursive removal now removes directory links without touching their targets, with a regression test to check this. The view-source test now waits for the source tab's load-finished callback before running the JavaScript.
