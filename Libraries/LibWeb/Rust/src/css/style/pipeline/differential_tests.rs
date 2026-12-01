@@ -1010,6 +1010,36 @@ fn an_element_arriving_or_leaving_restyles_has_anchors_as_a_cold_pass_does() {
 }
 
 #[test]
+fn arrivals_and_departures_restyle_has_anchors_when_the_index_exceeds_its_budget() {
+    let (mut engine, nodes) = linear_document();
+    let sheet = add_sheet(&mut engine, TreeScopeID::DOCUMENT);
+    add_rules(
+        &mut engine,
+        sheet,
+        ".anchor:has(> .x) { width: 10px; } .anchor:has(> .y) { height: 10px; }",
+    );
+    add_class(&mut engine, nodes[0], "anchor");
+    start_live(&mut engine, nodes[0]);
+
+    let live = engine.retained.live_style.as_deref_mut().unwrap();
+    live.set_arrival_posting_budget(2);
+    assert!(live.current_invalidation().unwrap().arrival_fallback().is_some());
+    live.set_arrival_posting_budget(1);
+    assert!(live.current_invalidation().unwrap().arrival_fallback().is_none());
+
+    let child = allocate_nodes(&mut engine, 1)[0];
+    let child_relations = relations(Some(nodes[0]), None, Some(nodes[1]));
+    set_tag(&mut engine, child, "div");
+    add_class(&mut engine, child, "y");
+    run_style_update(&mut engine, nodes[0]);
+    for (before, after) in [(None, Some(child_relations)), (Some(child_relations), None)] {
+        engine.record_tree_delta(child, before, after);
+        run_style_update(&mut engine, nodes[0]);
+        assert_live_matches_cold(&mut engine, nodes[0]);
+    }
+}
+
+#[test]
 fn an_element_moving_into_a_has_anchor_takes_its_subtree_along() {
     let (mut engine, nodes) = nested_document();
     let sheet = add_sheet(&mut engine, TreeScopeID::DOCUMENT);

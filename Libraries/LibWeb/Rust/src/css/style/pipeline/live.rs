@@ -546,6 +546,11 @@ impl Live {
         (!self.pending_everything && !self.pending_index_rebuild).then_some(&*self.invalidation)
     }
 
+    #[cfg(test)]
+    pub(super) fn set_arrival_posting_budget(&mut self, budget: usize) {
+        Arc::make_mut(&mut self.invalidation).refresh(budget);
+    }
+
     /// Note what a transaction restyles, for the pass after it, while what it replaced is at hand:
     /// the projection's side of the transaction from before it shows the facts and the tree as
     /// they were.

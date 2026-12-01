@@ -1024,7 +1024,7 @@ impl InvalidationMap {
             segments: Self::segments_of(index),
             ..Self::default()
         };
-        map.refresh();
+        map.refresh(MAX_ARRIVAL_INDEX_POSTINGS);
         map
     }
 
@@ -1048,7 +1048,7 @@ impl InvalidationMap {
         }
         self.base.extend(arrived, Self::own_selectors(index));
         self.segments = segments;
-        self.refresh();
+        self.refresh(MAX_ARRIVAL_INDEX_POSTINGS);
     }
 
     /// The selector of each live entry of `index` the index buckets itself.
@@ -1070,7 +1070,7 @@ impl InvalidationMap {
     }
 
     /// Gather what the parts say together, and where their numbers start.
-    fn refresh(&mut self) {
+    pub(super) fn refresh(&mut self, mut remaining_postings: usize) {
         assert!(
             self.base.relative.len() <= LOCAL_MASK as usize,
             "invalidation map space exhausted"
@@ -1087,7 +1087,6 @@ impl InvalidationMap {
         let (mut compounds, mut shapes, mut chains) = (0u32, compound_count, compound_count + shape_count);
         let mut memo_starts = SmallVec::new();
         let mut arrival_index = Some(ArrivalIndex::default());
-        let mut remaining_postings = MAX_ARRIVAL_INDEX_POSTINGS;
         for (part, map, _) in self.parts() {
             reads_positions.add(map.reads_positions);
             query_slots.push(queries);
