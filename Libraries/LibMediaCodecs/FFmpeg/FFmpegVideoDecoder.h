@@ -13,9 +13,9 @@
 #include <LibMediaCodecs/VideoDecoder.h>
 #include <LibMediaCodecs/VideoFramePool.h>
 
+#include <LibMediaCodecs/DecoderLatency.h>
 #include <LibMediaCodecs/FFmpeg/FFmpegForward.h>
 #include <LibMediaCodecs/FFmpeg/VideoFramesAwaitingOutput.h>
-#include <LibMediaCodecs/DecoderLatency.h>
 
 namespace Media::FFmpeg {
 
