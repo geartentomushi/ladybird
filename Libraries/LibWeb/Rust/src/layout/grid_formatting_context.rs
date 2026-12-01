@@ -5876,6 +5876,30 @@ impl<'pass> GridFormattingContext<'pass> {
         };
         let (measured_content_block_size, content_baselines) = if is_orthogonal {
             (self.min_content_size(item, Axis::Row), DerivedBaselines::default())
+        } else if self.grid_item_is_column_only_subgrid(item) {
+            self.measure_subgrid(item, |context, run| {
+                context.inherits_resolved_parent_columns = true;
+                let mut cells = context.container_cells.get();
+                cells.has_definite_block_size = probe_block_size.is_some();
+                if let Some(block_size) = probe_block_size {
+                    cells.set_content_block_size(block_size);
+                }
+                context.container_cells.set(cells);
+                let mut input = LayoutInput::new(
+                    AvailableSpace {
+                        inline_size: self.item_available_space(item).inline_size,
+                        block_size: probe_block_size.map_or(AvailableSize::Indefinite, AvailableSize::definite),
+                    },
+                    constraints,
+                    ParticipationInParentFormattingContext::Item,
+                );
+                input.sizing.root_is_measured_for_its_content_block_size = probe_block_size.is_none();
+                context.run(run, input);
+                (
+                    context.automatic_content_block_size(),
+                    context.derived_baselines_of_root_box(),
+                )
+            })
         } else {
             self.sizing().measure_content_block_size_and_baselines(
                 item.box_,
