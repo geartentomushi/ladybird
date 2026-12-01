@@ -459,6 +459,12 @@ fn process_link(attributes: &[Attribute], callback: &mut impl FnMut(&RustFfiPrel
 }
 
 fn process_img(attributes: &[Attribute], callback: &mut impl FnMut(&RustFfiPreloadScannerEntry) -> bool) -> bool {
+    if attribute_value(attributes, attribute_name!("loading"))
+        .is_some_and(|loading| keyword_bytes(loading).eq_ignore_ascii_case(b"lazy"))
+    {
+        return true;
+    }
+
     let Some(src) = attribute_value(attributes, attribute_name!("src")) else {
         return true;
     };

@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<script src="../../include.js"></script>
+<script>
+    asyncTest(async done => {
+        const server = httpTestServer();
+        const run = crypto.randomUUID();
+        const gate = `${run}-parser`;
+        const echo = (name, type, body, options = {}) => server.createEcho("GET", `/speculative-lazy-${name}`, {
+            status: 200, headers: { "Content-Type": type }, body, ...options,
+        });
+        const blocker = await echo("blocker.js", "text/javascript", "", { wait_for_unblock: gate });
+        const lazy = await echo("lazy.png", "image/png", "");
+        const eager = await echo("eager.png", "image/png", "");
+        const page = await echo("page.html", "text/html", `<!DOCTYPE html>
+            <script src="${blocker}"><\/script>
+            <img loading="LaZy" src="${lazy}">
+            <img src="${eager}">`);
+        const requestCount = async url => (await fetch(server.recordedRequestCountURL(url))).json();
+
+        const frame = document.createElement("iframe");
+        frame.src = page;
+        document.body.appendChild(frame);
+        await server.waitForRequest(eager);
+        println(await requestCount(lazy) ? "Lazy image requested" : "Lazy image not requested");
+        await fetch(`${server.baseURL}/unblock/${gate}`);
+        done();
+    });
+</script>
