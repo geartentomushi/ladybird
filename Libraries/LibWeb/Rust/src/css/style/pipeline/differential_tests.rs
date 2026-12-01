@@ -1077,13 +1077,28 @@ fn an_element_moving_into_a_has_anchor_takes_its_subtree_along() {
 
 #[test]
 fn an_element_arriving_in_an_empty_witness_restyles_its_anchor() {
+    for posting_budget in [None, Some(1)] {
+        check_arrival_in_an_empty_witness(posting_budget);
+    }
+}
+
+fn check_arrival_in_an_empty_witness(posting_budget: Option<usize>) {
     let (mut engine, nodes) = nested_document();
     let sheet = add_sheet(&mut engine, TreeScopeID::DOCUMENT);
-    add_rules(&mut engine, sheet, ".hollow:has(.box:empty) { width: 10px; }");
+    add_rules(
+        &mut engine,
+        sheet,
+        ".hollow:has(.box:empty) { width: 10px; } .hollow:has(.keyed) { height: 10px; }",
+    );
     add_class(&mut engine, nodes[1], "hollow");
     add_class(&mut engine, nodes[2], "box");
     engine.record_tree_delta(nodes[3], Some(relations(Some(nodes[2]), None, None)), None);
     start_live(&mut engine, nodes[0]);
+    if let Some(budget) = posting_budget {
+        let live = engine.retained.live_style.as_deref_mut().unwrap();
+        live.set_arrival_posting_budget(budget);
+        assert!(live.current_invalidation().unwrap().arrival_fallback(0).is_none());
+    }
     assert_live_matches_cold(&mut engine, nodes[0]);
 
     let arriving = allocate_nodes(&mut engine, 1)[0];
