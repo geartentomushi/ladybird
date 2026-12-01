@@ -1051,6 +1051,7 @@ class Cache;
 class CacheStorage;
 class Clients;
 class ExtendableEvent;
+class ExtendableMessageEvent;
 class ServiceWorker;
 class ServiceWorkerContainer;
 class ServiceWorkerGlobalScope;
@@ -1210,6 +1211,14 @@ class OfflineAudioContext;
 class OscillatorNode;
 class PannerNode;
 class PeriodicWave;
+
+}
+
+namespace Web::WebCodecs {
+
+class EncodedVideoChunk;
+class VideoDecoder;
+class VideoFrame;
 
 }
 

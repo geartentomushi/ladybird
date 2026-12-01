@@ -727,6 +727,7 @@ set(SOURCES
     ServiceWorker/Clients.cpp
     ServiceWorker/EventNames.cpp
     ServiceWorker/ExtendableEvent.cpp
+    ServiceWorker/ExtendableMessageEvent.cpp
     ServiceWorker/Job.cpp
     ServiceWorker/NameToCacheMap.cpp
     ServiceWorker/Registration.cpp
@@ -888,6 +889,10 @@ set(SOURCES
     WebAudio/MediaElementAudioSourceNode.cpp
     WebAudio/MediaStreamAudioDestinationNode.cpp
     WebAudio/MediaStreamAudioSourceNode.cpp
+    WebCodecs/EncodedVideoChunk.cpp
+    WebCodecs/EventNames.cpp
+    WebCodecs/VideoDecoder.cpp
+    WebCodecs/VideoFrame.cpp
     WebDriver/Actions.cpp
     WebDriver/BiDi/BiDi.cpp
     WebDriver/BiDi/BrowsingContext.cpp

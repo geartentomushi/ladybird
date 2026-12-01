@@ -15,6 +15,8 @@
 #include <LibCore/EventLoop.h>
 #include <LibCore/Forward.h>
 #include <LibCore/Promise.h>
+#include <LibGfx/Bitmap.h>
+#include <LibGfx/ShareableBitmap.h>
 #include <LibIPC/ConnectionToServer.h>
 #include <LibIPC/TransportHandle.h>
 #include <LibMedia/MediaSupport.h>
@@ -60,7 +62,7 @@ public:
     using FileMediaSupportPromise = Core::Promise<Media::MediaSupportInfo>;
     NonnullRefPtr<FileMediaSupportPromise> request_file_media_support(String const& type, String const& subtype, Optional<String const&> codecs_parameter);
     using DecoderCapabilitiesPromise = Core::Promise<Optional<Media::DecoderCapabilities>>;
-    NonnullRefPtr<DecoderCapabilitiesPromise> request_decoder_capabilities(StringView codecs_parameter);
+    NonnullRefPtr<DecoderCapabilitiesPromise> request_decoder_capabilities(StringView codecs_parameter, bool requires_frames_that_read_back = false);
 
     // Linear PCM decoded by the server, one channel after another in shared memory.
     struct DecodedAudioData {
@@ -76,6 +78,21 @@ public:
     using DecodeAudioDataCallback = Function<void(Media::DecoderErrorOr<DecodedAudioData>)>;
     // The callback runs on this event loop once the server answers, or at once with an error if it cannot be asked.
     void decode_audio_data(ReadonlyBytes, u32 output_sample_rate, DecodeAudioDataCallback);
+
+    // A codec instance in the server that decodes the chunks a WebCodecs VideoDecoder is given, in order.
+    // Its callbacks run on this event loop; once the connection is lost, on_error runs and nothing else does.
+    struct WebCodecsVideoDecoderCallbacks {
+        Function<void(i64 timestamp, Optional<u64> duration, NonnullRefPtr<Gfx::Bitmap>)> on_frame;
+        Function<void(u64 flush_id)> on_flushed;
+        Function<void(Media::DecoderError)> on_error;
+        // Runs when the server starts decoding a chunk, so that the next one may be sent. See WebCodecsLimits.h.
+        Function<void()> on_chunk_dequeued;
+    };
+    u64 create_webcodecs_video_decoder(String const& codec, ReadonlyBytes description, bool optimize_for_latency, WebCodecsVideoDecoderCallbacks);
+    size_t webcodecs_video_decoder_count() const { return m_webcodecs_video_decoders.size(); }
+    void webcodecs_video_decoder_decode(u64 decoder_id, bool is_key, i64 timestamp, Optional<u64> duration, ReadonlyBytes data);
+    void webcodecs_video_decoder_flush(u64 decoder_id, u64 flush_id);
+    void destroy_webcodecs_video_decoder(u64 decoder_id);
 
     u64 allocate_id();
 
@@ -93,6 +110,11 @@ private:
     virtual void decoder_capabilities_reported(u64 request_id, Optional<Media::DecoderCapabilities> capabilities) override;
     virtual void audio_data_decoded(u64 request_id, u32 sample_rate, u32 channel_count, u64 frame_count, Core::AnonymousBuffer planar_samples) override;
     virtual void audio_data_decode_failed(u64 request_id, Media::DecoderError error) override;
+
+    virtual void webcodecs_video_frame_decoded(u64 decoder_id, i64 timestamp, Optional<u64> duration, Gfx::ShareableBitmap bitmap) override;
+    virtual void webcodecs_video_decoder_flushed(u64 decoder_id, u64 flush_id) override;
+    virtual void webcodecs_video_decoder_failed(u64 decoder_id, Media::DecoderError error) override;
+    virtual void webcodecs_video_decoder_chunk_dequeued(u64 decoder_id) override;
 
     virtual void media_stream_data_requested(u64 stream_id, Optional<u64> offset) override;
 
@@ -128,6 +150,7 @@ private:
     HashMap<u64, NonnullRefPtr<FileMediaSupportPromise>> m_pending_file_media_support_requests;
     HashMap<u64, NonnullRefPtr<DecoderCapabilitiesPromise>> m_pending_decoder_capabilities_requests;
     HashMap<u64, RemoteMediaStream*> m_media_streams;
+    HashMap<u64, WebCodecsVideoDecoderCallbacks> m_webcodecs_video_decoders;
     HashMap<u64, RemotePlaybackManager*> m_playback_managers;
     RefPtr<Core::Timer> m_idle_timer;
 };

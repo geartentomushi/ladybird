@@ -15,12 +15,14 @@
 #include <LibMedia/MediaSourceExtensions/ByteStreamParser.h>
 #include <LibMedia/MediaSupport.h>
 #include <LibMedia/PlaybackManager.h>
+#include <LibMediaClient/WebCodecsLimits.h>
 #include <LibMediaCodecs/CodecParameters.h>
 #include <LibMediaCodecs/DecoderCapabilities.h>
 #include <LibThreading/Thread.h>
 #include <LibThreading/ThreadPool.h>
 #include <MediaServer/ConnectionFromClient.h>
 #include <MediaServer/PlaybackSession.h>
+#include <MediaServer/WebCodecsVideoDecoder.h>
 
 namespace MediaServer {
 
@@ -53,6 +55,9 @@ ConnectionFromClient::~ConnectionFromClient()
 void ConnectionFromClient::die()
 {
     auto connection = s_connections->take(client_id());
+    for (auto& [id, decoder] : m_webcodecs_video_decoders)
+        decoder->stop();
+    m_webcodecs_video_decoders.clear();
     // A renderer can be connected while the previous one is going away, and the server must stay up for it.
     auto a_renderer_remains = any_of(*s_connections, [](auto const& entry) { return entry.value->m_role == Role::Renderer; });
     if (m_role == Role::Controller || !a_renderer_remains)
@@ -164,14 +169,14 @@ static Media::MediaSupportInfo file_media_support_for(String type, String subtyp
 }
 
 // The type is decodable only if every codec it lists is, and it plays as well as its weakest codec does.
-static Optional<Media::DecoderCapabilities> decoder_capabilities_for_codecs(StringView codecs_parameter)
+static Optional<Media::DecoderCapabilities> decoder_capabilities_for_codecs(StringView codecs_parameter, bool requires_frames_that_read_back)
 {
     Optional<Media::DecoderCapabilities> combined_capabilities;
     for (auto codec_string : codecs_parameter.split_view(',', SplitBehavior::KeepEmpty)) {
         auto codec = Media::parse_codec_parameters_string(codec_string.trim_whitespace());
         if (!codec.has_value())
             return {};
-        auto codec_capabilities = Media::decoder_capabilities(*codec);
+        auto codec_capabilities = Media::decoder_capabilities(*codec, requires_frames_that_read_back);
         if (!codec_capabilities.has_value())
             return {};
         if (!combined_capabilities.has_value()) {
@@ -199,11 +204,11 @@ void ConnectionFromClient::request_file_media_support(u64 request_id, String typ
     thread->detach();
 }
 
-void ConnectionFromClient::request_decoder_capabilities(u64 request_id, String codecs_parameter)
+void ConnectionFromClient::request_decoder_capabilities(u64 request_id, String codecs_parameter, bool requires_frames_that_read_back)
 {
     auto& main_thread_event_loop = Core::EventLoop::current();
-    auto thread = Threading::Thread::construct("Capabilities"sv, [strong_this = NonnullRefPtr(*this), &main_thread_event_loop, request_id, codecs_parameter = move(codecs_parameter)] mutable -> intptr_t {
-        auto capabilities = decoder_capabilities_for_codecs(codecs_parameter);
+    auto thread = Threading::Thread::construct("Capabilities"sv, [strong_this = NonnullRefPtr(*this), &main_thread_event_loop, request_id, codecs_parameter = move(codecs_parameter), requires_frames_that_read_back] mutable -> intptr_t {
+        auto capabilities = decoder_capabilities_for_codecs(codecs_parameter, requires_frames_that_read_back);
         main_thread_event_loop.deferred_invoke([strong_this = move(strong_this), request_id, capabilities] {
             if (strong_this->is_open())
                 strong_this->async_decoder_capabilities_reported(request_id, capabilities);
@@ -272,6 +277,83 @@ void ConnectionFromClient::decode_audio_data(u64 request_id, Core::AnonymousBuff
             strong_this->async_audio_data_decoded(request_id, decoded.sample_rate, decoded.channel_count, decoded.frame_count, move(decoded.planar_samples));
         });
     });
+}
+
+void ConnectionFromClient::create_webcodecs_video_decoder(u64 decoder_id, String codec, ByteBuffer description, bool optimize_for_latency)
+{
+    if (!verify_renderer_role())
+        return;
+    if (m_webcodecs_video_decoders.contains(decoder_id)) {
+        did_misbehave("Duplicate WebCodecs video decoder ID");
+        return;
+    }
+
+    auto parsed_codec = Media::parse_codec_parameters_string(codec);
+    auto weak_this = make_weak_ptr<ConnectionFromClient>();
+    WebCodecsVideoDecoder::Callbacks callbacks;
+    callbacks.on_frame = [weak_this, decoder_id](i64 timestamp, Optional<u64> duration, Gfx::ShareableBitmap bitmap) {
+        if (!weak_this || !weak_this->is_open())
+            return;
+        weak_this->async_webcodecs_video_frame_decoded(decoder_id, timestamp, duration, move(bitmap));
+    };
+    callbacks.on_flushed = [weak_this, decoder_id](u64 flush_id) {
+        if (!weak_this || !weak_this->is_open())
+            return;
+        weak_this->async_webcodecs_video_decoder_flushed(decoder_id, flush_id);
+    };
+    callbacks.on_error = [weak_this, decoder_id](Media::DecoderError error) {
+        if (!weak_this || !weak_this->is_open())
+            return;
+        weak_this->async_webcodecs_video_decoder_failed(decoder_id, move(error));
+    };
+    callbacks.on_chunk_dequeued = [weak_this, decoder_id] {
+        if (!weak_this || !weak_this->is_open())
+            return;
+        weak_this->async_webcodecs_video_decoder_chunk_dequeued(decoder_id);
+    };
+
+    if (m_webcodecs_video_decoders.size() >= MediaClient::max_webcodecs_video_decoders_per_client
+        || WebCodecsVideoDecoder::live_count() >= MediaClient::max_webcodecs_video_decoders_per_process) {
+        async_webcodecs_video_decoder_failed(decoder_id, Media::DecoderError::with_description(Media::DecoderErrorCategory::Memory, "Too many video decoders are open"sv));
+        return;
+    }
+    if (!parsed_codec.has_value()) {
+        async_webcodecs_video_decoder_failed(decoder_id, Media::DecoderError::with_description(Media::DecoderErrorCategory::NotImplemented, "The codec string is not supported"sv));
+        return;
+    }
+    m_webcodecs_video_decoders.set(decoder_id, WebCodecsVideoDecoder::create(parsed_codec.release_value(), move(description), Media::VideoDecoderOptions { .optimize_for_latency = optimize_for_latency }, move(callbacks)));
+}
+
+void ConnectionFromClient::destroy_webcodecs_video_decoder(u64 decoder_id)
+{
+    if (!verify_renderer_role())
+        return;
+    if (auto decoder = m_webcodecs_video_decoders.take(decoder_id); decoder.has_value())
+        decoder.value()->stop();
+}
+
+void ConnectionFromClient::webcodecs_video_decoder_decode(u64 decoder_id, bool is_key, i64 timestamp, Optional<u64> duration, ByteBuffer data)
+{
+    if (!verify_renderer_role())
+        return;
+    auto decoder = m_webcodecs_video_decoders.get(decoder_id);
+    if (!decoder.has_value())
+        return;
+    if (decoder.value()->decode(is_key, timestamp, duration, move(data)))
+        return;
+    // NB: The client keeps chunks back while the decoder is saturated, so this only happens when it misbehaves.
+    m_webcodecs_video_decoders.take(decoder_id).value()->stop();
+    async_webcodecs_video_decoder_failed(decoder_id, Media::DecoderError::with_description(Media::DecoderErrorCategory::Memory, "Too many chunks are waiting to be decoded"sv));
+}
+
+void ConnectionFromClient::webcodecs_video_decoder_flush(u64 decoder_id, u64 flush_id)
+{
+    if (!verify_renderer_role())
+        return;
+    auto decoder = m_webcodecs_video_decoders.get(decoder_id);
+    if (!decoder.has_value())
+        return;
+    decoder.value()->flush(flush_id);
 }
 
 Media::IncrementallyPopulatedStream* ConnectionFromClient::find_media_stream(u64 stream_id)
