@@ -37,7 +37,11 @@ public:
     {
         m_opened_tabs.append(WebView::HeadlessWebView::create(load_theme(), { 800, 600 }));
         auto& tab = m_opened_tabs.last();
-        tab->on_load_finish = [this](auto const&) { ++m_opened_tab_loads; };
+        tab->on_load_finish = [this](auto const& url) {
+            ++m_opened_tab_loads;
+            if (url == URL::about_srcdoc())
+                m_source_tab_loaded = true;
+        };
         m_active_view = tab.ptr();
         return *tab;
     }
@@ -57,11 +61,13 @@ public:
     size_t opened_tab_count() const { return m_opened_tabs.size(); }
     WebView::HeadlessWebView& opened_tab(size_t index) { return *m_opened_tabs[index]; }
     size_t opened_tab_loads() const { return m_opened_tab_loads; }
+    bool source_tab_loaded() const { return m_source_tab_loaded; }
 
 private:
     mutable Vector<NonnullOwnPtr<WebView::HeadlessWebView>> m_opened_tabs;
     mutable WebView::ViewImplementation* m_active_view { nullptr };
     mutable size_t m_opened_tab_loads { 0 };
+    mutable bool m_source_tab_loaded { false };
 };
 
 }
@@ -90,7 +96,7 @@ TEST_CASE(view_source_of_source_page)
 
     view->get_source();
     Core::EventLoop::current().spin_until([&]() {
-        return app->opened_tab_count() == 1 && app->opened_tab(0).url() == URL::about_srcdoc();
+        return app->opened_tab_count() == 1 && app->source_tab_loaded();
     });
 
     auto& source_tab = app->opened_tab(0);
