@@ -54,8 +54,8 @@ jobs:
         shell: bash
         run: |
           install -m 755 Build/bin/test262-runner Install/bin/
-          test -x Install/bin/Ladybird
-          test -x Install/bin/WebDriver
+          test -x Install/bin/ladybird
+          test -x Install/bin/ladybird-driver
           tar -czf nightly-runtime.tar.gz Install
 
       - uses: actions/upload-artifact@v7
@@ -100,10 +100,10 @@ jobs:
         shell: bash
         env:
           BUILD_LADYBIRD: 'false'
-          LADYBIRD_BINARY: ${{ github.workspace }}/Install/bin/Ladybird
-          WEBDRIVER_BINARY: ${{ github.workspace }}/Install/bin/WebDriver
           WPT_PROCESSES: '4'
         run: |
+          export LADYBIRD_BINARY="$GITHUB_WORKSPACE/Install/bin/ladybird"
+          export WEBDRIVER_BINARY="$GITHUB_WORKSPACE/Install/bin/ladybird-driver"
           export PULSE_SERVER=unix:/tmp/pulse-native
           pulseaudio --system -D --exit-idle-time=-1 \
             --load="module-native-protocol-unix auth-anonymous=1 socket=/tmp/pulse-native" \
@@ -194,7 +194,7 @@ jobs:
           output="$PWD/site-results/sites.json"
           status=0
           xvfb-run -a bash Meta/run-top-sites-smoke.sh \
-            --ladybird "$PWD/Install/bin/Ladybird" --output "$output" || status=$?
+            --ladybird "$PWD/Install/bin/ladybird" --output "$output" || status=$?
           echo "exit-code=$status" >> "$GITHUB_OUTPUT"
           if (( status == 2 )); then
             echo "::error::Top-100 sites harness infrastructure failed (exit 2); see the WebDriver logs."

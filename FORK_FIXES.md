@@ -234,3 +234,8 @@ Status tags:
 - **Issue**: The `check_libweb_realm_mentions.py` linter failed after fork `LibWeb` additions.
 - **Why it existed**: Adding `NavigatorUAData` changed the expected realm-mention count/allowlist.
 - **Fix**: Updated the realm-mention linter allowlist (and re-synced counts with upstream during the sync).
+
+### [PR #44](https://github.com/geartentomushi/ladybird/pull/44) — Fix nightly runtime packaging in Linux CI *(Active)*
+- **Issue**: The nightly built Ladybird but failed to package it, so WPT, test262, and the top-sites checks did not run.
+- **Why it existed**: The install step used the host runner's workspace path, but packaging looked in the container's workspace. The nightly also expected executable names that did not match the installed Linux files.
+- **Fix**: Install into the container's workspace and use the actual Linux executable names, `ladybird` and `ladybird-driver`, in packaging and the compatibility jobs.
