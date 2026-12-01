@@ -192,6 +192,7 @@ public:
     enum class PageCardSlot : u8 {
         RestoreSession,
         Update,
+        RebuildNeeded,
     };
     void show_page_card(PageCardSlot, QString const& title, QString const& text, Vector<PageCard::Button>);
     void reposition_page_cards();
@@ -290,6 +291,7 @@ private:
     virtual void closeEvent(QCloseEvent*) override;
 
     virtual void appearance_changed() override;
+    virtual void new_tab_page_url_changed() override;
     virtual void config_variable_changed(WebView::ConfigVariableID) override;
 
     Tab& create_restored_tab(RestoredSessionTab const&, int index, bool defer);
@@ -320,14 +322,19 @@ private:
 
     int constrain_insertion_index(int index, bool pinned) const;
     void pinned_state_changed(Tab&);
-    TabBarButton* create_tab_close_button(Tab&);
-    void update_tab_close_button(Tab&);
 
     void initialize_tab_buttons(Tab*);
-    void create_menu_bar_window_controls();
+    TabBarButton* create_tab_close_button(Tab&);
+    void update_tab_close_button(Tab&);
     void update_tab_button_icons();
+
+    void create_menu_bar_window_controls();
+    void handle_menu_bar_event(QWidget&, QEvent&);
+    void reveal_menu_bar_temporarily();
+    void hide_temporary_menu_bar();
     void update_menu_bar_visibility();
     void update_menu_bar_window_control_icons();
+
     void update_window_decoration_state();
     static bool uses_client_side_decorations();
     void toggle_window_maximized();
@@ -343,7 +350,7 @@ private:
 
     TabWidget* m_tabs_container { nullptr };
     Tab* m_current_tab { nullptr };
-    Array<QPointer<PageCard>, 2> m_page_cards;
+    Array<QPointer<PageCard>, 3> m_page_cards;
     QPointer<WebContentView> m_page_cards_view;
     Vector<QPointer<Tab>> m_background_tabs_from_current_tab;
     DevToolsBanner* m_devtools_banner { nullptr };
@@ -352,6 +359,9 @@ private:
     QToolButton* m_menu_bar_minimize_window_button { nullptr };
     QToolButton* m_menu_bar_maximize_window_button { nullptr };
     QToolButton* m_menu_bar_close_window_button { nullptr };
+    QPointer<QWidget> m_focus_before_menu_bar;
+    bool m_alt_key_pressed_alone { false };
+    bool m_menu_bar_temporarily_visible { false };
 
     QMenu* m_ladybird_menu { nullptr };
     MenuZoomRow* m_ladybird_menu_zoom_row { nullptr };

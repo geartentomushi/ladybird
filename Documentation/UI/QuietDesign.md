@@ -181,8 +181,7 @@ Numbers that change in place (zoom, counts, sizes, times) use tabular figures.
 | `sidebar` | Vertical tabs sidebar and rail | `#DCDCE0` | `#2E2E31` | `#CFCFD4` |
 | `field` | Address field fill | Black 8% | White 8% | White + 1 px `#6E6E73` border |
 | `text` | Titles, URL domain | `#1D1D1F` | `#F2F2F5` | `#000000` |
-| `tab-title` | Inactive tab titles | `#55555C` | `#8F8F97` | `#3A3A40` |
-| `muted` | URL path, secondary text | `#5D5D64` | `#ACACB4` | `#3A3A40` |
+| `muted` | Tab titles in inactive windows, URL path, secondary text | `#5D5D64` | `#ACACB4` | `#3A3A40` |
 | `icon` | Toolbar icons | `#3A3A40` | `#DCDCE1` | `#1D1D1F` |
 | `disabled` | Disabled controls | `#B3B3B9` | `#5B5B61` | `#8E8E93` |
 | `hover` | Hover fills | Black 6% | White 6% | Black 10% |
@@ -262,7 +261,6 @@ bluer, lighter lavender, and its dark surfaces carry less tint than other themes
 | `toolbar` | `#2F2347` |
 | `text` | `#F3F0FA` |
 | `muted` | `#B3AAC4` |
-| `tab-title` | `#958CA8` |
 | `icon` | `#E2DCEF` |
 | `disabled` | `#5E566E` |
 | `field` | White 9% |
@@ -630,9 +628,10 @@ sandbox one when both show: "Pages are painted on the CPU, which can be slow."
   2. New Tab, New Window, New Private Window, Reopen Closed Tab
   3. History ▸, Bookmarks ▸, Downloads
   4. Zoom (− 100% +), Find in Page…
-  5. Settings, Inspect ▸, Help ▸ (Report Website Issue…, About Ladybird), then Quit on
-     Linux and Windows only. macOS has Quit in the app menu, so the Ladybird menu leaves it
-     out.
+  5. Settings, Inspect ▸, Help ▸ (Send Feedback ▸, About Ladybird), then Quit on Linux
+     and Windows only. macOS has Quit in the app menu, so the Ladybird menu leaves it out.
+     Send Feedback holds the rows of the Feedback panel: Report Website Issue…, Report a
+     Bug…, and Crash Reports (2 to Review) while reports are waiting.
 - One right edge: shortcuts are right-aligned, submenu chevrons and the zoom control end at
   the same 10 px inset as the shortcuts.
 - Zoom: `ctl`-filled − and + buttons, 28×22; the percentage between them is a borderless
@@ -812,12 +811,12 @@ address field → page. F6 moves between the chrome and the page.
 | Action | macOS | Windows and Linux |
 |---|---|---|
 | New tab | ⌘T | Ctrl+T |
-| Close tab | ⌘W | Ctrl+W |
+| Close tab | ⌘W | Ctrl+W, Ctrl+F4 |
 | Reopen closed tab | ⇧⌘T | Ctrl+Shift+T |
 | New window | ⌘N | Ctrl+N |
 | New private window | ⇧⌘N | Ctrl+Shift+N |
 | Next / previous tab | ⌃Tab, ⌥⌘→ / ⌃⇧Tab, ⌥⌘← | Ctrl+Tab / Ctrl+Shift+Tab |
-| Go to tab 1–8 / last tab | ⌘1–8 / ⌘9 | Ctrl+1–8 / Ctrl+9 |
+| Go to tab 1–8 / last tab | ⌘1–8 / ⌘9 | Ctrl+1–8 / Ctrl+9, and Alt+1–8 / Alt+9 on Linux |
 | Search all tabs | ⇧⌘A | Ctrl+Shift+A |
 | Focus address field | ⌘L | Ctrl+L, Alt+D |
 | Back / forward | ⌘[ / ⌘] | Alt+← / Alt+→ |

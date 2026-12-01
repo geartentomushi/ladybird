@@ -44,8 +44,10 @@ namespace Web::DOM {
 
 GC::Ref<Editing::EditingHistory> Document::editing_history()
 {
-    if (!m_editing_history)
+    if (!m_editing_history) {
         m_editing_history = Editing::EditingHistory::create();
+        m_document_core.flags |= RustFFI::DOCUMENT_HAS_EDITING_HISTORY;
+    }
     return *m_editing_history;
 }
 
@@ -509,10 +511,12 @@ WebIDL::ExceptionOr<bool> Document::exec_command_internal(Utf16FlyString const& 
         event_init.is_composing = is_input_method_composing();
 
         auto event = UIEvents::InputEvent::create_from_platform_event(HTML::EventNames::input, event_init, {}, HighResolutionTime::current_high_resolution_time(HTML::relevant_global_object(*this)));
-        event->set_is_trusted(true);
 
-        TemporaryChange preserve_selection_offsets { m_preserve_selection_offsets_during_identical_character_data_replacement, true };
+        auto preserved_selection_offsets = m_document_core.flags & RustFFI::DOCUMENT_PRESERVES_SELECTION_OFFSETS_DURING_IDENTICAL_REPLACEMENT;
+        m_document_core.flags |= RustFFI::DOCUMENT_PRESERVES_SELECTION_OFFSETS_DURING_IDENTICAL_REPLACEMENT;
         affected_editing_host->dispatch_event(event);
+        if (!preserved_selection_offsets)
+            m_document_core.flags &= ~RustFFI::DOCUMENT_PRESERVES_SELECTION_OFFSETS_DURING_IDENTICAL_REPLACEMENT;
     }
 
     // AD-HOC: Scroll the cursor into view after executing a command.

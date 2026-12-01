@@ -23,7 +23,6 @@ pub(crate) struct OfflineAudioCompletionEventInit {
 }
 
 #[derive(Trace)]
-#[gc(crate = libjs_rust)]
 pub(crate) struct OfflineAudioCompletionEvent {
     pub(crate) event: CppEvent,
     rendered_buffer: Option<Ref<AudioBuffer>>,
@@ -58,6 +57,10 @@ impl OfflineAudioCompletionEvent {
             event_init_dict.parent.composed,
         );
         Ok(Self::create(cx.vm(), event, event_init_dict.rendered_buffer))
+    }
+
+    pub(crate) fn event(&self) -> &CppEvent {
+        &self.event
     }
 
     pub(crate) fn rendered_buffer(&self, _: &mut CallContext) -> WebIdlResult<Ref<AudioBuffer>> {

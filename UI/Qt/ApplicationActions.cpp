@@ -218,7 +218,14 @@ ApplicationActions::ApplicationActions(PageOptions const& options)
     });
     m_toggle_menu_bar_action->set_checked(Application::settings().appearance().show_menu_bar);
 
-    m_history_menu = Menu::create("History"sv);
+    m_navigate_back_action = Action::create("Back"sv, ActionID::NavigateBack, on_active_view([](RemoteView& view) {
+        view.traverse_the_history_by_delta(-1);
+    }));
+    m_navigate_forward_action = Action::create("Forward"sv, ActionID::NavigateForward, on_active_view([](RemoteView& view) {
+        view.traverse_the_history_by_delta(+1);
+    }));
+
+    m_history_menu = Menu::create("Hi&story"sv);
     m_history_menu->add_action(Action::create("View History"sv, ActionID::ViewHistory, [] {
         Application::the().activate_or_open_tab_with_url(URL::about_history());
     }));
@@ -229,7 +236,7 @@ ApplicationActions::ApplicationActions(PageOptions const& options)
         Application::the().activate_or_open_tab_with_url(url);
     }));
 
-    m_inspect_menu = Menu::create("Inspect"sv);
+    m_inspect_menu = Menu::create("&Inspect"sv);
 
     m_view_source_action = Action::create("View Page Source"sv, ActionID::ViewSource, on_active_view([](RemoteView& view) {
         HubConnection::the().async_view_get_source(view.view_id());
@@ -264,7 +271,7 @@ void ApplicationActions::create_debug_menu(PageOptions const& options)
 {
     auto& settings = Application::settings();
 
-    m_debug_menu = Menu::create("Debug"sv);
+    m_debug_menu = Menu::create("Debu&g"sv);
     m_debug_menu->set_visible(settings.config_variable_as_bool(WebView::ConfigVariableID::ShowAdvancedDebugMenu));
     auto dump_menu = Menu::create("Dump"sv);
     dump_menu->add_action(Action::create("Session History Tree"sv, ActionID::DumpSessionHistoryTree, debug_request("dump-session-history"sv)));
@@ -364,6 +371,8 @@ void ApplicationActions::update_for_active_view()
     auto* view = active_view();
     // NB: The page's undo state says nothing about a focused text field, where these actions go instead.
     auto text_field_has_focus = is_text_field(QApplication::focusWidget());
+    m_navigate_back_action->set_enabled(view && view->can_navigate_back());
+    m_navigate_forward_action->set_enabled(view && view->can_navigate_forward());
     m_undo_action->set_enabled(text_field_has_focus || (view && view->can_undo()));
     m_redo_action->set_enabled(text_field_has_focus || (view && view->can_redo()));
     m_view_source_action->set_enabled(!view || view->can_view_source());

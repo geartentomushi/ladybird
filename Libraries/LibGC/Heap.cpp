@@ -58,6 +58,13 @@ static constexpr size_t GC_MIN_BYTES_THRESHOLD { 32 * 1024 * 1024 };
 // takes to allocate its budget, so meeting this share takes a budget of allocation_rate * cost * (1 - u) / u.
 static constexpr double GC_TARGET_TIME_FRACTION { 0.1 };
 
+// A heap that allocates steadily is collected from the idle timer once its garbage reaches this share of its live
+// size (or GC_MIN_BYTES_THRESHOLD, whichever is more), well before the allocation threshold. Nobody waits for those
+// collections, but they are not free either, so marking for them may take at most GC_STEADY_TIME_FRACTION of the
+// running time. See idle_gc_on_timer().
+static constexpr double GC_STEADY_GROWTH_FACTOR { 0.25 };
+static constexpr double GC_STEADY_TIME_FRACTION { 0.02 };
+
 // Growth factors relative to live cell bytes. The minimum lets the heap triple between collections, which is where a
 // page that allocates slowly ends up. A lower minimum would save more memory, but marking pauses the page for as long
 // as it takes to mark everything alive, and it would do so more often while the page is busy.
@@ -294,6 +301,8 @@ StringView collection_trigger_name(CollectionTrigger trigger)
         return "allocation"sv;
     case CollectionTrigger::IdlePolicy:
         return "idle policy"sv;
+    case CollectionTrigger::SteadyBudget:
+        return "steady budget"sv;
     case CollectionTrigger::AbandonedObjectGraph:
         return "abandoned object graph"sv;
     case CollectionTrigger::Compaction:
@@ -319,7 +328,7 @@ void print_compaction_summary(CompactionStats const& stats)
         stats.select_us + stats.copy_us + stats.fix_up_us + stats.release_us, stats.copy_us, stats.fix_up_us, stats.release_us);
 }
 
-void print_gc_report(i64 total_us, size_t live_block_count, bool scan_stack, size_t marked_cell_bytes, u64 allocated_bytes, CompactionStats const& stats)
+void print_gc_report(i64 total_us, size_t live_block_bytes, bool scan_stack, size_t marked_cell_bytes, u64 allocated_bytes, CompactionStats const& stats)
 {
     auto const& t = g_phase_timings;
     auto const& s = g_sweep_stats;
@@ -341,7 +350,7 @@ void print_gc_report(i64 total_us, size_t live_block_count, bool scan_stack, siz
     dbgln("       Live cells: {} ({})", s.live_cells, human_readable_size(s.live_cell_bytes));
     dbgln("    Live external: {}", human_readable_size(s.live_external_bytes));
     dbgln("  Collected cells: {} ({})", s.collected_cells, human_readable_size(s.collected_cell_bytes));
-    dbgln("      Live blocks: {} ({})", live_block_count, human_readable_size(live_block_count * HeapBlock::BLOCK_SIZE));
+    dbgln("      Live blocks: {} ({})", live_block_bytes / HeapBlock::BLOCK_SIZE, human_readable_size(live_block_bytes));
     dbgln("     Freed blocks: {} ({})", s.freed_block_count, human_readable_size(s.freed_block_count * HeapBlock::BLOCK_SIZE));
     dbgln("");
     dbgln("Phase breakdown (us, % of total):");
@@ -569,7 +578,7 @@ void Heap::add_stats(AK::JsonObject& values) const
     values.set("gc.allocated_bytes_total"sv, m_total_allocated_bytes);
     values.set("gc.allocated_bytes_since_gc"sv, m_allocated_bytes_since_last_gc);
     values.set("gc.heap_blocks"sv, block_count());
-    values.set("gc.heap_block_bytes"sv, block_count() * HeapBlock::BLOCK_SIZE);
+    values.set("gc.heap_block_bytes"sv, block_bytes());
     values.set("gc.cell_allocators"sv, m_all_cell_allocators.size_slow());
     values.set("gc.threshold_bytes"sv, m_gc_bytes_threshold);
     values.set("gc.live_cell_bytes"sv, m_stats->live_cell_bytes);
@@ -594,7 +603,7 @@ void Heap::finish_stats_collection()
         data.set("pause_duration_ns"sv, stats.pause_duration_ns);
         data.set("sweep_duration_ns"sv, stats.sweep_duration_ns);
         data.set("bytes_before"sv, stats.bytes_before);
-        data.set("bytes_after"sv, block_count() * HeapBlock::BLOCK_SIZE);
+        data.set("bytes_after"sv, block_bytes());
         data.set("live_cell_bytes"sv, stats.live_cell_bytes);
         data.set("live_external_bytes"sv, stats.live_external_bytes);
         log->event("gc"sv, move(data));
@@ -1137,7 +1146,7 @@ void Heap::run_collection(ReadonlySpan<FlatPtr> callee_saved_registers, Collecti
         }
         if (m_stats) {
             ++m_stats->collections;
-            m_stats->bytes_before = block_count() * HeapBlock::BLOCK_SIZE;
+            m_stats->bytes_before = block_bytes();
             m_stats->sweep_duration_ns = 0;
         }
         m_compaction_stats->active = false;
@@ -1189,12 +1198,7 @@ void Heap::run_collection(ReadonlySpan<FlatPtr> callee_saved_registers, Collecti
         }
 
         if (report) {
-            size_t live_block_count = 0;
-            for_each_block([&](auto&) {
-                ++live_block_count;
-                return IterationDecision::Continue;
-            });
-            print_gc_report(collection_measurement_timer.elapsed_time().to_microseconds(), live_block_count, scan_stack, m_marked_cell_bytes, m_total_allocated_bytes - m_total_allocated_bytes_at_last_collection, *m_compaction_stats);
+            print_gc_report(collection_measurement_timer.elapsed_time().to_microseconds(), block_bytes(), scan_stack, m_marked_cell_bytes, m_total_allocated_bytes - m_total_allocated_bytes_at_last_collection, *m_compaction_stats);
             if (dump_allocators_too)
                 dump_allocators();
         }
@@ -1212,6 +1216,9 @@ void Heap::run_collection(ReadonlySpan<FlatPtr> callee_saved_registers, Collecti
 
     m_last_collection_end_ns = MonotonicTime::now().nanoseconds();
     m_total_allocated_bytes_at_last_collection = m_total_allocated_bytes;
+    // NB: Whatever started this collection, what was allocated before it is no longer garbage that the idle timer or
+    //     the allocation threshold should count.
+    m_allocated_bytes_since_last_gc = 0;
 
     if (m_stats) {
         m_stats->pause_duration_ns = m_last_collection_end_ns - mark_start_ns;
@@ -1249,6 +1256,14 @@ bool Heap::should_move_cells(CollectionType collection_type, bool scan_stack) co
     if (collection_type != CollectionType::CollectGarbage || scan_stack)
         return false;
     return m_moves_everything || m_should_compact;
+}
+
+size_t Heap::block_bytes() const
+{
+    size_t bytes = 0;
+    for (auto& allocator : m_all_cell_allocators)
+        bytes += allocator.block_bytes();
+    return bytes;
 }
 
 size_t Heap::block_count() const
@@ -1311,7 +1326,7 @@ void Heap::schedule_compaction_if_worthwhile()
     }
     m_should_compact = true;
     if (libgc_log_level() >= 1)
-        dbgln("Scheduling a collection that compacts: {} of {} recoverable", human_readable_size(recoverable_blocks * HeapBlock::BLOCK_SIZE), human_readable_size(block_count() * HeapBlock::BLOCK_SIZE));
+        dbgln("Scheduling a collection that compacts: {} of {} recoverable", human_readable_size(recoverable_blocks * HeapBlock::BLOCK_SIZE), human_readable_size(block_bytes()));
     schedule_collection_that_moves_cells();
 }
 
@@ -1334,8 +1349,9 @@ void Heap::begin_evacuation()
     if (m_moves_everything) {
         for (auto& allocator : m_all_cell_allocators) {
             // NB: Cells defined in C++ never move. Blocks of cells defined elsewhere are evacuated whether or not
-            //     their allocator is movable, which tells what keeps cells from moving.
-            if (!allocator.foreign_type())
+            //     their allocator is movable, which tells what keeps cells from moving, but for large cells, which
+            //     have blocks of their own and nowhere to move to.
+            if (!allocator.foreign_type() || allocator.is_large())
                 continue;
             allocator.for_each_block([&](HeapBlock& block) {
                 blocks.append(&block);
@@ -1587,6 +1603,9 @@ void Heap::give_back_local_free_lists()
 
 void Heap::run_post_gc_tasks()
 {
+    auto post_move_tasks = move(m_post_move_tasks);
+    for (auto& task : post_move_tasks)
+        task();
     auto tasks = move(m_post_gc_tasks);
     for (auto& task : tasks)
         task();
@@ -1611,7 +1630,6 @@ void Heap::dump_allocators()
 
         size_t total_live_cells = 0;
         size_t total_dead_cells = 0;
-        size_t cell_count = (HeapBlock::BLOCK_SIZE - sizeof(HeapBlock)) / allocator.cell_size();
 
         allocator.for_each_block([&](HeapBlock& heap_block) {
             BlockStats block { heap_block };
@@ -1631,7 +1649,9 @@ void Heap::dump_allocators()
         if (blocks.is_empty())
             continue;
 
-        total_in_committed_blocks += blocks.size() * HeapBlock::BLOCK_SIZE;
+        // NB: A large cell takes a run of blocks, which only its first block stands for.
+        size_t block_bytes = allocator.block_bytes();
+        total_in_committed_blocks += block_bytes;
 
         StringBuilder builder;
         if (allocator.class_name().has_value())
@@ -1641,11 +1661,11 @@ void Heap::dump_allocators()
 
         builder.appendff(" x {}", total_live_cells);
 
-        size_t cost = blocks.size() * HeapBlock::BLOCK_SIZE / KiB;
+        size_t cost = block_bytes / KiB;
         size_t reserved = allocator.block_allocator().block_count() * HeapBlock::BLOCK_SIZE / KiB;
         builder.appendff(", cost: {} KiB, reserved: {} KiB", cost, reserved);
 
-        size_t total_dead_bytes = ((blocks.size() * cell_count) - total_live_cells) * allocator.cell_size();
+        size_t total_dead_bytes = total_dead_cells * allocator.cell_size();
         if (total_dead_bytes) {
             builder.appendff(", waste: {} KiB", total_dead_bytes / KiB);
             total_waste += total_dead_bytes;
@@ -1695,6 +1715,7 @@ AK::JsonObject Heap::census()
         size_t blocks = 0;
         size_t cell_slots = 0;
         size_t live_cells = 0;
+        size_t live_bytes = 0;
         size_t external_bytes = 0;
         CensusVisitor visitor;
         struct ClassCounts {
@@ -1707,6 +1728,9 @@ AK::JsonObject Heap::census()
             cell_slots += block.cell_count();
             for_each_allocated_cell(block, [&](Cell* cell) {
                 ++live_cells;
+                // NB: The cell size of an allocator of large cells is the smallest size of its cells, and each one
+                //     knows its own.
+                live_bytes += allocator.is_large() ? block_descriptor_for(cell).cell_size : allocator.cell_size();
                 auto edges_before = visitor.cell_edges;
                 type_info.visit_edges(cell, &visitor);
                 if (type_info.external_memory_size)
@@ -1726,8 +1750,8 @@ AK::JsonObject Heap::census()
         if (blocks == 0)
             continue;
 
-        auto block_bytes = blocks * HeapBlock::BLOCK_SIZE;
-        auto live_bytes = live_cells * allocator.cell_size();
+        // NB: A large cell takes a run of blocks, which only its first block stands for.
+        auto block_bytes = allocator.block_bytes();
         total_block_bytes += block_bytes;
         total_live_bytes += live_bytes;
 
@@ -1766,6 +1790,11 @@ AK::JsonObject Heap::census()
 void Heap::enqueue_post_gc_task(AK::Function<void()> task)
 {
     m_post_gc_tasks.append(move(task));
+}
+
+void Heap::enqueue_post_move_task(AK::Function<void()> task)
+{
+    m_post_move_tasks.append(move(task));
 }
 
 void Heap::register_sweep_callback(AK::Function<void()> callback)
@@ -2064,7 +2093,7 @@ void Heap::mark_live_cells_across(ReadonlySpan<Heap* const> heaps, HashMap<Cell*
         for (auto* root : roots.keys())
             root_cells.unchecked_append(root);
         for (auto* heap : heaps)
-            heap_bytes += heap->block_count() * HeapBlock::BLOCK_SIZE;
+            heap_bytes += heap->block_bytes();
     }
 
     Vector<size_t, 1> marked_cell_bytes;
@@ -2081,6 +2110,7 @@ void Heap::mark_live_cells_across(ReadonlySpan<Heap* const> heaps, HashMap<Cell*
             .cell_state_live = to_underlying(Cell::State::Live),
             .type_info_visit_edges_offset = static_cast<u32>(offsetof(CellTypeInfo, visit_edges)),
             .type_info_external_memory_size_offset = static_cast<u32>(offsetof(CellTypeInfo, external_memory_size)),
+            .type_info_traced_on_owner_thread_offset = static_cast<u32>(offsetof(CellTypeInfo, traced_on_owner_thread)),
             .value_is_cell_pattern = SHIFTED_IS_CELL_PATTERN,
             .value_offset_mask = HEAP_REGION_OFFSET_MASK,
         },
@@ -2172,8 +2202,8 @@ void Heap::sweep_dead_cells(bool print_report, Core::ElapsedTimer const& measure
             while (FFI::rust_gc_allocator_sweep_next_block(rust_allocator, false, &stats)) { }
             collected_cells += stats.collected_cells;
             live_cells += stats.live_cells;
-            collected_cell_bytes += stats.collected_cells * allocator.cell_size();
-            live_cell_bytes += stats.live_cells * allocator.cell_size();
+            collected_cell_bytes += stats.collected_bytes;
+            live_cell_bytes += stats.live_bytes;
             freed_blocks += stats.freed_blocks;
         }
     }
@@ -2427,7 +2457,13 @@ void Heap::idle_gc_on_timer()
     // NB: Only a heap whose outermost event loop turns hold no cells ever runs a collection that moves them, so no other
     //     heap looks for blocks to compact.
     bool may_reduce_memory = libgc_compact() && !m_moves_everything && m_outermost_event_loop_turn_holds_no_cells;
-    switch (m_idle_collection_policy.evaluate(m_total_allocated_bytes, m_allocated_bytes_since_last_gc, m_gc_bytes_threshold)) {
+    IdleCollectionPolicy::SteadyBudget steady_budget {
+        .bytes = max(static_cast<size_t>(static_cast<double>(m_marked_cell_bytes) * GC_STEADY_GROWTH_FACTOR), GC_MIN_BYTES_THRESHOLD),
+        .ns_since_last_collection = MonotonicTime::now().nanoseconds() - m_last_collection_end_ns,
+        .min_ns_between_collections = static_cast<i64>(static_cast<double>(m_mark_duration_ns) * (1 - GC_STEADY_TIME_FRACTION) / GC_STEADY_TIME_FRACTION),
+    };
+    auto decision = m_idle_collection_policy.evaluate(m_total_allocated_bytes, m_allocated_bytes_since_last_gc, m_gc_bytes_threshold, steady_budget);
+    switch (decision) {
     case IdleCollectionPolicy::Decision::KeepWaiting:
         // NB: A heap that went quiet with little garbage still has the holes that its last sweep left, which
         //     compacting collections close.
@@ -2442,6 +2478,7 @@ void Heap::idle_gc_on_timer()
         m_idle_gc_timer->stop();
         return;
     case IdleCollectionPolicy::Decision::Collect:
+    case IdleCollectionPolicy::Decision::CollectSteadyBudget:
         // NB: Whatever the event loop has queued, like input or a task, goes first, and the next tick looks again.
         //     What has not reached the queue yet, like a message still in its socket, waits for the collection. It
         //     waits for one tick at most, so that a queue that is never empty does not hold off the collection and the
@@ -2455,7 +2492,7 @@ void Heap::idle_gc_on_timer()
         m_reducing_memory = may_reduce_memory && m_idle_collection_policy.last_tick_was_quiet();
         m_compacted_since_activity = false;
         m_allocated_bytes_since_last_gc = 0;
-        collect_garbage_from_timer(CollectionTrigger::IdlePolicy);
+        collect_garbage_from_timer(decision == IdleCollectionPolicy::Decision::Collect ? CollectionTrigger::IdlePolicy : CollectionTrigger::SteadyBudget);
         m_idle_gc_timer->stop();
         return;
     }

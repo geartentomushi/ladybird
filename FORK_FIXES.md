@@ -1,0 +1,211 @@
+# Fork Fixes (`geartentomushi/ladybird`)
+
+Plain-language log of every fix merged on this fork on top of upstream `LadybirdBrowser/ladybird`, grouped by category. Each entry explains the issue, why it existed, and what changed.
+
+Status tags:
+- **Active** — additive to upstream and kept in the fork.
+- **Fixed upstream / Superseded** — upstream later landed its own fix or full implementation; our fork-only code was dropped during sync (regression tests kept where useful).
+
+---
+
+## WebCodecs & Video Playback
+
+### [PR #25](https://github.com/geartentomushi/ladybird/pull/25) — Add WebCodecs `EncodedVideoChunk` *(Active)*
+- **Issue**: Sites using WebCodecs failed immediately because `EncodedVideoChunk` did not exist.
+- **Why it existed**: Ladybird had no WebCodecs API implementation yet.
+- **Fix**: Added the `EncodedVideoChunk` WebIDL interface and backing C++ type so scripts can construct and copy encoded video packets.
+
+### [PR #26](https://github.com/geartentomushi/ladybird/pull/26) — Add WebCodecs `VideoDecoder` and `VideoFrame` *(Active)*
+- **Issue**: Sites decoding video streams in JS (e.g. custom players, editors, conferencing) could not decode chunks or draw decoded frames.
+- **Why it existed**: Ladybird lacked the WebCodecs decoding pipeline between `LibWeb` and `MediaServer`.
+- **Fix**: Added `VideoDecoder` and `VideoFrame` in `LibWeb`, wired to a dedicated `WebCodecsVideoDecoder` worker thread in `MediaServer`, with canvas/2D draw support.
+
+### [PR #28](https://github.com/geartentomushi/ladybird/pull/28) — Accept `VideoFrame` as a WebGL `TexImageSource` *(Active)*
+- **Issue**: WebGL apps that upload decoded WebCodecs frames into textures (`texImage2D` / `texSubImage2D`) threw a type error.
+- **Why it existed**: `TexImageSource` only accepted images, canvases, and `<video>` elements, not `VideoFrame`.
+- **Fix**: Added `VideoFrame` to WebGL's `TexImageSource` upload path.
+
+### [PR #31](https://github.com/geartentomushi/ladybird/pull/31) — Honor `VideoDecoder`'s `optimizeForLatency` *(Superseded by upstream `DecoderLatency`)*
+- **Issue**: Low-latency WebCodecs streams buffered extra frames before producing output.
+- **Why it existed**: FFmpeg defaults to frame-level multithreading, which holds back frames until later frames arrive.
+- **Fix**: Originally added a fork-only `VideoDecoderOptions` struct to enable slice threading and `AV_CODEC_FLAG_LOW_DELAY`. Upstream subsequently added `Media::DecoderLatency::{Default, Low}` with the exact same behavior, so during the upstream sync we dropped `VideoDecoderOptions` and wired `WebCodecsVideoDecoder` directly to upstream's `DecoderLatency`.
+
+### [PR #33](https://github.com/geartentomushi/ladybird/pull/33) — Limit WebCodecs decoders and queued chunk backlog *(Active)*
+- **Issue**: A buggy or abusive page could open unbounded `VideoDecoder` threads or queue unbounded encoded chunks in `MediaServer`, exhausting memory.
+- **Why it existed**: `MediaServer` accepted every `create_webcodecs_video_decoder` and `decode` IPC without per-client or process-wide caps.
+- **Fix**: Added per-client and per-process decoder limits and a queued chunk/byte backlog limit in `LibMediaClient` and `MediaServer`.
+
+### [PR #38](https://github.com/geartentomushi/ladybird/pull/38) — Use CPU-readable decoders for WebCodecs *(Active)*
+- **Issue**: On Linux, WebCodecs failed to read back decoded frames when a hardware/Vulkan decoder produced GPU-only dma-buf surfaces.
+- **Why it existed**: `VideoDecoderRegistry` selected the highest-priority decoder regardless of whether its output frames could be read back into CPU memory for `VideoFrame` sharing.
+- **Fix**: Added `outputs_frames_that_read_back` to `VideoDecoderRegistration` and `requires_frames_that_read_back` to decoder selection so WebCodecs skips GPU-only decoders.
+
+### [PR #15](https://github.com/geartentomushi/ladybird/pull/15) — Decode and composite VP9 WebM alpha *(Active)*
+- **Issue**: Transparent VP9 WebM videos rendered with an opaque background instead of transparency.
+- **Why it existed**: Ladybird ignored Matroska `BlockAdditional` alpha data and did not decode or composite the separate VP9 alpha plane.
+- **Fix**: Demuxed VP9 alpha side-data, decoded the alpha plane alongside color frames with a bounded pending-alpha byte budget, and composited alpha when rendering video frames.
+
+### [PR #7](https://github.com/geartentomushi/ladybird/pull/7) — Accept empty MP4 track handler names *(Fixed upstream)*
+- **Issue**: Certain MP4 files with a zero-length `hdlr` box name failed to demux or crashed playback.
+- **Why it existed**: `ISOBMFF::Streamer::read_null_terminated_string` did not handle a `maximum_size` of `0` cleanly.
+- **Fix**: Upstream landed the same fix in commit `442282c466`. During the upstream sync we dropped our duplicate check in `Streamer.cpp` and kept our unit/crash tests.
+
+### [PR #5](https://github.com/geartentomushi/ladybird/pull/5) — Open `application/ogg` resources as media documents *(Fixed upstream)*
+- **Issue**: Navigating directly to an `application/ogg` URL hit a `VERIFY` assertion and crashed `WebContent`.
+- **Why it existed**: `DocumentLoading.cpp` did not treat `application/ogg` as a media document MIME type.
+- **Fix**: Upstream landed the same fix in commit `116071d1bf`. During the upstream sync we took upstream's `DocumentLoading.cpp` and kept our crash test.
+
+---
+
+## Service Workers
+
+### [PR #11](https://github.com/geartentomushi/ladybird/pull/11) — Run service workers through `install` and `activate` *(Active)*
+- **Issue**: Registering a service worker stopped before executing the worker script's `install` and `activate` lifecycle events.
+- **Why it existed**: Service worker registration created metadata without running the worker script or firing `ExtendableEvent` lifecycle transitions.
+- **Fix**: Added `ExtendableEvent` and wired `ServiceWorker` job execution to run worker scripts through installing, installed, activating, and activated states.
+
+### [PR #12](https://github.com/geartentomushi/ladybird/pull/12) — Implement `ServiceWorkerRegistration.unregister()` *(Active)*
+- **Issue**: Pages calling `registration.unregister()` got an unimplemented failure or stale registration.
+- **Why it existed**: The `unregister()` method was not implemented in `ServiceWorkerRegistration` / `Job`.
+- **Fix**: Implemented spec-compliant unregistration and cleanup of active registrations.
+
+### [PR #16](https://github.com/geartentomushi/ladybird/pull/16) — Expose service worker interfaces by default *(Active)*
+- **Issue**: Sites feature-detecting `'serviceWorker' in navigator` treated Ladybird as lacking service worker support unless a flag was manually enabled.
+- **Why it existed**: Service worker APIs were hidden behind an off-by-default experimental flag.
+- **Fix**: Enabled service worker interfaces by default.
+
+### [PR #18](https://github.com/geartentomushi/ladybird/pull/18) — Implement `ServiceWorkerGlobalScope.registration` *(Active)*
+- **Issue**: Service worker scripts accessing `self.registration` received `undefined` or threw.
+- **Why it existed**: `ServiceWorkerGlobalScope` did not expose its associated `ServiceWorkerRegistration`.
+- **Fix**: Exposed `self.registration` on `ServiceWorkerGlobalScope`.
+
+### [PR #22](https://github.com/geartentomushi/ladybird/pull/22) — Implement `ServiceWorker.postMessage()` *(Active)*
+- **Issue**: Pages could not send messages to a service worker via `worker.postMessage(...)`.
+- **Why it existed**: `ServiceWorker.postMessage()` and `ExtendableMessageEvent` were not implemented.
+- **Fix**: Added `ExtendableMessageEvent` and wired `postMessage()` delivery from clients to the service worker global scope.
+
+### [PR #23](https://github.com/geartentomushi/ladybird/pull/23) — Implement `ServiceWorkerGlobalScope.clients` and `clients.claim()` *(Active)*
+- **Issue**: Service workers calling `self.clients.claim()` during activation failed, breaking common PWA activation flows.
+- **Why it existed**: The `Clients` interface and `claim()` algorithm were missing from `LibWeb/ServiceWorker`.
+- **Fix**: Added `Clients` on `ServiceWorkerGlobalScope` and implemented `clients.claim()`.
+
+---
+
+## Layout & Rendering
+
+### [PR #14](https://github.com/geartentomushi/ladybird/pull/14) — Align flex items by their last baselines *(Active)*
+- **Issue**: Flex containers using `align-items: last baseline` or `align-self: last baseline` misaligned items.
+- **Why it existed**: Flexbox formatting context only computed first baselines, ignoring `last baseline`.
+- **Fix**: Computed and aligned last baselines for flex items.
+
+### [PR #17](https://github.com/geartentomushi/ladybird/pull/17) — Align grid items by their last baselines *(Active)*
+- **Issue**: CSS Grid items using `last baseline` alignment were positioned using first baselines or start edges.
+- **Why it existed**: Grid layout lacked last-baseline collection and alignment support.
+- **Fix**: Added last-baseline alignment support to CSS Grid layout.
+
+### [PR #21](https://github.com/geartentomushi/ladybird/pull/21) — Scroller item baselines & vertical central baselines *(Active)*
+- **Issue**: Scrollable flex/grid items aligned to the wrong baseline, and vertical writing modes misaligned central-baseline items.
+- **Why it existed**: Scroll containers synthesized a box-edge baseline instead of deriving it from content, and vertical central-baseline synthesis was missing.
+- **Fix**: Derived scroller baselines from content and added central-baseline alignment in vertical writing modes.
+
+### [PR #27](https://github.com/geartentomushi/ladybird/pull/27) — Keep displaced atomic inlines in `line-clamp` line height *(Active)*
+- **Issue**: Clamped lines (`-webkit-line-clamp` / `line-clamp`) collapsed in height when a block ellipsis displaced an atomic inline (like an inline-block or image).
+- **Why it existed**: Removing the displaced fragment dropped its contribution from the clamped line's height calculation.
+- **Fix**: Preserved displaced atomic inlines' height contribution on the clamped line.
+
+### [PR #35](https://github.com/geartentomushi/ladybird/pull/35) — Shim baseline-aligned grid items during row track sizing *(Active)*
+- **Issue**: Grid rows containing baseline-aligned items with different ascents/descents clipped or overlapped content.
+- **Why it existed**: Row track sizing did not include the baseline shim (extra space needed to line up baselines across items in the same row).
+- **Fix**: Included baseline alignment shims when computing grid row track sizes.
+
+### [PR #40](https://github.com/geartentomushi/ladybird/pull/40) — Improve short final lines with `text-wrap: pretty` *(Active)*
+- **Issue**: Paragraphs using `text-wrap: pretty` still ended with abrupt, very short last lines.
+- **Why it existed**: Ladybird understood the CSS `text-wrap: pretty` setting but used its normal greedy line-wrapping rules.
+- **Fix**: Tried moving text from the previous line when that makes the last line less abrupt without adding an extra line or overflowing.
+
+### Commits `4168eb6fca` & `5617099320` — Test coverage for WebKit clip and font-feature aliases *(Active)*
+- **Issue**: Needed regression coverage to ensure `-webkit-background-clip` and `-webkit-font-feature-settings` aliases render properly.
+- **Why it existed**: Alias rendering behavior lacked dedicated ref/text tests.
+- **Fix**: Added separate rendering tests for WebKit clip and font-feature aliases.
+
+---
+
+## CSSOM & Style Performance
+
+### [PR #24](https://github.com/geartentomushi/ladybird/pull/24) — Stop CSSOM `insertRule` / `deleteRule` from rescanning the whole sheet *(Active)*
+- **Issue**: Sites that dynamically inject thousands of CSS rules via CSS-in-JS (`sheet.insertRule()` / `deleteRule()`) froze for seconds (quadratic time).
+- **Why it existed**: Every single `insertRule` or `deleteRule` call rescanned the entire stylesheet and invalidated all document style caches.
+- **Fix**: Tracked whether a mutation affects only held rules and avoided full-sheet rescans and redundant invalidations.
+
+### [PR #30](https://github.com/geartentomushi/ladybird/pull/30) — Stop CSSOM mutations in linked sheets from walking the sheet *(Active)*
+- **Issue**: Mutating rules in `<link rel="stylesheet">` sheets still incurred an O(N) walk per mutation.
+- **Why it existed**: Linked stylesheets still triggered a full-sheet walk on CSSOM mutation even after PR #24.
+- **Fix**: Extended the fast path to linked stylesheets so plain rule mutations avoid walking the sheet.
+
+### [PR #34](https://github.com/geartentomushi/ladybird/pull/34) — Skip implicit `@scope` walk for top-level CSSOM rule insertions *(Active)*
+- **Issue**: Real sites (such as `unisys.com`) still spent excessive time in style compilation after inserting top-level CSSOM rules.
+- **Why it existed**: Rule compilation unconditionally walked rules looking for implicit `@scope` dependencies even for top-level rules that cannot reach an implicit scope.
+- **Fix**: Threaded `may_reach_implicit_scope` through `StyleEngineInput` / `StyleSheetState` so top-level plain rules skip the implicit scope walk.
+
+### [PR #9](https://github.com/geartentomushi/ladybird/pull/9) — Stop publishing canceled provisional CSS transitions *(Active)*
+- **Issue**: Certain pages (such as `koncepthem.se`) crashed during style stabilization when a provisional CSS transition was canceled.
+- **Why it existed**: Canceled provisional transitions (including on pseudo-elements) were still published after the transition decision, causing style stabilization to loop or hit an assertion.
+- **Fix**: Stopped publishing canceled provisional transitions once the transition decision is made and added crash tests for both elements and pseudo-elements.
+
+---
+
+## Loading, Compatibility & Web APIs
+
+### [PR #10](https://github.com/geartentomushi/ladybird/pull/10) — Expose `Navigator.userAgentData` and User-Agent Client Hints *(Active)*
+- **Issue**: Sites reading `navigator.userAgentData` or `Sec-CH-UA*` headers received `undefined` / missing headers.
+- **Why it existed**: Ladybird did not implement the User-Agent Client Hints JS API or request headers.
+- **Fix**: Added `NavigatorUAData` in `LibWeb` and `Sec-CH-UA` header generation in `LibFetch` (respecting user-agent presets).
+
+### [PR #13](https://github.com/geartentomushi/ladybird/pull/13) — Apply completed preload when `<link>` is promoted to stylesheet *(Active)*
+- **Issue**: Sites using the common async CSS pattern (`<link rel="preload" as="style" onload="this.rel='stylesheet'">`) failed to apply the stylesheet once the preload finished.
+- **Why it existed**: Promoting a `<link>` element whose preload had already completed did not apply the preloaded response as a stylesheet (or keep `@import`s render-blocking while loading).
+- **Fix**: Applied completed stylesheet preloads on `rel` promotion while preserving async behavior outside script and render-blocking behavior during imports.
+
+### [PR #37](https://github.com/geartentomushi/ladybird/pull/37) — Do not delay ancestor `load` for post-load iframe images *(Active)*
+- **Issue**: Pages with iframes that started loading images *after* the document finished loading stalled the parent document's `load` event.
+- **Why it existed**: Newly started image requests inside an already-loaded iframe still incremented the ancestor's load-delay counter.
+- **Fix**: Stopped post-load iframe image fetches from delaying ancestor document load events.
+
+### [PR #1](https://github.com/geartentomushi/ladybird/pull/1) — Reject unsupported `CredentialsContainer` requests with `NotSupportedError` *(Superseded by upstream WebAuthn)*
+- **Issue**: Sites calling `navigator.credentials.get()` hung or threw an unexpected error on login pages.
+- **Why it existed**: `CredentialsContainer` had no WebAuthn implementation yet.
+- **Fix**: Originally returned `NotSupportedError` so login pages could fall back cleanly. Upstream subsequently landed full WebAuthn/passkey support (`4d0c8c1134`), so during the upstream sync we dropped our stub and adopted upstream's full implementation.
+
+---
+
+## Testing, Tooling & Linters
+
+### [PR #4](https://github.com/geartentomushi/ladybird/pull/4) — Add top-100 real-site smoke harness and fix-batch gate *(Active)*
+- **Issue**: No automated way to verify that Ladybird fixes don't regress real-world websites.
+- **Why it existed**: Upstream only had unit/WPT tests, not a before/after live top-sites harness.
+- **Fix**: Added the `Meta/SiteSmoke` harness and before/after comparison gate.
+
+### [PR #6](https://github.com/geartentomushi/ladybird/pull/6) — Flag large body element count drops in SiteSmoke compare *(Active)*
+- **Issue**: Site regressions that left a page mostly blank could slip past crash-only checks.
+- **Why it existed**: SiteSmoke initially did not treat sharp drops in rendered DOM body elements as a regression signal.
+- **Fix**: Flagged large body element count drops in the SiteSmoke comparison report.
+
+### [PR #8](https://github.com/geartentomushi/ladybird/pull/8) — Confirm site regressions against paired baseline runs *(Active)*
+- **Issue**: Live-web flakiness caused false-positive SiteSmoke regressions.
+- **Why it existed**: Single-shot runs couldn't distinguish real regressions from transient network or ad-script variance.
+- **Fix**: Added paired baseline/candidate re-runs to confirm genuine regressions.
+
+### [PR #19](https://github.com/geartentomushi/ladybird/pull/19) — Expand SiteSmoke to top 500 sites and add Chrome reference run *(Active)*
+- **Issue**: Needed broader real-site coverage and a ground-truth rendering reference.
+- **Why it existed**: Top-100 missed long-tail compatibility issues, and had no Chrome comparison baseline.
+- **Fix**: Expanded the SiteSmoke corpus to 500 sites and added Chrome reference run support.
+
+### [PR #29](https://github.com/geartentomushi/ladybird/pull/29) — Reject SiteSmoke pairs that share Ladybird libraries *(Active)*
+- **Issue**: Comparing a copied `Build/release` directory against a new build silently loaded the new build's shared libraries via absolute `RUNPATH`, invalidating before/after results.
+- **Why it existed**: Copied binaries retained `RUNPATH` entries pointing back to the active build directory.
+- **Fix**: Made SiteSmoke inspect `ldd` and reject any baseline/candidate pair that shares `liblagom-*.so` paths.
+
+### [PR #20](https://github.com/geartentomushi/ladybird/pull/20) — Refresh `LibWeb` realm mention baselines *(Active)*
+- **Issue**: The `check_libweb_realm_mentions.py` linter failed after fork `LibWeb` additions.
+- **Why it existed**: Adding `NavigatorUAData` changed the expected realm-mention count/allowlist.
+- **Fix**: Updated the realm-mention linter allowlist (and re-synced counts with upstream during the sync).

@@ -906,11 +906,6 @@ impl RetainedState {
             .map_or(&[], |parent| self.projection.language_tag_of(parent))
     }
 
-    /// Record the text node's whitespace-only state, as its data now spells it.
-    pub fn set_text_is_ascii_whitespace(&mut self, node: StyleNodeID, value: bool) {
-        self.tree.set_text_is_ascii_whitespace(node, value);
-    }
-
     /// Record the unique node id the document names the element by. It arrives with the identity
     /// and never changes while the element holds it.
     pub fn set_element_unique_node_id(&mut self, node: StyleNodeID, unique_node_id: i64) {
@@ -1855,7 +1850,7 @@ impl StyleEngine {
             };
             let font = crate::css::computed_value_views::ComputedValuesView::of(payloads).font();
             *answers.entry(std::ptr::from_ref(font)).or_insert_with(|| {
-                font_lists.contains(&(font.font_cascade_list.as_raw() as u64)) || names_changed_family(font)
+                font_lists.contains(&(font.frozen_font_list.as_raw() as u64)) || names_changed_family(font)
             })
         };
         let users: Vec<StyleNodeID> = self
@@ -1900,7 +1895,7 @@ impl StyleEngine {
         let uses_filled_font = |style_record: u64| {
             sets.style_record_payloads(style_record).is_some_and(|payloads| {
                 let font = crate::css::computed_value_views::ComputedValuesView::of(payloads).font();
-                font_lists.contains(&(font.font_cascade_list.as_raw() as u64))
+                font_lists.contains(&(font.frozen_font_list.as_raw() as u64))
             })
         };
         let element_uses_filled_font = |node: StyleNodeID| {

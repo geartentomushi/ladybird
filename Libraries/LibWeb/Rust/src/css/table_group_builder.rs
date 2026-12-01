@@ -97,7 +97,8 @@ pub(crate) struct GroupBuildInputs<'a> {
 
 /// Platform font resources and derived facts supplied to the Rust-owned font
 /// group builder. The pointers borrow objects the caller keeps live for the
-/// call; the built group retains the cascade list itself.
+/// call; the built group retains the cascade list itself, which is null in a
+/// unit test.
 #[repr(C)]
 pub struct FfiFontGroupBuildInputs {
     pub font_size_raw: i32,
@@ -141,8 +142,33 @@ pub(crate) enum LonghandSource<'a> {
 /// The gathered entries of one group, which has at most `MAX_GROUP_FIELD_COUNT` fields.
 type GroupValueEntries<'a> = smallvec::SmallVec<[GroupValueEntry<'a>; MAX_GROUP_FIELD_COUNT]>;
 
+/// The first value of a gap decoration list: the multicol column rule paints with a single width, style and color.
+fn first_gap_decoration_value(mut value: &RetainedStyleValueData) -> &RetainedStyleValueData {
+    loop {
+        value = match value.optional_data() {
+            Some(StyleValueData::ValueList { values, .. }) => &values.as_slice()[0],
+            // A repeat()'s arguments are its count followed by its values.
+            Some(StyleValueData::Function(function_payload)) => match function_payload.value.data() {
+                StyleValueData::ValueList { values, .. } => &values.as_slice()[1],
+                _ => unreachable!("a repeat() of gap decoration values holds a list"),
+            },
+            _ => return value,
+        };
+    }
+}
+
 impl<'a> LonghandSource<'a> {
     fn handle(&self, property_id: u16) -> &'a RetainedStyleValueData {
+        let handle = self.unmapped_handle(property_id);
+        match property_id {
+            property_id::COLUMN_RULE_COLOR | property_id::COLUMN_RULE_STYLE | property_id::COLUMN_RULE_WIDTH => {
+                first_gap_decoration_value(handle)
+            }
+            _ => handle,
+        }
+    }
+
+    fn unmapped_handle(&self, property_id: u16) -> &'a RetainedStyleValueData {
         match self {
             Self::Longhands {
                 longhands,
@@ -155,7 +181,7 @@ impl<'a> LonghandSource<'a> {
                     && property_id != property_id::COLOR
                     && !GroupValueLayout::reads(reads, GroupValueLayout::get().place(LonghandID::new(property_id)))
                 {
-                    eprintln!("a style group build reads longhand {property_id}, which its key does not cover");
+                    ak::warnln!("a style group build reads longhand {property_id}, which its key does not cover");
                     std::process::abort();
                 }
                 values.effective_value(property_id)
@@ -362,7 +388,7 @@ pub(crate) fn groups_reading_current_color_through_inherited_values<'a>(
 
 /// The computed color `data` is, as a group holds it: `currentcolor` stays for the group's reader
 /// to resolve against the element's color.
-fn style_color(data: &StyleValueData, input: &ColorResolutionInput) -> Option<StyleColor> {
+pub(crate) fn style_color(data: &StyleValueData, input: &ColorResolutionInput) -> Option<StyleColor> {
     if let StyleValueData::Keyword { keyword: code } = data
         && *code == keyword::CURRENTCOLOR
     {
@@ -419,7 +445,11 @@ fn gather_group_entries<'a>(
     assert!(descriptors.len() <= MAX_GROUP_FIELD_COUNT);
     let mut entries = GroupValueEntries::new();
     for descriptor in descriptors {
-        let handle = values.handle(descriptor.property_id);
+        // NB: A retained value is held as it is, so a gap decoration list keeps all of its values.
+        let handle = match descriptor.kind {
+            GroupFieldKind::RetainedData => values.unmapped_handle(descriptor.property_id),
+            _ => values.handle(descriptor.property_id),
+        };
         let data = handle.optional_data()?;
         let mut entry = GroupValueEntry {
             data: handle,
@@ -1983,6 +2013,12 @@ fn build_mask_group(
             payload.mask_origin = retained(property_id::MASK_ORIGIN);
             payload.mask_size = retained(property_id::MASK_SIZE);
             payload.mask_composite = retained(property_id::MASK_COMPOSITE);
+            payload.mask_border_source = retained(property_id::MASK_BORDER_SOURCE);
+            payload.mask_border_slice = retained(property_id::MASK_BORDER_SLICE);
+            payload.mask_border_width = retained(property_id::MASK_BORDER_WIDTH);
+            payload.mask_border_outset = retained(property_id::MASK_BORDER_OUTSET);
+            payload.mask_border_repeat = retained(property_id::MASK_BORDER_REPEAT);
+            payload.mask_border_mode = retained(property_id::MASK_BORDER_MODE);
         },
         parent,
     )
@@ -3406,7 +3442,6 @@ unsafe fn build_font_group(
     use crate::css::css_pixels::CssPixels;
 
     assert!(!inputs.first_available_font.is_null());
-    assert!(!inputs.font_cascade_list.is_null());
     let retained = |property| ComputedStyleValueHandle::from_retained(values.handle(property));
     let built = FontValues {
         font_size: CssPixels::from_raw(inputs.font_size_raw),
@@ -3418,12 +3453,8 @@ unsafe fn build_font_group(
         resolved_font_cap_height: inputs.font_cap_height,
         resolved_font_zero_advance: inputs.font_zero_advance,
         resolved_first_available_font: inputs.first_available_font,
-        // SAFETY: The non-null check above and the caller's guarantee make the
-        // list live for the call; the handle keeps it live afterwards.
-        font_cascade_list: unsafe { libgfx_rust::font::FontCascadeListHandle::retain(inputs.font_cascade_list) },
-        // SAFETY: As above. A cascade the font computer published carries a frozen snapshot; one
-        // built for something else (canvas, a unit test) does not, and never reaches a stage.
-        frozen_font_list: unsafe { libgfx_rust::font::frozen_font_list_of(inputs.font_cascade_list) },
+        // SAFETY: The caller keeps the list live for the call.
+        frozen_font_list: unsafe { libgfx_rust::font::FrozenFontListRef::retain(inputs.font_cascade_list) },
         font_weight: inputs.font_weight,
         font_width: inputs.font_width,
         math_shift: inputs.math_shift,

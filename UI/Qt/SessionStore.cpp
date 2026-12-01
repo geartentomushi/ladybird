@@ -30,6 +30,8 @@ static constexpr u32 SESSIONS_SCHEMA_UPGRADE_INSECURE_REQUESTS_VERSION = 9u;
 static constexpr u32 SESSIONS_SCHEMA_RESTART_VERSION = 10u;
 static constexpr u32 SESSIONS_SCHEMA_LOCAL_FILE_CONTENT_VERSION = 11u;
 static constexpr u32 SESSIONS_SCHEMA_LOCAL_FILE_ROOTS_VERSION = 12u;
+static constexpr u32 SESSIONS_SCHEMA_LOCAL_FILE_CONTENT_AGAIN_VERSION = 13u;
+static constexpr u32 SESSIONS_SCHEMA_LOCAL_FILE_CONTENT_FROM_ORIGIN_VERSION = 14u;
 
 // After this many unclean exits in a row, launch restore stops, so a session that crashes the browser doesn't restore
 // into the same crash every time.
@@ -312,6 +314,25 @@ ErrorOr<Database::MigrationOutcome> SessionStore::PersistedStorage::migrate_sche
                 ALTER TABLE SessionEntries DROP COLUMN held_local_file_content;
                 ALTER TABLE SessionEntries ADD COLUMN local_file_root_path TEXT;
                 ALTER TABLE SessionEntries ADD COLUMN local_file_root_scope INTEGER;
+            )#"sv,
+        },
+        {
+            .version = SESSIONS_SCHEMA_LOCAL_FILE_CONTENT_AGAIN_VERSION,
+            .sql = R"#(
+                ALTER TABLE SessionEntries ADD COLUMN held_local_file_content INTEGER NOT NULL DEFAULT 0;
+                UPDATE SessionEntries SET held_local_file_content = 1 WHERE local_file_root_path IS NOT NULL;
+                ALTER TABLE SessionEntries DROP COLUMN local_file_root_scope;
+                ALTER TABLE SessionEntries DROP COLUMN local_file_root_path;
+            )#"sv,
+        },
+        // Entries saved before SESSIONS_SCHEMA_LOCAL_FILE_CONTENT_VERSION came out of migration with the flag off.
+        // A file: entry held local file content if it showed the file, with a file origin, or the PDF viewer for it,
+        // which had a resource origin. A page shown in place of a file that could not be loaded has an opaque origin.
+        {
+            .version = SESSIONS_SCHEMA_LOCAL_FILE_CONTENT_FROM_ORIGIN_VERSION,
+            .sql = R"#(
+                UPDATE SessionEntries SET held_local_file_content = 1
+                WHERE url LIKE 'file:%' AND (origin_kind IN (2, 4) OR (origin_kind = 3 AND origin_scheme IN ('file', 'resource')));
             )#"sv,
         },
     });
@@ -1551,9 +1572,9 @@ static bool snapshots_match(Optional<WebView::SessionHistorySnapshot> const& a, 
         return true;
     if (a->current_used_step_index != b->current_used_step_index || a->used_steps != b->used_steps)
         return false;
-    auto const& a_roots = a->local_file_roots_of_document_states;
-    auto const& b_roots = b->local_file_roots_of_document_states;
-    if (a_roots.size() != b_roots.size() || !all_of(a_roots, [&](auto const& root) { return b_roots.contains_slow(root); }))
+    auto const& a_held = a->document_states_holding_local_file_content;
+    auto const& b_held = b->document_states_holding_local_file_content;
+    if (a_held.size() != b_held.size() || !all_of(a_held, [&](auto id) { return b_held.contains_slow(id); }))
         return false;
     return session_history_entry_descriptors_match(a->entries, b->entries);
 }

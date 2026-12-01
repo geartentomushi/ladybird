@@ -132,14 +132,30 @@ Vector<ByteString> Process::helper_process_environment(ProcessType type)
         "PULSE_RUNTIME_PATH"sv,
         "PULSE_SERVER"sv,
     };
-    // Mesa and the Vulkan loader read these to select and configure the GPU driver.
+    // PipeWire's library reads these to find its daemon, and the Browser uses them to decide which daemon the camera
+    // clients may connect to.
+    static constexpr Array camera_names {
+        "PIPEWIRE_REMOTE"sv,
+        "PIPEWIRE_RUNTIME_DIR"sv,
+    };
+    // Mesa, its drivers, libva, NVIDIA's driver and the Vulkan loader read these to select and configure the GPU driver.
     static constexpr Array gpu_prefixes {
+        "ACO_"sv,
+        "AMD_"sv,
+        "ANV_"sv,
         "DRI_PRIME"sv,
+        "INTEL_"sv,
+        "LIBVA_"sv,
         "MESA_"sv,
+        "NAK_"sv,
+        "NVK_"sv,
+        "RADV_"sv,
         "VK_"sv,
         "__EGL_"sv,
         "__GLX_"sv,
         "__GL_"sv,
+        "__NV_"sv,
+        "__VK_"sv,
     };
 
     Vector<ByteString> environment;
@@ -151,6 +167,8 @@ Vector<ByteString> Process::helper_process_environment(ProcessType type)
         }
         if (type == ProcessType::AudioServer)
             is_allowed |= audio_names.contains_slow(entry.name);
+        if (type == ProcessType::CameraServer)
+            is_allowed |= camera_names.contains_slow(entry.name);
         if (type == ProcessType::Compositor || type == ProcessType::VideoDecoderServer)
             is_allowed |= any_of(gpu_prefixes, [&](auto prefix) { return entry.name.starts_with(prefix); });
         if (is_allowed)
@@ -169,7 +187,7 @@ static void watch_with_process_reaper(pid_t pid)
 
     if (!s_tried_to_start_process_reaper) {
         s_tried_to_start_process_reaper = true;
-        auto candidate_paths = get_paths_for_helper_process("ProcessReaper"sv);
+        auto candidate_paths = get_paths_for_helper_process("ladybird-reaper"sv);
         if (!candidate_paths.is_error()) {
             for (auto const& path : candidate_paths.value()) {
                 if (!FileSystem::exists(path))
@@ -272,7 +290,7 @@ ErrorOr<Process::ProcessAndIPCTransport> Process::spawn_and_connect_to_process(P
     auto port_b_send = TRY(port_b_recv.insert_right(Core::MachPort::MessageRight::MakeSend));
 
     // The child may receive startup messages before it has constructed its transport.
-    IPC::TransportMachPort::raise_receive_queue_limit(port_b_recv);
+    IPC::Transport::raise_receive_queue_limit(port_b_recv);
 
     MutexLocker child_registration_locker(Application::transport_bootstrap_server().child_registration_lock());
     process = TRY(Core::Process::spawn(spawn_options));
@@ -280,7 +298,7 @@ ErrorOr<Process::ProcessAndIPCTransport> Process::spawn_and_connect_to_process(P
 
     Application::transport_bootstrap_server().register_child_transport(process->pid(), IPC::TransportBootstrapMachPorts { move(port_b_recv), move(port_a_send) });
 
-    auto transport = make<IPC::Transport>(move(port_a_recv), move(port_b_send));
+    auto transport = TRY(IPC::Transport::create(move(port_a_recv), move(port_b_send)));
 #elif defined(AK_OS_WINDOWS)
     // A Windows pipe cannot carry a handle, so the helper also gets a line to the Browser's handle broker.
     auto channel = TRY(Core::System::duplex_pipe());
@@ -321,11 +339,8 @@ ErrorOr<Process::ProcessAndIPCTransport> Process::spawn_and_connect_to_process(P
 
     process = TRY(Core::Process::spawn(spawn_options));
 
-    auto ipc_socket = TRY(Core::LocalSocket::adopt_fd(socket_fds[0]));
     guard_fd_0.disarm();
-    TRY(ipc_socket->set_blocking(true));
-
-    auto transport = make<IPC::Transport>(move(ipc_socket));
+    auto transport = TRY(IPC::Transport::adopt_fd(socket_fds[0]));
 #endif
 
     if (capture_output) {

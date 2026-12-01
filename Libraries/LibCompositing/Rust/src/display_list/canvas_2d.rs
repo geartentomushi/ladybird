@@ -55,6 +55,7 @@ pub enum Paint<'a> {
 #[derive(Clone, Copy, Debug)]
 pub struct Compositing<'a> {
     pub filter: Option<&'a [u8]>,
+    pub filter_in_bitmap_space: bool,
     pub global_alpha: f32,
     pub compositing_and_blending_operator: CompositingAndBlendingOperator,
     pub shadow: Option<Canvas2DShadow>,
@@ -64,6 +65,7 @@ impl Default for Compositing<'_> {
     fn default() -> Self {
         Self {
             filter: None,
+            filter_in_bitmap_space: false,
             global_alpha: 1.0,
             compositing_and_blending_operator: CompositingAndBlendingOperator::SourceOver,
             shadow: None,
@@ -188,6 +190,7 @@ impl InlineData {
                 .filter
                 .map_or_else(DisplayListDataSpan::default, |filter| self.append(filter, 1)),
             has_filter: compositing.filter.is_some(),
+            filter_in_bitmap_space: compositing.filter_in_bitmap_space,
             global_alpha: compositing.global_alpha,
             compositing_and_blending_operator: compositing.compositing_and_blending_operator,
             has_shadow: compositing.shadow.is_some(),
@@ -388,6 +391,7 @@ mod tests {
     use crate::display_list::validate::validate_canvas_2d_tape;
     use crate::display_list::validate::validate_tape;
     use libgfx_rust::IntRect;
+    use libgfx_rust::filter::Filter;
 
     fn records(tape: &[u8]) -> Vec<(DisplayListCommandType, Vec<u8>)> {
         let mut records = Vec::new();
@@ -410,7 +414,7 @@ mod tests {
         let colors = [Color(0xff00_00ff), Color(0xffff_0000)];
         let positions = [0.0, 1.0];
         let path = [1u8, 2, 3, 4, 5];
-        let filter = [9u8, 8, 7];
+        let filter = Filter::hue_rotate(90.0, None).serialize();
         let mut writer = TapeWriter::default();
         writer.fill_path(
             &path,
@@ -418,6 +422,7 @@ mod tests {
             WindingRule::EvenOdd,
             &Compositing {
                 filter: Some(&filter),
+                filter_in_bitmap_space: true,
                 global_alpha: 0.5,
                 compositing_and_blending_operator: CompositingAndBlendingOperator::Multiply,
                 shadow: None,
@@ -445,6 +450,7 @@ mod tests {
         assert_eq!(command.paint.color_stops.positions.offset % 4, 0);
         assert_eq!(command.winding_rule, WindingRule::EvenOdd);
         assert!(command.compositing.has_filter);
+        assert!(command.compositing.filter_in_bitmap_space);
         assert_eq!(span_bytes(payload, command.compositing.filter), filter);
         assert_eq!(command.compositing.global_alpha, 0.5);
         assert_eq!(
@@ -498,6 +504,43 @@ mod tests {
             ]
         );
         assert_eq!(writer.bytes().len() % 8, 0);
+    }
+
+    #[test]
+    fn a_filter_that_the_player_cannot_build_is_rejected() {
+        let validate = |filter: &[u8]| {
+            let mut writer = TapeWriter::default();
+            writer.fill_path(
+                &[1],
+                &Paint::Color(Color(0xff00_0000)),
+                WindingRule::Nonzero,
+                &Compositing {
+                    filter: Some(filter),
+                    ..Compositing::default()
+                },
+            );
+            validate_canvas_2d_tape(writer.bytes())
+        };
+        let blur = Filter::blur(2.0, 2.0, None).serialize();
+        assert_eq!(validate(&blur), Ok(()));
+
+        let malformed = Err("Display list command has a malformed filter");
+        assert_eq!(validate(&[]), malformed);
+        assert_eq!(validate(&blur[..blur.len() - 1]), malformed);
+        assert_eq!(validate(&[blur.as_slice(), &[0]].concat()), malformed);
+        assert_eq!(validate(&[0xff]), malformed);
+
+        let image = Filter::Image {
+            frame_id: 1,
+            src_rect: IntRect::new(0, 0, 1, 1),
+            dest_rect: IntRect::new(0, 0, 1, 1).to_float(),
+            scaling_mode: libgfx_rust::ScalingMode::NearestNeighbor,
+        };
+        // The images of an SVG filter's feImage primitives come with the draw that applies it.
+        assert_eq!(
+            validate(&Filter::compose(Filter::blur(2.0, 2.0, None), image).serialize()),
+            Ok(())
+        );
     }
 
     #[test]

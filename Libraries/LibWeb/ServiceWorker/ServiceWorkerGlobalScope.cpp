@@ -294,7 +294,7 @@ GC::Ref<DOM::EventTarget> ServiceWorkerGlobalScope::message_event_relay()
             }),
             0, Utf16FlyString {}, &realm);
         auto callback = GC::Heap::the().allocate<WebIDL::CallbackType>(*listener_function, realm);
-        m_message_event_relay->add_event_listener_without_options(event_name, *DOM::IDLEventListener::create(*callback));
+        m_message_event_relay->add_event_listener(event_name, DOM::IDLEventListener::create(*callback), {});
     }
     return *m_message_event_relay;
 }

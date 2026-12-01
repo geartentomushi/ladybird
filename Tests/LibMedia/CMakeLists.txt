@@ -1,6 +1,7 @@
 ladybird_test_suite(LibMedia)
 
 set(TEST_SOURCES
+    LoadBundledFFmpeg.cpp
     TestADTSDemuxer.cpp
     TestADTSFrameHeader.cpp
     TestADTSReader.cpp
@@ -26,6 +27,7 @@ set(TEST_SOURCES
     TestID3.cpp
     TestIncrementallyPopulatedStream.cpp
     TestISOBMFF.cpp
+    TestLiveDemuxer.cpp
     TestMatroskaDemuxer.cpp
     TestMediaSupport.cpp
     TestMediaTime.cpp
@@ -42,6 +44,7 @@ set(TEST_SOURCES
     TestRemoteVideoNode.cpp
     TestSourceBufferDemuxer.cpp
     TestTimeRanges.cpp
+    TestVideoEncoder.cpp
     TestVideoFramePool.cpp
     TestVorbisDecode.cpp
     TestVP9Decode.cpp
@@ -80,6 +83,12 @@ endif()
 
 target_sources(TestLibMedia PRIVATE ${TEST_SOURCES})
 target_link_libraries(TestLibMedia PRIVATE LibAudio LibFileSystem LibGfx LibIPC LibMedia LibMediaCodecs LibThreading)
+# The header of FFmpegChannelLayout includes FFmpeg's headers.
+if (LINUX AND NOT ANDROID)
+    ladybird_use_bundled_ffmpeg_headers(TestLibMedia)
+else()
+    target_link_libraries(TestLibMedia PRIVATE PkgConfig::AVCODEC PkgConfig::AVUTIL)
+endif()
 
 if ("TestFFmpegVulkanDecode.cpp" IN_LIST TEST_SOURCES)
     target_link_libraries(TestLibMedia PRIVATE LibPlatformFeatures Vulkan::Vulkan)

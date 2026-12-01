@@ -122,7 +122,12 @@ impl LineDataState {
 pub(crate) struct CommittedSvgFacts {
     pub(crate) viewport_transform: Option<svg_formatting_context::FfiAffineTransform>,
     pub(crate) additional_element_transform: Option<svg_formatting_context::FfiAffineTransform>,
-    pub(crate) mask_area_facts: Option<svg_formatting_context::SvgMaskAreaFacts>,
+    /// The object bounding box of the element that a mask, clip path or pattern box was laid out for, in that
+    /// element's user space.
+    pub(crate) object_bounding_box_of_resource_target: Option<libgfx_rust::FloatRect>,
+    /// The masking area of a mask box, in the user space of the element it masks. An empty area disables rendering of
+    /// that element.
+    pub(crate) mask_area_in_target_user_space: Option<libgfx_rust::FloatRect>,
     pub(crate) resource_content_units_are_object_bounding_box: bool,
     /// The `pathLength` of a geometry element, where its element has one.
     pub(crate) author_path_length: Option<f32>,
@@ -253,11 +258,7 @@ impl RootInputCells {
         frame: geometry::Frame,
     ) {
         let sides = link.fragment.sides.in_frame(geometry::Frame::PHYSICAL, frame);
-        let margins = link
-            .placement
-            .shown_as
-            .margins
-            .in_frame(geometry::Frame::PHYSICAL, frame);
+        let margins = link.placement.margins().in_frame(geometry::Frame::PHYSICAL, frame);
         self.set_content_inline_size(sides.content_size.width);
         self.set_content_block_size(sides.content_size.height);
         self.margin_left = margins.left;

@@ -12,9 +12,11 @@
 #include <LibCore/Platform/ThreadQoS.h>
 #include <LibCore/Process.h>
 #include <LibCore/StatsLog.h>
+#include <LibCore/System.h>
 #include <LibGfx/GpuDeviceIdentity.h>
 #include <LibIPC/SingleServer.h>
 #include <LibMain/Main.h>
+#include <LibMediaCodecs/FFmpeg/BundledFFmpeg.h>
 #include <LibMediaCodecs/FFmpeg/FFmpegVideoDecoder.h>
 #include <LibMediaCodecs/FFmpeg/MallocTuning.h>
 #include <LibMediaCodecs/HardwareVideoDecoders.h>
@@ -28,9 +30,9 @@
 #    include <LibMediaCodecs/FFmpeg/SystemFFmpeg.h>
 #endif
 
-static Media::DecoderErrorOr<NonnullOwnPtr<Media::VideoDecoder>> create_software_video_decoder(Media::CodecID codec_id, ReadonlyBytes codec_initialization_data, Media::VideoDecoderOptions const&)
+static Media::DecoderErrorOr<NonnullOwnPtr<Media::VideoDecoder>> create_software_video_decoder(Media::CodecID codec_id, ReadonlyBytes codec_initialization_data, Media::DecoderLatency latency)
 {
-    return NonnullOwnPtr<Media::VideoDecoder> { TRY(Media::FFmpeg::FFmpegVideoDecoder::try_create(codec_id, codec_initialization_data)) };
+    return NonnullOwnPtr<Media::VideoDecoder> { TRY(Media::FFmpeg::FFmpegVideoDecoder::try_create(codec_id, codec_initialization_data, latency)) };
 }
 
 // Software decoders belong in the MediaServer, away from the GPU access this process will have. These are only for
@@ -45,6 +47,10 @@ static ReadonlySpan<Media::VideoDecoderRegistration> software_video_decoders_for
 
 ErrorOr<int> ladybird_main(Main::Arguments arguments)
 {
+#if !defined(AK_OS_WINDOWS)
+    MUST(Core::System::signal(SIGPIPE, SIG_IGN));
+#endif
+
     AK::set_rich_debug_enabled(true);
 
     Media::FFmpeg::set_fixed_mmap_threshold();
@@ -86,7 +92,7 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
         warnln("Could not set main thread QoS: {}", result.error());
 
     auto& event_loop = Core::EventLoop::initialize_for_current_thread();
-    auto stats_log = TRY(Core::StatsLog::create(stats_log_directory, "VideoDecoderServer"sv));
+    auto stats_log = TRY(Core::StatsLog::create(stats_log_directory, "ladybird-video"sv));
 
     Optional<Gfx::GpuDeviceIdentity> gpu_device_identity;
     if (!gpu_device.is_empty() && features.is_enabled(PlatformFeatures::Feature::VulkanVideo)) {
@@ -95,9 +101,10 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
             return Error::from_string_literal("Malformed GPU device identity");
     }
 
+    // FFmpeg's libraries load before the sandbox would keep them from reading their files. H.264 and HEVC decode through
+    // the system library, whose dependencies also make syscalls the sandbox will not allow.
+    TRY(Media::FFmpeg::load_bundled_ffmpeg());
 #if defined(AK_OS_LINUX) && !defined(AK_OS_ANDROID)
-    // H.264 and HEVC decode through the system library, which loads before the sandbox would keep it from reading its
-    // files or making the syscalls its dependencies make.
     Media::FFmpeg::SystemFFmpeg::load();
 #endif
 
@@ -121,6 +128,8 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
         auto software_decoders = software_video_decoders_for_testing();
         hosted_decoders.append(software_decoders.data(), software_decoders.size());
     }
+
+    Core::CrashHandler::refresh_loaded_images();
 
     if (!disable_sandbox)
         TRY(VideoDecoderServer::apply_sandbox(mach_server_name));

@@ -26,7 +26,6 @@ pub(crate) struct AudioProcessingEventInit {
 
 // https://webaudio.github.io/web-audio-api/#AudioProcessingEvent
 #[derive(Trace)]
-#[gc(crate = libjs_rust)]
 pub(crate) struct AudioProcessingEvent {
     pub(crate) event: CppEvent,
     playback_time: f64,
@@ -77,6 +76,10 @@ impl AudioProcessingEvent {
             event_init_dict.input_buffer,
             event_init_dict.output_buffer,
         ))
+    }
+
+    pub(crate) fn event(&self) -> &CppEvent {
+        &self.event
     }
 
     pub(crate) fn playback_time(&self, _: &mut CallContext) -> WebIdlResult<f64> {

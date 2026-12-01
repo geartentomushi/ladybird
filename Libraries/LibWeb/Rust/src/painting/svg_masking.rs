@@ -12,7 +12,7 @@ use crate::painting::paint_read::PaintRead;
 use crate::painting::paintable_geometry;
 use crate::painting::style_queries;
 use libgfx_rust::matrix::multiply_affine;
-use libgfx_rust::{AffineTransform, FloatRect, MaskKind};
+use libgfx_rust::{AffineTransform, FloatRect, MaskKind, WindingRule};
 
 pub(crate) fn first_child_paintable_of_kind(
     arena: &impl PaintRead,
@@ -25,20 +25,16 @@ pub(crate) fn first_child_paintable_of_kind(
     arena.paintable_row_is_populated(node).then_some(node)
 }
 
-/// The object bounding box of `target` in its user space, as layout committed it. A foreign object's box comes from a
-/// run of its own and carries no SVG geometry, so its border box stands in.
-pub(crate) fn target_user_space_object_bounding_box(arena: &impl PaintRead, target: NodeSlotId) -> CssPixelRect {
-    paintable_geometry::committed_svg_geometry(arena, target).map_or_else(
-        || paintable_geometry::absolute_border_box_rect(arena, target),
-        |geometry| css_pixel_rect_of(geometry.object_bounding_box),
-    )
-}
-
+/// The transform from objectBoundingBox content units of `resource_box`, a mask, clip path or pattern box, to the user
+/// space of the element it was laid out for.
 pub(crate) fn object_bounding_box_content_units_transform(
     arena: &impl PaintRead,
-    target: NodeSlotId,
+    resource_box: NodeSlotId,
 ) -> AffineTransform {
-    let bounding_box = target_user_space_object_bounding_box(arena, target);
+    let bounding_box = css_pixel_rect_of(
+        paintable_geometry::committed_object_bounding_box_of_svg_resource_target(arena, resource_box)
+            .unwrap_or_default(),
+    );
     AffineTransform {
         values: [
             bounding_box.width.to_float(),
@@ -51,10 +47,8 @@ pub(crate) fn object_bounding_box_content_units_transform(
     }
 }
 
-/// The masking area of the mask that `target` references, in the target's user space. Percentages
-/// in a userSpaceOnUse masking area resolve against the SVG viewport. An empty area conveys that
-/// a negative value or a value of zero disables rendering of the element; a mask layer with an
-/// empty area clips the target away entirely.
+/// The masking area of the mask that `target` references, in the target's user space, as layout resolved it. A mask
+/// layer with an empty area clips the target away entirely.
 pub(crate) fn mask_area(arena: &impl PaintRead, target: NodeSlotId) -> Option<CssPixelRect> {
     if !arena
         .node_kind_if_live(target)
@@ -63,38 +57,7 @@ pub(crate) fn mask_area(arena: &impl PaintRead, target: NodeSlotId) -> Option<Cs
         return None;
     }
     let mask_box = first_child_paintable_of_kind(arena, target, NodeKind::SVGMaskBox)?;
-    let facts = paintable_geometry::committed_svg_mask_area_facts(arena, mask_box)?;
-    let viewport = paintable_geometry::committed_svg_geometry(arena, mask_box)
-        .map(|geometry| geometry.viewport_user_rect)
-        .unwrap_or_default();
-    let target_bounding_box = target_user_space_object_bounding_box(arena, target);
-    let masking_area = if facts.units_are_object_bounding_box {
-        let target_x = target_bounding_box.x.to_float();
-        let target_y = target_bounding_box.y.to_float();
-        let target_width = target_bounding_box.width.to_float();
-        let target_height = target_bounding_box.height.to_float();
-        FloatRect::new(
-            target_x + (facts.x.value * target_width),
-            target_y + (facts.y.value * target_height),
-            facts.width.value * target_width,
-            facts.height.value * target_height,
-        )
-    } else {
-        let user_space_masking_area = FloatRect::new(
-            facts.x.resolve_relative_to(viewport.width),
-            facts.y.resolve_relative_to(viewport.height),
-            facts.width.resolve_relative_to(viewport.width),
-            facts.height.resolve_relative_to(viewport.height),
-        );
-        if user_space_masking_area.is_empty() {
-            return Some(CssPixelRect::default());
-        }
-        user_space_masking_area
-    };
-    if masking_area.is_empty() {
-        return Some(CssPixelRect::default());
-    }
-    Some(css_pixel_rect_of(masking_area))
+    paintable_geometry::committed_svg_mask_area_in_target_user_space(arena, mask_box).map(css_pixel_rect_of)
 }
 
 fn committed_local_transform(arena: &impl PaintRead, slot: NodeSlotId) -> AffineTransform {
@@ -201,9 +164,74 @@ pub(crate) fn clip_area(arena: &impl PaintRead, target: NodeSlotId) -> Option<Cs
     let mut clip_path_transform = committed_local_transform(arena, clip_box);
     if paintable_geometry::committed_svg_resource_content_units_are_object_bounding_box(arena, clip_box) {
         clip_path_transform = multiply_affine(
-            object_bounding_box_content_units_transform(arena, target),
+            object_bounding_box_content_units_transform(arena, clip_box),
             clip_path_transform,
         );
+    }
+    Some(svg_clip_path_geometry_bounds(arena, clip_box, clip_path_transform).unwrap_or_default())
+}
+
+fn css_box_clip_path_box(arena: &impl PaintRead, target: NodeSlotId) -> Option<(NodeSlotId, AffineTransform)> {
+    if arena
+        .node_kind_if_live(target)
+        .is_none_or(style_queries::kind_is_svg_element_box)
+    {
+        return None;
+    }
+    let clip_box = first_child_paintable_of_kind(arena, target, NodeKind::SVGClipBox)?;
+    let mut clip_path_transform = committed_local_transform(arena, clip_box);
+    if paintable_geometry::committed_svg_resource_content_units_are_object_bounding_box(arena, clip_box) {
+        clip_path_transform = multiply_affine(
+            object_bounding_box_content_units_transform(arena, clip_box),
+            clip_path_transform,
+        );
+    }
+    Some((clip_box, clip_path_transform))
+}
+
+fn lone_shape_of_clip_path(arena: &impl PaintRead, clip_box: NodeSlotId) -> Option<NodeSlotId> {
+    let mut contributing_children = arena.children(clip_box).filter(|&child| {
+        arena.paintable_row_is_populated(child)
+            && arena.node_kind_if_live(child).is_some_and(node_painting::is_svg)
+            && contributes_to_clip_path(arena, child)
+    });
+    let (Some(shape), None) = (contributing_children.next(), contributing_children.next()) else {
+        return None;
+    };
+    (arena.node_kind_if_live(shape) == Some(NodeKind::SVGGeometryBox)
+        && paintable_geometry::committed_svg_path(arena, shape).is_some()
+        && arena
+            .node_style_if_live(shape)
+            .is_some_and(|style| !style_queries::clip_path_has_value(style.mask())))
+    .then_some(shape)
+}
+
+/// The clipping path of the `<clipPath>` that `target`, a CSS box, references, where it is the silhouette of a single
+/// shape.
+pub(crate) fn css_box_clip_path_of_lone_shape(
+    arena: &impl PaintRead,
+    target: NodeSlotId,
+) -> Option<(libgfx_rust::path::Path, WindingRule)> {
+    let (clip_box, clip_path_transform) = css_box_clip_path_box(arena, target)?;
+    let shape = lone_shape_of_clip_path(arena, clip_box)?;
+    let path = paintable_geometry::committed_svg_path(arena, shape)?;
+    let style = arena.node_style_if_live(shape)?;
+    let transform = multiply_affine(clip_path_transform, committed_local_transform(arena, shape));
+    let winding_rule = if style.inherited_svg().clip_rule == crate::css::css_enums::fill_rule::EVENODD {
+        WindingRule::EvenOdd
+    } else {
+        WindingRule::Nonzero
+    };
+    Some((path.copy_transformed(transform.values), winding_rule))
+}
+
+/// The area, in the user space of `target`, of the content of the `<clipPath>` that `target`, a CSS box, references,
+/// where the clipping path is recorded as a mask.
+// FIXME: A clipping path that is recorded as a mask does not limit hit testing.
+pub(crate) fn css_box_clip_path_mask_area(arena: &impl PaintRead, target: NodeSlotId) -> Option<CssPixelRect> {
+    let (clip_box, clip_path_transform) = css_box_clip_path_box(arena, target)?;
+    if lone_shape_of_clip_path(arena, clip_box).is_some() {
+        return None;
     }
     Some(svg_clip_path_geometry_bounds(arena, clip_box, clip_path_transform).unwrap_or_default())
 }

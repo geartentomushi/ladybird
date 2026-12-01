@@ -267,7 +267,7 @@ def browser_exited_abnormally(driver_pid, proc=Path("/proc")):
             name, _, stat = (proc / pid / "stat").read_text().rpartition(") ")
         except OSError:
             continue
-        if name.partition(" (")[2] not in ("Ladybird", "Hub"):
+        if name.partition(" (")[2] not in ("Ladybird", "ladybird", "Hub", "ladybird-hub"):
             continue
         fields = stat.split()
         if len(fields) >= 50 and fields[0] == "Z" and fields[1] == str(driver_pid):
@@ -282,14 +282,14 @@ def browser_exited_abnormally(driver_pid, proc=Path("/proc")):
 
 
 def crash_evidence(process, profile, row):
-    for executable in ("WebContent", "Browser", "Hub"):
+    for executable in ("WebContent", "ladybird-render", "Browser", "Hub", "ladybird-hub"):
         if any((profile / "data" / "CrashReports").glob(f"*-{executable}-*.txt")):
             return executable
     if process.poll() is not None:
         return "WebDriver"
     for key in ("error", "capture_error", "dom_error"):
         message = row.get(key, "")
-        if "WebContent crashed" in message:
+        if "WebContent crashed" in message or "ladybird-render crashed" in message:
             return "WebContent"
         if "Browser connection lost" in message:
             return "Browser"
@@ -716,16 +716,27 @@ def linked_ladybird_libraries(executable, environment):
 def build_executables(driver):
     yield "WebDriver", driver
     libexec = driver.parent.parent / "libexec"
-    for name in ("Ladybird", "WebContent", "Hub", "ImageDecoder"):
-        for directory in (libexec, driver.parent):
-            executable = directory / name
-            if executable.is_file() and os.access(executable, os.X_OK):
+    candidates = (
+        ("Ladybird", ("ladybird", "Ladybird"), True),
+        ("WebContent", ("ladybird-render", "WebContent"), True),
+        ("Hub", ("ladybird-hub", "Hub"), False),
+        ("ImageDecoder", ("ladybird-image", "ImageDecoder"), False),
+    )
+    for role, names, required in candidates:
+        found = None
+        for name in names:
+            for directory in (libexec, driver.parent):
+                executable = directory / name
+                if executable.is_file() and os.access(executable, os.X_OK):
+                    found = executable
+                    break
+            if found is not None:
                 break
-        else:
-            if name in ("Hub", "ImageDecoder"):
+        if found is None:
+            if not required:
                 continue
-            raise ValueError(f"Cannot find {name} alongside {driver} or in {libexec}")
-        yield name, executable
+            raise ValueError(f"Cannot find {'/'.join(names)} alongside {driver} or in {libexec}")
+        yield role, found
 
 
 def build_library_paths(executables):
@@ -937,10 +948,14 @@ def run_ci(ladybird, output, site_list=DEFAULT_SITE_LIST, baseline_webdriver=Non
         raise ValueError("--ladybird and --output must be absolute paths")
     if not ladybird.is_file() or not os.access(ladybird, os.X_OK):
         raise ValueError(f"Not a Ladybird executable: {ladybird}")
-    driver = ladybird.with_name("WebDriver")
+    driver = ladybird.with_name("ladybird-driver")
     if not driver.is_file() or not os.access(driver, os.X_OK):
-        raise ValueError(f"Expected an executable WebDriver next to Ladybird: {driver}")
-    browser = driver.with_name("Ladybird")
+        driver = ladybird.with_name("WebDriver")
+    if not driver.is_file() or not os.access(driver, os.X_OK):
+        raise ValueError(f"Expected an executable ladybird-driver or WebDriver next to Ladybird: {driver}")
+    browser = driver.with_name("ladybird")
+    if not browser.is_file():
+        browser = driver.with_name("Ladybird")
     if not browser.is_file() or not ladybird.samefile(browser):
         raise ValueError(f"--ladybird must identify the adjacent browser WebDriver launches: {browser}")
     if baseline_webdriver is not None:
@@ -1016,9 +1031,12 @@ def run_gate(args, output, baseline):
     )
     if stage("build", command)["exit_status"]:
         return finish()
+    candidate_driver = build / "bin/ladybird-driver"
+    if not candidate_driver.is_file():
+        candidate_driver = build / "bin/WebDriver"
     if args.baseline_webdriver is not None:
         try:
-            validate_build_pair(args.baseline_webdriver, build / "bin/WebDriver")
+            validate_build_pair(args.baseline_webdriver, candidate_driver)
         except ValueError as error:
             print(error, file=sys.stderr)
             report["stages"]["build-pair"] = {"exit_status": 2, "error": str(error)}
@@ -1065,7 +1083,7 @@ def run_gate(args, output, baseline):
             __file__,
             "run",
             "--webdriver",
-            build / "bin/WebDriver",
+            candidate_driver,
             "--revision",
             revision,
             "--output",
@@ -1088,7 +1106,7 @@ def run_gate(args, output, baseline):
                 changes,
                 current,
                 args.baseline_webdriver,
-                build / "bin/WebDriver",
+                candidate_driver,
                 output / "site-reruns",
                 args.console_error_increase,
             )

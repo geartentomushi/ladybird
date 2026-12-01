@@ -20,6 +20,7 @@ use crate::class_id::{ALL_CLASS_IDS, CLASS_COUNT};
 use crate::layout::cell::*;
 use crate::layout::class::*;
 use crate::layout::execution_context::*;
+use crate::layout::function_object::*;
 use crate::layout::host_class::*;
 use crate::layout::host_object::*;
 use crate::layout::object::*;
@@ -33,6 +34,7 @@ const STATIC_ASSERTIONS_PREAMBLE: &str = "\
 use crate::layout::cell::*;
 use crate::layout::class::*;
 use crate::layout::execution_context::*;
+use crate::layout::function_object::*;
 use crate::layout::host_object::*;
 use crate::layout::object::*;
 use crate::layout::primitive_string::*;
@@ -317,6 +319,17 @@ pub fn generate() -> LayoutHeader {
     offset!(w, "SHAPE_REALM", Shape, realm);
     offset!(w, "SHAPE_PROTOTYPE", Shape, prototype);
 
+    w.section("ECMAScript functions, whose [[ScriptOrModule]] is in their shared data");
+    w.define(
+        "ECMASCRIPT_FUNCTION_OBJECT_SHARED_DATA_OFFSET",
+        ECMASCRIPT_FUNCTION_OBJECT_SHARED_DATA_OFFSET,
+    );
+    w.define(
+        "ECMASCRIPT_FUNCTION_OBJECT_SHARED_DATA_SIZE",
+        size_of_field(|fields: &EcmascriptFunctionFields| &raw const fields.shared_data),
+    );
+    offset!(w, "SHARED_FUNCTION_INSTANCE_DATA_SCRIPT_OR_MODULE", SharedFunctionInstanceData, script_or_module);
+
     w.section("Realm");
     offset!(w, "REALM_GLOBAL_OBJECT", Realm, global_object);
     offset!(w, "REALM_GLOBAL_ENVIRONMENT", Realm, global_environment);
@@ -456,7 +469,7 @@ pub fn generate() -> LayoutHeader {
         preserve_identity,
     });
     check_host_object_abi_struct!(w, JSHostFunctionHooks { call, construct, finalize });
-    check_host_object_abi_struct!(w, JSHostArrayHooks { set, delete_property });
+    check_host_object_abi_struct!(w, JSHostArrayHooks { define_own_property, set, delete_property });
     check_host_object_abi_struct!(w, JSResolvedBinding { module, binding_name, r#type });
     check_host_object_abi_struct!(w, JSHostModuleHooks { get_exported_names, resolve_export, initialize_environment, execute_module });
     check_host_object_abi_struct!(w, JSHostClass { kind, flags, name, name_length, parent, hooks, user_data });
@@ -490,7 +503,6 @@ pub fn generate() -> LayoutHeader {
         JS_HOST_CLASS_NOT_CACHEABLE_FOR_PROPERTY_ABSENCE,
         JS_HOST_CLASS_NOT_ELIGIBLE_FOR_OWN_PROPERTY_ENUMERATION_FAST_PATH,
         JS_HOST_CLASS_HAS_CONSTRUCTOR,
-        JS_HOST_CLASS_SHARES_ALLOCATOR_WITH_PARENT,
         JS_HOST_CLASS_NOT_CACHEABLE_FOR_INDEXED_PROPERTY_ABSENCE,
         JS_HOST_CLASS_NOT_CACHEABLE_ACROSS_REALMS,
         JS_RESOLVED_BINDING_BINDING_NAME,

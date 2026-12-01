@@ -346,10 +346,12 @@ void StyleSheetState::rule_inserted(RustRule const& rule)
     //               link element's own sheet change only which rules the scope holds, so dropping the rule cache is
     //               enough. Anything else can change what the sheet as a whole contributes, which is what
     //               invalidate_owners() re-reads.
-    if (change_affects_only_held_rules(rule, RuleChange::Insertion))
-        invalidate_style_cache_for_style_sheet_owners(*this);
-    else
+    // OPTIMIZATION: A style rule that holds no rule defines nothing the rule cache of a scope collects, so the cache
+    //               stands. A page that makes its style rules as it runs inserts one such rule after another.
+    if (!change_affects_only_held_rules(rule, RuleChange::Insertion))
         invalidate_owners();
+    else if (!rule.is_style_rule_without_child_rules())
+        invalidate_style_cache_for_style_sheet_owners(*this);
 
     // OPTIMIZATION: Font synchronization walks the whole sheet, so skip it when the new rule cannot change which fonts apply.
     if (rule_may_affect_fonts(rule))

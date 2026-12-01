@@ -7,19 +7,27 @@
 //! A display list as the chunks it is cut into, in paint order: chunks another process sent that passed validation, or
 //! the chunks of a recording this process made, with the visual context tree it was recorded against.
 
-use super::builder::{COMMAND_ALIGNMENT, HEADER_SIZE, RecordedDisplayList, for_each_command, read_header};
+use super::builder::{
+    COMMAND_ALIGNMENT, HEADER_SIZE, RecordedDisplayList, for_each_command, read_command, read_header,
+};
 use super::chunks::{
     Chunk, ChunkId, DisplayListChunk, TopLevelRecordReachingOutsideRunContext, chunk_id, chunks_of,
     top_level_records_reaching_outside_run_context,
 };
-use super::commands::{ContextRef, DisplayListCommandHeader, DisplayListCommandRun, DisplayListCommandType};
+use super::commands::{
+    ContextRef, DeclareMaskContent, DisplayListCommandHeader, DisplayListCommandRun, DisplayListCommandType,
+    EffectNodeIndex,
+};
 use super::effect_clip_plan::EffectClipPlan;
+use super::ffi_bytes::FfiBytes;
+use super::nested_records::span_bytes;
 use super::placement::RunGroups;
 use super::summary::{DisplayListSummary, summarize, summary_of_pieces};
 use super::tile_keys::{ChunkPlacedInRasterSpace, ContentHash, RecordTable};
 use super::validate::validate_tape;
 use crate::visual_context::VisualContextTree;
 use libipc_rust::wire::{Decode, Encode};
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 // Room for the spaces a chunk shows in and those of a moment before, which a scroll that comes back needs again.
@@ -57,7 +65,7 @@ impl AlignedBytes {
 }
 
 /// The index of a chunk among the chunks of a list, in paint order.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Encode, Decode)]
 pub struct ChunkIndexInList(pub u32);
 
 /// The index of a run among the runs of a list, in paint order.
@@ -70,7 +78,7 @@ pub struct RunIndexInChunk(pub u32);
 
 /// Where a record is in a display list: the chunk that holds it and its offset in that chunk. Records are painted in
 /// the order of their positions.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Encode, Decode)]
 pub struct ListPosition {
     pub chunk_index: ChunkIndexInList,
     pub offset: u32,
@@ -84,7 +92,7 @@ impl ListPosition {
 
 /// The records of a display list from `begin` up to `end`, which can lie in a later chunk than `begin`. Every record of
 /// the chunks between the two is in the span.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Encode, Decode)]
 pub struct ListSpan {
     pub begin: ListPosition,
     pub end: ListPosition,
@@ -257,6 +265,7 @@ pub struct DisplayListStorage {
     // they were found to hold for, and found to hold again only for the samples of such an animation.
     cached_run_groups: Mutex<Option<(u64, Arc<RunGroups>)>>,
     summary: OnceLock<DisplayListSummary>,
+    declaration_of_mask_content_by_mask_effect: OnceLock<HashMap<EffectNodeIndex, ListPosition>>,
 }
 
 impl DisplayListStorage {
@@ -278,6 +287,7 @@ impl DisplayListStorage {
             effect_clip_plan: OnceLock::new(),
             cached_run_groups: Mutex::new(None),
             summary: OnceLock::new(),
+            declaration_of_mask_content_by_mask_effect: OnceLock::new(),
         })
     }
 
@@ -447,6 +457,27 @@ impl DisplayListStorage {
         })
     }
 
+    /// Where the list declares the content of the mask `mask_effect`, if it does. A mask composites the content of
+    /// its last declaration, wherever in the list that is.
+    pub fn declaration_of_mask_content(&self, mask_effect: EffectNodeIndex) -> Option<ListPosition> {
+        self.declaration_of_mask_content_by_mask_effect
+            .get_or_init(|| {
+                self.summary()
+                    .mask_declarations
+                    .iter()
+                    .map(|declaration| (declaration.mask_effect, declaration.record.position))
+                    .collect()
+            })
+            .get(&mask_effect)
+            .copied()
+    }
+
+    /// The records the mask `mask_effect` composites as its content, if the list declares any.
+    pub fn records_of_mask_content(&self, mask_effect: EffectNodeIndex) -> Option<&[u8]> {
+        let (_, payload) = self.record_at(self.declaration_of_mask_content(mask_effect)?);
+        Some(span_bytes(payload, read_command::<DeclareMaskContent>(payload).content))
+    }
+
     pub fn effect_clip_plan(&self, tree: &VisualContextTree) -> &EffectClipPlan {
         self.effect_clip_plan.get_or_init(|| {
             EffectClipPlan::new(tree, self.runs()).expect("a display list's runs name live nodes of its tree")
@@ -533,45 +564,8 @@ pub fn chunks_of_recording(
 }
 
 pub(super) fn write_run_with_zeroed_padding(run: &DisplayListCommandRun, out: &mut [u8]) {
-    use std::mem::offset_of;
     out.fill(0);
-    let mut put = |offset: usize, bytes: &[u8]| out[offset..offset + bytes.len()].copy_from_slice(bytes);
-    let context = offset_of!(DisplayListCommandRun, context);
-    let ink_bounds = offset_of!(DisplayListCommandRun, ink_bounds);
-    put(offset_of!(DisplayListCommandRun, offset), &run.offset.to_ne_bytes());
-    put(offset_of!(DisplayListCommandRun, size), &run.size.to_ne_bytes());
-    put(
-        context + offset_of!(ContextRef, spatial),
-        &run.context.spatial.0.to_ne_bytes(),
-    );
-    put(
-        context + offset_of!(ContextRef, clip),
-        &run.context.clip.0.to_ne_bytes(),
-    );
-    put(
-        context + offset_of!(ContextRef, effect),
-        &run.context.effect.0.to_ne_bytes(),
-    );
-    put(
-        ink_bounds + offset_of!(libgfx_rust::IntRect, x),
-        &run.ink_bounds.x.to_ne_bytes(),
-    );
-    put(
-        ink_bounds + offset_of!(libgfx_rust::IntRect, y),
-        &run.ink_bounds.y.to_ne_bytes(),
-    );
-    put(
-        ink_bounds + offset_of!(libgfx_rust::IntRect, width),
-        &run.ink_bounds.width.to_ne_bytes(),
-    );
-    put(
-        ink_bounds + offset_of!(libgfx_rust::IntRect, height),
-        &run.ink_bounds.height.to_ne_bytes(),
-    );
-    put(
-        offset_of!(DisplayListCommandRun, has_compositor_metadata),
-        &[u8::from(run.has_compositor_metadata)],
-    );
+    run.write_ffi_bytes(out);
 }
 
 /// The size of one chunk packed for transport: its records, and then its runs.
@@ -691,15 +685,11 @@ mod tests {
     use super::*;
     use crate::display_list::builder::DisplayListBuilder;
     use crate::display_list::commands::{EffectNodeIndex, FillRect};
-    use libgfx_rust::{Color, CompositingAndBlendingOperator, IntRect};
+    use crate::display_list::test_fixtures::{fill, scroll_bar};
+    use libgfx_rust::{Color, IntRect};
 
     fn fill_rect(y: i32) -> FillRect {
-        FillRect {
-            rect: IntRect::new(0, y, 10, 10),
-            color: Color::default(),
-            compositing_and_blending_operator: CompositingAndBlendingOperator::Normal,
-            background_color_animation_effect: EffectNodeIndex::NONE,
-        }
+        fill(IntRect::new(0, y, 10, 10), Color::default())
     }
 
     #[test]
@@ -719,7 +709,7 @@ mod tests {
     #[test]
     fn chunks_packed_for_transport_come_back_as_the_chunks_of_the_list_they_make() {
         use crate::display_list::chunks::ReachOutsideRunContext;
-        use crate::display_list::commands::{CanvasId, ClipNodeIndex, DrawCanvas, PaintScrollBar, SpatialNodeIndex};
+        use crate::display_list::commands::{CanvasId, ClipNodeIndex, DrawCanvas, SpatialNodeIndex};
         use libgfx_rust::ScalingMode;
         let context = |spatial| ContextRef {
             spatial: SpatialNodeIndex(spatial),
@@ -752,18 +742,7 @@ mod tests {
         );
         let scrollbar_offset_in_second_chunk = builder.byte_size() as u32;
         builder.append(
-            &PaintScrollBar {
-                scroll_node_index: SpatialNodeIndex(3),
-                gutter_rect: IntRect::new(90, 0, 10, 100),
-                thumb_rect: IntRect::new(90, 0, 10, 20),
-                track_rect: IntRect::new(90, 0, 10, 100),
-                expanded_gutter_rect: IntRect::new(86, 0, 14, 100),
-                scroll_size: 0.5,
-                thumb_color: Color::default(),
-                thumb_outline_color: Color::default(),
-                track_color: Color::default(),
-                vertical: true,
-            },
+            &scroll_bar(SpatialNodeIndex(3), IntRect::new(90, 0, 10, 100)),
             &[],
             context(2),
         );

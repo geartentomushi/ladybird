@@ -24,50 +24,43 @@ use crate::display_list::effect_geometry::{
     LARGEST_FILTER_READ_REACH_IN_DEVICE_PIXELS, filter_may_spread_at_some_sample,
 };
 pub use crate::display_list::placement::{
-    CompositeClip, RasterSpace, RasterSpaceAnchorKind, RasterSpaceIndex, RunGroupIndex, raster_space_anchors,
+    CompositeClip, RasterSpace, RasterSpaceAnchorKind, RasterSpaceIndex, RunGroupIndex,
 };
 use crate::display_list::placement::{
-    EXTENT_LIMIT_IN_DEVICE_PIXELS, enclosing_int_rect_within_extent_limit, space_and_ancestors_below_viewport,
-    spatial_nodes_that_move_on_their_own,
+    EXTENT_LIMIT_IN_DEVICE_PIXELS, MAXIMUM_RASTER_SPACE_COUNT, enclosing_int_rect_within_extent_limit,
+    space_and_ancestors_below_viewport,
 };
 use crate::display_list::reach::Reach;
 use crate::display_list::storage::{DisplayListStorage, ListPosition, ListSpan};
 use crate::display_list::summary::LiveContent;
+use crate::display_list::tiles::CellRange;
 use crate::display_list::window_server_placement::{
     WhyWindowServerCannotCompositeEffect, WhyWindowServerCannotShowMedia, WindowServerPlacement,
     WindowServerPlacementOfEffect, window_server_placement_of_effect,
 };
-use crate::visual_context::queries::{NestingOfLiveEffects, backdrop_reader_by_reading_effect_index};
-use crate::visual_context::{VisualContextTree, WorldTransforms, device_offset_for_index};
+use crate::visual_context::queries::backdrop_reader_by_reading_effect_index;
+use crate::visual_context::{
+    EntriesWorkedOutAsRead, VisualContextTree, WorldTransformsWorkedOutAsRead, device_offset_for_index,
+};
 use libgfx_rust::{AffineTransform, CornerRadii, FloatMatrix4x4, FloatPoint, IntPoint, IntRect};
+use libipc_rust::wire::{Decode, Encode};
 use std::hash::{BuildHasher, Hash, Hasher};
 use std::rc::Rc;
 
 pub mod planning;
 mod wire;
 
-pub use wire::{LayerPlan, UnvalidatedLayerPlan, compositor_takes_plans_within};
+pub use wire::{LayerPlan, StackOnWire, UnvalidatedLayerPlan, ValidatedLayerPlan, compositor_takes_plans_within};
 
 // Twice the extent limit of a plan, which leaves room for the margins that planning adds past the extent of a space.
 // The rects of a stack from another process are within it, and so are the offsets a frame composites spaces at, so that
 // a rect offset by such an offset still fits in an `IntRect`.
 const COORDINATE_LIMIT_IN_DEVICE_PIXELS: i32 = 2 * EXTENT_LIMIT_IN_DEVICE_PIXELS as i32;
 
-/// The most canvases, videos and nested contexts that get layers.
-pub const MAXIMUM_MEDIA_LAYER_COUNT: usize = 8;
-
 /// The most carets and scroll bars that get layers, each of which the compositor paints into a small surface of its
-/// own. Each cuts its band once, and a plan cuts a band at most `MAXIMUM_CUT_COUNT_OF_RECEIVED_BAND` times.
+/// own. Each cuts its band once, and a plan cuts a band at most `MAXIMUM_CUT_COUNT_OF_RECEIVED_BAND` times. Canvases,
+/// videos and nested contexts are bounded only by those cuts.
 pub const MAXIMUM_LAYER_COUNT_OF_LIVE_CONTENT_DRAWN_BY_ITS_RECORD: usize = 64;
-
-/// The most layers a plan gives live content of the kind of `content`.
-pub(crate) fn maximum_layer_count_of_live_content_like(content: LiveContent) -> usize {
-    if content.is_drawn_by_its_record() {
-        MAXIMUM_LAYER_COUNT_OF_LIVE_CONTENT_DRAWN_BY_ITS_RECORD
-    } else {
-        MAXIMUM_MEDIA_LAYER_COUNT
-    }
-}
 
 /// The most composited effects that nest around a layer of a plan: the effects a frame composites the layer inside,
 /// each inside the next. Pages nest far fewer, as the compositor composites only an effect that it animates, or one
@@ -92,7 +85,7 @@ pub(crate) fn media_name(content: LiveContent) -> &'static str {
 }
 
 /// Why the compositor cannot composite an effect, which keeps what it holds from having layers of its own.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Encode, Decode)]
 pub enum WhyCompositorCannotCompositeEffect {
     FilterMovesWhatItFilters,
     FilterReadsFartherThanTilesAreFollowed,
@@ -110,13 +103,12 @@ impl std::fmt::Display for WhyCompositorCannotCompositeEffect {
 }
 
 /// Why a list is painted in a single layer that replays all of it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Encode, Decode)]
 pub enum WhyListIsOneLayer {
     EmptyViewport,
     EmptyDisplayList,
     SortingContext3D,
     RootIsolationEffectIsNotPlainGroup,
-    MaskDeclaredUnderEffectsItsMaskIsNotUnder,
     RecordsBlendWithWhatOtherLayersHoldBelowThem,
     EffectTheCompositorCannotCompositeIsComposited(WhyCompositorCannotCompositeEffect),
     CompositedEffectsNestTooDeep,
@@ -135,11 +127,11 @@ impl std::fmt::Display for WhyListIsOneLayer {
         formatter.write_str(match self {
             WhyListIsOneLayer::EmptyViewport => "empty viewport",
             WhyListIsOneLayer::EmptyDisplayList => "empty display list",
-            WhyListIsOneLayer::SortingContext3D => "3D sorting context holding an effect that reads or is composited",
-            WhyListIsOneLayer::RootIsolationEffectIsNotPlainGroup => "root isolation effect is not a plain group",
-            WhyListIsOneLayer::MaskDeclaredUnderEffectsItsMaskIsNotUnder => {
-                "mask content declared under effects its mask is not under"
+            WhyListIsOneLayer::SortingContext3D => {
+                "3D sorting context holding an effect that is composited, filters what is below it or blends with \
+                 the root group"
             }
+            WhyListIsOneLayer::RootIsolationEffectIsNotPlainGroup => "root isolation effect is not a plain group",
             WhyListIsOneLayer::RecordsBlendWithWhatOtherLayersHoldBelowThem => {
                 "records blend with what other layers hold below them"
             }
@@ -251,6 +243,33 @@ impl SpaceToFrame {
     }
 }
 
+fn within_coordinate_limit(value: i64) -> i64 {
+    let limit = i64::from(COORDINATE_LIMIT_IN_DEVICE_PIXELS);
+    value.clamp(-limit, limit)
+}
+
+// The edges are kept within the coordinate limit, so that the size between them still fits in an `IntRect`.
+fn rect_at_raster_scale(rect: IntRect, factor: i32) -> IntRect {
+    let at_raster_scale = |coordinate: i64| within_coordinate_limit(coordinate * i64::from(factor));
+    let (left, top) = (at_raster_scale(i64::from(rect.x)), at_raster_scale(i64::from(rect.y)));
+    let right = at_raster_scale(i64::from(rect.x) + i64::from(rect.width));
+    let bottom = at_raster_scale(i64::from(rect.y) + i64::from(rect.height));
+    IntRect::new(left as i32, top as i32, (right - left) as i32, (bottom - top) as i32)
+}
+
+fn corner_radii_at_raster_scale(radii: CornerRadii, factor: i32) -> CornerRadii {
+    let scaled = |radius: libgfx_rust::CornerRadius| libgfx_rust::CornerRadius {
+        horizontal_radius: radius.horizontal_radius.saturating_mul(factor),
+        vertical_radius: radius.vertical_radius.saturating_mul(factor),
+    };
+    CornerRadii {
+        top_left: scaled(radii.top_left),
+        top_right: scaled(radii.top_right),
+        bottom_right: scaled(radii.bottom_right),
+        bottom_left: scaled(radii.bottom_left),
+    }
+}
+
 /// A transform of a space and its inverse, or none for a transform that shows nothing of the space: one with a value
 /// that is not finite, or one without an inverse of finite values.
 fn transform_and_inverse_that_show_space(transform: AffineTransform) -> Option<(AffineTransform, AffineTransform)> {
@@ -260,7 +279,7 @@ fn transform_and_inverse_that_show_space(transform: AffineTransform) -> Option<(
 }
 
 /// The index of a node in `LayerStack::nodes`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Encode, Decode)]
 pub struct PlacementNodeIndex(pub usize);
 
 /// The index of a band in `LayerStack::bands`.
@@ -402,6 +421,17 @@ pub struct StackLayer {
     pub reach: IntRect,
 }
 
+/// Where content whose pixels an animation of the tree changes can show, in the raster coordinates of a space. Content
+/// of a space whose anchor the compositor animates is told in the space that space is in, wherever the animation takes
+/// it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Encode, Decode)]
+pub struct AnimatedContentReach {
+    /// The index of the animation among the visual animations of the tree.
+    pub animation_index: u32,
+    pub raster_space_index: RasterSpaceIndex,
+    pub reach: IntRect,
+}
+
 /// An effect that the compositor composites the layers of its content inside.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CompositedEffect {
@@ -462,8 +492,14 @@ pub struct LayerStack {
     /// Per raster space whose anchor the compositor animates and that holds content, where that content can show in
     /// the raster coordinates of the space it is in wherever the animation takes it.
     pub swept_reach_in_parent_space_by_space_index: Vec<Option<IntRect>>,
+    /// Per animation of the tree and raster space, where content whose pixels the animation changes can show, sorted by
+    /// animation and space, or none where the plan cannot tell.
+    pub reach_of_animated_content: Option<Vec<AnimatedContentReach>>,
     /// Per band, the innermost band at or around it whose node the compositor composites inside its effect.
     innermost_composited_band_at_or_around_band: Vec<Option<BandIndex>>,
+    /// How many raster pixels each device pixel of the plan is: 1 for a stack as planned, and the power of two a stack
+    /// from `at_raster_scale` is at.
+    pub raster_scale: i32,
 }
 
 /// What a window server composites by itself of the layers of a frame, besides the canvases and videos it shows.
@@ -472,26 +508,48 @@ pub struct WindowServerCompositing {
     /// Whether it shows each tile of a painted layer as a layer of its own, which it moves with the layer's space,
     /// through the transform of a space the compositor animates too, clips to the layer's composite clips, and
     /// composites inside the effects it can composite, so that a frame all of whose layers it shows needs no surface
-    /// of its own.
+    /// of its own. One that does not shows no layer of the frame, not even its canvases and videos.
     pub shows_tiles_of_painted_layers: bool,
     /// Whether it runs what it shows below a layer through a blur and color matrices, as a backdrop filter does.
     pub filters_what_is_below_layers: bool,
 }
 
-/// What the window server can show by itself of a stack under the values of one frame.
+/// What the window server can show by itself of a stack under the values of one frame, and what the compositor can
+/// precomposite for it.
 pub struct WhatWindowServerShowsOfFrame<'a> {
     pub compositing: WindowServerCompositing,
     /// Whether it can show the canvas, video or nested context of a media layer by itself.
     pub can_show_media_of_layer: &'a dyn Fn(LayerIndex) -> bool,
     /// Whether it can composite the effect of a composited node by itself, around the layers the node holds.
     pub can_composite_effect_of_node: &'a dyn Fn(PlacementNodeIndex) -> bool,
+    /// Whether the compositor can precomposite the effect of a composited node that the window server cannot composite.
+    pub can_precomposite_effect_of_node: &'a dyn Fn(PlacementNodeIndex) -> bool,
+}
+
+/// How a layer of a frame reaches the screen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LayerPresentation {
+    /// The compositor composites the layer into the store of the frame.
+    HeldByFrame,
+    /// The window server shows the layer by itself: tile by tile, or as a canvas or video.
+    ShownByWindowServer,
+    /// The compositor precomposites the effect of this band, which the layer is inside: it composites all that is
+    /// inside the effect into a surface of the effect, and the window server shows that surface as one layer.
+    InPrecompositedEffect(BandIndex),
+}
+
+impl LayerPresentation {
+    pub fn is_held_by_frame(self) -> bool {
+        self == LayerPresentation::HeldByFrame
+    }
 }
 
 /// How the window server can composite each composited effect of a stack under the values of one frame, or why it
-/// cannot, by the index of the effect's node.
+/// cannot, and whether the compositor can precomposite the effect, by the index of the effect's node.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct WindowServerPlacementsOfEffects {
     placement_by_node_index: Vec<Option<Result<WindowServerPlacementOfEffect, WhyWindowServerCannotCompositeEffect>>>,
+    can_precomposite_effect_by_node_index: Vec<bool>,
 }
 
 impl WindowServerPlacementsOfEffects {
@@ -503,6 +561,15 @@ impl WindowServerPlacementsOfEffects {
     ) -> Option<&Result<WindowServerPlacementOfEffect, WhyWindowServerCannotCompositeEffect>> {
         self.placement_by_node_index.get(node_index.0)?.as_ref()
     }
+
+    /// Whether the compositor can precomposite the effect of the node: the effect isolates what is inside it from what
+    /// is below it, and reads nothing below it, so that a surface of the effect holds all the effect draws.
+    pub fn can_precomposite_effect_of_node(&self, node_index: PlacementNodeIndex) -> bool {
+        self.can_precomposite_effect_by_node_index
+            .get(node_index.0)
+            .copied()
+            .unwrap_or(false)
+    }
 }
 
 /// Why a frame holds a layer, compositing it itself, rather than the window server showing the layer by itself.
@@ -510,11 +577,8 @@ impl WindowServerPlacementsOfEffects {
 pub enum WhyFrameHoldsLayer {
     ListIsOneLayer,
     InsideAnEffectTheCompositorComposites,
-    CompositedWithinRoundedCorners,
-    InSpaceTheCompositorAnimates,
     WindowServerCannotShowItsContent,
     UnderALayerTheFrameHolds,
-    WindowServerShowsNoTiles,
 }
 
 impl std::fmt::Display for WhyFrameHoldsLayer {
@@ -524,11 +588,8 @@ impl std::fmt::Display for WhyFrameHoldsLayer {
             WhyFrameHoldsLayer::InsideAnEffectTheCompositorComposites => {
                 "it is inside an effect the compositor composites"
             }
-            WhyFrameHoldsLayer::CompositedWithinRoundedCorners => "it is composited within rounded corners",
-            WhyFrameHoldsLayer::InSpaceTheCompositorAnimates => "it is in a space the compositor animates",
             WhyFrameHoldsLayer::WindowServerCannotShowItsContent => "the window server cannot show its content",
             WhyFrameHoldsLayer::UnderALayerTheFrameHolds => "it is under a layer the frame holds",
-            WhyFrameHoldsLayer::WindowServerShowsNoTiles => "the window server shows no tiles",
         })
     }
 }
@@ -552,30 +613,42 @@ impl WindowServerPlacementsOfMedia {
     }
 }
 
-/// Where the window server can show the canvases and videos of a stack under the values of one frame, and which layers
-/// it shows by itself where it can show every canvas and video it has a placement for, as the dump tells them.
+/// Where the window server can show the canvases and videos of a stack under the values of one frame, and how each
+/// layer reaches the screen where it can show every canvas and video it has a placement for, as the dump tells them.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct WindowServerPresentationOfMedia {
     pub placements: WindowServerPlacementsOfMedia,
     pub placements_of_effects: WindowServerPlacementsOfEffects,
     /// By layer index.
-    pub shown_by_window_server_by_layer_index: Vec<bool>,
+    pub presentation_by_layer_index: Vec<LayerPresentation>,
     pub window_server_compositing: WindowServerCompositing,
 }
 
 impl WindowServerPresentationOfMedia {
-    fn layer_is_shown_by_window_server(&self, layer_index: LayerIndex) -> bool {
-        self.shown_by_window_server_by_layer_index
+    fn presentation_of_layer(&self, layer_index: LayerIndex) -> LayerPresentation {
+        self.presentation_by_layer_index
             .get(layer_index.0)
             .copied()
-            .unwrap_or(false)
+            .unwrap_or(LayerPresentation::HeldByFrame)
+    }
+
+    fn layer_is_shown_by_window_server(&self, layer_index: LayerIndex) -> bool {
+        self.presentation_of_layer(layer_index) == LayerPresentation::ShownByWindowServer
+    }
+
+    /// Whether the compositor precomposites the effect of the composited node of `stack`, which the presentation is of.
+    fn effect_of_node_is_precomposited(&self, stack: &LayerStack, node_index: PlacementNodeIndex) -> bool {
+        self.presentation_by_layer_index.iter().any(|presentation| {
+            matches!(presentation, LayerPresentation::InPrecompositedEffect(band_index)
+                if stack.bands[band_index.0].placement_node_index == node_index)
+        })
     }
 
     /// Why the frame holds a painted layer of `stack`, which the presentation is of, where the window server shows
     /// tiles and still does not show the layer by itself.
     fn why_frame_holds_painted_layer(&self, stack: &LayerStack, layer_index: LayerIndex) -> Option<WhyFrameHoldsLayer> {
         if !self.window_server_compositing.shows_tiles_of_painted_layers
-            || self.layer_is_shown_by_window_server(layer_index)
+            || !self.presentation_of_layer(layer_index).is_held_by_frame()
         {
             return None;
         }
@@ -595,6 +668,9 @@ impl WindowServerPresentationOfMedia {
             can_show_media_of_layer: &|layer_index| matches!(self.placements.of_layer(layer_index), Some(Ok(_))),
             can_composite_effect_of_node: &|node_index| {
                 matches!(self.placements_of_effects.of_node(node_index), Some(Ok(_)))
+            },
+            can_precomposite_effect_of_node: &|node_index| {
+                self.placements_of_effects.can_precomposite_effect_of_node(node_index)
             },
         })
     }
@@ -678,41 +754,50 @@ fn node_covers_viewport(nodes: &[PlacementNode], spaces: &[RasterSpace], node_in
 /// What a plan says of a stack of more than one layer, each thing once: the nodes without their identities, and the
 /// bands in the order of a walk that enters the first band, and at each cut whose barrier is a nested band, the next
 /// band, each band with what only it knows of its layers. `LayerStack::of_layered_plan` works out the rest.
-#[derive(Clone, Debug)]
-struct LayeredPlan {
+#[derive(Clone, Debug, PartialEq, Encode, Decode)]
+pub struct LayeredPlan {
+    #[ipc(max_size = wire::MAXIMUM_NODE_COUNT_OF_RECEIVED_STACK)]
     nodes: Vec<NodeOfPlan>,
+    #[ipc(max_size = wire::MAXIMUM_BAND_COUNT_OF_RECEIVED_STACK)]
     bands: Vec<BandOfPlan>,
+    #[ipc(max_size = MAXIMUM_RASTER_SPACE_COUNT)]
     tiles_hold_content_moving_within_space_by_space_index: Vec<bool>,
+    #[ipc(max_size = MAXIMUM_RASTER_SPACE_COUNT)]
     swept_reach_in_parent_space_by_space_index: Vec<Option<IntRect>>,
+    #[ipc(max_size = wire::MAXIMUM_ANIMATED_CONTENT_REACH_COUNT_OF_RECEIVED_STACK)]
+    reach_of_animated_content: Option<Vec<AnimatedContentReach>>,
 }
 
 /// A placement node without its identity, which the stack works out of the node, the node it is in and the spaces.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Encode, Decode)]
 struct NodeOfPlan {
     raster_space_index: RasterSpaceIndex,
+    #[ipc(max_size = MAXIMUM_RASTER_SPACE_COUNT)]
     composite_clips: Vec<CompositeClip>,
     composited_effect: Option<EffectNodeIndex>,
     parent_index: Option<PlacementNodeIndex>,
     reach_in_parent_node: Reach<IntRect>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Encode, Decode)]
 struct BandOfPlan {
     placement_node_index: PlacementNodeIndex,
     /// In paint order.
+    #[ipc(max_size = wire::MAXIMUM_SPAN_COUNT_OF_RECEIVED_BAND)]
     record_spans: Vec<ListSpan>,
     reach_of_layer_below_all_cuts: IntRect,
     /// In paint order.
+    #[ipc(max_size = wire::MAXIMUM_CUT_COUNT_OF_RECEIVED_BAND)]
     cuts: Vec<CutOfPlan>,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Encode, Decode)]
 struct CutOfPlan {
     barrier: BarrierOfPlan,
     reach_of_layer_above_cut: IntRect,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Encode, Decode)]
 enum BarrierOfPlan {
     /// Live content that is a layer of its own, the `ordinal`th drawing of its content in paint order. Where `cuts_band`
     /// is set, it cuts the tiles its reach touches, and otherwise no tile, as no record of the band painted after it can
@@ -759,7 +844,8 @@ fn painted_layer_of_band(
 }
 
 impl LayerStack {
-    /// One layer that replays the whole list, which is always correct.
+    /// One layer that replays the whole list, which is always correct. It cannot tell where animated content shows,
+    /// but in an empty viewport or of an empty list, where none does.
     pub fn one_layer_replaying_whole_list(
         viewport_rect: IntRect,
         whole_list_span: ListSpan,
@@ -787,6 +873,11 @@ impl LayerStack {
             may_hold_content: true,
             reach: viewport_rect,
         }];
+        let reach_of_animated_content = matches!(
+            why_list_is_one_layer,
+            Some(WhyListIsOneLayer::EmptyViewport | WhyListIsOneLayer::EmptyDisplayList)
+        )
+        .then(Vec::new);
         Self {
             layers,
             bands: vec![PlacementNodeBand {
@@ -805,7 +896,9 @@ impl LayerStack {
             layering_obstacles,
             tiles_hold_content_moving_within_space_by_space_index: vec![true],
             swept_reach_in_parent_space_by_space_index: vec![None],
+            reach_of_animated_content,
             innermost_composited_band_at_or_around_band: Vec::new(),
+            raster_scale: 1,
         }
         .with_lookups()
     }
@@ -1004,9 +1097,59 @@ impl LayerStack {
             tiles_hold_content_moving_within_space_by_space_index: plan
                 .tiles_hold_content_moving_within_space_by_space_index,
             swept_reach_in_parent_space_by_space_index: plan.swept_reach_in_parent_space_by_space_index,
+            reach_of_animated_content: plan.reach_of_animated_content,
             innermost_composited_band_at_or_around_band: Vec::new(),
+            raster_scale: 1,
         }
         .with_lookups()
+    }
+
+    /// The stack as frames that raster its spaces at `factor` raster pixels per device pixel of the plan draw it, where
+    /// `factor` is a power of two, which keeps whole pixels whole. Its rects in raster coordinates are `factor` times
+    /// larger, and a barrier cuts the tiles of every cell of the plan it cuts, so that each tile, a part of one cell of
+    /// the plan, takes the records the planner put in that cell.
+    pub fn at_raster_scale(&self, factor: i32) -> LayerStack {
+        debug_assert!(factor >= 1 && (factor as u32).is_power_of_two());
+        if factor == 1 {
+            return self.clone();
+        }
+        let scaled = |rect: IntRect| rect_at_raster_scale(rect, factor);
+        let scaled_reach = |reach: Reach<IntRect>| match reach {
+            Reach::Within(rect) => Reach::Within(scaled(rect)),
+            reach => reach,
+        };
+        let mut stack = self.clone();
+        stack.raster_scale = self.raster_scale.saturating_mul(factor);
+        for space in &mut stack.spaces {
+            space.extent = scaled(space.extent);
+            if let RasterSpaceAnchorKind::AnimatedTransform { raster_scale } = &mut space.anchor_kind {
+                *raster_scale *= factor as f32;
+            }
+        }
+        for node in &mut stack.nodes {
+            node.reach_in_parent_node = scaled_reach(node.reach_in_parent_node);
+            for clip in &mut node.composite_clips {
+                clip.rect = scaled(clip.rect);
+                clip.corner_radii = corner_radii_at_raster_scale(clip.corner_radii, factor);
+            }
+        }
+        for band in &mut stack.bands {
+            for cut in &mut band.cuts {
+                if let Reach::Within(cut_rect) = cut.cut_reach {
+                    cut.cut_reach = Reach::Within(rect_at_raster_scale(CellRange::touched_by(cut_rect).rect(), factor));
+                }
+            }
+        }
+        for layer in &mut stack.layers {
+            layer.reach = scaled(layer.reach);
+        }
+        for swept_reach in stack.swept_reach_in_parent_space_by_space_index.iter_mut().flatten() {
+            *swept_reach = scaled(*swept_reach);
+        }
+        for animated_content in stack.reach_of_animated_content.iter_mut().flatten() {
+            animated_content.reach = scaled(animated_content.reach);
+        }
+        stack
     }
 
     pub fn replays_whole_list(&self) -> bool {
@@ -1045,6 +1188,12 @@ impl LayerStack {
         self.nodes[self.layers[layer_index.0].placement_node_index.0].raster_space_index
     }
 
+    /// What a raster of several tiles of the space at once stays within: the extent of the viewport's space, which no
+    /// frame drawn with the stack shows past, and nothing for the other spaces.
+    pub fn rect_rasters_of_space_stay_within(&self, raster_space_index: RasterSpaceIndex) -> Option<IntRect> {
+        (raster_space_index == RasterSpaceIndex::VIEWPORT).then(|| self.spaces[RasterSpaceIndex::VIEWPORT.0].extent)
+    }
+
     // An offset past the coordinate limit shows nothing of the space, and is kept within the limit so that a rect of the
     // stack offset by it still fits in an `IntRect`.
     fn composite_offset_of_space(
@@ -1059,16 +1208,16 @@ impl LayerStack {
                 let anchor_translation = space_or_ancestor.anchor_translation_on_whole_device_pixels(
                     device_offset_for_index(scroll_offsets, space_or_ancestor.anchor),
                 );
+                let raster_scale = i64::from(self.raster_scale);
                 (
-                    x_so_far + i64::from(anchor_translation.x),
-                    y_so_far + i64::from(anchor_translation.y),
+                    x_so_far + i64::from(anchor_translation.x) * raster_scale,
+                    y_so_far + i64::from(anchor_translation.y) * raster_scale,
                 )
             },
         );
-        let limit = i64::from(COORDINATE_LIMIT_IN_DEVICE_PIXELS);
         IntPoint {
-            x: x.clamp(-limit, limit) as i32,
-            y: y.clamp(-limit, limit) as i32,
+            x: within_coordinate_limit(x) as i32,
+            y: within_coordinate_limit(y) as i32,
         }
     }
 
@@ -1078,6 +1227,31 @@ impl LayerStack {
         (0..self.spaces.len())
             .map(|space_index| self.composite_offset_of_space(RasterSpaceIndex(space_index), scroll_offsets))
             .collect()
+    }
+
+    /// Whether content whose pixels an animation that `animation_is_running` takes changes can show within `rect` of
+    /// the viewport, where the frame composites each space at its offset of `composite_offsets`. A stack that cannot
+    /// tell where animated content shows answers yes.
+    pub fn running_animations_can_show_within(
+        &self,
+        animation_is_running: impl Fn(u32) -> bool,
+        composite_offsets: &[IntPoint],
+        rect: IntRect,
+    ) -> bool {
+        let Some(reach_of_animated_content) = &self.reach_of_animated_content else {
+            return true;
+        };
+        reach_of_animated_content
+            .iter()
+            .filter(|animated_content| animation_is_running(animated_content.animation_index))
+            .any(|animated_content| {
+                let offset = composite_offsets[animated_content.raster_space_index.0];
+                !animated_content
+                    .reach
+                    .translated(offset.x, offset.y)
+                    .intersected(rect)
+                    .is_empty()
+            })
     }
 
     /// Per raster space, by its index, how the frame composites its rasters: at `composite_offsets`, or for a space
@@ -1157,22 +1331,6 @@ impl LayerStack {
             .collect()
     }
 
-    /// Whether the layer is rastered in a space whose anchor the compositor animates, which the frame composites
-    /// through the anchor's transform.
-    fn layer_is_in_animated_space(&self, layer_index: LayerIndex) -> bool {
-        matches!(
-            self.spaces[self.space_of_layer(layer_index).0].anchor_kind,
-            RasterSpaceAnchorKind::AnimatedTransform { .. }
-        )
-    }
-
-    fn layer_is_composited_within_rounded_clips(&self, layer_index: LayerIndex) -> bool {
-        self.nodes[self.layers[layer_index.0].placement_node_index.0]
-            .composite_clips
-            .iter()
-            .any(CompositeClip::is_rounded)
-    }
-
     /// The innermost band the layer is in whose node the compositor composites inside its effect, if any.
     fn innermost_composited_band_around_layer(&self, layer_index: LayerIndex) -> Option<BandIndex> {
         self.innermost_composited_band_at_or_around_band[self.layers[layer_index.0].band_index.0]
@@ -1183,6 +1341,22 @@ impl LayerStack {
         self.bands[composited_band.0]
             .parent_band_holding_this_band_as_barrier
             .and_then(|band_around| self.innermost_composited_band_at_or_around_band[band_around.0])
+    }
+
+    /// The bands around `composited_band`, innermost first, whose nodes the compositor composites inside their effects.
+    pub fn composited_bands_around_band_innermost_first(
+        &self,
+        composited_band: BandIndex,
+    ) -> impl Iterator<Item = BandIndex> + '_ {
+        std::iter::successors(self.composited_band_around(composited_band), |&band_index| {
+            self.composited_band_around(band_index)
+        })
+    }
+
+    /// The effect of the innermost of the bands around `composited_band`, if there is one.
+    pub fn composited_effect_around_band(&self, composited_band: BandIndex) -> Option<EffectNodeIndex> {
+        let band_around = self.composited_band_around(composited_band)?;
+        self.nodes[self.bands[band_around.0].placement_node_index.0].composited_effect
     }
 
     pub fn layer_is_inside_composited_effects(&self, layer_index: LayerIndex) -> bool {
@@ -1203,9 +1377,23 @@ impl LayerStack {
         &self,
         layer_index: LayerIndex,
     ) -> impl Iterator<Item = BandIndex> + '_ {
+        self.composited_bands_around_layer_innermost_first_out_to(layer_index, None)
+    }
+
+    /// As `composited_bands_around_layer_innermost_first`, and no farther out than `outermost_band` where one is given.
+    pub fn composited_bands_around_layer_innermost_first_out_to(
+        &self,
+        layer_index: LayerIndex,
+        outermost_band: Option<BandIndex>,
+    ) -> impl Iterator<Item = BandIndex> + '_ {
         std::iter::successors(
             self.innermost_composited_band_around_layer(layer_index),
-            |&band_index| self.composited_band_around(band_index),
+            move |&band_index| {
+                if Some(band_index) == outermost_band {
+                    return None;
+                }
+                self.composited_band_around(band_index)
+            },
         )
     }
 
@@ -1231,11 +1419,9 @@ impl LayerStack {
                 *read_reach_by_composited_node_index[node_index.0]
                     .get_or_insert_with(|| read_reach_of_composited_node(node_index, effect))
             });
-            summed_read_reach_by_band_index.push(
-                summed_around
-                    .saturating_add(read_reach_of_node)
-                    .min(LARGEST_SUMMED_READ_REACH_OF_COMPOSITED_FILTERS_IN_DEVICE_PIXELS),
-            );
+            summed_read_reach_by_band_index.push(summed_around.saturating_add(read_reach_of_node).min(
+                LARGEST_SUMMED_READ_REACH_OF_COMPOSITED_FILTERS_IN_DEVICE_PIXELS.saturating_mul(self.raster_scale),
+            ));
         }
         self.layers
             .iter()
@@ -1283,32 +1469,48 @@ impl LayerStack {
         }
     }
 
+    /// The band of the effect the compositor precomposites around the layer: the outermost band around the layer whose
+    /// effect the window server cannot composite by itself, where the compositor can precomposite that effect.
+    fn band_of_precomposited_effect_around_layer(
+        &self,
+        layer_index: LayerIndex,
+        window_server: &WhatWindowServerShowsOfFrame<'_>,
+    ) -> Option<BandIndex> {
+        let node_of_band = |band_index: BandIndex| self.bands[band_index.0].placement_node_index;
+        let outermost_band_window_server_cannot_composite = self
+            .composited_bands_around_layer_innermost_first(layer_index)
+            .filter(|&band_index| !(window_server.can_composite_effect_of_node)(node_of_band(band_index)))
+            .last()?;
+        (window_server.can_precomposite_effect_of_node)(node_of_band(outermost_band_window_server_cannot_composite))
+            .then_some(outermost_band_window_server_cannot_composite)
+    }
+
     /// Why the frame holds the layer whatever it does with the layers around it, as the window server cannot show the
-    /// layer by itself. None for a layer the window server can show.
+    /// layer by itself, and the compositor precomposites no effect around it. None for a layer the window server can
+    /// show, by itself or inside a precomposited effect.
     fn why_frame_must_hold_layer(
         &self,
         layer_index: LayerIndex,
         window_server: &WhatWindowServerShowsOfFrame<'_>,
     ) -> Option<WhyFrameHoldsLayer> {
-        let shows_tiles_of_painted_layers = window_server.compositing.shows_tiles_of_painted_layers;
+        if self
+            .band_of_precomposited_effect_around_layer(layer_index, window_server)
+            .is_some()
+        {
+            return None;
+        }
         let window_server_composites_effects_around_layer = self
             .composited_bands_around_layer_innermost_first(layer_index)
             .all(|band_index| {
-                shows_tiles_of_painted_layers
-                    && (window_server.can_composite_effect_of_node)(self.bands[band_index.0].placement_node_index)
+                (window_server.can_composite_effect_of_node)(self.bands[band_index.0].placement_node_index)
             });
         let window_server_cannot_show_content = match self.layers[layer_index.0].content {
-            LayerContent::Painted => false,
-            LayerContent::Media { .. } => !(window_server.can_show_media_of_layer)(layer_index),
             // The window server shows a caret or a scroll bar from a surface of its own as it shows a tile.
-            LayerContent::OwnSurface { .. } => !shows_tiles_of_painted_layers,
+            LayerContent::Painted | LayerContent::OwnSurface { .. } => false,
+            LayerContent::Media { .. } => !(window_server.can_show_media_of_layer)(layer_index),
         };
         if !window_server_composites_effects_around_layer {
             Some(WhyFrameHoldsLayer::InsideAnEffectTheCompositorComposites)
-        } else if !shows_tiles_of_painted_layers && self.layer_is_composited_within_rounded_clips(layer_index) {
-            Some(WhyFrameHoldsLayer::CompositedWithinRoundedCorners)
-        } else if !shows_tiles_of_painted_layers && self.layer_is_in_animated_space(layer_index) {
-            Some(WhyFrameHoldsLayer::InSpaceTheCompositorAnimates)
         } else if window_server_cannot_show_content {
             Some(WhyFrameHoldsLayer::WindowServerCannotShowItsContent)
         } else {
@@ -1325,40 +1527,53 @@ impl LayerStack {
         if self.replays_whole_list() {
             return WhyFrameHoldsLayer::ListIsOneLayer;
         }
-        self.why_frame_must_hold_layer(layer_index, window_server).unwrap_or(
-            if window_server.compositing.shows_tiles_of_painted_layers {
-                WhyFrameHoldsLayer::UnderALayerTheFrameHolds
-            } else {
-                WhyFrameHoldsLayer::WindowServerShowsNoTiles
-            },
-        )
+        self.why_frame_must_hold_layer(layer_index, window_server)
+            .unwrap_or(WhyFrameHoldsLayer::UnderALayerTheFrameHolds)
     }
 
-    /// Which layers the window server shows by itself, rather than the frame holding them, of the base layer and those
-    /// above it that can hold content. The frame holds every layer up to the topmost one it must hold of those that can
-    /// show in the viewport: one inside an effect the compositor composites, one composited through a transform or
-    /// within a clip the window server does not apply, or a canvas, video or nested context the window server cannot
-    /// show by itself, as `window_server` says. An effect is composited around all it holds by the frame or by the
-    /// window server, so the frame holds every layer inside an effect it holds a layer inside. Below the topmost layer
-    /// the frame holds, the window server still shows a canvas or video it can show, that is inside no composited
-    /// effect, where no layer above it that the frame holds can show over it.
+    /// How each layer reaches the screen: held by the frame, shown by the window server by itself, or inside an effect
+    /// the compositor precomposites for the window server.
+    pub fn presentation_of_layers(
+        &self,
+        composite_offsets: &[IntPoint],
+        window_server: &WhatWindowServerShowsOfFrame<'_>,
+    ) -> Vec<LayerPresentation> {
+        let shown_by_window_server = self.layers_the_window_server_shows(composite_offsets, window_server);
+        (0..self.layers.len())
+            .map(LayerIndex)
+            .map(|layer_index| {
+                if !shown_by_window_server[layer_index.0] {
+                    return LayerPresentation::HeldByFrame;
+                }
+                match self.band_of_precomposited_effect_around_layer(layer_index, window_server) {
+                    Some(band_index) => LayerPresentation::InPrecompositedEffect(band_index),
+                    None => LayerPresentation::ShownByWindowServer,
+                }
+            })
+            .collect()
+    }
+
+    /// Which layers the window server shows, by themselves or inside a precomposited effect, rather than the frame
+    /// holding them, of the base layer and those above it that can hold content. A window server that shows no tiles
+    /// shows none. The frame holds every layer up to the topmost one it must hold of those that can show in the
+    /// viewport: one inside an effect the compositor composites and cannot precomposite, or a canvas, video or nested
+    /// context the window server cannot show by itself, as `window_server` says. An effect is composited around all it
+    /// holds by the frame or by the window server, so the frame holds every layer inside an effect it holds a layer
+    /// inside. Below the topmost layer the frame holds, the window server still shows a canvas or video it can show,
+    /// that is inside no composited effect, where no layer above it that the frame holds can show over it.
     ///
-    /// A window server that shows the tiles of painted layers shows every layer above the topmost one the frame must
-    /// hold, and the base layer too where the frame must hold none, so that the frame holds nothing. Any other shows a
-    /// painted layer only to keep it above a canvas or video that it shows, so the frame also holds the painted layers
-    /// below the lowest of those, and every layer where the window server shows no canvas or video.
-    pub fn layers_the_window_server_shows(
+    /// The window server shows every layer above the topmost one the frame must hold, and the base layer too where the
+    /// frame must hold none, so that the frame holds nothing.
+    fn layers_the_window_server_shows(
         &self,
         composite_offsets: &[IntPoint],
         window_server: &WhatWindowServerShowsOfFrame<'_>,
     ) -> Vec<bool> {
         let mut shown_by_window_server = vec![false; self.layers.len()];
-        let is_media = |layer: LayerIndex| matches!(self.layers[layer.0].content, LayerContent::Media { .. });
-        let shows_tiles_of_painted_layers = window_server.compositing.shows_tiles_of_painted_layers;
-        let has_media_above_base = (self.base_layer.0 + 1..self.layers.len()).any(|layer| is_media(LayerIndex(layer)));
-        if self.replays_whole_list() || !(shows_tiles_of_painted_layers || has_media_above_base) {
+        if self.replays_whole_list() || !window_server.compositing.shows_tiles_of_painted_layers {
             return shown_by_window_server;
         }
+        let is_media = |layer: LayerIndex| matches!(self.layers[layer.0].content, LayerContent::Media { .. });
         let layers_above_base_that_may_hold_content: Vec<LayerIndex> = (self.base_layer.0 + 1..self.layers.len())
             .map(LayerIndex)
             .filter(|&layer| self.layers[layer.0].may_hold_content)
@@ -1410,91 +1625,73 @@ impl LayerStack {
             }
             reach_in_viewport_of_held_layers_above = reach_in_viewport_of_held_layers_above.united(reach_in_viewport);
         }
-        if shows_tiles_of_painted_layers {
-            shown_by_window_server[self.base_layer.0] = position_of_topmost_layer_frame_must_hold.is_none();
-            return shown_by_window_server;
-        }
-        let lowest_media_the_window_server_shows = layers_above_base_that_may_hold_content
-            .iter()
-            .copied()
-            .find(|&layer| is_media(layer) && shown_by_window_server[layer.0]);
-        for &layer in &layers_above_base_that_may_hold_content {
-            if lowest_media_the_window_server_shows.is_none_or(|lowest_media| layer < lowest_media) {
-                shown_by_window_server[layer.0] = false;
-            }
-        }
+        shown_by_window_server[self.base_layer.0] = position_of_topmost_layer_frame_must_hold.is_none();
         shown_by_window_server
     }
 
-    /// Works out where the window server can show the content of each canvas and video layer under `scroll_offsets`,
-    /// and which layers it shows where it can show every canvas and video it has a placement for.
+    /// Works out where the most capable window server, one that shows tiles and filters what is below layers, can
+    /// show the content of each canvas and video layer under `scroll_offsets`, and how each layer reaches the screen
+    /// where it can show every canvas and video it has a placement for. A dump tells this whichever window server
+    /// shows the page, if any does, so that it reads the same on every platform.
     pub fn window_server_presentation_of_media(
         &self,
         list: &DisplayListStorage,
         tree: &VisualContextTree,
         scroll_offsets: &[FloatPoint],
         viewport_rect: IntRect,
-        window_server_compositing: WindowServerCompositing,
     ) -> WindowServerPresentationOfMedia {
-        let world_of_frame = std::cell::OnceCell::new();
-        let placements = self.window_server_placements_of_media(
-            list,
-            tree,
-            || {
-                world_of_frame
-                    .get_or_init(|| WorldTransforms::new(tree, scroll_offsets, Some(FloatMatrix4x4::identity())))
-            },
-            viewport_rect,
-        );
-        let placements_of_effects = if window_server_compositing.shows_tiles_of_painted_layers {
-            self.window_server_placements_of_composited_effects(
-                list,
-                tree,
-                || {
-                    world_of_frame
-                        .get_or_init(|| WorldTransforms::new(tree, scroll_offsets, Some(FloatMatrix4x4::identity())))
-                },
-                window_server_compositing,
-            )
-        } else {
-            WindowServerPlacementsOfEffects::default()
+        let window_server_compositing = WindowServerCompositing {
+            shows_tiles_of_painted_layers: true,
+            filters_what_is_below_layers: true,
         };
+        let world_of_frame = WorldTransformsWorkedOutAsRead::new(
+            tree,
+            scroll_offsets,
+            Some(FloatMatrix4x4::identity()),
+            None,
+            EntriesWorkedOutAsRead::default(),
+        );
+        let placements = self.window_server_placements_of_media(list, tree, &world_of_frame, viewport_rect);
+        let placements_of_effects =
+            self.window_server_placements_of_composited_effects(list, tree, &world_of_frame, window_server_compositing);
         let composite_offsets = self.composite_offsets(scroll_offsets);
         let mut presentation = WindowServerPresentationOfMedia {
             placements,
             placements_of_effects,
-            shown_by_window_server_by_layer_index: Vec::new(),
+            presentation_by_layer_index: Vec::new(),
             window_server_compositing,
         };
-        presentation.shown_by_window_server_by_layer_index =
+        presentation.presentation_by_layer_index =
             presentation.with_what_window_server_shows_of_frame(|window_server| {
-                self.layers_the_window_server_shows(&composite_offsets, window_server)
+                self.presentation_of_layers(&composite_offsets, window_server)
             });
         presentation
     }
 
     /// Works out how the window server could composite each composited effect of the stack under the frame's values,
-    /// with the world transforms of the tree in the frame that `world_of_frame` gives, which it asks for only where the
-    /// stack has a composited effect.
-    pub fn window_server_placements_of_composited_effects<'world>(
+    /// with the world transforms of the tree in the frame.
+    pub fn window_server_placements_of_composited_effects(
         &self,
         list: &DisplayListStorage,
         tree: &VisualContextTree,
-        world_of_frame: impl FnOnce() -> &'world WorldTransforms,
+        world_of_frame: &WorldTransformsWorkedOutAsRead<'_>,
         window_server_compositing: WindowServerCompositing,
     ) -> WindowServerPlacementsOfEffects {
         if self.composited_effects.is_empty() {
             return WindowServerPlacementsOfEffects::default();
         }
-        let world_of_frame = world_of_frame();
         let effect_clips = list.effect_clip_plan(tree);
         let mut effect_is_composited = vec![false; tree.effect_nodes.len()];
         for composited in &self.composited_effects {
             effect_is_composited[composited.effect.0 as usize] = true;
         }
         let mut placement_by_node_index = vec![None; self.nodes.len()];
+        let mut can_precomposite_effect_by_node_index = vec![false; self.nodes.len()];
         for composited in &self.composited_effects {
             let effect = composited.effect;
+            let effect_isolates_what_is_inside_it = tree.effect_pushes_layer_at_replay(effect);
+            can_precomposite_effect_by_node_index[composited.placement_node_index.0] =
+                effect_isolates_what_is_inside_it && !composited.reads_what_is_composited_below_it;
             // Each composited effect is entered within the clips between its output clip and that of the nearest
             // composited effect around it.
             let mut effect_around = tree.effect_nodes[effect.0 as usize].parent;
@@ -1527,17 +1724,17 @@ impl LayerStack {
         }
         WindowServerPlacementsOfEffects {
             placement_by_node_index,
+            can_precomposite_effect_by_node_index,
         }
     }
 
     /// Works out where the window server could show each canvas and video of the stack under the frame's values, with
-    /// the world transforms of the tree in the frame that `world_of_frame` gives, which it asks for only where the
-    /// stack holds a canvas or video the window server may show.
-    pub fn window_server_placements_of_media<'world>(
+    /// the world transforms of the tree in the frame.
+    pub fn window_server_placements_of_media(
         &self,
         list: &DisplayListStorage,
         tree: &VisualContextTree,
-        world_of_frame: impl FnOnce() -> &'world WorldTransforms,
+        world_of_frame: &WorldTransformsWorkedOutAsRead<'_>,
         viewport_rect: IntRect,
     ) -> WindowServerPlacementsOfMedia {
         let window_server_may_show_content = |content: &LiveContent| {
@@ -1549,7 +1746,6 @@ impl LayerStack {
         if !has_media_the_window_server_may_show {
             return WindowServerPlacementsOfMedia::default();
         }
-        let world_of_frame = world_of_frame();
         let placement_by_layer_index = self
             .layers
             .iter()
@@ -1682,50 +1878,12 @@ impl LayerStack {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct LayeringObstacles {
     pub sorts_planes_by_depth: bool,
-    pub mask_declared_under_effects_its_mask_is_not_under: bool,
 }
 
 impl LayeringObstacles {
-    pub fn of(list: &DisplayListStorage, tree: &VisualContextTree) -> Self {
-        Self::of_with_nesting_of_live_effects(list, tree, &NestingOfLiveEffects::of(tree))
-    }
-
-    pub(crate) fn of_with_nesting_of_live_effects(
-        list: &DisplayListStorage,
-        tree: &VisualContextTree,
-        nesting_of_live_effects: &NestingOfLiveEffects<'_>,
-    ) -> Self {
+    pub fn of(tree: &VisualContextTree) -> Self {
         Self {
             sorts_planes_by_depth: tree.may_sort_planes_by_depth(),
-            mask_declared_under_effects_its_mask_is_not_under: !mask_declarations_are_on_effect_chains_of_their_masks(
-                list,
-                nesting_of_live_effects,
-            ),
         }
     }
-
-    /// Whether every tile replays every record of its band, as which records can show in a tile cannot be told.
-    pub fn every_tile_replays_every_record(&self) -> bool {
-        self.mask_declared_under_effects_its_mask_is_not_under
-    }
-}
-
-// A tile replays the declaration of a mask's content along with what the mask holds, and so opens the effects the
-// declaration is under there, which draw nothing only when they are the mask's own or those around it. A list from
-// another process can name a mask that the tree does not hold as a live node. No effect is inside such a mask.
-fn mask_declarations_are_on_effect_chains_of_their_masks(
-    list: &DisplayListStorage,
-    nesting_of_live_effects: &NestingOfLiveEffects<'_>,
-) -> bool {
-    list.summary().mask_declarations.iter().all(|declaration| {
-        let mask_effect = declaration.mask_effect;
-        let declaration_effect = list.run(declaration.record.run_index as usize).context.effect;
-        declaration_effect.is_none()
-            || nesting_of_live_effects.is_or_is_inside(declaration_effect, mask_effect)
-            || nesting_of_live_effects.is_or_is_inside(mask_effect, declaration_effect)
-    })
-}
-
-fn anchors_of_layer_plans(tree: &VisualContextTree) -> Vec<SpatialNodeIndex> {
-    raster_space_anchors(tree, &spatial_nodes_that_move_on_their_own(tree))
 }

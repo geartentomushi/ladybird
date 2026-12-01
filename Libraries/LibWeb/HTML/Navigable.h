@@ -13,11 +13,11 @@
 #include <LibGC/Root.h>
 #include <LibJS/Heap/Cell.h>
 #include <LibURL/URL.h>
-#include <LibWeb/ContentSecurityPolicy/Directives/Directive.h>
 #include <LibWeb/Export.h>
 #include <LibWeb/Forward.h>
 #include <LibWeb/HTML/NavigateParams.h>
 #include <LibWeb/WebIDL/ExceptionOr.h>
+#include <LibWebCommon/ContentSecurityPolicy/Directives/Directive.h>
 #include <LibWebCommon/HTML/CrossOrigin/OpenerPolicy.h>
 #include <LibWebCommon/HTML/CrossProcessId.h>
 #include <LibWebCommon/HTML/ReplicatedNavigableState.h>
@@ -73,6 +73,7 @@ public:
     virtual Optional<URL::Origin> active_document_origin() const = 0;
     virtual SandboxingFlagSet active_document_sandboxing_flag_set() const = 0;
     virtual bool active_document_is_fully_active() const = 0;
+    virtual bool active_window_has_sticky_activation() const = 0;
     virtual bool active_document_is_completely_loaded() const = 0;
     virtual bool active_document_is(DOM::Document const&) const = 0;
 
@@ -91,7 +92,7 @@ public:
     bool container_is_in_document_tree() const { return container_state().is_in_document_tree; }
     SandboxingFlagSet container_iframe_sandboxing_flag_set() const { return container_state().iframe_sandboxing_flag_set; }
     SandboxingFlagSet container_document_active_sandboxing_flag_set() const { return container_state().document_active_sandboxing_flag_set; }
-    EmbedderPolicy container_document_embedder_policy() const { return container_state().document_embedder_policy; }
+    EmbedderPolicy container_document_embedder_policy() const { return container_state().document_policy_container.embedder_policy; }
 
     // https://w3c.github.io/webappsec-permissions-policy/#algo-create-from-response
     // NB: Given this navigable's container, whose state another process can report.

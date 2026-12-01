@@ -20,6 +20,7 @@ from typing import cast
 
 devtools = runpy.run_path(str(Path(__file__).with_name("test-devtools-client-follows-the-tab.py")))
 DevToolsClient = devtools["DevToolsClient"]
+LocalHTTPServer = devtools["LocalHTTPServer"]
 helpers = devtools["helpers"]
 stop = devtools["stop"]
 wait_until = devtools["wait_until"]
@@ -39,7 +40,7 @@ COLLECT_USER_AGENT_DATA = """
 """
 
 
-class RequestServer(http.server.ThreadingHTTPServer):
+class RequestServer(LocalHTTPServer):
     requests: queue.Queue[tuple[str, dict[str, str]]]
 
 

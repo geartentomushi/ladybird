@@ -53,6 +53,7 @@
 #include <LibWebView/CrashReport.h>
 #include <LibWebView/CrashReportOutbox.h>
 #include <LibWebView/CrashReportStore.h>
+#include <LibWebView/FileSystemStore.h>
 #include <LibWebView/FontService.h>
 #include <LibWebView/FontServiceHost.h>
 #include <LibWebView/HSTSStore.h>
@@ -450,7 +451,7 @@ ErrorOr<void> Application::initialize(Main::Arguments const& arguments)
     args_parser.add_option(file_scheme_urls_have_tuple_origins, "Treat file:// URLs as having tuple origins", "tuple-file-origins");
     args_parser.add_option(Core::ArgsParser::Option {
         .argument_mode = Core::ArgsParser::OptionArgumentMode::Required,
-        .help_string = "Wait for a debugger to attach to the given process name (WebContent, RequestServer, etc.)",
+        .help_string = "Wait for a debugger to attach to the given process name (ladybird-render, ladybird-net, etc.)",
         .long_name = "debug-process",
         .value_name = "process-name",
         .accept_value = [&](StringView value) {
@@ -460,7 +461,7 @@ ErrorOr<void> Application::initialize(Main::Arguments const& arguments)
             debug_processes.append(value);
             return true;
         } });
-    args_parser.add_option(profile_process, "Profile the given process name (WebContent, RequestServer, etc.)", "profile-process", 0, "process-name");
+    args_parser.add_option(profile_process, "Profile the given process name (ladybird-render, ladybird-net, etc.)", "profile-process", 0, "process-name");
     args_parser.add_option(profile_tool, "Select the profiler to use: 'callgrind' (default) or 'cpu'", "profile-tool", 0, "tool");
     args_parser.add_option(profile_output, "Write CPU profiler output to the given path", "profile-output", 0, "path");
 #if defined(AK_OS_MACOS)
@@ -550,7 +551,7 @@ ErrorOr<void> Application::initialize(Main::Arguments const& arguments)
     create_platform_arguments(args_parser);
     args_parser.parse(m_arguments);
 
-    m_stats_log = TRY(Core::StatsLog::create(stats_log_directory, "Ladybird"sv));
+    m_stats_log = TRY(Core::StatsLog::create(stats_log_directory, "ladybird"sv));
 
     if (!dns_server_port.has_value())
         dns_server_port = use_dns_over_tls ? 853 : 53;
@@ -561,10 +562,19 @@ ErrorOr<void> Application::initialize(Main::Arguments const& arguments)
 
     for (auto& process_name : debug_processes) {
         auto type = process_type_from_name(process_name);
-        debug_process_types.append(type);
+        if (!type.has_value()) {
+            warnln("Unknown process name '{}'. Processes are named after their executables, such as ladybird-render.", process_name);
+            return Error::from_string_literal("--debug-process was given an unknown process name");
+        }
+        debug_process_types.append(*type);
     }
-    if (profile_process.has_value())
+    if (profile_process.has_value()) {
         profile_process_type = process_type_from_name(*profile_process);
+        if (!profile_process_type.has_value()) {
+            warnln("Unknown process name '{}'. Processes are named after their executables, such as ladybird-render.", *profile_process);
+            return Error::from_string_literal("--profile-process was given an unknown process name");
+        }
+    }
     if (profile_tool.has_value()) {
         if (*profile_tool == "callgrind"sv)
             selected_profile_tool = ProfileTool::Callgrind;
@@ -821,14 +831,6 @@ ErrorOr<void> Application::create_profile([[maybe_unused]] Optional<StringView> 
     m_profile = TRY(Profile::create(profile_selection, profile_roots));
 #endif
 
-    auto const& paths = m_profile->paths();
-    auto root_for_tests = m_web_content_options.is_test_mode == IsTestMode::Yes ? m_browser_options.local_file_root_for_tests : Optional<ByteString> {};
-    m_local_file_grant_policy = LocalFileGrantPolicy {
-        Core::StandardPaths::home_directory(),
-        { paths.config, paths.data, paths.cache, paths.runtime, paths.identity, m_instance_data_directory },
-        move(root_for_tests),
-    };
-
     return {};
 }
 
@@ -862,7 +864,12 @@ void Application::create_mach_port_server([[maybe_unused]] ByteString const& pro
                 m_event_loop->deferred_invoke([this, transport = move(transport.ports)]() mutable {
                     if (!m_on_browser_process_transport)
                         return;
-                    m_on_browser_process_transport(make<IPC::Transport>(move(transport.receive_right), move(transport.send_right)));
+                    auto browser_process_transport = IPC::Transport::create(move(transport.receive_right), move(transport.send_right));
+                    if (browser_process_transport.is_error()) {
+                        warnln("Unable to accept a Browser process's transport: {}", browser_process_transport.error());
+                        return;
+                    }
+                    m_on_browser_process_transport(browser_process_transport.release_value());
                 });
             });
     };
@@ -1178,8 +1185,11 @@ ErrorOr<NonnullRefPtr<WebContentClient>> Application::create_web_content_client(
 
     auto client = TRY(WebView::launch_web_content_process(session, initial_page_id, root_navigable_id));
     // A process launched while there is no Compositor is connected to it along with every other process once it is up.
-    if (m_compositor_client)
-        TRY(connect_web_content_to_compositor(*client));
+    // That goes for a Compositor that died too, whether we know of its death yet or learn of it from this connection.
+    if (m_compositor_client && m_compositor_client->is_open()) {
+        if (auto result = connect_web_content_to_compositor(*client); result.is_error() && m_compositor_client && m_compositor_client->is_open())
+            return result.release_error();
+    }
 
     // A tab's first process creates its traversable from this entry. A process hosting a navigable of an existing tab
     // stands in for the canonical current entry.
@@ -1774,7 +1784,8 @@ void Application::launch_spare_web_content_process()
     if (browser_options().webdriver_browser_endpoint.has_value())
         return;
 
-    // Disable spare processes when debugging WebContent. Otherwise, it breaks running `gdb attach -p $(pidof WebContent)`.
+    // Disable spare processes when debugging WebContent. Otherwise, it breaks running
+    // `gdb attach -p $(pidof ladybird-render)`.
     if (browser_options().debug_helper_processes.contains_slow(ProcessType::WebContent))
         return;
     // Disable spare processes when profiling WebContent. This reduces callgrind logging we are not interested in.
@@ -1971,6 +1982,18 @@ ErrorOr<void> Application::launch_services()
 
     m_default_session->blob_url_store = make<BlobURLStore>();
 
+    // NB: The entries of the origin private file systems are kept with the profile, unless nothing of it is.
+    auto file_system_store = m_browser_options.disable_sql_database == DisableSQLDatabase::No
+        ? FileSystemStore::create(LexicalPath::join(profile().paths().data, "FileSystem"sv).string())
+        : FileSystemStore::create_temporary();
+    // NB: A browser that is already running on the profile has its store, as a headless run finds, for one.
+    if (file_system_store.is_error() && m_browser_options.disable_sql_database == DisableSQLDatabase::No)
+        file_system_store = FileSystemStore::create_temporary();
+    if (file_system_store.is_error())
+        warnln("Unable to create the file system store, so pages get no origin private file system: {}", file_system_store.error());
+    else
+        m_default_session->file_system_store = file_system_store.release_value();
+
     m_file_downloader.adopt_download_store({}, *m_download_store);
 
 #if !defined(AK_OS_WINDOWS)
@@ -2023,7 +2046,7 @@ ErrorOr<void> Application::launch_services()
     return {};
 }
 
-static constexpr u32 system_facts_cache_format = 2;
+static constexpr u32 system_facts_cache_format = 3;
 
 static ByteString platform_features_cache_path()
 {
@@ -2110,6 +2133,14 @@ void Application::system_facts_arrived(SystemFacts const& facts)
 
     m_system_facts = facts;
     reevaluate_platform_features();
+
+    // RequestServer leaves curl's TLS configuration alone in this case, rather than corrupt memory, but the user can only
+    // fix it by rebuilding Ladybird.
+    if (facts.openssl.has_value() && facts.openssl->curl_uses_another_openssl()) {
+        warnln("The system's curl uses OpenSSL {}, but Ladybird was built against OpenSSL {}. Rebuild Ladybird against the system's OpenSSL.",
+            *facts.openssl->curl_version, facts.openssl->linked_version);
+        display_openssl_mismatch(*facts.openssl);
+    }
 
     // A Compositor started from the cached facts is relaunched with the features the system has now.
     if (m_compositor_client && m_platform_feature_decisions->features_for(FeatureProcess::Compositor).to_byte_string() != m_compositor_launched_features) {
@@ -2238,6 +2269,7 @@ ErrorOr<void> Application::launch_compositor_process()
     m_compositor_presentation_client = adopt_ref(*new CompositorPresentationClient(move(transport)));
     m_compositor_presentation_id = presentation.presentation_id();
     m_compositor_presentation_client->async_set_scrollbar_track_press_jumps(platform_scrollbar_track_press_jumps());
+    platform_scrollbar_visibility_changed();
     m_compositor_presentation_client->on_death = [this, presentation_client = m_compositor_presentation_client->make_weak_ptr<CompositorPresentationClient>()] {
         // NB: This runs on a later turn, by which time a new Compositor can have replaced the one this belonged to.
         if (!presentation_client || presentation_client.ptr() != m_compositor_presentation_client.ptr())
@@ -2279,6 +2311,12 @@ void Application::platform_scrollbar_track_press_behavior_changed()
 {
     if (m_compositor_presentation_client)
         m_compositor_presentation_client->async_set_scrollbar_track_press_jumps(platform_scrollbar_track_press_jumps());
+}
+
+void Application::platform_scrollbar_visibility_changed()
+{
+    if (m_compositor_presentation_client)
+        m_compositor_presentation_client->async_set_scrollbars_always_shown(m_settings->appearance().always_show_scrollbars || platform_scrollbars_always_shown());
 }
 
 void Application::notify_compositor_gpu_presentation_unavailable()
@@ -2644,7 +2682,16 @@ Optional<Process&> Application::find_process(pid_t pid)
     return m_process_manager->find_process(pid);
 }
 
-void Application::process_did_exit(Process&& process, Optional<int>)
+static bool exited_on_its_own_without_error(int exit_status)
+{
+#if defined(AK_OS_WINDOWS)
+    return exit_status == 0;
+#else
+    return WIFEXITED(exit_status) && WEXITSTATUS(exit_status) == 0;
+#endif
+}
+
+void Application::process_did_exit(Process&& process, Optional<int> exit_status)
 {
 #if defined(AK_OS_MACOS)
     // A helper that exits before it fetches its transport leaves its ports registered. Holding them would keep the
@@ -2678,8 +2725,12 @@ void Application::process_did_exit(Process&& process, Optional<int>)
         // The connection's holder launches a new AudioServer when it next connects a client; the streams of the old
         // one report their loss and reopen.
         break;
+    case ProcessType::CameraServer:
+        // Likewise for the CameraServer and the streams of its cameras.
+        break;
     case ProcessType::VideoDecoderServer:
         // The MediaServer it served asks for a new one once its decoders notice the loss.
+        video_decoder_server_exited(process.child_id(), exit_status.has_value() && !exited_on_its_own_without_error(*exit_status));
         break;
     case ProcessType::WebRTCClient:
         // The WebContent process it served asks for a new one the next time it needs one.
@@ -2728,14 +2779,15 @@ static bool download_path_is_available(LexicalPath const& path)
     return true;
 }
 
-static LexicalPath unique_download_path(ByteString const& downloads_directory, ByteString const& file)
+static LexicalPath unique_download_path(ByteString const& downloads_directory, String const& file)
 {
-    auto destination = LexicalPath::join(downloads_directory, file.view());
+    auto destination = LexicalPath::join(downloads_directory, file);
     if (download_path_is_available(destination))
         return destination;
 
+    auto file_bytes = file.to_byte_string();
     for (u64 index = 1;; ++index) {
-        auto candidate_filename = Web::numbered_download_filename(file, index);
+        auto candidate_filename = Web::numbered_download_filename(file_bytes, index);
         auto candidate = LexicalPath::join(downloads_directory, candidate_filename.view());
         if (download_path_is_available(candidate))
             return candidate;
@@ -2763,7 +2815,7 @@ NonnullRefPtr<Core::Promise<LexicalPath>> Application::path_for_downloaded_file(
         return Core::Promise<LexicalPath>::resolved(download_path.release_value());
     }
 
-    return ask_user_for_download_path(Web::sanitize_suggested_download_filename(file))->map<LexicalPath>([](auto& download_path) {
+    return ask_user_for_download_path(Web::sanitize_suggested_download_filename(file).to_byte_string())->map<LexicalPath>([](auto& download_path) {
         return LexicalPath { download_path };
     });
 }
@@ -2844,6 +2896,11 @@ NonnullRefPtr<Core::Promise<Application::BrowsingDataSizes>> Application::estima
         ->when_resolved([this, promise, since](Requests::CacheSizes cache_sizes) {
             auto cookie_sizes = m_default_session->cookie_jar->estimate_storage_size_accessed_since(since);
             auto storage_sizes = m_default_session->storage_jar->estimate_storage_size_accessed_since(since);
+            if (auto& store = m_default_session->file_system_store) {
+                auto file_system_sizes = store->estimate_storage_size_modified_since(since);
+                storage_sizes.since_requested_time += file_system_sizes.since_requested_time;
+                storage_sizes.total += file_system_sizes.total;
+            }
 
             BrowsingDataSizes sizes;
 
@@ -2893,11 +2950,15 @@ NonnullRefPtr<Core::Promise<Empty>> Application::clear_browsing_data(ClearBrowsi
         m_default_session->cookie_jar->expire_cookies_accessed_since(options.since);
         m_default_session->storage_jar->remove_items_accessed_since(options.since);
         m_default_session->hsts_store->remove_policies_observed_since(options.since);
+        if (auto& store = m_default_session->file_system_store)
+            store->remove_storage_keys_modified_since(options.since);
 
         if (auto private_session = m_private_session.strong_ref()) {
             private_session->cookie_jar->expire_cookies_accessed_since(options.since);
             private_session->storage_jar->remove_items_accessed_since(options.since);
             private_session->hsts_store->remove_policies_observed_since(options.since);
+            if (auto& store = private_session->file_system_store)
+                store->remove_storage_keys_modified_since(options.since);
         }
     }
 
@@ -3076,7 +3137,7 @@ void Application::permissions_changed(Badge<ApplicationPermissionManagerObserver
     });
     WebContentClient::for_each_client([&](WebContentClient& client) {
         if (client.session().permission_manager.ptr() == &manager)
-            client.update_audio_capture_permission();
+            client.update_capture_permissions();
         return IterationDecision::Continue;
     });
 
@@ -3211,6 +3272,7 @@ void Application::update_website_color_scheme()
 void Application::appearance_changed(Badge<ApplicationSettingsObserver>)
 {
     update_website_color_scheme();
+    platform_scrollbar_visibility_changed();
 }
 
 void Application::tab_settings_changed(Badge<ApplicationSettingsObserver>)

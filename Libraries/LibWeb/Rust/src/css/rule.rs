@@ -927,11 +927,8 @@ pub extern "C" fn rust_rule_containing_function(rule: &NativeRule) -> *const Nat
 }
 
 /// Parse a CSSOM selector edit using native namespace and nesting context.
-///
-/// # Safety
-/// Input and the optional sheet rule list must be live for this call on the document thread.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn rust_rule_set_selector_text(
+pub extern "C" fn rust_rule_set_selector_text(
     rule: &NativeRule,
     input: FfiUtf16View,
     sheet_rules: Option<&NativeRuleList>,
@@ -1033,6 +1030,12 @@ pub unsafe extern "C" fn rust_rule_list_visit_images(
 #[unsafe(no_mangle)]
 pub extern "C" fn rust_rule_type(rule: &NativeRule) -> NativeRuleType {
     rule.rule_type
+}
+
+/// Whether the rule is a style rule that holds no rule.
+#[unsafe(no_mangle)]
+pub extern "C" fn rust_rule_is_style_rule_without_child_rules(rule: &NativeRule) -> bool {
+    rule.rule_type == NativeRuleType::Style && rule.children.get().is_none_or(|children| children.len() == 0)
 }
 
 #[unsafe(no_mangle)]

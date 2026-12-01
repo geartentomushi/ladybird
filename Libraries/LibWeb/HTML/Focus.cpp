@@ -647,6 +647,52 @@ GC::Ptr<DOM::Node> focus_delegate(DOM::Node& focus_target, FocusTrigger focus_tr
     return nullptr;
 }
 
+// https://html.spec.whatwg.org/multipage/interactive-elements.html#dialog-focusing-steps
+void run_dialog_focusing_steps(HTMLElement& subject)
+{
+    // 1. If the allow focus steps given subject's node document return false, then return.
+    if (!subject.document().allow_focus())
+        return;
+
+    // 2. Let control be null
+    GC::Ptr<DOM::Node> control = nullptr;
+
+    // 3. If subject has the autofocus attribute, then set control to subject.
+    if (subject.has_attribute(AttributeNames::autofocus))
+        control = subject;
+
+    // 4. If control is null, then set control to the focus delegate of subject.
+    if (!control)
+        control = focus_delegate(subject);
+
+    // 5. If control is null, then set control to subject.
+    if (!control)
+        control = subject;
+
+    // 6. Run the focusing steps for control.
+    run_focusing_steps(control);
+
+    // 7. Let topDocument be control's node navigable's top-level traversable's active document.
+    // NB: A focus event handler can move control into a document without a navigable.
+    auto navigable = control->navigable();
+    if (!navigable)
+        return;
+    auto* top_level_traversable = as_if<LocalNavigable>(*navigable->top_level_traversable());
+    if (!top_level_traversable)
+        return;
+    auto top_document = top_level_traversable->active_document();
+
+    // 8. If control's node document's origin is not the same as the origin of topDocument, then return.
+    if (!top_document || !control->document().origin().is_same_origin(top_document->origin()))
+        return;
+
+    // 9. Empty topDocument's autofocus candidates.
+    top_document->autofocus_candidates().clear();
+
+    // 10. Set topDocument's autofocus processed flag to true.
+    top_document->set_autofocus_processed_flag(true);
+}
+
 // https://html.spec.whatwg.org/multipage/popover.html#popover-focusing-steps
 void run_popover_focusing_steps(HTMLElement& subject)
 {
@@ -655,8 +701,8 @@ void run_popover_focusing_steps(HTMLElement& subject)
         return;
 
     // 2. If subject is a dialog element, then run the dialog focusing steps given subject and return.
-    if (auto* dialog = as_if<HTMLDialogElement>(subject)) {
-        dialog->run_dialog_focusing_steps();
+    if (is<HTMLDialogElement>(subject)) {
+        run_dialog_focusing_steps(subject);
         return;
     }
 
@@ -844,7 +890,16 @@ void run_focusing_steps(GC::Ptr<DOM::Node> new_focus_target, GC::Ptr<DOM::Node> 
 
     // INTEROP: Keyboard input follows the deepest focused navigable. Focus event handlers can move focus reentrantly,
     //          so derive the input target from the final focused area instead of the target which began this update.
-    auto focused_area = root->currently_focused_area();
+    // NB: The walk from root stops at a container another process hosts, so focus in or below a local root below such
+    //     a container is found from the tab's focused navigable, unless a focus event handler has moved the tab's
+    //     focused navigable out of that local root.
+    GC::Ptr<DOM::Node> focused_area;
+    if (auto* local_navigable = as_if<LocalNavigable>(new_focus_target->document().navigable().ptr())) {
+        if (auto local_root = local_navigable->local_root(); local_root.ptr() != root.ptr())
+            focused_area = local_root->currently_focused_area_shown_by_focused_navigable();
+    }
+    if (!focused_area)
+        focused_area = root->currently_focused_area();
     if (focused_area) {
         if (auto navigable = navigable_of_focused_area(*focused_area))
             navigable->page().set_focused_navigable(*navigable);
@@ -1046,18 +1101,18 @@ static GC::RootVector<GC::Ref<DOM::Element>> focus_navigation_scope(DOM::Node& o
         //          ordered by tabindex among the other elements of the shadow tree. Browsers instead put it in the
         //          slot's own scope, so it is navigated at the position of the slot, where it is rendered. We match
         //          them. The fallback content is only rendered while the slot has no assigned nodes.
-        if (slot->assigned_nodes_internal().is_empty()) {
+        if (HTML::assigned_nodes_internal(*slot).is_empty()) {
             append_focus_navigation_scope_descendants(*slot, scope);
             return scope;
         }
 
-        for (auto const& slottable : slot->assigned_nodes_internal()) {
-            auto const* element = slottable.get_pointer<GC::Ref<DOM::Element>>();
+        for (auto const& slottable : HTML::assigned_nodes_internal(*slot)) {
+            auto* element = as_if<DOM::Element>(*slottable);
             if (!element)
                 continue;
             scope.append(*element);
             // NB: A shadow host or a slot owns the focus navigation scope of its own descendants.
-            if (!(*element)->is_shadow_host() && !is<HTMLSlotElement>(**element))
+            if (!element->is_shadow_host() && !is<HTMLSlotElement>(*element))
                 append_focus_navigation_scope_descendants(*element, scope);
         }
         return scope;

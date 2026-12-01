@@ -33,7 +33,6 @@ const CHANGE: &str = "change";
 
 // https://drafts.csswg.org/cssom-view/#the-mediaquerylist-interface
 #[derive(Trace)]
-#[gc(crate = libjs_rust)]
 pub(crate) struct MediaQueryList {
     event_target: CppEventTarget,
     realm: Gc<Realm>,
@@ -125,7 +124,6 @@ impl MediaQueryList {
             };
             let event =
                 MediaQueryListEvent::create(vm, self.realm, &Utf16String::from_ascii(CHANGE.as_bytes()), event_init);
-            event.event().set_is_trusted(true);
             self.event_target.dispatch_event(event.event());
         }
     }

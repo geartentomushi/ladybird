@@ -23,6 +23,8 @@
 #include <LibCore/Process.h>
 #include <LibCore/StatsLog.h>
 #include <LibDevTools/IndexedDBSerialization.h>
+#include <LibFetch/Loader/ContentBlocker.h>
+#include <LibFetch/Loader/LoaderConfig.h>
 #include <LibGC/Heap.h>
 #include <LibGC/Internals.h>
 #include <LibGfx/Bitmap.h>
@@ -84,8 +86,6 @@
 #include <LibWeb/HTML/WorkerAgentParent.h>
 #include <LibWeb/Layout/Node.h>
 #include <LibWeb/Layout/Viewport.h>
-#include <LibWeb/Loader/ContentBlocker.h>
-#include <LibWeb/Loader/LoaderConfig.h>
 #include <LibWeb/Loader/ResourceLoader.h>
 #include <LibWeb/Loader/SourceHighlighter.h>
 #include <LibWeb/Namespace.h>
@@ -569,6 +569,14 @@ ErrorOr<NonnullOwnPtr<IPC::Transport>> ConnectionFromClient::request_audio_serve
     auto response = send_sync_but_allow_failure<Messages::WebContentClient::RequestAudioServerConnection>();
     if (!response || !response->handle().has_value())
         return Error::from_string_literal("The Browser did not connect an audio server");
+    return response->take_handle()->create_transport();
+}
+
+ErrorOr<NonnullOwnPtr<IPC::Transport>> ConnectionFromClient::request_camera_server_transport()
+{
+    auto response = send_sync_but_allow_failure<Messages::WebContentClient::RequestCameraServerConnection>();
+    if (!response || !response->handle().has_value())
+        return Error::from_string_literal("The Browser did not connect a camera server");
     return response->take_handle()->create_transport();
 }
 
@@ -1706,15 +1714,14 @@ void ConnectionFromClient::inspect_dom_node(Web::PageId page_id, WebView::DOMNod
     auto serialize_used_fonts = [&]() {
         JsonArray serialized;
 
-        computed_values->font_list().for_each_font_entry([&](Gfx::FontCascadeList::Entry const& entry) {
-            auto const& font = *entry.font;
-
+        auto const& font_list = computed_values->font_list();
+        for (size_t index = 0; auto const* font = font_list.font_at(index); ++index) {
             JsonObject font_object;
-            font_object.set("name"sv, font.family().to_string());
-            font_object.set("size"sv, font.point_size());
-            font_object.set("weight"sv, font.weight());
+            font_object.set("name"sv, font->family().to_string());
+            font_object.set("size"sv, font->point_size());
+            font_object.set("weight"sv, font->weight());
             serialized.must_append(move(font_object));
-        });
+        }
 
         return serialized;
     };
@@ -1973,8 +1980,8 @@ void ConnectionFromClient::clear_inspected_dom_node(Web::PageId page_id)
         return;
 
     for (auto& navigable : Web::HTML::all_local_navigables()) {
-        if (navigable->active_document() != nullptr) {
-            navigable->active_document()->set_inspected_node(nullptr);
+        if (navigable.active_document() != nullptr) {
+            navigable.active_document()->set_inspected_node(nullptr);
         }
     }
 }
@@ -1986,8 +1993,8 @@ void ConnectionFromClient::highlight_dom_node(Web::PageId page_id, Web::UniqueNo
         return;
 
     for (auto& navigable : Web::HTML::all_local_navigables()) {
-        if (navigable->active_document() != nullptr) {
-            navigable->active_document()->set_highlighted_node(nullptr, {});
+        if (navigable.active_document() != nullptr) {
+            navigable.active_document()->set_highlighted_node(nullptr, {});
         }
     }
 
@@ -2079,8 +2086,8 @@ void ConnectionFromClient::clear_flexbox_highlight(Web::PageId page_id, Web::Uni
     }
 
     for (auto& navigable : Web::HTML::all_local_navigables()) {
-        if (navigable->active_document())
-            navigable->active_document()->clear_flexbox_highlighted_node(nullptr);
+        if (navigable.active_document())
+            navigable.active_document()->clear_flexbox_highlighted_node(nullptr);
     }
 }
 
@@ -2117,8 +2124,8 @@ void ConnectionFromClient::clear_grid_highlight(Web::PageId page_id, Web::Unique
     }
 
     for (auto& navigable : Web::HTML::all_local_navigables()) {
-        if (navigable->active_document())
-            navigable->active_document()->clear_grid_highlighted_node(nullptr);
+        if (navigable.active_document())
+            navigable.active_document()->clear_grid_highlighted_node(nullptr);
     }
 }
 
@@ -2134,8 +2141,8 @@ void ConnectionFromClient::request_accessibility_tree(Web::PageId page_id)
 {
     // Only an assistive technology asks for the tree (the UIs ask on its behalf once one uses the platform
     // accessibility API), so from here on, focus changes and DOM changes reach it as well: see Document::
-    // set_active_element() and Node::queue_mutation_record(). Users without an assistive technology never reach this
-    // path, so they pay for neither.
+    // set_active_element() and the mutation_side_effects hook of LibWeb/DOM/Node.cpp. Users without an assistive
+    // technology never reach this path, so they pay for neither.
     if (auto page = this->page(page_id); page.has_value()) {
         page->page().set_accessibility_interested(true);
         page->publish_accessibility_tree(true);
@@ -2197,7 +2204,7 @@ void ConnectionFromClient::perform_accessibility_action(Web::PageId page_id, i64
 
         // Push a fresh tree after the action — what it moved (the focus, a scroll position) isn't a DOM mutation, so no
         // other path would push it.
-        page->schedule_accessibility_tree_update();
+        page->schedule_accessibility_tree_update(PageClient::AccessibilityUpdateDelay::Minimum);
     }
 }
 
@@ -2251,7 +2258,7 @@ void ConnectionFromClient::perform_accessibility_text_action(Web::PageId page_id
         // menuitem, etc.) selection lives in author-controlled aria-selected; forcing it from here would overwrite the
         // author's markup and desync it from the author's own model, so those are left to the page.
         if (auto* option = as_if<Web::HTML::HTMLOptionElement>(*node))
-            option->set_selected(offset_start != 0);
+            Web::HTML::option_set_selected(*option, offset_start != 0);
     } else if (action == "insert_text"sv || action == "delete_text"sv) {
         // Text editing on form fields. offset_start/end are character offsets into the element's current value. The
         // edit runs through the handlers keyboard input uses — handle_insert() and handle_delete() — so it honors a
@@ -2288,7 +2295,7 @@ void ConnectionFromClient::perform_accessibility_text_action(Web::PageId page_id
         }
     }
 
-    page->schedule_accessibility_tree_update();
+    page->schedule_accessibility_tree_update(PageClient::AccessibilityUpdateDelay::Minimum);
 }
 
 void ConnectionFromClient::get_hovered_node_id(Web::PageId page_id)
@@ -2997,21 +3004,21 @@ void ConnectionFromClient::request_internal_page_info(Web::PageId page_id, WebVi
                     builder.append("\""sv);
                 }
 
-                if (!node->description.is_empty()) {
+                if (!node->details->description.is_empty()) {
                     builder.append(" description=\""sv);
-                    builder.append(node->description.bytes_as_string_view());
+                    builder.append(node->details->description.bytes_as_string_view());
                     builder.append("\""sv);
                 }
 
-                if (!node->value.is_empty()) {
+                if (!node->details->value.is_empty()) {
                     builder.append(" value=\""sv);
-                    builder.append(node->value.bytes_as_string_view());
+                    builder.append(node->details->value.bytes_as_string_view());
                     builder.append("\""sv);
                 }
 
-                if (!node->url.is_empty()) {
+                if (!node->details->url.is_empty()) {
                     builder.append(" url=\""sv);
-                    auto url_view = node->url.bytes_as_string_view();
+                    auto url_view = node->details->url.bytes_as_string_view();
                     if (url_view.starts_with(document_url_no_fragment))
                         builder.append(url_view.substring_view(document_url_no_fragment.bytes_as_string_view().length()));
                     else
@@ -3019,15 +3026,15 @@ void ConnectionFromClient::request_internal_page_info(Web::PageId page_id, WebVi
                     builder.append("\""sv);
                 }
 
-                if (!node->language.is_empty()) {
+                if (!node->details->language.is_empty()) {
                     builder.append(" lang=\""sv);
-                    builder.append(node->language.bytes_as_string_view());
+                    builder.append(node->details->language.bytes_as_string_view());
                     builder.append("\""sv);
                 }
 
-                if (!node->keybinding.is_empty()) {
+                if (!node->details->keybinding.is_empty()) {
                     builder.append(" accesskey=\""sv);
-                    builder.append(node->keybinding.bytes_as_string_view());
+                    builder.append(node->details->keybinding.bytes_as_string_view());
                     builder.append("\""sv);
                 }
 
@@ -3036,30 +3043,30 @@ void ConnectionFromClient::request_internal_page_info(Web::PageId page_id, WebVi
                 else if (node->hierarchical_level > 0)
                     builder.appendff(" level={}", node->hierarchical_level);
 
-                if (!node->live.is_empty()) {
+                if (!node->details->live.is_empty()) {
                     builder.append(" live=\""sv);
-                    builder.append(node->live.bytes_as_string_view());
+                    builder.append(node->details->live.bytes_as_string_view());
                     builder.append("\""sv);
                 }
 
-                if (node->value_numeric.has_value()) {
-                    builder.appendff(" value={}", *node->value_numeric);
-                    if (node->value_minimum.has_value())
-                        builder.appendff(" min={}", *node->value_minimum);
-                    if (node->value_maximum.has_value())
-                        builder.appendff(" max={}", *node->value_maximum);
+                if (node->details->value_numeric.has_value()) {
+                    builder.appendff(" value={}", *node->details->value_numeric);
+                    if (node->details->value_minimum.has_value())
+                        builder.appendff(" min={}", *node->details->value_minimum);
+                    if (node->details->value_maximum.has_value())
+                        builder.appendff(" max={}", *node->details->value_maximum);
                 }
 
-                if (node->column_span != 1)
-                    builder.appendff(" colspan={}", node->column_span);
-                if (node->row_span != 1)
-                    builder.appendff(" rowspan={}", node->row_span);
-                if (node->cell_column_index >= 0)
-                    builder.appendff(" cell_col={}", node->cell_column_index);
-                if (node->table_row_count >= 0)
-                    builder.appendff(" rows={}", node->table_row_count);
-                if (node->table_column_count >= 0)
-                    builder.appendff(" cols={}", node->table_column_count);
+                if (node->details->column_span != 1)
+                    builder.appendff(" colspan={}", node->details->column_span);
+                if (node->details->row_span != 1)
+                    builder.appendff(" rowspan={}", node->details->row_span);
+                if (node->details->cell_column_index >= 0)
+                    builder.appendff(" cell_col={}", node->details->cell_column_index);
+                if (node->details->table_row_count >= 0)
+                    builder.appendff(" rows={}", node->details->table_row_count);
+                if (node->details->table_column_count >= 0)
+                    builder.appendff(" cols={}", node->details->table_column_count);
 
                 using CheckedState = WebView::AccessibilityNodeData::CheckedState;
                 switch (node->checked_state) {
@@ -3299,13 +3306,13 @@ void ConnectionFromClient::redo(Web::PageId page_id)
     update_input_method_state(page_id);
 }
 
-void ConnectionFromClient::find_in_page(Web::PageId page_id, Utf16String query, CaseSensitivity case_sensitivity, bool highlight_all_matches)
+void ConnectionFromClient::find_in_page(Web::PageId page_id, Utf16String query, CaseSensitivity case_sensitivity)
 {
     auto page = this->page(page_id);
     if (!page.has_value())
         return;
 
-    auto result = page->page().find_in_page({ .string = query, .case_sensitivity = case_sensitivity, .highlight_all_matches = highlight_all_matches });
+    auto result = page->page().find_in_page({ .string = query, .case_sensitivity = case_sensitivity, .dim_page = true });
     async_did_find_in_page(page_id, result.current_match_index, result.total_match_count);
 }
 
@@ -3568,6 +3575,18 @@ void ConnectionFromClient::notification_shown(Web::PageId page_id, u64 notificat
 {
     if (auto page = this->page(page_id); page.has_value())
         page->page().notification_shown(notification_id);
+}
+
+void ConnectionFromClient::make_credential_completed(Web::PageId page_id, u64 request_id, Web::WebAuthentication::MakeCredentialResult result)
+{
+    if (auto page = this->page(page_id); page.has_value())
+        page->page().make_credential_completed(request_id, result);
+}
+
+void ConnectionFromClient::get_assertion_completed(Web::PageId page_id, u64 request_id, Web::WebAuthentication::GetAssertionResult result)
+{
+    if (auto page = this->page(page_id); page.has_value())
+        page->page().get_assertion_completed(request_id, result);
 }
 
 void ConnectionFromClient::notification_show_failed(Web::PageId page_id, u64 notification_id)
@@ -3833,6 +3852,12 @@ void ConnectionFromClient::did_get_writing_suggestion(Web::PageId page_id, u64 r
 {
     if (auto page = this->page(page_id); page.has_value())
         page->page().did_get_writing_suggestion(request_id, move(suggestion));
+}
+
+void ConnectionFromClient::did_find_text_replacement(Web::PageId page_id, u64 request_id, Optional<Web::TextReplacement> replacement)
+{
+    if (auto page = this->page(page_id); page.has_value())
+        page->page().did_find_text_replacement(request_id, move(replacement));
 }
 
 void ConnectionFromClient::request_translation_language_sample(Web::PageId page_id, u64 request_id)
@@ -4116,6 +4141,14 @@ void ConnectionFromClient::set_has_picture_in_picture_support(Web::PageId page_i
 {
     if (auto page = this->page(page_id); page.has_value())
         page->page().picture_in_picture_controller().set_has_picture_in_picture_support(has_support);
+}
+
+void ConnectionFromClient::set_offers_to_trust_certificates(Web::PageId page_id, bool self_signed, bool invalid)
+{
+    if (auto page = this->page(page_id); page.has_value()) {
+        page->page().set_offers_to_trust_self_signed_certificates(self_signed);
+        page->page().set_offers_to_trust_invalid_certificates(invalid);
+    }
 }
 
 void ConnectionFromClient::did_open_picture_in_picture_window(Web::PageId page_id, Gfx::IntSize window_size)

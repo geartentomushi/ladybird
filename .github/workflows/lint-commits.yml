@@ -62,7 +62,7 @@ jobs:
 
       - name: Lint PR commits
         if: github.event_name == 'pull_request_target'
-        uses: actions/github-script@v9
+        uses: actions/github-script@v9.0.0
         with:
           script: |
             const excludedBotIds = [
