@@ -180,6 +180,11 @@ Status tags:
 
 ## Testing, Tooling & Linters
 
+### [PR: TBD] — Fix hosted CTest cleanup and view-source synchronization *(Active)*
+- **Issue**: Hosted Linux CTest could fail while removing a directory containing a directory symlink, and the view-source regression test could race when fragment JavaScript ran before the source tab finished loading.
+- **Why it existed**: Recursive FileSystem::remove() followed symlinks reported as directories and then passed the symlink to rmdir(). The view-source test treated the source tab's URL becoming about:srcdoc as proof that loading had finished, although document activation and session-history setup could still be pending.
+- **Fix**: Recursive removal now examines the link itself and unlinks symlinks instead of traversing them. The view-source test now waits for the source tab's load-finished callback before running fragment navigation, and includes a regression test for directory symlink cleanup.
+
 ### [PR #4](https://github.com/geartentomushi/ladybird/pull/4) — Add top-100 real-site smoke harness and fix-batch gate *(Active)*
 - **Issue**: No automated way to verify that Ladybird fixes don't regress real-world websites.
 - **Why it existed**: Upstream only had unit/WPT tests, not a before/after live top-sites harness.
