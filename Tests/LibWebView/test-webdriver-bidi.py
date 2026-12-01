@@ -1815,17 +1815,26 @@ def check_network_scoped_headers(bidi, context, server):
             },
         )
 
-    def check_headers(target, host, expected):
+    def scoped_request_records(target, host):
         with server.interception_lock:
             server.interception_requests.clear()
-        records = fetch_records(
+        return fetch_records(
             bidi, send_fetch(bidi, target, f"http://{host}:{server.server_port}/network-interception/scoped")
         )
+
+    hint_names = ("sec-ch-ua", "sec-ch-ua-mobile", "sec-ch-ua-platform")
+    baseline_records = scoped_request_records(context, "127.0.0.1")
+    baseline_headers = {key.lower(): value for key, value in baseline_records[-1]["headers"]}
+    assert all(name in baseline_headers for name in hint_names), baseline_records
+    baseline_hints = {name: baseline_headers[name] for name in hint_names}
+
+    def check_headers(target, host, expected):
+        records = scoped_request_records(target, host)
         values = [value for key, value in records[-1]["headers"] if key.lower() == "x-scoped-secret"]
         assert values == [expected], records
         headers = {key.lower(): value for key, value in records[-1]["headers"]}
         assert headers["user-agent"] == expected, records
-        assert not {"sec-ch-ua", "sec-ch-ua-mobile", "sec-ch-ua-platform"}.intersection(headers), records
+        assert {name: headers.get(name) for name in hint_names} == baseline_hints, records
 
     try:
         set_headers(context, "first-tab")

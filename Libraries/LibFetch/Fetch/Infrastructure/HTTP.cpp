@@ -106,4 +106,5 @@ UserAgentClientHints user_agent_client_hints(StringView user_agent)
     hints.mobile = user_agent.contains(" Mobile"sv) || platform.contains("iPhone"sv) || platform.contains("iPod"sv);
     return hints;
 }
+
 }
