@@ -11,7 +11,7 @@ use core::ptr::NonNull;
 
 use libjs_rust::api::{Gc, MarkedVec, Object, Realm, Trace, Vm};
 
-use crate::bindings::cpp_cell::CppCell;
+use crate::bindings::cpp_cell::{CppCell, LentCppCell, cpp_class};
 use crate::bindings::event_target::CppEventTarget;
 use crate::bindings::interface::Wrappable;
 use crate::bindings::realm_data::realm_data;
@@ -25,9 +25,11 @@ unsafe extern "C" {
     fn web_bindings_window_associated_document(window: *mut c_void) -> *mut c_void;
     fn web_bindings_window_realm(window: *mut c_void) -> *mut c_void;
     fn web_bindings_window_page_id(window: *mut c_void) -> u64;
+    fn web_bindings_window_pdf_viewer_supported(window: *mut c_void) -> bool;
     fn web_bindings_window_has_transient_activation(window: *mut c_void) -> bool;
     fn web_bindings_window_consume_user_activation(window: *mut c_void);
-    fn web_bindings_window_set_last_activation_timestamp_to_now(window: *mut c_void);
+    fn web_bindings_window_give_transient_activation(window: *mut c_void);
+    fn web_bindings_is_dedicated_worker_global_scope(global_object: *mut c_void) -> bool;
     fn web_bindings_is_service_worker_global_scope(global_object: *mut c_void) -> bool;
     fn web_bindings_window_as_event_target(window: *mut c_void) -> *mut c_void;
     fn web_bindings_worker_global_scope_from_global_object(global_object: *mut c_void) -> *mut c_void;
@@ -36,12 +38,10 @@ unsafe extern "C" {
 
 /// https://html.spec.whatwg.org/multipage/nav-history-apis.html#window
 #[derive(Clone, Trace)]
-#[gc(crate = libjs_rust)]
 pub(crate) struct CppWindow(CppCell);
 
 /// https://html.spec.whatwg.org/multipage/workers.html#workerglobalscope
 #[derive(Clone, Trace)]
-#[gc(crate = libjs_rust)]
 pub(crate) struct CppWorkerGlobalScope(CppCell);
 
 /// The cell of a C++ object that LibWeb returns, or None for a null pointer.
@@ -79,6 +79,13 @@ pub(crate) fn worker_global_scope_from_global_object(global_object: Gc<Object>) 
     .map(CppWorkerGlobalScope)
 }
 
+/// Whether the global object is a DedicatedWorkerGlobalScope, which the [Exposed=DedicatedWorker] members of an
+/// interface exposed elsewhere as well are defined for.
+pub(crate) fn is_dedicated_worker_global_scope(global_object: Gc<Object>) -> bool {
+    // SAFETY: The global object is live.
+    unsafe { web_bindings_is_dedicated_worker_global_scope(global_object.as_ptr().cast()) }
+}
+
 pub(crate) fn is_service_worker_global_scope(global_object: Gc<Object>) -> bool {
     // SAFETY: The global object is live.
     unsafe { web_bindings_is_service_worker_global_scope(global_object.as_ptr().cast()) }
@@ -109,6 +116,10 @@ pub(crate) fn active_windows(vm: &Vm) -> MarkedVec<'_, CppWindow> {
 }
 
 impl CppWindow {
+    pub(crate) fn from_lent(window: &LentCppCell<cpp_class::Window>) -> Self {
+        Self(CppCell::from_lent(window))
+    }
+
     /// # Safety
     ///
     /// `window` must be a live Window.
@@ -152,6 +163,12 @@ impl CppWindow {
         unsafe { web_bindings_window_page_id(self.0.as_ptr()) }
     }
 
+    /// https://html.spec.whatwg.org/multipage/system-state.html#pdf-viewer-supported
+    pub(crate) fn pdf_viewer_supported(&self) -> bool {
+        // SAFETY: The Window is live.
+        unsafe { web_bindings_window_pdf_viewer_supported(self.0.as_ptr()) }
+    }
+
     /// https://html.spec.whatwg.org/multipage/interaction.html#transient-activation
     pub(crate) fn has_transient_activation(&self) -> bool {
         // SAFETY: The Window is live.
@@ -164,10 +181,10 @@ impl CppWindow {
         unsafe { web_bindings_window_consume_user_activation(self.0.as_ptr()) };
     }
 
-    /// https://html.spec.whatwg.org/multipage/interaction.html#last-activation-timestamp
-    pub(crate) fn set_last_activation_timestamp_to_now(&self) {
+    /// https://html.spec.whatwg.org/multipage/interaction.html#transient-activation
+    pub(crate) fn give_transient_activation(&self) {
         // SAFETY: The Window is live.
-        unsafe { web_bindings_window_set_last_activation_timestamp_to_now(self.0.as_ptr()) };
+        unsafe { web_bindings_window_give_transient_activation(self.0.as_ptr()) };
     }
 
     /// https://html.spec.whatwg.org/multipage/nav-history-apis.html#concept-document-window

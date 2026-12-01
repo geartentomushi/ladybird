@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
+#include <AK/GenericShorthands.h>
 #include <AK/ScopeGuard.h>
 #include <LibCore/System.h>
 #include <LibGfx/YUVData.h>
@@ -26,7 +27,7 @@ Optional<DecoderCapabilities> FFmpegVideoDecoder::capabilities(FFmpegFunctions c
     return DecoderCapabilities { .smooth = true, .power_efficient = false };
 }
 
-DecoderErrorOr<NonnullOwnPtr<FFmpegVideoDecoder>> FFmpegVideoDecoder::try_create(FFmpegFunctions const& functions, CodecID codec_id, ReadonlyBytes codec_initialization_data, VideoDecoderOptions const& options)
+DecoderErrorOr<NonnullOwnPtr<FFmpegVideoDecoder>> FFmpegVideoDecoder::try_create(FFmpegFunctions const& functions, CodecID codec_id, ReadonlyBytes codec_initialization_data, DecoderLatency latency)
 {
     AVCodecContext* codec_context = nullptr;
     AVPacket* packet = nullptr;
@@ -49,16 +50,14 @@ DecoderErrorOr<NonnullOwnPtr<FFmpegVideoDecoder>> FFmpegVideoDecoder::try_create
 
     TRY(set_codec_initialization_data(functions, *codec_context, codec_id, codec_initialization_data));
     VERIFY(functions.av_opt_set_int(codec_context, "threads", min(Core::System::hardware_concurrency(), 4u), 0) == 0);
-    // Frame threading holds back one frame per extra thread, so only split each frame across threads when latency matters.
-    // Decoders that thread internally, such as libdav1d, ignore the thread type and hold frames back unless low delay is set.
-    // NB: These are set as options, as the layout of AVCodecContext differs between the libavcodec versions that may be loaded.
-    if (options.optimize_for_latency) {
+    if (latency == DecoderLatency::Low) {
+        // Frame threading delays output until later frames arrive. Use slice threading where the codec supports it.
         VERIFY(functions.av_opt_set_int(codec_context, "thread_type", FF_THREAD_SLICE, 0) == 0);
-        int64_t flags = 0;
+        i64 flags = 0;
         VERIFY(functions.av_opt_get_int(codec_context, "flags", 0, &flags) == 0);
         VERIFY(functions.av_opt_set_int(codec_context, "flags", flags | AV_CODEC_FLAG_LOW_DELAY, 0) == 0);
     }
-    codec_context->max_pixels = MAX_VIDEO_FRAME_AREA;
+    VERIFY(functions.av_opt_set_int(codec_context, "max_pixels", MAX_VIDEO_FRAME_AREA, 0) == 0);
 
     if (functions.avcodec_open2(codec_context, codec, nullptr) < 0)
         return DecoderError::format(DecoderErrorCategory::Unknown, "Unknown error occurred when opening FFmpeg codec {}", codec_id);
@@ -84,9 +83,9 @@ Optional<DecoderCapabilities> FFmpegVideoDecoder::capabilities(ParsedCodec const
     return capabilities(FFmpegFunctions::bundled(), codec);
 }
 
-DecoderErrorOr<NonnullOwnPtr<FFmpegVideoDecoder>> FFmpegVideoDecoder::try_create(CodecID codec_id, ReadonlyBytes codec_initialization_data, VideoDecoderOptions const& options)
+DecoderErrorOr<NonnullOwnPtr<FFmpegVideoDecoder>> FFmpegVideoDecoder::try_create(CodecID codec_id, ReadonlyBytes codec_initialization_data, DecoderLatency latency)
 {
-    return try_create(FFmpegFunctions::bundled(), codec_id, codec_initialization_data, options);
+    return try_create(FFmpegFunctions::bundled(), codec_id, codec_initialization_data, latency);
 }
 
 FFmpegVideoDecoder::FFmpegVideoDecoder(FFmpegFunctions const& functions, CodecID codec_id, ReadonlyBytes codec_initialization_data, AVCodecContext* codec_context, AVPacket* packet, AVFrame* frame, NonnullRefPtr<VideoFramePool> frame_pool)
@@ -234,14 +233,20 @@ DecoderErrorOr<NonnullRefPtr<VideoFrame>> FFmpegVideoDecoder::take_next_output(C
         case AV_PIX_FMT_YUVJ420P:
         case AV_PIX_FMT_YUVJ422P:
         case AV_PIX_FMT_YUVJ444P:
+        case AV_PIX_FMT_GBRP:
+        case AV_PIX_FMT_GRAY8:
             return 8;
         case AV_PIX_FMT_YUV420P10:
         case AV_PIX_FMT_YUV422P10:
         case AV_PIX_FMT_YUV444P10:
+        case AV_PIX_FMT_GBRP10:
+        case AV_PIX_FMT_GRAY10:
             return 10;
         case AV_PIX_FMT_YUV420P12:
         case AV_PIX_FMT_YUV422P12:
         case AV_PIX_FMT_YUV444P12:
+        case AV_PIX_FMT_GBRP12:
+        case AV_PIX_FMT_GRAY12:
             return 12;
         default:
             return {};
@@ -256,6 +261,10 @@ DecoderErrorOr<NonnullRefPtr<VideoFrame>> FFmpegVideoDecoder::take_next_output(C
         case AV_PIX_FMT_YUV420P10:
         case AV_PIX_FMT_YUV420P12:
         case AV_PIX_FMT_YUVJ420P:
+        // A picture with no chroma is given the smallest chroma planes there are.
+        case AV_PIX_FMT_GRAY8:
+        case AV_PIX_FMT_GRAY10:
+        case AV_PIX_FMT_GRAY12:
             return Subsampling::yuv420();
         case AV_PIX_FMT_YUV422P:
         case AV_PIX_FMT_YUV422P10:
@@ -304,7 +313,20 @@ DecoderErrorOr<void> FFmpegVideoDecoder::copy_pending_frame_into(Gfx::YUVData& y
 
     auto component_size = yuv_data.bit_depth() <= 8 ? 1 : 2;
 
+    auto pixel_format = static_cast<AVPixelFormat>(m_frame->format);
+    auto has_chroma = !first_is_one_of(pixel_format, AV_PIX_FMT_GRAY8, AV_PIX_FMT_GRAY10, AV_PIX_FMT_GRAY12);
+
     for (u32 plane = 0; plane < 3; plane++) {
+        if (plane > 0 && !has_chroma) {
+            // The chroma planes of a picture without chroma are filled with the level that adds no color.
+            auto neutral_chroma = 1u << (yuv_data.bit_depth() - 1);
+            if (component_size == 1)
+                buffers[plane].fill(static_cast<u8>(neutral_chroma));
+            else
+                buffers[plane].reinterpret<u16>().fill(static_cast<u16>(neutral_chroma));
+            continue;
+        }
+
         VERIFY(m_frame->linesize[plane] != 0);
         if (m_frame->linesize[plane] < 0)
             return DecoderError::with_description(DecoderErrorCategory::NotImplemented, "Reversed scanlines are not supported"sv);

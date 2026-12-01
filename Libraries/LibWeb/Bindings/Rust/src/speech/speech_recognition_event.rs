@@ -26,7 +26,6 @@ pub(crate) struct SpeechRecognitionEventInit {
 }
 
 #[derive(Trace)]
-#[gc(crate = libjs_rust)]
 pub(crate) struct SpeechRecognitionEvent {
     event: CppEvent,
     result_index: u32,
@@ -63,6 +62,10 @@ impl SpeechRecognitionEvent {
         });
         object.event.set_owner(object);
         Ok(object)
+    }
+
+    pub(crate) fn event(&self) -> &CppEvent {
+        &self.event
     }
 
     // https://wicg.github.io/speech-api/#dom-speechrecognitionevent-resultindex

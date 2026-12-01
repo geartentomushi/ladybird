@@ -18,7 +18,6 @@
 #include <LibWeb/HTML/AutocompleteElement.h>
 #include <LibWeb/HTML/FormAssociatedElement.h>
 #include <LibWeb/HTML/HTMLElement.h>
-#include <LibWeb/HTML/PopoverTargetAttributes.h>
 #include <LibWeb/Layout/ImageProvider.h>
 #include <LibWeb/WebIDL/DOMException.h>
 #include <LibWebCommon/HTML/ColorPickerUpdateState.h>
@@ -64,10 +63,8 @@ class WEB_API HTMLInputElement final
     : public HTMLElement
     , public FormAssociatedTextControlElement
     , public Layout::ImageProvider
-    , public PopoverTargetAttributes
     , public AutocompleteElement {
     WEB_WRAPPABLE(HTMLInputElement, HTMLElement);
-    GC_DECLARE_ALLOCATOR(HTMLInputElement);
     AUTOCOMPLETE_ELEMENT(HTMLElement, HTMLInputElement);
 
 public:
@@ -76,14 +73,14 @@ public:
     virtual CSS::ElementBoxKind box_kind() const override;
     virtual void set_being_activated(bool) override;
 
-    enum class TypeAttributeState {
+    enum class TypeAttributeState : u8 {
 #define __ENUMERATE_HTML_INPUT_TYPE_ATTRIBUTE(_, state) state,
         ENUMERATE_HTML_INPUT_TYPE_ATTRIBUTES
 #undef __ENUMERATE_HTML_INPUT_TYPE_ATTRIBUTE
     };
 
     Utf16FlyString type() const;
-    TypeAttributeState type_state() const { return m_type; }
+    TypeAttributeState type_state() const { return static_cast<TypeAttributeState>(class_state()); }
     void set_type(Utf16View);
 
     Utf16String default_value() const { return get_attribute_value(HTML::AttributeNames::value); }
@@ -107,6 +104,7 @@ public:
     void set_user_validity(bool);
 
     void commit_pending_changes();
+    void clear_search_value();
     bool has_uncommitted_changes() { return m_has_uncommitted_changes; }
 
     void ensure_user_agent_shadow_tree(Badge<Internals::Internals>) { create_shadow_tree_if_needed(); }
@@ -128,7 +126,10 @@ public:
     void did_pick_color(Optional<Color> picked_color, ColorPickerUpdateState state);
     void did_pick_date(Optional<Utf16String> picked_value);
     bool has_date_picker() const;
+    void show_the_picker_if_applicable();
     bool handle_date_time_field_key(UIEvents::KeyCode, u32 modifiers, u32 code_point);
+    bool handle_range_key(UIEvents::KeyCode, u32 modifiers);
+    void start_slider_drag(CSSPixelPoint viewport_position);
     void activate_last_date_time_field();
     void update_date_time_fields_for_step();
 
@@ -163,6 +164,9 @@ public:
     WebIDL::ExceptionOr<void> set_max_length(WebIDL::Long);
 
     WebIDL::Long min_length() const;
+
+    virtual bool suffering_from_being_too_long() const override;
+    virtual bool suffering_from_being_too_short() const override;
     WebIDL::ExceptionOr<void> set_min_length(WebIDL::Long);
 
     WebIDL::UnsignedLong size() const;
@@ -212,26 +216,8 @@ public:
     // https://html.spec.whatwg.org/multipage/semantics-other.html#concept-element-disabled
     virtual bool is_focusable() const override;
 
-    // ^FormAssociatedElement
-    virtual bool is_form_associated_element() const override { return true; }
-
-    // https://html.spec.whatwg.org/multipage/forms.html#category-listed
-    virtual bool is_listed() const override { return true; }
-
-    // https://html.spec.whatwg.org/multipage/forms.html#category-submit
-    virtual bool is_submittable() const override { return true; }
-
-    // https://html.spec.whatwg.org/multipage/forms.html#category-reset
-    virtual bool is_resettable() const override { return true; }
-
-    // https://html.spec.whatwg.org/multipage/forms.html#category-autocapitalize
-    virtual bool is_autocapitalize_and_autocorrect_inheriting() const override { return true; }
-
     // https://html.spec.whatwg.org/multipage/forms.html#concept-button
-    virtual bool is_button() const override;
-
     // https://html.spec.whatwg.org/multipage/forms.html#concept-submit-button
-    virtual bool is_submit_button() const override;
     static bool is_submit_button(TypeAttributeState);
 
     bool is_single_line() const;
@@ -239,17 +225,15 @@ public:
     virtual void reset_algorithm() override;
     virtual void clear_algorithm() override;
 
-    virtual void form_associated_element_was_inserted() override;
-    virtual void form_associated_element_was_removed(DOM::Node*) override;
-    virtual void form_associated_element_was_moved(GC::Ptr<DOM::Node>) override;
-    virtual void form_associated_element_form_owner_changed() override;
-    virtual void form_associated_element_attribute_changed(Utf16FlyString const& name, Optional<Utf16String> const& old_value, Optional<Utf16String> const& value, Optional<Utf16FlyString> const& namespace_) override;
+    virtual void inserted() override;
+    virtual void removed_from(IsSubtreeRoot, DOM::Node* old_ancestor, DOM::Node& old_root) override;
+    virtual void moved_from(IsSubtreeRoot, GC::Ptr<DOM::Node> old_ancestor) override;
+
+    // NB: libweb_rust calls this as the form owner changes, see Rust/src/html/form_owner.rs.
+    void form_owner_changed();
+    virtual void attribute_changed(Utf16FlyString const& name, Optional<Utf16String> const& old_value, Optional<Utf16String> const& value, Optional<Utf16FlyString> const& namespace_) override;
 
     virtual WebIDL::ExceptionOr<void> cloned(Node&, bool) const override;
-
-    // ^HTMLElement
-    // https://html.spec.whatwg.org/multipage/forms.html#category-label
-    virtual bool is_labelable() const override { return type_state() != TypeAttributeState::Hidden; }
 
     virtual Optional<ARIA::Role> default_role() const override;
 
@@ -314,11 +298,10 @@ public:
 
     virtual bool is_mutable() const override;
     virtual bool uses_button_layout() const override;
-    virtual bool is_devolvable_widget() const override;
     bool is_allowed_to_be_readonly() const;
 
 private:
-    HTMLInputElement(DOM::Document&, DOM::QualifiedName);
+    explicit HTMLInputElement(DOM::RustMadePrefix);
 
     void type_attribute_changed(TypeAttributeState old_state, TypeAttributeState new_state);
     RadioButtonGroupRegistry* radio_button_group_registry();
@@ -327,12 +310,7 @@ private:
     virtual void prepare_for_style_computation() override { create_shadow_tree_if_needed(); }
     virtual bool needs_preparation_for_style_computation() const override { return true; }
 
-    virtual bool is_presentational_hint(Utf16FlyString const&) const override;
-    virtual void apply_presentational_hints(Vector<CSS::StyleProperty>&) const override;
     virtual EventResult handle_return_key(Utf16FlyString const& ui_input_type) override;
-
-    // ^DOM::Node
-    virtual bool is_html_input_element() const final { return true; }
 
     // ^DOM::EventTarget
     virtual void did_lose_focus() override;
@@ -418,8 +396,9 @@ private:
     static ValueAttributeMode value_attribute_mode_for_type_state(TypeAttributeState);
     ValueAttributeMode value_attribute_mode() const;
 
-    void update_placeholder_visibility();
+    void update_text_input_decorations();
     GC::Ptr<DOM::Element> m_placeholder_element;
+    GC::Ptr<DOM::Element> m_search_clear_button;
     GC::Ptr<DOM::Text> m_placeholder_text_node;
 
     void update_button_input_shadow_tree();
@@ -466,9 +445,14 @@ private:
     void update_slider_ticks();
     GC::Ptr<DOM::Element> m_slider_runnable_track;
     GC::Ptr<DOM::Element> m_slider_progress_element;
+    GC::Ptr<DOM::Element> m_slider_thumb_container;
     GC::Ptr<DOM::Element> m_slider_thumb;
     GC::Ptr<DOM::Element> m_slider_ticks_element;
     Vector<double> m_slider_tick_positions;
+    void set_slider_value_from_position(CSSPixelPoint viewport_position);
+    void end_slider_drag();
+    GC::Ptr<DOM::IDLEventListener> m_slider_drag_mousemove_listener;
+    GC::Ptr<DOM::IDLEventListener> m_slider_drag_mouseup_listener;
 
     GC::Ptr<DecodedImageData> image_data() const;
     GC::Ptr<SharedResourceRequest> m_resource_request;
@@ -503,7 +487,6 @@ private:
     // https://html.spec.whatwg.org/multipage/input.html#concept-input-type-file-selected
     GC::Ptr<FileAPI::FileList> m_selected_files;
 
-    TypeAttributeState m_type { TypeAttributeState::Text };
     Utf16String m_value;
 
     Utf16String m_last_src_value;
@@ -519,12 +502,5 @@ private:
     bool is_number_mismatching_step(double number) const;
     bool is_in_same_radio_button_group_as(HTML::HTMLInputElement const&) const;
 };
-
-}
-
-namespace Web::DOM {
-
-template<>
-inline bool Node::fast_is<HTML::HTMLInputElement>() const { return is_html_input_element(); }
 
 }

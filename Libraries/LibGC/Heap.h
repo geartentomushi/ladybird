@@ -41,6 +41,7 @@ enum class CollectionTrigger : u8 {
     Explicit,
     Allocation,
     IdlePolicy,
+    SteadyBudget,
     AbandonedObjectGraph,
     Compaction,
     DeferralEnded,
@@ -95,6 +96,22 @@ public:
         return construct_cell<T>(allocate_cell(descriptor), forward<Args>(args)...);
     }
 
+    // Like allocate(), for a T that adds no state to the class whose allocator it inherits. A cell of that allocator is
+    // then a cell of the class or of any such subclass, and all of them have the layout of the class. The allocator
+    // visits and destroys its cells as the class, so T must not override how a cell is visited, finalized or destroyed.
+    template<typename T, typename... Args>
+    Ref<T> allocate_from_allocator_of_base(Args&&... args)
+    {
+        using AllocatingType = typename decltype(T::cell_allocator)::CellType;
+        static_assert(IsBaseOf<AllocatingType, T> && !IsSame<AllocatingType, T>);
+        static_assert(sizeof(T) == sizeof(AllocatingType) && alignof(T) == alignof(AllocatingType), "A cell that shares the allocator of its base class adds no state to it");
+        static_assert(IsSame<decltype(&T::visit_edges), decltype(&AllocatingType::visit_edges)>
+                && IsSame<decltype(&T::finalize), decltype(&AllocatingType::finalize)>
+                && IsSame<decltype(&T::external_memory_size), decltype(&AllocatingType::external_memory_size)>,
+            "A cell that shares the allocator of its base class is visited and finalized as that class");
+        return construct_cell<T>(allocate_cell(T::cell_allocator), forward<Args>(args)...);
+    }
+
     enum class CollectionType {
         CollectGarbage,
         CollectEverything,
@@ -124,7 +141,7 @@ public:
     // A cell on a retaining path, which reaches the next one through a field it visits. The cell is live until the next
     // garbage collection at least.
     struct RetainingPathStep {
-        RawPtr<Cell> cell;
+        Ptr<Cell> cell;
         StringView class_name;
     };
     struct RetainingPath {
@@ -209,6 +226,8 @@ public:
 
     // How many blocks the heap has, for all types of cells.
     size_t block_count() const;
+    // How many bytes the blocks of the heap take.
+    size_t block_bytes() const;
 
     void did_sweep_blocks_for_allocation(Badge<CellAllocator>, size_t swept_blocks, i64 duration_ns);
 
@@ -226,6 +245,9 @@ public:
     }
 
     void enqueue_post_gc_task(AK::Function<void()>);
+    // Like enqueue_post_gc_task(), for a task that updates what still holds the old addresses of cells that the
+    // collection moved: it runs before every other post-GC task, which may use what it updates.
+    void enqueue_post_move_task(AK::Function<void()>);
 
     WeakImpl* create_weak_impl(void*);
 
@@ -258,6 +280,8 @@ private:
         new (memory) T(forward<Args>(args)...);
         auto* cell = static_cast<T*>(memory);
         cell->set_cell_kind(T::cell_kind_for_class);
+        if constexpr (requires { CellConstructionHook<T>::did_construct(*cell); })
+            CellConstructionHook<T>::did_construct(*cell);
         mark_if_allocated_during_incremental_sweep(*cell);
         undefer_gc();
         return *cell;
@@ -294,8 +318,17 @@ private:
     Cell* allocate_cell(CellAllocatorDescriptorBase& descriptor, TriggersCollection triggers_collection = TriggersCollection::Yes)
     {
         VERIFY(!m_collecting_garbage);
+        VERIFY(!descriptor.is_large());
         will_allocate(descriptor.cell_size(), triggers_collection);
         return cell_allocator_for(descriptor).allocate_cell(*this);
+    }
+
+    Cell* allocate_large_cell(CellAllocatorDescriptorBase& descriptor, size_t size, TriggersCollection triggers_collection = TriggersCollection::Yes)
+    {
+        VERIFY(!m_collecting_garbage);
+        VERIFY(descriptor.is_large());
+        will_allocate(size, triggers_collection);
+        return cell_allocator_for(descriptor).allocate_large_cell(*this, size);
     }
 
     // Cells allocated during incremental sweep in a block that the sweep has yet to finish must be marked so that it
@@ -421,6 +454,7 @@ private:
     FunctionTable m_function_table;
     AK::Function<void(HashMap<Cell*, GC::HeapRoot>&)> m_gather_embedder_roots;
 
+    Vector<AK::Function<void()>> m_post_move_tasks;
     Vector<AK::Function<void()>> m_post_gc_tasks;
     Vector<AK::Function<void()>> m_sweep_callbacks;
 

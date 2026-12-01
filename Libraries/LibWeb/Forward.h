@@ -34,15 +34,18 @@ namespace Web::Fetch::Engine {
 class FetchBodyDeliveryGate;
 class FetchByteChannel;
 class FetchEngineRecord;
+class FetchLoad;
 class WholeBodyTransport;
 
 }
 
 // NB: The fetch engine can't include LibGC, so these are declared here. A whole-body transport keeps the callbacks
-//     that fetch gives it, which hold the cells they use in roots.
+//     that fetch gives it, and an engine record the one that resumes main fetch's wait for a preload, which hold the
+//     cells they use in roots.
 GC_UNTRACED_CAPTURE(Web::Fetch::Engine::FetchBodyDeliveryGate);
 GC_UNTRACED_CAPTURE(Web::Fetch::Engine::FetchByteChannel);
-GC_UNTRACED_CAPTURE(Web::Fetch::Engine::FetchEngineRecord);
+GC_UNTRACED_CAPTURE_WITH_ROOTED_CALLBACKS(Web::Fetch::Engine::FetchEngineRecord);
+GC_UNTRACED_CAPTURE(Web::Fetch::Engine::FetchLoad);
 GC_UNTRACED_CAPTURE_WITH_ROOTED_CALLBACKS(Web::Fetch::Engine::WholeBodyTransport);
 GC_UNTRACED_CAPTURE(Gfx::Typeface);
 GC_UNTRACED_CAPTURE(HTTP::HeaderList);
@@ -58,7 +61,6 @@ class ElementResizeAction;
 class EventHandler;
 class MiddleButtonScrollHandler;
 class InputEventsTarget;
-class LoadRequest;
 class Page;
 class PageClient;
 class Resource;
@@ -168,6 +170,8 @@ enum class XMLHttpRequestResponseType : u8;
 
 namespace Web::MediaCapture {
 
+class CanvasCaptureMediaStreamTrack;
+class CanvasCaptureSource;
 class MediaStream;
 class MediaStreamTrack;
 
@@ -424,6 +428,7 @@ struct ComputationContext;
 struct CustomPropertyRegistration;
 struct LogicalAliasMappingContext;
 struct RequiredInvalidationAfterStyleChange;
+struct StyleProperty;
 
 using PaintOrderList = Array<PaintOrder, 3>;
 using StyleValueVector = Vector<ValueComparingNonnullRefPtr<StyleValue const>>;
@@ -471,7 +476,6 @@ class DOMImplementation;
 class DOMTokenList;
 class EditingHostManager;
 class Element;
-class ElementByIdMap;
 class Event;
 class EventHandler;
 class EventTarget;
@@ -493,10 +497,8 @@ class ProcessingInstruction;
 class PseudoElement;
 class QuerySelectorResultCache;
 class Range;
-class RegisteredObserver;
 class SelectorQuery;
 class ShadowRoot;
-class SlotRegistry;
 class SlottableMixin;
 class StaticNodeList;
 class StaticRange;
@@ -574,7 +576,7 @@ class WholeBodyTransport;
 namespace Web::Fetch::Engine::Event {
 
 struct EndOfBody;
-struct NetworkActivity;
+struct TransportActivity;
 
 }
 
@@ -649,7 +651,6 @@ class AudioTrack;
 class AudioTrackList;
 class AutoplaySettings;
 class BarProp;
-class BeforeUnloadEvent;
 class BrowsingContext;
 class Canvas2DContextBase;
 class CanvasHost;
@@ -663,8 +664,6 @@ class CustomElementDefinition;
 class CustomElementRegistry;
 class CustomStateSet;
 class DataTransfer;
-class DataTransferItem;
-class DataTransferItemList;
 class DecodedImageData;
 class DedicatedWorkerThreadLink;
 class DocumentState;
@@ -672,15 +671,12 @@ class DOMParser;
 class DOMStringList;
 class DOMStringMap;
 class DragDataStore;
-class DragEvent;
 class ElementInternals;
-class ErrorEvent;
 class EventHandler;
 class EventLoop;
 class External;
 class FormAssociatedElement;
 class FormAssociatedTextControlElement;
-class FormDataEvent;
 class History;
 class HistoryExecutor;
 class HTMLAllCollection;
@@ -711,7 +707,6 @@ class HTMLHeadElement;
 class HTMLHeadingElement;
 class HTMLHRElement;
 class HTMLHtmlElement;
-class HTMLHyperlinkElementUtils;
 class HTMLIFrameElement;
 class HTMLImageElement;
 class HTMLInputElement;
@@ -775,7 +770,6 @@ class Location;
 class MediaError;
 class MediaStreamPlayback;
 class MessagePort;
-class MimeType;
 class MimeTypeArray;
 class ModuleMap;
 class Navigable;
@@ -784,7 +778,6 @@ class NavigateEvent;
 class Navigation;
 struct NavigationAPIMethodTracker;
 class NavigationActivation;
-class NavigationCurrentEntryChangeEvent;
 class NavigationDestination;
 class NavigationHistoryEntry;
 class NavigationObserver;
@@ -792,13 +785,9 @@ class NavigationTransition;
 class Navigator;
 class OffscreenCanvas;
 class OffscreenCanvasRenderingContext2D;
-class PageTransitionEvent;
-class Plugin;
 class PluginArray;
-class PopoverTargetAttributes;
 class PreloadEntry;
 struct PreloadKey;
-class PromiseRejectionEvent;
 class RadioButtonGroupRegistry;
 class RadioNodeList;
 class RemoteNavigable;
@@ -811,7 +800,6 @@ class SharedResourceRequest;
 class SharedWorker;
 class SharedWorkerGlobalScope;
 class Storage;
-class SubmitEvent;
 class TextTrack;
 class TextTrackCue;
 class TextTrackCueList;
@@ -819,8 +807,6 @@ class TextTrackList;
 class TextTrackObserver;
 class Timer;
 class TimeRanges;
-class ToggleEvent;
-class TrackEvent;
 class UserActivation;
 class UserScrollGestureHold;
 class ValidityState;
@@ -865,7 +851,6 @@ struct PreparedNavigation;
 struct PaintConfig;
 struct PolicyContainer;
 struct RemoteClientNavigation;
-struct SerializedFormData;
 struct SourceSnapshotParams;
 struct ToggleTaskTracker;
 
@@ -1152,7 +1137,6 @@ class SVGTitleElement;
 class SVGTransformList;
 class SVGUseElement;
 class SVGViewElement;
-class TimeEvent;
 
 }
 

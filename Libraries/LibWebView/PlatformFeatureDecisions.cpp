@@ -11,6 +11,17 @@ namespace WebView {
 using PlatformFeatures::FFmpegFacts;
 using PlatformFeatures::VideoDecodeFacts;
 
+static constexpr u32 vulkan_physical_device_type_cpu = 4; // VK_PHYSICAL_DEVICE_TYPE_CPU
+static constexpr u32 mesa_llvmpipe_driver_id = 13;        // VK_DRIVER_ID_MESA_LLVMPIPE
+
+// Software Vulkan rasterizers such as Mesa's llvmpipe run Skia's GPU pipeline on the CPU, which is much slower than
+// Skia's CPU rasterizer.
+static bool uses_vulkan_software_rasterizer(SystemFacts const& facts)
+{
+    return facts.gpu.has_value()
+        && (facts.gpu->device_type == vulkan_physical_device_type_cpu || facts.gpu->driver_id == mesa_llvmpipe_driver_id);
+}
+
 // Until 63.20.101, FFmpeg gives a separate DPB the output's DRM format modifiers, which RADV lays out wrongly at some
 // resolutions (#12902). FFmpeg decodes into a separate DPB on drivers that cannot decode into the output.
 static bool system_ffmpeg_gives_a_separate_dpb_the_output_modifiers(SystemFacts const& facts)
@@ -42,6 +53,12 @@ static bool cannot_work_around_nvidia_av1_tiles(SystemFacts const& facts)
 }
 
 static constexpr Array s_blocklist_rules {
+    BlocklistRule {
+        "vulkan-software-rasterizer"sv,
+        Feature::GpuPainting,
+        "Painting through Vulkan on a CPU software rasterizer such as llvmpipe is much slower than Skia's CPU rasterizer"sv,
+        uses_vulkan_software_rasterizer,
+    },
     BlocklistRule {
         "system-ffmpeg-separate-dpb-modifiers"sv,
         Feature::VulkanVideoSystemFFmpegDirectExport,
@@ -106,8 +123,8 @@ static Optional<String> missing_capability(Feature feature, SystemFacts const& f
     case Feature::VulkanVideoSystemFFmpeg:
         if (!facts.system_ffmpeg.has_value())
             return "No system FFmpeg was found"_string;
-        if (!facts.system_ffmpeg->shares_bundled_struct_layouts)
-            return "The system FFmpeg's structs are not laid out like the bundled one's"_string;
+        if (!facts.system_ffmpeg->has_vulkan_decoder_for_its_version)
+            return MUST(String::formatted("This build has no Vulkan decoder for the system FFmpeg's version, libavcodec {}.{}.{}", facts.system_ffmpeg->avcodec_version >> 16, (facts.system_ffmpeg->avcodec_version >> 8) & 0xff, facts.system_ffmpeg->avcodec_version & 0xff));
         if (!facts.gpu.has_value() || !(facts.gpu->h264.supported || facts.gpu->h265.supported))
             return "The GPU decodes neither H.264 nor HEVC through Vulkan"_string;
         return {};

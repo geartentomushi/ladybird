@@ -6,18 +6,25 @@
 
 #include <LibCore/ArgsParser.h>
 #include <LibCore/File.h>
+#include <LibCore/System.h>
 #include <LibGfx/GpuDeviceIdentity.h>
 #include <LibMain/Main.h>
 #include <LibPlatformFeatures/Build.h>
 #include <LibPlatformFeatures/SystemFacts.h>
 #include <SystemProbe/FFmpegDescription.h>
+#include <SystemProbe/OpenSSLDescription.h>
 #include <SystemProbe/VulkanDescription.h>
 
-// Describes the system for the Browser's feature blocklist, and exits. It takes nothing but its arguments and writes
-// nothing but its report, so that it can run with the GPU driver loaded and no sandbox.
+// Describes the system for the Browser's feature blocklist and its warnings about the system, and exits. It takes
+// nothing but its arguments and writes nothing but its report, so that it can run with the GPU driver loaded and no
+// sandbox.
 
 ErrorOr<int> ladybird_main(Main::Arguments arguments)
 {
+#if !defined(AK_OS_WINDOWS)
+    MUST(Core::System::signal(SIGPIPE, SIG_IGN));
+#endif
+
     StringView gpu_device;
 
     Core::ArgsParser args_parser;
@@ -36,8 +43,10 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
         facts.gpu = describe_gpu_through_vulkan(preferred_device);
     if constexpr (PlatformFeatures::this_build.decodes_video_through_vulkan()) {
         facts.bundled_ffmpeg = describe_bundled_ffmpeg();
-        facts.system_ffmpeg = describe_system_ffmpeg();
+        if (facts.bundled_ffmpeg.has_value())
+            facts.system_ffmpeg = describe_system_ffmpeg();
     }
+    facts.openssl = describe_openssl();
 
     auto report = facts.to_json().serialized();
     auto output = TRY(Core::File::standard_output());

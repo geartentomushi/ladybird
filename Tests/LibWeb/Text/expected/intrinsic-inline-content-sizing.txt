@@ -9,7 +9,7 @@ pre: 140x40, 140x40, 140x40, 140x40
 pre-wrap: 140x40, 50x100, 140x40, 120x60
 pre-line: 100x40, 50x60, 100x40, 100x40
 break-spaces: 130x40, 60x100, 130x40, 120x60
-mixed whitespace: 230x20, 110x40, 230x20, 120x40
+mixed whitespace: 240x20, 110x60, 240x20, 120x40
 forced breaks: 100x60, 50x80, 100x60, 100x60
 indent: 173x20, 63x60, 173x20, 120x40
 negative indent: 147x20, 50x60, 147x20, 120x40
@@ -89,8 +89,8 @@ negative indent wider than first line in a block: 30x20, 50x20, 30x20, 30x20
 negative margin wider than first line in a block: 30x20, 50x20, 30x20, 30x20
 column spanner: 210x40, 110x80, 210x40, 120x80
 fieldset: 174x42, 64x82, 174x42, 120x62
-fieldset legend with min-width: 34x42, 34x42, 34x42, 34x42
-fieldset legend with max-width: 174x42, 64x82, 174x42, 120x62
+fieldset legend with min-width: 214x42, 214x42, 214x42, 214x42
+fieldset legend with max-width: 64x82, 64x82, 64x82, 64x82
 block button: 108x42, 58x62, 108x42, 108x42
 list item: 120x20, 70x40, 120x20, 120x20
 percentage height through anonymous block: 150x100, 100x100, 150x100, 120x100

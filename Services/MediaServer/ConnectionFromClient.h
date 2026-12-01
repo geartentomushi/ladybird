@@ -44,6 +44,7 @@ public:
     // once it has one, and the callback runs on this thread when the answer arrives.
     using VideoDecoderServerTransportCallback = Function<void(ErrorOr<NonnullOwnPtr<IPC::Transport>>)>;
     void request_video_decoder_server_transport(VideoDecoderServerTransportCallback);
+    void report_unresponsive_video_decoder_server();
 
 private:
     virtual Messages::MediaServer::ConnectNewClientResponse connect_new_client() override;
@@ -83,6 +84,12 @@ private:
     virtual void reserve_video_sink(u64 session_id, u64 seek_request_id, Media::Track track, Media::VideoSinkHandle handle, bool resume_ended_playback) override;
     virtual void disable_video_sink(u64 session_id, u64 seek_request_id, Media::VideoSinkHandle handle) override;
     virtual void set_video_sink_ticking(u64 session_id, Media::VideoSinkHandle handle, bool ticking) override;
+
+    virtual void add_live_audio_source(u64 session_id, u64 source_id, u32 sample_rate, u8 channel_count, Utf16String label) override;
+    virtual void add_live_video_source(u64 session_id, u64 source_id, Utf16String label) override;
+    virtual void add_to_live_audio_source(u64 session_id, u64 source_id, ByteBuffer interleaved_samples) override;
+    virtual void add_to_live_video_source(u64 session_id, u64 source_id, Media::CodecID codec_id, bool is_key_frame, AK::Duration source_timestamp, ByteBuffer data) override;
+    virtual void end_live_source(u64 session_id, u64 source_id) override;
 
     virtual void create_source_buffer(u64 session_id, u64 source_buffer_id) override;
     virtual void destroy_source_buffer(u64 session_id, u64 source_buffer_id) override;

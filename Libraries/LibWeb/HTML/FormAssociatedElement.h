@@ -41,39 +41,35 @@ public:
     // NB: FACE stands for form-associated custom element.
     using FACESubmissionValue = Variant<GC::Ref<FileAPI::File>, Utf16String, GC::RootVector<XHR::FormDataEntry>, Empty>;
 
-    virtual bool is_form_associated_element() const;
+    // https://html.spec.whatwg.org/multipage/forms.html#form-associated-element
+    bool is_form_associated_element() const;
 
     HTMLFormElement* form();
     HTMLFormElement const* form() const;
 
-    void set_form(HTMLFormElement*);
-
-    void element_id_changed(Badge<DOM::Document>);
-    void element_with_id_was_added_or_removed(Badge<DOM::Document>);
-
     bool enabled() const;
-
-    void set_parser_inserted(Badge<HTMLParser>);
 
     static void reposition_associated_elements_after_move(Badge<DOM::Element>, DOM::Node& moved_subtree_root);
 
     // https://html.spec.whatwg.org/multipage/forms.html#category-listed
-    virtual bool is_listed() const;
+    bool is_listed() const;
 
     // https://html.spec.whatwg.org/multipage/forms.html#category-submit
-    virtual bool is_submittable() const;
+    bool is_submittable() const;
 
     // https://html.spec.whatwg.org/multipage/forms.html#category-reset
-    virtual bool is_resettable() const;
+    bool is_resettable() const;
 
     // https://html.spec.whatwg.org/multipage/forms.html#category-autocapitalize
-    virtual bool is_autocapitalize_and_autocorrect_inheriting() const { return false; }
+    bool is_autocapitalize_and_autocorrect_inheriting() const;
 
     // https://html.spec.whatwg.org/multipage/forms.html#concept-button
-    virtual bool is_button() const { return false; }
+    // NB: libweb_rust works out whether an element is a button, see Rust/src/html/button.rs.
+    bool is_button() const;
 
     // https://html.spec.whatwg.org/multipage/forms.html#concept-submit-button
-    virtual bool is_submit_button() const { return false; }
+    // NB: libweb_rust works out whether an element is a submit button, see Rust/src/html/form_controls.rs.
+    bool is_submit_button() const;
 
     // https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#check-validity-steps
     bool check_validity_steps();
@@ -102,14 +98,22 @@ public:
     virtual bool suffering_from_bad_input() const;
     bool suffering_from_a_custom_error() const;
 
-    virtual Utf16String form_value() const { return {}; }
-    virtual Optional<Utf16String> optional_value() const { VERIFY_NOT_REACHED(); }
+    // https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#concept-fe-value
+    // https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#concept-fe-optional-value
+    // NB: libweb_rust works out the value of the elements of a class whose C++ class does not override these, see
+    //     form_value in Rust/src/dom/element_steps.rs.
+    virtual Utf16String form_value() const { return optional_value_from_rust().value_or({}); }
+    virtual Optional<Utf16String> optional_value() const { return optional_value_from_rust(); }
+
+    Optional<Utf16String> optional_value_from_rust() const;
 
     virtual HTMLElement& form_associated_element_to_html_element() = 0;
     HTMLElement const& form_associated_element_to_html_element() const { return const_cast<FormAssociatedElement&>(*this).form_associated_element_to_html_element(); }
 
     // https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#concept-form-reset-control
-    virtual void reset_algorithm();
+    // NB: libweb_rust invokes the reset algorithm of an element, and calls this only for an element whose class
+    //     overrides it, see Rust/src/html/form_controls.rs.
+    virtual void reset_algorithm() { VERIFY_NOT_REACHED(); }
 
     virtual void clear_algorithm();
 
@@ -118,6 +122,8 @@ public:
 
     // https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#dom-cva-reportvalidity
     bool report_validity();
+
+    bool show_validation_message();
 
     // https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#dom-cva-checkvalidity
     bool check_validity();
@@ -136,10 +142,6 @@ public:
 
     // https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#mutability
     virtual bool is_mutable() const { return true; }
-
-    void reset_form_owner();
-
-    void update_face_disabled_state();
 
     ValidityStateFlags const& face_validity_flags() const;
     void set_face_validity_flags(Badge<ElementInternals>, ValidityStateFlags const& value);
@@ -160,16 +162,6 @@ protected:
     FormAssociatedElement() = default;
     virtual ~FormAssociatedElement() = default;
 
-    virtual void form_associated_element_was_inserted();
-    virtual void form_associated_element_was_removed(DOM::Node*);
-    virtual void form_associated_element_was_moved(GC::Ptr<DOM::Node>);
-    virtual void form_associated_element_form_owner_changed();
-    virtual void form_associated_element_attribute_changed(Utf16FlyString const&, Optional<Utf16String> const&, Optional<Utf16String> const&, Optional<Utf16FlyString> const&);
-
-    void form_node_was_inserted();
-    void form_node_was_removed();
-    void form_node_was_moved();
-    void form_node_attribute_changed(Utf16FlyString const&, Optional<Utf16String> const&);
     void submit_button_state_changed();
 
     struct FACERareData {
@@ -194,20 +186,11 @@ protected:
         // Each form-associated custom element has state. The initial value is null, and it can be null, a string, a File,
         // or a list of entries.
         FACESubmissionValue state;
-
-        // AD-HOC: Cache the disabled state to detect changes and enqueue formDisabledCallback.
-        bool disabled_state { false };
     };
 
+    // NB: libweb_rust keeps the form owner and the parser inserted flag, see Rust/src/html/form_owner.rs.
     struct RareData {
         void visit_edges(JS::Cell::Visitor&);
-
-        GC::Weak<HTMLFormElement> form;
-
-        // https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#parser-inserted-flag
-        bool parser_inserted { false };
-
-        bool in_associated_elements_list { false };
 
         // State used only by form-associated custom elements.
         OwnPtr<FACERareData> face_rare_data;
@@ -327,6 +310,11 @@ protected:
     // https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#concept-textarea/input-relevant-value
     void relevant_value_was_changed();
 
+    // NB: The minlength and maxlength constraints apply only to a value that a user edit changed last, as opposed to a
+    //     change made by a script.
+    bool value_was_last_changed_by_user_edit() const { return m_value_was_last_changed_by_user_edit; }
+    void set_value_was_last_changed_by_user_edit(bool);
+
 private:
     virtual GC::Ref<JS::Cell> as_cell() override;
 
@@ -337,6 +325,8 @@ private:
     void scroll_cursor_into_view();
     void reveal_cursor_after_edit();
     void selection_was_changed(SelectionSource);
+
+    bool m_value_was_last_changed_by_user_edit { false };
 
     // https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#concept-textarea/input-selection
     WebIDL::UnsignedLong m_selection_start { 0 };

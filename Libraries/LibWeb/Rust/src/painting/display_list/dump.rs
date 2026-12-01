@@ -14,7 +14,7 @@ use super::dump_format::{
     json_float_rect, json_int_rect, json_name, path_description, push_clip_radii, push_fields, push_value,
 };
 use super::layers::planning::{LayerStackInputs, PlannedLayers, plan_layer_stack};
-use super::layers::{LayerIndex, VisualContextNodeNamer, WindowServerCompositing, WindowServerPresentationOfMedia};
+use super::layers::{LayerIndex, VisualContextNodeNamer, WindowServerPresentationOfMedia};
 use super::nested_records::{
     NestedRecordsRole, for_each_command_including_nested, for_each_nested_record_span, span_bytes,
 };
@@ -186,10 +186,10 @@ pub unsafe extern "C" fn render_state_dump_compositor_animations(
                 (kind, element)
             })
             .collect::<Vec<_>>();
-        let summary = tree.visual_animation_summary();
         (
             lines,
-            u8::from(summary.share_timing_anchor) | (u8::from(summary.targets_are_valid) << 1),
+            u8::from(tree.visual_animations_share_timing_anchor())
+                | (u8::from(tree.visual_animations_target_valid_nodes()) << 1),
         )
     });
     for (kind, element) in lines {
@@ -314,9 +314,9 @@ pub unsafe extern "C" fn painting_dump(
     // SAFETY: Guaranteed by the entry point's contract.
     let main_thread = unsafe { main_thread(host) };
     // SAFETY: As above.
-    let visual_context_tree = unsafe { crate::painting::ffi::main_visual_context_tree(host, read) }
+    let published_visual_context_tree = unsafe { crate::painting::ffi::main_visual_context_tree(host, read) }
         .expect("a document with a committed viewport box has a visual context tree");
-    let visual_context_tree = visual_context_tree.as_ref();
+    let visual_context_tree = published_visual_context_tree.as_ref();
     let recording =
         crate::painting::ffi::read_arena(host, read, (), |arena, ()| arena.paint_state().last_recording.clone())
             .expect("the dump records the document first");
@@ -394,18 +394,20 @@ pub unsafe extern "C" fn painting_dump(
     );
     let scroll_state = host.scroll_state();
     let scroll_offsets = scroll_state.device_offsets();
+    let tree_of_layer_plans = crate::painting::visual_context::VisualContextTree::with_visual_viewport_at_identity(
+        &published_visual_context_tree,
+    );
     let planned_layers = plan_layer_stack(&LayerStackInputs {
         list: &display_list,
-        tree: visual_context_tree,
+        tree: &tree_of_layer_plans,
         scroll_offsets,
         viewport_rect: device_viewport_rect,
     });
     let presentation_of_media = planned_layers.stack.window_server_presentation_of_media(
         &display_list,
-        visual_context_tree,
+        &tree_of_layer_plans,
         scroll_offsets,
         device_viewport_rect,
-        WINDOW_SERVER_THE_DUMP_TELLS_LAYERS_FOR,
     );
     dump_layers(
         &mut output,
@@ -683,12 +685,6 @@ fn dump_compositor_scroll_table(
     }
 }
 
-// A dump tells what the most capable window server can show of the layers, whichever window server shows the page, if
-// any does, so that it reads the same on every platform.
-const WINDOW_SERVER_THE_DUMP_TELLS_LAYERS_FOR: WindowServerCompositing = WindowServerCompositing {
-    shows_tiles_of_painted_layers: true,
-    filters_what_is_below_layers: true,
-};
 const HEADER_OF_LAYERS_SECTION: &str =
     "Layers (for a window server that shows tiles and filters what is below layers):";
 
@@ -1091,7 +1087,7 @@ impl RecordDump<'_> {
                 if self.prints_record_ids {
                     write!(self.output, "#{record_id} ").unwrap();
                 }
-                write!(self.output, "{}@", header.command_type.name()).unwrap();
+                write!(self.output, "{:?}@", header.command_type).unwrap();
                 write_context(self.output, self.names, context);
                 let fields = command_fields(header.command_type, payload);
                 push_fields(self.output, &fields, self.names);
@@ -1202,7 +1198,7 @@ impl RecordDump<'_> {
         let mut record = serde_json::Map::new();
         record.insert("type".into(), json!("record"));
         record.insert("id".into(), json!(record_id));
-        record.insert("op".into(), json!(header.command_type.name()));
+        record.insert("op".into(), json!(format!("{:?}", header.command_type)));
         record.insert("depth".into(), json!(place.depth));
         if let Some((parent_id, role)) = place.nested_in {
             record.insert("parent".into(), json!(parent_id));
@@ -1457,7 +1453,7 @@ mod tests {
             let bytes = builder.bytes();
             let header = read_header(bytes);
             let payload = &bytes[HEADER_SIZE..HEADER_SIZE + header.payload_size as usize];
-            let mut output = format!("{}@", header.command_type.name());
+            let mut output = format!("{:?}@", header.command_type);
             let mut names = DumpNames::default();
             write_context(&mut output, &mut names, builder.command_runs()[0].context);
             push_fields(&mut output, &command_fields(header.command_type, payload), &mut names);

@@ -8,11 +8,12 @@
 #include <AK/ByteString.h>
 #include <AK/StringBuilder.h>
 #include <AK/Utf16StringBuilder.h>
-#include <LibWeb/Fetch/Infrastructure/HTTP.h>
+#include <LibFetch/Fetch/Infrastructure/HTTP.h>
+#include <LibFetch/Loader/LoaderConfig.h>
+#include <LibWeb/Fetch/Fetching/ClientContextSnapshots.h>
 #include <LibWeb/HTML/NavigatorID.h>
 #include <LibWeb/HTML/NavigatorUAData.h>
 #include <LibWeb/HTML/Scripting/Environments.h>
-#include <LibWeb/Loader/LoaderConfig.h>
 #include <LibWeb/Loader/ResourceLoader.h>
 #include <LibWebCommon/Loader/UserAgent.h>
 
@@ -22,7 +23,7 @@ namespace Web::HTML {
 Utf16String NavigatorIDMixin::app_version() const
 {
     // 1. Let userAgent be this's relevant settings object's environment default `User-Agent` value.
-    auto user_agent = Fetch::Infrastructure::environment_default_user_agent_value(current_loader_config()->config, navigator_id_settings_object());
+    auto user_agent = Fetch::Fetching::environment_default_user_agent_value(current_loader_config()->config, navigator_id_settings_object());
 
     // 2. If userAgent does not start with `Mozilla/5.0 (`, then return the empty string.
     if (!user_agent.starts_with_bytes("Mozilla/5.0 ("sv))
@@ -75,7 +76,7 @@ Utf16String NavigatorIDMixin::oscpu() const
     // the browser is executing, e.g. "Windows NT 10.0; Win64; x64", "Linux x86_64".
     // The platform tokens of the User-Agent string say what it claims to run on: the parenthesized list without the
     // "Macintosh" and "X11" markers and without the "rv:" version, so "Intel Mac OS X 10.15" or "Linux x86_64".
-    auto user_agent = Fetch::Infrastructure::environment_default_user_agent_value(current_loader_config()->config, navigator_id_settings_object());
+    auto user_agent = Fetch::Fetching::environment_default_user_agent_value(current_loader_config()->config, navigator_id_settings_object());
     auto open = user_agent.find_byte_offset('(');
     auto close = user_agent.find_byte_offset(')');
     if (!open.has_value() || !close.has_value() || *close <= *open)
@@ -120,7 +121,7 @@ Utf16FlyString NavigatorIDMixin::product_sub() const
 Utf16String NavigatorIDMixin::user_agent() const
 {
     // Must return the default `User-Agent` value.
-    auto user_agent = Fetch::Infrastructure::environment_default_user_agent_value(current_loader_config()->config, navigator_id_settings_object());
+    auto user_agent = Fetch::Fetching::environment_default_user_agent_value(current_loader_config()->config, navigator_id_settings_object());
     return Utf16String::from_ascii_without_validation(user_agent.bytes());
 }
 
@@ -128,7 +129,7 @@ GC::Ref<NavigatorUAData> NavigatorIDMixin::user_agent_data()
 {
     auto& settings = const_cast<EnvironmentSettingsObject&>(navigator_id_settings_object());
     auto loader_config = current_loader_config();
-    auto user_agent = Fetch::Infrastructure::environment_default_user_agent_value(loader_config->config, settings);
+    auto user_agent = Fetch::Fetching::environment_default_user_agent_value(loader_config->config, settings);
     bool uses_user_agent_preset = loader_config->config.user_agent != Web::default_user_agent;
     if (!m_user_agent_data || m_user_agent_data_key != user_agent || m_user_agent_data->uses_user_agent_preset() != uses_user_agent_preset) {
         m_user_agent_data = NavigatorUAData::create(settings.realm(), Fetch::Infrastructure::user_agent_client_hints(user_agent.bytes_as_string_view()), uses_user_agent_preset);

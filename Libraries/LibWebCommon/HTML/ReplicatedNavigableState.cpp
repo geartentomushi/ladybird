@@ -18,15 +18,12 @@ ErrorOr<void> encode(Encoder& encoder, Web::HTML::ReplicatedContainerState const
     TRY(encoder.encode(state.suppresses_viewport_scrolling));
     TRY(encoder.encode(state.iframe_sandboxing_flag_set));
     TRY(encoder.encode(state.document_active_sandboxing_flag_set));
-    TRY(encoder.encode(state.document_embedder_policy));
+    TRY(encoder.encode(state.document_policy_container));
     TRY(encoder.encode(state.document_permissions_policy));
     TRY(encoder.encode(state.local_name));
     TRY(encoder.encode(state.name));
     TRY(encoder.encode(state.iframe_referrer_policy));
     TRY(Web::PermissionsPolicy::encode_policy_directive(encoder, state.container_policy));
-    TRY(encoder.encode(state.document_insecure_requests_policy));
-    TRY(encoder.encode(state.document_upgrade_insecure_navigations_set));
-    TRY(encoder.encode(state.document_csp_list));
     TRY(encoder.encode(to_underlying(state.used_color_scheme)));
     TRY(encoder.encode(to_underlying(state.document_cache_mode_while_loading)));
     return {};
@@ -59,15 +56,12 @@ ErrorOr<Web::HTML::ReplicatedContainerState> decode(Decoder& decoder)
         .suppresses_viewport_scrolling = TRY(decoder.decode<bool>()),
         .iframe_sandboxing_flag_set = TRY(decoder.decode<Web::HTML::SandboxingFlagSet>()),
         .document_active_sandboxing_flag_set = TRY(decoder.decode<Web::HTML::SandboxingFlagSet>()),
-        .document_embedder_policy = TRY(decoder.decode<Web::HTML::EmbedderPolicy>()),
+        .document_policy_container = TRY(decoder.decode<Web::HTML::SerializedPolicyContainer>()),
         .document_permissions_policy = TRY(decoder.decode<Web::PermissionsPolicy::PermissionsPolicy>()),
         .local_name = TRY(decoder.decode<Optional<Utf16FlyString>>()),
         .name = TRY(decoder.decode<Optional<Utf16FlyString>>()),
         .iframe_referrer_policy = TRY(decoder.decode<Web::ReferrerPolicy::ReferrerPolicy>()),
         .container_policy = TRY(Web::PermissionsPolicy::decode_policy_directive(decoder)),
-        .document_insecure_requests_policy = TRY(decoder.decode<Web::UpgradeInsecureRequests::InsecureRequestsPolicy>()),
-        .document_upgrade_insecure_navigations_set = TRY(decoder.decode<Web::UpgradeInsecureRequests::UpgradeInsecureNavigationsSet>()),
-        .document_csp_list = TRY(decoder.decode<Vector<Web::ContentSecurityPolicy::SerializedPolicy>>()),
         .used_color_scheme = TRY(decode_used_color_scheme(decoder)),
         .document_cache_mode_while_loading = TRY(decode_document_cache_mode_while_loading(decoder)),
     };
@@ -104,6 +98,7 @@ ErrorOr<void> encode(Encoder& encoder, Web::HTML::ReplicatedNavigableState const
     TRY(encoder.encode(state.active_document_origin));
     TRY(encoder.encode(state.active_document_sandboxing_flag_set));
     TRY(encoder.encode(state.active_document_is_fully_active));
+    TRY(encoder.encode(state.active_window_has_sticky_activation));
     TRY(encoder.encode(state.top_level_creation_url));
     TRY(encoder.encode(state.top_level_origin));
     TRY(encoder.encode(state.top_level_is_created_by_web_content));
@@ -132,6 +127,7 @@ ErrorOr<Web::HTML::ReplicatedNavigableState> decode(Decoder& decoder)
         .active_document_origin = TRY(decoder.decode<URL::Origin>()),
         .active_document_sandboxing_flag_set = TRY(decoder.decode<Web::HTML::SandboxingFlagSet>()),
         .active_document_is_fully_active = TRY(decoder.decode<bool>()),
+        .active_window_has_sticky_activation = TRY(decoder.decode<bool>()),
         .top_level_creation_url = TRY(decoder.decode<URL::URL>()),
         .top_level_origin = TRY(decoder.decode<URL::Origin>()),
         .top_level_is_created_by_web_content = TRY(decoder.decode<bool>()),

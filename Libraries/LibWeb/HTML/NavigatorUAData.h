@@ -6,9 +6,9 @@
 
 #pragma once
 
+#include <LibFetch/Fetch/Infrastructure/HTTP.h>
 #include <LibWeb/Bindings/NavigatorUAData.h>
 #include <LibWeb/Bindings/Wrappable.h>
-#include <LibWeb/Fetch/Infrastructure/HTTP.h>
 
 namespace Web::HTML {
 

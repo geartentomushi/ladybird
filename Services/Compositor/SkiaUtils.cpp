@@ -19,6 +19,7 @@
 #include <LibGfx/RustFFI.h>
 #include <core/SkBitmap.h>
 #include <core/SkBlender.h>
+#include <core/SkCanvas.h>
 #include <core/SkColorFilter.h>
 #include <core/SkColorSpace.h>
 #include <core/SkData.h>
@@ -50,6 +51,25 @@ static_assert(to_underlying(PathVerb::Cubic) == to_underlying(SkPathVerb::kCubic
 static_assert(to_underlying(PathVerb::Close) == to_underlying(SkPathVerb::kClose));
 static_assert(sizeof(PathVerb) == sizeof(SkPathVerb));
 static_assert(sizeof(FloatPoint) == sizeof(SkPoint));
+
+void draw_tile_image_rect(SkCanvas& canvas, SkImage const& image, SkRect const& source_rect, SkRect const& target_rect, bool filtered, SkPaint const& paint)
+{
+    if (filtered) {
+        canvas.drawImageRect(&image, source_rect, target_rect, SkSamplingOptions { SkFilterMode::kLinear }, &paint, SkCanvas::kFast_SrcRectConstraint);
+        return;
+    }
+    // On the CPU, Skia copies the pixels of an image drawn at a whole pixel offset, but samples those of a source rect
+    // that does not start at the image's origin one by one through a shader, which is several times slower. A tile's
+    // pixels start inside its border, so the whole image is drawn instead, clipped to the target rect.
+    if (!image.isTextureBacked() && source_rect.width() == target_rect.width() && source_rect.height() == target_rect.height() && canvas.getTotalMatrix().isTranslate()) {
+        canvas.save();
+        canvas.clipRect(target_rect);
+        canvas.drawImage(&image, target_rect.x() - source_rect.x(), target_rect.y() - source_rect.y(), {}, &paint);
+        canvas.restore();
+        return;
+    }
+    canvas.drawImageRect(&image, source_rect, target_rect, {}, &paint, SkCanvas::kStrict_SrcRectConstraint);
+}
 
 SkMatrix to_skia_matrix(AffineTransform const& affine_transform)
 {
@@ -535,13 +555,13 @@ sk_sp<SkImage> sk_texture_image_sharing_pixels_of_decoded_image_frame([[maybe_un
 #endif
 }
 
-sk_sp<SkImage> sk_image_adopting_bitmap(NonnullRefPtr<Bitmap> bitmap, ColorSpace const& color_space)
+sk_sp<SkImage> sk_image_adopting_bitmap(NonnullRefPtr<Bitmap const> bitmap, ColorSpace const& color_space)
 {
     auto info = SkImageInfo::Make(bitmap->width(), bitmap->height(), to_skia_color_type(bitmap->format()), to_skia_alpha_type(bitmap->format(), bitmap->alpha_type()), to_skia_color_space(color_space));
     auto row_bytes = bitmap->pitch();
     auto byte_count = bitmap->size_in_bytes();
     auto* pixels = bitmap->scanline_u8(0);
-    auto data = SkData::MakeWithProc(pixels, byte_count, [](void const*, void* context) { static_cast<Bitmap*>(context)->unref(); }, &bitmap.leak_ref());
+    auto data = SkData::MakeWithProc(pixels, byte_count, [](void const*, void* context) { static_cast<Bitmap const*>(context)->unref(); }, const_cast<Bitmap*>(&bitmap.leak_ref()));
     return SkImages::RasterFromData(info, move(data), row_bytes);
 }
 

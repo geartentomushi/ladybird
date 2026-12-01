@@ -18,6 +18,7 @@
 #include <LibCore/Process.h>
 #include <LibCore/ResourceImplementationFile.h>
 #include <LibCore/StatsLog.h>
+#include <LibCore/System.h>
 #include <LibGfx/Font/Font.h>
 #include <LibGfx/GpuDeviceIdentity.h>
 #include <LibIPC/SingleServer.h>
@@ -26,6 +27,10 @@
 
 ErrorOr<int> ladybird_main(Main::Arguments arguments)
 {
+#if !defined(AK_OS_WINDOWS)
+    MUST(Core::System::signal(SIGPIPE, SIG_IGN));
+#endif
+
     AK::set_rich_debug_enabled(true);
 
     StringView mach_server_name;
@@ -56,7 +61,7 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
     args_parser.add_option(drm_format_modifiers, "The DRM format modifiers the presentation can import from that GPU", "drm-format-modifiers", 0, "hex,...");
     args_parser.parse(arguments);
 
-    auto stats_log = TRY(Core::StatsLog::create(stats_log_directory, "Compositor"sv));
+    auto stats_log = TRY(Core::StatsLog::create(stats_log_directory, "ladybird-gpu"sv));
 
     if (resource_root.is_empty())
         return Error::from_string_literal("--resource-root is required");
@@ -109,6 +114,9 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
         TRY(Compositor::restrict_filesystem(resource_root));
 #endif
 
+    // Test results must not depend on which of Skia's raster pipelines the CPU that runs them gets.
+    if (!enable_test_mode)
+        Gfx::SkiaBackendContext::initialize_cpu_raster_for_this_cpu();
     if (features.is_enabled(PlatformFeatures::Feature::GpuPainting))
         Gfx::SkiaBackendContext::initialize_gpu_backend(preferred_gpu_device);
     auto skia_backend_context = Gfx::SkiaBackendContext::the_main_thread_context();
@@ -118,6 +126,8 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
     if (auto result = Compositor::drain_main_dispatch_queue_in_event_loop(); result.is_error())
         warnln("Unable to drain the main dispatch queue, so HDR video will not show: {}", result.error());
 #endif
+
+    Core::CrashHandler::refresh_loaded_images();
 
     if (!disable_sandbox)
         TRY(Compositor::apply_sandbox(mach_server_name, cache_path, resource_root));

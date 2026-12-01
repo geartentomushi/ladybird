@@ -584,7 +584,7 @@ void CanonicalTraversable::remove(CanonicalNavigable& navigable)
     // Whether a process may capture audio depends on the documents it hosts.
     for (auto const& page : { host, reporting_page }) {
         if (page && page->is_open())
-            page->client().update_audio_capture_permission();
+            page->client().update_capture_permissions();
     }
 }
 
@@ -980,12 +980,7 @@ void CanonicalTraversable::reconstruct_the_history_to_step(i32 step)
 
 ErrorOr<URL::URL> CanonicalTraversable::restore_session_history_from_ui_snapshot(SessionHistorySnapshot snapshot)
 {
-    Vector<DocumentStateLocalFileRoot> local_file_roots;
-    for (auto& [document_state_id, root] : snapshot.local_file_roots_of_document_states) {
-        if (auto restored_root = Application::local_file_grant_policy().restore(move(root)); restored_root.has_value())
-            local_file_roots.append({ document_state_id, restored_root.release_value() });
-    }
-    TRY(m_session_history.restore_from_ui_snapshot(move(snapshot.entries), move(snapshot.used_steps), snapshot.current_used_step_index, [] { return Application::the().allocate_ui_process_cross_process_id(); }, local_file_roots));
+    TRY(m_session_history.restore_from_ui_snapshot(move(snapshot.entries), move(snapshot.used_steps), snapshot.current_used_step_index, [] { return Application::the().allocate_ui_process_cross_process_id(); }, snapshot.document_states_holding_local_file_content));
     session_history_changed();
 
     return m_session_history.current_entry().url;
@@ -1414,13 +1409,12 @@ void CanonicalTraversable::did_receive_changing_navigable_history_job_reached_po
         .user_involvement = operation->algorithm->user_involvement(),
         .navigation_id = finalized_navigation_id(*operation, navigable_id).value_or(Utf16String {}),
     };
-    // NB: The process running the job need not have hosted local file content. The UI process reads the entry's file
-    //     for the process creating the document, with the root saved with the document state, or else with the roots
-    //     of the process running the job.
-    auto local_file_access = source_page.client().local_file_access();
-    if (auto const& root = changing_navigable->target_entry->document_state->local_file_root; root.has_value())
-        local_file_access = Vector { *root };
-    auto loader = NavigationLoader::create(move(request), move(local_file_access));
+    // NB: The UI process reads an entry's file if its document state held local file content, or if the process running
+    //     the job may read local files.
+    auto may_read_local_file = changing_navigable->target_entry->document_state->held_local_file_content || source_page.client().may_read_local_files()
+        ? NavigationLoader::MayReadLocalFile::Yes
+        : NavigationLoader::MayReadLocalFile::No;
+    auto loader = NavigationLoader::create(move(request), may_read_local_file);
     changing_navigable->population = ChangingNavigable::CreatingNavigationParams { loader };
     source_page.owe_reply({ OwedReply::Kind::ChangingJob, operation_id, navigable_id });
     source_page.async_create_history_navigation_params(operation_id, loader->request(), allow_POST);
@@ -1957,6 +1951,14 @@ void CanonicalTraversable::did_receive_child_navigable_unload_request(WebContent
     });
 }
 
+void CanonicalTraversable::replace_populated_document_of_history_jobs(CanonicalNavigable const& navigable, CanonicalDocument const& populated_document, NonnullRefPtr<CanonicalDocument> replacement)
+{
+    for (auto& entry : m_history_operations) {
+        if (auto* changing_navigable = entry.value->pending_changing_job(navigable.id()); changing_navigable && changing_navigable->populated_document == &populated_document)
+            changing_navigable->populated_document = replacement;
+    }
+}
+
 void CanonicalTraversable::end_history_jobs(CanonicalNavigable const& navigable, CanonicalDocument const* populated_document)
 {
     // NB: A job ends now, but its run goes on later: It can go on to dispatch other jobs, which must not see the tree
@@ -2422,8 +2424,10 @@ void CanonicalTraversable::finalize_a_same_document_navigation(HistoryOperation&
     //         document can push entries until it is destroyed (e.g. from pagehide, or from a timer that fires
     //         during the commit). Such a stale finalization must not be applied. Its target entry belongs to a
     //         document that is no longer active, so applying it would traverse across documents and populate the
-    //         unloaded document again, replacing the one that just committed.
-    if (!target_entry || target_entry->document_state != target_navigable->active_session_history_entry()->document_state) {
+    //         unloaded document again, replacing the one that just committed. A reload commits a new document into
+    //         the same document state, so it is the document that is compared.
+    auto const& active_document = target_navigable->active_session_history_entry()->document_state->document;
+    if (!target_entry || !active_document || active_document->id() != request.document_id) {
         finish_history_operation(operation.operation_id);
         return;
     }
@@ -2691,6 +2695,19 @@ void CanonicalTraversable::finalize_a_cross_document_navigation(HistoryOperation
 
     // 10. Apply the push/replace history step targetStep to traversable given historyHandling and userInvolvement.
     apply_the_push_or_replace_history_step(operation, *target_step, parameters.history_handling, parameters.user_involvement);
+}
+
+RefPtr<NavigationLoader> CanonicalTraversable::history_population_loader(Web::HTML::CrossProcessId navigable_id, Utf16String const& navigation_id) const
+{
+    for (auto const& it : m_history_operations) {
+        auto const& operation = it.value;
+        auto* changing_navigable = operation->algorithm ? operation->algorithm->changing_navigable(navigable_id) : nullptr;
+        if (!changing_navigable)
+            continue;
+        if (auto loader = changing_navigable->population_loader(); loader && loader->request().navigation_id == navigation_id)
+            return loader;
+    }
+    return nullptr;
 }
 
 Optional<Utf16String> CanonicalTraversable::reload_navigation_id(Web::HTML::CrossProcessId operation_id) const

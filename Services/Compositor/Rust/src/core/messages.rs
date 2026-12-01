@@ -8,48 +8,55 @@
 //! sender may ask for, and the answer a synchronous one gets.
 
 use super::{CompositorCore, ContextOwnerCheckResult};
+use crate::async_scroll_update_outbox::FIRST_OPERATION_ID_THE_MAIN_THREAD_REQUESTS;
 use crate::canvas_2d_contexts::ContextCreation;
+use crate::context_state::ContextState;
 use crate::display_list_chunk_stores::chunks_of_list_sent_whole;
 use crate::host::{PresentationId, WebContentClientId};
 use crate::raster_host::SharedMemory;
 use crate::webgl::host::{ContextOptions, MappedMemory};
 use crate::webgl::replay::ReplayError;
 use libcompositing_rust::display_list::commands::CanvasId;
-use libcompositing_rust::display_list::replay::{ReplayFrame, ReplaySelection, replay_display_list};
+use libcompositing_rust::display_list::replay::{ReplayFrame, ReplayPainter, ReplaySelection, replay_display_list};
 use libcompositing_rust::display_list::storage::DisplayListStorage;
 use libcompositing_rust::display_list::window::RecordedWindow;
 use libcompositing_rust::ipc_types::compositor_control_server::messages::{
-    AwaitSynchronizedResizeFrame, BeginSynchronizedResize, CommitSynchronizedResize, CreateRemoteLayer,
-    CreateRemoteLayerResponse, DestroyRemoteLayer, SetRemoteLayerFit, ShowContextInRemoteLayer,
+    AwaitSynchronizedResizeFrame, BeginSynchronizedResize, BindPresentation, BindPresentationResponse,
+    CommitSynchronizedResize, CreateRemoteLayer, CreateRemoteLayerResponse, DestroyRemoteLayer,
+    SetContextPresentsFromCpuMemory, SetContextScalesFramesToFit, SetDisplayMetadata, SetRemoteLayerFit, SetUiOverlays,
+    SetWindowServerMayShowHighDynamicRange, ShowContextInRemoteLayer,
 };
 use libcompositing_rust::ipc_types::compositor_presentation_client::messages::DidNotDispatchInputEvent;
 use libcompositing_rust::ipc_types::compositor_presentation_server::messages::{
-    HandleAndDispatchKeyEvent, HandleAndDispatchMouseEvent, HandleAndDispatchPinchEvent,
+    HandleAndDispatchKeyEvent, HandleAndDispatchMouseEvent, HandleAndDispatchPinchEvent, PresentedBitmapReadyToPaint,
+    SetClientGpuPresentationCapability, SetScrollbarTrackPressJumps, SetScrollbarsAlwaysShown,
 };
 use libcompositing_rust::ipc_types::compositor_web_content_server::messages::{
     ApplyScrollRequests, BeginInputTraceForTesting, BeginInputTraceForTestingResponse,
     ClearPerTestInputStateForTesting, ClearPerTestInputStateForTestingResponse, CreateCanvas2dContext,
     CreateWebglContext, CreateWebglContextResponse, DestroyCanvas2dContext, DestroyWebglContext,
-    InvalidateKeyboardScrollState, InvalidateKeyboardScrollStateResponse, InvalidateWheelEventListenerState,
-    RasterizeDisplayList, RasterizeDisplayListResponse, ReadBackCanvas2dPixels, ReadBackCanvas2dPixelsResponse,
-    ReserveCanvasIds, ReserveCanvasIdsResponse, RouteFirstWheelStepForTesting, RouteFirstWheelStepForTestingResponse,
-    ScrollStateForTesting, ScrollStateForTestingResponse, TakeInputTraceForTesting, TakeInputTraceForTestingResponse,
-    TakePendingAsyncScrollUpdates, TakePendingAsyncScrollUpdatesResponse, TakeWheelEventFromMainThread,
-    TakeWheelEventFromMainThreadResponse, UpdateCanvas2dStream, UpdateDisplayList, UpdateScrollState,
-    UpdateVisualContextTree, WebglClearDrawingBuffer, WebglCommands, WebglCommandsFromSharedBuffer,
-    WebglDrainCommandBuffer, WebglDrainCommandBufferResponse, WebglPresentCanvas, WebglReadBackDrawingBuffer,
-    WebglReadBackDrawingBufferResponse, WebglReadBufferSubData, WebglReadBufferSubDataResponse, WebglReadPixels,
-    WebglReadPixelsResponse, WebglSetCommandBuffer, WebglSyncCall, WebglSyncCallResponse, WheelEventCanceled,
-    WheelEventLetThrough, WheelEventLetThroughResponse,
+    HurryRenderingOpportunity, InvalidateKeyboardScrollState, InvalidateKeyboardScrollStateResponse,
+    InvalidateWheelEventListenerState, PresentFrame, RasterizeDisplayList, RasterizeDisplayListResponse,
+    ReadBackCanvas2dPixels, ReadBackCanvas2dPixelsResponse, RequestRenderingOpportunity, ReserveCanvasIds,
+    ReserveCanvasIdsResponse, RouteFirstWheelStepForTesting, RouteFirstWheelStepForTestingResponse,
+    ScrollStateForTesting, ScrollStateForTestingResponse, SetParentContext, StopPresentingToClient,
+    TakeInputTraceForTesting, TakeInputTraceForTestingResponse, TakePendingAsyncScrollUpdates,
+    TakePendingAsyncScrollUpdatesResponse, TakeWheelEventFromMainThread, TakeWheelEventFromMainThreadResponse,
+    UpdateCanvas2dStream, UpdateDisplayList, UpdateScrollState, UpdateVisualContextTree, WebglClearDrawingBuffer,
+    WebglCommands, WebglCommandsFromSharedBuffer, WebglDrainCommandBuffer, WebglDrainCommandBufferResponse,
+    WebglPresentCanvas, WebglReadBackDrawingBuffer, WebglReadBackDrawingBufferResponse, WebglReadBufferSubData,
+    WebglReadBufferSubDataResponse, WebglReadPixels, WebglReadPixelsResponse, WebglSetCommandBuffer, WebglSyncCall,
+    WebglSyncCallResponse, WheelEventCanceled, WheelEventLetThrough, WheelEventLetThroughResponse,
 };
+use libcompositing_rust::ipc_types::render_clock_server::messages::RequestClockTick;
 use libcompositing_rust::ipc_types::{
     Compositing_RemoteLayerHostHandle, Compositing_RemoteLayerHostKind, Compositing_WebGL_WebGLVersion,
     Compositing_WheelEventAnswer as WheelEventAnswer, Compositing_WheelStepLetThrough as WheelStepLetThrough,
-    Core_AnonymousBuffer, LayerPlanOnWire, SharedDisplayList, compositor_control_server,
-    compositor_presentation_server, compositor_web_content_server,
+    Compositing_WindowResizingInProgress as WindowResizingInProgress, Core_AnonymousBuffer, LayerPlanOnWire,
+    SharedDisplayList, compositor_control_server, compositor_presentation_server, compositor_web_content_server,
+    render_clock_server,
 };
-use libcompositing_rust::scrolling::async_scrolling_state::AsyncScrollOperationID;
-use libcompositing_rust::scrolling::{AccumulatedVisualContextTree, DisplayList};
+use libcompositing_rust::scrolling::DisplayList;
 use libcompositing_rust::scrolling::{
     CompositorContextId, KeyEvent, KeyModifier, MouseButton, MouseEvent, MouseEventType, PendingAsyncScrollUpdates,
     PinchEvent, ScrollRequest,
@@ -79,9 +86,9 @@ fn misbehavior_of_layer_plan(why_plan_fails_checks: &'static str) -> Misbehavior
     Misbehavior("WebContent sent a plan of layers that does not fit its display list and visual context tree")
 }
 
-// The main thread allocates the ids of the scrolls it requests from here up, so that they never meet the ids the
-// compositor allocates for scrolls of its own.
-const FIRST_OPERATION_ID_THE_MAIN_THREAD_REQUESTS: AsyncScrollOperationID = 1 << 63;
+fn is_valid_device_pixel_ratio(device_pixel_ratio: f64) -> bool {
+    device_pixel_ratio.is_finite() && device_pixel_ratio > 0.0
+}
 
 // Wheel deltas are scrolled by as floats.
 fn is_valid_wheel_delta(delta: f64) -> bool {
@@ -195,20 +202,6 @@ fn is_valid_pinch_event(event: &PinchEvent) -> bool {
 }
 
 impl CompositorCore {
-    fn context_is_owned_by(
-        &self,
-        context_id: CompositorContextId,
-        client_id: WebContentClientId,
-    ) -> Result<bool, Misbehavior> {
-        match self.check_context_owner(context_id, client_id) {
-            ContextOwnerCheckResult::OwnedByClient => Ok(true),
-            ContextOwnerCheckResult::ContextUnavailable => Ok(false),
-            ContextOwnerCheckResult::ConflictingOwner => Err(Misbehavior(
-                "WebContent tried to use a compositor context owned by another connection",
-            )),
-        }
-    }
-
     fn is_bound_to(&self, context_id: CompositorContextId, presentation_id: PresentationId) -> bool {
         self.context_if_present(context_id)
             .is_some_and(|context| context.borrow().bound_presentation() == Some(presentation_id))
@@ -223,11 +216,15 @@ pub struct MessagesFromWebContent<'a> {
 
 impl MessagesFromWebContent<'_> {
     fn context_is_owned_by_sender(&self, context_id: CompositorContextId) -> Result<bool, Misbehavior> {
-        self.core.context_is_owned_by(context_id, self.client_id)
+        match self.core.check_context_owner(context_id, self.client_id) {
+            ContextOwnerCheckResult::OwnedByClient => Ok(true),
+            ContextOwnerCheckResult::ContextUnavailable => Ok(false),
+            ContextOwnerCheckResult::ConflictingOwner => Err(Misbehavior(
+                "WebContent tried to use a compositor context owned by another connection",
+            )),
+        }
     }
-}
 
-impl MessagesFromWebContent<'_> {
     /// Rasterizes the display list `message` hands over into the bitmap staged for it, and answers whether it did.
     fn rasterize_staged_display_list(&mut self, message: RasterizeDisplayList) -> Result<bool, Misbehavior> {
         let raster = self.core.raster();
@@ -265,11 +262,40 @@ impl MessagesFromWebContent<'_> {
             }
         };
         let tree = message.visual_context_tree;
+        let scroll_offsets = message.scroll_offsets;
+        if !scroll_offsets
+            .iter()
+            .all(|offset| offset.x.is_finite() && offset.y.is_finite())
+        {
+            raster.discard_staged_rasterization(client, token);
+            return Err(Misbehavior(
+                "WebContent asked to rasterize a display list with scroll offsets that are not finite",
+            ));
+        }
         if properties.compatible_visual_context_tree_structural_epoch != tree.structural_epoch
             || !tree.display_list_references_only_live_nodes(storage.runs())
         {
             return not_rasterized("Display list does not match its visual context tree");
         }
+        if let Some(inside_context) = message.inside_context {
+            if !inside_context.is_valid_under(&tree) {
+                raster.discard_staged_rasterization(client, token);
+                return Err(Misbehavior(
+                    "WebContent asked to rasterize what a display list draws inside a context its tree does not hold",
+                ));
+            }
+            if inside_context.composited_effect().is_some_and(|effect| {
+                storage
+                    .effect_clip_plan(&tree)
+                    .output_clip_if_participating(effect)
+                    .is_none()
+            }) {
+                return not_rasterized("Display list draws nothing inside the context to rasterize");
+            }
+        }
+        let inside_context = message
+            .inside_context
+            .map(|inside_context| (inside_context, inside_context.clips_left_to_composite(&tree)));
         let summary = storage.summary();
         let mut image_frame_ids = summary.image_frame_ids.clone();
         tree.for_each_effects_filter_image_frame_id(&mut |id| image_frame_ids.push(id));
@@ -278,15 +304,18 @@ impl MessagesFromWebContent<'_> {
         }
         let time_ns = self.now.nanoseconds();
         let success = raster.rasterize_staged(client, token, |painter| {
-            let frame = ReplayFrame::unscrolled(time_ns);
-            replay_display_list(
-                &tree,
-                &storage,
-                properties.root_group_color,
-                &frame,
-                ReplaySelection::default(),
-                painter,
-            );
+            let frame = ReplayFrame {
+                scroll_offsets: &scroll_offsets,
+                ..ReplayFrame::unscrolled(time_ns)
+            };
+            let selection = match &inside_context {
+                Some((inside_context, clips_left_to_composite)) => {
+                    painter.set_matrix(&inside_context.canvas_matrix());
+                    inside_context.replay_selection(clips_left_to_composite)
+                }
+                None => ReplaySelection::default(),
+            };
+            replay_display_list(&tree, &storage, properties.root_group_color, &frame, selection, painter);
         });
         Ok(success)
     }
@@ -598,7 +627,8 @@ impl compositor_web_content_server::Stub for MessagesFromWebContent<'_> {
         if !self.context_is_owned_by_sender(message.context_id)? {
             return Ok(());
         }
-        self.core.forget_layer_plan(message.context_id);
+        self.core
+            .update_context(message.context_id, ContextState::forget_layer_plan);
         if properties.compatible_visual_context_tree_structural_epoch != tree.structural_epoch {
             let _ = writeln!(
                 std::io::stderr(),
@@ -663,17 +693,17 @@ impl compositor_web_content_server::Stub for MessagesFromWebContent<'_> {
         if !self.core.install_display_list_update(
             message.context_id,
             Rc::new(display_list),
-            AccumulatedVisualContextTree::from_arc(tree),
+            tree,
             scroll_state_snapshot,
+            message.keyboard_scroll_state,
             self.now,
         ) {
             return Err(Misbehavior(DISPLAY_LIST_WITH_UNUSABLE_SCROLLING_STATE));
         }
         self.core
-            .take_layer_plan_of_installed_update(
-                message.context_id,
-                message.layer_plan.map(LayerPlanOnWire::into_received),
-            )
+            .update_context(message.context_id, |context| {
+                context.take_layer_plan_of_installed_update(message.layer_plan.map(LayerPlanOnWire::into_received))
+            })
             .map_err(misbehavior_of_layer_plan)?;
         self.core.keep_only_drawn_resources(message.context_id);
         if display_list_timing_enabled() {
@@ -700,7 +730,8 @@ impl compositor_web_content_server::Stub for MessagesFromWebContent<'_> {
         if !self.context_is_owned_by_sender(message.context_id)? {
             return Ok(());
         }
-        self.core.forget_layer_plan(message.context_id);
+        self.core
+            .update_context(message.context_id, ContextState::forget_layer_plan);
         let mut image_frame_ids = Vec::new();
         tree.for_each_effects_filter_image_frame_id(&mut |id| image_frame_ids.push(id));
         if !self
@@ -716,17 +747,16 @@ impl compositor_web_content_server::Stub for MessagesFromWebContent<'_> {
         }
         let tree_was_replaced = self.core.update_visual_context_tree(
             message.context_id,
-            AccumulatedVisualContextTree::from_arc(tree),
+            tree,
             scroll_state_snapshot,
             message.keyboard_scroll_state,
             self.now,
         );
         if tree_was_replaced {
             self.core
-                .take_layer_plan_of_installed_update(
-                    message.context_id,
-                    message.layer_plan.map(LayerPlanOnWire::into_received),
-                )
+                .update_context(message.context_id, |context| {
+                    context.take_layer_plan_of_installed_update(message.layer_plan.map(LayerPlanOnWire::into_received))
+                })
                 .map_err(misbehavior_of_layer_plan)?;
             self.core.keep_only_drawn_resources(message.context_id);
         }
@@ -747,17 +777,26 @@ impl compositor_web_content_server::Stub for MessagesFromWebContent<'_> {
         if !scroll_state_snapshot.has_only_finite_offsets() {
             return Err(Misbehavior("Invalid scroll state"));
         }
-        if self.context_is_owned_by_sender(message.context_id)? {
-            self.core
-                .update_scroll_state(message.context_id, scroll_state_snapshot, message.keyboard_scroll_state);
-            self.core
-                .take_layer_plan_of_scroll_state(
-                    message.context_id,
-                    message.layer_plan.map(LayerPlanOnWire::into_received),
-                )
-                .map_err(misbehavior_of_layer_plan)?;
+        if !self.context_is_owned_by_sender(message.context_id)? {
+            return Ok(());
         }
-        Ok(())
+        self.core.update_context(message.context_id, |context| {
+            if !context.update_scroll_state(
+                message.visual_context_tree_structural_epoch,
+                scroll_state_snapshot,
+                message.keyboard_scroll_state,
+            ) {
+                let _ = writeln!(
+                    std::io::stderr(),
+                    "Compositor: Dropping scroll state update built for another visual context tree (epoch {})",
+                    message.visual_context_tree_structural_epoch
+                );
+                return Ok(());
+            }
+            context
+                .take_layer_plan_of_scroll_state(message.layer_plan.map(LayerPlanOnWire::into_received))
+                .map_err(misbehavior_of_layer_plan)
+        })
     }
 
     fn invalidate_wheel_event_listener_state(
@@ -765,8 +804,9 @@ impl compositor_web_content_server::Stub for MessagesFromWebContent<'_> {
         message: InvalidateWheelEventListenerState,
     ) -> Result<(), Misbehavior> {
         if self.context_is_owned_by_sender(message.context_id)? {
-            self.core
-                .invalidate_wheel_event_listener_state(message.context_id, message.generation);
+            self.core.update_context(message.context_id, |context| {
+                context.invalidate_wheel_event_listener_state(message.generation);
+            });
         }
         Ok(())
     }
@@ -776,8 +816,9 @@ impl compositor_web_content_server::Stub for MessagesFromWebContent<'_> {
         message: InvalidateKeyboardScrollState,
     ) -> Result<InvalidateKeyboardScrollStateResponse, Misbehavior> {
         if self.context_is_owned_by_sender(message.context_id)? {
-            self.core
-                .invalidate_keyboard_scroll_state(message.context_id, message.generation);
+            self.core.update_context(message.context_id, |context| {
+                context.invalidate_keyboard_scroll_state(message.generation);
+            });
         }
         Ok(InvalidateKeyboardScrollStateResponse)
     }
@@ -844,8 +885,9 @@ impl compositor_web_content_server::Stub for MessagesFromWebContent<'_> {
         message: ScrollStateForTesting,
     ) -> Result<ScrollStateForTestingResponse, Misbehavior> {
         let scroll_state = if self.context_is_owned_by_sender(message.context_id)? {
-            self.core
-                .scroll_state_for_testing(message.context_id, message.stretched_scroller)
+            self.core.update_context(message.context_id, |context| {
+                context.scroll_state_for_testing(message.stretched_scroller)
+            })
         } else {
             String::new()
         };
@@ -886,7 +928,8 @@ impl compositor_web_content_server::Stub for MessagesFromWebContent<'_> {
         message: BeginInputTraceForTesting,
     ) -> Result<BeginInputTraceForTestingResponse, Misbehavior> {
         if self.context_is_owned_by_sender(message.context_id)? {
-            self.core.begin_input_trace_for_testing(message.context_id);
+            self.core
+                .update_context(message.context_id, |context| context.input_trace_mut().begin());
         }
         Ok(BeginInputTraceForTestingResponse)
     }
@@ -896,7 +939,8 @@ impl compositor_web_content_server::Stub for MessagesFromWebContent<'_> {
         message: ClearPerTestInputStateForTesting,
     ) -> Result<ClearPerTestInputStateForTestingResponse, Misbehavior> {
         if self.context_is_owned_by_sender(message.context_id)? {
-            self.core.clear_per_test_input_state_for_testing(message.context_id);
+            self.core
+                .update_context(message.context_id, ContextState::clear_per_test_input_state);
         }
         Ok(ClearPerTestInputStateForTestingResponse)
     }
@@ -906,7 +950,8 @@ impl compositor_web_content_server::Stub for MessagesFromWebContent<'_> {
         message: TakeInputTraceForTesting,
     ) -> Result<TakeInputTraceForTestingResponse, Misbehavior> {
         let records = if self.context_is_owned_by_sender(message.context_id)? {
-            self.core.take_input_trace_for_testing(message.context_id)
+            self.core
+                .update_context(message.context_id, |context| context.input_trace_mut().take())
         } else {
             Vec::new()
         };
@@ -918,11 +963,98 @@ impl compositor_web_content_server::Stub for MessagesFromWebContent<'_> {
         message: TakePendingAsyncScrollUpdates,
     ) -> Result<TakePendingAsyncScrollUpdatesResponse, Misbehavior> {
         let updates = if self.context_is_owned_by_sender(message.context_id)? {
-            self.core.take_pending_async_scroll_updates(message.context_id)
+            self.core
+                .update_context(message.context_id, ContextState::take_pending_async_scroll_updates)
         } else {
             PendingAsyncScrollUpdates::default()
         };
         Ok(TakePendingAsyncScrollUpdatesResponse { updates })
+    }
+
+    fn set_parent_context(&mut self, message: SetParentContext) -> Result<(), Misbehavior> {
+        if !self.context_is_owned_by_sender(message.context_id)? {
+            return Ok(());
+        }
+        if let Some(parent_context_id) = message.parent_context_id
+            && !self
+                .core
+                .context_can_be_nested_in(message.context_id, parent_context_id)
+        {
+            return Err(Misbehavior(
+                "WebContent nested a compositor context that cannot be nested",
+            ));
+        }
+        self.core
+            .set_parent_context(message.context_id, message.parent_context_id, self.now);
+        Ok(())
+    }
+
+    fn stop_presenting_to_client(&mut self, message: StopPresentingToClient) -> Result<(), Misbehavior> {
+        if self.context_is_owned_by_sender(message.context_id)? {
+            self.core.stop_presenting_to_client(message.context_id, self.now);
+        }
+        Ok(())
+    }
+
+    fn viewport_size_updated(
+        &mut self,
+        message: compositor_web_content_server::messages::ViewportSizeUpdated,
+    ) -> Result<(), Misbehavior> {
+        if !self.context_is_owned_by_sender(message.context_id)? {
+            return Ok(());
+        }
+        if !is_valid_device_pixel_ratio(message.device_pixel_ratio) {
+            return Err(Misbehavior("WebContent sent an invalid device pixel ratio"));
+        }
+        self.core.viewport_size_updated(
+            message.context_id,
+            message.viewport_size,
+            message.device_pixel_ratio,
+            message.window_resize_in_progress == WindowResizingInProgress::Yes,
+            self.now,
+        );
+        Ok(())
+    }
+
+    fn request_rendering_opportunity(&mut self, message: RequestRenderingOpportunity) -> Result<(), Misbehavior> {
+        if !self.context_is_owned_by_sender(message.context_id)? {
+            return Ok(());
+        }
+        if !message.maximum_frames_per_second.is_finite() || message.maximum_frames_per_second <= 0.0 {
+            return Err(Misbehavior("WebContent sent an invalid maximum frame rate"));
+        }
+        self.core
+            .request_rendering_opportunity(message.context_id, message.maximum_frames_per_second, self.now);
+        Ok(())
+    }
+
+    fn hurry_rendering_opportunity(&mut self, message: HurryRenderingOpportunity) -> Result<(), Misbehavior> {
+        if self.context_is_owned_by_sender(message.context_id)? {
+            self.core.hurry_rendering_opportunity(message.context_id, self.now);
+        }
+        Ok(())
+    }
+
+    fn present_frame(&mut self, message: PresentFrame) -> Result<(), Misbehavior> {
+        if self.context_is_owned_by_sender(message.context_id)? {
+            self.core
+                .present_frame_of_page(message.context_id, message.viewport_rect, self.now);
+        }
+        Ok(())
+    }
+}
+
+impl render_clock_server::Stub for MessagesFromWebContent<'_> {
+    fn request_clock_tick(&mut self, message: RequestClockTick) -> Result<(), Misbehavior> {
+        if !self.context_is_owned_by_sender(message.context_id)? {
+            return Ok(());
+        }
+        if !message.maximum_frames_per_second.is_finite() || message.maximum_frames_per_second <= 0.0 {
+            return Err(Misbehavior("WebContent sent an invalid maximum clock tick rate"));
+        }
+        self.core
+            .request_clock_tick(message.context_id, message.maximum_frames_per_second);
+        Ok(())
     }
 }
 
@@ -979,6 +1111,39 @@ impl compositor_presentation_server::Stub for MessagesFromPresentation<'_> {
             self.core
                 .handle_and_dispatch_mouse_event(message.context_id, message.event, self.now);
         }
+        Ok(())
+    }
+
+    fn presented_bitmap_ready_to_paint(&mut self, message: PresentedBitmapReadyToPaint) -> Result<(), Misbehavior> {
+        if self.core.is_bound_to(message.context_id, self.presentation_id) {
+            self.core
+                .presented_store_released(message.context_id, message.bitmap_id, self.now);
+        }
+        Ok(())
+    }
+
+    fn set_client_gpu_presentation_capability(
+        &mut self,
+        message: SetClientGpuPresentationCapability,
+    ) -> Result<(), Misbehavior> {
+        self.core.set_presentation_gpu_capability(
+            self.presentation_id,
+            message.supported,
+            message.adapter_luid,
+            self.now,
+        );
+        Ok(())
+    }
+
+    fn set_scrollbar_track_press_jumps(&mut self, message: SetScrollbarTrackPressJumps) -> Result<(), Misbehavior> {
+        self.core
+            .set_scrollbar_track_press_jumps(self.presentation_id, message.jumps, self.now);
+        Ok(())
+    }
+
+    fn set_scrollbars_always_shown(&mut self, message: SetScrollbarsAlwaysShown) -> Result<(), Misbehavior> {
+        self.core
+            .set_scrollbars_always_shown(self.presentation_id, message.always_shown, self.now);
         Ok(())
     }
 }
@@ -1043,6 +1208,68 @@ impl compositor_control_server::Stub for MessagesFromControl<'_> {
     fn commit_synchronized_resize(&mut self, message: CommitSynchronizedResize) -> Result<(), Misbehavior> {
         self.core
             .commit_synchronized_resize(message.remote_layer_id, message.token);
+        Ok(())
+    }
+
+    fn set_window_server_may_show_high_dynamic_range(
+        &mut self,
+        message: SetWindowServerMayShowHighDynamicRange,
+    ) -> Result<(), Misbehavior> {
+        self.core
+            .set_window_server_may_show_high_dynamic_range(message.may_show, self.now);
+        Ok(())
+    }
+
+    fn bind_presentation(&mut self, message: BindPresentation) -> Result<BindPresentationResponse, Misbehavior> {
+        self.core
+            .bind_presentation(message.context_id, PresentationId(message.presentation_id), self.now);
+        Ok(BindPresentationResponse)
+    }
+
+    fn viewport_size_updated(
+        &mut self,
+        message: compositor_control_server::messages::ViewportSizeUpdated,
+    ) -> Result<(), Misbehavior> {
+        if !is_valid_device_pixel_ratio(message.device_pixel_ratio) {
+            return Err(Misbehavior("Invalid device pixel ratio"));
+        }
+        self.core.viewport_size_updated(
+            message.context_id,
+            message.viewport_size,
+            message.device_pixel_ratio,
+            message.window_resize_in_progress == WindowResizingInProgress::Yes,
+            self.now,
+        );
+        Ok(())
+    }
+
+    fn set_ui_overlays(&mut self, message: SetUiOverlays) -> Result<(), Misbehavior> {
+        self.core
+            .set_ui_overlays(message.context_id, message.overlays, self.now);
+        Ok(())
+    }
+
+    fn set_display_metadata(&mut self, message: SetDisplayMetadata) -> Result<(), Misbehavior> {
+        if !message.refresh_rate.is_finite() || message.refresh_rate <= 0.0 {
+            return Err(Misbehavior("Invalid display refresh rate"));
+        }
+        self.core
+            .set_display_metadata(message.context_id, message.display_id, message.refresh_rate, self.now);
+        Ok(())
+    }
+
+    fn set_context_presents_from_cpu_memory(
+        &mut self,
+        message: SetContextPresentsFromCpuMemory,
+    ) -> Result<(), Misbehavior> {
+        self.core
+            .set_presents_from_cpu_memory(message.context_id, message.presents_from_cpu_memory, self.now);
+        Ok(())
+    }
+
+    fn set_context_scales_frames_to_fit(&mut self, message: SetContextScalesFramesToFit) -> Result<(), Misbehavior> {
+        self.core
+            .set_scales_frames_to_fit(message.context_id, message.scales_frames_to_fit, self.now);
         Ok(())
     }
 }

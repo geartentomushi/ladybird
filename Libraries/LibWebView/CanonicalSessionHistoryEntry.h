@@ -35,6 +35,10 @@ struct PopulatedDocument {
     NonnullRefPtr<CanonicalDocument> document;
     // The origin of a document the hosting process creates for inline content in place of the response.
     Optional<URL::Origin> inline_content_origin {};
+    // The origin of the PDF viewer, if the hosting process may show the response in it.
+    Optional<URL::Origin> pdf_viewer_origin {};
+    // Whether the UI process accepted the hosting process's report of an origin of its own for the document.
+    bool reported_an_origin_of_its_own { false };
 };
 
 // https://html.spec.whatwg.org/multipage/browsing-the-web.html#document-state-2
@@ -75,9 +79,8 @@ public:
     Utf16String navigable_target_name;
     Vector<CanonicalNestedHistory> nested_histories;
 
-    // Saved root used when repopulating this document state.
-    // The renderer can report entry URLs, but cannot supply this root.
-    Optional<LocalFileRoot> local_file_root;
+    // Whether the UI process populated local file content for this document state.
+    bool held_local_file_content { false };
 
 private:
     explicit CanonicalDocumentState(Web::HTML::CrossProcessId);

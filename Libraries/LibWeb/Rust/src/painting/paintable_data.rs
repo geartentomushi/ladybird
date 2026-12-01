@@ -17,6 +17,8 @@ pub enum PaintableFlag {
     VerticalScrollbarHidden = 1 << 2,
     InLaterContainingBlockFragment = 1 << 3,
     HasLaterBoxFragments = 1 << 4,
+    /// An SVG mask or clip path of the box covers no area, which leaves nothing of the box.
+    HiddenByEmptySvgMaskOrClip = 1 << 5,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -111,6 +113,7 @@ pub struct FfiSearchTextRange {
     pub start_offset: usize,
     pub end_offset: usize,
     pub is_current: bool,
+    pub is_painted_over_dim: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -199,6 +202,17 @@ pub struct PaintableSideData {
     // paints a different selection of fragments than before.
     pub(crate) fragment_ownership_before_recommit:
         Option<std::sync::Arc<crate::painting::fragment_ownership::FragmentOwnershipFilter>>,
+}
+
+impl PaintableSideData {
+    pub(crate) fn is_default(&self) -> bool {
+        // NB: Every field is named, so one added later has to say here what its default is.
+        let Self {
+            overflow_style,
+            fragment_ownership_before_recommit,
+        } = self;
+        overflow_style.is_none() && fragment_ownership_before_recommit.is_none()
+    }
 }
 
 #[derive(Clone)]
