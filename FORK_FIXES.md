@@ -118,6 +118,11 @@ Status tags:
 - **Why it existed**: Row track sizing did not include the baseline shim (extra space needed to line up baselines across items in the same row).
 - **Fix**: Included baseline alignment shims when computing grid row track sizes.
 
+### [PR #40](https://github.com/geartentomushi/ladybird/pull/40) — Improve short final lines with `text-wrap: pretty` *(Active)*
+- **Issue**: Paragraphs using `text-wrap: pretty` still ended with abrupt, very short last lines.
+- **Why it existed**: Ladybird understood the CSS `text-wrap: pretty` setting but used its normal greedy line-wrapping rules.
+- **Fix**: Tried moving text from the previous line when that makes the last line less abrupt without adding an extra line or overflowing.
+
 ### Commits `4168eb6fca` & `5617099320` — Test coverage for WebKit clip and font-feature aliases *(Active)*
 - **Issue**: Needed regression coverage to ensure `-webkit-background-clip` and `-webkit-font-feature-settings` aliases render properly.
 - **Why it existed**: Alias rendering behavior lacked dedicated ref/text tests.

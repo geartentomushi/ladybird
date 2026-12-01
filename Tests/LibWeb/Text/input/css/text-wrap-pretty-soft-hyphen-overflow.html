@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<style>
+    @font-face { font-family: Lato; src: url("../../../Assets/Lato-Bold.ttf"); }
+    div { width: 53px; font: 20px/24px Lato; }
+    #pretty { text-wrap: pretty; }
+</style>
+<script>
+    promiseTest(async () => {
+        await document.fonts.load("20px Lato");
+        for (const id of ["auto", "pretty"]) {
+            const box = document.createElement("div");
+            box.id = id;
+            box.append("www\u00adi", " i");
+            document.body.append(box);
+            const range = document.createRange();
+            range.selectNodeContents(box);
+            const rect = box.getBoundingClientRect();
+            println(`${id}: ${rect.height / 24} lines, ${[...range.getClientRects()].every(r => r.right <= rect.right) ? "fits" : "overflows"}`);
+        }
+    });
+</script>

@@ -256,6 +256,7 @@ struct UnplacedBlockLevelBox {
 }
 
 /// The floats and margins of a block formatting context before finding where lines break changes them.
+#[derive(Clone)]
 pub(crate) struct StateBeforeFindingLineBreaks {
     float_count: usize,
     bands: SmallVec<[FloatBand; 4]>,
