@@ -152,6 +152,11 @@ Status tags:
 - **Why it existed**: Canceled provisional transitions (including on pseudo-elements) were still published after the transition decision, causing style stabilization to loop or hit an assertion.
 - **Fix**: Stopped publishing canceled provisional transitions once the transition decision is made and added crash tests for both elements and pseudo-elements.
 
+### [PR #39](https://github.com/geartentomushi/ladybird/pull/39) — Reduce selector checks on Rakuten *(Active)*
+- **Issue**: Rakuten took noticeably longer to load in Ladybird.
+- **Why it existed**: As the page added or removed elements, Ladybird checked thousands of CSS `:has()` conditions, including many the change could not affect.
+- **Fix**: Use features such as the changed elements' classes to narrow the checks, and still scan all conditions when needed.
+
 ---
 
 ## Loading, Compatibility & Web APIs
