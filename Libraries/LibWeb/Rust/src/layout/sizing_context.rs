@@ -3766,7 +3766,7 @@ impl<'pass, 'container> SizingContext<'pass, 'container> {
         let shape = self
             .child_run_shapes
             .and_then(|child_run_shapes| child_run_shapes.child_run_shape_at(node, inline_size, constraints))
-            .unwrap_or_else(|| self.normal_layout_measurement_shape(node, inline_size, constraints));
+            .unwrap_or_else(|| self.normal_layout_measurement_shape(node, inline_size, None, constraints));
         (!formatting_context::shape_would_reuse_stored_run(&self.pass, &shape)).then_some(shape)
     }
 
@@ -3774,23 +3774,28 @@ impl<'pass, 'container> SizingContext<'pass, 'container> {
         &self,
         node: Node,
         inline_size: CssPixels,
+        block_size: Option<CssPixels>,
         constraints: ContainingBlockConstraints,
     ) -> formatting_context::ChildRunShape {
         let mut root = used_values::cells_before_sizing(&self.pass, node, constraints);
-        root.has_definite_block_size = false;
+        root.has_definite_block_size = block_size.is_some();
+        if let Some(block_size) = block_size {
+            root.set_content_block_size(block_size);
+        }
         root.set_content_inline_size(inline_size);
         let mut input = LayoutInput::new(
             AvailableSpace {
                 inline_size: AvailableSize::definite(inline_size),
-                block_size: AvailableSize::Indefinite,
+                block_size: block_size.map_or(AvailableSize::Indefinite, AvailableSize::definite),
             },
             constraints,
             ParticipationInParentFormattingContext::Root,
         );
-        input.sizing.root_is_measured_for_its_content_block_size = matches!(
-            formatting_context::independent_formatting_context_type(node, &self.pass),
-            formatting_context::FormattingContextType::Flex | formatting_context::FormattingContextType::Grid
-        );
+        input.sizing.root_is_measured_for_its_content_block_size = block_size.is_none()
+            && matches!(
+                formatting_context::independent_formatting_context_type(node, &self.pass),
+                formatting_context::FormattingContextType::Flex | formatting_context::FormattingContextType::Grid
+            );
         formatting_context::ChildRunShape::of_measurement_root(&self.pass, node, root, input)
     }
 
@@ -3802,18 +3807,22 @@ impl<'pass, 'container> SizingContext<'pass, 'container> {
     ) -> formatting_context::ChildLayoutResult {
         formatting_context::lay_out_shape_for_its_result(
             self.pass,
-            self.normal_layout_measurement_shape(node, inline_size, constraints),
+            self.normal_layout_measurement_shape(node, inline_size, None, constraints),
         )
     }
 
-    /// The automatic content block size and the baselines of the contents a box has when laid out at `inline_size`.
+    /// The automatic content block size and the baselines of a box laid out at the given sizes.
     pub(crate) fn measure_content_block_size_and_baselines(
         &self,
         node: Node,
         inline_size: CssPixels,
+        block_size: Option<CssPixels>,
         constraints: ContainingBlockConstraints,
     ) -> (CssPixels, formatting_context::DerivedBaselines) {
-        let result = self.measure_block_size_with_normal_layout(node, inline_size, constraints);
+        let result = formatting_context::lay_out_shape_for_its_result(
+            self.pass,
+            self.normal_layout_measurement_shape(node, inline_size, block_size, constraints),
+        );
         (result.automatic_content_block_size, result.baselines)
     }
 
