@@ -2,3 +2,5 @@ flex: row 140, baselines 56, 56
 grid: row 140, baselines 56, 56
 flex-compact: row 100, baselines 56, 56
 grid-compact: row 100, baselines 56, 56
+flex-border-box: row 145.5, baselines 61.5, 61.5
+grid-border-box: row 145.5, baselines 61.5, 61.5

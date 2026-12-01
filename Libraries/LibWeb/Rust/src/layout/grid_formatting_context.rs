@@ -5855,9 +5855,7 @@ impl<'pass> GridFormattingContext<'pass> {
             && (display.is_flex_inside() || display.is_grid_inside())
         {
             let preferred = self.preferred_size(item, Axis::Row);
-            if metrics.has_definite_block_size {
-                Some(metrics.content_block_size)
-            } else if preferred.is_length_percentage() && !preferred.contains_percentage() {
+            if preferred.is_length_percentage() && !preferred.contains_percentage() {
                 let size = self.sizing().calculate_inner_size_for_property(
                     sizing_context::SizedBox::new(item.box_, &metrics),
                     Axis::Row.sizing_axis(),
@@ -5867,6 +5865,8 @@ impl<'pass> GridFormattingContext<'pass> {
                 );
                 metrics.set_content_block_size(self.clamp_to_block_size_limits(item, size));
                 metrics.has_definite_block_size = true;
+                Some(metrics.content_block_size)
+            } else if metrics.has_definite_block_size {
                 Some(metrics.content_block_size)
             } else {
                 None

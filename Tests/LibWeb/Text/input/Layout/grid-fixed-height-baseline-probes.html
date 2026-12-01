@@ -7,12 +7,15 @@
     .grid { display: grid; align-content: center; height: 100px; }
     .peer { height: 100px; padding-top: 30px; }
     .compact .peer { height: 40px; }
+    .border-box > :first-child { box-sizing: border-box; width: 65px; padding: 20% 0 10%; border: 3px solid; }
     .marker { display: inline-block; width: 1px; height: 1px; }
 </style>
 <div class="outer" id="flex"><div class="flex"><div>X<i class="marker"></i></div></div><div class="peer">X<i class="marker"></i></div></div>
 <div class="outer" id="grid"><div class="grid"><div>X<i class="marker"></i></div></div><div class="peer">X<i class="marker"></i></div></div>
 <div class="outer compact" id="flex-compact"><div class="flex"><div>X<i class="marker"></i></div></div><div class="peer">X<i class="marker"></i></div></div>
 <div class="outer compact" id="grid-compact"><div class="grid"><div>X<i class="marker"></i></div></div><div class="peer">X<i class="marker"></i></div></div>
+<div class="outer border-box" id="flex-border-box"><div class="flex"><div>X<i class="marker"></i></div></div><div class="peer">X<i class="marker"></i></div></div>
+<div class="outer border-box" id="grid-border-box"><div class="grid"><div>X<i class="marker"></i></div></div><div class="peer">X<i class="marker"></i></div></div>
 <script>
     asyncTest(async done => {
         await document.fonts.load("20px Ahem");
