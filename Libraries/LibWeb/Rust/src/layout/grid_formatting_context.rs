@@ -5845,15 +5845,43 @@ impl<'pass> GridFormattingContext<'pass> {
     /// The distance from the start of the item's grid area to its alignment baseline, as the item would be laid out at
     /// the start of its area once the columns are sized.
     fn item_row_baseline_for_track_sizing(&self, item: GridItem) -> CssPixels {
-        let metrics = self.cells_of(item);
+        let mut metrics = self.cells_of(item);
         let collapsed = metrics.uses_collapsing_borders_model;
-        let (measured_content_block_size, content_baselines) = if self.item_establishes_orthogonal_flow(item) {
+        let constraints = self.intrinsic_contribution_constraints(item, Axis::Row);
+        let display = self.item_facts(item).display();
+        let is_orthogonal = self.item_establishes_orthogonal_flow(item);
+        let probe_block_size = if !is_orthogonal
+            && !self.grid_item_is_subgridded(item, Axis::Row)
+            && (display.is_flex_inside() || display.is_grid_inside())
+        {
+            let preferred = self.preferred_size(item, Axis::Row);
+            if preferred.is_length_percentage() && !preferred.contains_percentage() {
+                let size = self.sizing().calculate_inner_size_for_property(
+                    sizing_context::SizedBox::new(item.box_, &metrics),
+                    Axis::Row.sizing_axis(),
+                    SizingProperty::Height,
+                    self.item_available_space(item),
+                    constraints,
+                );
+                metrics.set_content_block_size(self.clamp_to_block_size_limits(item, size));
+                metrics.has_definite_block_size = true;
+                Some(metrics.content_block_size)
+            } else if metrics.has_definite_block_size {
+                Some(metrics.content_block_size)
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        let (measured_content_block_size, content_baselines) = if is_orthogonal {
             (self.min_content_size(item, Axis::Row), DerivedBaselines::default())
         } else {
             self.sizing().measure_content_block_size_and_baselines(
                 item.box_,
                 self.item_available_space(item).inline_size.to_px_or_zero(),
-                self.intrinsic_contribution_constraints(item, Axis::Row),
+                probe_block_size,
+                constraints,
             )
         };
         // NB: A replaced box has no content to measure, so its natural block size is its content size.

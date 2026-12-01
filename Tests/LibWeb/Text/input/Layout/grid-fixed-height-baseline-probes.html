@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<style>
+    @font-face { font-family: Ahem; src: url("../../../Ref/data/fonts/Ahem.ttf"); }
+    .outer { display: grid; grid-template-columns: repeat(2, 110px); align-items: baseline; font: 20px/1 Ahem; }
+    .flex { display: flex; align-items: center; height: 100px; }
+    .grid { display: grid; align-content: center; height: 100px; }
+    .peer { height: 100px; padding-top: 30px; }
+    .compact .peer { height: 40px; }
+    .border-box > :first-child { box-sizing: border-box; width: 65px; padding: 20% 0 10%; border: 3px solid; }
+    .marker { display: inline-block; width: 1px; height: 1px; }
+</style>
+<div class="outer" id="flex"><div class="flex"><div>X<i class="marker"></i></div></div><div class="peer">X<i class="marker"></i></div></div>
+<div class="outer" id="grid"><div class="grid"><div>X<i class="marker"></i></div></div><div class="peer">X<i class="marker"></i></div></div>
+<div class="outer compact" id="flex-compact"><div class="flex"><div>X<i class="marker"></i></div></div><div class="peer">X<i class="marker"></i></div></div>
+<div class="outer compact" id="grid-compact"><div class="grid"><div>X<i class="marker"></i></div></div><div class="peer">X<i class="marker"></i></div></div>
+<div class="outer border-box" id="flex-border-box"><div class="flex"><div>X<i class="marker"></i></div></div><div class="peer">X<i class="marker"></i></div></div>
+<div class="outer border-box" id="grid-border-box"><div class="grid"><div>X<i class="marker"></i></div></div><div class="peer">X<i class="marker"></i></div></div>
+<script>
+    asyncTest(async done => {
+        await document.fonts.load("20px Ahem");
+        for (const grid of document.querySelectorAll(".outer")) {
+            const row = grid.getBoundingClientRect();
+            const baselines = Array.from(grid.querySelectorAll(".marker"), marker => marker.getBoundingClientRect().bottom - row.top);
+            println(`${grid.id}: row ${row.height}, baselines ${baselines.join(", ")}`);
+        }
+        done();
+    });
+</script>
