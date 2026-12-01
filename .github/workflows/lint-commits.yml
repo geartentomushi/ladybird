@@ -18,7 +18,7 @@ jobs:
     steps:
       - name: Lint fork PR commits with base rules
         if: github.event_name == 'pull_request'
-        uses: actions/github-script@v9
+        uses: actions/github-script@v9.0.0
         with:
           script: |
             const { spawnSync } = require("node:child_process");
