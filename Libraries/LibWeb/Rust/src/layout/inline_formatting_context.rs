@@ -2482,13 +2482,16 @@ impl<'context> InlineFormattingContext<'context> {
     /// Whether text-wrap-style: balance balances the lines of this context. Lines are only balanced while finding where
     /// they break leaves the rest of the layout alone, so not with block-level boxes among them, and not when they are
     /// clamped or fragmented.
-    fn balances_lines(
+    fn can_optimize_line_breaks(
         &self,
         iterator: &inline_level_iterator::InlineLevelIterator,
         fragmentation: Option<&fragmentation::LineRootFragmentation>,
     ) -> bool {
         let style = self.style(self.containing_block);
-        if style.text_wrap_style() != text_wrap_style::BALANCE || style.text_wrap_mode() != text_wrap_mode::WRAP {
+        let wrap_style = style.text_wrap_style();
+        if !matches!(wrap_style, text_wrap_style::BALANCE | text_wrap_style::PRETTY)
+            || style.text_wrap_mode() != text_wrap_mode::WRAP
+        {
             return false;
         }
         if self.parent.has_line_clamp()
@@ -2504,9 +2507,13 @@ impl<'context> InlineFormattingContext<'context> {
         }
         // NB: Floats are laid out ahead of the lines, before the floats ahead of them are placed, so not the ones whose
         //     stretch inline size avoids those floats.
+        if wrap_style == text_wrap_style::PRETTY && self.parent.floating_box_count() != 0 {
+            return false;
+        }
         iterator.items().iter().all(|item| {
             item.type_.stays_on_lines()
-                || (item.type_ == inline_level_iterator::ItemType::FloatingElement
+                || (wrap_style == text_wrap_style::BALANCE
+                    && item.type_ == inline_level_iterator::ItemType::FloatingElement
                     && !self.style(item.node).width().is_stretch())
         })
     }
@@ -2556,7 +2563,11 @@ impl<'context> InlineFormattingContext<'context> {
     // Groups of lines separated by a forced line break are processed separately.
     /// The inline size taken off the available inline size of each line of each group to balance them, if they are
     /// balanced. Leaving each line of a group the same space unused balances the space that remains on them.
-    fn balancing_reductions(&self, iterator: &inline_level_iterator::InlineLevelIterator) -> Vec<Option<CssPixels>> {
+    fn wrap_reductions(
+        &self,
+        iterator: &inline_level_iterator::InlineLevelIterator,
+        pretty: bool,
+    ) -> Vec<Option<line_builder::WrapReduction>> {
         let items = iterator.items();
         let group_ends: Vec<usize> = items
             .iter()
@@ -2566,7 +2577,7 @@ impl<'context> InlineFormattingContext<'context> {
             .chain(std::iter::once(items.len()))
             .collect();
         let state = self.state_before_finding_line_breaks();
-        let mut line_builder = line_builder::LineBuilder::new_for_finding_balanced_line_breaks(self);
+        let mut line_builder = line_builder::LineBuilder::new_for_finding_line_breaks(self);
         let mut reductions = Vec::new();
         let mut group_start = 0;
         for (group_index, &group_end) in group_ends.iter().enumerate() {
@@ -2574,20 +2585,20 @@ impl<'context> InlineFormattingContext<'context> {
             let look_ahead_end = group_ends
                 .get(group_index + 1)
                 .map_or(items.len(), |&next_group_end| (next_group_end + 1).min(items.len()));
-            let reduction = self.balancing_reduction_of_group(
-                iterator,
-                group_start..group_end,
-                look_ahead_end,
-                &line_builder,
-                &reductions,
-            );
+            let group = group_start..group_end;
+            let reduction = if pretty {
+                self.pretty_reduction_of_group(iterator, group, look_ahead_end, &line_builder)
+            } else {
+                self.balancing_reduction_of_group(iterator, group, look_ahead_end, &line_builder)
+                    .map(line_builder::WrapReduction::Group)
+            };
             reductions.push(reduction);
             if group_end == items.len() {
                 break;
             }
             // NB: Break the group and the forced break after it into lines as balanced, so that the lines of the next
             //     group are tried from where they start.
-            line_builder.set_balancing_reductions(reductions.clone());
+            line_builder.set_trial_wrap_reduction(reduction);
             let mut group_items = iterator.duplicate(group_start..group_end + 1, look_ahead_end);
             let item_count = group_items.items().len();
             self.break_items_into_lines(&mut group_items, &mut line_builder, item_count, None, None, None);
@@ -2598,6 +2609,144 @@ impl<'context> InlineFormattingContext<'context> {
         reductions
     }
 
+    fn pretty_reduction_of_group<'builder>(
+        &'builder self,
+        iterator: &inline_level_iterator::InlineLevelIterator,
+        group: std::ops::Range<usize>,
+        look_ahead_end: usize,
+        line_builder_at_group_start: &line_builder::LineBuilder<'builder, 'context>,
+    ) -> Option<line_builder::WrapReduction> {
+        let group_state = self.state_before_finding_line_breaks();
+        let group_line_start = self.current_line_start.get();
+        let group_line = self.line_data().line_boxes.len() - 1;
+        let first_changed_line = group_line.saturating_sub(1);
+        let original_lines = self.line_data().line_boxes[first_changed_line..].to_vec();
+        let mut checkpoints = std::collections::VecDeque::with_capacity(4);
+        let mut builder = line_builder_at_group_start.clone();
+        builder.set_trial_wrap_reduction(None);
+        let mut group_items = iterator.duplicate(group.clone(), look_ahead_end);
+        let item_count = group_items.items().len();
+        self.break_items_into_lines_with_float_fitting(
+            &mut group_items,
+            &mut builder,
+            item_count,
+            None,
+            None,
+            None,
+            InlineItemRunState::new(),
+            false,
+            Some(&mut checkpoints),
+        );
+        let (end, [penultimate, last]) = self.last_line_sizes(group_line);
+        let line_count = end - group_line;
+        let available = self.input.available_space.inline_size.to_px_or_zero();
+        let best =
+            if line_count >= 2 && last > CssPixels::default() && last * 2 < penultimate && penultimate <= available {
+                let index = end - 2;
+                // Resume before the penultimate line: an item can both reach that line and check how much fits on it.
+                let checkpoint = checkpoints
+                    .into_iter()
+                    .rfind(|checkpoint| checkpoint.line_index < index);
+                let find_line_breaks = |reduction| {
+                    if let Some(checkpoint) = &checkpoint {
+                        self.resume_pretty_trial(iterator, &group, look_ahead_end, item_count, checkpoint, reduction)
+                    } else {
+                        let mut data = self.line_data_mut();
+                        data.line_boxes.truncate(first_changed_line);
+                        data.line_boxes.extend(original_lines.iter().cloned());
+                        drop(data);
+                        self.restore_state_after_finding_line_breaks(group_state.clone());
+                        self.current_line_start.set(group_line_start);
+                        let mut builder = line_builder_at_group_start.clone();
+                        builder.set_trial_wrap_reduction(Some(reduction));
+                        let mut items = iterator.duplicate(group.clone(), look_ahead_end);
+                        self.break_items_into_lines(&mut items, &mut builder, item_count, None, None, None);
+                        self.last_line_sizes(group_line)
+                    }
+                };
+
+                let mut low = available - penultimate;
+                let mut high = available - last;
+                let mut best = None;
+                let pixel = CssPixels::from_integer(1);
+                while high - low > pixel {
+                    let amount = low + (high - low) / 2;
+                    let reduction = line_builder::WrapReduction::Line { index, amount };
+                    let (new_end, [new_penultimate, new_last]) = find_line_breaks(reduction);
+                    if new_end == end && new_last <= last {
+                        low = amount;
+                    } else {
+                        high = amount;
+                        if new_end == end
+                            && new_penultimate.max(new_last) <= available
+                            && new_penultimate.min(new_last) > last
+                        {
+                            best = Some(reduction);
+                        }
+                    }
+                }
+                best
+            } else {
+                None
+            };
+        let mut data = self.line_data_mut();
+        data.line_boxes.truncate(first_changed_line);
+        data.line_boxes.extend(original_lines);
+        drop(data);
+        self.current_line_start.set(group_line_start);
+        self.restore_state_after_finding_line_breaks(group_state);
+        best
+    }
+
+    fn resume_pretty_trial<'builder>(
+        &'builder self,
+        iterator: &inline_level_iterator::InlineLevelIterator,
+        group: &std::ops::Range<usize>,
+        look_ahead_end: usize,
+        item_count: usize,
+        checkpoint: &PrettyTrialCheckpoint<'builder, 'context>,
+        reduction: line_builder::WrapReduction,
+    ) -> (usize, [CssPixels; 2]) {
+        let mut data = self.line_data_mut();
+        data.line_boxes.truncate(checkpoint.line_index.saturating_sub(1));
+        data.line_boxes.extend(checkpoint.lines.iter().cloned());
+        drop(data);
+        self.restore_state_after_finding_line_breaks(checkpoint.state.clone());
+        self.current_line_start.set(checkpoint.line_start);
+        let mut builder = checkpoint.builder.clone();
+        builder.set_trial_wrap_reduction(Some(reduction));
+        let mut items = iterator.duplicate(group.start + checkpoint.item_index..group.end, look_ahead_end);
+        self.break_items_into_lines_with_float_fitting(
+            &mut items,
+            &mut builder,
+            item_count,
+            None,
+            None,
+            None,
+            checkpoint.item_state,
+            false,
+            None,
+        );
+        self.last_line_sizes(checkpoint.line_index)
+    }
+
+    fn last_line_sizes(&self, first_line_index: usize) -> (usize, [CssPixels; 2]) {
+        let mut data = self.line_data_mut();
+        let lines = &mut data.line_boxes;
+        let mut end = lines.len();
+        while end > first_line_index && lines[end - 1].is_empty() {
+            end -= 1;
+        }
+        let mut sizes = [CssPixels::default(); 2];
+        if end - first_line_index >= 2 {
+            for (line, size) in lines[end - 2..end].iter_mut().zip(&mut sizes) {
+                line.trim_trailing_whitespace();
+                *size = line.inline_length;
+            }
+        }
+        (end, sizes)
+    }
+
     /// The inline size taken off the available inline size of each line of the items in `group` to balance them:
     /// found by bisecting down to a pixel, it breaks the items into as many lines as the available inline size does.
     fn balancing_reduction_of_group<'builder>(
@@ -2606,7 +2755,6 @@ impl<'context> InlineFormattingContext<'context> {
         group: std::ops::Range<usize>,
         look_ahead_end: usize,
         line_builder_at_group_start: &line_builder::LineBuilder<'builder, 'context>,
-        reductions_of_previous_groups: &[Option<CssPixels>],
     ) -> Option<CssPixels> {
         // INTEROP: Only balance up to 6 lines, since each try breaks all of the lines again.
         const MAXIMUM_LINE_COUNT: usize = 6;
@@ -2624,11 +2772,10 @@ impl<'context> InlineFormattingContext<'context> {
                 group.clone(),
                 look_ahead_end,
                 line_builder_at_group_start,
-                reductions_of_previous_groups,
-                reduction,
+                Some(line_builder::WrapReduction::Group(reduction)),
             )
         };
-        let (line_count, inline_size_of_lines) = find_line_breaks(CssPixels::default());
+        let (line_count, inline_size_of_lines, _) = find_line_breaks(CssPixels::default());
         if line_count <= 1 || line_count > MAXIMUM_LINE_COUNT {
             return None;
         }
@@ -2655,18 +2802,15 @@ impl<'context> InlineFormattingContext<'context> {
         group: std::ops::Range<usize>,
         look_ahead_end: usize,
         line_builder_at_group_start: &line_builder::LineBuilder<'builder, 'context>,
-        reductions_of_previous_groups: &[Option<CssPixels>],
-        reduction: CssPixels,
-    ) -> (usize, CssPixels) {
+        reduction: Option<line_builder::WrapReduction>,
+    ) -> (usize, CssPixels, [CssPixels; 2]) {
         let state = self.state_before_finding_line_breaks();
         // NB: The lines of the group start with the current line, and breaking it can change the line before it.
         let first_line_index = self.line_data().line_boxes.len() - 1;
         let first_changed_line_index = first_line_index.saturating_sub(1);
         let lines_before_breaking = self.line_data().line_boxes[first_changed_line_index..].to_vec();
         let mut line_builder = line_builder_at_group_start.clone();
-        let mut reductions = reductions_of_previous_groups.to_vec();
-        reductions.push(Some(reduction));
-        line_builder.set_balancing_reductions(reductions);
+        line_builder.set_trial_wrap_reduction(reduction);
         let mut group_items = iterator.duplicate(group, look_ahead_end);
         let item_count = group_items.items().len();
         self.break_items_into_lines(&mut group_items, &mut line_builder, item_count, None, None, None);
@@ -2682,11 +2826,16 @@ impl<'context> InlineFormattingContext<'context> {
                 line.trim_trailing_whitespace();
                 sum + line.inline_length
             });
+        let last_line_sizes = if end - first_line_index >= 2 {
+            [lines[end - 2].inline_length, lines[end - 1].inline_length]
+        } else {
+            [CssPixels::default(); 2]
+        };
         lines.truncate(first_changed_line_index);
         lines.extend(lines_before_breaking);
         drop(data);
         self.restore_state_after_finding_line_breaks(state);
-        (end - first_line_index, inline_size_of_lines)
+        (end - first_line_index, inline_size_of_lines, last_line_sizes)
     }
 
     /// The state of this context and its parent that breaking items into lines changes beyond the lines.
@@ -2739,6 +2888,7 @@ impl<'context> InlineFormattingContext<'context> {
                 None,
                 item_state,
                 true,
+                None,
             );
             trial.update_last_line(false);
             let refit = trial.float_refit();
@@ -2777,11 +2927,9 @@ impl<'context> InlineFormattingContext<'context> {
             pending_resume_offset,
             line_limit,
             consumed_item_nodes,
-            InlineItemRunState {
-                collapsed_whitespace_node: NodeSlotId::INVALID,
-                ..Default::default()
-            },
+            InlineItemRunState::new(),
             false,
+            None,
         )
     }
 
@@ -2798,6 +2946,7 @@ impl<'context> InlineFormattingContext<'context> {
         mut consumed_item_nodes: Option<Vec<(usize, Node)>>,
         mut item_state: InlineItemRunState,
         float_fit_trial: bool,
+        mut pretty_checkpoints: Option<&mut std::collections::VecDeque<PrettyTrialCheckpoint<'builder, 'context>>>,
     ) -> BrokenLines<'builder, 'context> {
         let shares_items = iterator.shares_items();
         let mut absolute_boxes = Vec::new();
@@ -2819,6 +2968,27 @@ impl<'context> InlineFormattingContext<'context> {
             if line_limit.as_mut().is_some_and(|limit| limit.is_reached(self)) {
                 stopped_at_line_limit = true;
                 break;
+            }
+            if let Some(checkpoints) = pretty_checkpoints.as_mut() {
+                let data = self.line_data();
+                let line_index = data.line_boxes.len() - 1;
+                if checkpoints
+                    .back()
+                    .is_none_or(|checkpoint| checkpoint.line_index != line_index)
+                {
+                    if checkpoints.len() == 4 {
+                        checkpoints.pop_front();
+                    }
+                    checkpoints.push_back(PrettyTrialCheckpoint {
+                        line_index,
+                        lines: data.line_boxes[line_index.saturating_sub(1)..].to_vec(),
+                        line_start: self.current_line_start.get(),
+                        builder: line_builder.clone(),
+                        item_index: item_count - iterator.items().len(),
+                        item_state,
+                        state: self.state_before_finding_line_breaks(),
+                    });
+                }
             }
             let Some(mut item) = iterator.next() else {
                 break;
@@ -3304,11 +3474,11 @@ impl<'context> InlineFormattingContext<'context> {
                     .iter()
                     .all(|item| item.type_ != inline_level_iterator::ItemType::BlockLevelBox),
         );
-        let balances_lines = self.balances_lines(&iterator, fragmentation.as_ref());
+        let optimizes_line_breaks = self.can_optimize_line_breaks(&iterator, fragmentation.as_ref());
         // NB: A reused first line box keeps the outside marker it was laid out with.
         let (reused_lines, reused_item_count) = if self.parent.has_line_clamp()
             || resume.is_some()
-            || balances_lines
+            || optimizes_line_breaks
             || self.parent.pending_outside_marker_line().is_some()
             || self.facts(self.containing_block).is_list_item_box()
         {
@@ -3387,9 +3557,12 @@ impl<'context> InlineFormattingContext<'context> {
         let preceding_break = resumes_after_forced_break.then(|| iterator.items()[start_item_index - 1].node);
         iterator.skip_items(start_item_index);
         // NB: Trials to balance the lines move the start of the current line, so balance before the lines start.
-        let balancing_reductions = if balances_lines {
-            self.lay_out_floats_ahead_of_lines(&iterator);
-            self.balancing_reductions(&iterator)
+        let wrap_reductions = if optimizes_line_breaks {
+            let pretty = self.style(self.containing_block).text_wrap_style() == text_wrap_style::PRETTY;
+            if !pretty {
+                self.lay_out_floats_ahead_of_lines(&iterator);
+            }
+            self.wrap_reductions(&iterator, pretty)
         } else {
             Vec::new()
         };
@@ -3405,7 +3578,7 @@ impl<'context> InlineFormattingContext<'context> {
         } else {
             line_builder::LineBuilder::new_after_reused_lines(self)
         };
-        line_builder.set_balancing_reductions(balancing_reductions);
+        line_builder.set_wrap_reductions(wrap_reductions);
 
         let mut floating_boxes_after_clamp_point = Vec::new();
         let floating_box_count_before_lines = self.parent.floating_box_count();
@@ -4186,6 +4359,7 @@ impl<'context> InlineFormattingContext<'context> {
 }
 
 /// The state of an inline formatting context and its parent that breaking items into lines changes beyond the lines.
+#[derive(Clone)]
 struct StateBeforeFindingLineBreaks {
     parent: block_formatting_context::StateBeforeFindingLineBreaks,
     block_axis_float_clearance: CssPixels,
@@ -4200,6 +4374,25 @@ struct InlineItemRunState {
     collapsed_whitespace_node: Node,
     previous_text_item_allows_overflow_break_after: bool,
     whitespace_measured_next_run: bool,
+}
+
+impl InlineItemRunState {
+    fn new() -> Self {
+        Self {
+            collapsed_whitespace_node: NodeSlotId::INVALID,
+            ..Default::default()
+        }
+    }
+}
+
+struct PrettyTrialCheckpoint<'builder, 'context> {
+    line_index: usize,
+    lines: Vec<line_box::LineBoxData>,
+    line_start: fragmentation::LinePosition,
+    builder: line_builder::LineBuilder<'builder, 'context>,
+    item_index: usize,
+    item_state: InlineItemRunState,
+    state: StateBeforeFindingLineBreaks,
 }
 
 /// What breaking the items into lines left to finish once the lines are built.

@@ -1,0 +1,2 @@
+auto: 2 lines, fits
+pretty: 2 lines, fits
