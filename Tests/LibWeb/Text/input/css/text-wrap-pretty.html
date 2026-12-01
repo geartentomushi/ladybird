@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<style>
+    @font-face { font-family: Ahem; src: url("../../../Ref/data/fonts/Ahem.ttf"); }
+    .case { width: 280px; font: 20px/20px Ahem; }
+    .pretty { text-wrap: pretty; }
+    .nowrap { text-wrap: nowrap pretty; }
+</style>
+<div id="auto" class="case">aaaaaaaaaaaaaa aaaa aaaa aaaa a</div>
+<div id="pretty" class="case pretty">aaaaaaaaaaaaaa aaaa aaaa aaaa a</div>
+<div id="nowrap" class="case nowrap">aaaaaaaaaaaaaa aaaa aaaa aaaa a</div>
+<div id="forced" class="case pretty">aaaa aaaa aaaa a<br>aaaa aaaa aaaa a</div>
+<div id="no-room" class="case pretty">aaaa aaaaaaaaa aaaaa</div>
+<script>
+    promiseTest(async () => {
+        await document.fonts.load("20px Ahem");
+        for (const block of document.querySelectorAll(".case")) {
+            const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
+            const lines = new Map();
+            const range = document.createRange();
+            while (walker.nextNode()) {
+                const node = walker.currentNode;
+                for (const word of node.data.matchAll(/\S+/g)) {
+                    range.setStart(node, word.index);
+                    range.setEnd(node, word.index + 1);
+                    const y = range.getBoundingClientRect().top;
+                    if (!lines.has(y))
+                        lines.set(y, []);
+                    lines.get(y).push(word[0].length);
+                }
+            }
+            println(`${block.id}: ${[...lines.values()].map(line => line.join("+")).join(" | ")}`);
+        }
+    });
+</script>

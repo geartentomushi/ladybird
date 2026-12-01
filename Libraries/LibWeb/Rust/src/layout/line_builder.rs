@@ -74,9 +74,7 @@ struct LineTextFacts {
 pub(crate) struct LineBuilder<'builder, 'context> {
     context: &'builder inline_formatting_context::InlineFormattingContext<'context>,
     available_inline_size_for_current_line: AvailableSize,
-    /// The inline size that text-wrap-style: balance takes off the available inline size of each line of each group
-    /// between forced breaks, for the lines to break at.
-    balancing_reductions: Vec<Option<CssPixels>>,
+    wrap_reductions: Vec<Option<WrapReduction>>,
     forced_break_count: usize,
     /// Whether this builder finds line breaks without placing the boxes on the lines.
     only_finds_line_breaks: bool,
@@ -113,6 +111,12 @@ pub(crate) struct LineBuilder<'builder, 'context> {
     facts_cache: Cell<Option<(Node, &'builder NodeData, Option<ComputedValuesView<'builder>>)>>,
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum WrapReduction {
+    Group(CssPixels),
+    Line { index: usize, amount: CssPixels },
+}
+
 impl<'builder, 'context> LineBuilder<'builder, 'context> {
     pub(crate) fn new(context: &'builder inline_formatting_context::InlineFormattingContext<'context>) -> Self {
         let mut builder = Self::initialized(context);
@@ -120,8 +124,8 @@ impl<'builder, 'context> LineBuilder<'builder, 'context> {
         builder
     }
 
-    /// A builder that only finds where the lines break, to balance them.
-    pub(crate) fn new_for_finding_balanced_line_breaks(
+    /// A builder that only finds where the lines break.
+    pub(crate) fn new_for_finding_line_breaks(
         context: &'builder inline_formatting_context::InlineFormattingContext<'context>,
     ) -> Self {
         let mut builder = Self::initialized(context);
@@ -153,8 +157,8 @@ impl<'builder, 'context> LineBuilder<'builder, 'context> {
         self.float_refit
     }
 
-    pub(crate) fn set_balancing_reductions(&mut self, balancing_reductions: Vec<Option<CssPixels>>) {
-        self.balancing_reductions = balancing_reductions;
+    pub(crate) fn set_wrap_reductions(&mut self, reductions: Vec<Option<WrapReduction>>) {
+        self.wrap_reductions = reductions;
     }
 
     pub(crate) fn new_for_continuation(
@@ -181,7 +185,7 @@ impl<'builder, 'context> LineBuilder<'builder, 'context> {
         Self {
             context,
             available_inline_size_for_current_line: AvailableSize::Indefinite,
-            balancing_reductions: Vec::new(),
+            wrap_reductions: Vec::new(),
             forced_break_count: 0,
             only_finds_line_breaks: false,
             float_fit_heights: None,
@@ -438,16 +442,17 @@ impl<'builder, 'context> LineBuilder<'builder, 'context> {
             .any_floats_intrude_in_block_range(self.current_block_offset, self.current_block_offset + line_height)
     }
 
-    /// The inline size the current line breaks at. Balancing breaks lines before they fill the available inline size,
-    /// but they still align within it.
+    /// Lines can break before they fill the available inline size, but still align within it.
     fn inline_size_to_break_current_line_at(&self) -> AvailableSize {
-        let balancing_reduction = self
-            .balancing_reductions
-            .get(self.forced_break_count)
-            .copied()
-            .flatten();
-        match (self.available_inline_size_for_current_line, balancing_reduction) {
-            (AvailableSize::Definite(available), Some(reduction)) => AvailableSize::Definite(available - reduction),
+        let reduction = match self.wrap_reductions.get(self.forced_break_count).copied().flatten() {
+            Some(WrapReduction::Group(amount)) => Some(amount),
+            Some(WrapReduction::Line { index, amount }) if self.context.line_data().line_boxes.len() == index + 1 => {
+                Some(amount)
+            }
+            _ => None,
+        };
+        match (self.available_inline_size_for_current_line, reduction) {
+            (AvailableSize::Definite(available), Some(amount)) => AvailableSize::Definite(available - amount),
             (available, _) => available,
         }
     }
