@@ -361,7 +361,15 @@ ErrorOr<void> rename_without_replacing(StringView destination_path, StringView s
 
 ErrorOr<void> remove(StringView path, RecursionMode mode)
 {
-    if (mode == RecursionMode::Allowed && is_directory(path)) {
+    auto is_directory_for_removal = [&] {
+#ifdef AK_OS_WINDOWS
+        return !is_link(path) && is_directory(path);
+#else
+        auto stat = Core::System::lstat(path);
+        return !stat.is_error() && S_ISDIR(stat.value().st_mode);
+#endif
+    };
+    if (mode == RecursionMode::Allowed && is_directory_for_removal()) {
         auto di = Core::DirIterator(path, Core::DirIterator::SkipParentAndBaseDir);
         if (di.has_error())
             return di.error();
