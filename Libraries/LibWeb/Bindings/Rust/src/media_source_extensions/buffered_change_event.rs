@@ -30,7 +30,6 @@ pub(crate) struct BufferedChangeEventInit {
 
 // https://w3c.github.io/media-source/#bufferedchangeevent-interface
 #[derive(Trace)]
-#[gc(crate = libjs_rust)]
 pub(crate) struct BufferedChangeEvent {
     event: CppEvent,
 }
@@ -58,5 +57,9 @@ impl BufferedChangeEvent {
         let object = allocate(cx.vm(), |_| BufferedChangeEvent { event });
         object.event.set_owner(object);
         Ok(object)
+    }
+
+    pub(crate) fn event(&self) -> &CppEvent {
+        &self.event
     }
 }

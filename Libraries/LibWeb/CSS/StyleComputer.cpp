@@ -812,7 +812,7 @@ void StyleComputer::compose_installed_engine_record(Layout::BegunRead const& rea
     context.publish();
 }
 
-static Optional<double> collect_dimension_attribute(Vector<StyleProperty>& properties, DOM::Element const& element, Utf16FlyString const& attribute_name, CSS::PropertyID property_id)
+static Optional<double> collect_dimension_attribute(Vector<PresentationalHint>& properties, DOM::Element const& element, Utf16FlyString const& attribute_name, CSS::PropertyID property_id)
 {
     auto attribute = element.attribute(attribute_name);
     if (!attribute.has_value())
@@ -823,7 +823,7 @@ static Optional<double> collect_dimension_attribute(Vector<StyleProperty>& prope
     if (!parsed_value)
         return {};
 
-    properties.append({ .property_id = property_id, .value = *parsed_value });
+    properties.append({ property_id, RustStyleValueHandle::retained(parsed_value->rust_style_value_data()) });
     // NB: The ratio uses the parsed number, rather than the clamped layout dimension. Values beyond the numeric
     //     representation's range cannot form a finite ratio hint, but keep their ordinary dimension mapping.
     if (!parsed_value->is_length() || !__builtin_isfinite(unclamped_value))
@@ -832,7 +832,7 @@ static Optional<double> collect_dimension_attribute(Vector<StyleProperty>& prope
 }
 
 // https://html.spec.whatwg.org/multipage/rendering.html#map-to-the-aspect-ratio-property-(using-dimension-rules)
-static void collect_aspect_ratio_from_dimension_values(Vector<StyleProperty>& properties, Optional<double> width, Optional<double> height)
+static void collect_aspect_ratio_from_dimension_values(Vector<PresentationalHint>& properties, Optional<double> width, Optional<double> height)
 {
     // if element has both attributes w and h, and parsing those attributes' values using the rules for parsing
     // dimension values doesn't generate an error or return a percentage for either,
@@ -849,7 +849,7 @@ static void collect_aspect_ratio_from_dimension_values(Vector<StyleProperty>& pr
                 CSS::NumberStyleValue::create(*height)),
         },
         CSS::StyleValueList::Separator::Space);
-    properties.append({ .property_id = CSS::PropertyID::AspectRatio, .value = aspect_ratio });
+    properties.append({ CSS::PropertyID::AspectRatio, RustStyleValueHandle::retained(aspect_ratio->rust_style_value_data()) });
 }
 
 // The whole transition step for an element's record, run once the record is installed.
@@ -908,12 +908,13 @@ RequiredInvalidationAfterStyleChange StyleComputer::run_transition_step_for_inst
     StyleEngineFFI::FfiAnimationOverlayPublication publication;
     publish_sampled_animation_overlays(read, { &overlay, 1 }, { &publication, 1 });
     element.refresh_computed_style(read, pseudo_element, InstalledStyle::adopt(publication.record));
-    // NB: refresh_computed_style() shows the new record on the element's own layout node. A transition that starts
+    // NB: refresh_computed_style() shows the new record on the element's own layout node, unless the node shows a
+    //     style the arena derived from the old one, which applying the style derives again. A transition that starts
     //     with an inherited property moves what that node's anonymous descendants inherit, too, and applying the
     //     style reaches them; otherwise they show the after-change value until the next animation frame.
     auto* layout_node = pseudo_element.has_value() ? element.pseudo_element_unsafe_layout_node(read, *pseudo_element) : element.unsafe_layout_node(read);
     if (layout_node) {
-        if (publication.invalidation.requires_layout_node_style_application)
+        if (publication.invalidation.requires_layout_node_style_application || layout_node->has_layout_derived_style())
             layout_node->apply_style(element.style_record_identity(pseudo_element));
         else if (publication.invalidation.requires_style_resource_update)
             layout_node->attach_style_resources();
@@ -984,6 +985,7 @@ RefPtr<ComputedStyleWorkingSet> StyleComputer::start_needed_transitions(Layout::
         .pseudo_element_serialization = pseudo_element_serialization.has_value() ? pseudo_element_serialization->raw_identity() : 0,
         .has_slot = slot.has_value(),
         .slot = slot.value_or(Animations::RustFFI::AnimationOwnerSlot { 0 }),
+        .has_last_animation_frame_timestamp = m_document->last_animation_frame_timestamp().has_value(),
         .style_change_event_time = current_time->value,
         .generation = document().transition_generation(),
         .overlay_store = overlay ? overlay->rust_store() : nullptr,
@@ -1090,14 +1092,14 @@ void StyleComputer::set_style_engine_sheet_id_for(StyleSheetState& sheet, SheetI
         sheet.set_style_engine_sheet_id(sheet_id);
 }
 
-Vector<StyleProperty> StyleComputer::collect_presentational_hint_properties(DOM::AbstractElement abstract_element)
+Vector<PresentationalHint> StyleComputer::collect_presentational_hint_properties(DOM::AbstractElement abstract_element)
 {
-    Vector<StyleProperty> properties;
+    Vector<PresentationalHint> properties;
     if (abstract_element.pseudo_element().has_value())
         return properties;
 
     auto& element = abstract_element.element();
-    element.apply_presentational_hints(properties);
+    element.append_presentational_hints(properties);
     if (element.supports_dimension_attributes()) {
         auto const& dimension_source = is<HTML::HTMLImageElement>(element)
             ? static_cast<HTML::HTMLImageElement const&>(element).dimension_attribute_source()
@@ -1420,7 +1422,7 @@ StyleRecordID StyleComputer::install_computed_style_inputs(Layout::BegunRead con
 
 RefPtr<ComputedValues const> StyleComputer::engine_transient_pseudo_element_style(Layout::BegunRead const& read, DOM::Element const& element, StyleEngine::DemandedPseudoElement pseudo_element, StyleAtomID highlight_name)
 {
-    auto answer = StyleEngineFFI::style_engine_answer_pseudo_element_record_demand(m_style_engine.host(), &read, element.style_node_id().value(), StyleEngine::PseudoElementRecordDemand::ReadOnly, pseudo_element, highlight_name.value());
+    auto answer = StyleEngineFFI::style_engine_answer_pseudo_element_record_demand(m_style_engine.host(), &read, element.style_node_id().value(), to_underlying(StyleEngine::PseudoElementRecordDemand::ReadOnly), to_underlying(pseudo_element), highlight_name.value());
     InstalledStyle const style { answer.record.host_record };
     if (!style)
         return {};

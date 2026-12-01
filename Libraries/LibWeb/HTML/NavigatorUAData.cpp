@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
+#include <LibFetch/Loader/LoaderConfig.h>
 #include <LibGC/Function.h>
 #include <LibGC/Heap.h>
 #include <LibJS/Runtime/Realm.h>
@@ -13,7 +14,6 @@
 #include <LibWeb/HTML/NavigatorUAData.h>
 #include <LibWeb/HTML/Scripting/TemporaryExecutionContext.h>
 #include <LibWeb/HTML/Window.h>
-#include <LibWeb/Loader/LoaderConfig.h>
 #include <LibWeb/WebIDL/Promise.h>
 #include <LibWebCommon/Loader/UserAgent.h>
 

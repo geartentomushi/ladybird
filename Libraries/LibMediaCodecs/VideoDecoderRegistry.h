@@ -16,11 +16,11 @@
 #include <LibMediaCodecs/DecoderSelection.h>
 #include <LibMediaCodecs/Export.h>
 #include <LibMediaCodecs/VideoDecoder.h>
-#include <LibMediaCodecs/VideoDecoderOptions.h>
+#include <LibMediaCodecs/DecoderLatency.h>
 
 namespace Media {
 
-using VideoDecoderFactory = DecoderErrorOr<NonnullOwnPtr<VideoDecoder>> (*)(CodecID, ReadonlyBytes, VideoDecoderOptions const&);
+using VideoDecoderFactory = DecoderErrorOr<NonnullOwnPtr<VideoDecoder>> (*)(CodecID, ReadonlyBytes, DecoderLatency);
 
 struct VideoDecoderRegistration {
     DecoderCapabilitiesFunction capabilities;
@@ -39,6 +39,6 @@ MEDIACODECS_API Optional<DecoderCapabilities> video_decoder_capabilities(ParsedC
 // Identifies the highest-priority decoder after the optionally-provided selection that can handle this codec.
 MEDIACODECS_API VideoDecoderSelection select_video_decoder(ParsedCodec const&, VideoDecoderSelection after = {}, bool requires_alpha = false, bool requires_frames_that_read_back = false);
 
-MEDIACODECS_API DecoderErrorOr<NonnullOwnPtr<VideoDecoder>> create_video_decoder(VideoDecoderSelection, CodecID, ReadonlyBytes codec_initialization_data, VideoDecoderOptions const& = {});
+MEDIACODECS_API DecoderErrorOr<NonnullOwnPtr<VideoDecoder>> create_video_decoder(VideoDecoderSelection, CodecID, ReadonlyBytes codec_initialization_data, DecoderLatency = DecoderLatency::Default);
 
 }

@@ -59,7 +59,6 @@ pub(crate) enum KeyPath {
 }
 
 #[derive(Trace)]
-#[gc(crate = libjs_rust)]
 struct TaskCounterState {
     remaining_tasks: Cell<usize>,
     after_all: Cell<Option<Function>>,
@@ -331,7 +330,6 @@ pub(crate) fn open_a_database_connection(
 
 /// The connections that an algorithm waits on, which it keeps alive while it waits.
 #[derive(Trace)]
-#[gc(crate = libjs_rust)]
 struct OpenConnections(Vec<Ref<IDBDatabase>>);
 
 // https://w3c.github.io/IndexedDB/#fire-a-version-change-event
@@ -359,7 +357,6 @@ pub(crate) fn fire_a_version_change_event(
     // 1. Let event be the result of creating an event using IDBVersionChangeEvent.
     // 2. Set event’s type attribute to e.
     let event = IDBVersionChangeEvent::create(vm, realm, &Utf16String::from_utf8(event_name), &event_init);
-    event.event().set_is_trusted(true);
 
     // 6. Let legacyOutputDidListenersThrowFlag be false.
     // 7. Dispatch event at target with legacyOutputDidListenersThrowFlag.
@@ -2095,7 +2092,6 @@ pub(crate) fn convert_a_value_to_a_key_range(
 }
 
 #[derive(Clone, Copy, PartialEq, Trace)]
-#[gc(crate = libjs_rust)]
 pub(crate) enum RecordSource {
     ObjectStore(ObjectStoreRef),
     Index(IndexRef),

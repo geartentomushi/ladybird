@@ -33,7 +33,7 @@ use crate::embedding::host::host_array::as_host_array;
 use crate::embedding::host::host_function::as_host_function;
 use crate::embedding::host::registry::runtime_class_and_allocator_of_host_class;
 use crate::embedding::object::{property_descriptor_from_abi, property_descriptor_to_abi};
-use crate::gc::class::{Class, Finalize, cast_ref, define_cell};
+use crate::gc::class::{Class, Finalize, cast_ref, define_cell, downcast_ref};
 use crate::gc::class_id::ClassId;
 use crate::gc::foreign::ForeignCellSlot;
 use crate::gc::root::MarkedVec;
@@ -66,7 +66,7 @@ define_cell!(HostObject, Object, extends: [Object], methods: ORDINARY_OBJECT_MET
 
 // SAFETY: Visits the object and the embedder's two cells, which are all the cells a host object reaches.
 unsafe impl Trace for HostObject {
-    fn trace(&self, visitor: &mut Visitor) {
+    fn trace<'c>(&'c self, visitor: &mut Visitor<'c>) {
         self.base.trace(visitor);
         self.wrappable.trace(visitor);
         self.host_data.trace(visitor);
@@ -281,6 +281,16 @@ fn define_own_property_through_hook(
     let hook = hooks_of(object)
         .define_own_property
         .expect("the class has a [[DefineOwnProperty]] hook");
+    call_define_own_property_hook(hook, object, key, descriptor, precomputed_get_own_property)
+}
+
+pub(super) fn call_define_own_property_hook(
+    hook: crate::layout::host_class::DefineOwnPropertyHook,
+    object: &Object,
+    key: &PropertyKey,
+    descriptor: &mut PropertyDescriptor,
+    precomputed_get_own_property: Option<&Option<PropertyDescriptor>>,
+) -> ThrowCompletionOr<bool> {
     let mut abi_descriptor = property_descriptor_to_abi(Some(descriptor));
     let abi_precomputed_get_own_property =
         precomputed_get_own_property.map(|precomputed| property_descriptor_to_abi(precomputed.as_ref()));
@@ -518,6 +528,17 @@ fn host_data_slot_of(object: &Object) -> Option<&ForeignCellSlot> {
 /// host_data_of(): the companion cell of a host object of any kind, or none.
 pub fn host_data_of(object: &Object) -> Option<NonNull<c_void>> {
     host_data_slot_of(object).and_then(ForeignCellSlot::get)
+}
+
+/// The embedder's implementation object that a platform object wraps, the cell in its wrappable slot, as LibWeb's
+/// C++ wrappable_impl_from() finds it, or none for an object that is no platform object or wraps none, such as a
+/// WindowProxy.
+#[inline(always)]
+pub fn wrappable_of(object: &Object) -> Option<NonNull<c_void>> {
+    if !object.is_platform_object() {
+        return None;
+    }
+    downcast_ref::<Object, HostObject>(object).and_then(|host_object| host_object.wrappable.get())
 }
 
 /// Replaces the companion cell of a host object of any kind.

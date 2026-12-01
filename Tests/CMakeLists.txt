@@ -25,7 +25,6 @@ endif()
 add_subdirectory(LibTest)
 add_subdirectory(LibTextCodec)
 add_subdirectory(LibThreading)
-add_subdirectory(LibTLS)
 add_subdirectory(LibUnicode)
 add_subdirectory(LibURL)
 add_subdirectory(LibWasm)
@@ -42,6 +41,14 @@ if (NOT WIN32)
         "CARGO_TARGET_${rust_target_upper}_RUSTFLAGS=${RUSTC_TARGET_FLAGS}"
         "LLVM_LIBC_INCLUDE_DIR=${LLVM_LIBC_INCLUDE_DIR}/llvm-libc"
     )
+    # Test binaries link OpenSSL themselves where libcrypto_rust is asked to; see its build script.
+    if (OPENSSL_CRYPTO_LIBRARY)
+        list(APPEND rust_test_env "LADYBIRD_OPENSSL_CRYPTO_LIBRARY=${OPENSSL_CRYPTO_LIBRARY}")
+    endif()
+    # And HarfBuzz where libgfx_rust is asked to; see its build script.
+    if (TARGET harfbuzz)
+        list(APPEND rust_test_env "LADYBIRD_HARFBUZZ_LIBRARY=$<TARGET_FILE:harfbuzz>")
+    endif()
 
     # --all-targets leaves out doctests. The workspace has none that run, but scheduling them would still make Cargo
     # compile the plain library of every crate, on top of its unit test binary.
@@ -104,6 +111,7 @@ endif()
 
 if (ENABLE_GUI_TARGETS)
     add_subdirectory(AudioServer)
+    add_subdirectory(CameraServer)
     add_subdirectory(Compositor)
     add_subdirectory(LibAudio)
     add_subdirectory(LibCompositing)
@@ -111,11 +119,11 @@ if (ENABLE_GUI_TARGETS)
     add_subdirectory(LibGfx)
     add_subdirectory(LibImageDecoderClient)
     add_subdirectory(LibMedia)
+    add_subdirectory(LibFetch)
     add_subdirectory(LibWeb)
     add_subdirectory(LibWebCommon)
     add_subdirectory(LibWebView)
     add_subdirectory(UI)
-    add_subdirectory(WebContent)
 endif()
 
 if (ENABLE_CLANG_PLUGINS AND CMAKE_CXX_COMPILER_ID MATCHES "Clang$")

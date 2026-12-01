@@ -152,11 +152,6 @@ enum {
 
     // Only for JS_HOST_CLASS_FUNCTION, which must then have a construct hook.
     JS_HOST_CLASS_HAS_CONSTRUCTOR = 1 << 8,
-
-    // For every kind. Each host class otherwise gets a cell allocator of its own, so that objects of different classes
-    // never share heap blocks. A class with this flag allocates its objects from its parent's allocator instead, which
-    // suits many classes with few objects each. The parent must be of the same kind.
-    JS_HOST_CLASS_SHARES_ALLOCATOR_WITH_PARENT = 1 << 9,
 };
 
 // The essential internal methods of kind JS_HOST_CLASS_OBJECT, plus engine queries. A completion's payload is the
@@ -206,6 +201,7 @@ typedef struct JSHostFunctionHooks {
 
 // The internal methods that kind JS_HOST_CLASS_ARRAY may replace. The rest are those of an Array exotic object.
 typedef struct JSHostArrayHooks {
+    JSCompletion (*define_own_property)(JSObject*, JSPropertyKey, JSPropertyDescriptor* descriptor, JSPropertyDescriptor const* precomputed_get_own_property);
     JSCompletion (*set)(JSObject*, JSPropertyKey, JSValue value, JSValue receiver, JSSetCacheMetadata*, uint8_t phase);
     JSCompletion (*delete_property)(JSObject*, JSPropertyKey);
 } JSHostArrayHooks;

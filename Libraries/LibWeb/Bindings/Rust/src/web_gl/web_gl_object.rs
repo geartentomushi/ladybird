@@ -18,7 +18,6 @@ use crate::bindings::{CallContext, WebIdlResult};
 pub(crate) struct InvalidOperation;
 
 #[derive(Trace)]
-#[gc(crate = libjs_rust)]
 pub(crate) struct WebGLObject {
     context: ContextRef,
     #[gc(untraced)]
@@ -66,6 +65,13 @@ impl WebGLObject {
         }
     }
 
+    /// Whether this object belongs to `context`, and was deleted there rather than lost with an earlier context.
+    pub(crate) fn was_deleted_in(&self, context: &ContextState) -> bool {
+        self.validate_context(context).is_ok()
+            && self.invalidated.get()
+            && self.context_generation == context.context_generation()
+    }
+
     pub(crate) fn invalidated_for_context(&self, context: &ContextState) -> bool {
         self.invalidated.get() || self.context_generation != context.context_generation()
     }
@@ -107,7 +113,6 @@ macro_rules! modules_of_interfaces_that_only_inherit_from_web_gl_object {
             use $crate::web_gl::web_gl_object::WebGLObject;
 
             #[derive(Trace)]
-            #[gc(crate = libjs_rust)]
             pub(crate) struct $interface {
                 object: WebGLObject,
             }

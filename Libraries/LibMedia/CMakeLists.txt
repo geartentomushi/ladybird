@@ -39,6 +39,8 @@ set(SOURCES
     DemuxerRegistry.cpp
     DemuxerScanState.cpp
     IncrementallyPopulatedStream.cpp
+    I420Picture.cpp
+    LiveDemuxer.cpp
     MediaSourceExtensions/ISOBMFFByteStreamParser.cpp
     MediaSourceExtensions/SourceBufferDemuxer.cpp
     MediaSourceExtensions/SourceBufferProcessor.cpp
@@ -108,9 +110,13 @@ target_sources(LibMedia PRIVATE
         FFmpeg/FFmpegAudioDecoder.cpp
         FFmpeg/FFmpegAudioEncoder.cpp
         FFmpeg/FFmpegChannelLayout.cpp
+        FFmpeg/FFmpegVideoEncoder.cpp
 )
 
-if (NOT ANDROID)
+if (LINUX AND NOT ANDROID)
+    # LibMediaCodecs loads the bundled FFmpeg, and every call goes through its functions.
+    ladybird_use_bundled_ffmpeg_headers(LibMedia)
+elseif (NOT ANDROID)
     target_link_libraries(LibMedia PRIVATE PkgConfig::AVCODEC PkgConfig::AVUTIL PkgConfig::LIBSWRESAMPLE)
 else()
     target_include_directories(LibMedia PRIVATE ${FFMPEG_INCLUDE_DIRS})

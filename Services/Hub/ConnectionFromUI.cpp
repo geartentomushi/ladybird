@@ -13,6 +13,7 @@
 #include <LibCore/EventLoop.h>
 #include <LibHTTP/HeaderList.h>
 #include <LibRequests/RequestClient.h>
+#include <LibWebCommon/Loader/UserAgent.h>
 #include <LibWebView/BrowsingSession.h>
 #include <LibWebView/CrashReportStore.h>
 #include <LibWebView/DefaultBrowser.h>
@@ -159,6 +160,18 @@ void ConnectionFromUI::view_answer_permission_request(u64 view_id, u64 answer_id
         view->did_get_permission_answer(answer_id, outcome);
         view->push_state_to_ui();
     }
+}
+
+void ConnectionFromUI::view_answer_passkey_choice(u64 view_id, u64 answer_id, Optional<u32> index)
+{
+    if (auto* view = find_view(view_id))
+        view->did_get_passkey_choice(answer_id, index);
+}
+
+void ConnectionFromUI::view_answer_pin(u64 view_id, u64 answer_id, Optional<String> pin)
+{
+    if (auto* view = find_view(view_id))
+        view->did_get_pin(answer_id, move(pin));
 }
 
 void ConnectionFromUI::active_view_changed(Optional<u64> view_id)
@@ -361,6 +374,12 @@ void ConnectionFromUI::spell_checker_suggested(u64 request_id, Optional<Web::Wri
         spell_checker->did_suggest(request_id, move(suggestion));
 }
 
+void ConnectionFromUI::spell_checker_found_text_replacement(u64 request_id, Optional<Web::TextReplacement> replacement)
+{
+    if (auto* spell_checker = SpellCheckerInUI::the())
+        spell_checker->did_find_text_replacement(request_id, move(replacement));
+}
+
 void ConnectionFromUI::system_time_zone_changed()
 {
     WebView::WebContentClient::for_each_client([](WebView::WebContentClient& client) {
@@ -420,6 +439,12 @@ void ConnectionFromUI::view_did_show_permission_prompt(u64 view_id, WebView::Per
 {
     if (auto* view = find_view(view_id))
         view->did_show_permission_prompt(request);
+}
+
+void ConnectionFromUI::view_did_choose_permission_prompt_device(u64 view_id, WebView::PermissionPromptRequest request, ByteString device_id)
+{
+    if (auto* view = find_view(view_id))
+        view->did_choose_permission_prompt_device(request, device_id);
 }
 
 void ConnectionFromUI::view_load_navigation(u64 view_id, Web::HTML::PreparedNavigationDescriptor navigation)
@@ -670,8 +695,12 @@ void ConnectionFromUI::fetch_search_suggestions(u64 request_id, String engine_na
         async_request_finished(request_id, true, {}, {}, {});
         return;
     }
+
+    auto request_headers = HTTP::HeaderList::create();
+    request_headers->set({ "User-Agent"sv, Web::default_user_agent });
+
     static constexpr Array response_header_names { "Content-Type"sv };
-    start_request(request_id, "GET"sv, *url, *HTTP::HeaderList::create(), {}, HTTP::CacheMode::Default, HTTP::Cookie::IncludeCredentials::Yes, is_private, response_header_names);
+    start_request(request_id, "GET"sv, *url, request_headers, {}, HTTP::CacheMode::Default, HTTP::Cookie::IncludeCredentials::Yes, is_private, response_header_names);
 }
 
 // NB: A report goes only to the report server, with no credentials, and with only the headers that reports carry.
@@ -807,7 +836,7 @@ void ConnectionFromUI::crash_compositor_process()
 void ConnectionFromUI::launch_devtools_client()
 {
     if (auto result = Application::the().launch_devtools_client(); result.is_error())
-        dbgln("Unable to launch DevTools client: {}", result.error());
+        WebView::Application::the().display_error_dialog(MUST(String::formatted("Unable to launch the DevTools client: {}", result.error())));
 }
 
 void ConnectionFromUI::reset_private_browsing_session()
@@ -992,10 +1021,10 @@ void ConnectionFromUI::view_load_html(u64 view_id, ByteString html)
     }
 }
 
-void ConnectionFromUI::view_find_in_page(u64 view_id, Utf16String query, AK::CaseSensitivity case_sensitivity, bool highlight_all_matches)
+void ConnectionFromUI::view_find_in_page(u64 view_id, Utf16String query, AK::CaseSensitivity case_sensitivity)
 {
     if (auto* view = find_view(view_id)) {
-        view->find_in_page(query, case_sensitivity, highlight_all_matches);
+        view->find_in_page(query, case_sensitivity);
         view->push_state_to_ui();
     }
 }

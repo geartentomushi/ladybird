@@ -9,12 +9,13 @@
 //! damage and the player make of it are sound. The tape of a page and that of a 2D canvas each hold only the
 //! commands of their own kind.
 
-use super::builder::{COMMAND_ALIGNMENT, HEADER_SIZE, bounding_rect_computed_from_payload, read_header};
+use super::builder::{COMMAND_ALIGNMENT, HEADER_SIZE, bounding_rect_computed_from_payload, read_command, read_header};
 use super::commands::*;
+use libgfx_rust::filter::Filter;
 use libgfx_rust::{
-    CapStyle, Color, CompositingAndBlendingOperator, GradientInterpolationMethod, GradientInterpolationType,
-    HueInterpolationMethod, IntRect, InterpolationColorSpace, JoinStyle, LineStyle, MaskKind, Orientation,
-    PolarColorSpace, RectangularColorSpace, ScalingMode, ShouldAntiAlias, WindingRule,
+    CapStyle, Color, CompositingAndBlendingOperator, GlyphRunOrientation, GradientInterpolationMethod,
+    GradientInterpolationType, HueInterpolationMethod, IntRect, InterpolationColorSpace, JoinStyle, LineStyle,
+    MaskKind, Orientation, PolarColorSpace, RectangularColorSpace, ScalingMode, ShouldAntiAlias, WindingRule,
 };
 use std::mem::{align_of, offset_of, size_of};
 
@@ -67,6 +68,7 @@ tape_enum!(InterpolationColorSpace as i32 { LinearRGB, SRGB });
 tape_enum!(CapStyle as i32 { Butt, Round, Square });
 tape_enum!(JoinStyle as i32 { Miter, Round, Bevel });
 tape_enum!(Orientation as i32 { Horizontal, Vertical });
+tape_enum!(GlyphRunOrientation as i32 { Horizontal, Vertical, VerticalCounterclockwise });
 tape_enum!(GradientInterpolationType as u8 { Rectangular, Polar });
 tape_enum!(RectangularColorSpace as u8 {
     Srgb,
@@ -146,6 +148,12 @@ impl Payload<'_> {
             return Err("Display list span exceeds its command payload");
         }
         Ok((start, size))
+    }
+
+    // A span that holds a serialized filter graph, which the player builds without checking it.
+    fn filter_span_at(self, offset: usize) -> Result<Filter, ValidationError> {
+        let (start, size) = self.span_at(offset)?;
+        Filter::deserialize(&self.bytes[start..start + size]).ok_or("Display list command has a malformed filter")
     }
 
     // A span of `T` values, which the player reads in place.
@@ -297,6 +305,12 @@ fn validate_canvas_2d_paint(payload: Payload, offset: usize) -> Result<(), Valid
 fn validate_canvas_2d_compositing(payload: Payload, offset: usize) -> Result<(), ValidationError> {
     payload.span_at(offset + offset_of!(Canvas2DCompositing, filter))?;
     payload.bool_at(offset + offset_of!(Canvas2DCompositing, has_filter))?;
+    if payload.u8_at(offset + offset_of!(Canvas2DCompositing, has_filter)) != 0 {
+        // Decoding refuses a malformed filter, or one nested too deeply. A filter may draw the images of its feImage
+        // primitives: The player takes them from the frames that came with the commands, and draws any other as nothing.
+        payload.filter_span_at(offset + offset_of!(Canvas2DCompositing, filter))?;
+    }
+    payload.bool_at(offset + offset_of!(Canvas2DCompositing, filter_in_bitmap_space))?;
     // The player turns the global alpha into a byte, which only a value from 0 to 1 converts to.
     let global_alpha = payload.f32_at(offset + offset_of!(Canvas2DCompositing, global_alpha));
     if !(0.0..=1.0).contains(&global_alpha) {
@@ -318,58 +332,14 @@ fn validate_canvas_2d_compositing(payload: Payload, offset: usize) -> Result<(),
 }
 
 fn command_struct_size(command_type: DisplayListCommandType) -> usize {
-    use DisplayListCommandType as T;
-    match command_type {
-        T::DrawGlyphRun => size_of::<DrawGlyphRun>(),
-        T::FillRect => size_of::<FillRect>(),
-        T::PaintCaret => size_of::<PaintCaret>(),
-        T::DrawScaledDecodedImageFrame => size_of::<DrawScaledDecodedImageFrame>(),
-        T::DrawRepeatedDecodedImageFrame => size_of::<DrawRepeatedDecodedImageFrame>(),
-        T::DrawRepeatedTile => size_of::<DrawRepeatedTile>(),
-        T::DrawTiledDecodedImageFrame => size_of::<DrawTiledDecodedImageFrame>(),
-        T::DrawCompositedContext => size_of::<DrawCompositedContext>(),
-        T::DrawCanvas => size_of::<DrawCanvas>(),
-        T::DrawVideoFrame => size_of::<DrawVideoFrame>(),
-        T::PaintLinearGradient => size_of::<PaintLinearGradient>(),
-        T::PaintRadialGradient => size_of::<PaintRadialGradient>(),
-        T::PaintConicGradient => size_of::<PaintConicGradient>(),
-        T::PaintOuterBoxShadow => size_of::<PaintOuterBoxShadow>(),
-        T::PaintInnerBoxShadow => size_of::<PaintInnerBoxShadow>(),
-        T::PaintPathBoxShadow => size_of::<PaintPathBoxShadow>(),
-        T::PaintTextShadow => size_of::<PaintTextShadow>(),
-        T::FillRectWithRoundedCorners => size_of::<FillRectWithRoundedCorners>(),
-        T::FillRoundedRectRing => size_of::<FillRoundedRectRing>(),
-        T::FillPath => size_of::<FillPath>(),
-        T::StrokePath => size_of::<StrokePath>(),
-        T::DrawEllipse => size_of::<DrawEllipse>(),
-        T::DrawLine => size_of::<DrawLine>(),
-        T::BackdropFilterRegion => size_of::<BackdropFilterRegion>(),
-        T::DrawRect => size_of::<DrawRect>(),
-        T::PaintVectorImage => size_of::<PaintVectorImage>(),
-        T::DrawIsolatedGroup => size_of::<DrawIsolatedGroup>(),
-        T::DeclareMaskContent => size_of::<DeclareMaskContent>(),
-        T::CompositorWheelHitTestTarget => size_of::<CompositorWheelHitTestTarget>(),
-        T::CompositorWheelHitTestTargetWithCornerRadii => size_of::<CompositorWheelHitTestTargetWithCornerRadii>(),
-        T::CompositorMainThreadWheelEventRegion => size_of::<CompositorMainThreadWheelEventRegion>(),
-        T::CompositorScrollbar => size_of::<CompositorScrollbar>(),
-        T::CompositorBlockingWheelEventRegion => size_of::<CompositorBlockingWheelEventRegion>(),
-        T::PaintScrollBar => size_of::<PaintScrollBar>(),
-        T::CompositorNestedContextWheelRegion => size_of::<CompositorNestedContextWheelRegion>(),
-        T::Canvas2DFillPath => size_of::<Canvas2DFillPath>(),
-        T::Canvas2DStrokePath => size_of::<Canvas2DStrokePath>(),
-        T::Canvas2DDrawGlyphRuns => size_of::<Canvas2DDrawGlyphRuns>(),
-        T::Canvas2DClearRect => size_of::<Canvas2DClearRect>(),
-        T::Canvas2DDrawImageFrame => size_of::<Canvas2DDrawImageFrame>(),
-        T::Canvas2DDrawCanvas => size_of::<Canvas2DDrawCanvas>(),
-        T::Canvas2DDrawVideoFrame => size_of::<Canvas2DDrawVideoFrame>(),
-        T::Canvas2DSetTransform => size_of::<Canvas2DSetTransform>(),
-        T::Canvas2DSave => size_of::<Canvas2DSave>(),
-        T::Canvas2DRestore => size_of::<Canvas2DRestore>(),
-        T::Canvas2DClipPath => size_of::<Canvas2DClipPath>(),
-        T::Canvas2DReset => size_of::<Canvas2DReset>(),
-        T::Canvas2DClearCanvas => size_of::<Canvas2DClearCanvas>(),
-        T::Canvas2DPutImageFrame => size_of::<Canvas2DPutImageFrame>(),
+    struct StructSize;
+    impl CommandStructVisitor for StructSize {
+        type Output = usize;
+        fn visit<C: DisplayListCommand>(self) -> usize {
+            size_of::<C>()
+        }
     }
+    visit_command_struct(command_type, StructSize)
 }
 
 // Checks the fields of the command struct at the start of `payload` whose bytes could hold an invalid value.
@@ -387,7 +357,7 @@ fn validate_command_fields(
                 return Err("Glyph run stroke width must be finite and nonnegative");
             }
             p.array_span_at::<DisplayListGlyph>(offset_of!(DrawGlyphRun, glyphs))?;
-            p.enum_at::<Orientation>(offset_of!(DrawGlyphRun, orientation))?;
+            p.enum_at::<GlyphRunOrientation>(offset_of!(DrawGlyphRun, orientation))?;
         }
         T::FillRect => {
             p.enum_at::<CompositingAndBlendingOperator>(offset_of!(FillRect, compositing_and_blending_operator))?;
@@ -485,10 +455,11 @@ fn validate_command_fields(
         T::PaintTextShadow => {
             p.array_span_at::<DisplayListGlyph>(offset_of!(PaintTextShadow, glyphs))?;
             p.array_span_at::<TextShadowLayer>(offset_of!(PaintTextShadow, layers))?;
-            p.enum_at::<Orientation>(offset_of!(PaintTextShadow, orientation))?;
+            p.enum_at::<GlyphRunOrientation>(offset_of!(PaintTextShadow, orientation))?;
         }
         T::PaintPathBoxShadow => {
             p.span_at(offset_of!(PaintPathBoxShadow, shape_path_data))?;
+            p.span_at(offset_of!(PaintPathBoxShadow, spread_shadow_shape_path_data))?;
             p.bool_at(offset_of!(PaintPathBoxShadow, inner))?;
         }
         T::FillPath => {
@@ -521,7 +492,10 @@ fn validate_command_fields(
         T::DrawIsolatedGroup => {
             nested.add(offset_of!(DrawIsolatedGroup, content))?;
             nested.add(offset_of!(DrawIsolatedGroup, mask))?;
-            p.span_at(offset_of!(DrawIsolatedGroup, filter))?;
+            // A group without a filter has an empty span.
+            if p.span_at(offset_of!(DrawIsolatedGroup, filter))?.1 != 0 {
+                p.filter_span_at(offset_of!(DrawIsolatedGroup, filter))?;
+            }
             p.enum_at::<CompositingAndBlendingOperator>(offset_of!(
                 DrawIsolatedGroup,
                 compositing_and_blending_operator
@@ -739,31 +713,10 @@ fn validate_records<'a>(
 }
 
 fn read_run(bytes: &[u8]) -> Result<DisplayListCommandRun, ValidationError> {
-    let u32_at = |offset: usize| u32::from_ne_bytes(bytes[offset..offset + 4].try_into().unwrap());
-    let i32_at = |offset: usize| i32::from_ne_bytes(bytes[offset..offset + 4].try_into().unwrap());
-    let bool_at = |offset: usize| match bytes[offset] {
-        0 => Ok(false),
-        1 => Ok(true),
-        _ => Err("Display list command run has an invalid bool"),
-    };
-    let context = offset_of!(DisplayListCommandRun, context);
-    let ink_bounds = offset_of!(DisplayListCommandRun, ink_bounds);
-    Ok(DisplayListCommandRun {
-        offset: u32_at(offset_of!(DisplayListCommandRun, offset)),
-        size: u32_at(offset_of!(DisplayListCommandRun, size)),
-        context: ContextRef {
-            spatial: SpatialNodeIndex(u32_at(context + offset_of!(ContextRef, spatial))),
-            clip: ClipNodeIndex(u32_at(context + offset_of!(ContextRef, clip))),
-            effect: EffectNodeIndex(u32_at(context + offset_of!(ContextRef, effect))),
-        },
-        ink_bounds: IntRect::new(
-            i32_at(ink_bounds + offset_of!(IntRect, x)),
-            i32_at(ink_bounds + offset_of!(IntRect, y)),
-            i32_at(ink_bounds + offset_of!(IntRect, width)),
-            i32_at(ink_bounds + offset_of!(IntRect, height)),
-        ),
-        has_compositor_metadata: bool_at(offset_of!(DisplayListCommandRun, has_compositor_metadata))?,
-    })
+    if bytes[offset_of!(DisplayListCommandRun, has_compositor_metadata)] > 1 {
+        return Err("Display list command run has an invalid bool");
+    }
+    Ok(read_command(bytes))
 }
 
 /// Checks a tape and the raw bytes of its run table. Runs must start at zero, follow each other without gaps, stay
@@ -832,14 +785,10 @@ mod tests {
     use super::*;
     use crate::display_list::builder::DisplayListBuilder;
     use crate::display_list::storage::write_run_with_zeroed_padding;
+    use crate::display_list::test_fixtures::{caret, fill, scroll_bar};
 
     fn fill_rect() -> FillRect {
-        FillRect {
-            rect: IntRect::new(0, 0, 10, 10),
-            color: Color::default(),
-            compositing_and_blending_operator: CompositingAndBlendingOperator::Normal,
-            background_color_animation_effect: EffectNodeIndex::NONE,
-        }
+        fill(IntRect::new(0, 0, 10, 10), Color::default())
     }
 
     fn run_table_bytes(runs: &[DisplayListCommandRun]) -> Vec<u8> {
@@ -921,25 +870,42 @@ mod tests {
     }
 
     #[test]
+    fn an_isolated_group_with_a_filter_that_the_player_cannot_build_is_rejected() {
+        let validate = |filter: &[u8]| {
+            let mut builder = DisplayListBuilder::new();
+            let mut group = builder.begin_group::<DrawIsolatedGroup>(Vec::new());
+            builder.append(&fill_rect(), &[], ContextRef::default());
+            let filter = builder.append_group_inline_data(&mut group, filter);
+            let content = builder.group_content_span(&group);
+            builder.finish_group(
+                group,
+                &DrawIsolatedGroup {
+                    clip_rect: IntRect::new(0, 0, 10, 10).to_float(),
+                    content,
+                    mask: DisplayListDataSpan::default(),
+                    filter,
+                    opacity: 1.0,
+                    compositing_and_blending_operator: CompositingAndBlendingOperator::Normal,
+                    mask_kind: MaskKind::Alpha,
+                },
+                ContextRef::default(),
+            );
+            let recorded = builder.finish();
+            validate_tape(&recorded.bytes, &run_table_bytes(&recorded.command_runs)).map(|_| ())
+        };
+        let blur = Filter::blur(2.0, 2.0, None).serialize();
+        assert_eq!(validate(&blur), Ok(()));
+        assert_eq!(validate(&[]), Ok(()));
+        assert_eq!(
+            validate(&blur[..blur.len() - 1]),
+            Err("Display list command has a malformed filter")
+        );
+    }
+
+    #[test]
     fn a_caret_or_scroll_bar_is_refused_inside_another_record() {
-        let caret = PaintCaret {
-            rect: IntRect::new(0, 0, 1, 10),
-            color: Color::default(),
-            blink_cycle_start_time_ns: 0,
-            should_blink: true,
-        };
-        let scroll_bar = PaintScrollBar {
-            scroll_node_index: SpatialNodeIndex(1),
-            gutter_rect: IntRect::new(90, 0, 10, 100),
-            thumb_rect: IntRect::new(90, 0, 10, 20),
-            track_rect: IntRect::new(90, 0, 10, 100),
-            expanded_gutter_rect: IntRect::new(86, 0, 14, 100),
-            scroll_size: 0.5,
-            thumb_color: Color::default(),
-            thumb_outline_color: Color::default(),
-            track_color: Color::default(),
-            vertical: true,
-        };
+        let caret = caret(IntRect::new(0, 0, 1, 10));
+        let scroll_bar = scroll_bar(SpatialNodeIndex(1), IntRect::new(90, 0, 10, 100));
         let validate = |builder: DisplayListBuilder| {
             let recorded = builder.finish();
             validate_tape(&recorded.bytes, &run_table_bytes(&recorded.command_runs))

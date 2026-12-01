@@ -12,7 +12,6 @@
 #include <AK/Utf16FlyString.h>
 #include <AK/Utf16View.h>
 #include <LibCore/Timer.h>
-#include <LibWeb/ARIA/Roles.h>
 #include <LibWeb/DOM/Text.h>
 #include <LibWeb/Export.h>
 #include <LibWeb/HTML/AutocompleteElement.h>
@@ -27,7 +26,6 @@ class WEB_API HTMLTextAreaElement final
     , public FormAssociatedTextControlElement
     , public AutocompleteElement {
     WEB_WRAPPABLE(HTMLTextAreaElement, HTMLElement);
-    GC_DECLARE_ALLOCATOR(HTMLTextAreaElement);
     AUTOCOMPLETE_ELEMENT(HTMLElement, HTMLTextAreaElement);
 
 public:
@@ -47,47 +45,21 @@ public:
     virtual void did_lose_focus() override;
     virtual void did_receive_focus() override;
 
-    // ^FormAssociatedElement
-    virtual bool is_form_associated_element() const override { return true; }
-
-    // ^FormAssociatedElement
-    // https://html.spec.whatwg.org/multipage/forms.html#category-listed
-    virtual bool is_listed() const override { return true; }
-
-    // https://html.spec.whatwg.org/multipage/forms.html#category-submit
-    virtual bool is_submittable() const override { return true; }
-
-    // https://html.spec.whatwg.org/multipage/forms.html#category-reset
-    virtual bool is_resettable() const override { return true; }
-
-    // https://html.spec.whatwg.org/multipage/forms.html#category-autocapitalize
-    virtual bool is_autocapitalize_and_autocorrect_inheriting() const override { return true; }
-
-    // https://html.spec.whatwg.org/multipage/forms.html#category-label
-    virtual bool is_labelable() const override { return true; }
-
-    // https://html.spec.whatwg.org/multipage/rendering.html#the-textarea-element-2
-    // The textarea element is a devolvable widget [...]
-    virtual bool is_devolvable_widget() const override { return true; }
-
     virtual void reset_algorithm() override;
     virtual void clear_algorithm() override;
 
     virtual WebIDL::ExceptionOr<void> cloned(Node&, bool) const override;
 
-    virtual void form_associated_element_was_inserted() override;
-    virtual void form_associated_element_attribute_changed(Utf16FlyString const& name, Optional<Utf16String> const& old_value, Optional<Utf16String> const& value, Optional<Utf16FlyString> const& namespace_) override;
+    virtual void inserted() override;
+    virtual void attribute_changed(Utf16FlyString const& name, Optional<Utf16String> const& old_value, Optional<Utf16String> const& value, Optional<Utf16FlyString> const& namespace_) override;
 
     virtual void children_changed(ChildrenChangedMetadata const&) override;
-
-    // https://www.w3.org/TR/html-aria/#el-textarea
-    virtual Optional<ARIA::Role> default_role() const override { return ARIA::Role::textbox; }
 
     Utf16String default_value() const;
     void set_default_value(Utf16View);
 
     Utf16String value() const;
-    virtual Utf16String form_value() const override { return value(); }
+    virtual Utf16String form_value() const override;
     void set_value(Utf16View);
     Utf16String value_binding() const { return value(); }
     void set_value_binding(Utf16View);
@@ -110,6 +82,9 @@ public:
     WebIDL::ExceptionOr<void> set_max_length(WebIDL::Long);
 
     WebIDL::Long min_length() const;
+
+    virtual bool suffering_from_being_too_long() const override;
+    virtual bool suffering_from_being_too_short() const override;
     WebIDL::ExceptionOr<void> set_min_length(WebIDL::Long);
 
     WebIDL::UnsignedLong cols() const;
@@ -151,13 +126,11 @@ public:
     Optional<Utf16String> placeholder_value() const;
 
 private:
-    HTMLTextAreaElement(DOM::Document&, DOM::QualifiedName);
+    explicit HTMLTextAreaElement(DOM::RustMadePrefix);
 
     virtual EventResult handle_return_key(Utf16FlyString const& ui_input_type) override;
 
-    virtual bool is_html_textarea_element() const final { return true; }
     virtual void visit_edges(Cell::Visitor&) override;
-    virtual CSS::ElementBoxKind box_kind() const override;
 
     void set_raw_value(Utf16String);
     bool replace_value(Utf16View);
@@ -192,12 +165,5 @@ private:
     // NB: A missing value means that no uncommitted user edit remains.
     Optional<Utf16String> m_value_before_first_user_edit;
 };
-
-}
-
-namespace Web::DOM {
-
-template<>
-inline bool Node::fast_is<HTML::HTMLTextAreaElement>() const { return is_html_textarea_element(); }
 
 }

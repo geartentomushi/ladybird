@@ -47,7 +47,6 @@ pub(crate) struct StructuredSerializeOptions<'vm> {
 
 // https://html.spec.whatwg.org/multipage/web-messaging.html#message-ports
 #[derive(Trace)]
-#[gc(crate = libjs_rust)]
 pub(crate) struct MessagePort {
     event_target: CppEventTarget,
     realm: Gc<Realm>,
@@ -470,7 +469,7 @@ impl MessagePort {
     }
 
     fn post_port_message(this: Ref<Self>, vm: &Vm, serialize_with_transfer_result: TransferRecordRef) {
-        let sent = {
+        let failed_while_open = {
             let transport = this.transport.borrow();
             let Some(transport) = &*transport else {
                 TransferRecord::discard(serialize_with_transfer_result);
@@ -480,9 +479,11 @@ impl MessagePort {
                 TransferRecord::discard(serialize_with_transfer_result);
                 return;
             }
-            transport.send(vm, serialize_with_transfer_result)
+            // NB: A transport refuses a message once its peer is gone, which can happen after the check above. What the
+            //     peer sent before it went is still to be read then, so the port stays entangled until it has been.
+            !transport.send(vm, serialize_with_transfer_result) && transport.is_open()
         };
-        if !sent {
+        if failed_while_open {
             this.disentangle();
         }
     }
@@ -533,7 +534,6 @@ impl MessagePort {
                 MessageEventInit::new(vm),
                 None,
             );
-            event.event().set_is_trusted(true);
             message_event_target.dispatch_event(event.event());
             return;
         };
@@ -558,7 +558,6 @@ impl MessagePort {
             event_init.source = Some(MessageEventSource::MessagePort(source));
         }
         let event = MessageEvent::create(vm, target_realm, &Utf16String::from_utf8("message"), event_init, None);
-        event.event().set_is_trusted(true);
         message_event_target.dispatch_event(event.event());
     }
 
@@ -982,23 +981,28 @@ unsafe extern "C" fn run_channel_read_hook(id: u64) {
 }
 
 /// The event loop of a thread as any thread may reach it: Core::WeakEventLoopReference.
-struct EventLoopReference(NonNull<c_void>);
+pub(crate) struct EventLoopReference(NonNull<c_void>);
 
 // SAFETY: The reference counts atomically, and it finds out under a lock whether its event loop is still there.
 unsafe impl Send for EventLoopReference {}
 unsafe impl Sync for EventLoopReference {}
 
 impl EventLoopReference {
-    fn current() -> Self {
+    pub(crate) fn current() -> Self {
         // SAFETY: The call hands over a reference.
         let reference = unsafe { web_bindings_message_port_current_event_loop() };
-        Self(NonNull::new(reference).expect("the thread of a port has an event loop"))
+        Self(NonNull::new(reference).expect("the thread has an event loop"))
+    }
+
+    /// Has the event loop run the steps with the argument, if the event loop is still there.
+    pub(crate) fn post(&self, steps: unsafe extern "C" fn(u64), argument: u64) {
+        // SAFETY: This holds a reference.
+        unsafe { web_bindings_message_port_post_to_event_loop(self.0.as_ptr(), steps, argument) };
     }
 
     /// Has the event loop run the read hook with the id, if the event loop is still there.
     fn post_read_hook(&self, id: u64) {
-        // SAFETY: This holds a reference.
-        unsafe { web_bindings_message_port_post_to_event_loop(self.0.as_ptr(), run_channel_read_hook, id) };
+        self.post(run_channel_read_hook, id);
     }
 }
 
@@ -1070,7 +1074,7 @@ impl SocketTransport {
                     true
                 }
                 Err(error) => {
-                    eprintln!("Failed to decode a MessagePort message: {error:?}");
+                    ak::warnln!("Failed to decode a MessagePort message: {error:?}");
                     false
                 }
             }

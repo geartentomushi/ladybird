@@ -424,7 +424,7 @@ impl<'a> InlinedCallSite<'a> {
 
 impl<'a, 'z> GraphBuilder<'a, 'z> {
     pub(super) fn boxed_object(&self, cell: CellId) -> u64 {
-        (u64::from(value::OBJECT_TAG) << 48) | (cell.0 & self.runtime.heap_region_offset_mask)
+        crate::codegen::cell_encoding(self.runtime).value_of(cell, u64::from(value::OBJECT_TAG) << 48)
     }
 
     /// The values of `operands`, as arguments of an inlined call.
@@ -674,11 +674,7 @@ impl<'a, 'z> GraphBuilder<'a, 'z> {
             unreachable!("calls are generic instructions");
         };
         let slots_offset = u64::from(self.runtime.offsets.execution_context_slots);
-        // NB: Calls into another realm are the runtime's (see `RuntimeOffsets::vm_current_realm`).
-        if let Some(native) = feedback
-            .native_call
-            .filter(|native| native.entry.is_some() && native.realm == self.runtime.realm)
-        {
+        if let Some(native) = feedback.native_call.filter(|native| native.entry.is_some()) {
             // NB: Native calls take the callee, the `this` value and the
             //     arguments as inputs like direct calls do.
             let mut inputs = ZoneVec::with_capacity_in(arguments.len() + 2, self.work);
@@ -693,6 +689,8 @@ impl<'a, 'z> GraphBuilder<'a, 'z> {
             self.reserve_call_frame(slots_offset + 8 * u64::from(*argument_count));
             self.embed(native.function);
             self.embed(native.realm);
+            // NB: A call of a function of another realm makes this code's realm current again when it returns.
+            self.embed(self.runtime.realm);
             if let Some(inlined_frame_bytes) = without_frames {
                 self.check_callee(*callee, native.function)?;
                 let op = Op::CallNative {
@@ -787,7 +785,7 @@ impl<'a, 'z> GraphBuilder<'a, 'z> {
         let Handling::Generic(info) = handling(OpCode::Call) else {
             unreachable!("calls are generic instructions");
         };
-        // NB: Calls into another realm are the runtime's (see `RuntimeOffsets::vm_current_realm`).
+        // NB: Calls of ECMAScript functions of another realm are the runtime's (see `RuntimeOffsets::vm_current_realm`).
         if target.function.realm != self.runtime.realm {
             return Ok(None);
         }
@@ -818,6 +816,7 @@ impl<'a, 'z> GraphBuilder<'a, 'z> {
             self.embed(target.function.shared_data);
         } else {
             self.embed(target.function.function);
+            self.embed_frame_fields(target.function_fields);
         }
         self.embed(target.executable);
         self.embed(target.function.realm);
@@ -1110,8 +1109,9 @@ impl<'a, 'z> GraphBuilder<'a, 'z> {
                     self.runtime.heap_region_offset_mask,
                 );
                 for bits in bound_values.filter(|bits| bits & pattern == pattern) {
-                    if !self.graph.embedded_cells.contains(&CellId(base + (bits & mask))) {
-                        self.graph.embedded_cells.push(CellId(base + (bits & mask)));
+                    let cell = CellId::from_address(base + (bits & mask));
+                    if !self.graph.embedded_cells.contains(&cell) {
+                        self.graph.embedded_cells.push(cell);
                     }
                 }
                 InlinedCallSite {
@@ -1480,13 +1480,13 @@ impl<'a, 'z> GraphBuilder<'a, 'z> {
         &mut self,
         index: u32,
         getter: Option<NodeId>,
-        this: Operand,
+        this: InlineValue,
         dst: Operand,
     ) -> Result<Option<Flow>, CompileFailure> {
         self.inline_call(InlinedCallSite {
             closure: getter,
             check_closure: getter.is_some(),
-            ..InlinedCallSite::new(index, InlineValue::Operand(this), ZoneVec::new_in(self.work), 0, dst)
+            ..InlinedCallSite::new(index, this, ZoneVec::new_in(self.work), 0, dst)
         })
     }
 
@@ -2168,7 +2168,7 @@ impl<'a, 'z> GraphBuilder<'a, 'z> {
     /// are charged to the budget here too, as one call inlines up to
     /// `MAX_CALLEE_CASES` of them, which may have calls with a few callees
     /// themselves.
-    fn may_inline_callee_case(&self, index: u32) -> bool {
+    pub(super) fn may_inline_callee_case(&self, index: u32) -> bool {
         let Some(callee_executable) = self.snapshot.executables.get(index as usize) else {
             return false;
         };
@@ -2208,7 +2208,7 @@ impl<'a, 'z> GraphBuilder<'a, 'z> {
     ) -> Option<InlinableCallee<'a>> {
         let snapshot = self.snapshot;
         let callee_executable = snapshot.executables.get(index as usize)?;
-        // NB: Calls into another realm are the runtime's, which changes the current realm (see
+        // NB: Calls of ECMAScript functions of another realm are the runtime's, which changes the current realm (see
         //     `RuntimeOffsets::vm_current_realm`).
         if callee_executable.function?.realm != self.runtime.realm {
             return None;
@@ -2363,6 +2363,15 @@ impl<'a, 'z> GraphBuilder<'a, 'z> {
         };
 
         self.embed(function.function);
+        // NB: The code uses the executable as a constant, for its caches, which collections move.
+        self.embed(callee_executable.cell);
+        // NB: Frames of inlined calls without a closure start with the words of the function (see
+        //     `Codegen::emit_frame_header()`).
+        if closure.is_none()
+            && let Some(fields) = callee_executable.function_fields
+        {
+            self.embed_frame_fields(fields);
+        }
         if let Some(closure) = closure
             && check_closure
         {

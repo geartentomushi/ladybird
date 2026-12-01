@@ -11,7 +11,6 @@
 #include <LibWeb/Bindings/PrincipalHostDefined.h>
 #include <LibWeb/Bindings/WrapperWorld.h>
 #include <LibWeb/ContentSecurityPolicy/BlockingAlgorithms.h>
-#include <LibWeb/ContentSecurityPolicy/Directives/Names.h>
 #include <LibWeb/DOM/Document.h>
 #include <LibWeb/DOM/Event.h>
 #include <LibWeb/DOM/EventTarget.h>
@@ -19,7 +18,6 @@
 #include <LibWeb/HTML/EventLoop/EventLoop.h>
 #include <LibWeb/HTML/EventNames.h>
 #include <LibWeb/HTML/MessagePort.h>
-#include <LibWeb/HTML/PolicyContainers.h>
 #include <LibWeb/HTML/Scripting/Environments.h>
 #include <LibWeb/HTML/Scripting/ExceptionReporter.h>
 #include <LibWeb/HTML/Window.h>
@@ -28,6 +26,8 @@
 #include <LibWeb/HTML/WorkerGlobalScope.h>
 #include <LibWeb/HighResolutionTime/TimeOrigin.h>
 #include <LibWeb/Page/Page.h>
+#include <LibWebCommon/ContentSecurityPolicy/Directives/Names.h>
+#include <LibWebCommon/HTML/PolicyContainers.h>
 
 namespace Web::HTML {
 
@@ -45,17 +45,11 @@ static HashMap<WorkerAgentOwnerToken, GC::Ref<WorkerAgentParent>>& worker_agent_
     return map;
 }
 
-static void report_worker_exception(WindowOrWorkerGlobalScopeMixin& window_or_worker, ErrorEvent& error)
+static void report_worker_exception(WindowOrWorkerGlobalScopeMixin& window_or_worker, DOM::Event& error, ErrorInformation error_info)
 {
     auto& realm = relevant_realm(window_or_worker);
     auto wrapped_error = Bindings::wrap(Bindings::host_defined_wrapper_world(realm), realm, GC::Ref { error });
-    ErrorInformation error_info {
-        .message = error.message(),
-        .filename = error.filename(),
-        .error = wrapped_error,
-        .lineno = error.lineno(),
-        .colno = error.colno(),
-    };
+    error_info.error = wrapped_error;
     report_an_exception(relevant_global_object(window_or_worker), wrapped_error, move(error_info), OmitError::Yes);
 }
 
@@ -289,21 +283,21 @@ void WorkerAgentParent::dispatch_worker_exception(Utf16String message, Utf16Stri
 
         // 2. Set notHandled to the result of firing an event named error at workerObject, using ErrorEvent, with the
         //    cancelable attribute initialized to true, and additional attributes initialized according to errorInfo.
-        ErrorEventInit event_init {};
-        event_init.cancelable = true;
-        event_init.message = message;
-        event_init.filename = filename;
-        event_init.lineno = lineno;
-        event_init.colno = colno;
-        event_init.error = JS::js_null();
-        auto error = ErrorEvent::create(EventNames::error, event_init, HighResolutionTime::current_high_resolution_time(realm.global_object()));
+        ErrorInformation error_info {
+            .message = message,
+            .filename = filename,
+            .error = JS::js_null(),
+            .lineno = lineno,
+            .colno = colno,
+        };
+        auto error = create_error_event(realm, EventNames::error, { .cancelable = true }, error_info);
         bool not_handled = self.m_worker_event_target->dispatch_event(error);
 
         // 3. If notHandled is true, then report exception for workerObject's relevant global object with omitError set to true.
         if (not_handled) {
             auto* window_or_worker = window_or_worker_global_scope_from_global_object(self.m_outside_settings->global_object());
             VERIFY(window_or_worker);
-            report_worker_exception(*window_or_worker, error);
+            report_worker_exception(*window_or_worker, error, move(error_info));
         }
     }));
 }
@@ -364,11 +358,11 @@ void WorkerAgentParent::rtc_transform_teardown(u64 transform_id)
     m_dedicated_worker_thread_link->rtc_transform_teardown(transform_id);
 }
 
-void WorkerAgentParent::rtc_transform_encoded_audio_frame(u64 transform_id, ByteBuffer payload, u32 ssrc, u8 payload_type, u32 rtp_timestamp, u16 sequence_number)
+void WorkerAgentParent::rtc_transform_encoded_frame(u64 transform_id, WebRTC::EncodedFrame frame)
 {
     if (!m_dedicated_worker_thread_link)
         return;
-    m_dedicated_worker_thread_link->rtc_transform_encoded_audio_frame(transform_id, move(payload), ssrc, payload_type, rtp_timestamp, sequence_number);
+    m_dedicated_worker_thread_link->rtc_transform_encoded_frame(transform_id, move(frame));
 }
 
 void WorkerAgentParent::register_transform_frame_callback(u64 transform_id, TransformFrameWrittenCallback callback)
@@ -376,13 +370,13 @@ void WorkerAgentParent::register_transform_frame_callback(u64 transform_id, Tran
     m_transform_frame_callbacks.set(transform_id, move(callback));
 }
 
-void WorkerAgentParent::did_write_rtc_transform_encoded_audio_frame(WorkerAgentOwnerToken owner_token, u64 transform_id, ByteBuffer payload, u32 ssrc, u8 payload_type, u32 rtp_timestamp, u16 sequence_number)
+void WorkerAgentParent::did_write_rtc_transform_encoded_frame(WorkerAgentOwnerToken owner_token, u64 transform_id, WebRTC::EncodedFrame frame)
 {
     auto parent = worker_agent_parents().find(owner_token);
     if (parent == worker_agent_parents().end())
         return;
     if (auto it = parent->value->m_transform_frame_callbacks.find(transform_id); it != parent->value->m_transform_frame_callbacks.end())
-        it->value(move(payload), ssrc, payload_type, rtp_timestamp, sequence_number);
+        it->value(move(frame));
 }
 
 }

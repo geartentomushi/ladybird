@@ -9,8 +9,8 @@
 #include <AK/HashMap.h>
 #include <AK/NeverDestroyed.h>
 #include <LibGC/WeakHashSet.h>
-#include <LibWeb/CSS/ElementBoxKind.h>
 #include <LibWeb/CSS/PropertyID.h>
+#include <LibWeb/CSS/StyleComputer.h>
 #include <LibWeb/CSS/StyleEngineInput.h>
 #include <LibWeb/CSS/StyleValues/KeywordStyleValue.h>
 #include <LibWeb/CSS/StyleValues/NumberStyleValue.h>
@@ -23,6 +23,7 @@
 #include <LibWeb/Painting/BoxViews.h>
 #include <LibWeb/SVG/AttributeParsing.h>
 #include <LibWeb/SVG/SVGAnimatedLength.h>
+#include <LibWeb/SVG/SVGClipPathElement.h>
 #include <LibWeb/SVG/SVGDescElement.h>
 #include <LibWeb/SVG/SVGElement.h>
 #include <LibWeb/SVG/SVGFilterElement.h>
@@ -37,8 +38,6 @@
 #include <LibWeb/SVG/TagNames.h>
 
 namespace Web::SVG {
-
-GC_DEFINE_ALLOCATOR(SVGElement);
 
 struct SVGElement::RareData final : DOM::Element::RareData {
     AK_ALLOC_WITH_KMALLOC;
@@ -75,14 +74,9 @@ void SVGElement::set_corresponding_element(Badge<SVGUseElement>, SVGElement& cor
     static_cast<RareData&>(corresponding_element.ensure_rare_data()).element_instances.set(*this);
 }
 
-SVGElement::SVGElement(DOM::Document& document, DOM::QualifiedName qualified_name)
-    : Element(document, move(qualified_name))
+SVGElement::SVGElement(DOM::RustMadePrefix prefix)
+    : Element(prefix)
 {
-}
-
-CSS::ElementBoxKind SVGElement::box_kind() const
-{
-    return CSS::ElementBoxKind::NoBox;
 }
 
 // https://svgwg.org/svg2-draft/render.html#TermNeverRenderedElement
@@ -93,7 +87,7 @@ static bool is_never_rendered_element(SVGElement const& element)
     // ‘radialGradient’, ‘script’, ‘style’ and ‘title’; it also includes a ‘symbol’ element that is not the instance root
     // of a use-element shadow tree.
     if (is<SVGSymbolElement>(element))
-        return element.box_kind() == CSS::ElementBoxKind::NoBox;
+        return !as<SVGSymbolElement>(element).is_direct_child_of_use_shadow_tree();
 
     // https://drafts.csswg.org/filter-effects-1/#FilterElement
     // filter elements are never rendered directly; their only usage is as something that can be referenced using the
@@ -401,23 +395,7 @@ void SVGElement::update_presentation_attribute_style(Utf16FlyString const& name,
 void SVGElement::publish_presentation_attribute_style()
 {
     document().flush_deferred_style_change_event();
-
-    Vector<CSS::StyleProperty> properties;
-    Base::apply_presentational_hints(properties);
-    ReadonlySpan<CSS::StyleProperty> hints = *m_presentation_attribute_style;
-    if (!properties.is_empty()) {
-        properties.extend(*m_presentation_attribute_style);
-        HashTable<CSS::PropertyID> seen_properties;
-        for (size_t i = properties.size(); i > 0; --i) {
-            if (seen_properties.set(properties[i - 1].property_id) != AK::HashSetResult::InsertedNewEntry)
-                properties.remove(i - 1);
-        }
-        hints = properties;
-    }
-
-    if (presentational_hint_properties_need_publication(hints)
-        && CSS::record_element_presentational_hint_properties(*this, hints))
-        did_publish_presentational_hint_properties(hints);
+    (void)CSS::StyleComputer::collect_presentational_hint_properties({ *this });
 }
 
 bool SVGElement::should_include_in_accessibility_tree() const
@@ -669,6 +647,27 @@ void SVGElement::mark_resource_box_referencing_elements_for_content_change()
         weak_referencing_element->set_needs_layout_tree_update(true, DOM::SetNeedsLayoutTreeUpdateReason::SVGResourceContentChange);
 }
 
+void SVGElement::update_boxes_clipped_by_enclosing_clip_path_after_style_change(Layout::BegunRead const& read, CSS::InstalledStyle const& old_style, CSS::InstalledStyle const& new_style)
+{
+    auto const* old_groups = old_style.groups();
+    auto const* new_groups = new_style.groups();
+    if (!old_groups || !new_groups)
+        return;
+    auto visibility = [](auto const* groups) { return CSS::visibility_from_inherited_bits(CSS::style_record_inherited_values(groups).bits); };
+    auto clip_rule = [](auto const* groups) { return CSS::style_record_group<CSS::ComputedValues::InheritedSVGValues>(groups).clip_rule; };
+    if (visibility(old_groups) == visibility(new_groups) && clip_rule(old_groups) == clip_rule(new_groups))
+        return;
+    for (DOM::Node* node = this; node && node->is_svg_element(); node = node->parent()) {
+        auto* clip_path = as_if<SVGClipPathElement>(*node);
+        if (!clip_path)
+            continue;
+        for (auto& weak_referencing_element : clip_path->m_resource_box_referencing_elements) {
+            if (auto referencing_element = weak_referencing_element.ptr())
+                document().schedule_accumulated_visual_context_update(read, *referencing_element, DOM::Document::AccumulatedVisualContextUpdateScope::Structure);
+        }
+    }
+}
+
 void SVGElement::mark_resource_box_referencing_elements_for_layout_update()
 {
     m_resource_box_referencing_elements.remove_all_matching([](auto& weak_element) { return !weak_element; });
@@ -685,8 +684,7 @@ void SVGElement::remove_from_use_element_that_reference_this()
     for (auto& use_element : document().svg_use_elements()) {
         // Use elements that are part of the same subtree removal may still be registered, since removal hooks run
         // after the subtree has been detached. They are no longer reachable from the document and should not be
-        // notified. NB: This must check the tree structure, not Node::is_connected(), because the connected flag of
-        // nodes later in tree order has not been updated yet when we get here.
+        // notified.
         if (!use_element.root().is_document())
             continue;
         use_element.svg_element_removed(*this);
