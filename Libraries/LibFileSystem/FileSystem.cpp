@@ -361,28 +361,31 @@ ErrorOr<void> rename_without_replacing(StringView destination_path, StringView s
 
 ErrorOr<void> remove(StringView path, RecursionMode mode)
 {
-    auto is_directory_for_removal = [&] {
+    if (mode == RecursionMode::Disallowed)
+        return remove_file(path);
+
 #ifdef AK_OS_WINDOWS
-        return !is_link(path) && is_directory(path);
+    ByteString path_string = path;
+    auto attributes = GetFileAttributes(path_string.characters());
+    auto is_directory_for_removal = attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_DIRECTORY);
+    if (is_directory_for_removal && (attributes & FILE_ATTRIBUTE_REPARSE_POINT))
+        return remove_directory(path);
 #else
-        auto stat = Core::System::lstat(path);
-        return !stat.is_error() && S_ISDIR(stat.value().st_mode);
+    auto stat = Core::System::lstat(path);
+    auto is_directory_for_removal = !stat.is_error() && S_ISDIR(stat.value().st_mode);
 #endif
-    };
-    if (mode == RecursionMode::Allowed && is_directory_for_removal()) {
-        auto di = Core::DirIterator(path, Core::DirIterator::SkipParentAndBaseDir);
-        if (di.has_error())
-            return di.error();
 
-        while (di.has_next())
-            TRY(remove(di.next_full_path(), RecursionMode::Allowed));
+    if (!is_directory_for_removal)
+        return remove_file(path);
 
-        TRY(remove_directory(path));
-    } else {
-        TRY(remove_file(path));
-    }
+    auto di = Core::DirIterator(path, Core::DirIterator::SkipParentAndBaseDir);
+    if (di.has_error())
+        return di.error();
 
-    return {};
+    while (di.has_next())
+        TRY(remove(di.next_full_path(), RecursionMode::Allowed));
+
+    return remove_directory(path);
 }
 
 ErrorOr<off_t> size_from_stat(StringView path)
