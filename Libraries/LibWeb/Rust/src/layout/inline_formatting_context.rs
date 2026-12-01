@@ -2587,9 +2587,9 @@ impl<'context> InlineFormattingContext<'context> {
                 .map_or(items.len(), |&next_group_end| (next_group_end + 1).min(items.len()));
             let group = group_start..group_end;
             let reduction = if pretty {
-                self.pretty_reduction_of_group(iterator, group, look_ahead_end, &line_builder, &reductions)
+                self.pretty_reduction_of_group(iterator, group, look_ahead_end, &line_builder)
             } else {
-                self.balancing_reduction_of_group(iterator, group, look_ahead_end, &line_builder, &reductions)
+                self.balancing_reduction_of_group(iterator, group, look_ahead_end, &line_builder)
                     .map(line_builder::WrapReduction::Group)
             };
             reductions.push(reduction);
@@ -2598,7 +2598,7 @@ impl<'context> InlineFormattingContext<'context> {
             }
             // NB: Break the group and the forced break after it into lines as balanced, so that the lines of the next
             //     group are tried from where they start.
-            line_builder.set_wrap_reductions(reductions.clone());
+            line_builder.set_trial_wrap_reduction(reduction);
             let mut group_items = iterator.duplicate(group_start..group_end + 1, look_ahead_end);
             let item_count = group_items.items().len();
             self.break_items_into_lines(&mut group_items, &mut line_builder, item_count, None, None, None);
@@ -2615,7 +2615,6 @@ impl<'context> InlineFormattingContext<'context> {
         group: std::ops::Range<usize>,
         look_ahead_end: usize,
         line_builder_at_group_start: &line_builder::LineBuilder<'builder, 'context>,
-        previous_reductions: &[Option<line_builder::WrapReduction>],
     ) -> Option<line_builder::WrapReduction> {
         let find_line_breaks = |reduction| {
             self.find_line_breaks_of_group(
@@ -2623,7 +2622,6 @@ impl<'context> InlineFormattingContext<'context> {
                 group.clone(),
                 look_ahead_end,
                 line_builder_at_group_start,
-                previous_reductions,
                 reduction,
             )
         };
@@ -2663,7 +2661,6 @@ impl<'context> InlineFormattingContext<'context> {
         group: std::ops::Range<usize>,
         look_ahead_end: usize,
         line_builder_at_group_start: &line_builder::LineBuilder<'builder, 'context>,
-        reductions_of_previous_groups: &[Option<line_builder::WrapReduction>],
     ) -> Option<CssPixels> {
         // INTEROP: Only balance up to 6 lines, since each try breaks all of the lines again.
         const MAXIMUM_LINE_COUNT: usize = 6;
@@ -2681,7 +2678,6 @@ impl<'context> InlineFormattingContext<'context> {
                 group.clone(),
                 look_ahead_end,
                 line_builder_at_group_start,
-                reductions_of_previous_groups,
                 Some(line_builder::WrapReduction::Group(reduction)),
             )
         };
@@ -2712,7 +2708,6 @@ impl<'context> InlineFormattingContext<'context> {
         group: std::ops::Range<usize>,
         look_ahead_end: usize,
         line_builder_at_group_start: &line_builder::LineBuilder<'builder, 'context>,
-        reductions_of_previous_groups: &[Option<line_builder::WrapReduction>],
         reduction: Option<line_builder::WrapReduction>,
     ) -> (usize, CssPixels, [CssPixels; 2]) {
         let state = self.state_before_finding_line_breaks();
@@ -2721,9 +2716,7 @@ impl<'context> InlineFormattingContext<'context> {
         let first_changed_line_index = first_line_index.saturating_sub(1);
         let lines_before_breaking = self.line_data().line_boxes[first_changed_line_index..].to_vec();
         let mut line_builder = line_builder_at_group_start.clone();
-        let mut reductions = reductions_of_previous_groups.to_vec();
-        reductions.push(reduction);
-        line_builder.set_wrap_reductions(reductions);
+        line_builder.set_trial_wrap_reduction(reduction);
         let mut group_items = iterator.duplicate(group, look_ahead_end);
         let item_count = group_items.items().len();
         self.break_items_into_lines(&mut group_items, &mut line_builder, item_count, None, None, None);

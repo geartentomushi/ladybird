@@ -74,7 +74,8 @@ struct LineTextFacts {
 pub(crate) struct LineBuilder<'builder, 'context> {
     context: &'builder inline_formatting_context::InlineFormattingContext<'context>,
     available_inline_size_for_current_line: AvailableSize,
-    wrap_reductions: Vec<Option<WrapReduction>>,
+    wrap_reductions: std::rc::Rc<[Option<WrapReduction>]>,
+    trial_wrap_reduction: Option<(usize, WrapReduction)>,
     forced_break_count: usize,
     /// Whether this builder finds line breaks without placing the boxes on the lines.
     only_finds_line_breaks: bool,
@@ -158,7 +159,11 @@ impl<'builder, 'context> LineBuilder<'builder, 'context> {
     }
 
     pub(crate) fn set_wrap_reductions(&mut self, reductions: Vec<Option<WrapReduction>>) {
-        self.wrap_reductions = reductions;
+        self.wrap_reductions = reductions.into();
+    }
+
+    pub(crate) fn set_trial_wrap_reduction(&mut self, reduction: Option<WrapReduction>) {
+        self.trial_wrap_reduction = reduction.map(|reduction| (self.forced_break_count, reduction));
     }
 
     pub(crate) fn new_for_continuation(
@@ -185,7 +190,8 @@ impl<'builder, 'context> LineBuilder<'builder, 'context> {
         Self {
             context,
             available_inline_size_for_current_line: AvailableSize::Indefinite,
-            wrap_reductions: Vec::new(),
+            wrap_reductions: Default::default(),
+            trial_wrap_reduction: None,
             forced_break_count: 0,
             only_finds_line_breaks: false,
             float_fit_heights: None,
@@ -444,7 +450,17 @@ impl<'builder, 'context> LineBuilder<'builder, 'context> {
 
     /// Lines can break before they fill the available inline size, but still align within it.
     fn inline_size_to_break_current_line_at(&self) -> AvailableSize {
-        let reduction = match self.wrap_reductions.get(self.forced_break_count).copied().flatten() {
+        let current_reduction = self
+            .wrap_reductions
+            .get(self.forced_break_count)
+            .copied()
+            .flatten()
+            .or_else(|| {
+                self.trial_wrap_reduction
+                    .filter(|&(group, _)| group == self.forced_break_count)
+                    .map(|(_, reduction)| reduction)
+            });
+        let reduction = match current_reduction {
             Some(WrapReduction::Group(amount)) => Some(amount),
             Some(WrapReduction::Line { index, amount }) if self.context.line_data().line_boxes.len() == index + 1 => {
                 Some(amount)
