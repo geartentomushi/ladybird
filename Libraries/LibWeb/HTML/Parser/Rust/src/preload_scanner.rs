@@ -459,6 +459,12 @@ fn process_link(attributes: &[Attribute], callback: &mut impl FnMut(&RustFfiPrel
 }
 
 fn process_img(attributes: &[Attribute], callback: &mut impl FnMut(&RustFfiPreloadScannerEntry) -> bool) -> bool {
+    if attribute_value(attributes, attribute_name!("loading"))
+        .is_some_and(|loading| keyword_bytes(loading).eq_ignore_ascii_case(b"lazy"))
+    {
+        return true;
+    }
+
     let Some(src) = attribute_value(attributes, attribute_name!("src")) else {
         return true;
     };
@@ -815,6 +821,13 @@ mod tests {
             .into_iter()
             .map(|entry| entry.url)
             .collect()
+    }
+
+    #[test]
+    fn skips_lazy_images_but_preloads_eager_images() {
+        let urls = collect_urls(r#"<img loading="LaZy" src="./lazy.png"><img src="./eager.png">"#, true);
+
+        assert_eq!(urls, vec!["./eager.png".to_string()]);
     }
 
     #[test]
