@@ -23,6 +23,7 @@ mod planned_style_fact {
     pub(crate) const IS_ABSOLUTELY_POSITIONED: u32 = 1 << 8;
     /// The box has size containment or is a size container, which a box's replaced content facts follow.
     pub(crate) const HAS_SIZE_CONTAINMENT_OR_IS_SIZE_CONTAINER: u32 = 1 << 9;
+    pub(crate) const HAS_UNCLIPPED_MASK: u32 = 1 << 10;
     /// Where the SVG paint resource kinds the row enrolls start, in the bits above the others.
     pub(crate) const SVG_PAINT_RESOURCE_KINDS_SHIFT: u32 = 16;
 }
@@ -51,6 +52,9 @@ pub(crate) fn planned_record_style_facts(style: ComputedValuesView<'_>) -> u32 {
     }
     if style.contain_intrinsic_width_has_auto() || style.contain_intrinsic_height_has_auto() {
         facts |= HAS_CONTAIN_INTRINSIC_SIZE_AUTO;
+    }
+    if crate::painting::style_queries::has_unclipped_mask_layer(style.mask()) {
+        facts |= HAS_UNCLIPPED_MASK;
     }
     if super::super::node_facts::style_makes_scroll_container(style) {
         facts |= MAKES_SCROLL_CONTAINER;
@@ -146,7 +150,8 @@ pub(crate) fn planned_style_flags(style_facts: u32) -> u32 {
 /// notes once for all rows of a plan (see [`LayoutNodeArena::note_planned_style_may_have_facts`]).
 pub(crate) fn planned_style_may_have_facts(style_facts: u32) -> u32 {
     use planned_style_fact::*;
-    style_facts & (HAS_AUTO_CONTENT_VISIBILITY | HAS_SCROLL_SNAP_AREA | HAS_CONTAIN_INTRINSIC_SIZE_AUTO)
+    style_facts
+        & (HAS_AUTO_CONTENT_VISIBILITY | HAS_SCROLL_SNAP_AREA | HAS_CONTAIN_INTRINSIC_SIZE_AUTO | HAS_UNCLIPPED_MASK)
 }
 
 /// Whether a row stamped completely by a plan, `row`, with a record whose facts are `style_facts` (see
@@ -230,6 +235,7 @@ impl LayoutNodeArena {
         self.may_have_auto_content_visibility |= facts & HAS_AUTO_CONTENT_VISIBILITY != 0;
         self.may_have_scroll_snap_areas |= facts & HAS_SCROLL_SNAP_AREA != 0;
         self.may_have_contain_intrinsic_size_auto |= facts & HAS_CONTAIN_INTRINSIC_SIZE_AUTO != 0;
+        self.may_have_unclipped_masks |= facts & HAS_UNCLIPPED_MASK != 0;
     }
 
     /// Binds the rows of `rows`, each a row a build stamped completely for the element or text node it is listed with,

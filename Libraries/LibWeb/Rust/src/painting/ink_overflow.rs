@@ -606,6 +606,38 @@ fn include_child(ink: &mut InkOverflow, child: InkOverflow) {
     ink.holds_what_a_transform_moves |= child.holds_what_a_transform_moves;
 }
 
+fn child_ink_in_owner_space(source: &impl PaintRead, child: NodeSlotId, padding: CssPixelRect) -> InkOverflow {
+    let mut ink = source.stored_ink_overflow(child);
+    let child_padding = paintable_geometry::first_fragment_padding_box_rect(source, child);
+    ink.rect = ink
+        .rect
+        .translated(child_padding.x - padding.x, child_padding.y - padding.y);
+    if let Some((mut transform, _)) =
+        crate::painting::visual_context::node_values::compute_transform(source, child, 1.0)
+    {
+        // NB: Round out relative to the padding box, as moving the box with its descendants keeps the ink.
+        transform.origin.x -= padding.x.to_float();
+        transform.origin.y -= padding.y.to_float();
+        ink = mapped_ink(ink, &transform);
+        ink.holds_what_a_transform_moves = true;
+    }
+    ink.rect = ink.rect.translated(padding.x, padding.y);
+    ink
+}
+
+fn unclipped_inline_mask_ancestors(source: &impl PaintRead, node: NodeSlotId) -> impl Iterator<Item = NodeSlotId> + '_ {
+    std::iter::successors(source.node_parent_if_live(node), |&parent| {
+        source.node_parent_if_live(parent)
+    })
+    .take_while(|&parent| node_painting::is_fragmented_inline(source, parent))
+    .filter(|&parent| {
+        source.paintable_row_is_populated(parent)
+            && source
+                .node_style_if_live(parent)
+                .is_some_and(|style| style_queries::has_unclipped_mask_layer(style.mask()))
+    })
+}
+
 /// Cuts the content a box gathered down to what its overflow clip keeps. The box's own ink is not content.
 fn clip_content_to_overflow_clip(ink: &mut InkOverflow, own: InkOverflow, clip: &OverflowClipRanges) {
     let (left, right) = clip.horizontal.unwrap_or((ink.rect.x, ink.rect.right()));
@@ -677,33 +709,25 @@ fn recalculated_ink_overflow(
         for (fragment_index, link) in fragments.enumerate() {
             for child_link in source.links_in_containing_block_fragment(node, link, fragment_index as u32) {
                 let child = child_link.fragment.node;
-                let child_ink = source.stored_ink_overflow(child);
-                let child_padding = paintable_geometry::first_fragment_padding_box_rect(source, child);
-                let mut contribution_relative_to_padding_box = InkOverflow {
-                    rect: child_ink
-                        .rect
-                        .translated(child_padding.x - padding.x, child_padding.y - padding.y),
-                    ..child_ink
-                };
-                if let Some((mut transform, _)) =
-                    crate::painting::visual_context::node_values::compute_transform(source, child, 1.0)
-                {
-                    // NB: Round out relative to the padding box, as moving the box with its descendants keeps the ink.
-                    transform.origin.x -= padding.x.to_float();
-                    transform.origin.y -= padding.y.to_float();
-                    contribution_relative_to_padding_box = mapped_ink(contribution_relative_to_padding_box, &transform);
-                    contribution_relative_to_padding_box.holds_what_a_transform_moves = true;
-                }
-                include_child(
-                    &mut ink,
-                    InkOverflow {
-                        rect: contribution_relative_to_padding_box
-                            .rect
-                            .translated(padding.x, padding.y),
-                        ..contribution_relative_to_padding_box
-                    },
-                );
+                include_child(&mut ink, child_ink_in_owner_space(source, child, padding));
             }
+        }
+    }
+    if node_painting::is_fragmented_inline(source, node)
+        && source
+            .node_style_if_live(node)
+            .is_some_and(|style| style_queries::has_unclipped_mask_layer(style.mask()))
+    {
+        // Inline descendants can paint inside this mask even though their containing block is outside it.
+        let mut inlines = smallvec::SmallVec::<[NodeSlotId; 4]>::new();
+        inlines.push(node);
+        while let Some(inline) = inlines.pop() {
+            crate::painting::paint_order::for_each_paint_child(source, inline, |child| {
+                include_child(&mut ink, child_ink_in_owner_space(source, child, padding));
+                if node_painting::is_fragmented_inline(source, child) {
+                    inlines.push(child);
+                }
+            });
         }
     }
     if let Some(clip) = overflow_clip_ranges(source, node) {
@@ -783,6 +807,11 @@ impl crate::layout::LayoutNodeArena {
         }
         self.request_containing_block_ink_overflow_recalculation(node);
         self.request_inline_ink_overflow_recalculation(node);
+        let inline_masks: smallvec::SmallVec<[_; 4]> =
+            unclipped_inline_mask_ancestors(&self.paintable_rows(), node).collect();
+        for parent in inline_masks {
+            self.request_ink_overflow_recalculation(parent);
+        }
         let index = node.slot_index() as usize;
         let store = &mut self.paintable_rows;
         if let Some(dirty) = store.ink_overflow_dirty.get_mut(index) {
@@ -871,6 +900,25 @@ impl crate::layout::LayoutNodeArena {
             store.ink_overflow.grow_to(index + 1);
             store.ink_overflow.set(index, ink);
             store.ink_overflow_stamp = crate::cow_column::new_edit_token();
+            let inline_masks: smallvec::SmallVec<[_; 4]> = unclipped_inline_mask_ancestors(&source, node).collect();
+            for parent in inline_masks {
+                if source.paintable_rows.mark_ink_overflow_dirty(parent) {
+                    queue.push((source.node_pre_order_label(parent), parent.index));
+                }
+            }
+            if source
+                .node_style_if_live(node)
+                .is_some_and(|style| style_queries::has_unclipped_mask_layer(style.mask()))
+            {
+                source.note_visual_context_box_dirty(
+                    node,
+                    crate::painting::visual_context::dirty::VisualContextBoxDirtyKind::StyleValueChange,
+                );
+                source.note_paint_change_keeping_own_ink_overflow(
+                    node,
+                    crate::painting::record::change_ticks::RowPaintChange::DRAWING,
+                );
+            }
             let block = source.paintable_data(node).containing_block;
             if source.slot_is_live(block)
                 && source.paintable_row_is_populated(block)

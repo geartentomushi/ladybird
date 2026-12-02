@@ -1,0 +1,14 @@
+<!DOCTYPE html>
+<title>Unclipped CSS mask images reference</title>
+<style>
+    body { margin: 0; }
+    .first { position: absolute; top: 10px; left: 10px; width: 60px; height: 50px; background: green; }
+    .spacer { margin: 20px 20px 0; height: 30px; }
+    .line { margin: 30px 20px 20px; height: 40px; line-height: 40px; }
+    .inline { position: relative; font: 20px/40px monospace; }
+    .second { position: absolute; top: 0; left: -10px; width: 60px; height: 50px; background: green; }
+</style>
+<div class="first"></div>
+<div class="spacer"></div>
+<div class="line"><span class="inline">&nbsp;&nbsp;<span class="second"></span></span></div>
+<svg width="100" height="100"><rect width="60" height="50" fill="green"/></svg>

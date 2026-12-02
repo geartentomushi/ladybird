@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<link rel="match" href="../../expected/css/spaced-svg-image-tiles-ref.html">
+<style>
+    :root {
+        --tile: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='20'%3E%3Crect width='20' height='20' fill='green'/%3E%3C/svg%3E");
+    }
+    div {
+        width: 72px;
+        height: 20px;
+    }
+    .background {
+        background: var(--tile) left top / 20px 20px space no-repeat;
+    }
+    .mask {
+        background: green;
+        mask: var(--tile) left top / 20px 20px space no-repeat no-clip;
+    }
+    .scaled {
+        width: 108.75px;
+        height: 20px;
+        background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 133 80' preserveAspectRatio='none'%3E%3Crect width='132' height='80' fill='green'/%3E%3Crect x='132' width='1' height='80' fill='blue'/%3E%3C/svg%3E");
+        background-size: 33.25px 20px;
+        transform: scale(4);
+        transform-origin: top left;
+    }
+</style>
+<div class="background"></div>
+<div class="mask"></div>
+<div class="background scaled"></div>

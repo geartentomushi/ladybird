@@ -1020,7 +1020,11 @@ pub(super) fn mask_layer_presence(layout_arena: &impl PaintRead, slot: NodeSlotI
     }
     if let Some(style) = layout_arena.node_style_if_live(slot)
         && style_queries::has_css_mask_image(style.mask())
-        && kind.is_some_and(node_facts::kind_is_box)
+        && kind.is_some_and(|kind| {
+            node_facts::kind_is_box(kind)
+                || (kind == crate::layout::node_data::NodeKind::InlineNode
+                    && style_queries::has_unclipped_mask_layer(style.mask()))
+        })
         && style_queries::establishes_stacking_context(layout_arena, slot)
     {
         let mut area = paintable_geometry::absolute_border_box_rect(layout_arena, slot);
@@ -1039,6 +1043,11 @@ pub(super) fn mask_layer_presence(layout_arena: &impl PaintRead, slot: NodeSlotI
                 border_widths,
                 border::ALL_PIECE_EDGES,
             ));
+        }
+        if style_queries::has_unclipped_mask_layer(style.mask()) {
+            let ink = layout_arena.stored_ink_overflow(slot);
+            let padding_origin = paintable_geometry::first_fragment_padding_box_rect(layout_arena, slot).location();
+            area.unite(ink.rect.translated_by(padding_origin));
         }
         layers.push(MaskLayerPresenceEntry {
             origin: MaskLayerOrigin::CssMaskLayers,

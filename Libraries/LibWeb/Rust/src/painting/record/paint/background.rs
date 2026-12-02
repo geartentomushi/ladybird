@@ -411,7 +411,7 @@ fn paint_background_layers<O: Observer>(
         }
 
         let mut layer_inline_clips = Vec::new();
-        if !is_root_element {
+        if !is_root_element && !layer.no_clip {
             if layer.clip_follows_corners {
                 let corner_radii = clip_box.radii.corners_unconditionally(&converter);
                 if let Some(clip) = contour_clip(css_clip_rect) {
@@ -434,7 +434,7 @@ fn paint_background_layers<O: Observer>(
             // within the layer's clip: the layer plays as an isolated group composited with the
             // operator, and the command's own clip bounds the erase. The group takes the layer's
             // inline clips as its own, so a rounded clip bounds the erase to the box's curve.
-            let clips_source_only = layer_erases_uncovered_destination && layer.clip_rect.is_some();
+            let clips_source_only = layer_erases_uncovered_destination && layer.clip_rect.is_some() && !layer.no_clip;
             let (group_clips, source_clips) = if clips_source_only {
                 (&[][..], layer_inline_clips.as_slice())
             } else {
@@ -1043,8 +1043,11 @@ fn paint_image_layer_in_current_space<O: Observer>(
         }
     } else if facts.content != crate::painting::image_content::ImageContent::None
         && ((repeat_x || repeat_y) || compositing_and_blending_operator != CompositingAndBlendingOperator::Normal)
-        && !repeat_x_has_gap
-        && !repeat_y_has_gap
+        && ((!repeat_x_has_gap && !repeat_y_has_gap)
+            || matches!(
+                facts.content,
+                crate::painting::image_content::ImageContent::Vector { .. }
+            ))
     {
         // Use a dedicated painting command for repeated images instead of recording a separate command for each
         // instance of a repeated background, so the painter has the opportunity to optimize the painting of
@@ -1067,10 +1070,10 @@ fn paint_image_layer_in_current_space<O: Observer>(
         // NB: Whole tile steps don't change what repeats, but the painter works in floats, which can't hold the phase
         //     of a distant tile. Keep the origin next to the clip.
         if tile_count != 1.0 {
-            if repeat_x {
+            if repeat_x && !repeat_x_has_gap {
                 dest_rect.x = first_tile_start(dest_rect.x, clip_rect.x, dest_rect.width);
             }
-            if repeat_y {
+            if repeat_y && !repeat_y_has_gap {
                 dest_rect.y = first_tile_start(dest_rect.y, clip_rect.y, dest_rect.height);
             }
         }
@@ -1114,11 +1117,33 @@ fn paint_image_layer_in_current_space<O: Observer>(
             // viewport of other proportions can change how the image is laid out.
             // NB: The destination is in device pixels, and the image lays out in CSS pixels.
             let device_scale = recorder.inputs.device_pixels_per_css_pixel as f32;
+            let mut tile_rect = dest_rect.to_float();
+            let spaced_rect = unrounded_device_rect(converter, image_rect);
+            if repeat_x_has_gap {
+                tile_rect.x = spaced_rect.x;
+                tile_rect.width = spaced_rect.width;
+            }
+            if repeat_y_has_gap {
+                tile_rect.y = spaced_rect.y;
+                tile_rect.height = spaced_rect.height;
+            }
+            let tile_step = FloatSize {
+                width: if repeat_x_has_gap {
+                    x_step.to_float() * device_scale
+                } else {
+                    tile_rect.width
+                },
+                height: if repeat_y_has_gap {
+                    y_step.to_float() * device_scale
+                } else {
+                    tile_rect.height
+                },
+            };
             let css_dest_rect = FloatRect::new(
                 0.0,
                 0.0,
-                dest_rect.width as f32 / device_scale,
-                dest_rect.height as f32 / device_scale,
+                tile_rect.width / device_scale,
+                tile_rect.height / device_scale,
             );
             let geometry = match scaled_tile_size {
                 Some(tile_size) => {
@@ -1133,6 +1158,15 @@ fn paint_image_layer_in_current_space<O: Observer>(
                         device_scale,
                     )
                 }
+                None if repeat_x_has_gap || repeat_y_has_gap => vector_image_render_geometry(
+                    css_dest_rect,
+                    FloatSize {
+                        width: device_scale,
+                        height: device_scale,
+                    },
+                    false,
+                    device_scale,
+                ),
                 None => VectorImageRenderGeometry {
                     css_width: CssPixels::nearest_value_for_f32(css_dest_rect.width),
                     css_height: CssPixels::nearest_value_for_f32(css_dest_rect.height),
@@ -1140,7 +1174,7 @@ fn paint_image_layer_in_current_space<O: Observer>(
                     list_size: destination_size,
                 },
             };
-            let tile_size = scaled_tile_size.unwrap_or(destination_size);
+            let tile_size = geometry.list_size;
             let display_list_id = recorder.vector_image_placeholder(VectorImageRenderRequest::new(
                 vector_image_source,
                 geometry.css_width,
@@ -1155,7 +1189,7 @@ fn paint_image_layer_in_current_space<O: Observer>(
             if inline_operator == CompositingAndBlendingOperator::Normal && tile_count == 1.0 && is_untransformed {
                 recorder
                     .recorder
-                    .paint_vector_image_records(display_list_id, dest_rect.to_float(), tile_size);
+                    .paint_vector_image_records(display_list_id, tile_rect, tile_size);
                 return;
             }
             let group = recorder.recorder.begin_repeated_tile();
@@ -1171,13 +1205,10 @@ fn paint_image_layer_in_current_space<O: Observer>(
             );
             recorder.recorder.finish_repeated_tile(
                 group,
-                dest_rect.to_float(),
+                tile_rect,
                 clip_rect,
                 tile_size,
-                FloatSize {
-                    width: dest_rect.width as f32,
-                    height: dest_rect.height as f32,
-                },
+                tile_step,
                 scaling_mode,
                 inline_operator,
                 Repeat {

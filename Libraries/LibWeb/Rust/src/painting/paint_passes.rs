@@ -99,6 +99,9 @@ pub(crate) fn prepare_for_clock_tick(
 ) -> Result<Option<ClockTickVisualContexts>, VisualContextsNeedHost> {
     // Recording reads overflow, and settling it notes a flip in scrollability for the check below.
     arena.settle_scrollable_overflow();
+    if arena.may_have_unclipped_masks() {
+        arena.settle_ink_overflow();
+    }
     if arena.svg_paint_resources().needs_sync()
         || arena.paint_state().root_background_source
             != Some(crate::layout::viewport_propagation::root_background_source(arena))
@@ -328,6 +331,7 @@ pub(crate) fn rendering_preparation_pending(arena: &LayoutNodeArena) -> Option<P
     let pending = arena.paint_state().root_background_source != Some(root_background_source)
         || overflow.change_awaits_preparation()
         || !overflow.scroll_offset_clamp_candidates.is_empty()
+        || (arena.may_have_unclipped_masks() && !arena.ink_overflow_is_settled())
         || !arena.scrollable_overflow_is_settled();
     pending.then_some(PendingPreparation { root_background_source })
 }
@@ -561,6 +565,9 @@ pub(crate) fn prepare_for_rendering(
     // the viewport united with it, so a flip in its scrollability is seen here rather than while
     // recording holds the paint state.
     let clamped_scroll_offsets = crate::painting::scrollable_overflow::update_scrollable_overflow(arena);
+    if arena.may_have_unclipped_masks() {
+        arena.settle_ink_overflow();
+    }
     let changed = std::mem::replace(&mut arena.scrollable_overflow.geometry_changed, false);
     let flipped = std::mem::replace(&mut arena.scrollable_overflow.scrollability_changed, false);
     let mut visual_context_values_changed = false;
@@ -582,7 +589,8 @@ pub(crate) fn prepare_for_rendering(
     RenderingPreparation {
         outcome: RenderingPreparationOutcome {
             requires_display_list_recording: changed || background_source_changed,
-            requires_visual_context_update: flipped,
+            requires_visual_context_update: flipped
+                || (arena.may_have_unclipped_masks() && !arena.paint_state().visual_context.dirty_boxes.is_empty()),
             visual_context_values_changed,
         },
         clamped_scroll_offsets,
@@ -666,6 +674,9 @@ pub(crate) fn update_accumulated_visual_contexts(
     inputs: FfiVisualContextTreeInputs,
 ) -> VisualContextUpdateOutcome {
     arena.settle_scrollable_overflow();
+    if arena.may_have_unclipped_masks() {
+        arena.settle_ink_overflow();
+    }
     if !arena.paintable_row_is_populated(viewport) {
         return VisualContextUpdateOutcome::default();
     }

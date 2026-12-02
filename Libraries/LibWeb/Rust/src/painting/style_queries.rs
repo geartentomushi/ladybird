@@ -163,6 +163,22 @@ pub(crate) fn mask_layers_have_image(mask: &MaskValues) -> bool {
     for_each_comma_item(value, is_abstract_image)
 }
 
+pub(crate) fn has_unclipped_mask_layer(mask: &MaskValues) -> bool {
+    let (Some(images), Some(clips)) = (handle_value(&mask.mask_image), handle_value(&mask.mask_clip)) else {
+        return false;
+    };
+    if !for_each_comma_item(
+        clips,
+        |item| matches!(item, StyleValueData::Keyword { keyword } if *keyword == crate::css::css_enums::keyword::NO_CLIP),
+    ) {
+        return false;
+    }
+    comma_items(images)
+        .iter()
+        .zip(comma_items(clips).into_iter().cycle())
+        .any(|(image, clip)| is_abstract_image(image) && matches!(clip, StyleValueData::Keyword { keyword } if *keyword == crate::css::css_enums::keyword::NO_CLIP))
+}
+
 // https://drafts.csswg.org/css-masking-1/#the-mask-border-source
 pub(crate) fn mask_border_has_image(mask: &MaskValues) -> bool {
     handle_value(&mask.mask_border_source).is_some_and(StyleValueData::is_image)

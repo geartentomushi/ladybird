@@ -138,6 +138,11 @@ Status tags:
 - **Why it existed**: The mask painter only recognized background box names and treated the geometry-box aliases as unknown.
 - **Fix**: Use the content box for `fill-box` and the border box for `stroke-box` and `view-box` on CSS layout boxes.
 
+### Honor `mask-clip: no-clip` for CSS layout boxes and foreign objects *(Active; PR pending)*
+- **Issue**: An image mask clipped overflowing content to the border box even with `mask-clip: no-clip`.
+- **Why it existed**: The painter skipped rounded corners but still bounded the layer and its effect to the border box.
+- **Fix**: Use the painted ink bounds for unclipped mask layers, separately from the box or SVG viewport that positions the image.
+
 ### Wrap before preserved spaces with `line-break: anywhere` *(Active; PR pending)*
 - **Issue**: Text using `white-space: break-spaces` ignored `line-break: anywhere` before preserved spaces and tabs.
 - **Why it existed**: Chunking and line fitting dropped the break opportunity before that whitespace.
