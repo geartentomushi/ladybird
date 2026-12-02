@@ -138,6 +138,27 @@ class NightlyRegressionsTest(unittest.TestCase):
         self.assertEqual(data["regressions"][0]["reruns"], {"candidate": ["FAIL"] * 3, "baseline": ["PASS"] * 3})
         self.assertIn("test limit reached", {entry.get("reason") for entry in data["unconfirmed_regressions"]})
 
+    def test_wpt_confirmation_artifact_cannot_replace_other_suite_results(self):
+        baseline, output = self.root / "baseline", self.root / "output"
+        self.write_reports()
+        summarize(self.root / "none", self.reports, baseline, "", self.results, self.revisions)
+        self.write_reports(wpt="FAIL", test262="FAILED", sites="FAIL")
+        test = json.dumps(["", "/example.html", "assertion"])
+        confirmation = {"baseline": True, "results": {
+            test: {"reruns": {"candidate": ["PASS"], "baseline": []}},
+            "test.js": {"reruns": {"candidate": ["PASS"], "baseline": []}},
+            "https://example.com/": {"reruns": {"candidate": ["PASS"], "baseline": []}},
+        }}
+        _, hard, soft, errors = summarize(
+            baseline, self.reports, output, "12", self.results, self.revisions, wpt_confirmation=confirmation,
+        )
+        self.assertEqual((hard, soft, errors), (1, 1, 0))
+        suites = json.loads((output / "regressions.json").read_text(encoding="utf-8"))["suites"]
+        [flaky] = suites["wpt"]["unconfirmed_regressions"]
+        self.assertEqual((flaky["test"], flaky["confirmation"]), (test, "flaky"))
+        self.assertEqual(suites["test262"]["regressions"][0]["test"], "test.js")
+        self.assertEqual(suites["sites"]["regressions"][0]["test"], "https://example.com/")
+
     def test_inconclusive_night_does_not_replace_the_passing_baseline(self):
         results = {"wpt": "success"}
         baseline, capped, next_night = (self.root / name for name in ("baseline", "capped", "next"))

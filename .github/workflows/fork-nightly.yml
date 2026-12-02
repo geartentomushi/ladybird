@@ -220,19 +220,15 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
-  summary:
+  baseline:
     if: ${{ !cancelled() && github.repository == 'geartentomushi/ladybird' && github.ref == 'refs/heads/master' }}
-    needs: [build, wpt, test262, sites]
     runs-on: ubuntu-24.04
-    container: *ci_container
     permissions:
-      contents: read
       actions: read
+    outputs:
+      run-id: ${{ steps.baseline.outputs.run-id }}
+      has-runtime: ${{ steps.baseline.outputs.has-runtime }}
     steps:
-      - uses: actions/checkout@v7.0.1
-        with:
-          persist-credentials: false
-
       - name: Find last successful nightly with a retained baseline
         id: baseline
         uses: actions/github-script@v9
@@ -259,66 +255,37 @@ jobs:
               }
             }
 
+  wpt-confirmation:
+    needs: [build, wpt, baseline]
+    if: needs.baseline.outputs.run-id != ''
+    runs-on: ubuntu-24.04
+    container: *ci_container
+    permissions:
+      contents: read
+      actions: read
+    env:
+      SEED_WPT_REGRESSION: ${{ github.event_name == 'workflow_dispatch' && inputs.seed_wpt_regression || '' }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
       - name: Download previous baseline
-        if: steps.baseline.outputs.run-id != ''
         uses: actions/download-artifact@v8
         with:
           name: nightly-summary
           path: baseline
-          run-id: ${{ steps.baseline.outputs.run-id }}
+          run-id: ${{ needs.baseline.outputs.run-id }}
           github-token: ${{ github.token }}
 
       - name: Download WPT reports
-        if: needs.wpt.result == 'success'
         uses: actions/download-artifact@v8
         with:
           pattern: wpt-*
           path: reports
           merge-multiple: true
 
-      - name: Download test262 report
-        if: needs.test262.result == 'success'
-        uses: actions/download-artifact@v8
-        with:
-          name: test262
-          path: reports
-
-      - name: Download sites report
-        if: needs.sites.result == 'success'
-        uses: actions/download-artifact@v8
-        with:
-          name: sites
-          path: reports/sites
-
-      - name: Diff nightly WPT revisions
-        if: needs.wpt.result == 'success' && steps.baseline.outputs.run-id != ''
-        continue-on-error: true
-        shell: bash
-        env:
-          WPT_REVISION: ${{ needs.build.outputs.wpt-revision }}
-        run: |
-          if [[ ! -f baseline/regressions.json ]]; then
-            exit 0
-          fi
-          baseline_revision=$(jq -r '.revisions.wpt // empty' baseline/regressions.json)
-          if [[ -z "$baseline_revision" || "$baseline_revision" == "$WPT_REVISION" ]]; then
-            exit 0
-          fi
-          if [[ ! "$baseline_revision" =~ ^[0-9a-f]{40}$ || ! "$WPT_REVISION" =~ ^[0-9a-f]{40}$ ]]; then
-            echo "::error::Cannot diff invalid WPT revisions"
-            exit 1
-          fi
-          repo="$RUNNER_TEMP/wpt-revisions"
-          git init --bare "$repo"
-          git -C "$repo" remote add origin https://github.com/web-platform-tests/wpt.git
-          git -C "$repo" fetch --depth=1 --filter=blob:none --no-tags origin \
-            "$baseline_revision:refs/nightly/baseline" "$WPT_REVISION:refs/nightly/current"
-          git -C "$repo" diff --no-renames --name-only -z refs/nightly/baseline refs/nightly/current \
-            > "$RUNNER_TEMP/wpt-changed-files.tmp"
-          mv "$RUNNER_TEMP/wpt-changed-files.tmp" "$RUNNER_TEMP/wpt-changed-files"
-
       - name: Download candidate WPT runtime
-        if: needs.wpt.result == 'success' && steps.baseline.outputs.run-id != ''
         id: candidate-runtime
         continue-on-error: true
         uses: actions/download-artifact@v8
@@ -327,14 +294,14 @@ jobs:
           path: wpt-candidate
 
       - name: Download baseline WPT runtime
-        if: steps.candidate-runtime.outcome == 'success' && steps.baseline.outputs.has-runtime == 'true'
+        if: steps.candidate-runtime.outcome == 'success' && needs.baseline.outputs.has-runtime == 'true'
         id: baseline-runtime
         continue-on-error: true
         uses: actions/download-artifact@v8
         with:
           name: nightly-runtime
           path: wpt-baseline
-          run-id: ${{ steps.baseline.outputs.run-id }}
+          run-id: ${{ needs.baseline.outputs.run-id }}
           github-token: ${{ github.token }}
 
       - name: Prepare WPT confirmation
@@ -368,31 +335,122 @@ jobs:
             fi
           fi
 
+      - name: Confirm WPT candidates
+        if: steps.wpt-confirmation.outputs.candidate != ''
+        shell: bash
+        env:
+          WPT_CANDIDATE_RUNTIME: ${{ steps.wpt-confirmation.outputs.candidate }}
+          WPT_BASELINE_RUNTIME: ${{ steps.wpt-confirmation.outputs.baseline }}
+          PULSE_SERVER: unix:/tmp/pulse-native
+        run: |
+          rerun_args=()
+          if [[ -n "$WPT_BASELINE_RUNTIME" ]]; then
+            rerun_args+=(--baseline-runtime "$WPT_BASELINE_RUNTIME")
+          fi
+          python3 Meta/nightly_wpt_confirmation.py --baseline baseline --reports reports --output confirmation \
+            --candidate-runtime "$WPT_CANDIDATE_RUNTIME" --seed-wpt-regression="$SEED_WPT_REGRESSION" "${rerun_args[@]}"
+
+      - uses: actions/upload-artifact@v7
+        if: steps.wpt-confirmation.outputs.candidate != ''
+        with:
+          name: nightly-wpt-confirmation
+          path: confirmation/wpt-reruns.json
+          if-no-files-found: error
+          retention-days: 7
+
+  summary:
+    if: ${{ !cancelled() && github.repository == 'geartentomushi/ladybird' && github.ref == 'refs/heads/master' }}
+    needs: [build, wpt, test262, sites, baseline, wpt-confirmation]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download previous baseline
+        if: needs.baseline.outputs.run-id != ''
+        uses: actions/download-artifact@v8
+        with:
+          name: nightly-summary
+          path: baseline
+          run-id: ${{ needs.baseline.outputs.run-id }}
+          github-token: ${{ github.token }}
+
+      - name: Download WPT reports
+        if: needs.wpt.result == 'success'
+        uses: actions/download-artifact@v8
+        with:
+          pattern: wpt-*
+          path: reports
+          merge-multiple: true
+
+      - name: Download test262 report
+        if: needs.test262.result == 'success'
+        uses: actions/download-artifact@v8
+        with:
+          name: test262
+          path: reports
+
+      - name: Download sites report
+        if: needs.sites.result == 'success'
+        uses: actions/download-artifact@v8
+        with:
+          name: sites
+          path: reports/sites
+
+      - name: Download WPT confirmation evidence
+        if: needs.wpt-confirmation.result == 'success'
+        continue-on-error: true
+        uses: actions/download-artifact@v8
+        with:
+          name: nightly-wpt-confirmation
+          path: confirmation
+
+      - name: Diff nightly WPT revisions
+        if: needs.wpt.result == 'success' && needs.baseline.outputs.run-id != ''
+        continue-on-error: true
+        shell: bash
+        env:
+          WPT_REVISION: ${{ needs.build.outputs.wpt-revision }}
+        run: |
+          if [[ ! -f baseline/regressions.json ]]; then
+            exit 0
+          fi
+          baseline_revision=$(jq -r '.revisions.wpt // empty' baseline/regressions.json)
+          if [[ -z "$baseline_revision" || "$baseline_revision" == "$WPT_REVISION" ]]; then
+            exit 0
+          fi
+          if [[ ! "$baseline_revision" =~ ^[0-9a-f]{40}$ || ! "$WPT_REVISION" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::Cannot diff invalid WPT revisions"
+            exit 1
+          fi
+          repo="$RUNNER_TEMP/wpt-revisions"
+          git init --bare "$repo"
+          git -C "$repo" remote add origin https://github.com/web-platform-tests/wpt.git
+          git -C "$repo" fetch --depth=1 --filter=blob:none --no-tags origin \
+            "$baseline_revision:refs/nightly/baseline" "$WPT_REVISION:refs/nightly/current"
+          git -C "$repo" diff --no-renames --name-only -z refs/nightly/baseline refs/nightly/current \
+            > "$RUNNER_TEMP/wpt-changed-files.tmp"
+          mv "$RUNNER_TEMP/wpt-changed-files.tmp" "$RUNNER_TEMP/wpt-changed-files"
+
       - name: Compare nightly reports
         shell: bash
         env:
           WPT_RESULT: ${{ needs.wpt.result }}
           TEST262_RESULT: ${{ needs.test262.result }}
           SITES_RESULT: ${{ needs.sites.outputs.harness-exit == '2' && 'infrastructure-failure' || needs.sites.result }}
-          BASELINE_RUN: ${{ steps.baseline.outputs.run-id }}
+          BASELINE_RUN: ${{ needs.baseline.outputs.run-id }}
           BROWSER_REVISION: ${{ github.sha }}
           WPT_REVISION: ${{ needs.build.outputs.wpt-revision }}
           TEST262_REVISION: ${{ needs.test262.outputs.revision }}
-          WPT_CANDIDATE_RUNTIME: ${{ steps.wpt-confirmation.outputs.candidate }}
-          WPT_BASELINE_RUNTIME: ${{ steps.wpt-confirmation.outputs.baseline }}
           SEED_WPT_REGRESSION: ${{ github.event_name == 'workflow_dispatch' && inputs.seed_wpt_regression || '' }}
-          PULSE_SERVER: unix:/tmp/pulse-native
         run: |
           python3 Meta/test-nightly-regressions.py
-          rerun_args=()
-          if [[ -n "$WPT_CANDIDATE_RUNTIME" ]]; then
-            rerun_args+=(--wpt-candidate-runtime "$WPT_CANDIDATE_RUNTIME")
-          fi
-          if [[ -n "$WPT_BASELINE_RUNTIME" ]]; then
-            rerun_args+=(--wpt-baseline-runtime "$WPT_BASELINE_RUNTIME")
-          fi
           python3 Meta/nightly_regressions.py --baseline baseline --reports reports --output summary \
-            "${rerun_args[@]}" \
+            --wpt-confirmation confirmation/wpt-reruns.json \
             --seed-wpt-regression="$SEED_WPT_REGRESSION" \
             --site-baseline Meta/SiteSmoke/baseline.json \
             --wpt-changed-files "$RUNNER_TEMP/wpt-changed-files" \
