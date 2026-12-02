@@ -405,14 +405,33 @@ fn paint_background_layers<O: Observer>(
 
         let layer_erases_uncovered_destination =
             operator_erases_destination_outside_the_drawn_geometry(compositing_and_blending_operator);
-        if layer_erases_uncovered_destination {
+        if layer_erases_uncovered_destination || layer.mask_uses_luminance {
             // https://drafts.fxtf.org/css-masking-1/#the-mask-composite
             // The composite must erase the accumulated mask outside the drawn geometry, but only
             // within the layer's clip: the layer plays as an isolated group composited with the
             // operator, and the command's own clip bounds the erase. The group takes the layer's
             // inline clips as its own, so a rounded clip bounds the erase to the box's curve.
             recorder.record_with_inline_clips(&layer_inline_clips, |recorder| {
-                let group = recorder.recorder.begin_isolated_group();
+                let mut group = recorder.recorder.begin_isolated_group();
+                let mask_kind = if layer.mask_uses_luminance {
+                    // Convert this layer to coverage before compositing it with the other mask layers.
+                    recorder.recorder.fill_rect(
+                        unshrunken_clip_rect,
+                        libgfx_rust::Color(0xffffffff),
+                        ForceDarkRole::Background,
+                    );
+                    recorder.recorder.begin_group_mask(&mut group);
+                    // An empty mask command span would leave the white fill unmasked.
+                    recorder.recorder.fill_rect_with_compositing_and_blending_operator(
+                        unshrunken_clip_rect,
+                        libgfx_rust::Color(0),
+                        CompositingAndBlendingOperator::Normal,
+                        ForceDarkRole::Background,
+                    );
+                    MaskKind::Luminance
+                } else {
+                    MaskKind::Alpha
+                };
                 recorder.trace_paint(Operation::Named(Some(paintable), "mask-layer"), |recorder| {
                     if layer.image.is_some() {
                         paint_image_layer(
@@ -432,7 +451,7 @@ fn paint_background_layers<O: Observer>(
                     group,
                     unshrunken_clip_rect.to_float(),
                     compositing_and_blending_operator,
-                    MaskKind::Alpha,
+                    mask_kind,
                 );
             });
             continue;

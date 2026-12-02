@@ -62,6 +62,7 @@ struct ComputedLayer<'a> {
     size: ComputedLayerSize<'a>,
     blend_mode: u8,
     mask_composite: u8,
+    mask_uses_luminance: bool,
 }
 
 pub(crate) struct ResolvedBackgroundLayer<'a> {
@@ -77,6 +78,7 @@ pub(crate) struct ResolvedBackgroundLayer<'a> {
     pub repeat_y: u8,
     pub compositing_and_blending_operator: CompositingAndBlendingOperator,
     pub mask_composite: Option<CompositingAndBlendingOperator>,
+    pub mask_uses_luminance: bool,
 }
 
 pub(crate) struct ResolvedBackground<'a> {
@@ -421,6 +423,7 @@ fn computed_background_layers(style: ComputedValuesView<'_>, facts_owner: NodeSl
             repeat_y: *repeat_y,
             size: computed_layer_size(cycled(&size_items, index)),
             mask_composite: css_enums::compositing_operator::ADD,
+            mask_uses_luminance: false,
         });
     }
     layers
@@ -461,6 +464,7 @@ fn computed_mask_layers(style: ComputedValuesView<'_>, facts_owner: NodeSlotId) 
     let image_items = items(&mask.mask_image);
     let clip_items = items(&mask.mask_clip);
     let composite_items = items(&mask.mask_composite);
+    let mode_items = items(&mask.mask_mode);
     let origin_items = items(&mask.mask_origin);
     let position_items = items(&mask.mask_position);
     let repeat_items = items(&mask.mask_repeat);
@@ -495,6 +499,8 @@ fn computed_mask_layers(style: ComputedValuesView<'_>, facts_owner: NodeSlotId) 
             size: computed_layer_size(cycled(&size_items, index)),
             mask_composite: css_enums::keyword_to_compositing_operator(keyword_of(cycled(&composite_items, index)))
                 .expect("computed mask-composite holds a compositing keyword"),
+            // match-source uses alpha for CSS images; SVG mask elements are recorded separately.
+            mask_uses_luminance: keyword_of(cycled(&mode_items, index)) == css_enums::keyword::LUMINANCE,
         });
     }
     layers
@@ -565,6 +571,7 @@ fn resolve_layers<'a, O: Observer>(
                 repeat_y: repetition::NO_REPEAT,
                 compositing_and_blending_operator: blend_mode,
                 mask_composite,
+                mask_uses_luminance: false,
             });
         };
 
@@ -767,6 +774,7 @@ fn resolve_layers<'a, O: Observer>(
             repeat_y: layer.repeat_y,
             compositing_and_blending_operator: blend_mode,
             mask_composite,
+            mask_uses_luminance: layer.mask_uses_luminance,
         });
     }
 
