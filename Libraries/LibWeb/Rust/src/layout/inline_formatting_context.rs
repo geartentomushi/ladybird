@@ -2095,24 +2095,6 @@ impl<'context> InlineFormattingContext<'context> {
         )
     }
 
-    pub(crate) fn available_space_for_float_beside_shaped_line(
-        &self,
-        block_offset: CssPixels,
-        line_block_size: CssPixels,
-    ) -> Option<AvailableSize> {
-        let AvailableSize::Definite(inline_size) = self.input.available_space.inline_size else {
-            return None;
-        };
-        let intrusions = self.parent.margin_box_intrusions_for_shaped_line(
-            self.containing_block_rect_for_float_intrusions(),
-            block_offset,
-            block_offset + line_block_size,
-        )?;
-        Some(AvailableSize::definite(
-            inline_size - intrusions.left - intrusions.right,
-        ))
-    }
-
     /// How far floats reach into the start side of a line between these block offsets. A line laid out in an
     /// indefinite inline size, as for an intrinsic size, has no floats beside it to measure.
     pub(crate) fn start_side_float_intrusion(

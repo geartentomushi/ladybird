@@ -1153,7 +1153,11 @@ impl<'builder, 'context> LineBuilder<'builder, 'context> {
 
     /// The block offset a float whose margin box is `float_inline_size` wide is placed at: beside the content of the
     /// current line where the float fits there, and below that line otherwise.
-    pub(crate) fn ceiling_for_float_to_be_inserted_here(&mut self, float_inline_size: CssPixels) -> CssPixels {
+    pub(crate) fn ceiling_for_float_to_be_inserted_here(
+        &mut self,
+        float_inline_size: CssPixels,
+        space_after_placing_float: impl FnOnce(CssPixels, CssPixels, CssPixels) -> Option<AvailableSize>,
+    ) -> CssPixels {
         let mut candidate = self.current_block_offset;
         let line_index = self.ensure_last_line_index();
         let mut line = self.line_mut(line_index);
@@ -1165,15 +1169,20 @@ impl<'builder, 'context> LineBuilder<'builder, 'context> {
             needed += self.unbreakable_run_inline_size_interrupted_by_float;
         }
         self.unbreakable_run_inline_size_interrupted_by_float = CssPixels::default();
+        let clearance = self.context().block_axis_float_clearance();
         if current_line_inline_size > CssPixels::default()
-            && self
-                .context()
-                .available_space_for_float_beside_shaped_line(
-                    self.current_block_offset,
-                    self.line_block_size_for_float_queries(),
-                )
-                .unwrap_or(self.available_inline_size_for_current_line)
-                .pixels_greater_than(needed + float_inline_size)
+            && space_after_placing_float(
+                candidate,
+                candidate + self.line_block_size_for_float_queries(),
+                candidate.max(clearance),
+            )
+            .map_or_else(
+                || {
+                    self.available_inline_size_for_current_line
+                        .pixels_greater_than(needed + float_inline_size)
+                },
+                |space| space.pixels_greater_than(needed),
+            )
         {
             // NB: Align the content so far within the line box, as finishing the line does, to find how far that
             //     line box reaches. Aligning moves the fragments of the line, so put them back afterwards; the line is
@@ -1187,7 +1196,7 @@ impl<'builder, 'context> LineBuilder<'builder, 'context> {
                 .max(line_height)
                 .max(alignment.latest - alignment.earliest);
         }
-        candidate.max(self.context().block_axis_float_clearance())
+        candidate.max(clearance)
     }
 
     fn should_break(&mut self, next_item_inline_size: CssPixels) -> bool {

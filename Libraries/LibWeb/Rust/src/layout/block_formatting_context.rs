@@ -2778,18 +2778,6 @@ impl<'pass> BlockFormattingContext<'pass> {
         )
     }
 
-    pub(crate) fn margin_box_intrusions_for_shaped_line(
-        &self,
-        rect: FfiCssPixelRect,
-        block_start: CssPixels,
-        block_end: CssPixels,
-    ) -> Option<inline_formatting_context::SpaceUsedByFloats> {
-        self.line_wrap_bands
-            .borrow()
-            .is_some()
-            .then(|| self.intrusion_by_floats_into_rect(rect, block_start, block_end))
-    }
-
     fn place_float(
         &self,
         side: FloatSide,
@@ -8488,44 +8476,70 @@ impl<'pass> BlockFormattingContext<'pass> {
             CssPixels::default(),
             self.block_offset_adjustment_from_pending_ancestor_block_start_margins(block_container.node),
         );
-        let mut margin_box_ceiling = if let Some(line_builder) = line_builder {
-            line_builder.ceiling_for_float_to_be_inserted_here(float_box.margin_box_inline_size(false))
-        } else {
-            block_offset
-        };
-        // NB: A float that ends above this position cannot reach the float being placed, whichever edge of it the steps
-        //     below compare with.
-        self.note_float_read_from(containing_block_rect_now.y + margin_box_ceiling);
+        let mut minimum_ceiling_in_root = CssPixels::from_raw(i32::MIN);
         // https://www.w3.org/TR/CSS2/visuren.html#flow-control
         // A float clears the floats of the sides its 'clear' names, whichever side it floats to itself.
         if matches!(style.clear(), clear::LEFT | clear::BOTH | clear::INLINE_START)
             && let Some(lowest_left_margin_edge) = self.lowest_left_margin_edge.get()
         {
-            margin_box_ceiling = margin_box_ceiling.max(lowest_left_margin_edge - containing_block_rect_now.y);
+            minimum_ceiling_in_root = minimum_ceiling_in_root.max(lowest_left_margin_edge);
         }
         if matches!(style.clear(), clear::RIGHT | clear::BOTH | clear::INLINE_END)
             && let Some(lowest_right_margin_edge) = self.lowest_right_margin_edge.get()
         {
-            margin_box_ceiling = margin_box_ceiling.max(lowest_right_margin_edge - containing_block_rect_now.y);
+            minimum_ceiling_in_root = minimum_ceiling_in_root.max(lowest_right_margin_edge);
         }
-        let mut ceiling_in_root = containing_block_rect_now.y + margin_box_ceiling;
         if let Some(last) = self.floats.borrow().last().copied() {
-            ceiling_in_root = ceiling_in_root.max(
+            minimum_ceiling_in_root = minimum_ceiling_in_root.max(
                 last.margin_box_rect_in_root_coordinate_space.y
                     + self.block_offset_adjustment_from_pending_ancestor_block_start_margins(last.box_),
             );
         }
-        let placement = self.place_float(
-            side,
-            float_box,
-            input.available_space,
-            containing_block_rect_now,
-            ceiling_in_root,
-        );
+        let place_at_or_below = |ceiling| {
+            self.place_float(
+                side,
+                float_box,
+                input.available_space,
+                containing_block_rect_now,
+                (containing_block_rect_now.y + ceiling).max(minimum_ceiling_in_root),
+            )
+        };
+        let margin_box = Self::margin_box_rect(float_box);
+        let margin_box_ceiling = if let Some(line_builder) = line_builder {
+            line_builder.ceiling_for_float_to_be_inserted_here(
+                float_box.margin_box_inline_size(false),
+                |line_start, line_end, ceiling| {
+                    if self.line_wrap_bands.borrow().is_none() {
+                        return None;
+                    }
+                    let AvailableSize::Definite(inline_size) = input.available_space.inline_size else {
+                        return None;
+                    };
+                    let placement = place_at_or_below(ceiling);
+                    let mut used =
+                        self.line_wrapping_intrusions(containing_block_rect_now.into(), line_start, line_end);
+                    if placement.block_start < containing_block_rect_now.y + line_end
+                        && margin_box.height > CssPixels::default()
+                        && margin_box.width > CssPixels::default()
+                    {
+                        if side == FloatSide::Left {
+                            used.left = used.left.max(placement.offset_from_edge + margin_box.right());
+                        } else {
+                            used.right = used.right.max(placement.offset_from_edge - margin_box.x);
+                        }
+                    }
+                    Some(AvailableSize::definite(inline_size - used.left - used.right))
+                },
+            )
+        } else {
+            block_offset
+        };
+        self.note_float_read_from(containing_block_rect_now.y + margin_box_ceiling);
+        let placement = place_at_or_below(margin_box_ceiling);
         let content_block_offset = placement.block_start - containing_block_rect_now.y
             + float_box.margin_top()
             + float_box.border_box_top(false);
-        let mut margin_box_rect = Self::margin_box_rect(float_box)
+        let mut margin_box_rect = margin_box
             .translated(CssPixels::default(), content_block_offset)
             .translated(containing_block_rect.x, containing_block_rect.y);
         let mut floating_box = FloatingBox {
@@ -8547,18 +8561,13 @@ impl<'pass> BlockFormattingContext<'pass> {
         margin_box_rect.x = floating_box.margin_box_left_in_root_coordinate_space();
         floating_box.margin_box_rect_in_root_coordinate_space = margin_box_rect;
         if let Some(shape_outside) = style.misc_layout().shape_outside.data() {
-            floating_box.line_wrap_rect_in_root_coordinate_space = float_shape::rectangle(
-                shape_outside,
-                float_box,
-                Self::margin_box_rect(float_box),
-                self.run.pass.frame,
-            )
-            .map(|rect| {
-                rect.translated(
-                    margin_box_rect.x + floating_box.left_margin_edge_to_content_edge,
-                    containing_block_rect.y + content_block_offset,
-                )
-            });
+            floating_box.line_wrap_rect_in_root_coordinate_space =
+                float_shape::rectangle(shape_outside, float_box, margin_box, self.run.pass.frame).map(|rect| {
+                    rect.translated(
+                        margin_box_rect.x + floating_box.left_margin_edge_to_content_edge,
+                        containing_block_rect.y + content_block_offset,
+                    )
+                });
         }
         self.floats.borrow_mut().push(floating_box);
         self.add_float_to_bands(floating_box);

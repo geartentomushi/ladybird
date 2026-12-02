@@ -17,6 +17,9 @@
     #inline-float i:first-child { shape-outside: inset(0 80px 0 0); }
     #inline-float i:last-child { width: 60px; }
     #inline-float b { width: 150px; }
+    #inline-float-opposite i:first-child { shape-outside: inset(0 80px 0 0); }
+    #inline-float-opposite i:last-child { float: right; width: 60px; }
+    #inline-float-opposite b { width: 150px; }
     #outside-marker i { shape-outside: inset(0 80px 0 0); }
     #outside-marker ul { margin: 0; padding: 0; }
     #outside-marker li::marker { content: "M"; }
@@ -33,6 +36,7 @@
 <section id="degenerate"><i></i><b></b></section>
 <section id="rounded"><i></i><b></b></section>
 <section id="inline-float"><i></i><b></b><i></i></section>
+<section id="inline-float-opposite"><i></i><b></b><i></i></section>
 <section id="outside-marker"><i></i><ul><li><b></b></li></ul></section>
 <section class="retry-cache"><i class="early-float"></i><div class="spacer"></div><i class="plain-float"></i><div><b></b></div></section>
 <script>
@@ -65,6 +69,10 @@
         const inlineFloat = document.getElementById("inline-float");
         println(`Float after inline content: ${top(inlineFloat, inlineFloat.querySelector("i + b + i"))}`);
         println(`Inline content beside first float: ${offsets(inlineFloat, "left")}`);
+
+        const oppositeFloat = document.getElementById("inline-float-opposite");
+        println(`Opposite float after inline content: ${top(oppositeFloat, oppositeFloat.querySelector("i + b + i"))}`);
+        println(`Inline content between floats: ${offsets(oppositeFloat, "left")}`);
 
         const listItem = document.querySelector("#outside-marker li");
         const marker = internals.dumpLayoutTree(listItem).match(/ListItemMarkerBox .* at \[(-?[\d.]+),[^\]]+\] \[0\+0\+0 ([\d.]+)/);
