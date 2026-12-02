@@ -6399,6 +6399,7 @@ impl LayoutNodeArena {
             return;
         }
         let mut updates: Vec<(StyleNodeID, Option<f64>, Option<f64>)> = Vec::new();
+        let mut saw_any_auto_or_pruned_hidden = false;
         self.for_each_node_in_layout_subtree_in_pre_order_with_pruning(root, |node| {
             let kind = self.data(node).kind.get();
             if super::node_facts::kind_is_svg_resource_box(kind) {
@@ -6409,7 +6410,12 @@ impl LayoutNodeArena {
             };
             // Elements skipping their contents do not update their last remembered size.
             if style.content_visibility() == crate::css::css_enums::content_visibility::HIDDEN {
+                saw_any_auto_or_pruned_hidden = true;
                 return false;
+            }
+            let has_auto = style.contain_intrinsic_width_has_auto() || style.contain_intrinsic_height_has_auto();
+            if has_auto {
+                saw_any_auto_or_pruned_hidden = true;
             }
             if !self.node_is_element_backed(node)
                 || kind == NodeKind::InlineNode
@@ -6420,6 +6426,9 @@ impl LayoutNodeArena {
             let Some(style_node) = self.node_style_node(node) else {
                 return true;
             };
+            if !has_auto {
+                return true;
+            }
             let is_horizontal = style.writing_mode() == crate::css::css_enums::writing_mode::HORIZONTAL_TB;
             let inline_has_auto = if is_horizontal {
                 style.contain_intrinsic_width_has_auto()
@@ -6431,9 +6440,6 @@ impl LayoutNodeArena {
             } else {
                 style.contain_intrinsic_width_has_auto()
             };
-            if !inline_has_auto && !block_has_auto {
-                return true;
-            }
             let mut content_size = crate::painting::paintable_geometry::committed_content_size(self, node);
             for fragment in self.committed_side_data(node).box_fragments() {
                 if is_horizontal {
@@ -6465,6 +6471,9 @@ impl LayoutNodeArena {
             ));
             true
         });
+        if !saw_any_auto_or_pruned_hidden {
+            self.may_have_contain_intrinsic_size_auto = false;
+        }
         for (style_node, inline_px, block_px) in updates {
             let mut size = self
                 .style_node_tables

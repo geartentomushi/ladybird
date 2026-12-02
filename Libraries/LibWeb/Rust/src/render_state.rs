@@ -407,9 +407,18 @@ pub(crate) enum ArenaChange {
 
 impl ArenaChange {
     /// Whether the change writes what the paint and hit testing properties are prepared from: all but a style write that
-    /// only keeps the engine from reclaiming records do.
+    /// only keeps the engine from reclaiming records, or last-remembered intrinsic size bookkeeping, do.
     pub(crate) fn stales_paint_preparation(&self) -> bool {
-        !matches!(self, Self::Style(change) if change.only_keeps_records_alive())
+        !matches!(
+            self,
+            Self::Style(change) if change.only_keeps_records_alive()
+        ) && !matches!(
+            self,
+            Self::Layout(
+                crate::layout::layout_changes::LayoutChange::RecordLastRememberedSizes
+                    | crate::layout::layout_changes::LayoutChange::SetElementLastRememberedSize { .. }
+            )
+        )
     }
 
     /// Whether the change leaves the render state showing what the frame sampled last showed: it takes in the recording
@@ -418,6 +427,10 @@ impl ArenaChange {
         match self {
             Self::Paint(crate::painting::paint_changes::PaintChange::TakeInRecording { .. }) => true,
             Self::Style(change) => change.only_keeps_records_alive(),
+            Self::Layout(
+                crate::layout::layout_changes::LayoutChange::RecordLastRememberedSizes
+                | crate::layout::layout_changes::LayoutChange::SetElementLastRememberedSize { .. },
+            ) => true,
             _ => false,
         }
     }
