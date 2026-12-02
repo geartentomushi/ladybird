@@ -7511,7 +7511,7 @@ mod tests {
         Chunk, DerivedStyleRecord, IntrinsicBlockSizeMeasurement, IntrinsicInlineSizeMeasurement,
         IntrinsicMeasurementDependencies, IntrinsicSizeCacheKey, LayoutNodeArena, SLOTS_PER_CHUNK,
     };
-    use crate::layout::node_data::{NodeConstructionFacts, NodeFlag, NodeKind, NodeSlotId};
+    use crate::layout::node_data::{LayoutStyleRef, NodeConstructionFacts, NodeFlag, NodeKind, NodeSlotId};
     use crate::layout::{CssPixels, fragment_tree};
     use crate::painting::paint_read::{GeometryRead, PaintRead};
     use std::ffi::c_void;
@@ -7942,20 +7942,11 @@ mod tests {
 
     #[test]
     fn an_anonymous_box_stamped_by_the_arena_keeps_its_style_record_until_freed() {
+        let defaults = crate::css::computed_values::DefaultGroups::default();
+        let payloads = LayoutStyleRef::of_groups(defaults.groups());
         let mut arena = LayoutNodeArena::new();
-        // The rows' styles hold no group, so the arena is told up front what it would read from them.
-        arena.may_have_auto_content_visibility = true;
-        arena.may_have_scroll_snap_areas = true;
-        arena.may_have_contain_intrinsic_size_auto = true;
         let slot = arena.allocate_unbound();
-        arena.stamp_anonymous_box(
-            slot,
-            NodeKind::InlineNode,
-            DerivedStyleRecord {
-                record: 7,
-                payloads: crate::layout::node_data::LayoutStyleRef::dangling(),
-            },
-        );
+        arena.stamp_anonymous_box(slot, NodeKind::InlineNode, DerivedStyleRecord { record: 7, payloads });
         assert_eq!(arena.data(slot).kind.get(), NodeKind::InlineNode);
         assert!(arena.data(slot).flags.get() & NodeFlag::Anonymous as u32 != 0);
         assert!(arena.data(slot).flags.get() & NodeFlag::HasStyle as u32 != 0);
@@ -7963,7 +7954,7 @@ mod tests {
         assert!(arena.node_style_record_is_derived(slot));
 
         let element = arena.allocate(test_construction_facts_with_kind(NodeKind::InlineNode));
-        arena.set_node_style(element, 9, Some(crate::layout::node_data::LayoutStyleRef::dangling()));
+        arena.set_node_style(element, 9, Some(payloads));
         assert_eq!(arena.node_style_record(element), 9);
         assert!(!arena.node_style_record_is_derived(element));
 
