@@ -177,6 +177,11 @@ Status tags:
 
 ## CSSOM & Style Performance
 
+### [PR pending] — Compare unitless zero correctly in container style queries *(Active)*
+- **Issue**: A style query could match when it compared a plain zero with a zero angle, time, or other incompatible unit.
+- **Why it existed**: The comparison treated unitless zero as compatible with every dimension.
+- **Fix**: Allow unitless zero to compare with lengths and numbers, but not with other unit types.
+
 ### [PR #59](https://github.com/geartentomushi/ladybird/pull/59) — Honor CSS zoom in container size queries *(Active)*
 - **Issue**: A width or height condition could stop matching when CSS zoom magnified the container.
 - **Why it existed**: The browser compared a zoomed layout measurement against an unzoomed query length.
