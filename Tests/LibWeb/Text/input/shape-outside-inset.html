@@ -32,6 +32,12 @@
     .placement-cache .spacer { height: 10px; }
     .placement-cache .plain-float { width: 200px; height: 5px; }
     .placement-cache b { width: 20px; }
+    #zero-height-float { white-space: nowrap; }
+    #zero-height-float .shaped { width: 10px; shape-outside: inset(0 0 60px 0); }
+    #zero-height-float .spacer { height: 50px; }
+    #zero-height-float b { width: 250px; }
+    #zero-height-float .incoming { float: right; width: 60px; height: 0; margin-right: -100px; }
+    #zero-height-float .overflow { height: 20px; }
 </style>
 <section id="left"><i></i><b></b><br><b></b><br><b></b><br><b></b></section>
 <section id="right"><i></i><b></b><br><b></b><br><b></b><br><b></b></section>
@@ -45,6 +51,7 @@
 <section id="outside-marker"><i></i><ul><li><b></b></li><li class="spacer" aria-hidden="true"></li><li><b></b></li></ul></section>
 <section class="retry-cache"><i class="early-float"></i><div class="spacer"></div><i class="plain-float"></i><div><b></b></div></section>
 <section class="placement-cache"><i class="early-float"></i><div class="spacer"></div><i class="plain-float"></i><div><b></b><i></i></div></section>
+<section id="zero-height-float"><i class="shaped"></i><div class="spacer"></div><div><b></b><i class="incoming"><div class="overflow"></div></i></div></section>
 <script>
     test(() => {
         const rect = (element) => element.getBoundingClientRect();
@@ -111,5 +118,7 @@
         const freshPlacement = placementCache.cloneNode(true);
         placementCache.after(freshPlacement);
         println(`Float below an earlier shape (original, toggled, fresh): ${originalFloatTop},${toggledFloatTop},${floatTop(freshPlacement)}`);
+        const zeroHeightFloat = document.getElementById("zero-height-float");
+        println(`Zero-height float below contour (line, overflow): ${top(zeroHeightFloat, zeroHeightFloat.querySelector("b"))},${top(zeroHeightFloat, zeroHeightFloat.querySelector(".overflow"))}`);
     });
 </script>

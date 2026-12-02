@@ -18,3 +18,4 @@ Outside marker follows inset: true
 Outside marker below inset follows unshifted line: true
 Retry below an earlier shape (original, toggled, fresh): 20,20,20
 Float below an earlier shape (original, toggled, fresh): 20,20,20
+Zero-height float below contour (line, overflow): 50,50

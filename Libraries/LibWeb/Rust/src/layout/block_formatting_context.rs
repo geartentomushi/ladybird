@@ -8585,6 +8585,9 @@ impl<'pass> BlockFormattingContext<'pass> {
                     {
                         return None;
                     }
+                    if margin_box.height <= CssPixels::default() {
+                        return Some(AvailableSize::Indefinite);
+                    }
                     let AvailableSize::Definite(inline_size) = input.available_space.inline_size else {
                         return None;
                     };
@@ -8592,7 +8595,6 @@ impl<'pass> BlockFormattingContext<'pass> {
                     let mut used =
                         self.line_wrapping_intrusions(containing_block_rect_now.into(), line_start, line_end);
                     if placement.block_start < containing_block_rect_now.y + line_end
-                        && margin_box.height > CssPixels::default()
                         && margin_box.width > CssPixels::default()
                     {
                         if side == FloatSide::Left {
