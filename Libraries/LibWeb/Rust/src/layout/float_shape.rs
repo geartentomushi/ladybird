@@ -15,6 +15,7 @@ use crate::painting::visual_context::basic_shapes::{
 use crate::painting::visual_context::node_values::border_radius_pair_of_value;
 use libgfx_rust::WindingRule;
 use libgfx_rust::path::{Path, PathProjection};
+use std::mem::size_of;
 use std::sync::Arc;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -50,7 +51,22 @@ impl Shape {
     }
 
     pub(super) fn heap_size(&self, sizer: &mut crate::heap_size::HeapSizer) -> usize {
-        self.contour.as_ref().map_or(0, |contour| sizer.arc_shallow(contour))
+        let Some(contour) = self.contour.as_ref() else {
+            return 0;
+        };
+        let shallow = sizer.arc_shallow(contour);
+        if shallow == 0 {
+            return 0;
+        }
+        shallow
+            + match contour.as_ref() {
+                Contour::Rounded { .. } => 0,
+                Contour::Path {
+                    projection,
+                    retry_boundaries_from_bounds,
+                    ..
+                } => projection.heap_size() + retry_boundaries_from_bounds.capacity() * size_of::<CssPixels>(),
+            }
     }
 
     pub(super) fn contour_inline_edges(
@@ -177,6 +193,35 @@ mod tests {
             size_of::<Contour>() + 2 * size_of::<usize>()
         );
         assert_eq!(translated.heap_size(&mut sizer), 0);
+    }
+
+    #[test]
+    fn counts_retained_path_buffers_once() {
+        let mut path = Path::default();
+        path.move_to(libgfx_rust::FloatPoint::new(0.0, 0.0));
+        path.line_to(libgfx_rust::FloatPoint::new(10.0, 0.0));
+        path.line_to(libgfx_rust::FloatPoint::new(10.0, 10.0));
+        path.close();
+        let projection = PathProjection::new(&path, WindingRule::Nonzero).unwrap();
+        let retry_boundaries_from_bounds = vec![CssPixels::default(), CssPixels::from_integer(10)];
+        let expected_buffers =
+            projection.heap_size() + retry_boundaries_from_bounds.capacity() * size_of::<CssPixels>();
+        let shape = Shape {
+            bounds: CssPixelRect::default(),
+            contour: Some(Arc::new(Contour::Path {
+                projection,
+                inline_origin_from_bounds: CssPixels::default(),
+                block_origin_from_bounds: CssPixels::default(),
+                retry_boundaries_from_bounds,
+            })),
+        };
+        assert!(expected_buffers > 2 * size_of::<CssPixels>());
+        let mut sizer = HeapSizer::default();
+        assert_eq!(
+            shape.heap_size(&mut sizer),
+            size_of::<Contour>() + 2 * size_of::<usize>() + expected_buffers
+        );
+        assert_eq!(shape.clone().heap_size(&mut sizer), 0);
     }
 }
 

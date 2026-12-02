@@ -8,6 +8,7 @@ use super::Path;
 use super::curves::{Curve, Point};
 use super::hit_test::{curve_point, for_each_filled_segment, parameter_at};
 use crate::paint_enums::WindingRule;
+use std::mem::size_of;
 
 #[derive(Debug, PartialEq)]
 struct Piece {
@@ -47,6 +48,10 @@ pub struct PathProjection {
 }
 
 impl PathProjection {
+    pub fn heap_size(&self) -> usize {
+        self.pieces.capacity() * size_of::<Piece>() + self.boundaries.capacity() * size_of::<f64>()
+    }
+
     pub fn new(path: &Path, fill_rule: WindingRule) -> Option<Self> {
         if !path.geometry.has_geometry() {
             return None;
