@@ -5,3 +5,5 @@ default-sideways-parent: shift -6
 alphabetic-sideways-parent: shift 0
 alphabetic-nested: shift 0
 alphabetic-multicol: shift 0
+alphabetic-flex: shift 0
+alphabetic-grid: shift 0

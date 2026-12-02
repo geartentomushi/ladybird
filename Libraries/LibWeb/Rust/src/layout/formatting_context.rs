@@ -1174,6 +1174,20 @@ impl DerivedBaselines {
         )
     }
 
+    pub(crate) fn with_alphabetic_baselines(mut self, alphabetic: Self) -> Self {
+        let offset = |dominant: Option<CssPixels>, alphabetic: Option<CssPixels>| {
+            dominant
+                .zip(alphabetic)
+                .map_or(CssPixels::default(), |(dominant, alphabetic)| alphabetic - dominant)
+        };
+        self.alphabetic_adjustment = AlphabeticBaselines {
+            first: offset(self.first, alphabetic.first),
+            last: offset(self.last, alphabetic.last),
+            inline_alignment: offset(self.inline_alignment, alphabetic.inline_alignment),
+        };
+        self
+    }
+
     pub(crate) fn coordinates(self) -> BaselineCoordinates {
         BaselineCoordinates {
             first: self.first,
@@ -3367,10 +3381,14 @@ pub(crate) fn distance_from_alphabetic_to_dominant_baseline(style: StyleValues<'
 
 /// Whether the lines of a box with `style` have the central baseline as their dominant one, rather than the alphabetic.
 pub(crate) fn dominant_baseline_is_central(style: StyleValues<'_>) -> bool {
+    has_vertical_baselines(style) && style.text_orientation() != text_orientation::SIDEWAYS
+}
+
+pub(crate) fn has_vertical_baselines(style: StyleValues<'_>) -> bool {
     matches!(
         style.writing_mode(),
         writing_mode::VERTICAL_RL | writing_mode::VERTICAL_LR
-    ) && style.text_orientation() != text_orientation::SIDEWAYS
+    )
 }
 
 fn finalize_atomic_root_block_size(
