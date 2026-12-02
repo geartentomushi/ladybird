@@ -6,6 +6,7 @@
 
 use super::bridge::{ElementBoxKind, FfiAnimationInvalidation, FfiStyleInvalidationField, element_adjustment_fact};
 use super::computed::{StyleRecordView, ViewLonghands};
+use super::position_try::{animated_position_try_scope, position_try_declaration_scope};
 use super::{RetainedState, StyleNodeID};
 use crate::css::animated_overlay::{AnimatedOverlay, overlay_wins};
 use crate::css::computed_value_types::{ComputedFilter, SVG_PAINT_NONE};
@@ -881,8 +882,8 @@ fn animation_value_changed(
     old.map(std::ptr::from_ref) != new.map(std::ptr::from_ref) && old != new
 }
 
-/// Whether replacing the record's `old_overlay` with `new_overlay` changes effective CSS values or the additional
-/// properties to treat as included in will-change.
+/// Whether replacing the record's `old_overlay` with `new_overlay` changes effective CSS values, their
+/// position fallback scope, or the additional properties to treat as included in will-change.
 pub(crate) fn animation_overlay_changed(
     longhands: ViewLonghands<'_>,
     old_overlay: Option<&AnimatedOverlay>,
@@ -902,8 +903,9 @@ pub(crate) fn animation_overlay_changed(
         return true;
     }
 
-    animation_overlay_properties(old_overlay, new_overlay)
-        .any(|property| animation_value_changed(longhands, old_overlay, new_overlay, property))
+    animated_position_try_scope(longhands, old_overlay) != animated_position_try_scope(longhands, new_overlay)
+        || animation_overlay_properties(old_overlay, new_overlay)
+            .any(|property| animation_value_changed(longhands, old_overlay, new_overlay, property))
 }
 
 impl RetainedState {
@@ -923,6 +925,15 @@ impl RetainedState {
         let mut ffi_result = FfiAnimationInvalidation::default();
         let mut invalidation = StyleInvalidation::default();
         let mut text_decoration_line_animated = false;
+
+        let base_scope = old_record.record.rare().position_try_scope();
+        if new_values.is_absolutely_positioned()
+            && !new_values.anchor().position_try_fallbacks.as_slice().is_empty()
+            && position_try_declaration_scope(old_record)
+                != animated_position_try_scope(longhands, new_overlay).or(base_scope)
+        {
+            invalidation.ensure_level(INVALIDATION_RELAYOUT);
+        }
 
         if old_values.misc_interaction().implicit_will_change != new_values.misc_interaction().implicit_will_change {
             invalidation.merge(property_invalidation(property_id::WILL_CHANGE, old_values, new_values));
@@ -1477,7 +1488,7 @@ pub(crate) fn element_record_damage_of_views(facts: ElementDamageFacts, record_m
     let mut damage = StyleInvalidation::unpack(packed);
     if new_values.is_absolutely_positioned()
         && !new_values.anchor().position_try_fallbacks.as_slice().is_empty()
-        && record_move.old.record.rare().position_try_scope() != record_move.new.record.rare().position_try_scope()
+        && position_try_declaration_scope(record_move.old) != position_try_declaration_scope(record_move.new)
     {
         damage.ensure_level(INVALIDATION_RELAYOUT);
     }
