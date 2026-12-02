@@ -1,0 +1,15 @@
+<!DOCTYPE html>
+<script src="include.js"></script>
+<style>
+    section { display: flow-root; width: 200px; }
+    i { display: block; width: 100px; height: 100px; background: green; }
+    .shape { float: left; shape-outside: ellipse(closest-corner closest-corner at 0% 50%); }
+</style>
+<section><i id="float"></i><span>Text</span></section>
+<script>
+    test(() => {
+        const float = document.getElementById("float");
+        float.className = "shape";
+        println(document.querySelector("span").getBoundingClientRect().x >= 0);
+    });
+</script>
