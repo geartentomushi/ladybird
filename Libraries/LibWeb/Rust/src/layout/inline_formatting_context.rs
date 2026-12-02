@@ -2543,23 +2543,33 @@ impl<'context> InlineFormattingContext<'context> {
                 following_inline_size,
                 inline_level_iterator::soft_hyphen_hyphenates(style),
             );
-            let hyphen = if prefix.offset_in_node + prefix.length_in_node == end {
+            let is_last_prefix = prefix.offset_in_node + prefix.length_in_node == end;
+            let hyphen = if is_last_prefix {
                 CssPixels::default()
             } else {
                 inline_level_iterator::hyphen_inline_size_after(self, prepared, &prefix)
+            };
+            let hanging_inline_size = if is_last_prefix && !iterator.next_line_content_continues_run(self) {
+                prefix.hanging_ideographic_whitespace_inline_size(style)
+            } else {
+                CssPixels::default()
             };
             let grapheme_continuation = if overflow_break_allowed {
                 iterator.grapheme_continuation_inline_size(self, &prefix)
             } else {
                 CssPixels::default()
             };
-            if inline_level_iterator::inline_extent([&prefix]) + hyphen + grapheme_continuation > remaining {
+            if inline_level_iterator::inline_extent([&prefix]) - hanging_inline_size + hyphen + grapheme_continuation
+                > remaining
+            {
                 if overflow_break_allowed {
                     let continues_grapheme = prefix.continues_grapheme(prepared);
                     let physical_remaining = line_builder
                         .remaining_inline_size_for_overflow_break()
                         .expect("splitting text requires a definite line width");
-                    if prefix.border_box_inline_size() + hyphen + grapheme_continuation > physical_remaining {
+                    if prefix.border_box_inline_size() - hanging_inline_size + hyphen + grapheme_continuation
+                        > physical_remaining
+                    {
                         let split = self.split_for_overflow_break_before_hyphen(
                             &mut prefix,
                             prepared,
