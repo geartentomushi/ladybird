@@ -23,7 +23,7 @@
         root.scroll({ left: 0, top: 0, behavior: "instant" });
         root.scroll({ left: 1000, top: 1000, behavior: "smooth" });
         println(`smooth scroll moved at once: ${root.scrollTop === 1000}`);
-        while (root.scrollTop !== 1000)
+        for (let i = 0; i < 300 && root.scrollTop !== 1000; ++i)
             await frames(1);
         println(`smooth scroll arrived: ${root.scrollLeft},${root.scrollTop}`);
 
