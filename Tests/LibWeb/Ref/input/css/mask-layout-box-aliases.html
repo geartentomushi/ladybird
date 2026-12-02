@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<title>CSS mask layout-box aliases</title>
+<link rel="match" href="../../expected/css/mask-layout-box-aliases-ref.html">
+<style>
+    .row { display: flex; gap: 10px; margin-bottom: 10px; }
+    .box {
+        width: 80px;
+        height: 60px;
+        padding: 12px 16px;
+        border: 8px solid transparent;
+        background: green;
+        mask-image: linear-gradient(black, black);
+        mask-repeat: no-repeat;
+    }
+    .clip { mask-origin: border-box; mask-size: 100% 100%; }
+    .origin { mask-clip: border-box; mask-size: 50% 100%; mask-position: right bottom; }
+    .clip.fill { mask-clip: fill-box; }
+    .clip.stroke { mask-clip: stroke-box; }
+    .clip.view { mask-clip: view-box; }
+    .origin.fill { mask-origin: fill-box; }
+    .origin.stroke { mask-origin: stroke-box; }
+    .origin.view { mask-origin: view-box; }
+</style>
+<div class="row">
+    <div class="box clip fill"></div>
+    <div class="box clip stroke"></div>
+    <div class="box clip view"></div>
+</div>
+<div class="row">
+    <div class="box origin fill"></div>
+    <div class="box origin stroke"></div>
+    <div class="box origin view"></div>
+</div>

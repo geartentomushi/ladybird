@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<title>CSS mask layout-box aliases reference</title>
+<style>
+    .row { display: flex; gap: 10px; margin-bottom: 10px; }
+    .box { position: relative; width: 128px; height: 100px; }
+    .box::before { content: ""; position: absolute; background: green; }
+    .clip-content::before { inset: 20px 24px; }
+    .clip-border::before { inset: 0; }
+    .origin-content::before { inset: 20px 24px 20px 64px; }
+    .origin-border::before { inset: 0 0 0 64px; }
+</style>
+<div class="row">
+    <div class="box clip-content"></div>
+    <div class="box clip-border"></div>
+    <div class="box clip-border"></div>
+</div>
+<div class="row">
+    <div class="box origin-content"></div>
+    <div class="box origin-border"></div>
+    <div class="box origin-border"></div>
+</div>
