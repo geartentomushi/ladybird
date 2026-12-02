@@ -278,7 +278,7 @@ Status tags:
 ### Confirm fork nightly WPT regressions on rerun *(Active)*
 - **Issue**: A nightly flagged 44 WPT regressions that did not reliably reproduce.
 - **Why it existed**: Comparing one run per browser confused browser regressions with flaky tests and shard-dependent failures.
-- **Fix**: Rerun flagged tests in isolation on the same WPT revision, pairing with the previous nightly's runtime when retained. Only reproduced regressions count; other findings and their rerun statuses remain in `regressions.json`.
+- **Fix**: Rerun flagged tests in isolation on the same WPT revision, pairing with the previous nightly's runtime when retained. Only reproduced regressions count; other findings and their rerun statuses remain in `regressions.json`. Manual nightly dispatch can seed a clearly marked file-level WPT failure to verify the gate without modifying baseline data.
 
 ### [PR #47](https://github.com/geartentomushi/ladybird/pull/47) — Check that scoped WebDriver headers preserve User-Agent Client Hints *(Active)*
 - **Issue**: The WebDriver BiDi test failed when a request with a custom `User-Agent` still sent the browser's default User-Agent Client Hints.

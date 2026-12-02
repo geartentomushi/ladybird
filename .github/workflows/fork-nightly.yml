@@ -4,6 +4,11 @@ on:
   schedule:
     - cron: '17 3 * * *'
   workflow_dispatch:
+    inputs:
+      seed_wpt_regression:
+        description: 'Exact WPT test ID to fail on the candidate only (empty disables)'
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -375,6 +380,7 @@ jobs:
           TEST262_REVISION: ${{ needs.test262.outputs.revision }}
           WPT_CANDIDATE_RUNTIME: ${{ steps.wpt-confirmation.outputs.candidate }}
           WPT_BASELINE_RUNTIME: ${{ steps.wpt-confirmation.outputs.baseline }}
+          SEED_WPT_REGRESSION: ${{ github.event_name == 'workflow_dispatch' && inputs.seed_wpt_regression || '' }}
           PULSE_SERVER: unix:/tmp/pulse-native
         run: |
           python3 Meta/test-nightly-regressions.py
@@ -387,6 +393,7 @@ jobs:
           fi
           python3 Meta/nightly_regressions.py --baseline baseline --reports reports --output summary \
             "${rerun_args[@]}" \
+            --seed-wpt-regression="$SEED_WPT_REGRESSION" \
             --site-baseline Meta/SiteSmoke/baseline.json \
             --wpt-changed-files "$RUNNER_TEMP/wpt-changed-files" \
             --wpt "$WPT_RESULT" --test262 "$TEST262_RESULT" --sites "$SITES_RESULT" --baseline-run "$BASELINE_RUN" \

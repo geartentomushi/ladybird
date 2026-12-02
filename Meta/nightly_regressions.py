@@ -100,12 +100,16 @@ def wpt_rerunner(output: Path, candidate: Path, baseline: Optional[Path]) -> Wpt
     return run
 
 
+def wpt_completed(status: Optional[str]) -> bool:
+    return bool(status and status not in SKIP_STATUSES)
+
+
 def wpt_failed(status: Optional[str]) -> bool:
-    return bool(status and status not in PASS_STATUSES["wpt"] and status not in SKIP_STATUSES)
+    return wpt_completed(status) and status not in PASS_STATUSES["wpt"]
 
 
 def confirm_wpt_regressions(
-    candidates: list[dict[str, str]], rerun: Optional[WptRerun], baseline: bool,
+    candidates: list[dict], rerun: Optional[WptRerun], baseline: bool,
 ) -> tuple[list[dict], list[dict]]:
     pending = {}
     for entry in candidates:
@@ -128,7 +132,13 @@ def confirm_wpt_regressions(
                     if remaining <= 0:
                         reason = "time budget exhausted"
                         break
-                    evidence[browser].append(rerun(test_id, browser, min(remaining, WPT_RERUN_TIMEOUT)))
+                    report = rerun(test_id, browser, min(remaining, WPT_RERUN_TIMEOUT))
+                    if browser == "candidate":
+                        for entry in entries:
+                            key = entry["test"]
+                            if entry.get("seeded") and wpt_completed(report.get(key)):
+                                report = {**report, key: "FAIL"}
+                    evidence[browser].append(report)
                     if browser == "candidate" and all(
                         any(report.get(entry["test"]) in passing for report in evidence["candidate"])
                         for entry in entries
@@ -216,6 +226,7 @@ def summarize(
     wpt_changed_files: Optional[set[str]] = None,
     wpt_rerun: Optional[WptRerun] = None,
     wpt_baseline_reruns: bool = False,
+    seed_wpt_regression: str = "",
 ) -> tuple[str, int, int, int]:
     output.mkdir(parents=True, exist_ok=True)
     previous_label = f"nightly run {run_id}" if run_id else "none (first retained run)"
@@ -269,7 +280,22 @@ def summarize(
             continue
 
         (output / f"{suite}-statuses.json").write_text(json.dumps(current), encoding="utf-8")
-        new = regressions(suite, previous, current)
+        seed_key = None
+        if suite == "wpt" and seed_wpt_regression:
+            key = json.dumps(["", seed_wpt_regression])
+            lines.append(f"Requested synthetic WPT regression: {markdown_code_span(seed_wpt_regression)}.")
+            if not wpt_completed(current.get(key)) or previous.get(key) not in PASS_STATUSES["wpt"]:
+                errors += 1
+                lines.append("Cannot seed: the test needs a completed candidate result and a passing baseline result.")
+            else:
+                seed_key = key
+                current[key] = "FAIL"
+        new: list[dict] = regressions(suite, previous, current)
+        if seed_key:
+            for entry in new:
+                if entry["test"] == seed_key:
+                    entry["seeded"] = True
+            new.sort(key=lambda entry: not entry.get("seeded"))
         detail.update(compared=found_baseline, tests=len(current))
         if not found_baseline:
             lines.extend([f"Recorded first baseline ({len(current):,} results); no comparison yet.", ""])
@@ -295,6 +321,9 @@ def summarize(
                 counts = Counter(entry["confirmation"] for entry in unconfirmed)
                 counts_text = ", ".join(f"{count:,} {kind}" for kind, count in sorted(counts.items()))
                 lines.append(f"Excluded from regressions: {counts_text}. See regressions.json for details.")
+                if any(entry.get("seeded") for entry in unconfirmed):
+                    errors += 1
+                    lines.append("The synthetic WPT regression could not be confirmed.")
 
         detail["regressions"] = new
         if soft:
@@ -305,6 +334,8 @@ def summarize(
         displayed = new[:25] + [entry for entry in new[25:] if "label" in entry]
         for entry in displayed:
             annotation = f" — {entry['label']}" if "label" in entry else ""
+            if entry.get("seeded"):
+                annotation += " — seeded (synthetic)"
             lines.append(
                 f"- {markdown_code_span(entry['test'])}: "
                 f"{html.escape(entry['before'])} → {html.escape(entry['after'])}{annotation}"
@@ -341,6 +372,7 @@ def main() -> int:
     parser.add_argument("--wpt-changed-files", type=Path)
     parser.add_argument("--wpt-candidate-runtime", type=Path)
     parser.add_argument("--wpt-baseline-runtime", type=Path)
+    parser.add_argument("--seed-wpt-regression", default="")
     for suite in PASS_STATUSES:
         parser.add_argument(f"--{suite}", required=True)
     for name in ("browser", "wpt", "test262"):
@@ -367,6 +399,7 @@ def main() -> int:
         ),
         rerun,
         bool(args.wpt_baseline_runtime),
+        args.seed_wpt_regression,
     )
     if summary_path := os.environ.get("GITHUB_STEP_SUMMARY"):
         with open(summary_path, "a", encoding="utf-8") as stream:

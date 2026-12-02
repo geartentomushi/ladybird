@@ -153,6 +153,71 @@ class NightlyRegressionsTest(unittest.TestCase):
         self.assertEqual((hard, soft, errors), (1, 0, 0))
         self.assertIn("Baseline runtime unavailable", summary)
 
+    def test_manual_seed_forces_only_candidate_file_results_and_preserves_baseline_data(self):
+        results = {"wpt": "success"}
+        baseline, output = self.root / "baseline", self.root / "output"
+        self.write_reports()
+        summarize(self.root / "none", self.reports, baseline, "", results, self.revisions)
+        self.write_reports(wpt="FAIL")
+        seed_id = "/ref.html"
+        seed_key = json.dumps(["", seed_id])
+        flaky_key = json.dumps(["", "/example.html", "assertion"])
+        raw_reruns = {seed_key: "PASS", flaky_key: "PASS"}
+        calls = []
+
+        def rerun(test_id, browser, timeout):
+            calls.append((test_id, browser))
+            return raw_reruns
+
+        summary, hard, soft, errors = summarize(
+            baseline, self.reports, output, "12", results, self.revisions,
+            wpt_rerun=rerun, wpt_baseline_reruns=True, seed_wpt_regression=seed_id,
+        )
+        self.assertEqual((hard, soft, errors), (1, 0, 0))
+        self.assertIn("seeded (synthetic)", summary)
+        data = json.loads((output / "regressions.json").read_text(encoding="utf-8"))["suites"]["wpt"]
+        self.assertEqual(data["regressions"], [{
+            "test": seed_key, "before": "PASS", "after": "FAIL", "seeded": True, "confirmation": "confirmed",
+            "reruns": {"candidate": ["FAIL"] * 3, "baseline": ["PASS"] * 3},
+        }])
+        [flaky] = data["unconfirmed_regressions"]
+        self.assertEqual((flaky["test"], flaky["confirmation"]), (flaky_key, "flaky"))
+        self.assertNotIn("seeded", flaky)
+        self.assertEqual(calls, [(seed_id, browser) for browser in ["candidate", "baseline"] * 3] + [
+            ("/example.html", "candidate"),
+        ])
+        for directory in (baseline, output):
+            raw_statuses = json.loads((directory / "wpt-statuses.json").read_text(encoding="utf-8"))
+            self.assertEqual(raw_statuses[seed_key], "PASS")
+        self.assertEqual(raw_reruns[seed_key], "PASS")
+
+    def test_seed_requires_a_reported_test_and_does_not_invent_reruns(self):
+        results = {"wpt": "success"}
+        baseline, output = self.root / "baseline", self.root / "output"
+        self.write_reports()
+        summarize(self.root / "none", self.reports, baseline, "", results, self.revisions)
+        summary, hard, soft, errors = summarize(
+            baseline, self.reports, output, "12", results, self.revisions, seed_wpt_regression="/missing.html",
+        )
+        self.assertEqual((hard, soft, errors), (0, 0, 1))
+        self.assertIn("Cannot seed", summary)
+
+        key = json.dumps(["", "/ref.html"])
+        for baseline_status, expected in (("FAIL", "baseline-also-fails"), ("PASS", "inconclusive")):
+            with self.subTest(baseline_status=baseline_status):
+                summary, hard, soft, errors = summarize(
+                    baseline, self.reports, output, "12", results, self.revisions,
+                    wpt_rerun=lambda test, browser, timeout: {key: baseline_status} if browser == "baseline" else {},
+                    wpt_baseline_reruns=True, seed_wpt_regression="/ref.html",
+                )
+                self.assertEqual((hard, soft, errors), (0, 0, 1))
+                self.assertIn("synthetic WPT regression could not be confirmed", summary)
+                data = json.loads((output / "regressions.json").read_text(encoding="utf-8"))["suites"]["wpt"]
+                [entry] = data["unconfirmed_regressions"]
+                self.assertTrue(entry["seeded"])
+                self.assertEqual(entry["confirmation"], expected)
+                self.assertEqual(entry["reruns"]["candidate"], [None] * 3)
+
     def test_report_names_are_literal_markdown_code(self):
         name = "``[link](https://example.com) <b>bold</b>\n\n# Heading`"
         self.write_reports()
