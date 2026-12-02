@@ -13,6 +13,7 @@ use crate::paint_enums::WindingRule;
 use geometry::PathGeometry;
 pub use geometry::PathVerb;
 pub use measure::PathVertex;
+pub use projection::PathProjection;
 
 mod arcs;
 mod curves;
@@ -21,6 +22,7 @@ pub mod ffi;
 mod geometry;
 mod hit_test;
 mod measure;
+mod projection;
 mod stroke;
 mod svg_text;
 

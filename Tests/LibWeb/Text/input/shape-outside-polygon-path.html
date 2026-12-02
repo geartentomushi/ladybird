@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<script src="include.js"></script>
+<style>
+    section { display: flow-root; width: 160px; font: 16px/20px sans-serif; }
+    i { float: left; width: 100px; height: 100px; }
+    b { display: inline-block; width: 10px; height: 20px; vertical-align: top; }
+    #polygon i { shape-outside: polygon(0 0, 100% 0, 0 100%); }
+    #path i { shape-outside: path("M 0 20 L 60 20 L 40 60 L 0 60"); }
+    #shape i {
+        shape-outside: shape(from 0 20px, line to 60px 20px,
+                             curve to 60px 60px with 100px 20px / 100px 60px, line to 0 60px, close);
+    }
+    #clipped i { shape-outside: path("M -30 0 H -10 V 100 H -30 Z M 110 0 H 130 V 100 H 110 Z"); }
+</style>
+<section id="polygon"><i></i><b></b><br><b></b><br><b></b><br><b></b><br><b></b><br><b></b></section>
+<section id="path"><i></i><b></b><br><b></b><br><b></b><br><b></b><br><b></b><br><b></b></section>
+<section id="shape"><i></i><b></b><br><b></b><br><b></b><br><b></b><br><b></b><br><b></b></section>
+<section id="clipped"><i></i><b></b><br><b></b><br><b></b><br><b></b><br><b></b><br><b></b></section>
+<script>
+    test(() => {
+        for (const section of document.querySelectorAll("section")) {
+            const left = section.getBoundingClientRect().left;
+            const offsets = Array.from(section.querySelectorAll("b"), marker =>
+                Math.round(marker.getBoundingClientRect().left - left));
+            println(`${section.id}: ${offsets}`);
+        }
+    });
+</script>

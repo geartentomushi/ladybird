@@ -123,6 +123,11 @@ Status tags:
 - **Why it existed**: Chunking relied on the default Unicode boundaries, which can keep consecutive separators together.
 - **Fix**: Add soft wrap opportunities after breakable Unicode space separators, including across inline boundaries. Keep their advances and preserve the rules for non-breaking separators.
 
+### [Wrap text around polygon and path floats](https://github.com/geartentomushi/ladybird/compare/devin/task-27-shape-outside-circle-ellipse...devin/task-27-shape-outside-polygon-path) *(Active)*
+- **Issue**: Floats with `polygon()`, `path()`, or `shape()` still wrapped text as rectangles.
+- **Why it existed**: The line-wrapping query did not resolve paths into contour edges.
+- **Fix**: Resolve the basic shapes to paths and use the clipped extent of their edges over each line's block range.
+
 ### [Wrap text around curved floats](https://github.com/geartentomushi/ladybird/compare/master...devin/task-27-shape-outside-circle-ellipse) *(Active)*
 - **Issue**: Floats with `circle()`, `ellipse()`, or rounded `inset()` still wrapped text as a rectangle.
 - **Why it existed**: The line-wrapping bands could only represent rectangular contours.

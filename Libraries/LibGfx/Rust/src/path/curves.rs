@@ -58,7 +58,7 @@ impl Point {
 }
 
 /// A segment with its points in double precision. A line is a curve of degree one.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Curve {
     Line([Point; 2]),
     Quad([Point; 3]),
