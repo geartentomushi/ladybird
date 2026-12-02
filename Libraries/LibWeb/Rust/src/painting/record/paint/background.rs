@@ -1158,6 +1158,15 @@ fn paint_image_layer_in_current_space<O: Observer>(
                         device_scale,
                     )
                 }
+                None if repeat_x_has_gap || repeat_y_has_gap => vector_image_render_geometry(
+                    css_dest_rect,
+                    FloatSize {
+                        width: device_scale,
+                        height: device_scale,
+                    },
+                    false,
+                    device_scale,
+                ),
                 None => VectorImageRenderGeometry {
                     css_width: CssPixels::nearest_value_for_f32(css_dest_rect.width),
                     css_height: CssPixels::nearest_value_for_f32(css_dest_rect.height),
@@ -1165,7 +1174,7 @@ fn paint_image_layer_in_current_space<O: Observer>(
                     list_size: destination_size,
                 },
             };
-            let tile_size = scaled_tile_size.unwrap_or(destination_size);
+            let tile_size = geometry.list_size;
             let display_list_id = recorder.vector_image_placeholder(VectorImageRenderRequest::new(
                 vector_image_source,
                 geometry.css_width,
