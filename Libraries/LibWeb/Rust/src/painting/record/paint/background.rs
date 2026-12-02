@@ -1070,10 +1070,10 @@ fn paint_image_layer_in_current_space<O: Observer>(
         // NB: Whole tile steps don't change what repeats, but the painter works in floats, which can't hold the phase
         //     of a distant tile. Keep the origin next to the clip.
         if tile_count != 1.0 {
-            if repeat_x {
+            if repeat_x && !repeat_x_has_gap {
                 dest_rect.x = first_tile_start(dest_rect.x, clip_rect.x, dest_rect.width);
             }
-            if repeat_y {
+            if repeat_y && !repeat_y_has_gap {
                 dest_rect.y = first_tile_start(dest_rect.y, clip_rect.y, dest_rect.height);
             }
         }
@@ -1117,11 +1117,33 @@ fn paint_image_layer_in_current_space<O: Observer>(
             // viewport of other proportions can change how the image is laid out.
             // NB: The destination is in device pixels, and the image lays out in CSS pixels.
             let device_scale = recorder.inputs.device_pixels_per_css_pixel as f32;
+            let mut tile_rect = dest_rect.to_float();
+            let spaced_rect = unrounded_device_rect(converter, image_rect);
+            if repeat_x_has_gap {
+                tile_rect.x = spaced_rect.x;
+                tile_rect.width = spaced_rect.width;
+            }
+            if repeat_y_has_gap {
+                tile_rect.y = spaced_rect.y;
+                tile_rect.height = spaced_rect.height;
+            }
+            let tile_step = FloatSize {
+                width: if repeat_x_has_gap {
+                    x_step.to_float() * device_scale
+                } else {
+                    tile_rect.width
+                },
+                height: if repeat_y_has_gap {
+                    y_step.to_float() * device_scale
+                } else {
+                    tile_rect.height
+                },
+            };
             let css_dest_rect = FloatRect::new(
                 0.0,
                 0.0,
-                dest_rect.width as f32 / device_scale,
-                dest_rect.height as f32 / device_scale,
+                tile_rect.width / device_scale,
+                tile_rect.height / device_scale,
             );
             let geometry = match scaled_tile_size {
                 Some(tile_size) => {
@@ -1158,7 +1180,7 @@ fn paint_image_layer_in_current_space<O: Observer>(
             if inline_operator == CompositingAndBlendingOperator::Normal && tile_count == 1.0 && is_untransformed {
                 recorder
                     .recorder
-                    .paint_vector_image_records(display_list_id, dest_rect.to_float(), tile_size);
+                    .paint_vector_image_records(display_list_id, tile_rect, tile_size);
                 return;
             }
             let group = recorder.recorder.begin_repeated_tile();
@@ -1174,13 +1196,10 @@ fn paint_image_layer_in_current_space<O: Observer>(
             );
             recorder.recorder.finish_repeated_tile(
                 group,
-                dest_rect.to_float(),
+                tile_rect,
                 clip_rect,
                 tile_size,
-                FloatSize {
-                    width: dest_rect.width as f32,
-                    height: dest_rect.height as f32,
-                },
+                tile_step,
                 scaling_mode,
                 inline_operator,
                 Repeat {
