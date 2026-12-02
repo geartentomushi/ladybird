@@ -6,8 +6,55 @@
 
 use super::Path;
 use super::curves::{Curve, Point};
+use super::geometry::Segment;
 use super::hit_test::{curve_point, for_each_filled_segment, parameter_at};
 use super::offset_projection::project_offset;
+
+fn uncanceled_segments(path: &Path, fill_rule: WindingRule) -> Vec<Segment> {
+    let mut segments = Vec::new();
+    for_each_filled_segment(&path.geometry, |segment| {
+        let kind = match segment {
+            Segment::Line(_) => 0,
+            Segment::Quad(_) => 1,
+            Segment::Conic(_, weight) => 2 | (u64::from(weight.to_bits()) << 2),
+            Segment::Cubic(_) => 3,
+        };
+        let key_for = |points: &[crate::geometry::FloatPoint], reverse: bool| {
+            let mut key = [0; 9];
+            key[0] = kind;
+            for (i, point) in points.iter().enumerate() {
+                let i = if reverse { points.len() - i - 1 } else { i };
+                key[2 * i + 1] = u64::from((point.x + 0.0).to_bits());
+                key[2 * i + 2] = u64::from((point.y + 0.0).to_bits());
+            }
+            key
+        };
+        let forward = key_for(segment.points(), false);
+        let reverse = key_for(segment.points(), true);
+        if forward != reverse {
+            segments.push((forward.min(reverse), forward < reverse, segment));
+        }
+    });
+    segments.sort_unstable_by_key(|&(key, forward, _)| (key, forward));
+    let mut kept = Vec::new();
+    for group in segments.chunk_by(|a, b| a.0 == b.0) {
+        if matches!(fill_rule, WindingRule::EvenOdd) {
+            if group.len() % 2 != 0 {
+                kept.push(group[0].2);
+            }
+        } else {
+            let reverse = group.partition_point(|&(_, forward, _)| !forward);
+            let forward = group.len() - reverse;
+            let uncanceled = if reverse > forward {
+                &group[forward..reverse]
+            } else {
+                &group[2 * reverse..]
+            };
+            kept.extend(uncanceled.iter().map(|entry| entry.2));
+        }
+    }
+    kept
+}
 use crate::paint_enums::WindingRule;
 use std::mem::size_of;
 
@@ -119,7 +166,7 @@ impl PathProjection {
         let mut boundaries = Vec::new();
         let mut left = f64::INFINITY;
         let mut right = f64::NEG_INFINITY;
-        for_each_filled_segment(&path.geometry, |segment| {
+        let mut append_segment = |segment| {
             let curve = Curve::from_segment(&segment);
             let mut parameters = curve.turning_parameters(|point| point.y);
             parameters.extend(curve.turning_parameters(|point| point.x));
@@ -148,7 +195,14 @@ impl PathProjection {
                     subtree_high: first.y.max(last.y),
                 });
             }
-        });
+        };
+        if margin > 0.0 {
+            uncanceled_segments(path, fill_rule)
+                .into_iter()
+                .for_each(append_segment);
+        } else {
+            for_each_filled_segment(&path.geometry, append_segment);
+        }
         boundaries.sort_by(f64::total_cmp);
         boundaries.dedup();
         let bounds = [left - margin, *boundaries.first()?, right + margin, *boundaries.last()?];
@@ -334,6 +388,9 @@ mod tests {
         let mut path = Path::new();
         path.move_to(FloatPoint { x: 20.0, y: -8.0 });
         path.line_to(FloatPoint { x: 40.0, y: -8.0 });
+        path.line_to(FloatPoint { x: 40.0, y: -9.0 });
+        path.line_to(FloatPoint { x: 20.0, y: -9.0 });
+        path.close();
         let projection = PathProjection::with_margin(&path, WindingRule::Nonzero, 0.0, 50.0, 10.0).unwrap();
         assert_eq!(projection.inline_edges(0.0, 43.0, 0.0, 1.0), Some((14.0, 43.0)));
         assert_eq!(projection.inline_edges(0.0, 43.0, 3.0, 4.0), None);

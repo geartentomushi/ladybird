@@ -1,0 +1,4 @@
+evenodd: 0
+nonzero: 0
+same-winding: 95
+inset: 90
