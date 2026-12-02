@@ -284,3 +284,8 @@ Status tags:
 - **Issue**: The nightly built Ladybird but failed to package it, so WPT, test262, and the top-sites checks did not run.
 - **Why it existed**: The install step used the host runner's workspace path, but packaging looked in the container's workspace. The nightly also expected executable names that did not match the installed Linux files.
 - **Fix**: Install into the container's workspace and use the actual Linux executable names, `ladybird` and `ladybird-driver`, in packaging and the compatibility jobs.
+
+### [PR #60](https://github.com/geartentomushi/ladybird/pull/60) — Catch up on missed fork nightlies *(Active)*
+- **Issue**: GitHub did not start the fork's 2026-12-02 nightly at 03:17 UTC, so it had to be started manually.
+- **Why it existed**: No scheduled run was created even though the workflow was active and present on `master`. GitHub has not exposed why the event did not fire.
+- **Fix**: After a 30-minute grace period, `Fork Nightly Catch-up` looks for a nightly run for the latest slot and starts one if missing. The check runs hourly when GitHub emits schedule events, on pushes to `master`, and on manual dispatch. If GitHub stops emitting all schedule events, catch-up still needs a push or manual dispatch to run.
