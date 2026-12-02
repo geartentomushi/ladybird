@@ -289,7 +289,7 @@ impl LayoutChange {
             Self::RecordLastSuccessfulPositionOptions => arena.record_last_successful_position_options(),
             Self::RecordLastRememberedSizes => arena.record_last_remembered_sizes(),
             Self::SetElementLastRememberedSize { element, size } => {
-                arena.set_element_last_remembered_size(element, size)
+                arena.set_element_last_remembered_size(element, size);
             }
             Self::StyleNodeChanged {
                 old,
