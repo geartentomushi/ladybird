@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<style>
+    canvas { display: block; width: 100px; height: 100px; container-type: size; }
+    #wrapper { display: none; }
+    @container (width = 200px) {
+        #wrapper { display: block; }
+    }
+</style>
+<canvas id="canvas">
+    <div id="wrapper"><button id="target">Fallback button</button></div>
+</canvas>
+<script>
+    test(() => {
+        target.focus();
+        println(`Focused at 100px: ${document.activeElement === target}`);
+        canvas.style.width = "200px";
+        target.focus();
+        println(`Focused at 200px: ${document.activeElement === target}`);
+    });
+</script>

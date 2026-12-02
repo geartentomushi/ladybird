@@ -1,0 +1,2 @@
+Focused at 100px: false
+Focused at 200px: true

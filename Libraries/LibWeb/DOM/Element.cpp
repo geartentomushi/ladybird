@@ -6547,12 +6547,13 @@ bool Element::meets_focusable_area_rendering_requirements() const
 {
     // https://html.spec.whatwg.org/multipage/interaction.html#focusable-area
     // Elements can only be focusable areas if they are being rendered, delegating their rendering to
-    // their children, or being used as relevant canvas fallback content. Reject display: none
-    // subtrees without forcing layout; display: contents is intentionally allowed by this check.
+    // their children, or being used as relevant canvas fallback content. A style-only read usually
+    // suffices to reject display: none subtrees; display: contents is intentionally allowed.
     if (!is_connected())
         return false;
 
-    if (!const_cast<Element&>(*this).document().update_style_for_element(AbstractElement { *this }, Document::StyleUpdateMode::StopAtDisplayNone))
+    auto& document = const_cast<Element&>(*this).document();
+    if (!document.update_style_for_element(AbstractElement { *this }, Document::StyleUpdateMode::Focusability))
         return false;
 
     // NB: Elements whose boxes are not visible cannot be focused.
