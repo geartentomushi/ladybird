@@ -50,6 +50,7 @@ pub(crate) struct InlineBoxBaseline {
 pub(crate) struct InlineBoxStrut {
     pub(crate) box_: Node,
     pub(crate) inline_offset: CssPixels,
+    pub(super) fragments_before: usize,
 }
 
 /// What text-overflow elided from the end of a line.
@@ -579,6 +580,7 @@ impl LineBoxData {
         self.inline_box_struts.push(InlineBoxStrut {
             box_,
             inline_offset: self.record.inline_length + leading_edges,
+            fragments_before: self.fragments.len(),
         });
     }
 
@@ -616,6 +618,12 @@ impl LineBoxData {
                 marker.inline_offset = marker.inline_offset.min(inline_end);
             }
         }
+        for strut in &mut self.inline_box_struts {
+            if strut.fragments_before > fragment_index {
+                strut.inline_offset -= advance;
+                strut.fragments_before -= usize::from(removed_fragment);
+            }
+        }
     }
 
     fn calculate_or_trim_trailing_whitespace(&mut self, should_remove: bool) -> CssPixels {
@@ -633,7 +641,9 @@ impl LineBoxData {
             }
             fragment_index -= 1;
             let fragment = &self.fragments[fragment_index];
-            if fragment.is_bidi_inline_edge() {
+            let is_unanchored_inline_edge =
+                fragment.text_utf16.is_null() && fragment.glyphs.is_none() && fragment.box_cells.is_none();
+            if fragment.is_bidi_inline_edge() || is_unanchored_inline_edge {
                 if should_remove {
                     whitespace_at_or_after_retained_fragments.push(whitespace_inline_size);
                 }
