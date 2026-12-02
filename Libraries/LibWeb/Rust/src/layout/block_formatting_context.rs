@@ -2761,6 +2761,21 @@ impl<'pass> BlockFormattingContext<'pass> {
         }
     }
 
+    pub(crate) fn curved_float_reaches_line(&self, start: CssPixels, end: CssPixels) -> bool {
+        let wrap_bands = self.line_wrap_bands.borrow();
+        let Some(bands) = wrap_bands.as_ref() else {
+            return false;
+        };
+        if bands.shaped_margin_box_block_end <= start {
+            return false;
+        }
+        let floats = self.floats.borrow();
+        bands.curved_float_indices.iter().any(|&index| {
+            let (_, shape) = self.positioned_curve(&floats[index]);
+            shape.bounds.y < end && shape.bounds.bottom() > start
+        })
+    }
+
     fn next_band_block_start_after(bands: &[FloatBand], block_offset_in_root: CssPixels) -> Option<CssPixels> {
         bands
             .iter()

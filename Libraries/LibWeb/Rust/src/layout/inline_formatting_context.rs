@@ -2160,6 +2160,41 @@ impl<'context> InlineFormattingContext<'context> {
         next.map(|next| next - containing_block_offset_in_root)
     }
 
+    pub(crate) fn line_wrap_offset_before_boundary(
+        &self,
+        current: CssPixels,
+        boundary: CssPixels,
+        height: CssPixels,
+        width: CssPixels,
+    ) -> Option<CssPixels> {
+        let origin = self.content_box_position_in_bfc_root().y;
+        if !self
+            .parent
+            .curved_float_reaches_line(origin + current, origin + current + height)
+        {
+            return None;
+        }
+        let mut first = i64::from(current.raw_value());
+        let mut last = i64::from(boundary.raw_value()) - 1;
+        let fits = |raw| {
+            let available = self.available_space_for_line(CssPixels::from_raw(raw as i32), height);
+            matches!(available, AvailableSize::Definite(size) if size > CssPixels::default() && size >= width)
+        };
+        if first >= last || fits(first) || !fits(last) {
+            return None;
+        }
+        // Keep a known fitting offset; the fixed-point range bounds the search to at most 32 probes.
+        while last - first > 1 {
+            let middle = first.midpoint(last);
+            if fits(middle) {
+                last = middle;
+            } else {
+                first = middle;
+            }
+        }
+        Some(CssPixels::from_raw(last as i32))
+    }
+
     /// Lays out the contents of `node`, which starts out with the cells `cells`, and returns the baselines of its
     /// contents and the cells its layout left it with.
     fn layout_inside(
