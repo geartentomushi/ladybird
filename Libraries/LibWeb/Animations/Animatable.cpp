@@ -7,6 +7,7 @@
  */
 
 #include "Animatable.h"
+#include <AK/ScopeGuard.h>
 #include <LibJS/HostClassBuilder.h>
 #include <LibWeb/CSS/StyleComputer.h>
 #include <LibWeb/CSS/StyleEngineInput.h>
@@ -58,23 +59,28 @@ void web_animation_for_each_associated_animation(DOM::Node* node_pointer, bool s
     // https://drafts.csswg.org/web-animations-1/#dom-animatable-getanimations
     // https://drafts.csswg.org/web-animations-1/#dom-documentorshadowroot-getanimations
     // Calling getAnimations() triggers a style change event, so the list reflects pending style changes.
-    document.update_style();
-
     auto const* element = as_if<DOM::Element>(node);
-    if (node.is_connected() && !document.layout_is_up_to_date()) {
-        bool depends_on_layout = false;
-        if (subtree) {
-            node.for_each_in_inclusive_subtree_of_type<DOM::Element>([&](auto const& descendant) {
-                depends_on_layout = animation_style_depends_on_layout(descendant);
-                return depends_on_layout ? TraversalDecision::Break : TraversalDecision::Continue;
-            });
-        } else if (element) {
-            depends_on_layout = animation_style_depends_on_layout(*element);
-        }
+    if (node.is_connected()) {
         // https://drafts.csswg.org/css-conditional-5/#animated-containers
-        // Changes in container query evaluation are part of the style change event.
-        if (depends_on_layout)
-            document.update_layout(DOM::UpdateLayoutReason::GetAnimations);
+        // Changes in container query evaluation are part of the same style change event.
+        document.begin_style_stabilization_epoch();
+        ScopeGuard end_stabilization_epoch = [&] { document.end_style_stabilization_epoch(); };
+        document.update_style();
+        if (!document.layout_is_up_to_date()) {
+            bool depends_on_layout = false;
+            if (subtree) {
+                node.for_each_in_inclusive_subtree_of_type<DOM::Element>([&](auto const& descendant) {
+                    depends_on_layout = animation_style_depends_on_layout(descendant);
+                    return depends_on_layout ? TraversalDecision::Break : TraversalDecision::Continue;
+                });
+            } else if (element) {
+                depends_on_layout = animation_style_depends_on_layout(*element);
+            }
+            if (depends_on_layout)
+                document.update_layout(DOM::UpdateLayoutReason::GetAnimations);
+        }
+    } else {
+        document.update_style();
     }
 
     Function<void(AnimationRef const&)> push = [&](AnimationRef const& animation) { on_animation(context, &animation.record()); };

@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<script src="../../include.js"></script>
+<style>
+    .container { container-type: inline-size; width: 300px; }
+    .container.narrow { width: 100px; }
+    .target { opacity: 0.5; }
+    .narrow .target { opacity: 0.8; }
+    @container (max-width: 200px) {
+        .narrow .target { opacity: 0.5; transition: opacity 1000s; }
+    }
+</style>
+<div class="container"><div class="target"></div></div>
+<div class="container"><div class="target"></div></div>
+<script>
+    test(() => {
+        const [direct, layoutFirst] = document.querySelectorAll(".container");
+        for (const [container, readLayout] of [[direct, false], [layoutFirst, true]]) {
+            const target = container.firstElementChild;
+            container.offsetWidth;
+            println(`Initial opacity: ${getComputedStyle(target).opacity}`);
+            container.classList.add("narrow");
+            if (readLayout)
+                container.offsetWidth;
+            println(`Transitions: ${target.getAnimations().length}`);
+            println(`Final opacity: ${getComputedStyle(target).opacity}`);
+        }
+    });
+</script>
