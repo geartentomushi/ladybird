@@ -26,8 +26,8 @@ use crate::css::computed_value_views::ComputedValuesView;
 use crate::css::css_string::CssString;
 use crate::css::style::RetainedState;
 use crate::layout::counters::{
-    Counter, CounterOwner, CountersSet, CountersSets, LIST_ITEM_COUNTER_NAME, reversed_counter_start_value,
-    style_has_implicit_list_item_increment,
+    Counter, CounterOwner, CountersSet, CountersSets, LIST_ITEM_COUNTER_NAME, counter_mutation_scope,
+    reversed_counter_start_value, style_has_implicit_list_item_increment,
 };
 use crate::layout::layout_node_arena::LayoutNodeArena;
 use std::sync::Arc;
@@ -510,9 +510,7 @@ impl CounterWalk {
                 level.layer = counters[parent_counters.len()..]
                     .iter()
                     .filter(|counter| {
-                        !parent_counters
-                            .iter()
-                            .any(|parent_counter| parent_counter.name == counter.name)
+                        !parent_has_counter_in_scope(engine, parent_counters, &counter.name, counter.creator)
                     })
                     .cloned()
                     .collect();
@@ -593,10 +591,12 @@ impl CounterWalk {
         let mut layer = Vec::new();
         let mut created = Vec::new();
         for counter in kept {
-            if counters_of(&parent_set)
-                .iter()
-                .any(|parent_counter| parent_counter.name == *counter.name())
-            {
+            if parent_has_counter_in_scope(
+                engine,
+                counters_of(&parent_set),
+                counter.name(),
+                counter.originating_element(),
+            ) {
                 continue;
             }
             let walked = find(counters_of(&inherited), counter).unwrap_or_else(|| {
@@ -729,9 +729,7 @@ impl CounterWalk {
                 layer = counters[counters_of(&parent_set).len()..]
                     .iter()
                     .filter(|counter| {
-                        !counters_of(&parent_set)
-                            .iter()
-                            .any(|parent_counter| parent_counter.name == counter.name)
+                        !parent_has_counter_in_scope(engine, counters_of(&parent_set), &counter.name, counter.creator)
                     })
                     .cloned()
                     .collect();
@@ -749,6 +747,19 @@ impl CounterWalk {
         }
         frames
     }
+}
+
+fn parent_has_counter_in_scope(
+    engine: &RetainedState,
+    parent_counters: &[WalkCounter],
+    name: &CssString,
+    creator: CounterOwner,
+) -> bool {
+    parent_counters.iter().any(|counter| {
+        counter.name == *name
+            && (counter.creator == creator
+                || counter_mutation_scope(engine, counter.creator) == counter_mutation_scope(engine, creator))
+    })
 }
 
 /// The own step of one owner: what its `counter-reset`, `counter-increment`, `counter-set` and list item do, in the
@@ -779,6 +790,13 @@ impl OwnStep<'_, '_> {
             .iter()
             .rev()
             .find(|counter| counter.name.units() == name)
+    }
+
+    fn counter_to_mutate(&self, engine: &RetainedState, name: &[u16]) -> Option<&WalkCounter> {
+        self.innermost(name).filter(|counter| {
+            counter.creator == self.owner
+                || counter_mutation_scope(engine, counter.creator) == counter_mutation_scope(engine, self.owner)
+        })
     }
 
     fn record(&mut self, entry: TapeEntry) {
@@ -828,8 +846,8 @@ impl OwnStep<'_, '_> {
     }
 
     // https://drafts.csswg.org/css-lists-3/#propdef-counter-increment
-    fn increment(&mut self, name: &CssString, amount: i32) {
-        if let Some(id) = self.innermost(name.units()).map(|counter| counter.id) {
+    fn increment(&mut self, engine: &RetainedState, name: &CssString, amount: i32) {
+        if let Some(id) = self.counter_to_mutate(engine, name.units()).map(|counter| counter.id) {
             self.record(TapeEntry::Change {
                 id,
                 shift: ClampShift::increment(amount),
@@ -843,8 +861,8 @@ impl OwnStep<'_, '_> {
     }
 
     // https://drafts.csswg.org/css-lists-3/#propdef-counter-set
-    fn set(&mut self, name: &CssString, value: i32) {
-        if let Some(id) = self.innermost(name.units()).map(|counter| counter.id) {
+    fn set(&mut self, engine: &RetainedState, name: &CssString, value: i32) {
+        if let Some(id) = self.counter_to_mutate(engine, name.units()).map(|counter| counter.id) {
             self.record(TapeEntry::Change {
                 id,
                 shift: ClampShift::set(value),
@@ -873,28 +891,30 @@ impl OwnStep<'_, '_> {
                 self.instantiate(counter.name(), counter.is_reversed(), value.unwrap_or(0));
             }
 
-            // FIXME: Take style containment into account
-            // https://drafts.csswg.org/css-contain-2/#containment-style
-            // Giving an element style containment has the following effects:
-            // 1. The 'counter-increment' and 'counter-set' properties must be scoped to the element’s sub-tree and create a
-            //    new counter.
-
             // 3. Counter values are incremented (counter-increment).
             for counter in style.counter_increment() {
-                self.increment(counter.name(), counter.integer().expect("an increment has a value"));
+                self.increment(
+                    engine,
+                    counter.name(),
+                    counter.integer().expect("an increment has a value"),
+                );
             }
 
             if style_has_implicit_list_item_increment(style) {
                 let list_item_name = self.walk.list_item_name.clone();
                 let reversed = self
-                    .innermost(list_item_name.units())
+                    .counter_to_mutate(engine, list_item_name.units())
                     .is_some_and(|counter| counter.reversed);
-                self.increment(&list_item_name, if reversed { -1 } else { 1 });
+                self.increment(engine, &list_item_name, if reversed { -1 } else { 1 });
             }
 
             // 4. Counter values are explicitly set (counter-set).
             for counter in style.counter_set() {
-                self.set(counter.name(), counter.integer().expect("a counter-set has a value"));
+                self.set(
+                    engine,
+                    counter.name(),
+                    counter.integer().expect("a counter-set has a value"),
+                );
             }
 
             // 5. Counter values are used (counter()/counters()).

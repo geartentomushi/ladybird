@@ -374,6 +374,25 @@ fn parent_element(engine: &RetainedState, owner: CounterOwner) -> Option<StyleNo
         .filter(|&parent| !engine.is_relation_only(parent))
 }
 
+pub(crate) fn establishes_counter_scope(style: ComputedValuesView<'_>) -> bool {
+    !style.display().is_contents() && crate::painting::style_queries::has_style_containment(style)
+}
+
+// https://drafts.csswg.org/css-contain-2/#containment-style
+// The scoping element itself is outside the scope. Read-only counter uses can still see outer counters.
+pub(crate) fn counter_mutation_scope(engine: &RetainedState, mut owner: CounterOwner) -> Option<StyleNodeID> {
+    while let Some(parent) = parent_element(engine, owner) {
+        if engine
+            .published_style_view(parent, None)
+            .is_some_and(establishes_counter_scope)
+        {
+            return Some(parent);
+        }
+        owner = CounterOwner::element(parent);
+    }
+    None
+}
+
 /// The owners among the children of `parent` in tree order before the flat tree child `child`, or before its
 /// `::after` for none, nearest first. A pseudo-element counts where it is a child: `::marker` first, then `::before`,
 /// then the element children, then `::after`. The flat tree children of an element are its shadow root's children, the
@@ -533,8 +552,20 @@ fn preceding_owner_in_tree_order(
     Some(current)
 }
 
-fn last_counter_with_name<'a>(counters: &'a mut [Counter], name: &CssString) -> Option<&'a mut Counter> {
-    counters.iter_mut().rev().find(|counter| counter.name == *name)
+fn last_counter_to_mutate<'a>(
+    engine: &RetainedState,
+    counters: &'a mut [Counter],
+    name: &CssString,
+    owner: CounterOwner,
+) -> Option<&'a mut Counter> {
+    counters
+        .iter_mut()
+        .rev()
+        .find(|counter| counter.name == *name)
+        .filter(|counter| {
+            counter.originating_element == owner
+                || counter_mutation_scope(engine, counter.originating_element) == counter_mutation_scope(engine, owner)
+        })
 }
 
 // https://drafts.csswg.org/css-lists-3/#instantiate-counter
@@ -586,7 +617,7 @@ fn set_a_counter(
     element: CounterOwner,
     value: CounterValue,
 ) {
-    if let Some(existing_counter) = last_counter_with_name(counters, name) {
+    if let Some(existing_counter) = last_counter_to_mutate(engine, counters, name, element) {
         existing_counter.value = Some(value);
         return;
     }
@@ -606,7 +637,7 @@ fn increment_a_counter(
     element: CounterOwner,
     amount: CounterValue,
 ) {
-    if let Some(existing_counter) = last_counter_with_name(counters, name) {
+    if let Some(existing_counter) = last_counter_to_mutate(engine, counters, name, element) {
         let value = existing_counter.value.expect("an incremented counter has a value");
         existing_counter.value = Some(value.saturating_add(amount));
         return;
@@ -698,8 +729,9 @@ fn walk_reversed_counter_sibling_run(
         if apply_reversed_counter_contribution(state, style) == ReversedScopeWalkDecision::Stop {
             return ReversedScopeWalkDecision::Stop;
         }
-        if walk_reversed_counter_sibling_run(engine, state, engine.first_element_child(current))
-            == ReversedScopeWalkDecision::Stop
+        if !establishes_counter_scope(style)
+            && walk_reversed_counter_sibling_run(engine, state, engine.first_element_child(current))
+                == ReversedScopeWalkDecision::Stop
         {
             return ReversedScopeWalkDecision::Stop;
         }
@@ -736,7 +768,9 @@ pub(crate) fn reversed_counter_start_value(
     //        contribution is taken into account.
     if decision == ReversedScopeWalkDecision::Continue && originating_element.generated_for == 0 {
         let element = originating_element.element;
-        decision = walk_reversed_counter_sibling_run(engine, &mut state, engine.first_element_child(element));
+        if !establishes_counter_scope(style) {
+            decision = walk_reversed_counter_sibling_run(engine, &mut state, engine.first_element_child(element));
+        }
         if decision == ReversedScopeWalkDecision::Continue {
             walk_reversed_counter_sibling_run(engine, &mut state, engine.next_element_sibling(element));
         }
@@ -778,7 +812,11 @@ fn inherited_sets_in_tree<'a>(
 // NB: The tree is the flat element tree, pseudo-elements included, as in the rest of the algorithm. An element or
 //     pseudo-element that generates no box, and is not a `display: contents` element, is passed over. The caller
 //     returns for the root of its document tree (step 1), and finds the sets steps 2 to 4 read.
-fn inherit_counters(inherited: InheritedSets<impl FnOnce() -> Option<CountersSet>>) -> Option<CountersSet> {
+fn inherit_counters(
+    engine: &RetainedState,
+    owner: CounterOwner,
+    inherited: InheritedSets<impl FnOnce() -> Option<CountersSet>>,
+) -> Option<CountersSet> {
     // 1. If element is the root of its document tree, the element has an initially-empty CSS counters set.
     //    Return.
 
@@ -793,7 +831,12 @@ fn inherit_counters(inherited: InheritedSets<impl FnOnce() -> Option<CountersSet
     if let Some(sibling_counters) = inherited.sibling {
         let element_counters = element_counters.get_or_insert_with(Default::default);
         for counter in sibling_counters.iter() {
-            if !element_counters.iter().any(|existing| existing.name == counter.name) {
+            if !element_counters.iter().any(|existing| {
+                existing.name == counter.name
+                    && (existing.originating_element == counter.originating_element
+                        || counter_mutation_scope(engine, existing.originating_element)
+                            == counter_mutation_scope(engine, owner))
+            }) {
                 Arc::make_mut(element_counters).push(counter.clone());
             }
         }
@@ -854,11 +897,11 @@ fn inherit_counters_of(
         };
         walk.truncate(position + 1);
         let parent_set = inherited.parent.clone();
-        return (inherit_counters(inherited), parent_set);
+        return (inherit_counters(engine, element, inherited), parent_set);
     }
     let inherited = inherited_sets_in_tree(arena, engine, sets, element, parent);
     let parent_set = inherited.parent.clone();
-    let counters = inherit_counters(inherited);
+    let counters = inherit_counters(engine, element, inherited);
     if let Some(walk) = &mut sets.tree_order_walk {
         walk.clear();
         walk.push((parent_owner, parent_set.clone()));
@@ -882,7 +925,7 @@ pub(crate) fn retained_inherited_counters(
     let inherited = inherited_sets_in_tree(arena, engine, sets, owner, parent);
     let parent_set = inherited.parent.clone();
     let parent_count = parent_set.as_ref().map_or(0, |set| set.len());
-    let counters = inherit_counters(inherited).map_or_else(Vec::new, |set| (*set).clone());
+    let counters = inherit_counters(engine, owner, inherited).map_or_else(Vec::new, |set| (*set).clone());
     (counters, parent_count, parent_set)
 }
 
@@ -955,12 +998,6 @@ fn resolve_counters_into(arena: &LayoutNodeArena, sets: &mut CountersSets, eleme
                 );
             }
 
-            // FIXME: Take style containment into account
-            // https://drafts.csswg.org/css-contain-2/#containment-style
-            // Giving an element style containment has the following effects:
-            // 1. The 'counter-increment' and 'counter-set' properties must be scoped to the element’s sub-tree and create a
-            //    new counter.
-
             // 3. Counter values are incremented (counter-increment).
             for counter in style.counter_increment() {
                 increment_a_counter(
@@ -975,10 +1012,7 @@ fn resolve_counters_into(arena: &LayoutNodeArena, sets: &mut CountersSets, eleme
             if style_has_implicit_list_item_increment(style) {
                 let list_item_counter_name = sets.list_item_counter_name();
                 let counters = Arc::make_mut(counters.get_or_insert_with(Default::default));
-                let reversed = counters
-                    .iter()
-                    .rev()
-                    .find(|counter| counter.name == list_item_counter_name)
+                let reversed = last_counter_to_mutate(engine, counters, &list_item_counter_name, element)
                     .is_some_and(|counter| counter.reversed);
                 increment_a_counter(
                     engine,
