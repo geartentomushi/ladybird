@@ -6434,7 +6434,14 @@ impl LayoutNodeArena {
             if !inline_has_auto && !block_has_auto {
                 return true;
             }
-            let content_size = crate::painting::paintable_geometry::unbroken_content_size(self, node);
+            let mut content_size = crate::painting::paintable_geometry::committed_content_size(self, node);
+            for fragment in self.committed_side_data(node).box_fragments() {
+                if is_horizontal {
+                    content_size.height += fragment.link.fragment.sides.content_size.height;
+                } else {
+                    content_size.width += fragment.link.fragment.sides.content_size.width;
+                }
+            }
             let zoom = f64::from(style.effective_zoom());
             let width_px = if zoom > 0.0 {
                 content_size.width.to_double() / zoom
