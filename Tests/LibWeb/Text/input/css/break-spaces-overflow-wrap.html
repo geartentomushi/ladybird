@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<style>
+    div { font: 20px/20px Ahem; width: 4ch; white-space: break-spaces; }
+    #break-word, #break-word-min { overflow-wrap: break-word; }
+    #anywhere, #anywhere-min, #tab { overflow-wrap: anywhere; }
+    #fits { overflow-wrap: anywhere; width: 5ch; }
+    #tab { tab-size: 5; }
+    #anywhere-min span { overflow-wrap: normal; }
+    .min { width: min-content; }
+</style>
+<div id="normal">XXXX X</div>
+<div id="break-word">XXXX X</div>
+<div id="anywhere">XXXX X</div>
+<div id="fits">XXXX X</div>
+<div id="tab">XXXX&#9;X</div>
+<div id="break-word-min" class="min">X X</div>
+<div id="anywhere-min" class="min"><span>X</span> X</div>
+<script>
+    test(() => {
+        for (const id of ["normal", "break-word", "anywhere", "fits", "tab"]) {
+            const div = document.getElementById(id);
+            const range = new Range();
+            range.setStart(div.firstChild, 4);
+            range.setEnd(div.firstChild, 5);
+            const box = div.getBoundingClientRect();
+            const rect = range.getBoundingClientRect();
+            println(`${id}: ${rect.left - box.left}, ${rect.top - box.top}`);
+        }
+        for (const id of ["break-word-min", "anywhere-min"])
+            println(`${id}: ${document.getElementById(id).getBoundingClientRect().width}`);
+    });
+</script>

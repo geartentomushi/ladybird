@@ -1,0 +1,7 @@
+normal: 80, 0
+break-word: 0, 20
+anywhere: 0, 20
+fits: 80, 0
+tab: 0, 20
+break-word-min: 40
+anywhere-min: 20

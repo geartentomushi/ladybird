@@ -3651,6 +3651,27 @@ impl<'context> InlineFormattingContext<'context> {
                             }
                             TextItemWrapOpportunity::None => {}
                         }
+                        // https://drafts.csswg.org/css-text-4/#overflow-wrap-property
+                        // A preserved space is also a typographic character unit for emergency wrapping.
+                        if opportunity == TextItemWrapOpportunity::None
+                            && is_whitespace
+                            && style.white_space_collapse() == white_space_collapse::BREAK_SPACES
+                            && self.overflow_break_applies_to_style(style)
+                            && !item.continues_grapheme(iterator.prepared_content())
+                            && !line_builder.current_line_is_empty()
+                        {
+                            let extent = inline_level_iterator::inline_extent([&item]);
+                            if line_builder
+                                .remaining_inline_size_for_overflow_break()
+                                .is_some_and(|remaining| extent > remaining)
+                            {
+                                line_builder.break_line(line_builder::ForcedBreak::No, None, None);
+                                if line_limit.as_mut().is_some_and(|limit| limit.is_reached(self)) {
+                                    stopped_at_line_limit = true;
+                                    break;
+                                }
+                            }
+                        }
                         if overflow_break_allowed || has_soft_wraps {
                             if self.break_overflowing_text_item(
                                 line_builder,
@@ -5122,10 +5143,10 @@ impl ContentSizingLines {
                 });
                 if style.text_wrap_mode() == text_wrap_mode::WRAP {
                     let is_whitespace = item.is_collapsible_whitespace || item.is_ascii_whitespace(context);
-                    let breaks_between_graphemes = !is_whitespace && breaks_between_graphemes(style);
+                    let breaks_text_between_graphemes = !is_whitespace && breaks_between_graphemes(style);
                     let opportunity = if self.lines.breaks_before_next_fragment() {
                         let can_break_after_previous_grapheme_broken_item =
-                            previous_text_item_breaks_between_graphemes && !breaks_between_graphemes;
+                            previous_text_item_breaks_between_graphemes && !breaks_text_between_graphemes;
                         context.text_item_wrap_opportunity(
                             prepared,
                             item,
@@ -5144,14 +5165,19 @@ impl ContentSizingLines {
                             self.lines.finish();
                             return;
                         }
-                        if opportunity == TextItemWrapOpportunity::BeforeText {
+                        if opportunity == TextItemWrapOpportunity::BeforeText
+                            || (self.lines.breaks_before_next_fragment()
+                                && style.white_space_collapse() == white_space_collapse::BREAK_SPACES
+                                && breaks_between_graphemes(style)
+                                && !item.continues_grapheme(prepared))
+                        {
                             self.lines.finish();
                         }
                         self.lines
                             .append(border_box_inline_size, true, trailing_whitespace_inline_size);
                         return;
                     }
-                    if breaks_between_graphemes && self.measures_min_content() {
+                    if breaks_text_between_graphemes && self.measures_min_content() {
                         self.previous_text_item_breaks_between_graphemes = true;
                         self.append_text_broken_between_graphemes(
                             context,
