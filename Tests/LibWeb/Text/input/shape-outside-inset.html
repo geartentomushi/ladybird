@@ -17,6 +17,9 @@
     #inline-float i:first-child { shape-outside: inset(0 80px 0 0); }
     #inline-float i:last-child { width: 60px; }
     #inline-float b { width: 150px; }
+    #outside-marker i { shape-outside: inset(0 80px 0 0); }
+    #outside-marker ul { margin: 0; padding: 0; }
+    #outside-marker li::marker { content: "M"; }
 </style>
 <section id="left"><i></i><b></b><br><b></b><br><b></b><br><b></b></section>
 <section id="right"><i></i><b></b><br><b></b><br><b></b><br><b></b></section>
@@ -26,6 +29,7 @@
 <section id="degenerate"><i></i><b></b></section>
 <section id="rounded"><i></i><b></b></section>
 <section id="inline-float"><i></i><b></b><i></i></section>
+<section id="outside-marker"><i></i><ul><li><b></b></li></ul></section>
 <script>
     test(() => {
         const rect = (element) => element.getBoundingClientRect();
@@ -56,5 +60,10 @@
         const inlineFloat = document.getElementById("inline-float");
         println(`Float after inline content: ${top(inlineFloat, inlineFloat.querySelector("i + b + i"))}`);
         println(`Inline content beside first float: ${offsets(inlineFloat, "left")}`);
+
+        const listItem = document.querySelector("#outside-marker li");
+        const marker = internals.dumpLayoutTree(listItem).match(/ListItemMarkerBox .* at \[(-?[\d.]+),[^\]]+\] \[0\+0\+0 ([\d.]+)/);
+        const markerRight = Number(marker[1]) + Number(marker[2]);
+        println(`Outside marker follows inset: ${Math.abs(markerRight - rect(listItem.querySelector("b")).left) <= 1}`);
     });
 </script>

@@ -4840,6 +4840,7 @@ impl<'pass> BlockFormattingContext<'pass> {
         // If we do not do this then left-floating elements inside the list item will push the marker to the right,
         // in some cases even causing it to overlap with the non-floating content of the list.
         let mut inline_space_used_before_children_formatted = inline_formatting_context::SpaceUsedByFloats::default();
+        let mut marker_wrap_bands = None;
         if is_list_item_box && !marker.is_invalid() {
             let marker_facts = self.facts(marker);
             if !marker_facts.list_marker_is_inside() {
@@ -4848,17 +4849,18 @@ impl<'pass> BlockFormattingContext<'pass> {
                 let marker_block_offset =
                     Self::marker_centered_block_offset(marker_style.line_height(), estimated_block_size);
                 let list_item_block_size = self.metrics_of(sized_child).content_block_size();
-                inline_space_used_before_children_formatted = self.intrusion_by_floats_into_rect(
-                    CssPixelRect {
-                        x: content_position_in_root_now(content_block_offset).x + content_inline_offset,
-                        y: content_position_in_root_now(content_block_offset).y,
-                        width: content_inline_size_now,
-                        height: list_item_block_size,
-                    }
-                    .into(),
-                    marker_block_offset,
-                    marker_block_offset,
-                );
+                let rect = CssPixelRect {
+                    x: content_position_in_root_now(content_block_offset).x + content_inline_offset,
+                    y: content_position_in_root_now(content_block_offset).y,
+                    width: content_inline_size_now,
+                    height: list_item_block_size,
+                };
+                inline_space_used_before_children_formatted = if has_independent_formatting_context {
+                    self.intrusion_by_floats_into_rect(rect.into(), marker_block_offset, marker_block_offset)
+                } else {
+                    marker_wrap_bands = self.line_wrap_bands.borrow().clone().map(|bands| (rect, bands));
+                    self.line_wrapping_intrusions(rect.into(), marker_block_offset, marker_block_offset)
+                };
                 if box_opens_top_margin_group {
                     self.note_float_read_before_top_margins_settled();
                 }
@@ -4992,6 +4994,18 @@ impl<'pass> BlockFormattingContext<'pass> {
                     space_available_for_children,
                 )
             };
+            if let Some((rect, bands)) = marker_wrap_bands
+                && let Some(first_line) = children_summary
+                    .lines
+                    .as_ref()
+                    .and_then(|lines| lines.line_boxes.iter().find(|line| line.counts_toward_widows_and_orphans()))
+            {
+                let block_start = rect.y + first_line.block_start;
+                let block_end = rect.y + first_line.block_end - first_line.clearance_block_length;
+                self.note_float_read_from(block_start);
+                inline_space_used_before_children_formatted =
+                    self.intrusions_for_band_into_rect(Self::merge_bands(&bands, block_start, block_end), rect);
+            }
             if let Some(outside_marker) = &outside_marker_laid_out_before_contents {
                 self.finish_contents_of_list_item(node, outside_marker, &mut children_summary);
             }
