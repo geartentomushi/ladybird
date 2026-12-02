@@ -566,7 +566,8 @@ impl RetainedState {
                 );
             }
             let mut length = self.record_length_resolution_context(view.payloads, view.dependency_flags)?;
-            if let Some(root_font) = records.root_font() {
+            let root_font = records.root_font();
+            if let Some(root_font) = root_font {
                 (
                     length.root_font_metrics,
                     length.root_font_metrics_depend_on_viewport_metrics,
@@ -620,6 +621,58 @@ impl RetainedState {
                 self.sibling_position(candidate)
                     .map(|position| (u64::from(position.count), u64::from(position.index)))
             };
+            // https://drafts.csswg.org/css-viewport/#effective-zoom
+            // Resolve the whole query value in CSS pixels and convert the result to layout pixels for comparison.
+            let layout_zoom = |node, effective_zoom| {
+                if self.projection.adjustment_facts(node) & bridge::element_adjustment_fact::IS_SVG_ELEMENT != 0 {
+                    1.0
+                } else {
+                    effective_zoom
+                }
+            };
+            let zoom = layout_zoom(candidate, f64::from(view.payloads.inherited_values().effective_zoom()));
+            let mut root_zoom = root_font.map_or(
+                self.document_style_computation_inputs.root_effective_zoom,
+                super::pipeline::compute::RootFontInputs::effective_zoom,
+            );
+            if root_zoom != 1.0
+                && let Some(root) =
+                    std::iter::successors(Some(candidate), |&node| self.inheritance_parent(node)).find(|&node| {
+                        self.projection.adjustment_facts(node) & bridge::element_adjustment_fact::IS_DOCUMENT_ELEMENT
+                            != 0
+                    })
+            {
+                root_zoom = layout_zoom(root, root_zoom);
+            }
+            let unzoom_metrics = |metrics: crate::css::style_compute::FfiFontMetrics, zoom: f64| {
+                crate::css::style_compute::FfiFontMetrics {
+                    font_size: metrics.font_size / zoom,
+                    x_height: metrics.x_height / zoom,
+                    cap_height: metrics.cap_height / zoom,
+                    zero_advance: metrics.zero_advance / zoom,
+                    line_height: metrics.line_height / zoom,
+                }
+            };
+            let unzoom_basis = |basis: ContainerUnitBasis| {
+                let Some(node) = basis.container else {
+                    return basis.basis;
+                };
+                let zoom = records
+                    .query_row(node)
+                    .and_then(|row| records.record_view(node, row))
+                    .map_or(1.0, |view| {
+                        layout_zoom(node, f64::from(view.payloads.inherited_values().effective_zoom()))
+                    });
+                basis.basis / zoom
+            };
+            let [width_basis, height_basis] = bases.width_and_height();
+            let size_length = crate::css::style_compute::FfiLengthResolutionContext {
+                font_metrics: unzoom_metrics(length.font_metrics, zoom),
+                root_font_metrics: unzoom_metrics(length.root_font_metrics, root_zoom),
+                container_width_basis: unzoom_basis(width_basis),
+                container_height_basis: unzoom_basis(height_basis),
+                ..length
+            };
             let facts = ContainerFacts {
                 container_available: true,
                 size_available: snapshot.has_committed_box && inputs.size_queries_available,
@@ -628,7 +681,8 @@ impl RetainedState {
                 // The host applies the container's new style to its box before its descendants are
                 // styled, so the writing mode is the record's, not the last commit's.
                 inline_axis_horizontal,
-                length_resolution_context: std::ptr::from_ref(&length).cast(),
+                length_resolution_context: std::ptr::from_ref(&size_length).cast(),
+                size_query_zoom: zoom,
                 tree_counting: &tree_counting,
                 scroll_state_available: requirements & CONTAINER_QUERY_REQUIRES_SCROLL_STATE != 0,
                 stuck: snapshot.stuck,

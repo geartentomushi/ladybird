@@ -252,6 +252,7 @@ pub struct ContainerFacts<'a> {
     pub inline_axis_horizontal: bool,
     pub length_resolution_context: *const c_void,
     pub tree_counting: TreeCounting<'a>,
+    pub size_query_zoom: f64,
     // The container's scroll state as of the last post-layout snapshot. The edge sets use the
     // SCROLL_STATE_EDGE_* bits, and the start sides are SCROLL_STATE_SIDE_* values that name the
     // physical side the container's writing mode maps each logical start side to.
@@ -2154,6 +2155,7 @@ fn resolve_parsed_media_feature_value(
     value: &StyleValueData,
     length_context: Option<&FfiLengthResolutionContext>,
     tree_counting: Option<TreeCounting<'_>>,
+    length_scale: f64,
 ) -> Option<ResolvedFeatureValue> {
     let value = with_tree_counting_resolved(value, length_context, tree_counting)?;
     let value = value.as_ref();
@@ -2167,7 +2169,7 @@ fn resolve_parsed_media_feature_value(
                 crate::css::style_compute::absolute_length_to_px(*value, *unit)?
             };
             Some(ResolvedFeatureValue::Length(
-                CssPixels::nearest_value_for(pixels).to_double(),
+                CssPixels::nearest_value_for(pixels * length_scale).to_double(),
             ))
         }
         StyleValueData::Ratio(ratio_payload) => {
@@ -2196,7 +2198,7 @@ fn resolve_parsed_media_feature_value(
                 && let Some(value) = crate::css::calc::resolve_calculated_length_with_context(value, context)
             {
                 return Some(ResolvedFeatureValue::Length(
-                    CssPixels::nearest_value_for(value).to_double(),
+                    CssPixels::nearest_value_for(value * length_scale).to_double(),
                 ));
             }
             length_context
@@ -2255,7 +2257,7 @@ fn resolve_feature_value_parsed_as(
     length_context: Option<&FfiLengthResolutionContext>,
 ) -> Option<ResolvedFeatureValue> {
     let parsed = value.parsed_as(kind)?;
-    Some(resolve_parsed_media_feature_value(parsed, length_context, None).unwrap_or(ResolvedFeatureValue::Unknown))
+    Some(resolve_parsed_media_feature_value(parsed, length_context, None, 1.0).unwrap_or(ResolvedFeatureValue::Unknown))
 }
 
 /// Whether `number`, what a value parses to as a number, is calculated and resolves to zero, which a length feature takes
@@ -2291,7 +2293,7 @@ fn parse_media_feature_value(
         && (matches!(integer, StyleValueData::Calculated { .. })
             || matches!(integer, StyleValueData::Integer { value: 0 | 1 }))
     {
-        return resolve_parsed_media_feature_value(integer, length_context, None)
+        return resolve_parsed_media_feature_value(integer, length_context, None, 1.0)
             .unwrap_or(ResolvedFeatureValue::Unknown);
     }
     if types & MEDIA_FEATURE_VALUE_NUMBER != 0
@@ -2331,11 +2333,12 @@ fn parse_size_feature_value(
     value: &QueryFeatureValue,
     length_context: Option<&FfiLengthResolutionContext>,
     tree_counting: TreeCounting<'_>,
+    zoom: f64,
 ) -> ResolvedFeatureValue {
     let parsed = |kind| value.parsed_in(kind, FeatureValueQuery::ContainerSize);
     let tree_counting = Some(tree_counting);
     let resolved = |value| {
-        resolve_parsed_media_feature_value(value, length_context, tree_counting)
+        resolve_parsed_media_feature_value(value, length_context, tree_counting, zoom)
             .unwrap_or(ResolvedFeatureValue::Unknown)
     };
     if id == 4
@@ -2743,7 +2746,7 @@ fn evaluate_container_size_feature(
             _ => MatchResult::False,
         },
         QueryFeature::Plain { name_type, value, .. } => {
-            let value = parse_size_feature_value(id, value, length_context, facts.tree_counting);
+            let value = parse_size_feature_value(id, value, length_context, facts.tree_counting, facts.size_query_zoom);
             match name_type {
                 FeatureNameType::Normal => compare_feature_values(&value, FeatureComparison::Equal, &queried_value),
                 FeatureNameType::Min => {
@@ -2756,14 +2759,16 @@ fn evaluate_container_size_feature(
         }
         QueryFeature::Range { left, right, .. } => {
             if let Some((value, comparison)) = left.as_deref() {
-                let value = parse_size_feature_value(id, value, length_context, facts.tree_counting);
+                let value =
+                    parse_size_feature_value(id, value, length_context, facts.tree_counting, facts.size_query_zoom);
                 let result = compare_feature_values(&value, *comparison, &queried_value);
                 if result != MatchResult::True {
                     return result;
                 }
             }
             if let Some((comparison, value)) = right.as_deref() {
-                let value = parse_size_feature_value(id, value, length_context, facts.tree_counting);
+                let value =
+                    parse_size_feature_value(id, value, length_context, facts.tree_counting, facts.size_query_zoom);
                 let result = compare_feature_values(&queried_value, *comparison, &value);
                 if result != MatchResult::True {
                     return result;

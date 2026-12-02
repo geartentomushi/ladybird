@@ -177,6 +177,11 @@ Status tags:
 
 ## CSSOM & Style Performance
 
+### [PR #59](https://github.com/geartentomushi/ladybird/pull/59) — Honor CSS zoom in container size queries *(Active)*
+- **Issue**: A width or height condition could stop matching when CSS zoom magnified the container.
+- **Why it existed**: The browser compared a zoomed layout measurement against an unzoomed query length.
+- **Fix**: Resolve the entire size query length in CSS pixels, then convert it to the coordinates of the measured container.
+
 ### [PR #57](https://github.com/geartentomushi/ladybird/pull/57) — Report current container-driven animations from `getAnimations()` *(Active)*
 - **Issue**: A script that resized a query container and immediately called `getAnimations()` could miss animations that should have just started.
 - **Why it existed**: The animation lookup applied pending style changes but still used the container's last laid-out size.

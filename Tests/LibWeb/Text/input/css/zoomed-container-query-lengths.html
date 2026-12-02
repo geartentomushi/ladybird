@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<style>
+    html { font-size: 20px; line-height: 30px; overflow: hidden; }
+    .container { container-type: inline-size; zoom: 2; }
+    #ancestor { width: 160px; zoom: 3; }
+    #nested { zoom: 0.5; }
+</style>
+<div id="container" class="container"><span></span></div>
+<div id="ancestor" class="container">
+    <div id="nested" class="container"><span></span></div>
+</div>
+<script>
+    test(() => {
+        function check(container, length, threshold) {
+            const rule = document.createElement("style");
+            rule.textContent = `@container (width >= ${length}) { span { --matched: yes; } }`;
+            document.head.append(rule);
+            const matches = [-1, 0, 1].map(offset => {
+                container.style.width = `${threshold + offset}px`;
+                return !!getComputedStyle(container.firstElementChild).getPropertyValue("--matched");
+            });
+            println(`${length}: ${matches.join(", ")}`);
+            rule.remove();
+        }
+
+        const container = document.getElementById("container");
+        check(container, "calc(50vw - 20px)", innerWidth / 2 - 20);
+        check(container, "calc(4rem + 10px)", 90);
+        check(container, "calc(3rlh + 10px)", 100);
+        check(container, "10cqw", innerWidth / 10);
+        check(document.getElementById("nested"), "50cqw", 80);
+    });
+</script>

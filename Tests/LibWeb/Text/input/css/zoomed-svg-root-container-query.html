@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<iframe></iframe>
+<script>
+    asyncTest(done => {
+        const source = `<svg xmlns="http://www.w3.org/2000/svg">
+            <style>
+                :root { zoom: 2; font-size: 20px; }
+                #container { container-type: inline-size; height: 20px; }
+                @container (min-width: 5rem) { rect { --matched: yes; } }
+            </style>
+            <svg id="container"><rect width="10" height="10"/></svg>
+        </svg>`;
+        const frame = document.querySelector("iframe");
+        frame.onload = () => {
+            const container = frame.contentDocument.getElementById("container");
+            for (const width of [75, 100, 101]) {
+                container.style.width = `${width}px`;
+                const style = frame.contentWindow.getComputedStyle(container.firstElementChild);
+                println(`${width}px: ${!!style.getPropertyValue("--matched")}`);
+            }
+            done();
+        };
+        frame.src = URL.createObjectURL(new Blob([source], { type: "image/svg+xml" }));
+    });
+</script>
