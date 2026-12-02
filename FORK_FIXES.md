@@ -93,6 +93,11 @@ Status tags:
 
 ## Layout & Rendering
 
+### Trim trailing spaces across inline borders *(Active; PR pending)*
+- **Issue**: A collapsible space before an inline border could remain at the end of a line.
+- **Why it existed**: Edge-only fragments without a bidi position stopped the trailing-whitespace scan.
+- **Fix**: Trim across unattached inline edges while keeping the border and shifting it past the removed space.
+
 ### Render vertical tab as a visible control *(Active; PR pending)*
 - **Issue**: U+000B was invisible and forced a line break.
 - **Why it existed**: Inline layout used Unicode's mandatory-break and ASCII whitespace classifications for U+000B.

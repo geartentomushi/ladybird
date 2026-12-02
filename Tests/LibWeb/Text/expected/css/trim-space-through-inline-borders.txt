@@ -1,0 +1,3 @@
+trailing: space = false, border retained = true
+empty: space = false, border retained = true
+interior: space = true, border retained = true

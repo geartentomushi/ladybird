@@ -633,7 +633,9 @@ impl LineBoxData {
             }
             fragment_index -= 1;
             let fragment = &self.fragments[fragment_index];
-            if fragment.is_bidi_inline_edge() {
+            let is_unanchored_inline_edge =
+                fragment.text_utf16.is_null() && fragment.glyphs.is_none() && fragment.box_cells.is_none();
+            if fragment.is_bidi_inline_edge() || is_unanchored_inline_edge {
                 if should_remove {
                     whitespace_at_or_after_retained_fragments.push(whitespace_inline_size);
                 }

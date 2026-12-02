@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<style>
+    .row { font: 20px/1 monospace; }
+    .edge { border-inline-start: 20px solid green; }
+</style>
+<div id="trailing" class="row"><span>A   <span class="edge">  </span>   </span></div>
+<div id="empty" class="row"><span>A<span class="edge"></span></span></div>
+<div id="interior" class="row"><span>A   <span class="edge">  </span>B</span></div>
+<script>
+    test(() => {
+        for (const row of document.querySelectorAll(".row")) {
+            const letter = document.createRange();
+            letter.setStart(row.firstChild.firstChild, 0);
+            letter.setEnd(row.firstChild.firstChild, 1);
+            const border = row.querySelector(".edge").getBoundingClientRect();
+            const gap = border.left - letter.getBoundingClientRect().right;
+            println(`${row.id}: space = ${gap > 0}, border retained = ${border.width === 20}`);
+        }
+    });
+</script>
