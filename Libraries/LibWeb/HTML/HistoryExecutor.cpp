@@ -144,8 +144,10 @@ void HistoryExecutor::complete_ui_history_operation(CrossProcessId operation_id,
 
     // AD-HOC: A canceled or stale operation can leave a claimed navigable whose continuation was never applied.
     for (auto navigable_id : changing_navigable_ids) {
-        if (auto navigable = local_navigable_with_id(navigable_id))
+        if (auto navigable = local_navigable_with_id(navigable_id)) {
             navigable->clear_ongoing_history_traversal();
+            navigable->finish_ongoing_history_traversal();
+        }
     }
 
     for (auto& document : populated_documents)
@@ -770,6 +772,8 @@ Optional<HistoryExecutor::DequeuedChangingNavigableContinuation> HistoryExecutor
         else {
             queue_global_task(Task::Source::NavigationAndTraversal, relevant_global_object(*resolved_document), update_document);
         }
+
+        navigable->finish_ongoing_history_traversal();
 
         // 6. Increment completedChangeJobs.
         on_complete->function()(move(activated_navigable_state), move(previous_entry_persisted_state));

@@ -1,18 +1,26 @@
 <!DOCTYPE html>
 <script src="../include.js"></script>
 <iframe id="eager" src="../../data/blank.html"></iframe>
-<iframe id="lazy" src="../../data/blank.html?lazy" loading="lazy" hidden></iframe>
+<iframe id="lazy" src="../../data/post-location-search.html?lazy" loading="lazy" hidden></iframe>
 <script>
     // Reloading an iframe before its navigation has finished must not leave the iframe delaying the load event of this
-    // document.
+    // document, and the lazy iframe must still load its src.
     document.getElementById("eager").contentWindow.location.reload();
     const lazy = document.getElementById("lazy");
     lazy.contentWindow.location.reload();
     lazy.hidden = false;
 
+    const lazyLoaded = new Promise(resolve => {
+        window.addEventListener("message", event => {
+            if (event.source === lazy.contentWindow)
+                resolve(event.data);
+        });
+    });
+
     asyncTest(done => {
-        window.addEventListener("load", () => {
+        window.addEventListener("load", async () => {
             println("window load event");
+            println(`lazy iframe: ${await lazyLoaded}`);
             done();
         });
     });

@@ -1,1 +1,2 @@
 window load event
+lazy iframe: loaded ?lazy
