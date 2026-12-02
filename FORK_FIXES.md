@@ -142,7 +142,7 @@ Status tags:
 
 ## CSSOM & Style Performance
 
-### [PR #TBD](https://github.com/geartentomushi/ladybird/pull/TBD) — Report current container-driven animations from `getAnimations()` *(Active)*
+### [PR #57](https://github.com/geartentomushi/ladybird/pull/57) — Report current container-driven animations from `getAnimations()` *(Active)*
 - **Issue**: A script that resized a query container and immediately called `getAnimations()` could miss animations that should have just started.
 - **Why it existed**: The animation lookup applied pending style changes but still used the container's last laid-out size.
 - **Fix**: Bring layout up to date before listing animations when the requested styles depend on container size.
