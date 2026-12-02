@@ -202,7 +202,7 @@ mod tests {
         path.line_to(libgfx_rust::FloatPoint { x: 10.0, y: 0.0 });
         path.line_to(libgfx_rust::FloatPoint { x: 10.0, y: 10.0 });
         path.close();
-        let projection = PathProjection::new(&path, WindingRule::Nonzero).unwrap();
+        let projection = PathProjection::new(&path, WindingRule::Nonzero, 0.0, 10.0).unwrap();
         let retry_boundaries_from_bounds = vec![CssPixels::default(), CssPixels::from_integer(10)];
         let expected_buffers =
             projection.heap_size() + retry_boundaries_from_bounds.capacity() * size_of::<CssPixels>();
@@ -376,7 +376,12 @@ fn resolve_path_contour(
     } else {
         path
     };
-    let Some(projection) = PathProjection::new(&path, fill_rule) else {
+    let Some(projection) = PathProjection::new(
+        &path,
+        fill_rule,
+        (margin_box.y - reference_rect.y).to_double(),
+        (margin_box.bottom() - reference_rect.y).to_double(),
+    ) else {
         return Shape {
             bounds: CssPixelRect::default(),
             contour: None,
@@ -392,18 +397,19 @@ fn resolve_path_contour(
         ),
         margin_box,
     );
+    if bounds.width < CssPixels::default() || bounds.height <= CssPixels::default() {
+        return Shape { bounds, contour: None };
+    }
     let inline_origin_from_bounds = reference_rect.x - bounds.x;
     let block_origin_from_bounds = reference_rect.y - bounds.y;
     let mut retry_boundaries_from_bounds = Vec::new();
-    if bounds.height > CssPixels::default() {
-        retry_boundaries_from_bounds.push(CssPixels::default());
-        retry_boundaries_from_bounds.extend(projection.block_boundaries().iter().filter_map(|&boundary| {
-            let offset = CssPixels::nearest_value_for(boundary) + block_origin_from_bounds;
-            (offset > CssPixels::default() && offset < bounds.height).then_some(offset)
-        }));
-        retry_boundaries_from_bounds.push(bounds.height);
-        retry_boundaries_from_bounds.dedup();
-    }
+    retry_boundaries_from_bounds.push(CssPixels::default());
+    retry_boundaries_from_bounds.extend(projection.block_boundaries().iter().filter_map(|&boundary| {
+        let offset = CssPixels::nearest_value_for(boundary) + block_origin_from_bounds;
+        (offset > CssPixels::default() && offset < bounds.height).then_some(offset)
+    }));
+    retry_boundaries_from_bounds.push(bounds.height);
+    retry_boundaries_from_bounds.dedup();
     Shape {
         bounds,
         contour: Some(Arc::new(Contour::Path {

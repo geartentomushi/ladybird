@@ -53,8 +53,8 @@ impl PathProjection {
         self.pieces.capacity() * size_of::<Piece>() + self.boundaries.capacity() * size_of::<f64>()
     }
 
-    pub fn new(path: &Path, fill_rule: WindingRule) -> Option<Self> {
-        if !path.geometry.has_geometry() {
+    pub fn new(path: &Path, fill_rule: WindingRule, block_start: f64, block_end: f64) -> Option<Self> {
+        if block_start >= block_end || !path.geometry.has_geometry() {
             return None;
         }
         let mut pieces = Vec::new();
@@ -72,6 +72,9 @@ impl PathProjection {
             for pair in parameters.windows(2) {
                 let (from, to) = (pair[0], pair[1]);
                 let (first, last) = (curve_point(&curve, from), curve_point(&curve, to));
+                if first.y.max(last.y) < block_start || first.y.min(last.y) > block_end {
+                    continue;
+                }
                 boundaries.extend([first.y, last.y]);
                 left = left.min(first.x).min(last.x);
                 right = right.max(first.x).max(last.x);
@@ -192,7 +195,11 @@ impl PathProjection {
         let mut winding = 0i64;
         Self::for_each_overlapping_piece(&self.pieces, y, y, &mut |piece| {
             let (low, high) = piece.y_range();
-            let crosses = if before { low < y && y <= high } else { low <= y && y < high };
+            let crosses = if before {
+                low < y && y <= high
+            } else {
+                low <= y && y < high
+            };
             if crosses && piece.x_at(y) > x {
                 winding += if piece.first.y < piece.last.y { 1 } else { -1 };
             }
@@ -221,11 +228,16 @@ mod tests {
         }
         path.line_to(FloatPoint { x: 0.0, y: 999.0 });
         path.close();
-        let projection = PathProjection::new(&path, WindingRule::Nonzero).unwrap();
+        let projection = PathProjection::new(&path, WindingRule::Nonzero, 0.0, 999.0).unwrap();
         let mut candidates = 0;
         PathProjection::for_each_overlapping_piece(&projection.pieces, 500.25, 500.75, &mut |_| candidates += 1);
         assert_eq!(candidates, 2);
         assert_eq!(projection.inline_edges(0.0, 100.0, 500.25, 500.75), Some((0.0, 99.75)));
         assert_eq!(projection.inline_edges(10.0, 90.0, 500.25, 500.75), Some((10.0, 90.0)));
+
+        let clipped = PathProjection::new(&path, WindingRule::Nonzero, 500.25, 500.75).unwrap();
+        assert_eq!(clipped.pieces.len(), 2);
+        assert_eq!(clipped.inline_edges(10.0, 90.0, 500.25, 500.75), Some((10.0, 90.0)));
+        assert!(PathProjection::new(&path, WindingRule::Nonzero, 1000.0, 1001.0).is_none());
     }
 }
