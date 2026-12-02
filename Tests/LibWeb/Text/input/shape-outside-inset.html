@@ -28,6 +28,10 @@
     .retry-cache .spacer { height: 10px; }
     .retry-cache .plain-float { width: 200px; height: 5px; }
     .retry-cache b { width: 150px; }
+    .placement-cache .early-float { height: 10px; }
+    .placement-cache .spacer { height: 10px; }
+    .placement-cache .plain-float { width: 200px; height: 5px; }
+    .placement-cache b { width: 20px; }
 </style>
 <section id="left"><i></i><b></b><br><b></b><br><b></b><br><b></b></section>
 <section id="right"><i></i><b></b><br><b></b><br><b></b><br><b></b></section>
@@ -40,6 +44,7 @@
 <section id="inline-float-opposite"><i></i><b></b><i></i></section>
 <section id="outside-marker"><i></i><ul><li><b></b></li><li class="spacer" aria-hidden="true"></li><li><b></b></li></ul></section>
 <section class="retry-cache"><i class="early-float"></i><div class="spacer"></div><i class="plain-float"></i><div><b></b></div></section>
+<section class="placement-cache"><i class="early-float"></i><div class="spacer"></div><i class="plain-float"></i><div><b></b><i></i></div></section>
 <script>
     test(() => {
         const rect = (element) => element.getBoundingClientRect();
@@ -94,5 +99,17 @@
         const fresh = retryCache.cloneNode(true);
         retryCache.after(fresh);
         println(`Retry below an earlier shape (original, toggled, fresh): ${original},${afterToggle},${lineTop(fresh)}`);
+
+        const placementCache = document.querySelector(".placement-cache");
+        const floatTop = section => {
+            const float = section.querySelector("b + i");
+            return top(float.parentElement, float);
+        };
+        const originalFloatTop = floatTop(placementCache);
+        placementCache.querySelector(".early-float").style.shapeOutside = "inset(0 10px 0 0)";
+        const toggledFloatTop = floatTop(placementCache);
+        const freshPlacement = placementCache.cloneNode(true);
+        placementCache.after(freshPlacement);
+        println(`Float below an earlier shape (original, toggled, fresh): ${originalFloatTop},${toggledFloatTop},${floatTop(freshPlacement)}`);
     });
 </script>

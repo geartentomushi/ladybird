@@ -1130,6 +1130,11 @@ enum FloatSide {
     Right,
 }
 
+enum FloatShapeBounds {
+    Contour,
+    MarginBox,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct FloatInReach {
     side: FloatSide,
@@ -2649,28 +2654,45 @@ impl<'pass> BlockFormattingContext<'pass> {
         Self::next_band_block_start_after(&self.bands.borrow(), block_offset_in_root)
     }
 
+    fn shaped_float_reaches_block_range(
+        &self,
+        block_start: CssPixels,
+        block_end: CssPixels,
+        bounds: FloatShapeBounds,
+    ) -> bool {
+        self.note_float_read_from(block_start);
+        self.floats.borrow().iter().rev().any(|floating_box| {
+            let Some(contour) = floating_box.line_wrap_rect_in_root_coordinate_space else {
+                return false;
+            };
+            let margin_box = floating_box.margin_box_rect_in_root_coordinate_space;
+            if margin_box.width <= CssPixels::default() || margin_box.height <= CssPixels::default() {
+                return false;
+            }
+            let rect = match bounds {
+                FloatShapeBounds::Contour => contour,
+                FloatShapeBounds::MarginBox => margin_box,
+            };
+            let adjustment = self.block_offset_adjustment_from_pending_ancestor_block_start_margins(floating_box.box_);
+            rect.width >= CssPixels::default()
+                && rect.height > CssPixels::default()
+                && rect.y + adjustment < block_end
+                && rect.bottom() + adjustment > block_start
+        })
+    }
+
     pub(crate) fn next_line_wrap_band_block_start_after(
         &self,
         block_offset_in_root: CssPixels,
         require_shape_before_in_root: Option<CssPixels>,
     ) -> Option<CssPixels> {
         if let Some(bands) = self.line_wrap_bands.borrow().as_ref() {
-            self.note_float_read_from(block_offset_in_root);
             if let Some(block_end) = require_shape_before_in_root
-                && !self.floats.borrow().iter().rev().any(|floating_box| {
-                    let Some(rect) = floating_box.line_wrap_rect_in_root_coordinate_space else {
-                        return false;
-                    };
-                    let adjustment =
-                        self.block_offset_adjustment_from_pending_ancestor_block_start_margins(floating_box.box_);
-                    rect.width >= CssPixels::default()
-                        && rect.height > CssPixels::default()
-                        && rect.y + adjustment < block_end
-                        && rect.bottom() + adjustment > block_offset_in_root
-                })
+                && !self.shaped_float_reaches_block_range(block_offset_in_root, block_end, FloatShapeBounds::Contour)
             {
                 return None;
             }
+            self.note_float_read_from(block_offset_in_root);
             Self::next_band_block_start_after(bands, block_offset_in_root)
         } else if require_shape_before_in_root.is_some() {
             None
@@ -8522,7 +8544,13 @@ impl<'pass> BlockFormattingContext<'pass> {
             line_builder.ceiling_for_float_to_be_inserted_here(
                 float_box.margin_box_inline_size(false),
                 |line_start, line_end, ceiling| {
-                    if self.line_wrap_bands.borrow().is_none() {
+                    if self.line_wrap_bands.borrow().is_none()
+                        || !self.shaped_float_reaches_block_range(
+                            containing_block_rect_now.y + line_start,
+                            containing_block_rect_now.y + line_end,
+                            FloatShapeBounds::MarginBox,
+                        )
+                    {
                         return None;
                     }
                     let AvailableSize::Definite(inline_size) = input.available_space.inline_size else {
