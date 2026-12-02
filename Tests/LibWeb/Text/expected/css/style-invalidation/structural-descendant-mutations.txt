@@ -411,11 +411,17 @@ PASS: descendant language mutation: slotted-default: :has(:lang(en)) becomes fal
 PASS: descendant language mutation: slotted-default: :has(:lang(he):first-child) after first descendant lang attribute change
 PASS: descendant language mutation: slotted-default: :not(:has(:lang(he))) becomes false after descendant lang attribute change
 PASS: inherited language mutation: slotted-default: :has(:lang(he)) after ancestor lang change
+PASS: inherited language pseudo-element mutation: slotted-default: :has(:lang(he)) after ancestor lang change
 PASS: inherited language mutation: slotted-default: :has(:lang(en)) becomes false after ancestor lang change
+PASS: inherited language pseudo-element mutation: slotted-default: :has(:lang(en)) becomes false after ancestor lang change
 PASS: inherited language mutation: slotted-default: :not(:has(:lang(he))) becomes false after ancestor lang change
+PASS: inherited language pseudo-element mutation: slotted-default: :not(:has(:lang(he))) becomes false after ancestor lang change
 PASS: inherited language mutation: slotted-default: :has(:lang(he):first-child) after ancestor lang change
+PASS: inherited language pseudo-element mutation: slotted-default: :has(:lang(he):first-child) after ancestor lang change
 PASS: inherited language mutation: slotted-default: :has(:is(:lang(he), .fallback)) after ancestor lang change
+PASS: inherited language pseudo-element mutation: slotted-default: :has(:is(:lang(he), .fallback)) after ancestor lang change
 PASS: inherited language mutation: slotted-default: :has(:where(:lang(he), .fallback)) after ancestor lang change
+PASS: inherited language pseudo-element mutation: slotted-default: :has(:where(:lang(he), .fallback)) after ancestor lang change
 PASS: descendant direction mutation: slotted-named: :has(:dir(rtl)) after descendant dir=auto text mutation
 PASS: descendant direction mutation: slotted-named: :has(:dir(ltr)) becomes false after descendant dir=auto text mutation
 PASS: descendant direction mutation: slotted-named: :has(:dir(rtl):first-child) after first descendant dir=auto text mutation
@@ -425,11 +431,17 @@ PASS: descendant language mutation: slotted-named: :has(:lang(en)) becomes false
 PASS: descendant language mutation: slotted-named: :has(:lang(he):first-child) after first descendant lang attribute change
 PASS: descendant language mutation: slotted-named: :not(:has(:lang(he))) becomes false after descendant lang attribute change
 PASS: inherited language mutation: slotted-named: :has(:lang(he)) after ancestor lang change
+PASS: inherited language pseudo-element mutation: slotted-named: :has(:lang(he)) after ancestor lang change
 PASS: inherited language mutation: slotted-named: :has(:lang(en)) becomes false after ancestor lang change
+PASS: inherited language pseudo-element mutation: slotted-named: :has(:lang(en)) becomes false after ancestor lang change
 PASS: inherited language mutation: slotted-named: :not(:has(:lang(he))) becomes false after ancestor lang change
+PASS: inherited language pseudo-element mutation: slotted-named: :not(:has(:lang(he))) becomes false after ancestor lang change
 PASS: inherited language mutation: slotted-named: :has(:lang(he):first-child) after ancestor lang change
+PASS: inherited language pseudo-element mutation: slotted-named: :has(:lang(he):first-child) after ancestor lang change
 PASS: inherited language mutation: slotted-named: :has(:is(:lang(he), .fallback)) after ancestor lang change
+PASS: inherited language pseudo-element mutation: slotted-named: :has(:is(:lang(he), .fallback)) after ancestor lang change
 PASS: inherited language mutation: slotted-named: :has(:where(:lang(he), .fallback)) after ancestor lang change
+PASS: inherited language pseudo-element mutation: slotted-named: :has(:where(:lang(he), .fallback)) after ancestor lang change
 PASS: descendant direction mutation: slotted-shadow-host-default: :has(:dir(rtl)) after descendant dir=auto text mutation
 PASS: descendant direction mutation: slotted-shadow-host-default: :has(:dir(ltr)) becomes false after descendant dir=auto text mutation
 PASS: descendant direction mutation: slotted-shadow-host-default: :has(:dir(rtl):first-child) after first descendant dir=auto text mutation
@@ -439,11 +451,17 @@ PASS: descendant language mutation: slotted-shadow-host-default: :has(:lang(en))
 PASS: descendant language mutation: slotted-shadow-host-default: :has(:lang(he):first-child) after first descendant lang attribute change
 PASS: descendant language mutation: slotted-shadow-host-default: :not(:has(:lang(he))) becomes false after descendant lang attribute change
 PASS: inherited language mutation: slotted-shadow-host-default: :has(:lang(he)) after ancestor lang change
+PASS: inherited language pseudo-element mutation: slotted-shadow-host-default: :has(:lang(he)) after ancestor lang change
 PASS: inherited language mutation: slotted-shadow-host-default: :has(:lang(en)) becomes false after ancestor lang change
+PASS: inherited language pseudo-element mutation: slotted-shadow-host-default: :has(:lang(en)) becomes false after ancestor lang change
 PASS: inherited language mutation: slotted-shadow-host-default: :not(:has(:lang(he))) becomes false after ancestor lang change
+PASS: inherited language pseudo-element mutation: slotted-shadow-host-default: :not(:has(:lang(he))) becomes false after ancestor lang change
 PASS: inherited language mutation: slotted-shadow-host-default: :has(:lang(he):first-child) after ancestor lang change
+PASS: inherited language pseudo-element mutation: slotted-shadow-host-default: :has(:lang(he):first-child) after ancestor lang change
 PASS: inherited language mutation: slotted-shadow-host-default: :has(:is(:lang(he), .fallback)) after ancestor lang change
+PASS: inherited language pseudo-element mutation: slotted-shadow-host-default: :has(:is(:lang(he), .fallback)) after ancestor lang change
 PASS: inherited language mutation: slotted-shadow-host-default: :has(:where(:lang(he), .fallback)) after ancestor lang change
+PASS: inherited language pseudo-element mutation: slotted-shadow-host-default: :has(:where(:lang(he), .fallback)) after ancestor lang change
 PASS: descendant direction mutation: slotted-shadow-host-named: :has(:dir(rtl)) after descendant dir=auto text mutation
 PASS: descendant direction mutation: slotted-shadow-host-named: :has(:dir(ltr)) becomes false after descendant dir=auto text mutation
 PASS: descendant direction mutation: slotted-shadow-host-named: :has(:dir(rtl):first-child) after first descendant dir=auto text mutation
@@ -453,11 +471,17 @@ PASS: descendant language mutation: slotted-shadow-host-named: :has(:lang(en)) b
 PASS: descendant language mutation: slotted-shadow-host-named: :has(:lang(he):first-child) after first descendant lang attribute change
 PASS: descendant language mutation: slotted-shadow-host-named: :not(:has(:lang(he))) becomes false after descendant lang attribute change
 PASS: inherited language mutation: slotted-shadow-host-named: :has(:lang(he)) after ancestor lang change
+PASS: inherited language pseudo-element mutation: slotted-shadow-host-named: :has(:lang(he)) after ancestor lang change
 PASS: inherited language mutation: slotted-shadow-host-named: :has(:lang(en)) becomes false after ancestor lang change
+PASS: inherited language pseudo-element mutation: slotted-shadow-host-named: :has(:lang(en)) becomes false after ancestor lang change
 PASS: inherited language mutation: slotted-shadow-host-named: :not(:has(:lang(he))) becomes false after ancestor lang change
+PASS: inherited language pseudo-element mutation: slotted-shadow-host-named: :not(:has(:lang(he))) becomes false after ancestor lang change
 PASS: inherited language mutation: slotted-shadow-host-named: :has(:lang(he):first-child) after ancestor lang change
+PASS: inherited language pseudo-element mutation: slotted-shadow-host-named: :has(:lang(he):first-child) after ancestor lang change
 PASS: inherited language mutation: slotted-shadow-host-named: :has(:is(:lang(he), .fallback)) after ancestor lang change
+PASS: inherited language pseudo-element mutation: slotted-shadow-host-named: :has(:is(:lang(he), .fallback)) after ancestor lang change
 PASS: inherited language mutation: slotted-shadow-host-named: :has(:where(:lang(he), .fallback)) after ancestor lang change
+PASS: inherited language pseudo-element mutation: slotted-shadow-host-named: :has(:where(:lang(he), .fallback)) after ancestor lang change
 PASS: descendant state mutation: document: :has(:checked) after checkbox checked
 PASS: descendant state pseudo-element mutation: document: :has(:checked) after checkbox checked
 PASS: descendant state mutation: document: :has(:checked) becomes false after checkbox unchecked
@@ -549,35 +573,65 @@ PASS: descendant state pseudo-element mutation: shadow-host: :has(:is(:checked, 
 PASS: descendant state mutation: shadow-host: :has(:checked):has(:disabled) after independent state changes
 PASS: descendant state pseudo-element mutation: shadow-host: :has(:checked):has(:disabled) after independent state changes
 PASS: descendant state mutation: slotted-default: :has(:checked) after checkbox checked
+PASS: descendant state pseudo-element mutation: slotted-default: :has(:checked) after checkbox checked
 PASS: descendant state mutation: slotted-default: :has(:checked) becomes false after checkbox unchecked
+PASS: descendant state pseudo-element mutation: slotted-default: :has(:checked) becomes false after checkbox unchecked
 PASS: descendant state mutation: slotted-default: :has(:required) after input required
+PASS: descendant state pseudo-element mutation: slotted-default: :has(:required) after input required
 PASS: descendant state mutation: slotted-default: :has(:optional) becomes false after input required
+PASS: descendant state pseudo-element mutation: slotted-default: :has(:optional) becomes false after input required
 PASS: descendant state mutation: slotted-default: :has(:disabled) after input disabled
+PASS: descendant state pseudo-element mutation: slotted-default: :has(:disabled) after input disabled
 PASS: descendant state mutation: slotted-default: :has(:enabled) becomes false after input disabled
+PASS: descendant state pseudo-element mutation: slotted-default: :has(:enabled) becomes false after input disabled
 PASS: descendant state mutation: slotted-default: :has(:placeholder-shown) after textarea placeholder added
+PASS: descendant state pseudo-element mutation: slotted-default: :has(:placeholder-shown) after textarea placeholder added
 PASS: descendant state mutation: slotted-default: :has(:placeholder-shown) becomes false after textarea value append
+PASS: descendant state pseudo-element mutation: slotted-default: :has(:placeholder-shown) becomes false after textarea value append
 PASS: descendant state mutation: slotted-default: :has(:checked:first-child) after first checkbox checked
+PASS: descendant state pseudo-element mutation: slotted-default: :has(:checked:first-child) after first checkbox checked
 PASS: descendant state mutation: slotted-default: :has(:checked:nth-child(2)) after second checkbox checked
+PASS: descendant state pseudo-element mutation: slotted-default: :has(:checked:nth-child(2)) after second checkbox checked
 PASS: descendant state mutation: slotted-default: :has(:checked + .after) after checkbox checked
+PASS: descendant state pseudo-element mutation: slotted-default: :has(:checked + .after) after checkbox checked
 PASS: descendant state mutation: slotted-default: :has(:checked ~ .after) after checkbox checked
+PASS: descendant state pseudo-element mutation: slotted-default: :has(:checked ~ .after) after checkbox checked
 PASS: descendant state mutation: slotted-default: :not(:has(:checked)) becomes false after checkbox checked
+PASS: descendant state pseudo-element mutation: slotted-default: :not(:has(:checked)) becomes false after checkbox checked
 PASS: descendant state mutation: slotted-default: :has(:is(:checked, .fallback)) after checkbox checked
+PASS: descendant state pseudo-element mutation: slotted-default: :has(:is(:checked, .fallback)) after checkbox checked
 PASS: descendant state mutation: slotted-default: :has(:checked):has(:disabled) after independent state changes
+PASS: descendant state pseudo-element mutation: slotted-default: :has(:checked):has(:disabled) after independent state changes
 PASS: descendant state mutation: slotted-shadow-host-default: :has(:checked) after checkbox checked
+PASS: descendant state pseudo-element mutation: slotted-shadow-host-default: :has(:checked) after checkbox checked
 PASS: descendant state mutation: slotted-shadow-host-default: :has(:checked) becomes false after checkbox unchecked
+PASS: descendant state pseudo-element mutation: slotted-shadow-host-default: :has(:checked) becomes false after checkbox unchecked
 PASS: descendant state mutation: slotted-shadow-host-default: :has(:required) after input required
+PASS: descendant state pseudo-element mutation: slotted-shadow-host-default: :has(:required) after input required
 PASS: descendant state mutation: slotted-shadow-host-default: :has(:optional) becomes false after input required
+PASS: descendant state pseudo-element mutation: slotted-shadow-host-default: :has(:optional) becomes false after input required
 PASS: descendant state mutation: slotted-shadow-host-default: :has(:disabled) after input disabled
+PASS: descendant state pseudo-element mutation: slotted-shadow-host-default: :has(:disabled) after input disabled
 PASS: descendant state mutation: slotted-shadow-host-default: :has(:enabled) becomes false after input disabled
+PASS: descendant state pseudo-element mutation: slotted-shadow-host-default: :has(:enabled) becomes false after input disabled
 PASS: descendant state mutation: slotted-shadow-host-default: :has(:placeholder-shown) after textarea placeholder added
+PASS: descendant state pseudo-element mutation: slotted-shadow-host-default: :has(:placeholder-shown) after textarea placeholder added
 PASS: descendant state mutation: slotted-shadow-host-default: :has(:placeholder-shown) becomes false after textarea value append
+PASS: descendant state pseudo-element mutation: slotted-shadow-host-default: :has(:placeholder-shown) becomes false after textarea value append
 PASS: descendant state mutation: slotted-shadow-host-default: :has(:checked:first-child) after first checkbox checked
+PASS: descendant state pseudo-element mutation: slotted-shadow-host-default: :has(:checked:first-child) after first checkbox checked
 PASS: descendant state mutation: slotted-shadow-host-default: :has(:checked:nth-child(2)) after second checkbox checked
+PASS: descendant state pseudo-element mutation: slotted-shadow-host-default: :has(:checked:nth-child(2)) after second checkbox checked
 PASS: descendant state mutation: slotted-shadow-host-default: :has(:checked + .after) after checkbox checked
+PASS: descendant state pseudo-element mutation: slotted-shadow-host-default: :has(:checked + .after) after checkbox checked
 PASS: descendant state mutation: slotted-shadow-host-default: :has(:checked ~ .after) after checkbox checked
+PASS: descendant state pseudo-element mutation: slotted-shadow-host-default: :has(:checked ~ .after) after checkbox checked
 PASS: descendant state mutation: slotted-shadow-host-default: :not(:has(:checked)) becomes false after checkbox checked
+PASS: descendant state pseudo-element mutation: slotted-shadow-host-default: :not(:has(:checked)) becomes false after checkbox checked
 PASS: descendant state mutation: slotted-shadow-host-default: :has(:is(:checked, .fallback)) after checkbox checked
+PASS: descendant state pseudo-element mutation: slotted-shadow-host-default: :has(:is(:checked, .fallback)) after checkbox checked
 PASS: descendant state mutation: slotted-shadow-host-default: :has(:checked):has(:disabled) after independent state changes
+PASS: descendant state pseudo-element mutation: slotted-shadow-host-default: :has(:checked):has(:disabled) after independent state changes
 PASS: descendant state mutation: part-document: :has(:checked) after checkbox checked
 PASS: descendant state pseudo-element mutation: part-document: :has(:checked) after checkbox checked
 PASS: descendant state mutation: part-document: :has(:checked) becomes false after checkbox unchecked
@@ -690,6 +744,17 @@ PASS: placeholder child mutation: shadow-internal: :not(:placeholder-shown) beco
 PASS: placeholder child mutation: shadow-internal: :placeholder-shown becomes true after text removal
 PASS: placeholder child mutation: shadow-internal: :has(:placeholder-shown) after textarea child append
 PASS: placeholder child mutation: shadow-internal: :has(:not(:placeholder-shown)) after filled textarea child append
+PASS: form child mutation: slotted-default: :invalid after required input append
+PASS: form child mutation: slotted-default: :valid after required input removal
+PASS: form child mutation: slotted-default: :invalid after required fieldset input append
+PASS: form child mutation: slotted-default: :has(:invalid) after required input append
+PASS: form child mutation: slotted-default: :has(:valid) after optional input append
+PASS: form child mutation: slotted-default: :has(:invalid) becomes false after required input removal
+PASS: placeholder child mutation: slotted-default: :placeholder-shown becomes false after text insert
+PASS: placeholder child mutation: slotted-default: :not(:placeholder-shown) becomes true after text insert
+PASS: placeholder child mutation: slotted-default: :placeholder-shown becomes true after text removal
+PASS: placeholder child mutation: slotted-default: :has(:placeholder-shown) after textarea child append
+PASS: placeholder child mutation: slotted-default: :has(:not(:placeholder-shown)) after filled textarea child append
 PASS: form child mutation: part-document: :invalid after required input append
 PASS: form child mutation: part-document: :valid after required input removal
 PASS: form child mutation: part-document: :invalid after required fieldset input append
