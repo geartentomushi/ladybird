@@ -4,7 +4,6 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
-use crate::css::css_pixels::CssPixelRect;
 use crate::layout::node_data::{NodeKind, NodeSlotId};
 use crate::painting::display_list::builder::PendingInlineClip;
 use crate::painting::display_list::commands::ContextRef;
@@ -25,7 +24,7 @@ use smallvec::SmallVec;
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum MaskLayerSet {
     CssAndSvg,
-    SvgOnly,
+    SvgTraversal,
 }
 
 #[derive(Clone, Copy)]
@@ -114,6 +113,11 @@ impl<O: Observer> PaintRecorder<'_, O> {
         let Some(tree) = self.paint_state.visual_context_tree.as_deref() else {
             return SmallVec::new();
         };
+        let include_css_layers = set == MaskLayerSet::CssAndSvg
+            || self
+                .source
+                .node_kind_if_live(paintable)
+                .is_some_and(crate::painting::node_painting::is_svg);
         self.source
             .with_paintable_visual_context_node_handles(paintable, |handles| {
                 handles
@@ -121,7 +125,7 @@ impl<O: Observer> PaintRecorder<'_, O> {
                     .iter()
                     .filter_map(|effect| match &tree.effect_nodes[effect.0 as usize].data {
                         EffectNodeData::Mask(mask)
-                            if set == MaskLayerSet::CssAndSvg || mask.origin != MaskLayerOrigin::CssMaskLayers =>
+                            if include_css_layers || mask.origin != MaskLayerOrigin::CssMaskLayers =>
                         {
                             Some((*effect, *mask))
                         }
@@ -135,16 +139,15 @@ impl<O: Observer> PaintRecorder<'_, O> {
     /// that covers no area leaves nothing of an SVG box, whose masks then declare no content.
     pub(crate) fn declare_mask_contents(&mut self, paintable: NodeSlotId, set: MaskLayerSet) -> bool {
         let masks = self.mask_effects_of(paintable, set);
-        if set == MaskLayerSet::SvgOnly && masks.iter().any(|(_, mask)| mask.rect.is_empty()) {
+        if set == MaskLayerSet::SvgTraversal && masks.iter().any(|(_, mask)| mask.rect.is_empty()) {
             return true;
         }
         for (effect, mask) in masks {
             let group = self.recorder.begin_mask_content();
             match mask.origin {
                 MaskLayerOrigin::CssMaskLayers => {
-                    let area = crate::painting::paintable_geometry::absolute_border_box_rect(self.source, paintable);
                     self.trace_paint(Operation::Named(Some(paintable), "css-mask"), |this| {
-                        this.paint_css_mask_layers(paintable, area);
+                        this.paint_css_mask_layers(paintable);
                     });
                 }
                 MaskLayerOrigin::SvgMask | MaskLayerOrigin::SvgClip => {
@@ -241,14 +244,28 @@ impl<O: Observer> PaintRecorder<'_, O> {
         self.recorder.restore_force_dark(suspended_force_dark);
     }
 
-    fn paint_css_mask_layers(&mut self, paintable: NodeSlotId, area: CssPixelRect) {
+    fn paint_css_mask_layers(&mut self, paintable: NodeSlotId) {
         let layout_arena = self.source;
         let style = layout_arena
             .node_style_if_live(paintable)
             .expect("the mask recording target holds a live layout node");
         let is_root_element = crate::painting::style_queries::node_is_root_element(layout_arena, paintable);
+        let is_svg = layout_arena
+            .node_kind_if_live(paintable)
+            .is_some_and(crate::painting::node_painting::is_svg);
         let resolved =
-            crate::painting::record::paint::background_resolution::resolve_mask_layers(self, paintable, style, area);
+            crate::painting::record::paint::background_resolution::resolve_mask_layers(self, paintable, style);
+        // SVG ignores a single unavailable mask image, but an unavailable layer still contributes
+        // transparent black when it is composited with other layers.
+        if is_svg && matches!(resolved.layers.as_slice(), [layer] if layer.image_is_unavailable) {
+            let rect = self.converter.enclosing_device_rect(resolved.background_rect);
+            self.recorder.fill_rect(
+                rect,
+                libgfx_rust::Color(0xffffffff),
+                crate::painting::force_dark::ForceDarkRole::None,
+            );
+            return;
+        }
         // A mask's output is coverage rather than color anyone sees, and a luminance mask's lightness is its alpha,
         // so force-dark stays out of it.
         let suspended_force_dark = self.recorder.suspend_force_dark();
@@ -264,7 +281,7 @@ impl<O: Observer> PaintRecorder<'_, O> {
             visible_device_rect: None,
         };
         crate::painting::record::paint::background::paint_resolved_background(self, paintable, &inputs);
-        if crate::painting::style_queries::mask_border_has_image(style.mask()) {
+        if !is_svg && crate::painting::style_queries::mask_border_has_image(style.mask()) {
             self.paint_mask_border(paintable, style);
         }
         self.recorder.restore_force_dark(suspended_force_dark);

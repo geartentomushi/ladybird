@@ -14,6 +14,7 @@ use crate::css::css_pixels::{CssPixelRect, CssPixelSize};
 use crate::css::style_value::StyleValueData;
 use crate::layout::node_data::{NodeFlag, NodeSlotId};
 use crate::layout::replaced_sizing::{SizeWithAspectRatio, run_default_sizing_algorithm};
+use crate::layout::svg_formatting_context::{SvgGeometry, css_pixel_rect_of};
 use crate::painting::border_radii::BorderRadii;
 use crate::painting::host::{FfiLayerImageList, RootBackgroundSource};
 use crate::painting::paint_read::{GeometryRead, PaintRead};
@@ -54,7 +55,9 @@ struct ComputedLayer<'a> {
     clip: u8,
     // False for a mask layer with mask-clip: no-clip, which isn't clipped to its box's curve.
     clip_follows_corners: bool,
+    clip_rect: Option<CssPixelRect>,
     origin: u8,
+    origin_rect: Option<CssPixelRect>,
     position_x: LengthPercentageRef<'a>,
     position_y: LengthPercentageRef<'a>,
     repeat_x: u8,
@@ -70,6 +73,7 @@ pub(crate) struct ResolvedBackgroundLayer<'a> {
     pub attachment: u8,
     pub clip: u8,
     pub clip_follows_corners: bool,
+    pub clip_rect: Option<CssPixelRect>,
     pub position_x: CssPixels,
     pub position_y: CssPixels,
     pub background_positioning_area: CssPixelRect,
@@ -79,6 +83,7 @@ pub(crate) struct ResolvedBackgroundLayer<'a> {
     pub compositing_and_blending_operator: CompositingAndBlendingOperator,
     pub mask_composite: Option<CompositingAndBlendingOperator>,
     pub mask_uses_luminance: bool,
+    pub image_is_unavailable: bool,
 }
 
 pub(crate) struct ResolvedBackground<'a> {
@@ -415,8 +420,10 @@ fn computed_background_layers(style: ComputedValuesView<'_>, facts_owner: NodeSl
             clip: css_enums::keyword_to_background_box(keyword_of(cycled(&clip_items, index)))
                 .expect("computed background-clip holds a box keyword"),
             clip_follows_corners: true,
+            clip_rect: None,
             origin: css_enums::keyword_to_background_box(keyword_of(cycled(&origin_items, index)))
                 .expect("computed background-origin holds a box keyword"),
+            origin_rect: None,
             position_x: edge_offset(cycled(&position_x_items, index)),
             position_y: edge_offset(cycled(&position_y_items, index)),
             repeat_x: *repeat_x,
@@ -463,7 +470,11 @@ fn mask_box_for_css_layout(keyword: u16) -> u8 {
     }
 }
 
-fn computed_mask_layers(style: ComputedValuesView<'_>, facts_owner: NodeSlotId) -> Vec<ComputedLayer<'_>> {
+fn computed_mask_layers(
+    style: ComputedValuesView<'_>,
+    facts_owner: NodeSlotId,
+    svg_geometry: Option<SvgGeometry>,
+) -> Vec<ComputedLayer<'_>> {
     use css_enums::mix_blend_mode;
     let mask = style.mask();
     let items = |handle| {
@@ -490,6 +501,21 @@ fn computed_mask_layers(style: ComputedValuesView<'_>, facts_owner: NodeSlotId) 
         };
         let PositionPayload { edge_x, edge_y } = &**position_payload;
         let clip_keyword = keyword_of(cycled(&clip_items, index));
+        let origin_keyword = keyword_of(cycled(&origin_items, index));
+        let (clip_rect, origin_rect) = svg_geometry.map_or((None, None), |geometry| {
+            use css_enums::keyword as keywords;
+            let clip = match clip_keyword {
+                keywords::CONTENT_BOX | keywords::PADDING_BOX | keywords::FILL_BOX => geometry.object_bounding_box,
+                keywords::VIEW_BOX => geometry.viewport_user_rect,
+                _ => geometry.stroke_bounding_box,
+            };
+            let origin = match origin_keyword {
+                keywords::BORDER_BOX | keywords::STROKE_BOX => geometry.stroke_bounding_box,
+                keywords::VIEW_BOX => geometry.viewport_user_rect,
+                _ => geometry.object_bounding_box,
+            };
+            (Some(css_pixel_rect_of(clip)), Some(css_pixel_rect_of(origin)))
+        });
         layers.push(ComputedLayer {
             image: layer_image_source(image_item, facts_owner, FfiLayerImageList::Mask, index as u32),
             attachment: css_enums::background_attachment::SCROLL,
@@ -497,8 +523,10 @@ fn computed_mask_layers(style: ComputedValuesView<'_>, facts_owner: NodeSlotId) 
             clip: mask_box_for_css_layout(clip_keyword),
             // FIXME: A mask layer with mask-clip: no-clip shouldn't be clipped at all, but it's still clipped to the
             //        border box's rectangle.
-            clip_follows_corners: clip_keyword != css_enums::keyword::NO_CLIP,
-            origin: mask_box_for_css_layout(keyword_of(cycled(&origin_items, index))),
+            clip_follows_corners: clip_rect.is_none() && clip_keyword != css_enums::keyword::NO_CLIP,
+            clip_rect,
+            origin: mask_box_for_css_layout(origin_keyword),
+            origin_rect,
             position_x: edge_offset(edge_x.data()),
             position_y: edge_offset(edge_y.data()),
             repeat_x: *repeat_x,
@@ -561,7 +589,7 @@ fn resolve_layers<'a, O: Observer>(
         let is_mask = matches!(layer_type, LayerType::Mask);
         let blend_mode = mix_blend_mode_to_compositing_and_blending_operator(layer.blend_mode);
         let mask_composite = is_mask.then(|| mask_composite_to_compositing_and_blending_operator(layer.mask_composite));
-        let transparent_mask_layer = |resolved_layers: &mut Vec<ResolvedBackgroundLayer<'a>>| {
+        let transparent_mask_layer = |resolved_layers: &mut Vec<ResolvedBackgroundLayer<'a>>, image_is_unavailable| {
             if !is_mask {
                 return;
             }
@@ -570,6 +598,7 @@ fn resolve_layers<'a, O: Observer>(
                 attachment: 0,
                 clip: layer.clip,
                 clip_follows_corners: layer.clip_follows_corners,
+                clip_rect: layer.clip_rect,
                 position_x: CssPixels::from_raw(0),
                 position_y: CssPixels::from_raw(0),
                 background_positioning_area: CssPixelRect::default(),
@@ -579,11 +608,12 @@ fn resolve_layers<'a, O: Observer>(
                 compositing_and_blending_operator: blend_mode,
                 mask_composite,
                 mask_uses_luminance: false,
+                image_is_unavailable,
             });
         };
 
         let Some(mut image) = layer.image else {
-            transparent_mask_layer(&mut resolved_layers);
+            transparent_mask_layer(&mut resolved_layers, false);
             continue;
         };
         let mut intrinsics = layer_image_intrinsics(recorder, &image);
@@ -596,11 +626,13 @@ fn resolve_layers<'a, O: Observer>(
         }
         image.selected_image_value = intrinsics.selected_image_value;
         if !intrinsics.is_paintable {
-            transparent_mask_layer(&mut resolved_layers);
+            transparent_mask_layer(&mut resolved_layers, true);
             continue;
         }
 
-        let mut background_positioning_area = background_box_for(layer.origin, border_box, padding, border).rect;
+        let mut background_positioning_area = layer
+            .origin_rect
+            .unwrap_or_else(|| background_box_for(layer.origin, border_box, padding, border).rect);
 
         // https://drafts.csswg.org/css-backgrounds-3/#valdef-background-attachment-local
         // If the element has a scrolling mechanism, the background scrolls with the element's contents, and the
@@ -658,7 +690,7 @@ fn resolve_layers<'a, O: Observer>(
 
         // If the image has no size, there's nothing to paint.
         if concrete_image_size.is_empty() {
-            transparent_mask_layer(&mut resolved_layers);
+            transparent_mask_layer(&mut resolved_layers, false);
             continue;
         }
 
@@ -691,7 +723,7 @@ fn resolve_layers<'a, O: Observer>(
 
         // If after sizing we have a 0px image, we're done. Attempting to paint this would be an infinite loop.
         if image_rect_size.is_empty() {
-            transparent_mask_layer(&mut resolved_layers);
+            transparent_mask_layer(&mut resolved_layers, false);
             continue;
         }
 
@@ -755,7 +787,7 @@ fn resolve_layers<'a, O: Observer>(
 
         // If after round adjustments we have a 0px image, we're done.
         if image_rect_size.is_empty() {
-            transparent_mask_layer(&mut resolved_layers);
+            transparent_mask_layer(&mut resolved_layers, false);
             continue;
         }
 
@@ -770,6 +802,7 @@ fn resolve_layers<'a, O: Observer>(
             attachment: layer.attachment,
             clip: layer.clip,
             clip_follows_corners: layer.clip_follows_corners,
+            clip_rect: layer.clip_rect,
             position_x,
             position_y,
             background_positioning_area,
@@ -782,6 +815,7 @@ fn resolve_layers<'a, O: Observer>(
             compositing_and_blending_operator: blend_mode,
             mask_composite,
             mask_uses_luminance: layer.mask_uses_luminance,
+            image_is_unavailable: false,
         });
     }
 
@@ -881,9 +915,17 @@ pub(crate) fn resolve_mask_layers<'a, O: Observer>(
     recorder: &PaintRecorder<'_, O>,
     paintable: NodeSlotId,
     style: ComputedValuesView<'a>,
-    border_rect: CssPixelRect,
 ) -> ResolvedBackground<'a> {
-    let layers = computed_mask_layers(style, paintable);
+    let svg_geometry = recorder
+        .source
+        .node_kind_if_live(paintable)
+        .filter(|&kind| crate::painting::node_painting::is_svg(kind))
+        .and_then(|_| crate::painting::paintable_geometry::committed_svg_geometry(recorder.source, paintable));
+    let border_rect = svg_geometry.map_or_else(
+        || absolute_border_box_rect(recorder.source, paintable),
+        |geometry| css_pixel_rect_of(geometry.stroke_bounding_box),
+    );
+    let layers = computed_mask_layers(style, paintable, svg_geometry);
     resolve_layers(
         recorder,
         paintable,

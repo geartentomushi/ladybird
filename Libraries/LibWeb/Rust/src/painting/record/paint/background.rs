@@ -369,10 +369,10 @@ fn paint_background_layers<O: Observer>(
             continue;
         }
         let clip_box = background_box_for(layer.clip, border_box, padding, border);
-        let css_clip_rect = clip_box.rect;
+        let css_clip_rect = layer.clip_rect.unwrap_or(clip_box.rect);
         let unshrunken_clip_rect = converter.rounded_device_rect(css_clip_rect);
         let mut clip_rect = unshrunken_clip_rect;
-        if !is_root_element && layer.clip == css_enums::background_box::BORDER_BOX {
+        if !is_root_element && layer.clip_rect.is_none() && layer.clip == css_enums::background_box::BORDER_BOX {
             clip_rect = clip_rect.shrunken(clip_shrink.0, clip_shrink.1, clip_shrink.2, clip_shrink.3);
         }
 

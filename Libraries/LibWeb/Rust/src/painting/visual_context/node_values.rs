@@ -1003,11 +1003,23 @@ pub(super) struct MaskLayerPresenceEntry {
 pub(super) fn mask_layer_presence(layout_arena: &impl PaintRead, slot: NodeSlotId) -> Vec<MaskLayerPresenceEntry> {
     use super::MaskLayerOrigin;
     let mut layers = Vec::new();
+    let kind = layout_arena.node_kind_if_live(slot);
+    if kind.is_some_and(node_painting::is_svg)
+        && !kind.is_some_and(node_facts::kind_is_svg_resource_box)
+        && layout_arena
+            .node_style_if_live(slot)
+            .is_some_and(|style| style_queries::mask_layers_have_image(style.mask()))
+        && let Some(geometry) = paintable_geometry::committed_svg_geometry(layout_arena, slot)
+    {
+        layers.push(MaskLayerPresenceEntry {
+            origin: MaskLayerOrigin::CssMaskLayers,
+            area: crate::layout::svg_formatting_context::css_pixel_rect_of(geometry.stroke_bounding_box),
+            kind: libgfx_rust::MaskKind::Alpha,
+        });
+    }
     if let Some(style) = layout_arena.node_style_if_live(slot)
         && style_queries::has_css_mask_image(style.mask())
-        && layout_arena
-            .node_kind_if_live(slot)
-            .is_some_and(node_facts::kind_is_box)
+        && kind.is_some_and(node_facts::kind_is_box)
         && style_queries::establishes_stacking_context(layout_arena, slot)
     {
         let mut area = paintable_geometry::absolute_border_box_rect(layout_arena, slot);
@@ -1033,10 +1045,7 @@ pub(super) fn mask_layer_presence(layout_arena: &impl PaintRead, slot: NodeSlotI
             kind: libgfx_rust::MaskKind::Alpha,
         });
     }
-    if layout_arena
-        .node_kind_if_live(slot)
-        .is_some_and(node_painting::supports_svg_masking)
-    {
+    if kind.is_some_and(node_painting::supports_svg_masking) {
         if let Some(mask_area) = crate::painting::svg_masking::mask_area(layout_arena, slot) {
             layers.push(MaskLayerPresenceEntry {
                 origin: MaskLayerOrigin::SvgMask,

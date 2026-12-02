@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<link rel="match" href="../../expected/css/svg-css-image-masks-ref.html">
+<title>CSS image masks on SVG graphics</title>
+<style>
+    .shape {
+        mask-image: linear-gradient(black, black);
+        mask-size: 50% 100%;
+        mask-position: right;
+        mask-repeat: no-repeat;
+    }
+    .group {
+        mask-image: linear-gradient(to right, black 50%, transparent 50%);
+        mask-size: 20px 100%;
+        mask-repeat: repeat-x;
+    }
+</style>
+<svg width="240" height="100" viewBox="10 20 120 50">
+    <g transform="translate(5 0)" fill="green">
+        <rect class="shape" x="15" y="25" width="40" height="30"/>
+        <g class="group">
+            <rect x="65" y="25" width="20" height="30"/>
+            <rect x="95" y="25" width="20" height="30"/>
+        </g>
+    </g>
+</svg>
