@@ -1598,6 +1598,9 @@ public:
     static bool is_named_element_with_name(Element const&, Utf16FlyString const&);
 
     void gather_active_observations_at_depth(size_t depth, u64 rendering_update_serial);
+    void register_disconnected_element_with_last_remembered_size(Element&);
+    void unregister_disconnected_element_with_last_remembered_size(Element&);
+    void forget_disconnected_last_remembered_sizes();
     [[nodiscard]] size_t broadcast_active_resize_observations(Layout::BegunRead const& read);
     [[nodiscard]] bool has_active_resize_observations();
     [[nodiscard]] bool has_skipped_resize_observations();
@@ -2256,6 +2259,7 @@ private:
     // NB: Declared beside the flags above, so that they pack without padding.
     bool m_suppresses_attribute_style_invalidation { false };
     GC::WeakHashSet<Element> m_elements_with_dirty_style_attributes;
+    GC::WeakHashSet<Element> m_disconnected_elements_with_last_remembered_size;
     // Elements whose style attribute a style update left out of sync with their inline style, as nothing of the style
     // engine read it then.
     GC::WeakHashSet<Element> m_elements_with_unreported_style_attributes;

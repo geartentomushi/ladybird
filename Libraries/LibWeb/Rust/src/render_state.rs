@@ -192,6 +192,8 @@ impl RenderState {
                     .is_some(),
                 may_have_auto_content_visibility: arena.may_have_auto_content_visibility(),
                 may_have_position_options: arena.may_have_position_options(),
+                may_have_contain_intrinsic_size_auto: arena.may_have_contain_intrinsic_size_auto(),
+                has_last_remembered_sizes: arena.has_last_remembered_sizes(),
             },
             selector_attribute_value_text_requirements_version: engine
                 .selector_attribute_value_text_requirements_version(),
@@ -366,6 +368,10 @@ pub(crate) struct ArenaFacts {
     pub(crate) may_have_auto_content_visibility: bool,
     /// Whether a box was laid out with position options, or has a last successful position option.
     pub(crate) may_have_position_options: bool,
+    /// Whether a row has ever been given a style with `contain-intrinsic-*: auto`.
+    pub(crate) may_have_contain_intrinsic_size_auto: bool,
+    /// Whether any element currently has a recorded last remembered size.
+    pub(crate) has_last_remembered_sizes: bool,
 }
 
 // Every write the host makes is moved through its queue and into the render state, so a variant that carries a large
@@ -401,9 +407,18 @@ pub(crate) enum ArenaChange {
 
 impl ArenaChange {
     /// Whether the change writes what the paint and hit testing properties are prepared from: all but a style write that
-    /// only keeps the engine from reclaiming records do.
+    /// only keeps the engine from reclaiming records, or last-remembered intrinsic size bookkeeping, do.
     pub(crate) fn stales_paint_preparation(&self) -> bool {
-        !matches!(self, Self::Style(change) if change.only_keeps_records_alive())
+        !matches!(
+            self,
+            Self::Style(change) if change.only_keeps_records_alive()
+        ) && !matches!(
+            self,
+            Self::Layout(
+                crate::layout::layout_changes::LayoutChange::RecordLastRememberedSizes
+                    | crate::layout::layout_changes::LayoutChange::SetElementLastRememberedSize { .. }
+            )
+        )
     }
 
     /// Whether the change leaves the render state showing what the frame sampled last showed: it takes in the recording
@@ -412,6 +427,10 @@ impl ArenaChange {
         match self {
             Self::Paint(crate::painting::paint_changes::PaintChange::TakeInRecording { .. }) => true,
             Self::Style(change) => change.only_keeps_records_alive(),
+            Self::Layout(
+                crate::layout::layout_changes::LayoutChange::RecordLastRememberedSizes
+                | crate::layout::layout_changes::LayoutChange::SetElementLastRememberedSize { .. },
+            ) => true,
             _ => false,
         }
     }

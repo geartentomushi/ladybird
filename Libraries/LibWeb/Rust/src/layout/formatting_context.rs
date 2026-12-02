@@ -2716,12 +2716,7 @@ fn layout_after_probe(
 }
 
 pub(crate) fn explicit_intrinsic_inner_inline_size(facts: &NodeFacts<'_>) -> CssPixels {
-    let style = facts.style();
-    if style.contain_intrinsic_width_has_length() {
-        CssPixels::nearest_value_for(style.contain_intrinsic_width_px())
-    } else {
-        CssPixels::default()
-    }
+    facts.explicit_intrinsic_inner_inline_size()
 }
 
 fn execute_formatting_context_run(
@@ -2943,17 +2938,12 @@ fn lay_out_run_root_and_contents<'pass>(
     let containment_facts = NodeFacts::new(&body_run.pass, run.box_);
     let lays_out_own_content = run.fragmentainer.is_none();
     if lays_out_own_content && containment_facts.node_has_size_containment() {
-        let style = containment_facts.style();
         // https://drafts.csswg.org/css-contain-2/#containment-size
         // Giving an element size containment makes its principal box a size containment box and has the following
         // effects:
         // 1. The intrinsic sizes of the size containment box are determined as if the element had no content, following
         //    the same logic as when sizing as if empty.
-        result.automatic_content_block_size = if style.contain_intrinsic_height_has_length() {
-            CssPixels::nearest_value_for(style.contain_intrinsic_height_px())
-        } else {
-            CssPixels::default()
-        };
+        result.automatic_content_block_size = containment_facts.explicit_intrinsic_inner_block_size();
     }
 
     // NB: Intrinsic size overrides use the box's own writing mode, before its sizes are projected into the

@@ -1092,9 +1092,27 @@ struct StyleNodeTables {
     /// What each element's pseudo-elements have scrolled to, held against the element's identity,
     /// since a pseudo-element has none of its own, and published the way the element's offset is.
     pseudo_element_scroll_offsets: CowMap<StyleNodeID, PseudoElementScrollOffsets>,
+    /// https://drafts.csswg.org/css-sizing-4/#last-remembered
+    /// Each element's last remembered inline and block sizes (in unzoomed CSS pixels), held against
+    /// its style node identity so they survive box destruction (e.g. `display: none`).
+    element_last_remembered_sizes: CowMap<StyleNodeID, LastRememberedSize>,
     /// The writing suggestion showing after the caret, if any: at most one per document, held
     /// against the identity of the text node the caret is in.
     writing_suggestion: Option<PublishedWritingSuggestion>,
+}
+
+/// https://drafts.csswg.org/css-sizing-4/#last-remembered
+/// An element's last remembered logical sizes, in unzoomed CSS pixels.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct LastRememberedSize {
+    pub inline_size: Option<f64>,
+    pub block_size: Option<f64>,
+}
+
+impl LastRememberedSize {
+    pub(crate) fn is_empty(self) -> bool {
+        self.inline_size.is_none() && self.block_size.is_none()
+    }
 }
 
 /// A writing suggestion as the document publishes it: the text node the caret is in, where the
@@ -1347,6 +1365,8 @@ pub(crate) struct LayoutNodeArena {
     may_have_auto_content_visibility: bool,
     /// Whether a row has ever been given a style with a scroll snap type.
     may_have_scroll_snap_areas: bool,
+    /// Whether a row has ever been given a style with `contain-intrinsic-*: auto`.
+    may_have_contain_intrinsic_size_auto: bool,
     /// The rows whose replaced content facts each layout derives again, each once, which a row leaves as it dies: see
     /// [`Self::enroll_node_for_replaced_content_facts_sync`].
     nodes_enrolled_for_replaced_content_facts_sync: Vec<NodeSlotId>,
@@ -1510,6 +1530,7 @@ impl LayoutNodeArena {
             display_contents_text_wrappers: Default::default(),
             may_have_auto_content_visibility: false,
             may_have_scroll_snap_areas: false,
+            may_have_contain_intrinsic_size_auto: false,
             nodes_enrolled_for_replaced_content_facts_sync: Vec::new(),
             owned_image_natural_sizes: Default::default(),
             document_svg_root_natural_size: None,
@@ -1664,7 +1685,8 @@ impl LayoutNodeArena {
                 // syncs. Such a row keeps the facts it has.
                 continue;
             };
-            let facts = super::node_facts::derived_replaced_content_facts(self.data(node), input);
+            let last_remembered = self.element_last_remembered_size(node);
+            let facts = super::node_facts::derived_replaced_content_facts(self.data(node), input, last_remembered);
             // Changed facts invalidate cached formatting-context runs and intrinsic sizes regardless of
             // which channel produced the change, including sources with no invalidation of their own.
             if self.set_replaced_content_facts(node, facts) {
@@ -2339,6 +2361,15 @@ impl LayoutNodeArena {
 
     /// Moves the rows of the node bound under `old_style_node`, and the binding with them, to `new_style_node`.
     pub(crate) fn move_bound_rows_to_style_node(&mut self, old_style_node: StyleNodeID, new_style_node: StyleNodeID) {
+        if let Some(size) = self
+            .style_node_tables
+            .element_last_remembered_sizes
+            .remove(&old_style_node)
+        {
+            self.style_node_tables
+                .element_last_remembered_sizes
+                .insert(new_style_node, size);
+        }
         let bound_row = self.bound_row(old_style_node);
         if !bound_row.is_invalid() {
             self.set_style_node_of_rows_sharing_dom_node_with(bound_row, Some(new_style_node));
@@ -2627,6 +2658,7 @@ impl LayoutNodeArena {
             identities_in_focused_text_control,
             element_scroll_offsets,
             pseudo_element_scroll_offsets,
+            element_last_remembered_sizes,
             writing_suggestion,
         } = &mut self.style_node_tables;
         counters_sets.forget(style_node);
@@ -2640,6 +2672,7 @@ impl LayoutNodeArena {
         identities_in_focused_text_control.remove(&style_node);
         element_scroll_offsets.remove(&style_node);
         pseudo_element_scroll_offsets.remove(&style_node);
+        element_last_remembered_sizes.remove(&style_node);
         if writing_suggestion
             .as_ref()
             .is_some_and(|suggestion| suggestion.text == style_node)
@@ -6232,7 +6265,10 @@ impl LayoutNodeArena {
     /// every layout commit from then on collects the boxes with it, and with a scroll snap type,
     /// so that the scroll containers builds make from then on go to the document.
     fn note_row_style(&mut self, slot: NodeSlotId) {
-        if self.may_have_auto_content_visibility && self.may_have_scroll_snap_areas {
+        if self.may_have_auto_content_visibility
+            && self.may_have_scroll_snap_areas
+            && self.may_have_contain_intrinsic_size_auto
+        {
             return;
         }
         let Some(style) = self.style_view(slot) else {
@@ -6241,8 +6277,11 @@ impl LayoutNodeArena {
         let has_auto_content_visibility = style.content_visibility() == crate::css::css_enums::content_visibility::AUTO;
         let has_scroll_snap_area =
             style.misc_interaction().scroll_snap_strictness != crate::css::css_enums::scroll_snap_strictness::NONE;
+        let has_contain_intrinsic_size_auto =
+            style.contain_intrinsic_width_has_auto() || style.contain_intrinsic_height_has_auto();
         self.may_have_auto_content_visibility |= has_auto_content_visibility;
         self.may_have_scroll_snap_areas |= has_scroll_snap_area;
+        self.may_have_contain_intrinsic_size_auto |= has_contain_intrinsic_size_auto;
     }
 
     /// Whether a row has ever been given a style with `content-visibility: auto`.
@@ -6252,6 +6291,208 @@ impl LayoutNodeArena {
 
     pub(crate) fn may_have_scroll_snap_areas(&self) -> bool {
         self.may_have_scroll_snap_areas
+    }
+
+    pub(crate) fn may_have_contain_intrinsic_size_auto(&self) -> bool {
+        self.may_have_contain_intrinsic_size_auto
+    }
+
+    pub(crate) fn has_last_remembered_sizes(&self) -> bool {
+        !self.style_node_tables.element_last_remembered_sizes.is_empty()
+    }
+
+    pub(crate) fn element_last_remembered_size_for_style_node(
+        &self,
+        element: StyleNodeID,
+    ) -> Option<LastRememberedSize> {
+        self.style_node_tables
+            .element_last_remembered_sizes
+            .get(&element)
+            .copied()
+    }
+
+    pub(crate) fn element_last_remembered_size(&self, node: NodeSlotId) -> Option<LastRememberedSize> {
+        if self.style_node_tables.element_last_remembered_sizes.is_empty() || !self.node_is_element_backed(node) {
+            return None;
+        }
+        let style_node = self.node_style_node(node)?;
+        self.element_last_remembered_size_for_style_node(style_node)
+    }
+
+    pub(crate) fn set_element_last_remembered_size(&mut self, element: StyleNodeID, size: LastRememberedSize) {
+        let previous = if size.is_empty() {
+            self.style_node_tables.element_last_remembered_sizes.remove(&element)
+        } else {
+            self.style_node_tables
+                .element_last_remembered_sizes
+                .insert(element, size)
+        };
+        if previous.unwrap_or_default() != size {
+            let row = self.bound_row(element);
+            if !row.is_invalid() && self.slot_is_live(row) {
+                self.invalidate_fragments_and_intrinsic_sizes_of_self_and_ancestors(row);
+            }
+        }
+    }
+
+    /// https://drafts.csswg.org/css-sizing-4/#last-remembered
+    /// Removes the last remembered size on any axis where a live box's computed
+    /// `contain-intrinsic-*` property no longer contains `auto`.
+    pub(crate) fn prune_last_remembered_sizes_for_live_boxes(&mut self) {
+        if self.style_node_tables.element_last_remembered_sizes.is_empty() {
+            return;
+        }
+        let entries: Vec<(StyleNodeID, LastRememberedSize)> = self
+            .style_node_tables
+            .element_last_remembered_sizes
+            .iter()
+            .map(|(&id, &size)| (id, size))
+            .collect();
+        for (style_node, mut size) in entries {
+            let row = self.bound_row(style_node);
+            if row.is_invalid() || !self.slot_is_live(row) {
+                continue;
+            }
+            let Some(style) = self.style_view(row) else {
+                continue;
+            };
+            let is_horizontal = style.writing_mode() == crate::css::css_enums::writing_mode::HORIZONTAL_TB;
+            let inline_has_auto = if is_horizontal {
+                style.contain_intrinsic_width_has_auto()
+            } else {
+                style.contain_intrinsic_height_has_auto()
+            };
+            let block_has_auto = if is_horizontal {
+                style.contain_intrinsic_height_has_auto()
+            } else {
+                style.contain_intrinsic_width_has_auto()
+            };
+            let original = size;
+            if !inline_has_auto {
+                size.inline_size = None;
+            }
+            if !block_has_auto {
+                size.block_size = None;
+            }
+            if size != original {
+                if size.is_empty() {
+                    self.style_node_tables.element_last_remembered_sizes.remove(&style_node);
+                } else {
+                    self.style_node_tables
+                        .element_last_remembered_sizes
+                        .insert(style_node, size);
+                }
+                self.invalidate_fragments_and_intrinsic_sizes_of_self_and_ancestors(row);
+            }
+        }
+    }
+
+    /// https://drafts.csswg.org/css-sizing-4/#last-remembered
+    /// At the time that ResizeObserver events are determined and delivered, record the last
+    /// remembered size of each rendered element whose `contain-intrinsic-*` has `auto`.
+    pub(crate) fn record_last_remembered_sizes(&mut self) {
+        if !self.may_have_contain_intrinsic_size_auto {
+            return;
+        }
+        let root = self.bound_viewport_row();
+        if root.is_invalid() || !self.slot_is_live(root) {
+            return;
+        }
+        let mut updates: Vec<(StyleNodeID, Option<f64>, Option<f64>)> = Vec::new();
+        let mut saw_any_auto_or_pruned_hidden = false;
+        self.for_each_node_in_layout_subtree_in_pre_order_with_pruning(root, |node| {
+            let kind = self.data(node).kind.get();
+            if super::node_facts::kind_is_svg_resource_box(kind) {
+                return false;
+            }
+            let Some(style) = self.style_view(node) else {
+                return true;
+            };
+            // Elements skipping their contents do not update their last remembered size.
+            if style.content_visibility() == crate::css::css_enums::content_visibility::HIDDEN {
+                saw_any_auto_or_pruned_hidden = true;
+                return false;
+            }
+            let has_auto = style.contain_intrinsic_width_has_auto() || style.contain_intrinsic_height_has_auto();
+            if has_auto {
+                saw_any_auto_or_pruned_hidden = true;
+            }
+            if !self.node_is_element_backed(node)
+                || kind == NodeKind::InlineNode
+                || !self.paintable_row_is_populated(node)
+            {
+                return true;
+            }
+            let Some(style_node) = self.node_style_node(node) else {
+                return true;
+            };
+            if !has_auto {
+                return true;
+            }
+            let is_horizontal = style.writing_mode() == crate::css::css_enums::writing_mode::HORIZONTAL_TB;
+            let inline_has_auto = if is_horizontal {
+                style.contain_intrinsic_width_has_auto()
+            } else {
+                style.contain_intrinsic_height_has_auto()
+            };
+            let block_has_auto = if is_horizontal {
+                style.contain_intrinsic_height_has_auto()
+            } else {
+                style.contain_intrinsic_width_has_auto()
+            };
+            let mut content_size = crate::painting::paintable_geometry::committed_content_size(self, node);
+            for fragment in self.committed_side_data(node).box_fragments() {
+                if is_horizontal {
+                    content_size.height += fragment.link.fragment.sides.content_size.height;
+                } else {
+                    content_size.width += fragment.link.fragment.sides.content_size.width;
+                }
+            }
+            let zoom = f64::from(style.effective_zoom());
+            let width_px = if zoom > 0.0 {
+                content_size.width.to_double() / zoom
+            } else {
+                content_size.width.to_double()
+            };
+            let height_px = if zoom > 0.0 {
+                content_size.height.to_double() / zoom
+            } else {
+                content_size.height.to_double()
+            };
+            let (inline_px, block_px) = if is_horizontal {
+                (width_px, height_px)
+            } else {
+                (height_px, width_px)
+            };
+            updates.push((
+                style_node,
+                inline_has_auto.then_some(inline_px),
+                block_has_auto.then_some(block_px),
+            ));
+            true
+        });
+        if !saw_any_auto_or_pruned_hidden {
+            self.may_have_contain_intrinsic_size_auto = false;
+        }
+        for (style_node, inline_px, block_px) in updates {
+            let mut size = self
+                .style_node_tables
+                .element_last_remembered_sizes
+                .get(&style_node)
+                .copied()
+                .unwrap_or_default();
+            if let Some(inline_px) = inline_px {
+                size.inline_size = Some(inline_px);
+            }
+            if let Some(block_px) = block_px {
+                size.block_size = Some(block_px);
+            }
+            if !size.is_empty() {
+                self.style_node_tables
+                    .element_last_remembered_sizes
+                    .insert(style_node, size);
+            }
+        }
     }
 
     #[inline]
@@ -7075,6 +7316,7 @@ pub(crate) fn sync_enrolled_content_for_layout(arena: &mut LayoutNodeArena) {
         super::rendered_text::ensure_text_content(arena, node);
     }
     arena.retire_built_text_rows_awaiting_sync();
+    arena.prune_last_remembered_sizes_for_live_boxes();
     arena.sync_enrolled_replaced_content_facts();
 }
 
@@ -7672,6 +7914,7 @@ mod tests {
         // The rows' styles hold no group, so the arena is told up front what it would read from them.
         arena.may_have_auto_content_visibility = true;
         arena.may_have_scroll_snap_areas = true;
+        arena.may_have_contain_intrinsic_size_auto = true;
         let slot = arena.allocate_unbound();
         arena.stamp_anonymous_box(
             slot,

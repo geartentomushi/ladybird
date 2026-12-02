@@ -1,0 +1,6 @@
+initial hidden: 10x20
+visible: 120x80
+hidden after record: 120x80
+vertical-rl hidden: 80x120
+same-frame reconnect: 120x80
+post-frame reconnect: 10x20

@@ -2533,6 +2533,14 @@ void Element::update_hover_link()
     document().hover_link_reporter().set_link(m_core.style_node_id.value(), move(href));
 }
 
+void Element::clear_parked_last_remembered_size()
+{
+    if (auto* rare_data = element_rare_data()) {
+        rare_data->parked_last_remembered_inline_size.clear();
+        rare_data->parked_last_remembered_block_size.clear();
+    }
+}
+
 void Element::set_style_node_id(CSS::StyleNodeID style_node_id)
 {
     if (m_core.style_node_id == style_node_id)
@@ -2540,8 +2548,38 @@ void Element::set_style_node_id(CSS::StyleNodeID style_node_id)
     m_published_presentational_hint_properties.clear();
     forget_published_effect_descriptions();
     auto old_style_node_id = m_core.style_node_id;
+    // https://drafts.csswg.org/css-sizing-4/#last-remembered
+    // Preserve an element's last remembered size while disconnected until the next ResizeObserver timing step.
+    if (style_node_id == 0 && old_style_node_id != 0) {
+        if (auto* arena = document().layout_node_arena_if_created();
+            arena && Layout::RustFFI::render_state_may_have_last_remembered_sizes(arena->host())) {
+            Layout::ForcedReadScope read { document() };
+            Layout::RustFFI::FfiLastRememberedSize parked {};
+            if (Layout::RustFFI::render_state_get_element_last_remembered_size(arena->host(), read, old_style_node_id.value(), &parked)) {
+                auto& rare_data = ensure_element_rare_data();
+                rare_data.parked_last_remembered_inline_size = parked.has_inline ? Optional<double> { parked.inline_px } : OptionalNone {};
+                rare_data.parked_last_remembered_block_size = parked.has_block ? Optional<double> { parked.block_px } : OptionalNone {};
+                document().register_disconnected_element_with_last_remembered_size(*this);
+            }
+        }
+    }
     m_core.style_node_id = style_node_id;
     Layout::Node::dom_node_style_node_changed(*this, old_style_node_id);
+    if (style_node_id != 0) {
+        if (auto* rare_data = element_rare_data();
+            rare_data && (rare_data->parked_last_remembered_inline_size.has_value() || rare_data->parked_last_remembered_block_size.has_value())) {
+            Layout::RustFFI::FfiLastRememberedSize parked {
+                .has_inline = rare_data->parked_last_remembered_inline_size.has_value(),
+                .has_block = rare_data->parked_last_remembered_block_size.has_value(),
+                .inline_px = rare_data->parked_last_remembered_inline_size.value_or(0.0),
+                .block_px = rare_data->parked_last_remembered_block_size.value_or(0.0),
+            };
+            rare_data->parked_last_remembered_inline_size.clear();
+            rare_data->parked_last_remembered_block_size.clear();
+            document().unregister_disconnected_element_with_last_remembered_size(*this);
+            Layout::RustFFI::render_state_set_element_last_remembered_size(document().layout_node_arena().host(), style_node_id.value(), parked);
+        }
+    }
     if (auto* rare_data = element_rare_data()) {
         if (rare_data->implicit_anchor_element)
             publish_implicit_anchor_element();

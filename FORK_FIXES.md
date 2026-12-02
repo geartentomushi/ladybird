@@ -148,6 +148,11 @@ Status tags:
 - **Why it existed**: Ladybird only started a web font download when a character was shaped with it or a length read its metrics. The invisible "strut" each line starts with also reads the font's ascent and descent, but it did not ask for the download.
 - **Fix**: Building a line's strut, for the block or for an inline box, now asks for the font's load the same way shaped text does, so the font loads (and delays the load event) and the line is laid out again with its real metrics.
 
+### [PR #56](https://github.com/geartentomushi/ladybird/pull/56) — Remember element sizes for `contain-intrinsic-size: auto` *(Active)*
+- **Issue**: Elements using `contain-intrinsic-size: auto <length>` collapsed to their fallback length when their contents were skipped (such as `content-visibility: hidden`) instead of keeping the size they had when rendered.
+- **Why it existed**: Ladybird parsed the `auto` keyword on `contain-intrinsic-*` properties but did not track an element's last remembered size across frames, writing-mode changes, or disconnect/reconnect.
+- **Fix**: Recorded each rendered element's logical inline/block content size at the ResizeObserver timing point in the layout arena, preserved it across same-frame reconnects (forgetting it after a disconnected rendering update or when `auto` is removed), and applied it during intrinsic size resolution when contents are skipped.
+
 ### Commits `4168eb6fca` & `5617099320` — Test coverage for WebKit clip and font-feature aliases *(Active)*
 - **Issue**: Needed regression coverage to ensure `-webkit-background-clip` and `-webkit-font-feature-settings` aliases render properly.
 - **Why it existed**: Alias rendering behavior lacked dedicated ref/text tests.

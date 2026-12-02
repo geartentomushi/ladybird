@@ -96,6 +96,11 @@ struct Element::RareData
     // https://drafts.csswg.org/css-contain/#proximity-to-the-viewport
     ProximityToTheViewport proximity_to_the_viewport { ProximityToTheViewport::NotDetermined };
 
+    // https://drafts.csswg.org/css-sizing-4/#last-remembered
+    // Parked while the element has no style node identity (e.g. disconnected before the next rendering update).
+    Optional<double> parked_last_remembered_inline_size;
+    Optional<double> parked_last_remembered_block_size;
+
     // https://drafts.csswg.org/css-view-transitions-1/#captured-in-a-view-transition
     bool captured_in_a_view_transition { false };
 };
