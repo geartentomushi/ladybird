@@ -139,9 +139,18 @@ void ApplyHistoryStep::get_changing_and_nonchanging_navigables()
     // AD-HOC: A reload leaves a navigable to a navigation admitted after it (see set_ongoing_navigation_to_traversal()),
     //         so it must not populate that navigable's reloaded document either. Doing so would abort the document the
     //         navigation is replacing while it loads, which can abort the fetch of the navigation's response body and
-    //         leave it delaying its container document's load event forever.
-    if (m_navigation_type == Web::Bindings::NavigationType::Reload)
-        changing_navigables.remove_all_matching([&](CanonicalNavigable const& navigable) { return is_claimed_by_a_navigation_admitted_after_this_reload(navigable); });
+    //         leave it delaying its container document's load event forever. The reload does not apply to that
+    //         navigable, so its entry is no longer pending a reload either, like after a reload that does not apply.
+    if (m_navigation_type == Web::Bindings::NavigationType::Reload) {
+        changing_navigables.remove_all_matching([&](CanonicalNavigable const& navigable) {
+            if (!is_claimed_by_a_navigation_admitted_after_this_reload(navigable))
+                return false;
+            auto& document_state = m_session_history.get_the_target_history_entry(navigable, m_target_step)->document_state;
+            document_state->reload_pending = false;
+            document_state->reload_bypasses_cache = false;
+            return true;
+        });
+    }
 
     // 7. Let nonchangingNavigablesThatStillNeedUpdates be the result of getting all navigables that only need
     //    history object length/index update given traversable and targetStep.

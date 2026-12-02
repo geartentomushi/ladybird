@@ -276,10 +276,10 @@ Status tags:
 - **Why it existed**: Newly started image requests inside an already-loaded iframe still incremented the ancestor's load-delay counter.
 - **Fix**: Stopped post-load iframe image fetches from delaying ancestor document load events.
 
-### [PR #80](https://github.com/geartentomushi/ladybird/pull/80) — Do not hang the page load when an iframe is reloaded mid-navigation *(Active)*
-- **Issue**: A page whose iframe called `location.reload()` while the iframe was still loading (for example a hidden `loading="lazy"` iframe, as in WPT `iframe-loading-lazy-reload-location-reload.html`) could stay stuck in `readyState` "interactive" and never fire its `load` event.
-- **Why it existed**: Two races. A reload that won over the iframe's navigation dropped it without telling the iframe to stop holding up the parent's load event. A reload that lost to a newer navigation still repopulated the old document, which could cancel the newer navigation's response mid-load so it never finished.
-- **Fix**: A reload that supersedes a navigation now releases that navigation's hold on the parent's load event, and a reload that a newer navigation has overtaken leaves that iframe alone instead of repopulating its document.
+### [PR #80](https://github.com/geartentomushi/ladybird/pull/80) — Do not hang the page load when an iframe is reloaded during its navigation *(Active)*
+- **Issue**: A page whose iframe called `location.reload()` or `navigation.reload()` before the iframe finished loading (for example a hidden `loading="lazy"` iframe, as in WPT `iframe-loading-lazy-reload-location-reload.html`) could stay in `readyState` "interactive" and never fire its `load` event. The lazy iframe could also stay on `about:blank` instead of loading its `src`.
+- **Why it existed**: The iframe marks itself as delaying the parent's `load` event when a navigation starts. Three timings of the reload left that mark set: a reload that cancels the navigation never cleared it; a navigation that starts while the reload is applied was dropped without clearing it; and a reload that started before a newer navigation still reloaded the old document, which could cancel the newer navigation's response so it never finished.
+- **Fix**: The mark is cleared once a reload or traversal that cancelled the navigation has finished; a navigation that starts while a reload is applied now waits for the reload and then loads (matching Chrome, Firefox and Safari on the WPT test); and a reload no longer reloads an iframe that a newer navigation is loading.
 
 ### [PR #1](https://github.com/geartentomushi/ladybird/pull/1) — Reject unsupported `CredentialsContainer` requests with `NotSupportedError` *(Superseded by upstream WebAuthn)*
 - **Issue**: Sites calling `navigator.credentials.get()` hung or threw an unexpected error on login pages.

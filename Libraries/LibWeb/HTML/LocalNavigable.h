@@ -121,6 +121,7 @@ public:
 
     void set_delaying_load_events(bool value);
     void stop_delaying_load_events_for_navigation(Utf16String const& navigation_id);
+    void note_ongoing_history_traversal(bool is_reload, bool supersedes_a_navigation);
     bool is_delaying_load_events() const { return m_is_delaying_load_events; }
 
     RefPtr<SessionHistoryEntry> active_session_history_entry() const;
@@ -668,6 +669,11 @@ private:
 
     // The navigation IDs of javascript: URL navigations whose navigate to a javascript: URL task is queued.
     Vector<Utf16String> m_queued_javascript_url_navigations;
+
+    void ongoing_history_traversal_ended();
+    bool m_ongoing_history_traversal_is_reload { false };
+    bool m_ongoing_history_traversal_superseded_a_navigation { false };
+    Optional<PreparedNavigation> m_navigation_waiting_for_ongoing_reload;
 
     bool m_is_svg_page { false };
     bool m_stats_ancestors_displayed { false };

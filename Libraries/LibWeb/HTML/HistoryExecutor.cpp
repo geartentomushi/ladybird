@@ -399,14 +399,9 @@ NonnullRefPtr<SessionHistoryEntry> HistoryExecutor::claim_ui_target_entry(LocalN
     // AD-HOC: A push or replace leaves a newer navigation's ID in place, as that navigation goes on and commits after
     //         this one, and nulls the ID of the navigation it finalizes. See https://github.com/whatwg/html/issues/12581.
     if (ongoing_navigation_is_traversal) {
-        auto superseded_navigation = navigable.ongoing_navigation();
+        auto supersedes_a_navigation = navigable.ongoing_navigation().has<Utf16String>();
         navigable.set_ongoing_navigation_without_informing_navigation_api(HTML::LocalNavigable::Traversal::Tag);
-
-        // AD-HOC: The traversal aborts a navigation that was still going on, which made navigable delay the load event
-        //         of its container document. The UI process drops that navigation and nothing here hears of it again,
-        //         so it stops delaying the load event now, or the container document never finishes loading.
-        if (auto const* superseded_navigation_id = superseded_navigation.get_pointer<Utf16String>())
-            navigable.stop_delaying_load_events_for_navigation(*superseded_navigation_id);
+        navigable.note_ongoing_history_traversal(navigation_type == Bindings::NavigationType::Reload, supersedes_a_navigation);
 
         // AD-HOC: Only step 11 of navigate stops an iframe's lazy loading, but the update for a navigable's creation
         //         also traverses a child that a repopulated document created, to the entry its restored nested history
