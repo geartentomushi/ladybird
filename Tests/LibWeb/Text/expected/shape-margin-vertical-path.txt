@@ -1,0 +1,2 @@
+vertical: 85
+duplicates: 85

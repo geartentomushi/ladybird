@@ -383,10 +383,9 @@ pub(super) fn resolve_shape(
     }
 
     if shape_margin > zero && rect.width >= zero && rect.height >= zero {
-        let degenerate_rect = rect.width == zero || rect.height == zero;
-        if (degenerate_rect || (radial && radii.values[0] == radii.values[1]))
-            && i64::from(rect.width.max(rect.height).raw_value()) + 2 * i64::from(shape_margin.raw_value())
-                <= i64::from(i32::MAX)
+        if radial
+            && radii.values[0] == radii.values[1]
+            && i64::from(rect.width.raw_value()) + 2 * i64::from(shape_margin.raw_value()) <= i64::from(i32::MAX)
         {
             rect = CssPixelRect::new(
                 rect.x - shape_margin,
@@ -394,11 +393,7 @@ pub(super) fn resolve_shape(
                 rect.width + shape_margin + shape_margin,
                 rect.height + shape_margin + shape_margin,
             );
-            if degenerate_rect {
-                radii.values.fill(shape_margin);
-            } else {
-                radii.values.iter_mut().for_each(|radius| *radius += shape_margin);
-            }
+            radii.values.iter_mut().for_each(|radius| *radius += shape_margin);
         } else {
             for corner in radii.values.as_chunks_mut::<2>().0 {
                 if corner.contains(&zero) {
