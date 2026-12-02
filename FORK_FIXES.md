@@ -118,7 +118,7 @@ Status tags:
 - **Why it existed**: Chunking relied on the default Unicode boundaries, which can keep consecutive separators together.
 - **Fix**: Add soft wrap opportunities after breakable Unicode space separators, including across inline boundaries. Keep their advances and preserve the rules for non-breaking separators.
 
-### [Support half-border-box for float wrapping](https://github.com/geartentomushi/ladybird/compare/devin/task-27-shape-outside-polygon-path...devin/task-27-shape-outside-half-border-box) *(Active)*
+### [PR #81 — Support half-border-box for float wrapping](https://github.com/geartentomushi/ladybird/pull/81) *(Active)*
 - **Issue**: `shape-outside` did not accept `half-border-box`.
 - **Why it existed**: The shape-box parser and float layout only handled the outer and inner box edges.
 - **Fix**: Inset each border edge by half its used width and adjust the corner radii for the box contour.
