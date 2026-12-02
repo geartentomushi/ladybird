@@ -14,6 +14,7 @@ use std::ffi::c_void;
 pub struct JPEGXLImageInfo {
     pub width: usize,
     pub height: usize,
+    pub orientation: u8,
     pub is_animated: bool,
     pub alpha_premultiplied: bool,
     pub loop_count: u32,
@@ -60,7 +61,6 @@ pub unsafe extern "C" fn jpegxl_rust_sniff(data: *const u8, data_len: usize) -> 
 pub unsafe extern "C" fn jpegxl_rust_decoder_new(
     data: *const u8,
     data_len: usize,
-    apply_image_orientation: bool,
     out_info: *mut JPEGXLImageInfo,
 ) -> *mut JPEGXLDecoder {
     catch_panic_or(std::ptr::null_mut(), || {
@@ -73,7 +73,6 @@ pub unsafe extern "C" fn jpegxl_rust_decoder_new(
 
         let mut input = data;
         let mut options = JxlDecoderOptions::default();
-        options.adjust_orientation = apply_image_orientation;
         // All decoded frames are full-canvas, coalesced frames.
         options.coalescing = true;
         let Some(mut decoder) = decode_header(&mut input, options) else {
@@ -89,6 +88,7 @@ pub unsafe extern "C" fn jpegxl_rust_decoder_new(
         *out_info = JPEGXLImageInfo {
             width: basic_info.size.0,
             height: basic_info.size.1,
+            orientation: basic_info.orientation as u8,
             is_animated: basic_info.animation.is_some(),
             alpha_premultiplied,
             loop_count: basic_info.animation.as_ref().map_or(0, |animation| animation.num_loops),
