@@ -1,0 +1,16 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<style>
+    div { font: 20px/20px Ahem; white-space: pre-wrap; }
+    #glued { width: 4ch; }
+</style>
+<div id="glued">XXX<wbr><span>&#x3000;</span>&#x3001;</div>
+<script>
+    test(() => {
+        for (const div of document.querySelectorAll("div")) {
+            const box = div.getBoundingClientRect();
+            const span = div.querySelector("span").getBoundingClientRect();
+            println(`${div.id}: ${span.left - box.left}, ${span.top - box.top}, ${box.height}`);
+        }
+    });
+</script>

@@ -3569,9 +3569,14 @@ impl<'context> InlineFormattingContext<'context> {
                     });
                     let style = self.style(self.parent_node(item.node));
                     if style.text_wrap_mode() == text_wrap_mode::WRAP {
-                        let hanging_inline_size = item.hanging_ideographic_whitespace_inline_size(style);
-                        let hangs_in_full =
-                            item.is_hanging_ideographic_whitespace(style) && !item.carries_inline_box_edges();
+                        let hanging_inline_size = if iterator.next_line_content_continues_run(self) {
+                            CssPixels::default()
+                        } else {
+                            item.hanging_ideographic_whitespace_inline_size(style)
+                        };
+                        let hangs_in_full = hanging_inline_size > CssPixels::default()
+                            && item.is_hanging_ideographic_whitespace(style)
+                            && !item.carries_inline_box_edges();
                         let is_whitespace = item.is_collapsible_whitespace || item.is_ascii_whitespace(self);
                         let line_ends_in_whitespace = self
                             .line_data()
