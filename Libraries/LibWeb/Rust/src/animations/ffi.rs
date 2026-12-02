@@ -1017,22 +1017,18 @@ impl FfiCssAnimationHost {
 ///
 /// # Safety
 /// `keyframes` must be null or a keyframe set the host holds a reference to.
-unsafe fn set_effect_keyframes(effect: &EffectHandle, keyframes: *const c_void, scope: u32) -> bool {
+unsafe fn set_effect_keyframes(effect: &EffectHandle, keyframes: *const c_void) -> bool {
     if effect.borrow().ignores_css_keyframes() {
         return false;
     }
     let keyframes = keyframes.cast::<KeyframeSet>();
-    let scope = crate::css::style::tree::TreeScopeID(scope);
-    {
-        let record = effect.borrow();
-        let current = record.keyframes().map_or(std::ptr::null(), Arc::as_ptr);
-        if std::ptr::eq(current, keyframes) && record.description().keyframe_scope == scope {
-            return false;
-        }
+    let current = effect.borrow().keyframes().map_or(std::ptr::null(), Arc::as_ptr);
+    if std::ptr::eq(current, keyframes) {
+        return false;
     }
     // SAFETY: Guaranteed by the caller.
     let keyframes = (!keyframes.is_null()).then(|| unsafe { KeyframeSet::retained_from_host(keyframes) });
-    effect.borrow_mut().set_scoped_keyframes(keyframes, scope);
+    effect.borrow_mut().set_keyframes(keyframes);
     effect.borrow_mut().forget_what_the_host_concluded();
     true
 }
@@ -1344,7 +1340,7 @@ pub unsafe extern "C" fn animations_element_animations_apply_css_animation_defin
             let effect = animation.borrow().effect().cloned();
             if let Some(effect) = effect {
                 // SAFETY: Guaranteed by the caller.
-                if unsafe { set_effect_keyframes(&effect, definition.keyframe_set, definition.keyframe_scope) } {
+                if unsafe { set_effect_keyframes(&effect, definition.keyframe_set) } {
                     host.invalidate_effect(&animation);
                 }
                 // SAFETY: Guaranteed by the caller.
@@ -1383,7 +1379,7 @@ pub unsafe extern "C" fn animations_element_animations_apply_css_animation_defin
             animation.borrow_mut().set_owning_element(Some(owning_element));
             let effect = EffectHandle::new();
             // SAFETY: Guaranteed by the caller.
-            unsafe { set_effect_keyframes(&effect, definition.keyframe_set, definition.keyframe_scope) };
+            unsafe { set_effect_keyframes(&effect, definition.keyframe_set) };
             run_procedure(&animation, host.perform, |procedures| {
                 procedures.set_the_associated_effect(Some(&effect), Invalidate::Yes);
             });

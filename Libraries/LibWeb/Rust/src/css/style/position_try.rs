@@ -682,20 +682,21 @@ pub(crate) enum PositionOptionStyle {
 }
 
 pub(super) fn position_try_declaration_scope(view: super::computed::StyleRecordView<'_>) -> Option<TreeScopeID> {
-    animated_position_try_scope(view.longhands(), view.animated_overlay)
-        .or_else(|| view.record.rare().position_try_scope())
+    cascaded_position_try_scope(view, view.animated_overlay)
 }
 
-pub(super) fn animated_position_try_scope(
-    longhands: super::computed::ViewLonghands<'_>,
+pub(super) fn cascaded_position_try_scope(
+    view: super::computed::StyleRecordView<'_>,
     overlay: Option<&AnimatedOverlay>,
 ) -> Option<TreeScopeID> {
-    let overlay = overlay?;
-    let property = property_id::POSITION_TRY_FALLBACKS;
-    overlay
-        .get(property)
-        .filter(|entry| overlay_wins(entry, longhands.is_important(property)))
-        .map(|_| overlay.position_try_scope.unwrap_or(TreeScopeID::DOCUMENT))
+    if view
+        .longhands()
+        .overlay_value(overlay, property_id::POSITION_TRY_FALLBACKS)
+        .is_some()
+    {
+        return None;
+    }
+    view.record.rare().position_try_scope()
 }
 
 impl RetainedState {

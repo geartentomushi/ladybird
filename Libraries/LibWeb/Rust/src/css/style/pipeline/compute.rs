@@ -1264,9 +1264,7 @@ impl RetainedState {
         }
         let style_bits = values.style_bits();
         let position_try_scope = if flags.is_inherited(prop::POSITION_TRY_FALLBACKS) {
-            parent_view
-                .as_ref()
-                .and_then(|view| view.record.rare().position_try_scope())
+            parent_view.and_then(super::super::position_try::position_try_declaration_scope)
         } else {
             winners.iter().find_map(|winner| winner.position_try_scope)
         };

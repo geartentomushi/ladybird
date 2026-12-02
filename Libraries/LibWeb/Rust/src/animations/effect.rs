@@ -290,17 +290,7 @@ impl AnimationEffectRecord {
     }
 
     pub(crate) fn set_keyframes(&mut self, keyframes: Option<Arc<KeyframeSet>>) {
-        self.set_scoped_keyframes(keyframes, crate::css::style::tree::TreeScopeID::DOCUMENT);
-    }
-
-    pub(crate) fn set_scoped_keyframes(
-        &mut self,
-        keyframes: Option<Arc<KeyframeSet>>,
-        scope: crate::css::style::tree::TreeScopeID,
-    ) {
-        let description = self.describe();
-        description.keyframe_set = keyframes;
-        description.keyframe_scope = scope;
+        self.describe().keyframe_set = keyframes;
     }
 
     /// Whether the effect's keyframes come from CSS: from a `@keyframes` rule, or a CSS transition.

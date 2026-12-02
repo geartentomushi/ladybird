@@ -25,7 +25,6 @@ use crate::css::style_value::{RetainedStyleValueData, StyleValueData, release_st
 #[derive(Default)]
 pub struct AnimatedOverlay {
     entries: Vec<FfiAnimatedOverlayEntry>,
-    pub(crate) position_try_scope: Option<crate::css::style::tree::TreeScopeID>,
     /// Properties to treat as included in will-change due to animations, separate from sampled CSS values.
     pub(crate) implicit_will_change: Vec<u16>,
     pub(crate) animation_preparation: Option<Arc<crate::css::animation::PreparedAnimationBatch>>,
@@ -39,7 +38,6 @@ impl Clone for AnimatedOverlay {
         let entries = self.entries.clone();
         Self {
             entries,
-            position_try_scope: self.position_try_scope,
             implicit_will_change: self.implicit_will_change.clone(),
             animation_preparation: self.animation_preparation.clone(),
             keyframe_conversions: self.keyframe_conversions.clone(),
@@ -134,7 +132,6 @@ impl AnimatedOverlay {
         let entries = self.entries.iter().filter(|entry| entry.inherited).cloned().collect();
         Self {
             entries,
-            position_try_scope: None,
             implicit_will_change: Vec::new(),
             animation_preparation: self.animation_preparation.clone(),
             keyframe_conversions: self.keyframe_conversions.clone(),
@@ -152,9 +149,6 @@ impl AnimatedOverlay {
         self.entries.iter().fold(0, |hash: u64, entry| {
             let mut hasher = crate::css::style::fast_hash::fast_hasher();
             hasher.write_u16(entry.property);
-            if entry.property == crate::css::property_metadata::property_id::POSITION_TRY_FALLBACKS {
-                hasher.write_u32(self.position_try_scope.map_or(0, |scope| scope.0));
-            }
             hasher.write_u64(crate::css::style_value::style_value_content_hash(
                 entry.value_handle().optional_data(),
             ));
@@ -193,9 +187,6 @@ impl AnimatedOverlay {
 
     /// Drops the value an animation of `property` left, where the overlay holds one of its own.
     pub(crate) fn remove_animated(&mut self, property: u16) {
-        if property == crate::css::property_metadata::property_id::POSITION_TRY_FALLBACKS {
-            self.position_try_scope = None;
-        }
         self.entries
             .retain(|entry| entry.property != property || entry.inherited || entry.post_compute_adjustment);
     }
@@ -218,7 +209,6 @@ pub(crate) fn overlay_wins(entry: &FfiAnimatedOverlayEntry, base_value_is_import
 #[unsafe(no_mangle)]
 pub extern "C" fn rust_animated_overlay_create() -> *mut AnimatedOverlay {
     Box::into_raw(Box::new(AnimatedOverlay {
-        position_try_scope: None,
         entries: Vec::new(),
         implicit_will_change: Vec::new(),
         animation_preparation: None,

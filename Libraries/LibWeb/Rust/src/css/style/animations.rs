@@ -48,7 +48,6 @@ struct AppliedAnimationValues {
     range_start_percentage: f64,
     range_end_px: f64,
     range_end_percentage: f64,
-    keyframe_scope: u32,
     duration_is_auto: bool,
     direction: u8,
     play_state: u8,
@@ -86,7 +85,6 @@ impl AppliedAnimationValues {
             range_end_name: animation.range_end_name,
             range_end_px: animation.range_end_px,
             range_end_percentage: animation.range_end_percentage,
-            keyframe_scope: animation.keyframe_scope,
         }
     }
 }
@@ -400,11 +398,11 @@ impl AnimationKeyframes {
         declaration_scope: DeclarationScope,
         element_tree_scope: TreeScopeID,
         name: &[u16],
-    ) -> Option<(TreeScopeID, &Arc<KeyframeSet>)> {
+    ) -> Option<&Arc<KeyframeSet>> {
         if self.scopes.is_empty() {
             return None;
         }
-        let in_scope = |scope: TreeScopeID| self.scopes.get(&scope)?.get(name).map(|set| (scope, set));
+        let in_scope = |scope: TreeScopeID| self.scopes.get(&scope)?.get(name);
         let declared = match declaration_scope {
             DeclarationScope::Shadow(scope) => in_scope(scope),
             DeclarationScope::Unscoped => None,
@@ -999,7 +997,7 @@ mod tests {
                 TreeScopeID(scope),
                 &name.encode_utf16().collect::<Vec<_>>(),
             )
-            .map(|(_, set)| Arc::as_ptr(set))
+            .map(Arc::as_ptr)
     }
 
     fn keyframe_sets<const N: usize>() -> [Arc<KeyframeSet>; N] {

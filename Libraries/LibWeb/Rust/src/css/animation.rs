@@ -9751,9 +9751,6 @@ pub(crate) fn evaluate_prepared_animations(
             previous_values.push((input.property_id, input.custom_name_id, value.clone()));
             let value = snap_animated_border_width(input.property_id, value, *device_pixels_per_css_pixel);
             overlay.set_owned(input.property_id, value, false, input.result_of_transition);
-            if input.property_id == crate::css::property_metadata::property_id::POSITION_TRY_FALLBACKS {
-                overlay.position_try_scope = Some(sampled[plan.effect_index].description.keyframe_scope);
-            }
         } else {
             let value = RetainedStyleValueData::from_owned(StyleValueData::Keyword {
                 keyword: crate::css::css_enums::keyword::HIDDEN,

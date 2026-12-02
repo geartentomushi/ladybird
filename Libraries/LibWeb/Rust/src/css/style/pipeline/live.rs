@@ -4446,11 +4446,19 @@ impl StyleEngine {
             crate::css::computed_value_views::ComputedValuesView::of(payloads).display()
         };
         let font_size_animated = HeldComposition::animates_font_size(&view);
-        let impact =
-            match custom_properties == held.custom_properties && display(view.payloads) == display(&held.payloads) {
-                true => ChildImpact::of_groups(view.payloads, &held.payloads),
-                false => ChildImpact::All,
-            };
+        let impact = match custom_properties == held.custom_properties
+            && display(view.payloads) == display(&held.payloads)
+        {
+            true => match ChildImpact::of_groups(view.payloads, &held.payloads) {
+                ChildImpact::None
+                    if super::super::position_try::position_try_declaration_scope(view) != held.position_try_scope =>
+                {
+                    ChildImpact::ResetReaders
+                }
+                impact => impact,
+            },
+            false => ChildImpact::All,
+        };
         // What resolved root-relative lengths against the font of the document element resolves them again, which the
         // next pass tells as it restyles the element.
         let root_font = super::compute::RootFontInputs::from_payloads(view.payloads, view.dependency_flags);
@@ -4707,6 +4715,7 @@ pub(in super::super) struct SettlingComposition {
 pub(in super::super) struct HeldComposition {
     payloads: crate::css::computed_values::StyleGroups,
     custom_properties: Option<u64>,
+    position_try_scope: Option<TreeScopeID>,
     /// Whether its animations gave it a font size.
     font_size_animated: bool,
 }
@@ -4716,6 +4725,7 @@ impl HeldComposition {
         Self {
             payloads: view.payloads.clone(),
             custom_properties,
+            position_try_scope: super::super::position_try::position_try_declaration_scope(*view),
             font_size_animated: Self::animates_font_size(view),
         }
     }
