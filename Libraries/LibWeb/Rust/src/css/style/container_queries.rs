@@ -623,18 +623,27 @@ impl RetainedState {
             };
             // https://drafts.csswg.org/css-viewport/#effective-zoom
             // Resolve the whole query value in CSS pixels and convert the result to layout pixels for comparison.
-            let layout_zoom = |node, view: computed::StyleRecordView<'_>| {
+            let layout_zoom = |node, effective_zoom| {
                 if self.projection.adjustment_facts(node) & bridge::element_adjustment_fact::IS_SVG_ELEMENT != 0 {
                     1.0
                 } else {
-                    f64::from(view.payloads.inherited_values().effective_zoom())
+                    effective_zoom
                 }
             };
-            let zoom = layout_zoom(candidate, view);
-            let root_zoom = root_font.map_or(
+            let zoom = layout_zoom(candidate, f64::from(view.payloads.inherited_values().effective_zoom()));
+            let mut root_zoom = root_font.map_or(
                 self.document_style_computation_inputs.root_effective_zoom,
                 super::pipeline::compute::RootFontInputs::effective_zoom,
             );
+            if root_zoom != 1.0
+                && let Some(root) =
+                    std::iter::successors(Some(candidate), |&node| self.inheritance_parent(node)).find(|&node| {
+                        self.projection.adjustment_facts(node) & bridge::element_adjustment_fact::IS_DOCUMENT_ELEMENT
+                            != 0
+                    })
+            {
+                root_zoom = layout_zoom(root, root_zoom);
+            }
             let unzoom_metrics = |metrics: crate::css::style_compute::FfiFontMetrics, zoom: f64| {
                 crate::css::style_compute::FfiFontMetrics {
                     font_size: metrics.font_size / zoom,
@@ -651,7 +660,9 @@ impl RetainedState {
                 let zoom = records
                     .query_row(node)
                     .and_then(|row| records.record_view(node, row))
-                    .map_or(1.0, |view| layout_zoom(node, view));
+                    .map_or(1.0, |view| {
+                        layout_zoom(node, f64::from(view.payloads.inherited_values().effective_zoom()))
+                    });
                 basis.basis / zoom
             };
             let [width_basis, height_basis] = bases.width_and_height();
