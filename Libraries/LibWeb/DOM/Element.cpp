@@ -5374,11 +5374,18 @@ bool Element::check_visibility(CheckVisibilityOptions const& options)
     Layout::ForcedReadScope read { document() };
     document().update_layout_if_needed_for_node(*this, UpdateLayoutReason::ElementCheckVisibility);
 
-    // Fast-path step 2 before forcing skipped content-visibility layout when an already-styled ancestor has
-    // content-visibility: hidden.
+    // Fast-path steps 2 and 5 before forcing skipped content-visibility layout when an already-styled ancestor
+    // skips its contents.
     for (auto* element = flat_tree_parent_element(); element; element = element->flat_tree_parent_element()) {
-        if (element->has_style()
-            && static_cast<CSS::ContentVisibility>(element->style_group<CSS::ComputedValues::MiscLayoutValues>()->content_visibility) == CSS::ContentVisibility::Hidden)
+        if (!element->has_style())
+            continue;
+        auto content_visibility = static_cast<CSS::ContentVisibility>(element->style_group<CSS::ComputedValues::MiscLayoutValues>()->content_visibility);
+        if (content_visibility == CSS::ContentVisibility::Hidden)
+            return false;
+        if (options.content_visibility_auto
+            && element->layout_node(read)
+            && content_visibility == CSS::ContentVisibility::Auto
+            && !element->content_visibility_auto_is_relevant())
             return false;
     }
 
@@ -5415,7 +5422,7 @@ bool Element::check_visibility(CheckVisibilityOptions const& options)
     // 4. If either the visibilityProperty or the checkVisibilityCSS dictionary members of options are true, and this
     //    is invisible, return false.
     if (options.visibility_property || options.check_visibility_css) {
-        if (CSS::visibility_from_inherited_bits(style_inherited_set_values()->bits) == CSS::Visibility::Hidden)
+        if (CSS::visibility_from_inherited_bits(style_inherited_set_values()->bits) != CSS::Visibility::Visible)
             return false;
     }
 

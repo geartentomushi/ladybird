@@ -15,6 +15,9 @@
     .visibility-hidden {
         visibility: hidden;
     }
+    .visibility-collapse {
+        visibility: collapse;
+    }
 </style>
 
 <div class="spacer"></div>
@@ -31,6 +34,10 @@
 
 <div class="cv-auto">
     <div id="vis-hidden-child" class="visibility-hidden">hidden</div>
+</div>
+
+<div class="cv-auto">
+    <div id="vis-collapse-child" class="visibility-collapse">collapse</div>
 </div>
 
 <div class="cv-auto">
@@ -63,6 +70,10 @@
         println("visHidden default: " + visHidden.checkVisibility());
         println("visHidden checkVisibilityCSS=true: " + visHidden.checkVisibility({ checkVisibilityCSS: true }));
         println("visHidden cvAuto=true: " + visHidden.checkVisibility({ contentVisibilityAuto: true }));
+
+        const visCollapse = document.getElementById("vis-collapse-child");
+        println("visCollapse default: " + visCollapse.checkVisibility());
+        println("visCollapse visibilityProperty=true: " + visCollapse.checkVisibility({ visibilityProperty: true }));
 
         const displayNone = document.getElementById("display-none-child");
         println("displayNone default: " + displayNone.checkVisibility());
