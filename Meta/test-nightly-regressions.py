@@ -283,7 +283,6 @@ class NightlyRegressionsTest(unittest.TestCase):
     def test_unsafe_wpt_ids_stay_inconclusive_without_using_rerun_slots(self):
         unsafe = [
             "relative.html",
-            "/has space.html",
             "/tab\t.html",
             "/control\x00.html",
             "/control\x9f.html",
@@ -292,8 +291,11 @@ class NightlyRegressionsTest(unittest.TestCase):
             "/case.html?name=Tests/LibWeb/WPT/wpt/-placeholder/Tests/LibWeb/WPT/wpt/case.html",
             "/nightly-checkout/-placeholder.html",
         ]
-        safe = "/variant.html?name=wpt/-placeholder.html"
-        keys = {test: json.dumps(["", test]) for test in [*unsafe, safe]}
+        safe = [
+            "/xhr/xmlhttprequest-timeout-overrides.html?timeout disabled after initially set",
+            "/variant.html?name=wpt/-placeholder.html",
+        ]
+        keys = {test: json.dumps(["", test]) for test in [*unsafe, *safe]}
         candidates = [{"test": key, "before": "OK", "after": "FAIL"} for key in keys.values()]
         calls = []
 
@@ -303,11 +305,11 @@ class NightlyRegressionsTest(unittest.TestCase):
 
         with (
             patch.dict(os.environ, WPT_SOURCE_DIR="/nightly-checkout"),
-            patch("nightly_regressions.WPT_RERUN_LIMIT", 1),
+            patch("nightly_regressions.WPT_RERUN_LIMIT", len(safe)),
         ):
             confirmed, unconfirmed = confirm_wpt_regressions(candidates, rerun, False)
-            self.assertEqual(calls, [safe] * 3)
-            self.assertEqual([entry["test"] for entry in confirmed], [keys[safe]])
+            self.assertEqual(calls, [test for test in safe for _ in range(3)])
+            self.assertEqual([entry["test"] for entry in confirmed], [keys[test] for test in safe])
             self.assertEqual([entry["test"] for entry in unconfirmed], [keys[test] for test in unsafe])
             for finding in unconfirmed:
                 self.assertEqual(finding["confirmation"], "inconclusive")

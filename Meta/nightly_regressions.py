@@ -125,11 +125,7 @@ def wpt_failed(status: Optional[str]) -> bool:
 
 
 def safe_wpt_test_id(test_id: object) -> bool:
-    if (
-        not isinstance(test_id, str)
-        or not test_id.startswith("/")
-        or any(char.isspace() or category(char) == "Cc" for char in test_id)
-    ):
+    if not isinstance(test_id, str) or not test_id.startswith("/") or any(category(char) == "Cc" for char in test_id):
         return False
 
     checkout = os.environ.get("WPT_SOURCE_DIR")
