@@ -55,9 +55,13 @@ impl EntryFacts {
 /// left of a pseudo-element no element stands for.
 pub(super) fn subject_compound(selector: Selector<'_>) -> Selector<'_> {
     let first = selector.first_compound();
-    let transparent = matches!(compound_target(&first), CompoundTarget::Transparent);
-    match (transparent, selector.left()) {
-        (true, Some((Combinator::PseudoElement, left))) => left,
+    match (compound_target(&first), selector.left()) {
+        (CompoundTarget::Transparent, Some((Combinator::PseudoElement, left))) => left,
+        (CompoundTarget::Backed { .. }, Some((Combinator::PseudoElement, left)))
+            if matches!(compound_target(&left.first_compound()), CompoundTarget::Slotted { .. }) =>
+        {
+            left
+        }
         _ => selector,
     }
 }

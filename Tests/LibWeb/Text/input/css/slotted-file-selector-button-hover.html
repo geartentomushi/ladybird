@@ -1,0 +1,23 @@
+<!doctype html>
+<script src="../include.js"></script>
+<div id="host">
+    <template shadowrootmode="open">
+        <style>
+            ::slotted(input)::file-selector-button { color: blue; }
+            ::slotted(input)::file-selector-button:hover { color: green; }
+        </style>
+        <slot></slot>
+    </template>
+    <input id="file" type="file">
+</div>
+<script>
+    test(() => {
+        const color = () => getComputedStyle(file, "::file-selector-button").color;
+        println(color());
+        const { left, top } = file.getBoundingClientRect();
+        internals.mouseMove(left + 10, top + 5);
+        println(color());
+        internals.mouseMove(0, 0);
+        println(color());
+    });
+</script>
