@@ -4905,9 +4905,18 @@ impl LinesWithoutLineBoxes {
 
     fn start_line_if_empty(&mut self) {
         if !self.has_fragments {
-            self.inline_size += self
-                .text_indentation
-                .indent_of_line(self.first_line.is_none(), self.follows_forced_break);
+            self.inline_size = self.inline_position_of_next_content();
+        }
+    }
+
+    fn inline_position_of_next_content(&self) -> CssPixels {
+        if self.has_fragments {
+            self.inline_size
+        } else {
+            self.inline_size
+                + self
+                    .text_indentation
+                    .indent_of_line(self.first_line.is_none(), self.follows_forced_break)
         }
     }
 
@@ -5165,14 +5174,22 @@ impl ContentSizingLines {
                             self.lines.finish();
                             return;
                         }
-                        if opportunity == TextItemWrapOpportunity::BeforeText
+                        let breaks_before_whitespace = opportunity == TextItemWrapOpportunity::BeforeText
                             || (self.lines.breaks_before_next_fragment()
                                 && style.white_space_collapse() == white_space_collapse::BREAK_SPACES
                                 && breaks_between_graphemes(style)
-                                && !item.continues_grapheme(prepared))
-                        {
+                                && !item.continues_grapheme(prepared));
+                        let border_box_inline_size = if breaks_before_whitespace {
                             self.lines.finish();
-                        }
+                            let start_edges = margin_start + border_start + padding_start;
+                            let tab_inline_size = item.inline_size_with_tabs_at(
+                                prepared,
+                                self.lines.inline_position_of_next_content() + start_edges,
+                            );
+                            border_box_inline_size - item.inline_size + tab_inline_size
+                        } else {
+                            border_box_inline_size
+                        };
                         self.lines
                             .append(border_box_inline_size, true, trailing_whitespace_inline_size);
                         return;

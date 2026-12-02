@@ -1,0 +1,12 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<style>
+    div { width: 4ch; font: 20px/20px Ahem; white-space: break-spaces; overflow-wrap: anywhere; }
+    #min { width: min-content; tab-size: 4; }
+</style>
+<div id="min">X&#9;</div>
+<script>
+    test(() => {
+        println(`min: ${document.getElementById("min").getBoundingClientRect().width}`);
+    });
+</script>
