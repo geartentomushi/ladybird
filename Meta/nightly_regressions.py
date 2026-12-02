@@ -14,11 +14,13 @@ from collections import Counter
 from collections.abc import Callable
 from pathlib import Path
 from typing import Optional
+from unicodedata import category
 from urllib.parse import unquote
 
 PASS_STATUSES = {"wpt": {"OK", "PASS"}, "test262": {"PASSED"}, "sites": {"PASS"}}
 SKIP_STATUSES = {"NOTRUN", "SKIP", "SKIPPED"}
 WPT_TEST_CHANGE_LABEL = "upstream test changed"
+WPT_CHECKOUT_PATH = "Tests/LibWeb/WPT/wpt"
 WPT_RERUN_ATTEMPTS = 3
 WPT_RERUN_LIMIT = 50
 WPT_RERUN_TIMEOUT = 120
@@ -122,11 +124,46 @@ def wpt_failed(status: Optional[str]) -> bool:
     return wpt_completed(status) and status not in PASS_STATUSES["wpt"]
 
 
+def safe_wpt_test_id(test_id: object) -> bool:
+    if (
+        not isinstance(test_id, str)
+        or not test_id.startswith("/")
+        or any(char.isspace() or category(char) == "Cc" for char in test_id)
+    ):
+        return False
+
+    checkout = os.environ.get("WPT_SOURCE_DIR")
+    if not checkout:
+        source = os.environ.get("LADYBIRD_SOURCE_DIR", "")
+        if not os.path.isdir(source):
+            source = str(Path(__file__).resolve().parents[1])
+        checkout = f"{source}/{WPT_CHECKOUT_PATH}"
+
+    # Match WPT.sh's construct_test_list, including the first checkout marker in a query.
+    selection = test_id.removeprefix(f"{checkout}/")
+    _, marker, suffix = selection.partition(f"{WPT_CHECKOUT_PATH}/")
+    if marker:
+        selection = suffix
+    selection = selection.removeprefix("http://wpt.live/").removeprefix("https://wpt.live/")
+    return bool(selection) and not selection.startswith("-")
+
+
 def wpt_files(candidates: list[dict]) -> dict[str, list[dict]]:
     pending = {}
     for entry in candidates:
-        pending.setdefault(json.loads(entry["test"])[1], []).append(entry)
+        test_id = json.loads(entry["test"])[1]
+        if safe_wpt_test_id(test_id):
+            pending.setdefault(test_id, []).append(entry)
     return pending
+
+
+def unsafe_wpt_finding(entry: dict) -> dict:
+    return {
+        **entry,
+        "reruns": {"candidate": [], "baseline": []},
+        "confirmation": "inconclusive",
+        "reason": "unsafe WPT test ID",
+    }
 
 
 def wpt_baseline_browser(entry: dict) -> str:
@@ -142,7 +179,10 @@ def confirm_wpt_regressions(
     baseline_states = {"baseline": baseline, **(historical_baselines or {})}
     passing = PASS_STATUSES["wpt"]
     deadline = time.monotonic() + WPT_RERUN_BUDGET
-    confirmed, unconfirmed = [], []
+    confirmed = []
+    unconfirmed = [
+        unsafe_wpt_finding(entry) for entry in candidates if not safe_wpt_test_id(json.loads(entry["test"])[1])
+    ]
     for index, (test_id, entries) in enumerate(wpt_files(candidates).items()):
         baselines = dict.fromkeys(wpt_baseline_browser(entry) for entry in entries)
         browsers = ["candidate", *(browser for browser in baselines if baseline_states.get(browser))]
@@ -187,6 +227,8 @@ def confirm_wpt_regressions(
 
 
 def classify_wpt_reruns(entry: dict, attempts: dict, baseline: Optional[bool], reason: Optional[str]) -> dict:
+    if not safe_wpt_test_id(json.loads(entry["test"])[1]):
+        return unsafe_wpt_finding(entry)
     passing = PASS_STATUSES["wpt"]
     after, before = attempts["candidate"], attempts["baseline"]
     finding = {**entry, "reruns": attempts}
@@ -317,6 +359,8 @@ def markdown_code_span(text: str) -> str:
 
 def wpt_test_changed(test: str, changed_files: set[str]) -> bool:
     test_id = json.loads(test)[1]
+    if not isinstance(test_id, str):
+        return False
     path = unquote(re.split(r"[?#]", test_id, maxsplit=1)[0]).lstrip("/")
     if path in changed_files:
         return True

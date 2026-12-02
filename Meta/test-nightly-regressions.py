@@ -4,12 +4,14 @@
 
 import json
 import math
+import os
 import tempfile
 import unittest
 
 from pathlib import Path
 from unittest.mock import patch
 
+from nightly_regressions import classify_wpt_confirmation
 from nightly_regressions import confirm_wpt_regressions
 from nightly_regressions import summarize
 from nightly_regressions import wpt_candidates
@@ -277,6 +279,52 @@ class NightlyRegressionsTest(unittest.TestCase):
                 self.assertEqual(hosted_hard, next_hard)
                 replay = json.loads((next_night / "regressions.json").read_text(encoding="utf-8"))["suites"]
                 self.assertEqual(replay["wpt"], suites["wpt"])
+
+    def test_unsafe_wpt_ids_stay_inconclusive_without_using_rerun_slots(self):
+        unsafe = [
+            "relative.html",
+            "/has space.html",
+            "/tab\t.html",
+            "/control\x00.html",
+            "/control\x9f.html",
+            "/Tests/LibWeb/WPT/wpt/-placeholder.html",
+            "/case.html?name=Tests/LibWeb/WPT/wpt/https://wpt.live/-placeholder.html",
+            "/case.html?name=Tests/LibWeb/WPT/wpt/-placeholder/Tests/LibWeb/WPT/wpt/case.html",
+            "/nightly-checkout/-placeholder.html",
+        ]
+        safe = "/variant.html?name=wpt/-placeholder.html"
+        keys = {test: json.dumps(["", test]) for test in [*unsafe, safe]}
+        candidates = [{"test": key, "before": "OK", "after": "FAIL"} for key in keys.values()]
+        calls = []
+
+        def rerun(test, browser, timeout):
+            calls.append(test)
+            return {keys[test]: "FAIL"}
+
+        with (
+            patch.dict(os.environ, WPT_SOURCE_DIR="/nightly-checkout"),
+            patch("nightly_regressions.WPT_RERUN_LIMIT", 1),
+        ):
+            confirmed, unconfirmed = confirm_wpt_regressions(candidates, rerun, False)
+            self.assertEqual(calls, [safe] * 3)
+            self.assertEqual([entry["test"] for entry in confirmed], [keys[safe]])
+            self.assertEqual([entry["test"] for entry in unconfirmed], [keys[test] for test in unsafe])
+            for finding in unconfirmed:
+                self.assertEqual(finding["confirmation"], "inconclusive")
+                self.assertEqual(finding["reason"], "unsafe WPT test ID")
+                self.assertEqual(finding["reruns"], {"candidate": [], "baseline": []})
+
+            evidence = {
+                "baseline": False,
+                "results": {key: {"reruns": {"candidate": ["FAIL"] * 3, "baseline": []}} for key in keys.values()},
+            }
+            self.assertEqual(classify_wpt_confirmation(candidates, evidence), (confirmed, unconfirmed))
+
+        statuses = dict.fromkeys(keys.values(), "FAIL")
+        previous_report = {"baseline_run": "12", "suites": {"wpt": {"unconfirmed_regressions": unconfirmed}}}
+        carried, _ = wpt_candidates(statuses, statuses, "", previous_report)
+        self.assertEqual([entry["test"] for entry in carried], [keys[test] for test in unsafe])
+        self.assertTrue(all(entry["carried"] for entry in carried))
 
     def test_fresh_then_unchecked_carried_findings_get_the_rerun_slots(self):
         retried, unchecked, fresh = (json.dumps(["", f"/{name}.html"]) for name in ("a", "b", "z"))
