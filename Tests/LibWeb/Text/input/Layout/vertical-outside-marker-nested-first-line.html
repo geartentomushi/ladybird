@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<style>
+    @font-face { font-family: Ahem; src: url("../../../Ref/data/fonts/Ahem.ttf"); }
+    ul { writing-mode: vertical-rl; height: 115px; margin: 0; padding-inline-start: 70px; display: inline-block; }
+    li { font: 20px/1 Ahem; }
+    li.large { font-size: 52px; }
+    li::marker { content: "X"; font: 44px/1 Ahem; }
+    li div { font: 20px/1 Ahem; }
+</style>
+<ul><li id="small"><div>X</div></li></ul>
+<ul><li id="large" class="large"><div>X</div></li></ul>
+<script>
+    asyncTest(async done => {
+        await document.fonts.load("20px Ahem");
+        for (const item of document.querySelectorAll("li")) {
+            const range = document.createRange();
+            range.selectNodeContents(item.firstElementChild);
+            const itemRect = item.getBoundingClientRect();
+            const textInset = itemRect.right - range.getBoundingClientRect().right;
+            const markerLeft = Number(internals.dumpLayoutTree(item).match(/ListItemMarkerBox .* at \[(-?[\d.]+),/)[1]);
+            println(`${item.id}: text inset ${textInset}, marker offset ${markerLeft - itemRect.left}`);
+        }
+        done();
+    });
+</script>

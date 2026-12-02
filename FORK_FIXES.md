@@ -108,6 +108,11 @@ Status tags:
 - **Why it existed**: Scroll containers synthesized a box-edge baseline instead of deriving it from content, and vertical central-baseline synthesis was missing.
 - **Fix**: Derived scroller baselines from content and added central-baseline alignment in vertical writing modes.
 
+### Outside marker baselines for nested first lines *(Active)*
+- **Issue**: Changing the font of a vertical list item shifted the outside marker relative to its box even when the marker and the nested first line kept their fonts.
+- **Why it existed**: The marker reserved space around the list item's baseline instead of the nested line's baseline.
+- **Fix**: Resolved the marker's line extents against the font of the line that receives it.
+
 ### [PR #27](https://github.com/geartentomushi/ladybird/pull/27) — Keep displaced atomic inlines in `line-clamp` line height *(Active)*
 - **Issue**: Clamped lines (`-webkit-line-clamp` / `line-clamp`) collapsed in height when a block ellipsis displaced an atomic inline (like an inline-block or image).
 - **Why it existed**: Removing the displaced fragment dropped its contribution from the clamped line's height calculation.

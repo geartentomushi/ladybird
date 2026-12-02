@@ -1,0 +1,2 @@
+small: text inset 12, marker offset 0
+large: text inset 12, marker offset 0

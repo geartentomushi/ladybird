@@ -1231,6 +1231,14 @@ pub(crate) struct OutsideMarkerLine {
 }
 
 impl OutsideMarkerLine {
+    pub(crate) fn relative_to_alphabetic_baseline(self, style: StyleValues<'_>) -> Self {
+        let distance_to_dominant_baseline = formatting_context::distance_from_alphabetic_to_dominant_baseline(style);
+        Self {
+            ascent: self.ascent + distance_to_dominant_baseline,
+            descent: self.descent - distance_to_dominant_baseline,
+        }
+    }
+
     fn enclosing(self, other: Self) -> Self {
         Self {
             ascent: self.ascent.max(other.ascent),
@@ -1243,14 +1251,11 @@ impl OutsideMarkerLine {
 struct LaidOutOutsideMarker {
     marker: Node,
     layout: formatting_context::ChildLayout,
-    /// How far the dominant baseline of the list item, which the marker aligns its own dominant baseline with, lies above
-    /// the alphabetic one that the line box the marker creates is built around.
-    distance_to_dominant_baseline: CssPixels,
 }
 
 impl LaidOutOutsideMarker {
     fn line(&self) -> Option<OutsideMarkerLine> {
-        let baseline = self.layout.baselines().first? + self.distance_to_dominant_baseline;
+        let baseline = self.layout.baselines().first?;
         Some(OutsideMarkerLine {
             ascent: baseline,
             descent: self.layout.cells().content_block_size() - baseline,
@@ -3890,6 +3895,7 @@ impl<'pass> BlockFormattingContext<'pass> {
         if contents.baselines.first.is_none()
             && let Some(marker_line) = marker.as_ref().and_then(LaidOutOutsideMarker::line)
         {
+            let marker_line = marker_line.relative_to_alphabetic_baseline(self.style(list_item));
             let (_, block_size) = self.line_box_created_by_outside_marker(list_item, marker_line);
             contents.outside_marker_line_box_block_size = Some(block_size);
         }
@@ -3973,13 +3979,7 @@ impl<'pass> BlockFormattingContext<'pass> {
             list_item.percentage_block_insets_have_definite_basis,
         );
         layout.report_percentage_block_size_dependency_of(run, marker);
-        Some(LaidOutOutsideMarker {
-            marker,
-            layout,
-            distance_to_dominant_baseline: formatting_context::distance_from_alphabetic_to_dominant_baseline(
-                self.style(list_item.node),
-            ),
-        })
+        Some(LaidOutOutsideMarker { marker, layout })
     }
 
     /// Places the outside `marker` of `list_item`, and returns the block end of the marker's border box in the list
@@ -4027,6 +4027,7 @@ impl<'pass> BlockFormattingContext<'pass> {
         {
             list_item_first_baseline - marker_first_baseline
         } else if let Some(marker_line) = marker_line {
+            let marker_line = marker_line.relative_to_alphabetic_baseline(list_item_style);
             let (baseline, _) = self.line_box_created_by_outside_marker(list_item.node, marker_line);
             baseline - marker_line.ascent
         } else {
