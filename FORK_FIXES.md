@@ -162,7 +162,7 @@ Status tags:
 - **Why it existed**: As the page added or removed elements, Ladybird checked thousands of CSS `:has()` conditions, including many the change could not affect.
 - **Fix**: Use features such as the changed elements' classes to narrow the checks, and still scan all conditions when needed.
 
-### Keep the requested behavior of root-element scrolls *(Active)*
+### [PR #52](https://github.com/geartentomushi/ladybird/pull/52) — Keep the requested behavior of root-element scrolls *(Active)*
 - **Issue**: On pages that set `scroll-behavior: smooth` on `html` (common through CSS frameworks), a script calling `document.documentElement.scroll(..., { behavior: "instant" })`, `scrollTo` or `scrollBy` got a slow smooth scroll instead, so code that read the scroll position right after (for example, scroll restoration or "jump to section" logic) saw the old position.
 - **Why it existed**: Scrolling the root element hands off to the window's scroll, and Ladybird passed it only the x and y coordinates, as the spec text literally says, dropping the `behavior` option. With no behavior given, the page's `scroll-behavior: smooth` won. Chrome and Firefox keep the requested behavior.
 - **Fix**: The root element (and the quirks-mode body) now passes the requested behavior along to the window's scroll.
