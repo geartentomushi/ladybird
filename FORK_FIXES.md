@@ -212,7 +212,7 @@ Status tags:
 
 ## CSSOM & Style Performance
 
-### [PR pending] — Resolve `attr()` against the container in style queries *(Active)*
+### [PR #78](https://github.com/geartentomushi/ladybird/pull/78) — Resolve `attr()` against the container in style queries *(Active)*
 - **Issue**: A style query that used `attr()` could behave as if the attribute were missing, even after the container's attribute changed.
 - **Why it existed**: The style-query evaluator did not receive the container's attributes, and changes to those attributes did not invalidate queries that read them.
 - **Fix**: Supply the queried container's attributes during substitution and re-evaluate dependent styles when its attributes change.
