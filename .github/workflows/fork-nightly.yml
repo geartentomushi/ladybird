@@ -366,6 +366,15 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+      - name: Upload raw WPT rerun reports and logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: nightly-wpt-rerun-logs
+          path: confirmation/wpt-reruns/
+          if-no-files-found: ignore
+          retention-days: 7
+
   summary:
     if: ${{ !cancelled() && github.repository == 'geartentomushi/ladybird' && github.ref == 'refs/heads/master' }}
     needs: [build, wpt, test262, sites, baseline, wpt-confirmation]
