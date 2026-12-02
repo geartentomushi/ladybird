@@ -1,4 +1,5 @@
-trailing: space = false, border retained = true
-empty: space = false, border retained = true
+trailing: border touches letter = true, border retained = true
+empty: border touches letter = true, border retained = true
 interior: space = true, border retained = true
+own-end: border touches letter = true, border retained = true
 positioned: child touches letter = true

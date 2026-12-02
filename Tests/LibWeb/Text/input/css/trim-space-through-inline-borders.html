@@ -3,12 +3,14 @@
 <style>
     .row { font: 20px/1 monospace; }
     .edge { border-inline-start: 20px solid green; }
+    .end { border-inline-end: 20px solid green; }
     .anchor { position: relative; }
     .anchor > span { position: absolute; left: 0; }
 </style>
 <div id="trailing" class="row"><span>A   <span class="edge">  </span>   </span></div>
 <div id="empty" class="row"><span>A<span class="edge"></span></span></div>
 <div id="interior" class="row"><span>A   <span class="edge">  </span>B</span></div>
+<div id="own-end" class="row"><span class="end">A   </span></div>
 <div id="positioned"><span>A <span class="anchor"><span></span></span><span class="edge"></span></span></div>
 <script>
     test(() => {
@@ -16,9 +18,16 @@
             const letter = document.createRange();
             letter.setStart(row.firstChild.firstChild, 0);
             letter.setEnd(row.firstChild.firstChild, 1);
-            const border = row.querySelector(".edge").getBoundingClientRect();
+            const border = row.querySelector(".edge, .end").getBoundingClientRect();
             const gap = border.left - letter.getBoundingClientRect().right;
-            println(`${row.id}: space = ${gap > 0}, border retained = ${border.width === 20}`);
+            if (row.id === "own-end") {
+                const endBorderWidth = parseFloat(getComputedStyle(row.firstChild).borderRightWidth);
+                println(`${row.id}: border touches letter = ${border.right - endBorderWidth === letter.getBoundingClientRect().right}, border retained = ${endBorderWidth === 20}`);
+            } else if (row.id === "interior") {
+                println(`${row.id}: space = ${gap > 0}, border retained = ${border.width === 20}`);
+            } else {
+                println(`${row.id}: border touches letter = ${gap === 0}, border retained = ${border.width === 20}`);
+            }
         }
         const letter = document.createRange();
         letter.setStart(positioned.firstChild.firstChild, 0);
