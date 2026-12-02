@@ -23,8 +23,15 @@
         mask-mode: luminance, match-source;
         mask-composite: intersect;
     }
+    .outside-clip {
+        mask-image: linear-gradient(white, white);
+        mask-size: 40px 40px;
+        mask-position: 140px 0;
+        mask-mode: luminance;
+    }
 </style>
 <main>
     <div class="cycling"></div>
     <div class="intersect"></div>
+    <div class="outside-clip"></div>
 </main>
