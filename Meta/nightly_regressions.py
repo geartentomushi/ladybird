@@ -321,8 +321,12 @@ def summarize(
                 counts = Counter(entry["confirmation"] for entry in unconfirmed)
                 counts_text = ", ".join(f"{count:,} {kind}" for kind, count in sorted(counts.items()))
                 lines.append(f"Excluded from regressions: {counts_text}. See regressions.json for details.")
-                if any(entry.get("seeded") for entry in unconfirmed):
+                seed_unconfirmed = any(entry.get("seeded") for entry in unconfirmed)
+                if counts["inconclusive"] or seed_unconfirmed:
                     errors += 1
+                if counts["inconclusive"]:
+                    lines.append("This run will not become the comparison baseline because WPT confirmation was incomplete.")
+                if seed_unconfirmed:
                     lines.append("The synthetic WPT regression could not be confirmed.")
 
         detail["regressions"] = new

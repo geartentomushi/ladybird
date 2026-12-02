@@ -123,7 +123,7 @@ class NightlyRegressionsTest(unittest.TestCase):
                 baseline, self.reports, output, "12", results, self.revisions,
                 wpt_rerun=rerun, wpt_baseline_reruns=True,
             )
-        self.assertEqual((hard, soft, errors), (2, 0, 0))
+        self.assertEqual((hard, soft, errors), (2, 0, 1))
         self.assertIn("Excluded from regressions: 2 baseline-also-fails, 2 flaky, 4 inconclusive", summary)
         self.assertEqual(
             [browser for test, browser in calls if test == "/seeded.html"],
@@ -138,6 +138,26 @@ class NightlyRegressionsTest(unittest.TestCase):
         self.assertEqual(data["regressions"][0]["reruns"], {"candidate": ["FAIL"] * 3, "baseline": ["PASS"] * 3})
         self.assertIn("test limit reached", {entry.get("reason") for entry in data["unconfirmed_regressions"]})
 
+    def test_inconclusive_night_does_not_replace_the_passing_baseline(self):
+        results = {"wpt": "success"}
+        baseline, capped, next_night = (self.root / name for name in ("baseline", "capped", "next"))
+        self.write_reports()
+        summarize(self.root / "none", self.reports, baseline, "", results, self.revisions)
+        self.write_reports(wpt="FAIL")
+        with patch("nightly_regressions.WPT_RERUN_LIMIT", 0):
+            summary, hard, soft, errors = summarize(
+                baseline, self.reports, capped, "12", results, self.revisions,
+                wpt_rerun=repeat_wpt_regression, wpt_baseline_reruns=True,
+            )
+        # The workflow selects only a successful nightly as its comparison baseline.
+        selected = baseline if hard or errors else capped
+        _, next_hard, _, _ = summarize(
+            selected, self.reports, next_night, "13", results, self.revisions,
+            wpt_rerun=repeat_wpt_regression, wpt_baseline_reruns=True,
+        )
+        self.assertEqual((hard, soft, errors, next_hard), (0, 0, 1, 1))
+        self.assertIn("This run will not become the comparison baseline", summary)
+
     def test_candidate_runtime_required_but_baseline_runtime_optional(self):
         results = {"wpt": "success"}
         baseline, output = self.root / "baseline", self.root / "output"
@@ -145,7 +165,7 @@ class NightlyRegressionsTest(unittest.TestCase):
         summarize(self.root / "none", self.reports, baseline, "", results, self.revisions)
         self.write_reports(wpt="FAIL")
         summary, hard, soft, errors = summarize(baseline, self.reports, output, "12", results, self.revisions)
-        self.assertEqual((hard, soft, errors), (0, 0, 0))
+        self.assertEqual((hard, soft, errors), (0, 0, 1))
         self.assertIn("1 inconclusive", summary)
         summary, hard, soft, errors = summarize(
             baseline, self.reports, output, "12", results, self.revisions, wpt_rerun=repeat_wpt_regression,
