@@ -232,6 +232,7 @@ mod tests {
 pub(super) fn resolve_shape(
     shape_outside: &StyleValueData,
     border: &BorderValues,
+    has_border_shape: bool,
     metrics: &impl BoxMetricCells,
     margin_box: CssPixelRect,
     frame: geometry::Frame,
@@ -288,7 +289,7 @@ pub(super) fn resolve_shape(
             ]
             .map(|width| width.scaled(0.5));
             let edges = border_box_edges();
-            if shape.is_none() {
+            if shape.is_none() && !has_border_shape {
                 let border_rect = rect_for_edges(edges);
                 let (width, height) = if frame.is_transposed() {
                     (border_rect.height, border_rect.width)

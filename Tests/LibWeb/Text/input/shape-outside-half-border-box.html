@@ -30,5 +30,10 @@
         float.style.borderRadius = "0";
         const after = line.getBoundingClientRect().left;
         println(after > before);
+        float.style.borderRadius = "50%";
+        const rounded = line.getBoundingClientRect().left;
+        float.style.borderShape = "circle()";
+        println(float.style.borderShape);
+        println(line.getBoundingClientRect().left === after && rounded < after);
     });
 </script>

@@ -8802,6 +8802,7 @@ impl<'pass> BlockFormattingContext<'pass> {
             floating_box.line_wrap_shape_in_root_coordinate_space = float_shape::resolve_shape(
                 shape_outside,
                 style.border(),
+                crate::painting::border_shape::has_border_shape(style),
                 float_box,
                 margin_box,
                 self.run.pass.frame,

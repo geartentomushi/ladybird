@@ -664,6 +664,7 @@ fn property_invalidation(property: u16, old: ComputedValuesView<'_>, new: Comput
                 | property_id::BORDER_BOTTOM_RIGHT_RADIUS
                 | property_id::BORDER_TOP_LEFT_RADIUS
                 | property_id::BORDER_TOP_RIGHT_RADIUS
+                | property_id::BORDER_SHAPE
         ) && new.is_floating()
             && matches!(
                 new.misc_layout().shape_outside.data(),
