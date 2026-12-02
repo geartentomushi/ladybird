@@ -7914,6 +7914,7 @@ mod tests {
         // The rows' styles hold no group, so the arena is told up front what it would read from them.
         arena.may_have_auto_content_visibility = true;
         arena.may_have_scroll_snap_areas = true;
+        arena.may_have_contain_intrinsic_size_auto = true;
         let slot = arena.allocate_unbound();
         arena.stamp_anonymous_box(
             slot,
