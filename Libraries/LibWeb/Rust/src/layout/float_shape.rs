@@ -172,7 +172,10 @@ mod tests {
         };
         let translated = shape.translated(CssPixels::from_integer(10), CssPixels::default());
         let mut sizer = HeapSizer::default();
-        assert_eq!(shape.heap_size(&mut sizer), size_of::<Contour>() + 2 * size_of::<usize>());
+        assert_eq!(
+            shape.heap_size(&mut sizer),
+            size_of::<Contour>() + 2 * size_of::<usize>()
+        );
         assert_eq!(translated.heap_size(&mut sizer), 0);
     }
 }

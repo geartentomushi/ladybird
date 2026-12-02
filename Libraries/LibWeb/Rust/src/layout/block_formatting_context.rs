@@ -3088,7 +3088,9 @@ impl<'pass> BlockFormattingContext<'pass> {
             wrap_bands.shaped_float_indices.push(float_index);
             wrap_bands.shaped_margin_box_block_end = wrap_bands.shaped_margin_box_block_end.max(block_end);
             if rect.height > CssPixels::default() && rect.width >= CssPixels::default() && shape.has_contour() {
-                wrap_bands.contour_floats_by_block_end.insert((rect.bottom(), float_index));
+                wrap_bands
+                    .contour_floats_by_block_end
+                    .insert((rect.bottom(), float_index));
                 let (side_index, extent) = if floating_box.side == FloatSide::Left {
                     (0, rect.right())
                 } else {
