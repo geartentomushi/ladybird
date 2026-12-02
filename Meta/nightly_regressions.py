@@ -253,13 +253,17 @@ def wpt_candidates(
             continue
         test = finding["test"]
         if wpt_failed(previous.get(test)) and wpt_failed(current.get(test)):
-            queue = attempted if finding["reruns"]["candidate"] else unchecked
             baseline_run = finding.get("baseline_run") if finding.get("carried") else previous_report.get("baseline_run")
-            queue.append({
+            entry = {
                 "test": test, "before": finding["before"], "after": current[test],
                 "carried": True, "baseline_run": baseline_run,
-            })
-    candidates = [*unchecked, *attempted, *regressions("wpt", previous, current)]
+            }
+            if finding.get("rerun_attempted") or finding["reruns"]["candidate"]:
+                entry["rerun_attempted"] = True
+                attempted.append(entry)
+            else:
+                unchecked.append(entry)
+    candidates = [*regressions("wpt", previous, current), *unchecked, *attempted]
     if not seed:
         return candidates, True
     key = json.dumps(["", seed])

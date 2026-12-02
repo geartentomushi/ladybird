@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from nightly_regressions import summarize
+from nightly_regressions import confirm_wpt_regressions, summarize, wpt_candidates
 
 
 def repeat_wpt_regression(test_id, browser, timeout):
@@ -222,6 +222,33 @@ class NightlyRegressionsTest(unittest.TestCase):
                 self.assertEqual(hosted_hard, next_hard)
                 replay = json.loads((next_night / "regressions.json").read_text(encoding="utf-8"))["suites"]
                 self.assertEqual(replay["wpt"], suites["wpt"])
+
+    def test_fresh_then_unchecked_carried_findings_get_the_rerun_slots(self):
+        retried, unchecked, fresh = (json.dumps(["", f"/{name}.html"]) for name in ("a", "b", "z"))
+        previous = {retried: "FAIL", unchecked: "FAIL", fresh: "OK"}
+        current = dict.fromkeys(previous, "FAIL")
+        previous_report = {"baseline_run": "12", "suites": {"wpt": {"unconfirmed_regressions": [
+            {"test": test, "before": "OK", "confirmation": "inconclusive", "reruns": {"candidate": reruns}}
+            for test, reruns in [(retried, [None]), (unchecked, [])]
+        ]}}}
+        calls = []
+
+        def rerun(test, browser, timeout):
+            calls.append(test)
+            return {json.dumps(["", test]): "OK"}
+
+        candidates, _ = wpt_candidates(previous, current, "", previous_report)
+        with patch("nightly_regressions.WPT_RERUN_LIMIT", 2):
+            _, unconfirmed = confirm_wpt_regressions(candidates, rerun, False)
+        self.assertEqual(calls, ["/z.html", "/b.html"])
+        self.assertEqual([finding["test"] for finding in unconfirmed], [fresh, unchecked, retried])
+        self.assertEqual(unconfirmed[-1]["reason"], "test limit reached")
+        self.assertEqual(unconfirmed[-1]["reruns"]["candidate"], [])
+        next_report = {"baseline_run": "13", "suites": {"wpt": {"unconfirmed_regressions": unconfirmed}}}
+        next_candidates, _ = wpt_candidates(current, current, "", next_report)
+        self.assertEqual([entry["test"] for entry in next_candidates], [retried])
+        self.assertTrue(next_candidates[0]["rerun_attempted"])
+        self.assertEqual(next_candidates[0]["baseline_run"], "12")
 
     def test_candidate_runtime_required_but_baseline_runtime_optional(self):
         results = {"wpt": "success"}
