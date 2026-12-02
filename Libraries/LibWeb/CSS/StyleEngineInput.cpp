@@ -1293,6 +1293,8 @@ enum ElementConstructionFact : u32 {
     // both rather than read across two.
     ConstructedAsDocumentElement = 1 << 6,
     IsSvgResourceElement = 1 << 7,
+    ContentVisibilityAutoIsRelevant = 1 << 13,
+    ContentVisibilityForceLayout = 1 << 14,
 };
 
 static ElementOpenFacts element_open_facts(DOM::Element const& element)
@@ -1400,6 +1402,8 @@ static u32 open_construction_facts(DOM::Element const& element, ElementOpenFacts
     set(has_flag(open_facts, ElementOpenFacts::Body) && &element == element.document().body(), ElementConstructionFact::IsBody);
     set(element.is_document_element(), ElementConstructionFact::ConstructedAsDocumentElement);
     set(has_flag(open_facts, ElementOpenFacts::SvgElement) && static_cast<SVG::SVGElement const&>(element).is_resource_element(), ElementConstructionFact::IsSvgResourceElement);
+    set(element.content_visibility_auto_is_relevant() || element.document().is_decoded_svg(), ElementConstructionFact::ContentVisibilityAutoIsRelevant);
+    set(element.content_visibility_force_layout(), ElementConstructionFact::ContentVisibilityForceLayout);
     return facts;
 }
 

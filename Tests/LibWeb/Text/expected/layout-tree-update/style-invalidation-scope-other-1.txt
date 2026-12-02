@@ -17,9 +17,9 @@ PRESERVED: content-visibility auto -> visible on inline-flex in inline flow list
 PRESERVED: content-visibility auto -> visible on inline-flex in inline flow list-item | preceding sibling
 PRESERVED: content-visibility auto -> visible on inline-flex in inline flow list-item | preceding sibling descendant
 RECREATED: content-visibility auto -> visible on inline-flex in inline flow list-item | target
-RECREATED: content-visibility auto -> visible on inline-flex in inline flow list-item | target descendant
-PRESERVED: content-visibility auto -> visible on inline-flex in inline flow list-item | following sibling
-PRESERVED: content-visibility auto -> visible on inline-flex in inline flow list-item | following sibling descendant
+CREATED: content-visibility auto -> visible on inline-flex in inline flow list-item | target descendant
+RECREATED: content-visibility auto -> visible on inline-flex in inline flow list-item | following sibling
+RECREATED: content-visibility auto -> visible on inline-flex in inline flow list-item | following sibling descendant
 STATS: content-visibility auto -> visible on inline-flex in inline flow list-item | rebuilt [ListItemBox<SECTION>#DOM-parent]
 PASS: content-visibility auto -> visible on inline-flex in inline flow list-item | incremental tree matches full rebuild
 PRESERVED: content-visibility hidden -> auto on table-footer-group in inline flow list-item | fixture ancestor
@@ -29,9 +29,9 @@ PRESERVED: content-visibility hidden -> auto on table-footer-group in inline flo
 PRESERVED: content-visibility hidden -> auto on table-footer-group in inline flow list-item | preceding sibling
 PRESERVED: content-visibility hidden -> auto on table-footer-group in inline flow list-item | preceding sibling descendant
 RECREATED: content-visibility hidden -> auto on table-footer-group in inline flow list-item | target
-CREATED: content-visibility hidden -> auto on table-footer-group in inline flow list-item | target descendant
-PRESERVED: content-visibility hidden -> auto on table-footer-group in inline flow list-item | following sibling
-PRESERVED: content-visibility hidden -> auto on table-footer-group in inline flow list-item | following sibling descendant
+ABSENT: content-visibility hidden -> auto on table-footer-group in inline flow list-item | target descendant
+RECREATED: content-visibility hidden -> auto on table-footer-group in inline flow list-item | following sibling
+RECREATED: content-visibility hidden -> auto on table-footer-group in inline flow list-item | following sibling descendant
 STATS: content-visibility hidden -> auto on table-footer-group in inline flow list-item | rebuilt [ListItemBox<SECTION>#DOM-parent]
 PASS: content-visibility hidden -> auto on table-footer-group in inline flow list-item | incremental tree matches full rebuild
 PRESERVED: overflow-x visible -> clip on block flex in block flow list-item | fixture ancestor

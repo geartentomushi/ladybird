@@ -793,6 +793,8 @@ pub mod element_construction_fact {
     /// collapses into the cell's or the body's own start or end.
     pub const HAS_QUIRKY_BLOCK_START_MARGIN: u32 = 1 << 11;
     pub const HAS_QUIRKY_BLOCK_END_MARGIN: u32 = 1 << 12;
+    pub const CONTENT_VISIBILITY_AUTO_IS_RELEVANT: u32 = 1 << 13;
+    pub const CONTENT_VISIBILITY_FORCE_LAYOUT: u32 = 1 << 14;
     /// The layout algorithm a MathML element's tag name selects, as a `MathLayoutKind` in these bits.
     pub const MATHML_LAYOUT_KIND_SHIFT: u32 = 16;
     pub const MATHML_LAYOUT_KIND_MASK: u32 = 0x1f << MATHML_LAYOUT_KIND_SHIFT;

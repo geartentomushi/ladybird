@@ -125,6 +125,7 @@ Comment
 CompositionEvent
 CompressionStream
 ConstantSourceNode
+ContentVisibilityAutoStateChangeEvent
 ConvolverNode
 CookieChangeEvent
 CookieStore

@@ -1601,6 +1601,8 @@ public:
     void register_disconnected_element_with_last_remembered_size(Element&);
     void unregister_disconnected_element_with_last_remembered_size(Element&);
     void forget_disconnected_last_remembered_sizes();
+    void update_content_visibility_auto_relevancy_for_selection();
+    GC::WeakHashSet<Element>& elements_with_reported_content_visibility_auto_state() { return m_elements_with_reported_content_visibility_auto_state; }
     [[nodiscard]] size_t broadcast_active_resize_observations(Layout::BegunRead const& read);
     [[nodiscard]] bool has_active_resize_observations();
     [[nodiscard]] bool has_skipped_resize_observations();
@@ -2260,6 +2262,7 @@ private:
     bool m_suppresses_attribute_style_invalidation { false };
     GC::WeakHashSet<Element> m_elements_with_dirty_style_attributes;
     GC::WeakHashSet<Element> m_disconnected_elements_with_last_remembered_size;
+    GC::WeakHashSet<Element> m_elements_with_reported_content_visibility_auto_state;
     // Elements whose style attribute a style update left out of sync with their inline style, as nothing of the style
     // engine read it then.
     GC::WeakHashSet<Element> m_elements_with_unreported_style_attributes;

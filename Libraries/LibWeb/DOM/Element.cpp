@@ -36,6 +36,7 @@
 #include <LibWeb/CSS/CSSStyleProperties.h>
 #include <LibWeb/CSS/ComputedStyleWorkingSet.h>
 #include <LibWeb/CSS/ComputedValues.h>
+#include <LibWeb/CSS/ContentVisibilityAutoStateChangeEvent.h>
 #include <LibWeb/CSS/CountersSet.h>
 #include <LibWeb/CSS/CustomPropertyData.h>
 #include <LibWeb/CSS/ElementBoxKind.h>
@@ -2178,6 +2179,65 @@ bool Element::serializes_as_void() const
         && (is_void_element() || local_name().is_one_of(HTML::TagNames::basefont, HTML::TagNames::bgsound, HTML::TagNames::frame, HTML::TagNames::keygen));
 }
 
+ScopedForcedContentVisibilityLayout::ScopedForcedContentVisibilityLayout(Node const& node, UpdateLayoutReason reason)
+    : m_reason(reason)
+{
+    collect_skipped_ancestors(node);
+    apply_and_update_layout(const_cast<Document&>(node.document()), reason);
+}
+
+ScopedForcedContentVisibilityLayout::ScopedForcedContentVisibilityLayout(Node const& first, Node const& second, UpdateLayoutReason reason)
+    : m_reason(reason)
+{
+    collect_skipped_ancestors(first, true);
+    collect_skipped_ancestors(second, true);
+    apply_and_update_layout(const_cast<Document&>(first.document()), reason);
+}
+
+void ScopedForcedContentVisibilityLayout::collect_skipped_ancestors(Node const& node, bool include_self)
+{
+    Node* start = include_self ? const_cast<Node*>(&node) : const_cast<Node*>(&node)->flat_tree_parent();
+    for (Node* ancestor = start; ancestor; ancestor = ancestor->flat_tree_parent()) {
+        auto* ancestor_element = as_if<Element>(ancestor);
+        if (!ancestor_element || !ancestor_element->has_style() || ancestor_element->content_visibility_force_layout())
+            continue;
+        auto cv = static_cast<CSS::ContentVisibility>(ancestor_element->style_group<CSS::ComputedValues::MiscLayoutValues>()->content_visibility);
+        if (cv == CSS::ContentVisibility::Hidden
+            || (cv == CSS::ContentVisibility::Auto && !ancestor_element->content_visibility_auto_is_relevant())) {
+            bool already_added = false;
+            for (auto const& existing : m_forced_ancestors) {
+                if (existing.ptr() == ancestor_element) {
+                    already_added = true;
+                    break;
+                }
+            }
+            if (!already_added)
+                m_forced_ancestors.append(*ancestor_element);
+        }
+    }
+}
+
+void ScopedForcedContentVisibilityLayout::apply_and_update_layout(Document& document, UpdateLayoutReason reason)
+{
+    if (m_forced_ancestors.is_empty())
+        return;
+    m_document = &document;
+    m_reason = reason;
+    for (auto& ancestor : m_forced_ancestors)
+        ancestor->set_content_visibility_force_layout(true);
+    document.update_layout(reason);
+}
+
+ScopedForcedContentVisibilityLayout::~ScopedForcedContentVisibilityLayout()
+{
+    if (m_forced_ancestors.is_empty())
+        return;
+    for (auto& ancestor : m_forced_ancestors)
+        ancestor->set_content_visibility_force_layout(false);
+    if (m_document)
+        m_document->update_layout(m_reason);
+}
+
 template<typename QueryResult>
 static QueryResult query_client_rects_after_layout_update(Element const& element, auto&& query)
 {
@@ -2194,8 +2254,21 @@ static QueryResult query_client_rects_after_layout_update(Element const& element
     // INTEROP: For a table, the spec lists the table box and its caption boxes separately. Chrome reports the table
     //          wrapper box, which is their union.
     auto const* layout_node = element.principal_layout_node(read);
-    if (!layout_node)
+    if (!layout_node) {
+        // https://drafts.csswg.org/css-contain-2/#content-visibility
+        // APIs that force layout (such as getBoundingClientRect) still compute layout for elements
+        // inside a skipped subtree without changing relevancy or painting the skipped subtree.
+        ScopedForcedContentVisibilityLayout forced_layout { element, UpdateLayoutReason::ElementGetClientRects };
+        if (!forced_layout.forced_any())
+            return QueryResult {};
+
+        if (auto const* forced_layout_node = element.principal_layout_node(read)) {
+            if (document.can_compute_client_rects_without_accumulated_visual_contexts_update(*forced_layout_node))
+                return query(*forced_layout_node, Layout::RustFFI::FfiViewportMapping {});
+            return query(*forced_layout_node, Painting::viewport_mapping(document));
+        }
         return QueryResult {};
+    }
 
     if (document.can_compute_client_rects_without_accumulated_visual_contexts_update(*layout_node))
         return query(*layout_node, Layout::RustFFI::FfiViewportMapping {});
@@ -2447,6 +2520,12 @@ void Element::removed_from(IsSubtreeRoot is_subtree_root, Node* old_ancestor, No
     play_or_cancel_animations_after_display_property_change();
     exit_fullscreen_on_element_removal();
 
+    if (auto* rare_data = element_rare_data()) {
+        rare_data->proximity_to_the_viewport = ProximityToTheViewport::NotDetermined;
+        rare_data->content_visibility_auto_is_relevant = false;
+        rare_data->last_reported_content_visibility_auto_skipped.clear();
+    }
+
     if (has_style()) {
         Layout::ForcedReadScope read { document() };
         replace_installed_style(read, {});
@@ -2665,6 +2744,10 @@ void Element::set_rendered_in_top_layer(bool rendered_in_top_layer)
                     break;
             }
         }
+    }
+    for (Node* node = this; node; node = node->flat_tree_parent()) {
+        if (auto* element = as_if<Element>(*node))
+            element->update_content_visibility_auto_relevancy_if_needed();
     }
 }
 
@@ -4120,8 +4203,11 @@ void Element::scroll_into_view(Element::ScrollIntoViewOptions const& options, GC
 
     // 7. If the element does not have any associated box, or is not available to user-agent features, then return a
     //    resolved Promise and abort the remaining steps.
+    reveal_content_visibility_auto_ancestors();
     Layout::ForcedReadScope read { document() };
     document().update_layout(UpdateLayoutReason::ElementScrollIntoView);
+    if (!has_layout_box() && reveal_content_visibility_auto_ancestors())
+        document().update_layout(UpdateLayoutReason::ElementScrollIntoView);
     HTML::TemporaryExecutionContext temporary_execution_context { document().relevant_settings_object() };
     if (!has_layout_box()) {
         if (promise)
@@ -5262,11 +5348,11 @@ bool Element::check_visibility(CheckVisibilityOptions const& options)
 
     // 5. If the contentVisibilityAuto dictionary member of options is true and an ancestor of this in the flat tree
     //    skips its contents due to content-visibility: auto, return false.
-    // FIXME: Currently we do not skip any content if content-visibility is auto: https://drafts.csswg.org/css-contain-2/#proximity-to-the-viewport
-    auto const skipped_contents_due_to_content_visibility_auto = false;
-    if (options.content_visibility_auto && skipped_contents_due_to_content_visibility_auto) {
+    if (options.content_visibility_auto) {
         for (auto* element = flat_tree_parent_element(); element; element = element->flat_tree_parent_element()) {
-            if (static_cast<CSS::ContentVisibility>(element->style_group<CSS::ComputedValues::MiscLayoutValues>()->content_visibility) == CSS::ContentVisibility::Auto)
+            if (element->layout_node(read)
+                && static_cast<CSS::ContentVisibility>(element->style_group<CSS::ComputedValues::MiscLayoutValues>()->content_visibility) == CSS::ContentVisibility::Auto
+                && !element->content_visibility_auto_is_relevant())
                 return false;
         }
     }
@@ -5281,20 +5367,61 @@ ProximityToTheViewport Element::proximity_to_the_viewport() const
     return rare_data ? rare_data->proximity_to_the_viewport : ProximityToTheViewport::NotDetermined;
 }
 
+void Element::set_proximity_to_the_viewport(ProximityToTheViewport proximity)
+{
+    if (proximity == ProximityToTheViewport::NotDetermined) {
+        if (auto* rare_data = element_rare_data())
+            rare_data->proximity_to_the_viewport = proximity;
+        return;
+    }
+    ensure_element_rare_data().proximity_to_the_viewport = proximity;
+}
+
 // https://drafts.csswg.org/css-contain/#proximity-to-the-viewport
 void Element::determine_proximity_to_the_viewport(Layout::BegunRead const& read)
 {
     // An element that has content-visibility: auto is in one of three states when it comes to its proximity to the viewport:
+    auto* layout_node = unsafe_layout_node(read);
+    if (!layout_node)
+        return;
 
     // - The element is close to the viewport: In this state, the element is considered "on-screen": its paint
     //   containment box's overflow clip edge intersects with the viewport, or a user-agent defined margin around the
     //   viewport.
-    auto viewport_rect = document().viewport_rect();
+    auto viewport_rect = CSSPixelRect { { 0, 0 }, document().viewport_rect().size() };
     // NOTE: This margin is meant to allow the user agent to begin preparing for an element to be in the
     // viewport soon. A margin of 50% is suggested as a reasonable default.
-    viewport_rect.inflate(viewport_rect.width(), viewport_rect.height());
-    // FIXME: We don't have paint containment or the overflow clip edge yet, so this is just using the absolute rect for now.
-    if (Painting::absolute_rect(*unsafe_layout_node(read)).intersects(viewport_rect)) {
+    viewport_rect.inflate(viewport_rect.width() / 2, viewport_rect.height() / 2);
+    auto mapping = Painting::viewport_mapping(document());
+    auto visible_rect = Painting::bounding_client_rect(*layout_node, mapping);
+    auto edge_inclusive_intersects = [](CSSPixelRect const& a, CSSPixelRect const& b) {
+        return a.left() <= b.right() && b.left() <= a.right()
+            && a.top() <= b.bottom() && b.top() <= a.bottom();
+    };
+    bool clipped_out = false;
+    for (auto* ancestor = flat_tree_parent_element(); ancestor; ancestor = ancestor->flat_tree_parent_element()) {
+        auto const* ancestor_layout = ancestor->unsafe_layout_node(read);
+        if (!ancestor_layout || !ancestor->has_style())
+            continue;
+        auto reset_bits = ancestor->style_reset_bits();
+        if (!reset_bits.has_value())
+            continue;
+        bool clips_x = CSS::overflow_x_from_reset_bits(*reset_bits) != CSS::Overflow::Visible;
+        bool clips_y = CSS::overflow_y_from_reset_bits(*reset_bits) != CSS::Overflow::Visible;
+        if (!clips_x && !clips_y)
+            continue;
+        auto ancestor_rect = Painting::bounding_client_rect(*ancestor_layout, mapping);
+        auto left = clips_x ? max(visible_rect.left(), ancestor_rect.left()) : visible_rect.left();
+        auto right = clips_x ? min(visible_rect.right(), ancestor_rect.right()) : visible_rect.right();
+        auto top = clips_y ? max(visible_rect.top(), ancestor_rect.top()) : visible_rect.top();
+        auto bottom = clips_y ? min(visible_rect.bottom(), ancestor_rect.bottom()) : visible_rect.bottom();
+        if ((clips_x && left > right) || (clips_y && top > bottom)) {
+            clipped_out = true;
+            break;
+        }
+        visible_rect = CSSPixelRect { left, top, right - left, bottom - top };
+    }
+    if (!clipped_out && edge_inclusive_intersects(visible_rect, viewport_rect)) {
         ensure_element_rare_data().proximity_to_the_viewport = ProximityToTheViewport::CloseToTheViewport;
         return;
     }
@@ -5323,25 +5450,38 @@ bool Element::is_relevant_to_the_user()
         return true;
 
     // Either the element or its contents are focused, as described in the focus section of the HTML spec.
-    auto focused_area = document().focused_area();
-    if (focused_area && is_inclusive_ancestor_of(*focused_area))
-        return true;
+    if (auto focused_area = document().focused_area()) {
+        for (Node* current = focused_area.ptr(); current; current = current->flat_tree_parent()) {
+            if (current == this)
+                return true;
+        }
+    }
 
     // Either the element or its contents are selected, where selection is described in the selection API.
     if (document().get_selection()->contains_node(*this, true))
         return true;
 
     bool has_relevant_contents = false;
-    for_each_in_inclusive_subtree_of_type<Element>([&](auto& element) {
+    for_each_shadow_including_inclusive_descendant([&](Node& node) {
+        auto* element = as_if<Element>(node);
+        if (!element)
+            return TraversalDecision::Continue;
+
         // Either the element or its contents are placed in the top layer.
-        if (element.in_top_layer()) {
+        if (element->in_top_layer()) {
             has_relevant_contents = true;
             return TraversalDecision::Break;
         }
 
         // The element has a flat tree descendant that is captured in a view transition.
-        // FIXME: for_each_in_inclusive_subtree_of_type() doesn't walk the flat tree. For example, it doesn't walk from a slot to its assigned slottable.
-        if (&element != this && element.captured_in_a_view_transition()) {
+        if (element != this && element->captured_in_a_view_transition()) {
+            has_relevant_contents = true;
+            return TraversalDecision::Break;
+        }
+
+        // https://drafts.csswg.org/css-anchor-position-1/#anchor-relevance
+        // Treat elements with an anchor-name as relevant when they may serve as an anchor.
+        if (element->has_style() && !element->style_group<CSS::ComputedValues::AnchorValues>()->anchor_names_span().is_empty()) {
             has_relevant_contents = true;
             return TraversalDecision::Break;
         }
@@ -5363,12 +5503,129 @@ bool Element::captured_in_a_view_transition() const
 
 void Element::set_captured_in_a_view_transition(bool value)
 {
+    if (captured_in_a_view_transition() == value)
+        return;
     if (!value) {
         if (auto* rare_data = element_rare_data())
             rare_data->captured_in_a_view_transition = false;
+    } else {
+        ensure_element_rare_data().captured_in_a_view_transition = true;
+    }
+    for (Node* node = flat_tree_parent(); node; node = node->flat_tree_parent()) {
+        if (auto* element = as_if<Element>(*node))
+            element->update_content_visibility_auto_relevancy_if_needed();
+    }
+}
+
+bool Element::content_visibility_auto_is_relevant() const
+{
+    auto const* rare_data = element_rare_data();
+    return rare_data && rare_data->content_visibility_auto_is_relevant;
+}
+
+bool Element::set_content_visibility_auto_is_relevant(bool is_relevant)
+{
+    if (content_visibility_auto_is_relevant() == is_relevant)
+        return false;
+    if (!is_relevant) {
+        if (auto* rare_data = element_rare_data())
+            rare_data->content_visibility_auto_is_relevant = false;
+    } else {
+        ensure_element_rare_data().content_visibility_auto_is_relevant = true;
+    }
+    if (style_node_id() != 0)
+        CSS::record_element_adjustment_facts(*this);
+    if (is_connected())
+        set_needs_layout_tree_update(true, SetNeedsLayoutTreeUpdateReason::StyleChange);
+    return true;
+}
+
+void Element::update_content_visibility_auto_relevancy_if_needed()
+{
+    if (!is_connected() || !has_style())
+        return;
+    if (static_cast<CSS::ContentVisibility>(style_group<CSS::ComputedValues::MiscLayoutValues>()->content_visibility) != CSS::ContentVisibility::Auto)
+        return;
+    set_content_visibility_auto_is_relevant(is_relevant_to_the_user());
+}
+
+bool Element::content_visibility_force_layout() const
+{
+    auto const* rare_data = element_rare_data();
+    return rare_data && rare_data->content_visibility_force_layout;
+}
+
+void Element::set_content_visibility_force_layout(bool value)
+{
+    if (content_visibility_force_layout() == value)
+        return;
+    if (!value) {
+        if (auto* rare_data = element_rare_data())
+            rare_data->content_visibility_force_layout = false;
+    } else {
+        ensure_element_rare_data().content_visibility_force_layout = true;
+    }
+    if (style_node_id() != 0)
+        CSS::record_element_adjustment_facts(*this);
+    if (is_connected())
+        set_needs_layout_tree_update(true, SetNeedsLayoutTreeUpdateReason::StyleChange);
+}
+
+void Element::queue_content_visibility_auto_state_change_event(bool skipped)
+{
+    set_last_reported_content_visibility_auto_skipped(skipped);
+    document().elements_with_reported_content_visibility_auto_state().set(*this);
+    queue_an_element_task(HTML::Task::Source::UserInteraction, GC::create_function(heap(), GC::captures(*this, skipped), [](DOM::Element& target, bool skipped) {
+        DOM::EventInit init {};
+        auto event = CSS::create_content_visibility_auto_state_change_event(HTML::relevant_realm(target), HTML::EventNames::contentvisibilityautostatechange, init, skipped);
+        target.dispatch_event(event);
+    }));
+}
+
+bool Element::reveal_content_visibility_auto_ancestors()
+{
+    if (!is_connected())
+        return false;
+    bool needs_style = false;
+    for (Node* ancestor = this; ancestor; ancestor = ancestor->flat_tree_parent()) {
+        if (auto* ancestor_element = as_if<Element>(ancestor); ancestor_element && !ancestor_element->has_style()) {
+            needs_style = true;
+            break;
+        }
+    }
+    if (needs_style)
+        document().update_style_for_element(*this, Document::StyleUpdateMode::OnlyIfNeeded);
+    bool revealed_any = false;
+    for (Node* ancestor = this; ancestor; ancestor = ancestor->flat_tree_parent()) {
+        auto* ancestor_element = as_if<Element>(ancestor);
+        if (!ancestor_element || !ancestor_element->has_style())
+            continue;
+        if (static_cast<CSS::ContentVisibility>(ancestor_element->style_group<CSS::ComputedValues::MiscLayoutValues>()->content_visibility) != CSS::ContentVisibility::Auto)
+            continue;
+        if (!ancestor_element->content_visibility_auto_is_relevant()) {
+            ancestor_element->set_content_visibility_auto_is_relevant(true);
+            revealed_any = true;
+            if (ancestor_element->last_reported_content_visibility_auto_skipped() == true)
+                ancestor_element->queue_content_visibility_auto_state_change_event(false);
+        }
+    }
+    return revealed_any;
+}
+
+Optional<bool> Element::last_reported_content_visibility_auto_skipped() const
+{
+    auto const* rare_data = element_rare_data();
+    return rare_data ? rare_data->last_reported_content_visibility_auto_skipped : Optional<bool> {};
+}
+
+void Element::set_last_reported_content_visibility_auto_skipped(Optional<bool> skipped)
+{
+    if (!skipped.has_value()) {
+        if (auto* rare_data = element_rare_data())
+            rare_data->last_reported_content_visibility_auto_skipped.clear();
         return;
     }
-    ensure_element_rare_data().captured_in_a_view_transition = true;
+    ensure_element_rare_data().last_reported_content_visibility_auto_skipped = skipped;
 }
 
 // https://drafts.csswg.org/css-contain-2/#skips-its-contents

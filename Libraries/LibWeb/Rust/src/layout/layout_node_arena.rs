@@ -1686,7 +1686,15 @@ impl LayoutNodeArena {
                 continue;
             };
             let last_remembered = self.element_last_remembered_size(node);
-            let facts = super::node_facts::derived_replaced_content_facts(self.data(node), input, last_remembered);
+            let skips_contents = self
+                .style_view(node)
+                .is_some_and(|style| self.node_skips_its_contents(node, style));
+            let facts = super::node_facts::derived_replaced_content_facts(
+                self.data(node),
+                input,
+                last_remembered,
+                skips_contents,
+            );
             // Changed facts invalidate cached formatting-context runs and intrinsic sizes regardless of
             // which channel produced the change, including sources with no invalidation of their own.
             if self.set_replaced_content_facts(node, facts) {
@@ -6387,6 +6395,21 @@ impl LayoutNodeArena {
         }
     }
 
+    pub(crate) fn node_skips_its_contents(&self, node: NodeSlotId, style: ComputedValuesView<'_>) -> bool {
+        let cv = style.content_visibility();
+        if cv == crate::css::css_enums::content_visibility::HIDDEN {
+            return true;
+        }
+        if cv == crate::css::css_enums::content_visibility::AUTO {
+            return self.dom_node_style_node(node).is_none_or(|element| {
+                self.with_style_store(|engine| engine.element_construction_facts(element))
+                    & crate::css::style::bridge::element_construction_fact::CONTENT_VISIBILITY_AUTO_IS_RELEVANT
+                    == 0
+            });
+        }
+        false
+    }
+
     /// https://drafts.csswg.org/css-sizing-4/#last-remembered
     /// At the time that ResizeObserver events are determined and delivered, record the last
     /// remembered size of each rendered element whose `contain-intrinsic-*` has `auto`.
@@ -6409,7 +6432,7 @@ impl LayoutNodeArena {
                 return true;
             };
             // Elements skipping their contents do not update their last remembered size.
-            if style.content_visibility() == crate::css::css_enums::content_visibility::HIDDEN {
+            if self.node_skips_its_contents(node, style) {
                 saw_any_auto_or_pruned_hidden = true;
                 return false;
             }

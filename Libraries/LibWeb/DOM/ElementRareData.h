@@ -103,6 +103,15 @@ struct Element::RareData
 
     // https://drafts.csswg.org/css-view-transitions-1/#captured-in-a-view-transition
     bool captured_in_a_view_transition { false };
+
+    // Live relevancy bit mirrored to the style engine for `content-visibility: auto`.
+    bool content_visibility_auto_is_relevant { false };
+
+    // Temporary flag used when a layout-forcing query (e.g. getBoundingClientRect) targets a skipped subtree.
+    bool content_visibility_force_layout { false };
+
+    // Last `skipped` value reported via `contentvisibilityautostatechange` while `content-visibility: auto` applies.
+    Optional<bool> last_reported_content_visibility_auto_skipped;
 };
 
 }

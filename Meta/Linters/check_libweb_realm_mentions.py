@@ -42,9 +42,11 @@ ALLOWED_REALM_MENTIONS = {
         "find an animation's relevant global object and wrap elements",
     ),
     "CSS": (
-        7,
-        11,
-        "CSS Typed OM, parser-facing reification, style-value JS materialization, setlike/maplike glue, and wrappers of declaration blocks owned by Rust objects",
+        9,
+        14,
+        "CSS Typed OM, parser-facing reification, style-value JS materialization, setlike/maplike glue, "
+        "wrappers of declaration blocks owned by Rust objects, and the C++ glue of the Rust "
+        "ContentVisibilityAutoStateChangeEvent creates it in a given realm",
     ),
     "Clipboard": (4, 6, "the C++ facades create the Rust objects in a given realm"),
     "ContentSecurityPolicy": (

@@ -47,6 +47,7 @@ set(SOURCES
     CSS/RustDeclarationBlock.cpp
     CSS/RustDescriptorBlock.cpp
     CSS/ContainerQuery.cpp
+    CSS/ContentVisibilityAutoStateChangeEvent.cpp
     CSS/CountersSet.cpp
     CSS/CustomPropertyRegistration.cpp
     CSS/CSS.cpp

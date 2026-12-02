@@ -17,6 +17,7 @@
 #include <LibWeb/Animations/NamedTimelines.h>
 #include <LibWeb/Animations/RecordHandles.h>
 #include <LibWeb/Bindings/MainThreadVM.h>
+#include <LibWeb/CSS/ContentVisibilityAutoStateChangeEvent.h>
 #include <LibWeb/CSS/FontFaceSet.h>
 #include <LibWeb/CSS/StyleComputer.h>
 #include <LibWeb/CSS/StyleScope.h>
@@ -1194,6 +1195,10 @@ static void update_style_and_layout_for_rendering(DOM::Document& document, u64 u
     // AD-HOC: Let didRunSnapshotPostLayoutStateSteps be false.
     bool did_run_snapshot_post_layout_state_steps = false;
 
+    // Guard against per-frame oscillation when updating `content-visibility: auto` relevancy.
+    size_t content_visibility_auto_iterations = 0;
+    constexpr size_t max_content_visibility_auto_iterations = 10;
+
     // 2. While true:
     while (true) {
         // 1. Recalculate styles and update layout for doc.
@@ -1255,18 +1260,29 @@ static void update_style_and_layout_for_rendering(DOM::Document& document, u64 u
                 bool check_for_initial_determination = element->proximity_to_the_viewport() == Web::DOM::ProximityToTheViewport::NotDetermined && !element->is_relevant_to_the_user();
 
                 // 2. Determine proximity to the viewport for element.
+                // On follow-up convergence iterations within the same rendering update, avoid flipping an already-relevant
+                // element back to far-away before newly-revealed siblings and viewport scroll clamping settle.
+                if (content_visibility_auto_iterations > 0 && element->content_visibility_auto_is_relevant())
+                    continue;
+
                 element->determine_proximity_to_the_viewport(read);
 
+                bool is_relevant = element->is_relevant_to_the_user();
+                bool relevancy_changed = element->set_content_visibility_auto_is_relevant(is_relevant);
+
                 // 3. If checkForInitialDetermination is true and element is now relevant to the user, then set hadInitialVisibleContentVisibilityDetermination to true.
-                if (check_for_initial_determination && element->is_relevant_to_the_user()) {
+                if ((check_for_initial_determination && is_relevant)
+                    || (relevancy_changed && content_visibility_auto_iterations < max_content_visibility_auto_iterations)) {
                     had_initial_visible_content_visibility_determination = true;
                 }
             }
         }
 
         // 4. If hadInitialVisibleContentVisibilityDetermination is true, then continue.
-        if (had_initial_visible_content_visibility_determination)
+        if (had_initial_visible_content_visibility_determination) {
+            ++content_visibility_auto_iterations;
             continue;
+        }
 
         // https://drafts.csswg.org/css-sizing-4/#last-remembered
         // At the time that ResizeObserver events are determined and delivered, record the last
@@ -1295,6 +1311,40 @@ static void update_style_and_layout_for_rendering(DOM::Document& document, u64 u
 
         // 7. Otherwise, break.
         break;
+    }
+
+    // https://drafts.csswg.org/css-contain-2/#content-visibility-auto-state-change
+    // Queue `contentvisibilityautostatechange` events for elements with `content-visibility: auto` whose skipped state changed.
+    if (document.has_boxes_with_auto_content_visibility() || !document.elements_with_reported_content_visibility_auto_state().is_empty()) {
+        HashTable<DOM::Element*> current_auto_elements;
+        if (document.has_boxes_with_auto_content_visibility() && document.layout_node_arena_if_created()) {
+            Layout::ForcedReadScope read { document };
+            for (auto box_slot : document.paint_state().boxes_with_auto_content_visibility()) {
+                auto* layout_node = Painting::layout_node_for_committed_slot(read, document.layout_node_arena(), box_slot);
+                if (!layout_node)
+                    continue;
+                auto* element = as_if<DOM::Element>(layout_node->dom_node());
+                if (!element || !element->is_connected())
+                    continue;
+                current_auto_elements.set(element);
+                bool skipped = !element->is_relevant_to_the_user();
+                if (element->last_reported_content_visibility_auto_skipped() != skipped)
+                    element->queue_content_visibility_auto_state_change_event(skipped);
+            }
+        }
+        if (!document.elements_with_reported_content_visibility_auto_state().is_empty()) {
+            GC::RootVector<GC::Ref<DOM::Element>> stale_elements;
+            for (auto& element : document.elements_with_reported_content_visibility_auto_state()) {
+                if (!current_auto_elements.contains(&element))
+                    stale_elements.append(element);
+            }
+            for (auto& element : stale_elements) {
+                element->set_last_reported_content_visibility_auto_skipped({});
+                element->set_proximity_to_the_viewport(DOM::ProximityToTheViewport::NotDetermined);
+                element->set_content_visibility_auto_is_relevant(false);
+                document.elements_with_reported_content_visibility_auto_state().remove(*element);
+            }
+        }
     }
 
     // 3. If doc has skipped resize observations, then deliver resize loop error given doc.

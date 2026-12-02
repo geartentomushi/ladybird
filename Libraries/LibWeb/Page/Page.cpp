@@ -2649,6 +2649,11 @@ void Page::update_find_in_page_active_match(Vector<GC::Root<DOM::Range>> const& 
 
     // NB: Scroll the matched text itself into view. An element around it can be wider than the viewport, as a <pre> of
     //     long lines is, and then scrolling it into view leaves the match where it is.
+    if (auto* start_element = is<DOM::Element>(*current_range->start_container())
+            ? static_cast<DOM::Element*>(current_range->start_container().ptr())
+            : current_range->start_container()->flat_tree_parent_element()) {
+        start_element->reveal_content_visibility_auto_ancestors();
+    }
     document.update_layout(DOM::UpdateLayoutReason::RangeGetClientRects);
     Layout::ForcedReadScope read { document };
     DOM::scroll_a_target_into_view(
