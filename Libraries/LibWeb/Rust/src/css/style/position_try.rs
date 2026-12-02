@@ -709,7 +709,7 @@ impl RetainedState {
                 }
                 // <dashed-ident>: If there is a @position-try rule with the given name, its associated position
                 // option is added to the position options list. Otherwise, this value has no effect.
-                let rule = self.resolve_position_try_rule(node, &name)?;
+                let rule = self.resolve_position_try_rule(node, view.record.rare().position_try_scope(), &name)?;
                 Some((index, rule.id))
             })
             .take(limit)
@@ -761,7 +761,10 @@ impl RetainedState {
         let declarations = if name.is_empty() {
             None
         } else {
-            Some(self.resolve_position_try_rule(node, &name)?.declarations)
+            Some(
+                self.resolve_position_try_rule(node, view.record.rare().position_try_scope(), &name)?
+                    .declarations,
+            )
         };
         // NB: The Animation Origin lies above the Position Fallback Origin.
         let animated_overlay = self
@@ -821,10 +824,14 @@ impl RetainedState {
     }
 
     /// https://drafts.csswg.org/css-shadow-1/#tree-scoped-name
-    /// The declarations of the `@position-try` rule of this name that the element of `node` refers to: the one of the
-    /// closest tree scope around the element that defines one.
-    fn resolve_position_try_rule(&self, node: StyleNodeID, name: &[u16]) -> Option<PositionTryRule> {
-        let mut scope = self.projection.tree_scope(node);
+    /// Look for the named rule in the declaring scope, then in its outer scopes.
+    fn resolve_position_try_rule(
+        &self,
+        node: StyleNodeID,
+        declaration_scope: Option<TreeScopeID>,
+        name: &[u16],
+    ) -> Option<PositionTryRule> {
+        let mut scope = declaration_scope.unwrap_or_else(|| self.projection.tree_scope(node));
         loop {
             if let Some(rule) = self.position_try_rules.in_scope(scope, name) {
                 return Some(rule.clone());

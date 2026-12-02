@@ -1581,7 +1581,7 @@ impl<'a> Scratch<'a> {
                     computed.value_facts,
                     computed.custom_property_reads,
                     computed.reads,
-                    self.cascade.animation_name_scope,
+                    (self.cascade.animation_name_scope, computed.position_try_scope),
                 ),
                 computed.groups.adopt_sharing(&[
                     context
@@ -2015,7 +2015,7 @@ impl<'a> Scratch<'a> {
                     computed.value_facts,
                     computed.custom_property_reads,
                     computed.reads,
-                    self.cascade.animation_name_scope,
+                    (self.cascade.animation_name_scope, computed.position_try_scope),
                 ),
                 computed.groups.adopt_sharing(&[
                     parent

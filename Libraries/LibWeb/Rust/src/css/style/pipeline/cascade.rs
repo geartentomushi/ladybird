@@ -12,7 +12,7 @@ use super::super::*;
 use super::matching::ElementMatch;
 use super::rules::RuleIndex;
 use crate::css::computed_longhand_table::LONGHAND_COUNT;
-use crate::css::property_metadata::property_id::ANIMATION_NAME;
+use crate::css::property_metadata::property_id::{ANIMATION_NAME, POSITION_TRY_FALLBACKS};
 use crate::css::property_metadata::{FIRST_LONGHAND_PROPERTY_ID, LAST_LONGHAND_PROPERTY_ID};
 use crate::css::selector::Specificity;
 use smallvec::SmallVec;
@@ -32,6 +32,7 @@ pub(in crate::css::style) struct DeclaredOnly {
 pub(in crate::css::style) struct Winner {
     pub(super) property: u16,
     pub(super) important: bool,
+    pub(super) position_try_scope: Option<TreeScopeID>,
     /// The block holding the declaration.
     pub(super) source: WinnerSource,
     /// The declaration's index in the block.
@@ -432,6 +433,7 @@ impl Cascade {
                 self.winners.push(Winner {
                     property: declaration.property(),
                     important: declaration.important(),
+                    position_try_scope: position_try_scope(declaration.property(), entry, scope, state, node),
                     source,
                     index,
                 });
@@ -571,6 +573,7 @@ impl Cascade {
             Winner {
                 property,
                 important: candidate.important,
+                position_try_scope: position_try_scope(property, candidate.entry, candidate.scope, state, node),
                 source: candidate.source,
                 index: candidate.index,
             }
@@ -592,7 +595,7 @@ impl Cascade {
     ) -> Option<(CascadePriority, Winner)> {
         loop {
             let mut best: Option<(CascadePriority, Winner, CascadeOperator)> = None;
-            for &(priority, source, important, _, _) in &self.blocks {
+            for &(priority, source, important, entry, scope) in &self.blocks {
                 if best.is_some_and(|(best, ..)| best >= priority)
                     || rolled_back(reverted, &priority)
                     || (!self.takes(source, property) && counterpart.is_none_or(|other| !self.takes(source, other)))
@@ -612,6 +615,7 @@ impl Cascade {
                         Winner {
                             property: declarations[at].property(),
                             important,
+                            position_try_scope: position_try_scope(property, entry, scope, state, node),
                             source,
                             index: at,
                         },
@@ -722,6 +726,19 @@ pub(super) fn declaration_scope(
         (CascadeOrigin::Author, scope) if scope != TreeScopeID::DOCUMENT => DeclarationScope::Shadow(scope),
         _ => DeclarationScope::Unscoped,
     }
+}
+
+fn position_try_scope(
+    property: u16,
+    entry: u32,
+    scope: TreeScopeID,
+    state: &RetainedState,
+    node: StyleNodeID,
+) -> Option<TreeScopeID> {
+    (property == POSITION_TRY_FALLBACKS).then(|| match entry {
+        u32::MAX => state.projection.tree_scope(node),
+        _ => scope,
+    })
 }
 
 /// The last cascade of one element, which a winner of `revert` or `revert-layer`, declared or

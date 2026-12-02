@@ -22,6 +22,7 @@ use crate::css::style::memory_report::{MemoryOwner, MemoryReport};
 use crate::css::style_compute::RootFontReads;
 use crate::css::table_group_builder::group_index;
 use std::borrow::Cow;
+use std::num::NonZeroU32;
 use std::sync::Arc;
 
 /// One element's computed style: its groups, each holding one reference, with their computed values,
@@ -308,7 +309,9 @@ pub(crate) struct RareStyleFacts {
     pub(in super::super) counter_style_environment_identity: u64,
     /// The scope the winning `animation-name` was declared in, where the `@keyframes` it names are
     /// looked for first.
-    pub(in super::super) animation_name_scope: DeclarationScope,
+    animation_name_scope: Option<NonZeroU32>,
+    /// The scope the winning `position-try-fallbacks` was declared in.
+    position_try_scope: Option<NonZeroU32>,
     /// The pseudo-elements of the element that generate a box, which a pass settles as it styles
     /// them beside the element.
     // NB: Records styled alike but for these hold the same style, so `same_as` leaves them out.
@@ -324,6 +327,16 @@ const _: () = assert!(size_of::<GroupValueFacts>() == 40);
 const _: () = assert!(size_of::<RareStyleFacts>() == 128);
 
 impl RareStyleFacts {
+    pub(in super::super) fn animation_name_scope(&self) -> DeclarationScope {
+        self.animation_name_scope.map_or(DeclarationScope::Unscoped, |scope| {
+            DeclarationScope::Shadow(TreeScopeID(scope.get()))
+        })
+    }
+
+    pub(in super::super) fn position_try_scope(&self) -> Option<TreeScopeID> {
+        self.position_try_scope.map(|scope| TreeScopeID(scope.get() - 1))
+    }
+
     /// These facts, with `inheritable` as the custom properties the element's children inherit.
     pub(in super::super) fn with_inheritable_custom_properties(
         self: &Arc<Self>,
@@ -358,7 +371,7 @@ impl RareStyleFacts {
         value_facts: GroupValueFacts,
         custom_property_reads: crate::css::style::custom_property_cascade::LonghandCustomPropertyReads,
         reads: ComputationReads,
-        animation_name_scope: DeclarationScope,
+        (animation_name_scope, position_try_scope): (DeclarationScope, Option<TreeScopeID>),
     ) -> Self {
         Self {
             inheritable_custom_properties,
@@ -368,7 +381,12 @@ impl RareStyleFacts {
             custom_property_reads,
             reads,
             counter_style_environment_identity,
-            animation_name_scope,
+            animation_name_scope: match animation_name_scope {
+                DeclarationScope::Unscoped => None,
+                DeclarationScope::Shadow(scope) => NonZeroU32::new(scope.0),
+            },
+            position_try_scope: position_try_scope
+                .map(|scope| NonZeroU32::new(scope.0.checked_add(1).expect("tree scope fits the record")).unwrap()),
             pseudo_element_styles: PseudoElementStyles::NONE,
         }
     }
@@ -389,7 +407,8 @@ impl RareStyleFacts {
             custom_property_reads: Default::default(),
             reads: ComputationReads::default(),
             counter_style_environment_identity,
-            animation_name_scope: DeclarationScope::Unscoped,
+            animation_name_scope: None,
+            position_try_scope: None,
             pseudo_element_styles: PseudoElementStyles::NONE,
         }
     }
@@ -408,6 +427,7 @@ impl RareStyleFacts {
             && self.reads == other.reads
             && self.counter_style_environment_identity == other.counter_style_environment_identity
             && self.animation_name_scope == other.animation_name_scope
+            && self.position_try_scope == other.position_try_scope
     }
 }
 
@@ -616,10 +636,11 @@ impl ChildImpact {
         }
         let impact = match ChildImpact::of_groups(&new.payloads, inherited) {
             ChildImpact::None
-                if crate::css::computed_longhand_table::non_inherited_inheritance_changes(
-                    old.inheritance_dependent_values(),
-                    new.inheritance_dependent_values(),
-                ) != 0 =>
+                if new.rare().position_try_scope != old.rare().position_try_scope
+                    || crate::css::computed_longhand_table::non_inherited_inheritance_changes(
+                        old.inheritance_dependent_values(),
+                        new.inheritance_dependent_values(),
+                    ) != 0 =>
             {
                 Self::ResetReaders
             }
@@ -947,6 +968,7 @@ impl Record {
             && self.rare().counter_style_environment_identity == other.rare().counter_style_environment_identity
             && self.holds_the_same_custom_declarations_as(other)
             && self.rare().animation_name_scope == other.rare().animation_name_scope
+            && self.rare().position_try_scope == other.rare().position_try_scope
             && same_store(self.custom_properties(), other.custom_properties())
             && same_store(
                 self.inheritable_custom_properties(),

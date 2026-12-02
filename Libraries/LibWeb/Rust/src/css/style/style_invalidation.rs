@@ -1475,6 +1475,12 @@ pub(crate) fn element_record_damage_of_views(facts: ElementDamageFacts, record_m
         facts.verifies_reads,
     );
     let mut damage = StyleInvalidation::unpack(packed);
+    if new_values.is_absolutely_positioned()
+        && !new_values.anchor().position_try_fallbacks.as_slice().is_empty()
+        && record_move.old.record.rare().position_try_scope() != record_move.new.record.rare().position_try_scope()
+    {
+        damage.ensure_level(INVALIDATION_RELAYOUT);
+    }
     // Fieldsets with a rendered legend or flex or grid contents transfer overflow, and their flex or grid container
     // properties, to an anonymous content box during tree construction. Rebuild to refresh both boxes' overrides.
     let fieldset_content_box_properties_changed = facts.is_field_set
