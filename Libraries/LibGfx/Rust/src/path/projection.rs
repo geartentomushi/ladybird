@@ -145,27 +145,28 @@ impl PathProjection {
         let mut right = f64::NEG_INFINITY;
         Self::for_each_overlapping_piece(&self.pieces, start, end, &mut |piece| {
             let (low, high) = piece.y_range();
-            let (start_x, end_x) = if low == high {
-                if low < start || low > end || (low == end && start < end) {
-                    return;
-                }
+            if high < start || low > end || (low == end && start < end) {
+                return;
+            }
+            if low == high {
                 let min_x = piece.first.x.min(piece.last.x);
                 let max_x = piece.first.x.max(piece.last.x);
-                if min_x < clip_left && clip_left <= max_x {
+                let occupied = |x| self.fills_at(x, low, false) || (low > start && self.fills_at(x, low, true));
+                if left > clip_left && min_x < clip_left && clip_left <= max_x && occupied(clip_left) {
                     left = clip_left;
                     right = right.max(clip_left);
                 }
-                if min_x <= clip_right && clip_right < max_x {
+                if right < clip_right && min_x <= clip_right && clip_right < max_x && occupied(clip_right) {
                     right = clip_right;
                     left = left.min(clip_right);
                 }
                 return;
-            } else {
-                if high <= start || low > end || (low == end && start < end) {
-                    return;
-                }
-                (piece.x_at(low.max(start)), piece.x_at(high.min(end)))
-            };
+            }
+            if high == start {
+                return;
+            }
+            let start_x = piece.x_at(low.max(start));
+            let end_x = piece.x_at(high.min(end));
             let min_x = start_x.min(end_x).max(clip_left);
             let max_x = start_x.max(end_x).min(clip_right);
             if min_x <= max_x {
@@ -176,22 +177,23 @@ impl PathProjection {
 
         // If no edge crosses a side of the clip, its occupancy is constant through this slice.
         let middle = start.midpoint(end);
-        if self.bounds[0] < clip_left && left > clip_left && self.fills_at(clip_left, middle) {
+        if self.bounds[0] < clip_left && left > clip_left && self.fills_at(clip_left, middle, false) {
             left = clip_left;
             right = right.max(left);
         }
-        if self.bounds[2] > clip_right && right < clip_right && self.fills_at(clip_right, middle) {
+        if self.bounds[2] > clip_right && right < clip_right && self.fills_at(clip_right, middle, false) {
             right = clip_right;
             left = left.min(right);
         }
         (left <= right).then_some((left, right))
     }
 
-    fn fills_at(&self, x: f64, y: f64) -> bool {
+    fn fills_at(&self, x: f64, y: f64, before: bool) -> bool {
         let mut winding = 0i64;
         Self::for_each_overlapping_piece(&self.pieces, y, y, &mut |piece| {
             let (low, high) = piece.y_range();
-            if (low..high).contains(&y) && piece.x_at(y) > x {
+            let crosses = if before { low < y && y <= high } else { low <= y && y < high };
+            if crosses && piece.x_at(y) > x {
                 winding += if piece.first.y < piece.last.y { 1 } else { -1 };
             }
         });

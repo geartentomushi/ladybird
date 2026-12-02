@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<script src="include.js"></script>
+<style>
+    section { display: flow-root; width: 160px; font: 16px/20px sans-serif; }
+    i {
+        float: left;
+        width: 100px;
+        height: 100px;
+        shape-outside: polygon(0 0, 120px 0, 20px 0, 20px 60px, 0 60px);
+    }
+    b { display: inline-block; width: 10px; height: 20px; vertical-align: top; }
+</style>
+<section><i></i><b></b></section>
+<script>
+    test(() => {
+        const section = document.querySelector("section");
+        println(section.querySelector("b").getBoundingClientRect().left - section.getBoundingClientRect().left);
+    });
+</script>
