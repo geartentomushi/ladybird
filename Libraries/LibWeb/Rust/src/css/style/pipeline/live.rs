@@ -3724,6 +3724,7 @@ impl<'a> Follower<'a> {
             | ReachCombinator::ShadowDescendant
             | ReachCombinator::AssignedElements
             | ReachCombinator::PartsOfHost
+            | ReachCombinator::BackingElementOfHost
             | ReachCombinator::HostOfBackingElement => return self.jump(node, link),
         };
         links.push(link);
@@ -3781,6 +3782,18 @@ impl<'a> Follower<'a> {
                 }
             }
             ReachCombinator::HostOfBackingElement => reached.extend(tree.shadow_host_of(node)),
+            ReachCombinator::BackingElementOfHost => {
+                use super::super::selector_evaluation::SelectorTree;
+                let (_, selector) = self.map.resolve(link, self.index);
+                let kind = super::super::component_matching::backed_pseudo_element_kind(&selector.first_compound())
+                    .expect("the step reaches a backed pseudo-element");
+                if let Some(backing) = tree.selector_tree(TransactionFactSide::After).backing_element_of(node, kind)
+                    && self.matches(backing, link)
+                {
+                    self.add(backing, RESTYLE_SELF);
+                }
+                return;
+            }
             ReachCombinator::Child
             | ReachCombinator::Descendant
             | ReachCombinator::NextSibling
@@ -4172,6 +4185,7 @@ impl<'a> Follower<'a> {
                     .collect();
                 any(self, &mut backing.into_iter())
             }
+            ReachCombinator::BackingElementOfHost => any(self, &mut projection.shadow_host_of(element).into_iter()),
             ReachCombinator::Subtree | ReachCombinator::ParentSubtree => {
                 unreachable!("the end of a chain has nothing left of it")
             }

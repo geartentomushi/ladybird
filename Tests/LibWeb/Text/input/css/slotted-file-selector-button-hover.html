@@ -4,11 +4,11 @@
     <template shadowrootmode="open">
         <style>
             ::slotted(input)::file-selector-button { color: blue; }
-            ::slotted(input)::file-selector-button:hover { color: green; }
+            ::slotted(input.eligible)::file-selector-button:hover { color: green; }
         </style>
         <slot></slot>
     </template>
-    <input id="file" type="file">
+    <input id="file" class="eligible" type="file">
 </div>
 <script>
     test(() => {
@@ -16,6 +16,10 @@
         println(color());
         const { left, top } = file.getBoundingClientRect();
         internals.mouseMove(left + 10, top + 5);
+        println(color());
+        file.classList.remove("eligible");
+        println(color());
+        file.classList.add("eligible");
         println(color());
         internals.mouseMove(0, 0);
         println(color());

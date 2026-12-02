@@ -1943,11 +1943,12 @@ impl Projection {
 
     /// `root` and its descendants, in tree order.
     pub(in crate::css::style) fn preorder(&self, root: StyleNodeID) -> impl Iterator<Item = StyleNodeID> + '_ {
-        let tree = ProjectionTree {
-            projection: self,
-            side: TransactionFactSide::After,
-        };
+        let tree = self.selector_tree(TransactionFactSide::After);
         std::iter::successors(Some(root), move |&node| tree.next_in_subtree(node, root))
+    }
+
+    pub(super) fn selector_tree(&self, side: TransactionFactSide) -> ProjectionTree<'_> {
+        ProjectionTree { projection: self, side }
     }
 
     /// The elements whose [`Self::inheritance_parent`] is `node`: a shadow host's shadow root
