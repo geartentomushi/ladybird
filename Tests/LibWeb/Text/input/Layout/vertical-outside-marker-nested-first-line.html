@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<style>
+    @font-face { font-family: Ahem; src: url("../../../Ref/data/fonts/Ahem.ttf"); }
+    ul { writing-mode: vertical-rl; height: 115px; margin: 0; padding-inline-start: 70px; display: inline-block; }
+    li { font: 20px/1 Ahem; }
+    li.large { font-size: 52px; }
+    li::marker { content: "X"; font: 44px/1 Ahem; }
+    li div { font: 20px/1 Ahem; }
+    ol { margin: 0; padding-inline-start: 50px; }
+    .nested > li { font-size: 30px; }
+    .nested li.larger { font-size: 60px; }
+    .outer-marker-larger ol > li::marker,
+    .inner-marker-larger > li::marker { font-size: 32px; }
+</style>
+<ul><li id="small"><div>X</div></li></ul>
+<ul><li id="large" class="large"><div>X</div></li></ul>
+<ul class="nested outer-marker-larger" id="nested"><li><ol><li><div>X</div></li></ol></li></ul>
+<ul class="nested outer-marker-larger" id="larger-outer"><li class="larger"><ol><li><div>X</div></li></ol></li></ul>
+<ul class="nested outer-marker-larger" id="larger-inner"><li><ol><li class="larger"><div>X</div></li></ol></li></ul>
+<ul class="nested inner-marker-larger" id="larger-inner-marker"><li><ol><li><div>X</div></li></ol></li></ul>
+<script>
+    asyncTest(async done => {
+        await document.fonts.load("20px Ahem");
+        function textInset(item, text) {
+            const range = document.createRange();
+            range.selectNodeContents(text);
+            return item.getBoundingClientRect().right - range.getBoundingClientRect().right;
+        }
+        function markerLeft(item) {
+            return Number(internals.dumpLayoutTree(item).match(/ListItemMarkerBox .* at \[(-?[\d.]+),/)[1]);
+        }
+        for (const item of document.querySelectorAll("#small, #large")) {
+            println(`${item.id}: text inset ${textInset(item, item.firstElementChild)}, marker offset ${markerLeft(item) - item.getBoundingClientRect().left}`);
+        }
+        for (const list of document.querySelectorAll(".nested")) {
+            const [outer, inner] = list.querySelectorAll("li");
+            const left = outer.getBoundingClientRect().left;
+            println(`${list.id}: text inset ${textInset(outer, inner.firstElementChild)}, outer marker offset ${markerLeft(outer) - left}, inner marker offset ${markerLeft(inner) - left}`);
+        }
+        done();
+    });
+</script>

@@ -1715,6 +1715,7 @@ impl<'builder, 'context> LineBuilder<'builder, 'context> {
             return None;
         }
         self.outside_marker_line
+            .map(|marker| marker.relative_to_alphabetic_baseline(self.containing_style()))
     }
 
     /// Whether a line before the line at `line_index` holds content.
