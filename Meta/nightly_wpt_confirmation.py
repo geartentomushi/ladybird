@@ -7,7 +7,14 @@ import json
 
 from pathlib import Path
 
-from nightly_regressions import confirm_wpt_regressions, read_statuses, wpt_candidates, wpt_rerunner, wpt_statuses
+from nightly_regressions import (
+    confirm_wpt_regressions,
+    read_nightly_report,
+    read_statuses,
+    wpt_candidates,
+    wpt_rerunner,
+    wpt_statuses,
+)
 
 
 def write_confirmation(output: Path, baseline: bool, results: dict):
@@ -31,7 +38,9 @@ def main() -> int:
     args = parser.parse_args()
 
     previous = read_statuses(args.baseline / "wpt-statuses.json", key="")
-    candidates, _ = wpt_candidates(previous, wpt_statuses(args.reports), args.seed_wpt_regression)
+    candidates, _ = wpt_candidates(
+        previous, wpt_statuses(args.reports), args.seed_wpt_regression, read_nightly_report(args.baseline),
+    )
     if args.check_only:
         if not candidates:
             write_confirmation(args.output, False, {})
