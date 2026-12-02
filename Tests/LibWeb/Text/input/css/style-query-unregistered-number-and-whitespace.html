@@ -1,0 +1,28 @@
+<!doctype html>
+<style>
+    #container {
+        --number: 100.00;
+        --spaces: a   b;
+    }
+    @container style(--number: 100.00) {
+        #target { --exact-number: match; }
+    }
+    @container style(--number: 100) {
+        #target { --short-number: match; }
+    }
+    @container style(--spaces: a   b) {
+        #target { --exact-spaces: match; }
+    }
+    @container style(--spaces: a b) {
+        #target { --collapsed-spaces: match; }
+    }
+</style>
+<div id="container"><div id="target"></div></div>
+<script src="../include.js"></script>
+<script>
+    test(() => {
+        const style = getComputedStyle(document.getElementById("target"));
+        for (const key of ["exact-number", "short-number", "exact-spaces", "collapsed-spaces"])
+            println(`${key}: ${style.getPropertyValue(`--${key}`) || "no match"}`);
+    });
+</script>

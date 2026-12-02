@@ -46,7 +46,7 @@ use crate::css::parser::value_parser::{
 };
 use crate::css::property_metadata::property_id;
 use crate::css::serialize::{
-    normalized_component_values_equal, serialize_component_values_to_utf16, serialize_resolved_style_value_to_utf16,
+    serialize_component_values_to_utf16, serialize_resolved_style_value_to_utf16, unregistered_style_query_values_equal,
 };
 use crate::css::style_value::RetainedString;
 use crate::css::style_value::RetainedStyleValueData;
@@ -2785,7 +2785,7 @@ fn evaluate_named_style_feature(
                 )
             }
             (Some(computed), Some(expected)) => {
-                normalized_component_values_equal(trim_whitespace(&computed), trim_whitespace(&expected))
+                unregistered_style_query_values_equal(trim_whitespace(&computed), trim_whitespace(&expected))
             }
             _ => false,
         });
@@ -2805,7 +2805,7 @@ fn evaluate_named_style_feature(
             registry, syntax, &computed, query, context,
         ));
     }
-    ConditionEvaluation::Match(normalized_component_values_equal(trim_whitespace(&computed), query))
+    ConditionEvaluation::Match(unregistered_style_query_values_equal(trim_whitespace(&computed), query))
 }
 
 /// Evaluate a container query's style feature against a container's retained style: its

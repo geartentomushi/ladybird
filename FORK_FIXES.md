@@ -267,6 +267,11 @@ Status tags:
 
 ## CSSOM & Style Performance
 
+### [PR pending] — Preserve number spelling and spacing in unregistered style queries *(Active)*
+- **Issue**: Style queries could match distinct unregistered custom-property values such as `100.00` and `100` or `a   b` and `a b`.
+- **Why it existed**: The equality check normalized numeric tokens and collapsed whitespace.
+- **Fix**: Preserve numeric spelling and internal whitespace when comparing unregistered values; keep typed comparison for registered properties.
+
 ### [PR #78](https://github.com/geartentomushi/ladybird/pull/78) — Resolve `attr()` against the container in style queries *(Active)*
 - **Issue**: A style query that used `attr()` could behave as if the attribute were missing, even after the container's attribute changed.
 - **Why it existed**: The style-query evaluator did not receive the container's attributes, and changes to those attributes did not invalidate queries that read them.

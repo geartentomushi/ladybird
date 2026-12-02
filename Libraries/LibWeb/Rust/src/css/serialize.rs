@@ -376,7 +376,7 @@ pub(crate) fn serialize_component_values_into_utf16(
     }
 }
 
-pub(crate) fn normalized_component_values_equal(
+pub(crate) fn unregistered_style_query_values_equal(
     first: &[crate::css::parser::component_value::ComponentValue],
     second: &[crate::css::parser::component_value::ComponentValue],
 ) -> bool {
@@ -385,12 +385,12 @@ pub(crate) fn normalized_component_values_equal(
     assert!(serialize_component_values_into(
         &mut first_sink,
         first,
-        ComponentSerializationMode::Normalized,
+        ComponentSerializationMode::PreserveNumericAndWhitespaceSource,
     ));
     assert!(serialize_component_values_into(
         &mut second_sink,
         second,
-        ComponentSerializationMode::Normalized,
+        ComponentSerializationMode::PreserveNumericAndWhitespaceSource,
     ));
     first_sink.content_equals(&second_sink)
 }

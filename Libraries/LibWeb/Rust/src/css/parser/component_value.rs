@@ -213,6 +213,7 @@ pub(crate) fn trim_whitespace(mut values: &[ComponentValue]) -> &[ComponentValue
 pub(crate) enum ComponentSerializationMode {
     Normalized,
     PreserveNumericSource,
+    PreserveNumericAndWhitespaceSource,
     Retokenize,
 }
 
@@ -363,6 +364,12 @@ fn append_original_source(sink: &mut TextSink, source: &ParserSource) -> bool {
 fn serialize_component(sink: &mut TextSink, value: &ComponentValue, mode: ComponentSerializationMode) -> bool {
     if matches!(mode, ComponentSerializationMode::PreserveNumericSource) && is_numeric(value) {
         return append_original_source(sink, &value.original_source_text);
+    }
+    if matches!(mode, ComponentSerializationMode::PreserveNumericAndWhitespaceSource)
+        && (is_numeric(value) || value.is_whitespace())
+        && append_original_source(sink, &value.original_source_text)
+    {
+        return true;
     }
     if matches!(mode, ComponentSerializationMode::Retokenize)
         && (is_numeric(value)
