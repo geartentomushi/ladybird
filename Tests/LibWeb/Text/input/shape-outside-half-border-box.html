@@ -1,0 +1,29 @@
+<!doctype html>
+<script src="include.js"></script>
+<style>
+    section { display: flow-root; width: 300px; font: 5px/5px sans-serif; }
+    i { float: left; width: 100px; height: 100px; border: solid; border-width: 10px 30px 20px 40px; border-radius: 50px 60px 40px 30px; }
+    b { display: inline-block; width: 5px; height: 5px; vertical-align: top; }
+</style>
+<script>
+    test(() => {
+        function layout(shape) {
+            const section = document.body.appendChild(document.createElement("section"));
+            const float = section.appendChild(document.createElement("i"));
+            float.style.shapeOutside = shape;
+            for (let i = 0; i < 26; i++) {
+                section.appendChild(document.createElement("b"));
+                section.appendChild(document.createElement("br"));
+            }
+            const left = section.getBoundingClientRect().left;
+            return [float.style.shapeOutside, Array.from(section.querySelectorAll("b"), b => b.getBoundingClientRect().left - left)];
+        }
+        const [keyword, half] = layout("half-border-box");
+        const [, equivalent] = layout("inset(5px 15px 10px 20px round 30px 45px 25px 10px / 45px 55px 30px 20px) border-box");
+        const [combination, combined] = layout("half-border-box inset(0)");
+        println(keyword);
+        println(half.every((offset, i) => offset === equivalent[i]));
+        println(combination);
+        println(combined[5]);
+    });
+</script>

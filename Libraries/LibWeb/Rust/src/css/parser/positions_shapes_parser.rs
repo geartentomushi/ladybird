@@ -1339,12 +1339,17 @@ fn parse_shape(context: &ParseContext, property: u16, arguments: &[ComponentValu
 
 fn shape_box(value: &ComponentValue) -> Option<StyleValueData> {
     let parsed_keyword = keyword_from_ascii_case_insensitive(value.ident()?)?;
-    ["content-box", "padding-box", "border-box", "margin-box"]
-        .iter()
-        .any(|accepted| equals_ascii_case_insensitive(value.ident().unwrap(), accepted.as_bytes()))
-        .then_some(StyleValueData::Keyword {
-            keyword: parsed_keyword,
-        })
+    matches!(
+        parsed_keyword,
+        keyword::CONTENT_BOX
+            | keyword::PADDING_BOX
+            | keyword::HALF_BORDER_BOX
+            | keyword::BORDER_BOX
+            | keyword::MARGIN_BOX
+    )
+    .then_some(StyleValueData::Keyword {
+        keyword: parsed_keyword,
+    })
 }
 
 // https://drafts.fxtf.org/css-masking-1/#typedef-geometry-box
@@ -2309,16 +2314,13 @@ pub(crate) fn parse_geometry_property(
         parse_clip_path_shape(context, property, values)
     } else if property == property_id::SHAPE_OUTSIDE {
         let is_shape_outside_value = values.iter().find(|value| !value.is_whitespace()).is_some_and(|value| {
-            value.ident().is_some_and(|ident| {
-                equals_ascii_case_insensitive(ident, b"none")
-                    || ["content-box", "padding-box", "border-box", "margin-box"]
+            keyword_value(value, &[keyword::NONE]).is_some()
+                || shape_box(value).is_some()
+                || value.function().is_some_and(|(name, _)| {
+                    ["inset", "xywh", "rect", "circle", "ellipse", "polygon", "path", "shape"]
                         .iter()
-                        .any(|expected| equals_ascii_case_insensitive(ident, expected.as_bytes()))
-            }) || value.function().is_some_and(|(name, _)| {
-                ["inset", "xywh", "rect", "circle", "ellipse", "polygon", "path", "shape"]
-                    .iter()
-                    .any(|expected| equals_ascii_case_insensitive(name, expected.as_bytes()))
-            })
+                        .any(|expected| equals_ascii_case_insensitive(name, expected.as_bytes()))
+                })
         });
         if !is_shape_outside_value {
             return ParseOutcome::NotHandled;
