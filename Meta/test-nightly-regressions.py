@@ -174,7 +174,7 @@ class NightlyRegressionsTest(unittest.TestCase):
 
         def rerun(test, browser, timeout):
             calls.append((test, browser))
-            return {json.dumps(["", test]): "FAIL"}
+            return {json.dumps(["", test]): "OK" if browser == "12" else "FAIL"}
 
         write_wpt("OK")
         summarize(self.root / "none", self.reports, baseline, "", results, self.revisions)
@@ -186,22 +186,42 @@ class NightlyRegressionsTest(unittest.TestCase):
         first_calls = {test for test, _ in calls}
         # The workflow selects only a successful nightly as its comparison baseline.
         selected = baseline if hard or errors else capped
-        calls.clear()
         write_wpt("FAIL", recovered=[test_ids[-1]])
-        _, next_hard, _, _ = summarize(
-            selected, self.reports, next_night, "13", results, self.revisions,
-            wpt_rerun=rerun, wpt_baseline_reruns=True,
-        )
-        self.assertEqual((hard, soft, errors, next_hard), (0, 0, 0, 1))
+        self.assertEqual((hard, soft, errors), (0, 0, 0))
         self.assertIn("Inconclusive WPT findings will be retried", summary)
         self.assertEqual(first_calls, set(test_ids[:50]))
-        self.assertEqual(calls, [(test_ids[50], "candidate")] * 3)
-        suites = json.loads((next_night / "regressions.json").read_text(encoding="utf-8"))["suites"]
-        [finding] = suites["wpt"]["regressions"]
-        self.assertEqual(finding["test"], json.dumps(["", test_ids[50]]))
-        self.assertTrue(finding["carried"])
-        self.assertEqual(finding["before"], "OK")
-        self.assertEqual(finding["reruns"], {"baseline": [], "candidate": ["FAIL"] * 3})
+        test = json.dumps(["", test_ids[50]])
+        for historical, expected_calls, baseline_results in [
+            ({"12": True}, ["candidate", "12"] * 3, ["OK"] * 3),
+            ({"12": False}, ["candidate"] * 3, []),
+            ({}, ["candidate"] * 3, []),
+        ]:
+            with self.subTest(historical=historical):
+                calls.clear()
+                _, next_hard, _, _ = summarize(
+                    selected, self.reports, next_night, "13", results, self.revisions,
+                    wpt_rerun=rerun, wpt_baseline_reruns=True, wpt_historical_baselines=historical,
+                )
+                self.assertEqual(next_hard, int(bool(historical)))
+                self.assertEqual(calls, [(test_ids[50], browser) for browser in expected_calls])
+                suites = json.loads((next_night / "regressions.json").read_text(encoding="utf-8"))["suites"]
+                [finding] = suites["wpt"]["regressions" if historical else "unconfirmed_regressions"]
+                self.assertEqual(finding["test"], test)
+                self.assertTrue(finding["carried"])
+                self.assertEqual(finding["before"], "OK")
+                self.assertEqual(finding["baseline_run"], "12")
+                self.assertEqual(finding["reruns"], {"baseline": baseline_results, "candidate": ["FAIL"] * 3})
+                self.assertEqual(finding.get("baseline_unavailable", False), historical == {"12": False})
+                confirmation = {
+                    "baseline": True, "historical_baselines": historical,
+                    "results": {test: {"reruns": finding["reruns"]}},
+                }
+                _, hosted_hard, _, _ = summarize(
+                    selected, self.reports, next_night, "13", results, self.revisions, wpt_confirmation=confirmation,
+                )
+                self.assertEqual(hosted_hard, next_hard)
+                replay = json.loads((next_night / "regressions.json").read_text(encoding="utf-8"))["suites"]
+                self.assertEqual(replay["wpt"], suites["wpt"])
 
     def test_candidate_runtime_required_but_baseline_runtime_optional(self):
         results = {"wpt": "success"}

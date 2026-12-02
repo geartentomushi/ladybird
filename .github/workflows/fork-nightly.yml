@@ -312,6 +312,42 @@ jobs:
           run-id: ${{ needs.baseline.outputs.run-id }}
           github-token: ${{ github.token }}
 
+      - name: Download original WPT baseline runtimes
+        if: steps.candidate-runtime.outcome == 'success' && steps.wpt-candidates.outputs.historical-runs != ''
+        timeout-minutes: 10
+        continue-on-error: true
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HISTORICAL_RUNS: ${{ steps.wpt-candidates.outputs.historical-runs }}
+        run: |
+          api="$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions"
+          request=(curl --fail --silent --show-error --header "Authorization: Bearer $GH_TOKEN")
+          read -ra run_ids <<< "$HISTORICAL_RUNS"
+          for run_id in "${run_ids[@]}"; do
+            [[ "$run_id" =~ ^[0-9]+$ ]] || exit 1
+            directory="wpt-historical/$run_id"
+            mkdir -p "$directory"
+            if ! artifacts=$("${request[@]}" --max-time 30 "$api/runs/$run_id/artifacts?name=nightly-runtime") ||
+              ! artifact_id=$(jq -r '.artifacts | map(select(.expired == false)) | first | .id // empty' <<< "$artifacts"); then
+              echo "::warning::Could not check the original WPT runtime for run $run_id."
+              continue
+            fi
+            if [[ -z "$artifact_id" ]]; then
+              touch "$directory/expired"
+              continue
+            fi
+            if ! [[ "$artifact_id" =~ ^[0-9]+$ ]] ||
+              ! "${request[@]}" --location --max-time 120 --output "$directory/runtime.zip" "$api/artifacts/$artifact_id/zip" ||
+              ! python3 -m zipfile -e "$directory/runtime.zip" "$directory" ||
+              ! tar -xzf "$directory/nightly-runtime.tar.gz" -C "$directory" ||
+              ! [[ -x "$directory/Install/bin/ladybird" && -x "$directory/Install/bin/ladybird-driver" ]]; then
+              echo "::warning::Could not prepare the original WPT runtime for run $run_id."
+              rm -rf "$directory/Install"
+            fi
+            rm -f "$directory/runtime.zip" "$directory/nightly-runtime.tar.gz"
+          done
+
       - name: Prepare WPT confirmation
         if: steps.candidate-runtime.outcome == 'success'
         id: wpt-confirmation
@@ -356,7 +392,8 @@ jobs:
             rerun_args+=(--baseline-runtime "$WPT_BASELINE_RUNTIME")
           fi
           python3 Meta/nightly_wpt_confirmation.py --baseline baseline --reports reports --output confirmation \
-            --candidate-runtime "$WPT_CANDIDATE_RUNTIME" --seed-wpt-regression="$SEED_WPT_REGRESSION" "${rerun_args[@]}"
+            --candidate-runtime "$WPT_CANDIDATE_RUNTIME" --historical-runtimes wpt-historical \
+            --seed-wpt-regression="$SEED_WPT_REGRESSION" "${rerun_args[@]}"
 
       - uses: actions/upload-artifact@v7
         if: steps.wpt-candidates.outputs.has-candidates == 'false' || steps.wpt-confirmation.outputs.candidate != ''
