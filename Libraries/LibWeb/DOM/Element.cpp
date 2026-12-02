@@ -2179,6 +2179,64 @@ bool Element::serializes_as_void() const
         && (is_void_element() || local_name().is_one_of(HTML::TagNames::basefont, HTML::TagNames::bgsound, HTML::TagNames::frame, HTML::TagNames::keygen));
 }
 
+ScopedForcedContentVisibilityLayout::ScopedForcedContentVisibilityLayout(Node const& node, UpdateLayoutReason reason)
+    : m_reason(reason)
+{
+    collect_skipped_ancestors(node);
+    apply_and_update_layout(const_cast<Document&>(node.document()), reason);
+}
+
+ScopedForcedContentVisibilityLayout::ScopedForcedContentVisibilityLayout(Node const& first, Node const& second, UpdateLayoutReason reason)
+    : m_reason(reason)
+{
+    collect_skipped_ancestors(first);
+    collect_skipped_ancestors(second);
+    apply_and_update_layout(const_cast<Document&>(first.document()), reason);
+}
+
+void ScopedForcedContentVisibilityLayout::collect_skipped_ancestors(Node const& node)
+{
+    for (Node* ancestor = const_cast<Node*>(&node)->flat_tree_parent(); ancestor; ancestor = ancestor->flat_tree_parent()) {
+        auto* ancestor_element = as_if<Element>(ancestor);
+        if (!ancestor_element || !ancestor_element->has_style() || ancestor_element->content_visibility_force_layout())
+            continue;
+        auto cv = static_cast<CSS::ContentVisibility>(ancestor_element->style_group<CSS::ComputedValues::MiscLayoutValues>()->content_visibility);
+        if (cv == CSS::ContentVisibility::Hidden
+            || (cv == CSS::ContentVisibility::Auto && !ancestor_element->content_visibility_auto_is_relevant())) {
+            bool already_added = false;
+            for (auto const& existing : m_forced_ancestors) {
+                if (existing.ptr() == ancestor_element) {
+                    already_added = true;
+                    break;
+                }
+            }
+            if (!already_added)
+                m_forced_ancestors.append(*ancestor_element);
+        }
+    }
+}
+
+void ScopedForcedContentVisibilityLayout::apply_and_update_layout(Document& document, UpdateLayoutReason reason)
+{
+    if (m_forced_ancestors.is_empty())
+        return;
+    m_document = &document;
+    m_reason = reason;
+    for (auto& ancestor : m_forced_ancestors)
+        ancestor->set_content_visibility_force_layout(true);
+    document.update_layout(reason);
+}
+
+ScopedForcedContentVisibilityLayout::~ScopedForcedContentVisibilityLayout()
+{
+    if (m_forced_ancestors.is_empty())
+        return;
+    for (auto& ancestor : m_forced_ancestors)
+        ancestor->set_content_visibility_force_layout(false);
+    if (m_document)
+        m_document->update_layout(m_reason);
+}
+
 template<typename QueryResult>
 static QueryResult query_client_rects_after_layout_update(Element const& element, auto&& query)
 {
@@ -2199,35 +2257,16 @@ static QueryResult query_client_rects_after_layout_update(Element const& element
         // https://drafts.csswg.org/css-contain-2/#content-visibility
         // APIs that force layout (such as getBoundingClientRect) still compute layout for elements
         // inside a skipped subtree without changing relevancy or painting the skipped subtree.
-        GC::RootVector<GC::Ref<Element>> forced_ancestors;
-        for (Node* ancestor = const_cast<Element*>(&element)->flat_tree_parent(); ancestor; ancestor = ancestor->flat_tree_parent()) {
-            auto* ancestor_element = as_if<Element>(ancestor);
-            if (!ancestor_element || !ancestor_element->has_style() || ancestor_element->content_visibility_force_layout())
-                continue;
-            auto cv = static_cast<CSS::ContentVisibility>(ancestor_element->style_group<CSS::ComputedValues::MiscLayoutValues>()->content_visibility);
-            if (cv == CSS::ContentVisibility::Hidden
-                || (cv == CSS::ContentVisibility::Auto && !ancestor_element->content_visibility_auto_is_relevant())) {
-                forced_ancestors.append(*ancestor_element);
-            }
-        }
-        if (forced_ancestors.is_empty())
+        ScopedForcedContentVisibilityLayout forced_layout { element, UpdateLayoutReason::ElementGetClientRects };
+        if (!forced_layout.forced_any())
             return QueryResult {};
 
-        for (auto& ancestor : forced_ancestors)
-            ancestor->set_content_visibility_force_layout(true);
-        const_cast<Document&>(document).update_layout(UpdateLayoutReason::ElementGetClientRects);
-
-        QueryResult result {};
         if (auto const* forced_layout_node = element.principal_layout_node(read)) {
             if (document.can_compute_client_rects_without_accumulated_visual_contexts_update(*forced_layout_node))
-                result = query(*forced_layout_node, Layout::RustFFI::FfiViewportMapping {});
-            else
-                result = query(*forced_layout_node, Painting::viewport_mapping(document));
+                return query(*forced_layout_node, Layout::RustFFI::FfiViewportMapping {});
+            return query(*forced_layout_node, Painting::viewport_mapping(document));
         }
-
-        for (auto& ancestor : forced_ancestors)
-            ancestor->set_content_visibility_force_layout(false);
-        return result;
+        return QueryResult {};
     }
 
     if (document.can_compute_client_rects_without_accumulated_visual_contexts_update(*layout_node))
@@ -4166,6 +4205,8 @@ void Element::scroll_into_view(Element::ScrollIntoViewOptions const& options, GC
     reveal_content_visibility_auto_ancestors();
     Layout::ForcedReadScope read { document() };
     document().update_layout(UpdateLayoutReason::ElementScrollIntoView);
+    if (!has_layout_box() && reveal_content_visibility_auto_ancestors())
+        document().update_layout(UpdateLayoutReason::ElementScrollIntoView);
     HTML::TemporaryExecutionContext temporary_execution_context { document().relevant_settings_object() };
     if (!has_layout_box()) {
         if (promise)
@@ -5308,7 +5349,8 @@ bool Element::check_visibility(CheckVisibilityOptions const& options)
     //    skips its contents due to content-visibility: auto, return false.
     if (options.content_visibility_auto) {
         for (auto* element = flat_tree_parent_element(); element; element = element->flat_tree_parent_element()) {
-            if (static_cast<CSS::ContentVisibility>(element->style_group<CSS::ComputedValues::MiscLayoutValues>()->content_visibility) == CSS::ContentVisibility::Auto
+            if (element->layout_node(read)
+                && static_cast<CSS::ContentVisibility>(element->style_group<CSS::ComputedValues::MiscLayoutValues>()->content_visibility) == CSS::ContentVisibility::Auto
                 && !element->content_visibility_auto_is_relevant())
                 return false;
         }
@@ -5345,12 +5387,38 @@ void Element::determine_proximity_to_the_viewport(Layout::BegunRead const& read)
     // - The element is close to the viewport: In this state, the element is considered "on-screen": its paint
     //   containment box's overflow clip edge intersects with the viewport, or a user-agent defined margin around the
     //   viewport.
-    auto viewport_rect = document().viewport_rect();
+    auto viewport_rect = CSSPixelRect { { 0, 0 }, document().viewport_rect().size() };
     // NOTE: This margin is meant to allow the user agent to begin preparing for an element to be in the
     // viewport soon. A margin of 50% is suggested as a reasonable default.
     viewport_rect.inflate(viewport_rect.width() / 2, viewport_rect.height() / 2);
-    // FIXME: We don't have paint containment or the overflow clip edge yet, so this is just using the absolute rect for now.
-    if (Painting::absolute_rect(*layout_node).intersects(viewport_rect)) {
+    auto mapping = Painting::viewport_mapping(document());
+    auto visible_rect = Painting::bounding_client_rect(*layout_node, mapping);
+    auto edge_inclusive_intersects = [](CSSPixelRect const& a, CSSPixelRect const& b) {
+        return a.left() <= b.right() && b.left() <= a.right()
+            && a.top() <= b.bottom() && b.top() <= a.bottom();
+    };
+    bool clipped_out = false;
+    for (auto* ancestor = flat_tree_parent_element(); ancestor; ancestor = ancestor->flat_tree_parent_element()) {
+        auto const* ancestor_layout = ancestor->unsafe_layout_node(read);
+        if (!ancestor_layout || !ancestor->has_style())
+            continue;
+        auto reset_bits = ancestor->style_reset_bits();
+        if (!reset_bits.has_value()
+            || (CSS::overflow_x_from_reset_bits(*reset_bits) == CSS::Overflow::Visible
+                && CSS::overflow_y_from_reset_bits(*reset_bits) == CSS::Overflow::Visible))
+            continue;
+        auto ancestor_rect = Painting::bounding_client_rect(*ancestor_layout, mapping);
+        if (!edge_inclusive_intersects(visible_rect, ancestor_rect)) {
+            clipped_out = true;
+            break;
+        }
+        auto left = max(visible_rect.left(), ancestor_rect.left());
+        auto top = max(visible_rect.top(), ancestor_rect.top());
+        auto right = min(visible_rect.right(), ancestor_rect.right());
+        auto bottom = min(visible_rect.bottom(), ancestor_rect.bottom());
+        visible_rect = CSSPixelRect { left, top, right - left, bottom - top };
+    }
+    if (!clipped_out && edge_inclusive_intersects(visible_rect, viewport_rect)) {
         ensure_element_rare_data().proximity_to_the_viewport = ProximityToTheViewport::CloseToTheViewport;
         return;
     }
@@ -5379,32 +5447,38 @@ bool Element::is_relevant_to_the_user()
         return true;
 
     // Either the element or its contents are focused, as described in the focus section of the HTML spec.
-    auto focused_area = document().focused_area();
-    if (focused_area && is_inclusive_ancestor_of(*focused_area))
-        return true;
+    if (auto focused_area = document().focused_area()) {
+        for (Node* current = focused_area.ptr(); current; current = current->flat_tree_parent()) {
+            if (current == this)
+                return true;
+        }
+    }
 
     // Either the element or its contents are selected, where selection is described in the selection API.
     if (document().get_selection()->contains_node(*this, true))
         return true;
 
     bool has_relevant_contents = false;
-    for_each_in_inclusive_subtree_of_type<Element>([&](Element& element) {
+    for_each_shadow_including_inclusive_descendant([&](Node& node) {
+        auto* element = as_if<Element>(node);
+        if (!element)
+            return TraversalDecision::Continue;
+
         // Either the element or its contents are placed in the top layer.
-        if (element.in_top_layer()) {
+        if (element->in_top_layer()) {
             has_relevant_contents = true;
             return TraversalDecision::Break;
         }
 
         // The element has a flat tree descendant that is captured in a view transition.
-        // FIXME: for_each_in_inclusive_subtree_of_type() doesn't walk the flat tree. For example, it doesn't walk from a slot to its assigned slottable.
-        if (&element != this && element.captured_in_a_view_transition()) {
+        if (element != this && element->captured_in_a_view_transition()) {
             has_relevant_contents = true;
             return TraversalDecision::Break;
         }
 
         // https://drafts.csswg.org/css-anchor-position-1/#anchor-relevance
         // Treat elements with an anchor-name as relevant when they may serve as an anchor.
-        if (element.has_style() && !element.style_group<CSS::ComputedValues::AnchorValues>()->anchor_names_span().is_empty()) {
+        if (element->has_style() && !element->style_group<CSS::ComputedValues::AnchorValues>()->anchor_names_span().is_empty()) {
             has_relevant_contents = true;
             return TraversalDecision::Break;
         }
@@ -5505,10 +5579,10 @@ void Element::queue_content_visibility_auto_state_change_event(bool skipped)
     }));
 }
 
-void Element::reveal_content_visibility_auto_ancestors()
+bool Element::reveal_content_visibility_auto_ancestors()
 {
     if (!is_connected())
-        return;
+        return false;
     bool needs_style = false;
     for (Node* ancestor = this; ancestor; ancestor = ancestor->flat_tree_parent()) {
         if (auto* ancestor_element = as_if<Element>(ancestor); ancestor_element && !ancestor_element->has_style()) {
@@ -5518,6 +5592,7 @@ void Element::reveal_content_visibility_auto_ancestors()
     }
     if (needs_style)
         document().update_style_for_element(*this, Document::StyleUpdateMode::OnlyIfNeeded);
+    bool revealed_any = false;
     for (Node* ancestor = this; ancestor; ancestor = ancestor->flat_tree_parent()) {
         auto* ancestor_element = as_if<Element>(ancestor);
         if (!ancestor_element || !ancestor_element->has_style())
@@ -5526,10 +5601,12 @@ void Element::reveal_content_visibility_auto_ancestors()
             continue;
         if (!ancestor_element->content_visibility_auto_is_relevant()) {
             ancestor_element->set_content_visibility_auto_is_relevant(true);
+            revealed_any = true;
             if (ancestor_element->last_reported_content_visibility_auto_skipped() == true)
                 ancestor_element->queue_content_visibility_auto_state_change_event(false);
         }
     }
+    return revealed_any;
 }
 
 Optional<bool> Element::last_reported_content_visibility_auto_skipped() const

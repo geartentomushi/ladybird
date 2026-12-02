@@ -413,6 +413,9 @@ Vector<Gfx::DoubleRect> Range::client_rects()
     auto& document = start_container()->document();
     document.update_layout(DOM::UpdateLayoutReason::RangeGetClientRects);
     Layout::ForcedReadScope read { document };
+    Optional<ScopedForcedContentVisibilityLayout> forced_layout;
+    if (!start_container()->layout_node(read) || !end_container()->layout_node(read))
+        forced_layout.emplace(*start_container(), *end_container(), DOM::UpdateLayoutReason::RangeGetClientRects);
     Vector<Gfx::DoubleRect> rects;
     Optional<Layout::RustFFI::FfiViewportMapping> viewport_mapping;
 

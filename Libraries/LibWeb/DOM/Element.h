@@ -871,7 +871,7 @@ public:
     bool content_visibility_force_layout() const;
     void set_content_visibility_force_layout(bool);
     void update_content_visibility_auto_relevancy_if_needed();
-    void reveal_content_visibility_auto_ancestors();
+    bool reveal_content_visibility_auto_ancestors();
     void queue_content_visibility_auto_state_change_event(bool skipped);
     Optional<bool> last_reported_content_visibility_auto_skipped() const;
     void set_last_reported_content_visibility_auto_skipped(Optional<bool>);
@@ -1174,5 +1174,22 @@ enum class ValidateAndExtractError : u8 {
 
 ErrorOr<QualifiedName, ValidateAndExtractError> validate_and_extract(Optional<Utf16FlyString> namespace_, Utf16FlyString const& qualified_name, ValidationContext context);
 GC::Ref<WebIDL::DOMException> validate_and_extract_error_to_dom_exception(ValidateAndExtractError);
+
+class ScopedForcedContentVisibilityLayout {
+public:
+    ScopedForcedContentVisibilityLayout(Node const& node, UpdateLayoutReason reason);
+    ScopedForcedContentVisibilityLayout(Node const& first, Node const& second, UpdateLayoutReason reason);
+    ~ScopedForcedContentVisibilityLayout();
+
+    bool forced_any() const { return !m_forced_ancestors.is_empty(); }
+
+private:
+    void collect_skipped_ancestors(Node const& node);
+    void apply_and_update_layout(Document& document, UpdateLayoutReason reason);
+
+    GC::Ptr<Document> m_document;
+    UpdateLayoutReason m_reason;
+    GC::RootVector<GC::Ref<Element>> m_forced_ancestors;
+};
 
 }

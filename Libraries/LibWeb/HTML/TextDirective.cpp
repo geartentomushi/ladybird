@@ -335,12 +335,14 @@ GC::RootVector<GC::Ref<DOM::Range>> invoke_text_directives(Vector<TextDirective>
     // unskip any skipped `content-visibility: auto` elements while building SearchableText.
     document.update_style();
     GC::RootVector<GC::Ref<DOM::Element>> temporarily_revealed;
-    document.for_each_in_inclusive_subtree_of_type<DOM::Element>([&](DOM::Element& element) {
-        if (element.has_style()
-            && static_cast<CSS::ContentVisibility>(element.style_group<CSS::ComputedValues::MiscLayoutValues>()->content_visibility) == CSS::ContentVisibility::Auto
-            && !element.content_visibility_auto_is_relevant()) {
-            element.set_content_visibility_auto_is_relevant(true);
-            temporarily_revealed.append(element);
+    document.for_each_shadow_including_inclusive_descendant([&](DOM::Node& node) {
+        if (auto* element = as_if<DOM::Element>(node)) {
+            if (element->has_style()
+                && static_cast<CSS::ContentVisibility>(element->style_group<CSS::ComputedValues::MiscLayoutValues>()->content_visibility) == CSS::ContentVisibility::Auto
+                && !element->content_visibility_auto_is_relevant()) {
+                element->set_content_visibility_auto_is_relevant(true);
+                temporarily_revealed.append(*element);
+            }
         }
         return TraversalDecision::Continue;
     });
@@ -356,11 +358,18 @@ GC::RootVector<GC::Ref<DOM::Range>> invoke_text_directives(Vector<TextDirective>
             ranges.append(*range);
     }
 
+    auto is_flat_tree_inclusive_ancestor = [](DOM::Element const& ancestor, DOM::Node const& node) {
+        for (auto const* current = &node; current; current = current->flat_tree_parent()) {
+            if (current == &ancestor)
+                return true;
+        }
+        return false;
+    };
     for (auto const& element : temporarily_revealed) {
         bool contains_match = false;
         for (auto const& range : ranges) {
-            if (element->is_inclusive_ancestor_of(*range->start_container())
-                || element->is_inclusive_ancestor_of(*range->end_container())) {
+            if (is_flat_tree_inclusive_ancestor(*element, *range->start_container())
+                || is_flat_tree_inclusive_ancestor(*element, *range->end_container())) {
                 contains_match = true;
                 break;
             }

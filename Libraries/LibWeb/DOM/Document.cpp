@@ -10464,6 +10464,26 @@ GC::Ptr<Range> Document::find_first_matching_text(Utf16View query, CaseSensitivi
 Vector<GC::Root<Range>> Document::find_matching_text(Utf16View query, CaseSensitivity case_sensitivity, Optional<BoundaryPoint> const& search_start, bool first_match_only)
 {
     Layout::ForcedReadScope read { *this };
+    // https://drafts.csswg.org/css-contain-2/#content-visibility
+    // Find-in-page searches inside skipped `content-visibility: auto` subtrees. Temporarily force layout
+    // of skipped `auto` elements without changing their relevancy or firing state change events.
+    update_style();
+    GC::RootVector<GC::Ref<Element>> forced_auto_elements;
+    for_each_shadow_including_inclusive_descendant([&](Node& node) {
+        if (auto* element = as_if<Element>(node); element && element->has_style() && !element->content_visibility_force_layout()) {
+            if (static_cast<CSS::ContentVisibility>(element->style_group<CSS::ComputedValues::MiscLayoutValues>()->content_visibility) == CSS::ContentVisibility::Auto
+                && !element->content_visibility_auto_is_relevant()) {
+                element->set_content_visibility_force_layout(true);
+                forced_auto_elements.append(*element);
+            }
+        }
+        return TraversalDecision::Continue;
+    });
+    ScopeGuard restore_forced_auto = [&] {
+        for (auto& element : forced_auto_elements)
+            element->set_content_visibility_force_layout(false);
+    };
+
     // Ensure the layout tree exists before searching for text matches.
     update_layout(UpdateLayoutReason::DocumentFindMatchingText);
 
