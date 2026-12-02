@@ -10,6 +10,7 @@ use crate::css::style_value::GridTrackSizeListPayload;
 use crate::css::style_value::StyleValueBox;
 use crate::css::style_value::StyleValueData;
 use std::ops::Range;
+use std::rc::Rc;
 
 mod grid_lanes;
 
@@ -1166,10 +1167,39 @@ struct SubgridBlockSizeKey {
     extra_margins: [i32; 4],
 }
 
-/// Block sizes measured for column subgrids during one run of an independent grid, shared by every subgrid context
+/// The baseline probe only measures non-orthogonal, column-only subgrids, which cannot inherit row tracks or names.
+#[derive(PartialEq, Eq)]
+struct SubgridBaselineProbeKey {
+    probe_block_size: Option<CssPixels>,
+    inline_size: AvailableSize,
+    constraints: ContainingBlockConstraints,
+    root_cells: used_values::RootInputCells,
+    column_position: i32,
+    column_span: usize,
+    extra_margins: [CssPixels; 4],
+    // Share the full snapshot: a named area's lines can be projected from outside the subgrid's span.
+    column_line_names: GridColumnLines,
+    column_sizes: Vec<CssPixels>,
+    inherited_gap_size: CssPixels,
+    gutter_size: CssPixels,
+    track_gutter_size: CssPixels,
+    frame: geometry::Frame,
+    columns_are_reversed: bool,
+}
+
+type SubgridBaselineProbeResult = (CssPixels, DerivedBaselines);
+type GridColumnLines = Rc<Vec<Vec<LineName>>>;
+
+/// Measurements for column subgrids during one run of an independent grid, shared by every subgrid context
 /// nested under it — so a nest of subgrids measures each one once per key, rather than once per request at
 /// every level of the nest, which grows exponentially with its depth.
-type SubgridBlockSizeMemo = std::rc::Rc<std::cell::RefCell<HashMap<SubgridBlockSizeKey, CssPixels>>>;
+#[derive(Default)]
+struct SubgridMeasurements {
+    block_sizes: HashMap<SubgridBlockSizeKey, CssPixels>,
+    baseline_probes: HashMap<Node, Vec<(SubgridBaselineProbeKey, SubgridBaselineProbeResult)>>,
+}
+
+type SharedSubgridMeasurements = std::rc::Rc<std::cell::RefCell<SubgridMeasurements>>;
 
 pub(crate) struct GridFormattingContext<'pass> {
     run: FormattingContextRun<'pass>,
@@ -1193,7 +1223,7 @@ pub(crate) struct GridFormattingContext<'pass> {
     parent_grid: Option<ParentGridData<'pass>>,
     available_space: Option<AvailableSpace>,
     layout_input: Option<LayoutInput>,
-    column_lines: Vec<Vec<LineName>>,
+    column_lines: GridColumnLines,
     row_lines: Vec<Vec<LineName>>,
     columns: Vec<Track<'pass>>,
     rows: Vec<Track<'pass>>,
@@ -1217,7 +1247,7 @@ pub(crate) struct GridFormattingContext<'pass> {
     inherits_resolved_parent_columns: bool,
     subgrid_tracks_act_empty: bool,
     // Created on first use, so a grid with no subgrids in it never allocates one.
-    subgrid_block_size_memo: std::cell::OnceCell<SubgridBlockSizeMemo>,
+    subgrid_measurements: std::cell::OnceCell<SharedSubgridMeasurements>,
     automatic_content_block_size: CssPixels,
     row_alignment_container_size: CssPixels,
     use_row_alignment_container_size: bool,
@@ -1353,7 +1383,7 @@ impl GridTrackOffsets {
 #[derive(Clone)]
 struct ParentGridData<'pass> {
     placement_of_this_container: Option<GridItemPlacement>,
-    column_lines: Vec<Vec<LineName>>,
+    column_lines: GridColumnLines,
     row_lines: Vec<Vec<LineName>>,
     columns: Vec<Track<'pass>>,
     rows: Vec<Track<'pass>>,
@@ -1397,11 +1427,11 @@ impl<'pass> ParentGridData<'pass> {
 }
 
 /// What a subgrid takes from the grid it is an item of: that grid's lines and tracks as they are when the subgrid is
-/// laid out, and the block sizes measured for column subgrids in the run of the independent grid above both.
+/// laid out, and the measurements of column subgrids in the run of the independent grid above both.
 #[derive(Clone)]
 pub(crate) struct SubgridParent<'pass> {
     grid: ParentGridData<'pass>,
-    block_size_memo: SubgridBlockSizeMemo,
+    measurements: SharedSubgridMeasurements,
 }
 
 /// Conservative superset of is_subgridded() for callers outside a live grid run
@@ -1469,7 +1499,7 @@ impl<'pass> GridFormattingContext<'pass> {
             parent_grid: subgrid_parent.map(|parent| parent.grid.clone()),
             available_space: None,
             layout_input: None,
-            column_lines: Vec::new(),
+            column_lines: GridColumnLines::default(),
             row_lines: Vec::new(),
             columns: Vec::new(),
             rows: Vec::new(),
@@ -1484,8 +1514,8 @@ impl<'pass> GridFormattingContext<'pass> {
             subgridded_rows: false,
             inherits_resolved_parent_columns: false,
             subgrid_tracks_act_empty: false,
-            subgrid_block_size_memo: subgrid_parent
-                .map(|parent| std::cell::OnceCell::from(parent.block_size_memo.clone()))
+            subgrid_measurements: subgrid_parent
+                .map(|parent| std::cell::OnceCell::from(parent.measurements.clone()))
                 .unwrap_or_default(),
             automatic_content_block_size: CssPixels::default(),
             row_alignment_container_size: CssPixels::default(),
@@ -1523,13 +1553,13 @@ impl<'pass> GridFormattingContext<'pass> {
     fn reset_for_run(&mut self, input: LayoutInput) {
         if self.parent_grid.is_none() {
             // A subgrid shares its parent grid's memo, so only an independent grid starts a fresh one.
-            self.subgrid_block_size_memo = std::cell::OnceCell::new();
+            self.subgrid_measurements = std::cell::OnceCell::new();
         }
         self.available_space = Some(input.available_space);
         self.layout_input = Some(input);
         self.maximum_inline_size_resolved_by_caller = None;
         self.item_runs_offered_to_row_measurements = None;
-        self.column_lines.clear();
+        self.column_lines = GridColumnLines::default();
         self.row_lines.clear();
         self.columns.clear();
         self.rows.clear();
@@ -1552,8 +1582,9 @@ impl<'pass> GridFormattingContext<'pass> {
         self.lanes = self.grid_lanes_for_container();
     }
 
-    fn subgrid_block_size_memo(&self) -> &SubgridBlockSizeMemo {
-        self.subgrid_block_size_memo.get_or_init(SubgridBlockSizeMemo::default)
+    fn subgrid_measurements(&self) -> &SharedSubgridMeasurements {
+        self.subgrid_measurements
+            .get_or_init(SharedSubgridMeasurements::default)
     }
 
     /// What `child`, an item of this grid laid out in a grid formatting context of its own, takes from this grid as
@@ -1561,7 +1592,7 @@ impl<'pass> GridFormattingContext<'pass> {
     pub(crate) fn subgrid_parent_of(&self, child: Node) -> Option<SubgridParent<'pass>> {
         grid_template_declares_a_subgrid_axis(&self.run.pass, child).then(|| SubgridParent {
             grid: ParentGridData::for_child_container(self, child),
-            block_size_memo: self.subgrid_block_size_memo().clone(),
+            measurements: self.subgrid_measurements().clone(),
         })
     }
 
@@ -1752,14 +1783,20 @@ impl<'pass> GridFormattingContext<'pass> {
             return CssPixels::default();
         };
         let parent_axis = self.parent_axis(axis);
-        if item.span(parent_axis) <= 1 {
+        Self::subgrid_gap_in_parent_tracks(
+            item.position(parent_axis),
+            item.span(parent_axis),
+            parent_axis.select(&parent.column_gaps, &parent.row_gaps),
+        )
+    }
+
+    fn subgrid_gap_in_parent_tracks(position: i32, span: usize, gaps: &[Track<'_>]) -> CssPixels {
+        if span <= 1 {
             return CssPixels::default();
         }
-        let gaps = parent_axis.select(&parent.column_gaps, &parent.row_gaps);
         if gaps.is_empty() {
             return CssPixels::default();
         }
-        let position = item.position(parent_axis);
         if position >= 0
             && let Some(gap) = gaps.get(position as usize)
         {
@@ -1937,7 +1974,7 @@ impl<'pass> GridFormattingContext<'pass> {
             let end = start + parent_item.span(parent_axis) as i32;
             project_area_lines(
                 lines,
-                parent_axis.select(&parent.column_lines, &parent.row_lines),
+                parent_axis.select(parent.column_lines.as_slice(), parent.row_lines.as_slice()),
                 start,
                 end,
                 self.subgrid_axis_runs_against_parent(axis),
@@ -2066,7 +2103,7 @@ impl<'pass> GridFormattingContext<'pass> {
             let parent_axis = self.parent_axis(axis);
             let track_count = parent_item.span(parent_axis);
             let parent = self.parent_grid().unwrap();
-            let lines = parent_axis.select(&parent.column_lines, &parent.row_lines);
+            let lines = parent_axis.select(parent.column_lines.as_slice(), parent.row_lines.as_slice());
             let start = (parent_item.position(parent_axis).max(0) as usize).min(lines.len());
             let end = start.saturating_add(track_count.saturating_add(1)).min(lines.len());
             if self.subgrid_axis_runs_against_parent(axis) {
@@ -2135,7 +2172,7 @@ impl<'pass> GridFormattingContext<'pass> {
         );
         self.explicit_column_line_count = columns.lines.len();
         self.explicit_row_line_count = rows.lines.len();
-        self.column_lines = columns.lines;
+        self.column_lines = Rc::new(columns.lines);
         self.row_lines = rows.lines;
         if let Some(lanes) = self.lanes {
             // https://drafts.csswg.org/css-grid-3/#grid-lanes-track-properties
@@ -2149,11 +2186,12 @@ impl<'pass> GridFormattingContext<'pass> {
             // * line 1 (line -2) corresponds to the start edge of the stacking range
             // * line 2 (line -1) corresponds to the end edge of the stacking range
             let stacking_axis = lanes.stacking_axis();
-            *stacking_axis.select(&mut self.column_lines, &mut self.row_lines) = vec![Vec::new(), Vec::new()];
             *stacking_axis.select(&mut self.explicit_column_line_count, &mut self.explicit_row_line_count) = 2;
             if stacking_axis.is_column() {
+                self.column_lines = Rc::new(vec![Vec::new(), Vec::new()]);
                 return (Vec::new(), rows.tracks);
             }
+            self.row_lines = vec![Vec::new(), Vec::new()];
             return (columns.tracks, Vec::new());
         }
         (columns.tracks, rows.tracks)
@@ -2387,8 +2425,8 @@ impl<'pass> GridFormattingContext<'pass> {
         if !subgridded_columns && self.explicit_column_start > 0 {
             let mut lines = Vec::with_capacity(self.column_lines.len() + self.explicit_column_start);
             lines.resize_with(self.explicit_column_start, Vec::new);
-            lines.append(&mut self.column_lines);
-            self.column_lines = lines;
+            lines.append(Rc::make_mut(&mut self.column_lines));
+            self.column_lines = Rc::new(lines);
         }
         if !subgridded_rows && self.explicit_row_start > 0 {
             let mut lines = Vec::with_capacity(self.row_lines.len() + self.explicit_row_start);
@@ -2403,8 +2441,7 @@ impl<'pass> GridFormattingContext<'pass> {
             self.items.push(item);
         }
         if !subgridded_columns {
-            self.column_lines
-                .resize_with(result.column_count.saturating_add(1), Vec::new);
+            Rc::make_mut(&mut self.column_lines).resize_with(result.column_count.saturating_add(1), Vec::new);
         }
         if !subgridded_rows {
             self.row_lines.resize_with(result.row_count.saturating_add(1), Vec::new);
@@ -2589,7 +2626,7 @@ impl<'pass> GridFormattingContext<'pass> {
     }
 
     fn axis_lines(&self, axis: Axis) -> &[Vec<LineName>] {
-        axis.select(&self.column_lines, &self.row_lines)
+        axis.select(self.column_lines.as_slice(), self.row_lines.as_slice())
     }
 
     fn explicit_line_count(&self, axis: Axis) -> usize {
@@ -3862,13 +3899,6 @@ impl<'pass> GridFormattingContext<'pass> {
         subgrid: GridItem,
         measure: impl for<'a> FnOnce(&mut GridFormattingContext<'a>, &FormattingContextRun<'a>) -> R,
     ) -> R {
-        let live = self.cells_of(subgrid);
-        let scratch_root = used_values::RootInputCells {
-            has_definite_block_size_only_for_button_content_alignment: false,
-            uses_collapsing_borders_model: false,
-            is_collapsed_borders_table_box: false,
-            ..live
-        };
         let containing_block = self.run.pass.in_flow_containing_block(subgrid.box_);
         RunState::with_root(self.run.pass, subgrid.box_, containing_block, None, |state, pass| {
             let scratch_run = FormattingContextRun::new(
@@ -3880,10 +3910,23 @@ impl<'pass> GridFormattingContext<'pass> {
                 None,
             );
             let subgrid_parent = self.subgrid_parent_of(subgrid.box_);
-            let mut context = GridFormattingContext::new(&scratch_run, scratch_root, subgrid_parent.as_ref());
+            let mut context = GridFormattingContext::new(
+                &scratch_run,
+                self.subgrid_measurement_cells(subgrid),
+                subgrid_parent.as_ref(),
+            );
             context.subgrid_tracks_act_empty = true;
             measure(&mut context, &scratch_run)
         })
+    }
+
+    fn subgrid_measurement_cells(&self, subgrid: GridItem) -> used_values::RootInputCells {
+        used_values::RootInputCells {
+            has_definite_block_size_only_for_button_content_alignment: false,
+            uses_collapsing_borders_model: false,
+            is_collapsed_borders_table_box: false,
+            ..self.cells_of(subgrid)
+        }
     }
 
     /// The min-content and max-content inline sizes of an item that's a subgrid in the row axis only. Its columns are
@@ -3903,7 +3946,7 @@ impl<'pass> GridFormattingContext<'pass> {
             subgrid: subgrid.box_,
             constraints,
             placement: subgrid.placement(),
-            column_lines: self.column_lines.clone(),
+            column_lines: self.column_lines.as_ref().clone(),
             row_lines: self.row_lines.clone(),
         };
         if let Some((_, sizes)) = self
@@ -3978,7 +4021,7 @@ impl<'pass> GridFormattingContext<'pass> {
                 subgrid.extra_margin_left.raw_value(),
             ],
         };
-        if let Some(size) = self.subgrid_block_size_memo().borrow().get(&key) {
+        if let Some(size) = self.subgrid_measurements().borrow().block_sizes.get(&key) {
             return *size;
         }
         let size = self.measure_subgrid(subgrid, |context, _| {
@@ -3986,7 +4029,7 @@ impl<'pass> GridFormattingContext<'pass> {
             context.inherits_resolved_parent_columns = true;
             context.measure_content_block_size(inline_size, constraints)
         });
-        self.subgrid_block_size_memo().borrow_mut().insert(key, size);
+        self.subgrid_measurements().borrow_mut().block_sizes.insert(key, size);
         size
     }
 
@@ -5842,6 +5885,82 @@ impl<'pass> GridFormattingContext<'pass> {
             .collect()
     }
 
+    fn probe_column_subgrid_baselines(
+        &self,
+        item: GridItem,
+        probe_block_size: Option<CssPixels>,
+        constraints: ContainingBlockConstraints,
+    ) -> SubgridBaselineProbeResult {
+        let inline_size = self.item_available_space(item).inline_size;
+        let mut root_cells = self.subgrid_measurement_cells(item);
+        root_cells.has_definite_block_size = probe_block_size.is_some();
+        if let Some(block_size) = probe_block_size {
+            root_cells.set_content_block_size(block_size);
+        }
+        let column_start = item.column.max(0) as usize;
+        let column_end = (item.column + item.column_span as i32).max(0) as usize;
+        let key = SubgridBaselineProbeKey {
+            probe_block_size,
+            inline_size,
+            constraints,
+            root_cells,
+            column_position: item.column,
+            column_span: item.column_span,
+            extra_margins: [
+                item.extra_margin_top,
+                item.extra_margin_right,
+                item.extra_margin_bottom,
+                item.extra_margin_left,
+            ],
+            column_line_names: self.column_lines.clone(),
+            column_sizes: self.columns[column_start.min(self.columns.len())..column_end.min(self.columns.len())]
+                .iter()
+                .map(|column| column.base_size)
+                .collect(),
+            inherited_gap_size: Self::subgrid_gap_in_parent_tracks(item.column, item.column_span, &self.column_gaps),
+            gutter_size: self.gutter_size(Axis::Column),
+            track_gutter_size: self.track_gutter_size(Axis::Column),
+            frame: self.run.pass.frame,
+            columns_are_reversed: self.tracks_are_reversed(Axis::Column),
+        };
+        let measurements = self.subgrid_measurements();
+        if let Some(result) = measurements
+            .borrow()
+            .baseline_probes
+            .get(&item.box_)
+            .and_then(|probes| probes.iter().find(|(measured_key, _)| *measured_key == key))
+            .map(|(_, result)| *result)
+        {
+            return result;
+        }
+
+        let result = self.measure_subgrid(item, |context, run| {
+            context.inherits_resolved_parent_columns = true;
+            context.container_cells.set(root_cells);
+            let mut input = LayoutInput::new(
+                AvailableSpace {
+                    inline_size,
+                    block_size: probe_block_size.map_or(AvailableSize::Indefinite, AvailableSize::definite),
+                },
+                constraints,
+                ParticipationInParentFormattingContext::Item,
+            );
+            input.sizing.root_is_measured_for_its_content_block_size = probe_block_size.is_none();
+            context.run(run, input);
+            (
+                context.automatic_content_block_size(),
+                context.derived_baselines_of_root_box(),
+            )
+        });
+        measurements
+            .borrow_mut()
+            .baseline_probes
+            .entry(item.box_)
+            .or_default()
+            .push((key, result));
+        result
+    }
+
     /// The distance from the start of the item's grid area to its alignment baseline, as the item would be laid out at
     /// the start of its area once the columns are sized.
     fn item_row_baseline_for_track_sizing(&self, item: GridItem) -> CssPixels {
@@ -5876,6 +5995,8 @@ impl<'pass> GridFormattingContext<'pass> {
         };
         let (measured_content_block_size, content_baselines) = if is_orthogonal {
             (self.min_content_size(item, Axis::Row), DerivedBaselines::default())
+        } else if self.grid_item_is_column_only_subgrid(item) {
+            self.probe_column_subgrid_baselines(item, probe_block_size, constraints)
         } else {
             self.sizing().measure_content_block_size_and_baselines(
                 item.box_,

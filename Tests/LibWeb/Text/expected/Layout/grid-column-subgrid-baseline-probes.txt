@@ -1,0 +1,7 @@
+subgrid: row 130, baselines 61, 61
+explicit: row 130, baselines 61, 61
+subgrid-leader: row 175, baselines 81, 81
+explicit-leader: row 175, baselines 81, 81
+subgrid-fixed: row 127.5, baselines 63.5, 63.5
+explicit-fixed: row 127.5, baselines 63.5, 63.5
+subgrid-deep: row 130, baselines 61, 61

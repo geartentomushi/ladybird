@@ -123,6 +123,11 @@ Status tags:
 - **Why it existed**: Row sizing measured the items as auto-height, even when their used heights positioned their contents differently.
 - **Fix**: Measured their baselines at the definite content height, applying min/max height and box sizing.
 
+### Column subgrid baseline probes *(Active)*
+- **Issue**: A baseline-aligned column subgrid could make its parent row too short or too tall.
+- **Why it existed**: The row-sizing baseline probe laid out the subgrid without the parent columns it inherits.
+- **Fix**: Measured its baseline with the parent grid's resolved columns.
+
 ### [PR #40](https://github.com/geartentomushi/ladybird/pull/40) — Improve short final lines with `text-wrap: pretty` *(Active)*
 - **Issue**: Paragraphs using `text-wrap: pretty` still ended with abrupt, very short last lines.
 - **Why it existed**: Ladybird understood the CSS `text-wrap: pretty` setting but used its normal greedy line-wrapping rules.
