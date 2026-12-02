@@ -285,7 +285,15 @@ jobs:
           path: reports
           merge-multiple: true
 
+      - name: Check for WPT regression candidates
+        id: wpt-candidates
+        shell: bash
+        run: |
+          python3 Meta/nightly_wpt_confirmation.py --baseline baseline --reports reports --output confirmation \
+            --check-only --seed-wpt-regression="$SEED_WPT_REGRESSION" >> "$GITHUB_OUTPUT"
+
       - name: Download candidate WPT runtime
+        if: steps.wpt-candidates.outputs.has-candidates == 'true'
         id: candidate-runtime
         continue-on-error: true
         uses: actions/download-artifact@v8
@@ -351,7 +359,7 @@ jobs:
             --candidate-runtime "$WPT_CANDIDATE_RUNTIME" --seed-wpt-regression="$SEED_WPT_REGRESSION" "${rerun_args[@]}"
 
       - uses: actions/upload-artifact@v7
-        if: steps.wpt-confirmation.outputs.candidate != ''
+        if: steps.wpt-candidates.outputs.has-candidates == 'false' || steps.wpt-confirmation.outputs.candidate != ''
         with:
           name: nightly-wpt-confirmation
           path: confirmation/wpt-reruns.json
