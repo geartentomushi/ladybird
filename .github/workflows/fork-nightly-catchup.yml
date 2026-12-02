@@ -1,0 +1,64 @@
+name: Fork Nightly Catch-up
+
+on:
+  schedule:
+    - cron: '47 * * * *'
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  actions: write
+  contents: read
+
+concurrency:
+  group: fork-nightly-catchup
+  cancel-in-progress: false
+
+jobs:
+  catch-up:
+    if: github.repository == 'geartentomushi/ladybird' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Dispatch a missed nightly
+        uses: actions/github-script@v9
+        with:
+          script: |
+            const now = new Date();
+            const anchor = new Date(now);
+            anchor.setUTCHours(3, 17, 0, 0);
+            if (now.getTime() < anchor.getTime() + 30 * 60_000) {
+              anchor.setUTCDate(anchor.getUTCDate() - 1);
+            }
+            core.info(`Trigger: ${context.eventName}; checking the ${anchor.toISOString()} slot.`);
+
+            const workflow = { ...context.repo, workflow_id: "fork-nightly.yml" };
+            const listRuns = async () => {
+              const { data: { workflow_runs } } = await github.rest.actions.listWorkflowRuns({
+                ...workflow, branch: "master", per_page: 20,
+              });
+              return workflow_runs;
+            };
+            const coversSlot = run => Date.parse(run.created_at) >= anchor.getTime() && run.conclusion !== "cancelled";
+            const runs = await listRuns();
+            const existingRun = runs.find(coversSlot);
+            if (existingRun) {
+              core.info(`Run ${existingRun.id} (${existingRun.event}) already covers the slot.`);
+              return;
+            }
+
+            await github.rest.actions.createWorkflowDispatch({ ...workflow, ref: "master" });
+            core.info("Dispatched fork-nightly.yml on master.");
+
+            const previousRunIds = new Set(runs.map(run => run.id));
+            for (let attempt = 0; attempt <= 12; ++attempt) {
+              if (attempt > 0) await new Promise(resolve => setTimeout(resolve, 5_000));
+              const dispatchedRun = (await listRuns()).find(run =>
+                run.event === "workflow_dispatch" && !previousRunIds.has(run.id) && coversSlot(run));
+              if (dispatchedRun) {
+                core.info(`Run ${dispatchedRun.id} is now visible.`);
+                return;
+              }
+            }
+            core.setFailed("The dispatched nightly did not appear in the run list within 60 seconds.");
