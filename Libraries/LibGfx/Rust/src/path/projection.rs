@@ -6,10 +6,99 @@
 
 use super::Path;
 use super::curves::{Curve, Point};
+use super::geometry::Segment;
 use super::hit_test::{curve_point, for_each_filled_segment, parameter_at};
 use super::offset_projection::project_offset;
 use crate::paint_enums::WindingRule;
+use std::collections::HashMap;
 use std::mem::size_of;
+
+fn directed_segment_key(segment: Segment) -> [u32; 10] {
+    let mut key = [0; 10];
+    key[0] = match segment {
+        Segment::Line(_) => 0,
+        Segment::Quad(_) => 1,
+        Segment::Conic(_, weight) => {
+            key[1] = weight.to_bits();
+            2
+        }
+        Segment::Cubic(_) => 3,
+    };
+    for (i, point) in segment.points().iter().enumerate() {
+        key[2 * i + 2] = (point.x + 0.0).to_bits();
+        key[2 * i + 3] = (point.y + 0.0).to_bits();
+    }
+    key
+}
+
+fn block_curve_key(segment: Segment) -> [u32; 6] {
+    let key = directed_segment_key(segment);
+    [key[0], key[1], key[3], key[5], key[7], key[9]]
+}
+
+fn inline_control_order(a: Segment, b: Segment) -> std::cmp::Ordering {
+    a.points()
+        .iter()
+        .map(|p| p.x)
+        .zip(b.points().iter().map(|p| p.x))
+        .map(|(a, b)| a.total_cmp(&b))
+        .find(|ordering| !ordering.is_eq())
+        .unwrap_or(std::cmp::Ordering::Equal)
+}
+
+fn inline_controls_at_most(a: Segment, b: Segment) -> bool {
+    a.points().iter().zip(b.points()).all(|(a, b)| a.x <= b.x)
+}
+
+#[derive(Debug, PartialEq, Clone, Copy)]
+struct DiagonalBounds {
+    difference: [f64; 2],
+    sum: [f64; 2],
+}
+
+impl DiagonalBounds {
+    fn for_curve(curve: &Curve) -> Self {
+        if !convex_control_bounds(curve) {
+            return Self {
+                difference: [f64::NEG_INFINITY, f64::INFINITY],
+                sum: [f64::NEG_INFINITY, f64::INFINITY],
+            };
+        }
+        // Polynomial Béziers and nonnegative-weight conics stay within
+        // the convex hull of their control points in every direction.
+        let extent = |coordinate: fn(Point) -> f64| {
+            let mut values = curve.control_points().iter().copied().map(coordinate);
+            let first = values.next().unwrap();
+            let (low, high) = values.fold((first, first), |(low, high), v| (low.min(v), high.max(v)));
+            [low.next_down(), high.next_up()]
+        };
+        Self {
+            difference: extent(|p| p.x - p.y),
+            sum: extent(|p| p.x + p.y),
+        }
+    }
+
+    fn include(&mut self, other: Self) {
+        self.difference[0] = self.difference[0].min(other.difference[0]);
+        self.difference[1] = self.difference[1].max(other.difference[1]);
+        self.sum[0] = self.sum[0].min(other.sum[0]);
+        self.sum[1] = self.sum[1].max(other.sum[1]);
+    }
+
+    fn inline_bounds(self, start: f64, end: f64, margin: f64) -> [f64; 2] {
+        // A disk contributes at most r * sqrt(2) to either diagonal.
+        // Intersect the expanded diagonal slabs with the line's block range.
+        let reach = (margin * std::f64::consts::SQRT_2).next_up();
+        [
+            ((self.difference[0] + start).max(self.sum[0] - end).next_down() - reach).next_down(),
+            ((self.difference[1] + end).min(self.sum[1] - start).next_up() + reach).next_up(),
+        ]
+    }
+}
+
+fn convex_control_bounds(curve: &Curve) -> bool {
+    !matches!(curve, Curve::Conic(_, weight) if !weight.is_finite() || *weight < 0.0)
+}
 
 #[derive(Debug, PartialEq)]
 struct Piece {
@@ -20,6 +109,10 @@ struct Piece {
     last: Point,
     subtree_high: f64,
     subtree_inline: [f64; 2],
+    diagonals: Option<(DiagonalBounds, DiagonalBounds)>,
+    multiplicity: i64,
+    margin_dominated: bool,
+    subtree_margin_dominated: bool,
 }
 
 fn disk_inline_reach(margin: f64, distance: f64) -> f64 {
@@ -28,6 +121,14 @@ fn disk_inline_reach(margin: f64, distance: f64) -> f64 {
 }
 
 impl Piece {
+    fn winding(&self) -> i64 {
+        if self.first.y < self.last.y {
+            self.multiplicity
+        } else {
+            -self.multiplicity
+        }
+    }
+
     fn parameter_at_y(&self, y: f64) -> f64 {
         if self.first.y == self.last.y {
             return self.from;
@@ -98,6 +199,7 @@ pub struct PathProjection {
     pieces: Vec<Piece>,
     boundaries: Vec<f64>,
     bounds: [f64; 4],
+    control_inline: [f64; 2],
     fill_rule: WindingRule,
     margin: f64,
 }
@@ -125,8 +227,21 @@ impl PathProjection {
         let mut boundaries = Vec::new();
         let mut left = f64::INFINITY;
         let mut right = f64::NEG_INFINITY;
-        for_each_filled_segment(&path.geometry, |segment| {
+        let mut control_inline = [f64::INFINITY, f64::NEG_INFINITY];
+        let mut append_segment = |segment, multiplicity, margin_dominated| {
             let curve = Curve::from_segment(&segment);
+            let diagonals = (margin > 0.0).then(|| {
+                if convex_control_bounds(&curve) {
+                    for point in curve.control_points() {
+                        control_inline[0] = control_inline[0].min(point.x);
+                        control_inline[1] = control_inline[1].max(point.x);
+                    }
+                } else {
+                    control_inline = [f64::NEG_INFINITY, f64::INFINITY];
+                }
+                let bounds = DiagonalBounds::for_curve(&curve);
+                (bounds, bounds)
+            });
             let mut parameters = curve.turning_parameters(|point| point.y);
             parameters.extend(curve.turning_parameters(|point| point.x));
             parameters.push(0.0);
@@ -153,9 +268,50 @@ impl PathProjection {
                     last,
                     subtree_high: first.y.max(last.y),
                     subtree_inline: [first.x.min(last.x), first.x.max(last.x)],
+                    diagonals,
+                    multiplicity,
+                    margin_dominated,
+                    subtree_margin_dominated: margin_dominated,
                 });
             }
-        });
+        };
+        if margin > 0.0 {
+            let mut indices = HashMap::new();
+            let mut segments = Vec::<(Segment, i64)>::new();
+            for_each_filled_segment(&path.geometry, |segment| {
+                let count = segments.len();
+                let index = *indices.entry(directed_segment_key(segment)).or_insert(count);
+                if index == count {
+                    segments.push((segment, 1));
+                } else {
+                    segments[index].1 += 1;
+                }
+            });
+            // Segments with identical block coordinates and weights share a
+            // parameterization in y. Componentwise x bounds on their control
+            // points hold at every parameter by nonnegative Bézier weights.
+            let mut extrema = HashMap::new();
+            for &(segment, _) in &segments {
+                let (left, right) = extrema.entry(block_curve_key(segment)).or_insert((segment, segment));
+                if inline_control_order(segment, *left).is_lt() {
+                    *left = segment;
+                }
+                if inline_control_order(segment, *right).is_gt() {
+                    *right = segment;
+                }
+            }
+            for (segment, multiplicity) in segments {
+                let (left, right) = extrema[&block_curve_key(segment)];
+                let margin_dominated = convex_control_bounds(&Curve::from_segment(&segment))
+                    && directed_segment_key(segment) != directed_segment_key(left)
+                    && directed_segment_key(segment) != directed_segment_key(right)
+                    && inline_controls_at_most(left, segment)
+                    && inline_controls_at_most(segment, right);
+                append_segment(segment, multiplicity, margin_dominated);
+            }
+        } else {
+            for_each_filled_segment(&path.geometry, |segment| append_segment(segment, 1, false));
+        }
         boundaries.sort_by(f64::total_cmp);
         boundaries.dedup();
         let bounds = [left - margin, *boundaries.first()?, right + margin, *boundaries.last()?];
@@ -170,6 +326,7 @@ impl PathProjection {
             pieces,
             boundaries,
             bounds,
+            control_inline,
             fill_rule,
             margin,
         })
@@ -195,6 +352,10 @@ impl PathProjection {
                 piece.subtree_high = piece.subtree_high.max(child.subtree_high);
                 piece.subtree_inline[0] = piece.subtree_inline[0].min(child.subtree_inline[0]);
                 piece.subtree_inline[1] = piece.subtree_inline[1].max(child.subtree_inline[1]);
+                if let (Some((_, bounds)), Some((_, child_bounds))) = (&mut piece.diagonals, child.diagonals) {
+                    bounds.include(child_bounds);
+                }
+                piece.subtree_margin_dominated &= child.subtree_margin_dominated;
             }
         }
     }
@@ -218,15 +379,20 @@ impl PathProjection {
     pub fn inline_edges(&self, clip_left: f64, clip_right: f64, start: f64, end: f64) -> Option<(f64, f64)> {
         let mut edges = (f64::INFINITY, f64::NEG_INFINITY);
         if self.margin > 0.0 {
+            // With every edge center inside the clip, a pointwise extremal
+            // curve also bounds each center's dilated contribution after
+            // clipping. Filled intervals then cannot extend past the edges.
+            let clip_contains_centers = clip_left <= self.control_inline[0] && self.control_inline[1] <= clip_right;
             Self::include_margin_edges(
                 &self.pieces,
                 [clip_left, clip_right],
                 [start, end],
                 self.margin,
                 &mut edges,
+                clip_contains_centers,
             );
-            if edges == (clip_left, clip_right) {
-                return Some(edges);
+            if clip_contains_centers || edges == (clip_left, clip_right) {
+                return (edges.0 <= edges.1).then_some(edges);
             }
         }
         if let Some((left, right)) = self.fill_inline_edges(clip_left, clip_right, start, end) {
@@ -241,24 +407,31 @@ impl PathProjection {
         [start, end]: [f64; 2],
         margin: f64,
         edges: &mut (f64, f64),
+        clip_contains_centers: bool,
     ) {
         let (lower, rest) = pieces.split_at(pieces.len() / 2);
         let Some((piece, upper)) = rest.split_first() else {
             return;
         };
+        if clip_contains_centers && piece.subtree_margin_dominated {
+            return;
+        }
         let distance_from_band = |low: f64, high: f64| (start - high).max(low - end).max(0.0);
         // The nearest block distance gives an upper bound on every disk's inline reach in the subtree.
-        let may_improve = |[left, right]: [f64; 2], distance, (best_left, best_right)| {
+        let may_improve = |[left, right]: [f64; 2], diagonals: DiagonalBounds, distance, (best_left, best_right)| {
             if distance > margin {
                 return false;
             }
             let reach = disk_inline_reach(margin, distance);
-            let left = (left - reach).max(clip_left);
-            let right = (right + reach).min(clip_right);
+            let [diagonal_left, diagonal_right] = diagonals.inline_bounds(start, end, margin);
+            let left = (left - reach).max(clip_left).max(diagonal_left);
+            let right = (right + reach).min(clip_right).min(diagonal_right);
             left <= right && (left < best_left || right > best_right)
         };
+        let (diagonals, subtree_diagonals) = piece.diagonals.unwrap();
         if !may_improve(
             piece.subtree_inline,
+            subtree_diagonals,
             distance_from_band(pieces[0].y_range().0, piece.subtree_high),
             *edges,
         ) {
@@ -266,8 +439,10 @@ impl PathProjection {
         }
         let (low, high) = piece.y_range();
         let (a, b) = (piece.first.x, piece.last.x);
-        if ((start == end || low != end + margin) && high != start - margin)
-            && may_improve([a.min(b), a.max(b)], distance_from_band(low, high), *edges)
+        if !(clip_contains_centers && piece.margin_dominated)
+            && (start == end || low != end + margin)
+            && high != start - margin
+            && may_improve([a.min(b), a.max(b)], diagonals, distance_from_band(low, high), *edges)
         {
             let (a, b) = piece.offset_edges(start, end, margin);
             let (a, b) = (a.max(clip_left), b.min(clip_right));
@@ -283,7 +458,7 @@ impl PathProjection {
             [upper, lower]
         };
         for child in near {
-            Self::include_margin_edges(child, clip, band, margin, edges);
+            Self::include_margin_edges(child, clip, band, margin, edges, clip_contains_centers);
         }
     }
 
@@ -342,7 +517,7 @@ impl PathProjection {
             Self::for_each_overlapping_piece(&self.pieces, middle, middle, &mut |piece| {
                 let (low, high) = piece.y_range();
                 if low <= middle && middle < high && piece.x_at(middle) > x {
-                    winding += if piece.first.y < piece.last.y { 1 } else { -1 };
+                    winding += piece.winding();
                 }
             });
             return self.is_filled(winding);
@@ -354,7 +529,7 @@ impl PathProjection {
         Self::for_each_overlapping_piece(&self.pieces, start, end, &mut |piece| {
             let (low, high) = piece.y_range();
             if low < high && high > start && (low < end || start == end) && piece.x_at(low.max(start)) > x {
-                let winding = if piece.first.y < piece.last.y { 1 } else { -1 };
+                let winding = piece.winding();
                 events.extend([(low, winding), (high, -winding)]);
             }
         });
@@ -434,6 +609,48 @@ mod tests {
             assert_eq!(projection.inline_edges(0.0, 40.0, start, end), exhaustive);
         }
         assert_eq!(projection.inline_edges(15.0, 15.0, 20.0, 20.0), Some((15.0, 15.0)));
+    }
+
+    #[test]
+    fn diagonal_bound_keeps_the_inline_extent_correlated_with_block_distance() {
+        let curve = Curve::Quad([Point::new(10.0, 0.0), Point::new(15.0, 5.0), Point::new(30.0, 20.0)]);
+        let bounds = DiagonalBounds::for_curve(&curve).inline_bounds(10.0, 10.0, 5.0);
+        let reach = 5.0 * std::f64::consts::SQRT_2;
+        assert!(bounds[0] <= 20.0 - reach && bounds[0] > 20.0 - reach - 1e-12);
+        assert!(bounds[1] >= 20.0 + reach && bounds[1] < 20.0 + reach + 1e-12);
+    }
+
+    #[test]
+    fn repeated_margin_segments_share_geometry_but_keep_their_winding() {
+        let mut path = Path::new();
+        for _ in 0..2 {
+            path.move_to(FloatPoint { x: -10.0, y: 0.0 });
+            path.line_to(FloatPoint { x: 110.0, y: 0.0 });
+            path.line_to(FloatPoint { x: 110.0, y: 100.0 });
+            path.line_to(FloatPoint { x: -10.0, y: 100.0 });
+            path.close();
+        }
+        for (rule, expected) in [(WindingRule::EvenOdd, None), (WindingRule::Nonzero, Some((0.0, 100.0)))] {
+            let projection = PathProjection::with_margin(&path, rule, 0.0, 100.0, 5.0).unwrap();
+            assert_eq!(projection.pieces.len(), 4);
+            assert_eq!(projection.inline_edges(0.0, 100.0, 50.0, 51.0), expected);
+            assert_eq!(projection.inline_edges(0.0, 100.0, 1.0, 2.0), Some((0.0, 100.0)));
+        }
+    }
+
+    #[test]
+    fn aligned_margin_curves_can_only_be_skipped_when_the_clip_contains_the_centers() {
+        let point = |x, y| FloatPoint { x, y };
+        let mut path = Path::new();
+        for x in [10.0, 20.0, 30.0] {
+            path.move_to(point(x, 0.0));
+            path.quadratic_bezier_curve_to(point(x + 2.0, 10.0), point(x, 20.0));
+            path.close();
+        }
+        let projection = PathProjection::with_margin(&path, WindingRule::Nonzero, 0.0, 20.0, 2.0).unwrap();
+        assert!(projection.pieces.iter().any(|piece| piece.margin_dominated));
+        assert_eq!(projection.inline_edges(0.0, 40.0, 10.0, 11.0), Some((8.0, 33.0)));
+        assert_eq!(projection.inline_edges(19.0, 21.5, 10.0, 11.0), Some((19.0, 21.5)));
     }
 
     #[test]
