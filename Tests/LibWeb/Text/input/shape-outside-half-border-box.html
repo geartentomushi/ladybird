@@ -16,7 +16,7 @@
                 section.appendChild(document.createElement("br"));
             }
             const left = section.getBoundingClientRect().left;
-            return [float.style.shapeOutside, Array.from(section.querySelectorAll("b"), b => b.getBoundingClientRect().left - left)];
+            return [float.style.shapeOutside, Array.from(section.querySelectorAll("b"), b => b.getBoundingClientRect().left - left), float, section.querySelectorAll("b")[1]];
         }
         const [keyword, half] = layout("half-border-box");
         const [, equivalent] = layout("inset(5px 15px 10px 20px round 30px 45px 25px 10px / 45px 55px 30px 20px) border-box");
@@ -25,5 +25,10 @@
         println(half.every((offset, i) => offset === equivalent[i]));
         println(combination);
         println(combined[5]);
+        const [, , float, line] = layout("half-border-box");
+        const before = line.getBoundingClientRect().left;
+        float.style.borderRadius = "0";
+        const after = line.getBoundingClientRect().left;
+        println(after > before);
     });
 </script>
