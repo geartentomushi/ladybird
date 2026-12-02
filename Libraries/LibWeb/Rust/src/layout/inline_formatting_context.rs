@@ -2088,8 +2088,11 @@ impl<'context> InlineFormattingContext<'context> {
         block_start: CssPixels,
         block_end: CssPixels,
     ) -> SpaceUsedByFloats {
-        self.parent
-            .line_wrapping_intrusions(self.containing_block_rect_for_float_intrusions(), block_start, block_end)
+        self.parent.line_wrapping_intrusions(
+            self.containing_block_rect_for_float_intrusions(),
+            block_start,
+            block_end,
+        )
     }
 
     pub(crate) fn available_space_for_float(
@@ -2163,12 +2166,13 @@ impl<'context> InlineFormattingContext<'context> {
     pub(crate) fn next_line_wrap_band_block_start_after(
         &self,
         block_offset: CssPixels,
-        require_shape: bool,
+        require_shape_before: Option<CssPixels>,
     ) -> Option<CssPixels> {
         let containing_block_offset_in_root = self.content_box_position_in_bfc_root().y;
-        let next = self
-            .parent
-            .next_line_wrap_band_block_start_after(containing_block_offset_in_root + block_offset, require_shape);
+        let next = self.parent.next_line_wrap_band_block_start_after(
+            containing_block_offset_in_root + block_offset,
+            require_shape_before.map(|block_end| containing_block_offset_in_root + block_end),
+        );
         next.map(|next| next - containing_block_offset_in_root)
     }
 

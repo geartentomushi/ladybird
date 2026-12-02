@@ -2641,12 +2641,27 @@ impl<'pass> BlockFormattingContext<'pass> {
     pub(crate) fn next_line_wrap_band_block_start_after(
         &self,
         block_offset_in_root: CssPixels,
-        require_shape: bool,
+        require_shape_before_in_root: Option<CssPixels>,
     ) -> Option<CssPixels> {
         if let Some(bands) = self.line_wrap_bands.borrow().as_ref() {
             self.note_float_read_from(block_offset_in_root);
+            if let Some(block_end) = require_shape_before_in_root
+                && !self.floats.borrow().iter().rev().any(|floating_box| {
+                    let Some(rect) = floating_box.line_wrap_rect_in_root_coordinate_space else {
+                        return false;
+                    };
+                    let adjustment =
+                        self.block_offset_adjustment_from_pending_ancestor_block_start_margins(floating_box.box_);
+                    rect.width >= CssPixels::default()
+                        && rect.height > CssPixels::default()
+                        && rect.y + adjustment < block_end
+                        && rect.bottom() + adjustment > block_offset_in_root
+                })
+            {
+                return None;
+            }
             Self::next_band_block_start_after(bands, block_offset_in_root)
-        } else if require_shape {
+        } else if require_shape_before_in_root.is_some() {
             None
         } else {
             self.next_float_band_block_start_after(block_offset_in_root)
@@ -4995,10 +5010,12 @@ impl<'pass> BlockFormattingContext<'pass> {
                 )
             };
             if let Some((rect, bands)) = marker_wrap_bands
-                && let Some(first_line) = children_summary
-                    .lines
-                    .as_ref()
-                    .and_then(|lines| lines.line_boxes.iter().find(|line| line.counts_toward_widows_and_orphans()))
+                && let Some(first_line) = children_summary.lines.as_ref().and_then(|lines| {
+                    lines
+                        .line_boxes
+                        .iter()
+                        .find(|line| line.counts_toward_widows_and_orphans())
+                })
             {
                 let block_start = rect.y + first_line.block_start;
                 let block_end = rect.y + first_line.block_end - first_line.clearance_block_length;

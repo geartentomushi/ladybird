@@ -387,8 +387,10 @@ impl<'builder, 'context> LineBuilder<'builder, 'context> {
                 });
             let next_band = (!first_in_sequence || retrying_empty_line)
                 .then(|| {
-                    self.context()
-                        .next_line_wrap_band_block_start_after(self.current_block_offset, first_in_sequence)
+                    self.context().next_line_wrap_band_block_start_after(
+                        self.current_block_offset,
+                        first_in_sequence.then(|| self.current_block_offset + self.line_block_size_for_float_queries()),
+                    )
                 })
                 .flatten();
             if let Some(next) = next_band {
