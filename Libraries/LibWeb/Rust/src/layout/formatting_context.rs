@@ -1028,6 +1028,12 @@ impl From<DerivedBaselines> for CachedBaselines {
 }
 
 impl CachedBaselines {
+    pub(crate) fn heap_size(&self, sizer: &mut crate::heap_size::HeapSizer) -> usize {
+        self.alphabetic_adjustment
+            .as_ref()
+            .map_or(0, |offset| sizer.arc_shallow(offset))
+    }
+
     pub(crate) fn derive(&self) -> DerivedBaselines {
         let coordinate = |index: usize| (self.present & (1 << index) != 0).then(|| self.coordinates[index]);
         DerivedBaselines {
@@ -4511,6 +4517,21 @@ mod baseline_tests {
     use crate::layout::layout_node_arena::LayoutNodeArena;
     use crate::layout::node_data::{NodeConstructionFacts, NodeKind};
     use crate::layout::run_state::LayoutScratch;
+
+    #[test]
+    fn cached_alphabetic_offsets_are_counted_once() {
+        use crate::heap_size::{ARC_HEADER_BYTES, HeapSizer};
+        let central = DerivedBaselines::new(Some(CssPixels::from_integer(10)), None, None);
+        let alphabetic = DerivedBaselines::new(Some(CssPixels::from_integer(16)), None, None);
+        let cached = CachedBaselines::from(central.with_alphabetic_baselines(alphabetic));
+        let mut sizer = HeapSizer::default();
+        assert_eq!(CachedBaselines::from(central).heap_size(&mut sizer), 0);
+        assert_eq!(
+            cached.heap_size(&mut sizer),
+            ARC_HEADER_BYTES + size_of::<AlphabeticBaselines>()
+        );
+        assert_eq!(cached.clone().heap_size(&mut sizer), 0);
+    }
 
     #[test]
     fn block_derivation_preserves_flex_last_baseline() {

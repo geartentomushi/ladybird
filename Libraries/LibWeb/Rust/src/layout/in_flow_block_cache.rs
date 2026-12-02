@@ -141,6 +141,7 @@ impl InFlowBlockCacheStore {
                         return 0;
                     }
                     shallow
+                        + entry.baselines.heap_size(sizer)
                         + crate::heap_size::vec_bytes(&entry.floats_placed_by_contents)
                         + crate::heap_size::small_vec_bytes(&entry.floats_read_by_contents.floats_in_reach)
                 })
