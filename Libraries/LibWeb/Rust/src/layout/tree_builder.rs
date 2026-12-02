@@ -1899,7 +1899,7 @@ impl crate::layout::tree_plan::table_fixup::TableFixupTree for TreeBuilderHost<'
             .expect("text was just refreshed")
             .text
             .iter()
-            .all(|unit| matches!(unit, 0x09..=0x0d | 0x20))
+            .all(|&unit| line_box_fragment::is_ascii_space(unit))
     }
 
     fn remove(&mut self, nodes: &[LayoutNode]) {

@@ -13,7 +13,7 @@ pub(crate) const GLYPH_TEXT_TYPE_LTR: u8 = 3;
 pub(crate) const GLYPH_TEXT_TYPE_RTL: u8 = 4;
 
 pub(crate) fn is_ascii_space(code_unit: u16) -> bool {
-    matches!(code_unit, 0x09..=0x0d | 0x20)
+    matches!(code_unit, 0x09 | 0x0a | 0x0c | 0x0d | 0x20)
 }
 
 #[derive(Clone, Debug, PartialEq)]
