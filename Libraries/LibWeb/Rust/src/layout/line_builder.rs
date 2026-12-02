@@ -2157,6 +2157,9 @@ impl<'builder, 'context> LineBuilder<'builder, 'context> {
         // The minimum height consists of a minimum height above the baseline and a minimum depth below it, exactly as
         // if each line box starts with a zero-width inline box with the element's font and line height properties.
         let has_strut = self.line_has_strut_of_block_container(line_index, &text);
+        if has_strut {
+            want_first_available_font_load(containing_style);
+        }
         // FIXME: The strut belongs on the baseline in a vertical line too, but that's the central baseline there, which
         //        the layout bounds of text don't center on yet. So, it stays at the block start of the line box.
         let strut_start = if containing_style.writing_mode() == writing_mode::HORIZONTAL_TB {
@@ -2594,6 +2597,7 @@ impl TextLayoutBounds {
     }
 
     pub(crate) fn new(style: StyleValues, font: Option<&libgfx_rust::font::FontHandle>) -> Self {
+        want_first_available_font_load(style);
         let mut bounds = Self::with_leading(style.font_ascent(), style.font_descent(), style.line_height());
         // When its computed line-height is normal, the layout bounds of an inline box encloses all its glyphs, going
         // from the highest A to the deepest D. (Note that glyphs in a single box can come from different fonts and
@@ -2631,4 +2635,12 @@ pub(crate) fn font_metric_in_whole_pixels(metric: f32) -> CssPixels {
 /// it leaves out the font's line gap.
 pub(crate) fn content_area_block_size(style: StyleValues) -> CssPixels {
     font_metric_in_whole_pixels(style.font_ascent()) + font_metric_in_whole_pixels(style.font_descent())
+}
+
+/// https://drafts.csswg.org/css-fonts-4/#first-available-font
+/// The layout bounds of a box and the strut of a line have the metrics of the box's first available font, so they use
+/// the face that becomes that font once it loads even when no text of the box is shaped with it. The document requests
+/// its load once the pass ends, as it does those a code point wants.
+fn want_first_available_font_load(style: StyleValues) {
+    style.frozen_font_list().want_first_available_font_load();
 }
