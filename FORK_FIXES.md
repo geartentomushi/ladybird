@@ -276,7 +276,7 @@ Status tags:
 - **Why it existed**: Newly started image requests inside an already-loaded iframe still incremented the ancestor's load-delay counter.
 - **Fix**: Stopped post-load iframe image fetches from delaying ancestor document load events.
 
-### [PR #PRNUM](https://github.com/geartentomushi/ladybird/pull/PRNUM) — Do not hang the page load when an iframe is reloaded mid-navigation *(Active)*
+### [PR #80](https://github.com/geartentomushi/ladybird/pull/80) — Do not hang the page load when an iframe is reloaded mid-navigation *(Active)*
 - **Issue**: A page whose iframe called `location.reload()` while the iframe was still loading (for example a hidden `loading="lazy"` iframe, as in WPT `iframe-loading-lazy-reload-location-reload.html`) could stay stuck in `readyState` "interactive" and never fire its `load` event.
 - **Why it existed**: Two races. A reload that won over the iframe's navigation dropped it without telling the iframe to stop holding up the parent's load event. A reload that lost to a newer navigation still repopulated the old document, which could cancel the newer navigation's response mid-load so it never finished.
 - **Fix**: A reload that supersedes a navigation now releases that navigation's hold on the parent's load event, and a reload that a newer navigation has overtaken leaves that iframe alone instead of repopulating its document.
