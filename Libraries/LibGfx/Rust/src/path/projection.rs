@@ -146,7 +146,7 @@ impl PathProjection {
     pub fn inline_edges(&self, clip_left: f64, clip_right: f64, start: f64, end: f64) -> Option<(f64, f64)> {
         let mut left = f64::INFINITY;
         let mut right = f64::NEG_INFINITY;
-        let (mut checked_left_height, mut checked_right_height) = (None, None);
+        let (mut left_heights, mut right_heights) = (Vec::new(), Vec::new());
         Self::for_each_overlapping_piece(&self.pieces, start, end, &mut |piece| {
             let (low, high) = piece.y_range();
             if high < start || low > end || (low == end && start < end) {
@@ -155,21 +155,11 @@ impl PathProjection {
             if low == high {
                 let min_x = piece.first.x.min(piece.last.x);
                 let max_x = piece.first.x.max(piece.last.x);
-                let occupied = |x| self.fills_at(x, low, false) || (low > start && self.fills_at(x, low, true));
-                if left > clip_left && min_x < clip_left && clip_left <= max_x && checked_left_height != Some(low) {
-                    checked_left_height = Some(low);
-                    if occupied(clip_left) {
-                        left = clip_left;
-                        right = right.max(clip_left);
-                    }
+                if min_x < clip_left && clip_left <= max_x && left_heights.last() != Some(&low) {
+                    left_heights.push(low);
                 }
-                if right < clip_right && min_x <= clip_right && clip_right < max_x && checked_right_height != Some(low)
-                {
-                    checked_right_height = Some(low);
-                    if occupied(clip_right) {
-                        right = clip_right;
-                        left = left.min(clip_right);
-                    }
+                if min_x <= clip_right && clip_right < max_x && right_heights.last() != Some(&low) {
+                    right_heights.push(low);
                 }
                 return;
             }
@@ -186,32 +176,64 @@ impl PathProjection {
             }
         });
 
-        // If no edge crosses a side of the clip, its occupancy is constant through this slice.
-        let middle = start.midpoint(end);
-        if self.bounds[0] < clip_left && left > clip_left && self.fills_at(clip_left, middle, false) {
+        if self.bounds[0] < clip_left && left > clip_left && self.fills_clip_side(clip_left, start, end, &left_heights)
+        {
             left = clip_left;
             right = right.max(left);
         }
-        if self.bounds[2] > clip_right && right < clip_right && self.fills_at(clip_right, middle, false) {
+        if self.bounds[2] > clip_right
+            && right < clip_right
+            && self.fills_clip_side(clip_right, start, end, &right_heights)
+        {
             right = clip_right;
             left = left.min(right);
         }
         (left <= right).then_some((left, right))
     }
 
-    fn fills_at(&self, x: f64, y: f64, before: bool) -> bool {
-        let mut winding = 0i64;
-        Self::for_each_overlapping_piece(&self.pieces, y, y, &mut |piece| {
+    fn fills_clip_side(&self, x: f64, start: f64, end: f64, heights: &[f64]) -> bool {
+        let middle = start.midpoint(end);
+        if heights.is_empty() {
+            let mut winding = 0;
+            Self::for_each_overlapping_piece(&self.pieces, middle, middle, &mut |piece| {
+                let (low, high) = piece.y_range();
+                if low <= middle && middle < high && piece.x_at(middle) > x {
+                    winding += if piece.first.y < piece.last.y { 1 } else { -1 };
+                }
+            });
+            return self.is_filled(winding);
+        }
+        let mut events = Vec::new();
+        // A nonhorizontal edge crossing this side would already have included
+        // it in the projection. Each remaining edge contributes to winding
+        // either throughout its overlap or not at all.
+        Self::for_each_overlapping_piece(&self.pieces, start, end, &mut |piece| {
             let (low, high) = piece.y_range();
-            let crosses = if before {
-                low < y && y <= high
-            } else {
-                low <= y && y < high
-            };
-            if crosses && piece.x_at(y) > x {
-                winding += if piece.first.y < piece.last.y { 1 } else { -1 };
+            if low < high && high > start && (low < end || start == end) && piece.x_at(low.max(start)) > x {
+                let winding = if piece.first.y < piece.last.y { 1 } else { -1 };
+                events.extend([(low, winding), (high, -winding)]);
             }
         });
+        events.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+        let mut events = events.into_iter().peekable();
+        let mut winding = 0i64;
+        let mut query = |y, include_before| {
+            while events.peek().is_some_and(|&(at, _)| at < y) {
+                winding += events.next().unwrap().1;
+            }
+            if include_before && y > start && self.is_filled(winding) {
+                return true;
+            }
+            while events.peek().is_some_and(|&(at, _)| at == y) {
+                winding += events.next().unwrap().1;
+            }
+            self.is_filled(winding)
+        };
+        let (lower, upper) = heights.split_at(heights.partition_point(|&height| height <= middle));
+        lower.iter().any(|&y| query(y, true)) || query(middle, false) || upper.iter().any(|&y| query(y, true))
+    }
+
+    fn is_filled(&self, winding: i64) -> bool {
         match self.fill_rule {
             WindingRule::Nonzero => winding != 0,
             WindingRule::EvenOdd => winding % 2 != 0,
@@ -223,6 +245,22 @@ impl PathProjection {
 mod tests {
     use super::*;
     use crate::geometry::FloatPoint;
+
+    #[test]
+    fn distinct_horizontal_crossings_preserve_fill_between_crossings() {
+        let mut path = Path::new();
+        for (top, bottom) in [(1.0, 2.0), (1.0, 2.0), (3.0, 4.0), (4.0, 5.0), (4.0, 5.0)] {
+            path.move_to(FloatPoint { x: -10.0, y: top });
+            path.line_to(FloatPoint { x: 10.0, y: top });
+            path.line_to(FloatPoint { x: 10.0, y: bottom });
+            path.line_to(FloatPoint { x: -10.0, y: bottom });
+            path.close();
+        }
+        let projection = PathProjection::new(&path, WindingRule::EvenOdd, 0.0, 10.0).unwrap();
+        assert_eq!(projection.inline_edges(-5.0, 5.0, 0.0, 10.0), Some((-5.0, 5.0)));
+        assert_eq!(projection.inline_edges(-5.0, 5.0, 0.0, 3.0), None);
+        assert_eq!(projection.inline_edges(-5.0, 5.0, 4.0, 10.0), None);
+    }
 
     #[test]
     fn coincident_horizontal_crossings_follow_the_fill_rule() {
