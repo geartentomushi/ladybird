@@ -1,0 +1,8 @@
+ideographic: 0, 0, 20, 40
+split: 0, 0, 20, 40
+en-space: 0, 0, 20, 40
+figure-space: 0, 0, 0, 0
+narrow-no-break-space: 0, 0, 0, 0
+separator-before-glue: 0, 0, 20, 20
+separator-before-space: 0, 0, 20, 40
+split-before-space: 0, 0, 20, 40

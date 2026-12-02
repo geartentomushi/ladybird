@@ -826,6 +826,16 @@ fn code_point_is_ascii_space(code_point: u32) -> bool {
     matches!(code_point, 0x09..=0x0d | 0x20)
 }
 
+fn break_spaces_adds_separator_break(before: u16, after: u32) -> bool {
+    // CSS Text tailors the break-after (BA) space separators, not the glue (GL) separators.
+    // https://drafts.csswg.org/css-text-4/#valdef-white-space-collapse-break-spaces
+    matches!(before, 0x1680 | 0x2000..=0x2006 | 0x2008..=0x200a | 0x205f | 0x3000)
+        && !matches!(
+            line_break_class(after),
+            line_break_class::GLUE | line_break_class::WORD_JOINER
+        )
+}
+
 fn is_interword_space(code_point: u32) -> bool {
     code_point == 0x0020 || code_point == 0x00a0
 }
@@ -961,16 +971,20 @@ pub(crate) fn soft_wrap_opportunity_between(
     line_break: u8,
     line_break_language: LineBreakLanguage,
     breaks_after_soft_hyphen: bool,
+    breaks_after_space_separators: bool,
 ) -> bool {
     let (Some(&last), Some(&first)) = (before.last(), after.first()) else {
         return false;
     };
+    let breaks_after_separator =
+        breaks_after_space_separators && break_spaces_adds_separator_break(last, code_point_at(after, 0));
     if last == SOFT_HYPHEN && !breaks_after_soft_hyphen && line_break != line_break::ANYWHERE {
         return false;
     }
     // NB: Whitespace gives its own soft wrap opportunities.
-    if (last <= 0x7f && code_point_is_ascii_space(u32::from(last)))
-        || (first <= 0x7f && code_point_is_ascii_space(u32::from(first)))
+    if !breaks_after_separator
+        && ((last <= 0x7f && code_point_is_ascii_space(u32::from(last)))
+            || (first <= 0x7f && code_point_is_ascii_space(u32::from(first))))
     {
         return false;
     }
@@ -1013,6 +1027,9 @@ pub(crate) fn soft_wrap_opportunity_between(
     //     none inside a grapheme cluster that spans two texts either.
     if GraphemeSegmenter::new(&text).next_boundary(boundary, true) != Some(boundary) {
         return false;
+    }
+    if breaks_after_separator {
+        return true;
     }
     LineBreaker::new(
         &text,
@@ -1220,7 +1237,7 @@ struct TextChunker<'text> {
     line_breaker: LineBreaker<'text>,
     font_variant_emoji: u8,
     should_collapse_whitespace: bool,
-    break_after_preserved_tabs: bool,
+    breaks_after_each_preserved_space: bool,
     should_wrap_lines: bool,
     should_respect_linebreaks: bool,
     next_forced_break: usize,
@@ -1266,7 +1283,7 @@ impl<'text> TextChunker<'text> {
                 inputs.white_space_collapse,
                 white_space_collapse::COLLAPSE | white_space_collapse::PRESERVE_BREAKS
             ),
-            break_after_preserved_tabs: inputs.white_space_collapse == white_space_collapse::BREAK_SPACES
+            breaks_after_each_preserved_space: inputs.white_space_collapse == white_space_collapse::BREAK_SPACES
                 && inputs.should_wrap_lines,
             should_wrap_lines: inputs.should_wrap_lines,
             should_respect_linebreaks: inputs.should_respect_linebreaks,
@@ -1336,7 +1353,16 @@ impl<'text> TextChunker<'text> {
     fn is_at_line_break_opportunity(&self) -> bool {
         self.should_wrap_lines
             && self.current_index >= self.grapheme_end
-            && self.line_breaker.is_at_line_break_opportunity(self.current_index)
+            && (self.breaks_after_space_separator()
+                || self.line_breaker.is_at_line_break_opportunity(self.current_index))
+    }
+
+    fn breaks_after_space_separator(&self) -> bool {
+        self.breaks_after_each_preserved_space
+            && self.current_index > 0
+            && self.current_index < self.text.len()
+            && self.current_index >= self.grapheme_end
+            && break_spaces_adds_separator_break(self.text[self.current_index - 1], self.current_code_point())
     }
 
     fn emoji_presentation_at(&self, code_unit_offset: usize, code_point: u32) -> EmojiPresentation {
@@ -1516,9 +1542,9 @@ impl<'text> TextChunker<'text> {
 
             while self.current_index < self.text.len() {
                 code_point = self.current_code_point();
-                let can_break_before_preserved_space = self.break_after_preserved_tabs
-                    && self.line_breaker.line_break == line_break::ANYWHERE
-                    && can_break_at_current_position;
+                let can_break_before_preserved_space = can_break_at_current_position
+                    && (self.line_breaker.line_break == line_break::ANYWHERE && self.breaks_after_each_preserved_space
+                        || self.breaks_after_space_separator());
 
                 if code_point == '\t' as u32 {
                     if let Some(chunk) = self.try_commit_chunk_at_cursor(&pending, can_break_before_preserved_space) {
@@ -1526,7 +1552,8 @@ impl<'text> TextChunker<'text> {
                     }
 
                     pending.broken_on_tab = true;
-                    self.current_index = tab_chunk_end(self.text, self.current_index, self.break_after_preserved_tabs);
+                    self.current_index =
+                        tab_chunk_end(self.text, self.current_index, self.breaks_after_each_preserved_space);
                     can_break_at_current_position = self.is_at_line_break_opportunity();
                 }
 
