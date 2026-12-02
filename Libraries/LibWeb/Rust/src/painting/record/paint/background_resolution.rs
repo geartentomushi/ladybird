@@ -29,7 +29,7 @@ use crate::painting::style_queries;
 use crate::painting::visual_context::node_values::{
     border_radii_data, mix_blend_mode_to_compositing_and_blending_operator,
 };
-use libgfx_rust::CompositingAndBlendingOperator;
+use libgfx_rust::{CompositingAndBlendingOperator, IntRect};
 
 #[derive(Clone, Copy)]
 pub(crate) struct LayerImageSource<'a> {
@@ -55,6 +55,7 @@ struct ComputedLayer<'a> {
     clip: u8,
     // False for a mask layer with mask-clip: no-clip, which isn't clipped to its box's curve.
     clip_follows_corners: bool,
+    no_clip: bool,
     clip_rect: Option<CssPixelRect>,
     origin: u8,
     origin_rect: Option<CssPixelRect>,
@@ -73,6 +74,7 @@ pub(crate) struct ResolvedBackgroundLayer<'a> {
     pub attachment: u8,
     pub clip: u8,
     pub clip_follows_corners: bool,
+    pub no_clip: bool,
     pub clip_rect: Option<CssPixelRect>,
     pub position_x: CssPixels,
     pub position_y: CssPixels,
@@ -420,6 +422,7 @@ fn computed_background_layers(style: ComputedValuesView<'_>, facts_owner: NodeSl
             clip: css_enums::keyword_to_background_box(keyword_of(cycled(&clip_items, index)))
                 .expect("computed background-clip holds a box keyword"),
             clip_follows_corners: true,
+            no_clip: false,
             clip_rect: None,
             origin: css_enums::keyword_to_background_box(keyword_of(cycled(&origin_items, index)))
                 .expect("computed background-origin holds a box keyword"),
@@ -492,6 +495,8 @@ fn computed_mask_layers(
     style: ComputedValuesView<'_>,
     facts_owner: NodeSlotId,
     svg_geometry: Option<SvgGeometry>,
+    foreign_object_viewport: Option<CssPixelRect>,
+    unclipped_area: Option<CssPixelRect>,
 ) -> Vec<ComputedLayer<'_>> {
     use css_enums::mix_blend_mode;
     let mask = style.mask();
@@ -520,6 +525,7 @@ fn computed_mask_layers(
         let PositionPayload { edge_x, edge_y } = &**position_payload;
         let clip_keyword = keyword_of(cycled(&clip_items, index));
         let origin_keyword = keyword_of(cycled(&origin_items, index));
+        let no_clip = unclipped_area.filter(|_| clip_keyword == css_enums::keyword::NO_CLIP);
         let (clip_rect, origin_rect) = svg_geometry.map_or((None, None), |geometry| {
             use css_enums::keyword as keywords;
             let clip = match clip_keyword {
@@ -539,12 +545,15 @@ fn computed_mask_layers(
             attachment: css_enums::background_attachment::SCROLL,
             blend_mode: mix_blend_mode::NORMAL,
             clip: mask_box_for_css_layout(clip_keyword),
-            // FIXME: A mask layer with mask-clip: no-clip shouldn't be clipped at all, but it's still clipped to the
-            //        border box's rectangle.
-            clip_follows_corners: clip_rect.is_none() && clip_keyword != css_enums::keyword::NO_CLIP,
-            clip_rect,
+            clip_follows_corners: clip_rect.is_none()
+                && no_clip.is_none()
+                && clip_keyword != css_enums::keyword::NO_CLIP,
+            no_clip: no_clip.is_some(),
+            clip_rect: no_clip.or(clip_rect),
             origin: mask_box_for_css_layout(origin_keyword),
-            origin_rect,
+            origin_rect: origin_rect
+                .or(foreign_object_viewport
+                    .filter(|_| no_clip.is_some() && origin_keyword == css_enums::keyword::VIEW_BOX)),
             position_x: edge_offset(edge_x.data()),
             position_y: edge_offset(edge_y.data()),
             repeat_x: *repeat_x,
@@ -616,6 +625,7 @@ fn resolve_layers<'a, O: Observer>(
                 attachment: 0,
                 clip: layer.clip,
                 clip_follows_corners: layer.clip_follows_corners,
+                no_clip: layer.no_clip,
                 clip_rect: layer.clip_rect,
                 position_x: CssPixels::from_raw(0),
                 position_y: CssPixels::from_raw(0),
@@ -820,6 +830,7 @@ fn resolve_layers<'a, O: Observer>(
             attachment: layer.attachment,
             clip: layer.clip,
             clip_follows_corners: layer.clip_follows_corners,
+            no_clip: layer.no_clip,
             clip_rect: layer.clip_rect,
             position_x,
             position_y,
@@ -933,6 +944,7 @@ pub(crate) fn resolve_mask_layers<'a, O: Observer>(
     recorder: &PaintRecorder<'_, O>,
     paintable: NodeSlotId,
     style: ComputedValuesView<'a>,
+    effect_rect: IntRect,
 ) -> ResolvedBackground<'a> {
     let svg_geometry = recorder
         .source
@@ -943,7 +955,29 @@ pub(crate) fn resolve_mask_layers<'a, O: Observer>(
         || absolute_border_box_rect(recorder.source, paintable),
         |geometry| svg_css_mask_area(style, geometry),
     );
-    let layers = computed_mask_layers(style, paintable, svg_geometry);
+    let unclipped_area = (svg_geometry.is_none() && style_queries::has_unclipped_mask_layer(style.mask())).then(|| {
+        let scale = recorder.converter.device_pixels_per_css_pixel();
+        let css = |pixels| CssPixels::nearest_value_for(f64::from(pixels) / scale);
+        CssPixelRect::new(
+            css(effect_rect.x),
+            css(effect_rect.y),
+            css(effect_rect.width),
+            css(effect_rect.height),
+        )
+    });
+    let foreign_object_viewport = if unclipped_area.is_some()
+        && recorder.source.node_kind_if_live(paintable) == Some(crate::layout::node_data::NodeKind::SVGForeignObjectBox)
+    {
+        std::iter::successors(recorder.source.node_parent_if_live(paintable), |&node| {
+            recorder.source.node_parent_if_live(node)
+        })
+        .filter_map(|node| crate::painting::paintable_geometry::committed_svg_geometry(recorder.source, node))
+        .find(|geometry| geometry.establishes_viewport)
+        .map(|geometry| css_pixel_rect_of(geometry.established_viewport_user_rect))
+    } else {
+        None
+    };
+    let layers = computed_mask_layers(style, paintable, svg_geometry, foreign_object_viewport, unclipped_area);
     resolve_layers(
         recorder,
         paintable,

@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<title>Unclipped CSS mask images</title>
+<link rel="match" href="../../expected/css/mask-no-clip-ref.html">
+<style>
+    body { margin: 0; }
+    div.mask, span.mask {
+        position: relative;
+        border-radius: 10px;
+        mask-image: linear-gradient(black, black);
+        mask-clip: no-clip;
+    }
+    div.mask { margin: 20px; width: 40px; height: 30px; }
+    .child {
+        position: absolute;
+        top: -10px;
+        left: -10px;
+        width: 60px;
+        height: 50px;
+        background: green;
+    }
+    .line { margin: 30px 20px 20px; height: 40px; line-height: 40px; }
+    .line > .mask { font: 20px/40px monospace; }
+    .line .child { top: 0; }
+    foreignObject {
+        overflow: visible;
+        mask-image: linear-gradient(black, black);
+        mask-origin: view-box;
+        mask-clip: no-clip;
+        mask-size: 60% 50%;
+        mask-repeat: no-repeat;
+    }
+    foreignObject > div { position: relative; left: -20px; top: -10px; width: 100px; height: 100px; background: green; }
+</style>
+<div class="mask"><div class="child"></div></div>
+<div class="line"><span class="mask">&nbsp;&nbsp;<span class="child"></span></span></div>
+<svg width="100" height="100">
+    <foreignObject x="20" y="10" width="30" height="30"><div></div></foreignObject>
+</svg>

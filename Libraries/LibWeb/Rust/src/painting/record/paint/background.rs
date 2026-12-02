@@ -411,7 +411,7 @@ fn paint_background_layers<O: Observer>(
         }
 
         let mut layer_inline_clips = Vec::new();
-        if !is_root_element {
+        if !is_root_element && !layer.no_clip {
             if layer.clip_follows_corners {
                 let corner_radii = clip_box.radii.corners_unconditionally(&converter);
                 if let Some(clip) = contour_clip(css_clip_rect) {
@@ -434,7 +434,7 @@ fn paint_background_layers<O: Observer>(
             // within the layer's clip: the layer plays as an isolated group composited with the
             // operator, and the command's own clip bounds the erase. The group takes the layer's
             // inline clips as its own, so a rounded clip bounds the erase to the box's curve.
-            let clips_source_only = layer_erases_uncovered_destination && layer.clip_rect.is_some();
+            let clips_source_only = layer_erases_uncovered_destination && layer.clip_rect.is_some() && !layer.no_clip;
             let (group_clips, source_clips) = if clips_source_only {
                 (&[][..], layer_inline_clips.as_slice())
             } else {

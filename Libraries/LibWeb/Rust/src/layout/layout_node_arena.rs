@@ -1367,6 +1367,7 @@ pub(crate) struct LayoutNodeArena {
     may_have_scroll_snap_areas: bool,
     /// Whether a row has ever been given a style with `contain-intrinsic-*: auto`.
     may_have_contain_intrinsic_size_auto: bool,
+    may_have_unclipped_masks: bool,
     /// The rows whose replaced content facts each layout derives again, each once, which a row leaves as it dies: see
     /// [`Self::enroll_node_for_replaced_content_facts_sync`].
     nodes_enrolled_for_replaced_content_facts_sync: Vec<NodeSlotId>,
@@ -1531,6 +1532,7 @@ impl LayoutNodeArena {
             may_have_auto_content_visibility: false,
             may_have_scroll_snap_areas: false,
             may_have_contain_intrinsic_size_auto: false,
+            may_have_unclipped_masks: false,
             nodes_enrolled_for_replaced_content_facts_sync: Vec::new(),
             owned_image_natural_sizes: Default::default(),
             document_svg_root_natural_size: None,
@@ -6276,6 +6278,7 @@ impl LayoutNodeArena {
         if self.may_have_auto_content_visibility
             && self.may_have_scroll_snap_areas
             && self.may_have_contain_intrinsic_size_auto
+            && self.may_have_unclipped_masks
         {
             return;
         }
@@ -6287,9 +6290,15 @@ impl LayoutNodeArena {
             style.misc_interaction().scroll_snap_strictness != crate::css::css_enums::scroll_snap_strictness::NONE;
         let has_contain_intrinsic_size_auto =
             style.contain_intrinsic_width_has_auto() || style.contain_intrinsic_height_has_auto();
+        let has_unclipped_mask = crate::painting::style_queries::has_unclipped_mask_layer(style.mask());
         self.may_have_auto_content_visibility |= has_auto_content_visibility;
         self.may_have_scroll_snap_areas |= has_scroll_snap_area;
         self.may_have_contain_intrinsic_size_auto |= has_contain_intrinsic_size_auto;
+        self.may_have_unclipped_masks |= has_unclipped_mask;
+    }
+
+    pub(crate) fn may_have_unclipped_masks(&self) -> bool {
+        self.may_have_unclipped_masks
     }
 
     /// Whether a row has ever been given a style with `content-visibility: auto`.

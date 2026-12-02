@@ -147,7 +147,7 @@ impl<O: Observer> PaintRecorder<'_, O> {
             match mask.origin {
                 MaskLayerOrigin::CssMaskLayers => {
                     self.trace_paint(Operation::Named(Some(paintable), "css-mask"), |this| {
-                        this.paint_css_mask_layers(paintable);
+                        this.paint_css_mask_layers(paintable, mask.rect);
                     });
                 }
                 MaskLayerOrigin::SvgMask | MaskLayerOrigin::SvgClip => {
@@ -244,7 +244,7 @@ impl<O: Observer> PaintRecorder<'_, O> {
         self.recorder.restore_force_dark(suspended_force_dark);
     }
 
-    fn paint_css_mask_layers(&mut self, paintable: NodeSlotId) {
+    fn paint_css_mask_layers(&mut self, paintable: NodeSlotId, effect_rect: libgfx_rust::IntRect) {
         let layout_arena = self.source;
         let style = layout_arena
             .node_style_if_live(paintable)
@@ -253,8 +253,12 @@ impl<O: Observer> PaintRecorder<'_, O> {
         let is_svg = layout_arena
             .node_kind_if_live(paintable)
             .is_some_and(crate::painting::node_painting::is_svg);
-        let resolved =
-            crate::painting::record::paint::background_resolution::resolve_mask_layers(self, paintable, style);
+        let resolved = crate::painting::record::paint::background_resolution::resolve_mask_layers(
+            self,
+            paintable,
+            style,
+            effect_rect,
+        );
         // SVG ignores a single unavailable mask image, but an unavailable layer still contributes
         // transparent black when it is composited with other layers.
         if is_svg && matches!(resolved.layers.as_slice(), [layer] if layer.image_is_unavailable) {
