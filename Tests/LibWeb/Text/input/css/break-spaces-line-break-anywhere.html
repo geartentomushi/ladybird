@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<style>
+    div { font: 20px/20px Ahem; width: 4ch; white-space: break-spaces; }
+    #anywhere, #tab { line-break: anywhere; }
+    #tab { tab-size: 5; }
+</style>
+<div id="normal">X XX X</div>
+<div id="anywhere">X XX X</div>
+<div id="tab">XXXX&#9;X</div>
+<script>
+    test(() => {
+        for (const [id, offset] of [["normal", 4], ["anywhere", 4], ["tab", 4]]) {
+            const div = document.getElementById(id);
+            const range = new Range();
+            range.setStart(div.firstChild, offset);
+            range.setEnd(div.firstChild, offset + 1);
+            const box = div.getBoundingClientRect();
+            const rect = range.getBoundingClientRect();
+            println(`${id}: ${rect.left - box.left}, ${rect.top - box.top}`);
+        }
+    });
+</script>

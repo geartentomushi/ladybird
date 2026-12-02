@@ -1,0 +1,3 @@
+normal: 40, 20
+anywhere: 0, 20
+tab: 0, 20
