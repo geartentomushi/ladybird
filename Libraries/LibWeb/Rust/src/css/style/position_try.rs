@@ -681,6 +681,18 @@ pub(crate) enum PositionOptionStyle {
     Applied(Box<LayoutStyle>),
 }
 
+fn position_try_declaration_scope(view: super::computed::StyleRecordView<'_>) -> Option<TreeScopeID> {
+    let property = property_id::POSITION_TRY_FALLBACKS;
+    if view
+        .animated_overlay
+        .and_then(|overlay| overlay.get(property))
+        .is_some_and(|entry| overlay_wins(entry, view.longhands().is_important(property)))
+    {
+        return Some(TreeScopeID::DOCUMENT);
+    }
+    view.record.rare().position_try_scope()
+}
+
 impl RetainedState {
     /// https://drafts.csswg.org/css-anchor-position-1/#position-options-list
     /// The first `limit` entries of the `position-try-fallbacks` of the box of `node`, whose record is `record`, that
@@ -697,6 +709,7 @@ impl RetainedState {
         };
         // SAFETY: A live record's payloads are live payloads of their groups.
         let anchor = unsafe { view.payloads[group_index::ANCHOR].cast::<AnchorValues>().deref() };
+        let scope = position_try_declaration_scope(view);
         anchor
             .position_try_fallbacks
             .as_slice()
@@ -709,7 +722,7 @@ impl RetainedState {
                 }
                 // <dashed-ident>: If there is a @position-try rule with the given name, its associated position
                 // option is added to the position options list. Otherwise, this value has no effect.
-                let rule = self.resolve_position_try_rule(node, view.record.rare().position_try_scope(), &name)?;
+                let rule = self.resolve_position_try_rule(node, scope, &name)?;
                 Some((index, rule.id))
             })
             .take(limit)
@@ -762,16 +775,11 @@ impl RetainedState {
             None
         } else {
             Some(
-                self.resolve_position_try_rule(node, view.record.rare().position_try_scope(), &name)?
+                self.resolve_position_try_rule(node, position_try_declaration_scope(view), &name)?
                     .declarations,
             )
         };
         // NB: The Animation Origin lies above the Position Fallback Origin.
-        let animated_overlay = self
-            .computed_group_sets
-            .style_record_view(record)?
-            .animated_overlay
-            .cloned();
         let mut style = LayoutStyle::from_record(self, record);
         // The option's values are the base styles' values with the option's declarations and
         // tactics written over them, written over the default groups.
@@ -793,7 +801,7 @@ impl RetainedState {
                 let before = writer.clone();
                 context.execute(&before, &mut writer);
             }
-            for entry in animated_overlay.as_ref().map_or(&[][..], AnimatedOverlay::entries) {
+            for entry in view.animated_overlay.map_or(&[][..], AnimatedOverlay::entries) {
                 if overlay_wins(entry, base.is_important(entry.property)) {
                     writer.set(entry.property, entry.clone_value());
                 }
