@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<style>
+    body { counter-reset: n 9; }
+    #increment { counter-increment: n 100; }
+    #inside, #outside { display: inline-block; }
+    #inside::before, #outside::before { content: counter(n); }
+</style>
+<section id="scope">
+    <span id="increment"></span><span id="inside"></span>
+</section>
+<span id="outside"></span>
+<script>
+    test(() => {
+        function counterValue(element) {
+            return internals.dumpLayoutTree(element).match(/^\s*"([0-9]+)"$/m)?.[1];
+        }
+        function check() {
+            println(`Inside: ${counterValue(inside)}; outside: ${counterValue(outside)}`);
+        }
+        check();
+        scope.style.contain = "style";
+        check();
+        scope.style.contain = "none";
+        check();
+    });
+</script>

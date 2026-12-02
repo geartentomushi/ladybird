@@ -7,14 +7,25 @@ import html
 import json
 import os
 import re
+import subprocess
+import time
 
+from collections import Counter
+from collections.abc import Callable
 from pathlib import Path
 from typing import Optional
+from unicodedata import category
 from urllib.parse import unquote
 
 PASS_STATUSES = {"wpt": {"OK", "PASS"}, "test262": {"PASSED"}, "sites": {"PASS"}}
 SKIP_STATUSES = {"NOTRUN", "SKIP", "SKIPPED"}
 WPT_TEST_CHANGE_LABEL = "upstream test changed"
+WPT_CHECKOUT_PATH = "Tests/LibWeb/WPT/wpt"
+WPT_RERUN_ATTEMPTS = 3
+WPT_RERUN_LIMIT = 50
+WPT_RERUN_TIMEOUT = 120
+WPT_RERUN_BUDGET = 25 * 60
+WptRerun = Callable[[str, str, float], dict[str, str]]
 SITE_BASELINE_STATUSES = {
     "success": "PASS",
     "timeout": "FAIL",
@@ -30,20 +41,244 @@ def wpt_statuses(reports: Path) -> dict[str, str]:
     if not shards:
         raise ValueError("No WPT shard reports")
     for shard in shards:
-        with shard.open(encoding="utf-8") as stream:
-            records = 0
-            for line in stream:
-                report = json.loads(line)
-                for test in report["results"]:
-                    key = [test.get("subsuite", ""), test["test"]]
-                    if test["status"]:
-                        statuses[json.dumps(key)] = test["status"]
-                        records += 1
-                    for subtest in test["subtests"]:
-                        statuses[json.dumps([*key, subtest["name"]])] = subtest["status"]
-            if not records:
-                raise ValueError(f"No completed WPT tests in {shard.name}")
+        statuses.update(read_wpt_report(shard))
     return statuses
+
+
+def read_wpt_report(path: Path) -> dict[str, str]:
+    statuses = {}
+    completed = False
+    with path.open(encoding="utf-8") as stream:
+        for line in stream:
+            for test in json.loads(line)["results"]:
+                key = [test.get("subsuite", ""), test["test"]]
+                if test["status"]:
+                    statuses[json.dumps(key)] = test["status"]
+                    completed = True
+                for subtest in test["subtests"]:
+                    statuses[json.dumps([*key, subtest["name"]])] = subtest["status"]
+    if not completed:
+        raise ValueError(f"No completed WPT tests in {path.name}")
+    return statuses
+
+
+def wpt_rerunner(
+    output: Path,
+    candidate: Path,
+    baseline: Optional[Path],
+    historical_runtimes: dict[str, Path],
+) -> WptRerun:
+    directory = output.resolve() / "wpt-reruns"
+    runtimes = {"candidate": candidate, "baseline": baseline, **historical_runtimes}
+    sequence = 0
+
+    def run(test_id: str, browser: str, timeout: float) -> dict[str, str]:
+        nonlocal sequence
+        sequence += 1
+        directory.mkdir(parents=True, exist_ok=True)
+        report = directory / f"{sequence:03d}-{browser}.json"
+        log = report.with_suffix(".log")
+        binaries = runtimes[browser].resolve() / "bin"
+        env = {
+            **os.environ,
+            "BUILD_LADYBIRD": "false",
+            "PARALLEL_INSTANCES": "1",
+            "WPT_PROCESSES": "1",
+            "LADYBIRD_BINARY": str(binaries / "ladybird"),
+            "WEBDRIVER_BINARY": str(binaries / "ladybird-driver"),
+        }
+        try:
+            with log.open("w", encoding="utf-8") as stream:
+                stream.write(f"{browser}: {test_id}\n")
+                stream.flush()
+                subprocess.run(
+                    [
+                        "timeout",
+                        "--kill-after=5s",
+                        str(timeout),
+                        str(Path(__file__).resolve().with_name("WPT.sh")),
+                        "run",
+                        "--no-fail-on-unexpected",
+                        "--log-wptreport",
+                        str(report),
+                        test_id,
+                    ],
+                    env=env,
+                    stdout=stream,
+                    stderr=subprocess.STDOUT,
+                    check=True,
+                )
+            return read_wpt_report(report)
+        except (OSError, subprocess.CalledProcessError, ValueError, TypeError, KeyError) as error:
+            print(f"WPT rerun unavailable; see {log.name}: {error}")
+            return {}
+
+    return run
+
+
+def wpt_completed(status: Optional[str]) -> bool:
+    return bool(status and status not in SKIP_STATUSES)
+
+
+def wpt_failed(status: Optional[str]) -> bool:
+    return wpt_completed(status) and status not in PASS_STATUSES["wpt"]
+
+
+def safe_wpt_test_id(test_id: object) -> bool:
+    if not isinstance(test_id, str) or not test_id.startswith("/") or any(category(char) == "Cc" for char in test_id):
+        return False
+
+    checkout = os.environ.get("WPT_SOURCE_DIR")
+    if not checkout:
+        source = os.environ.get("LADYBIRD_SOURCE_DIR", "")
+        if not os.path.isdir(source):
+            source = str(Path(__file__).resolve().parents[1])
+        checkout = f"{source}/{WPT_CHECKOUT_PATH}"
+
+    # Match WPT.sh's construct_test_list, including the first checkout marker in a query.
+    selection = test_id.removeprefix(f"{checkout}/")
+    _, marker, suffix = selection.partition(f"{WPT_CHECKOUT_PATH}/")
+    if marker:
+        selection = suffix
+    selection = selection.removeprefix("http://wpt.live/").removeprefix("https://wpt.live/")
+    return bool(selection) and not selection.startswith("-")
+
+
+def wpt_files(candidates: list[dict]) -> dict[str, list[dict]]:
+    pending = {}
+    for entry in candidates:
+        test_id = json.loads(entry["test"])[1]
+        if safe_wpt_test_id(test_id):
+            pending.setdefault(test_id, []).append(entry)
+    return pending
+
+
+def unsafe_wpt_finding(entry: dict) -> dict:
+    return {
+        **entry,
+        "reruns": {"candidate": [], "baseline": []},
+        "confirmation": "inconclusive",
+        "reason": "unsafe WPT test ID",
+    }
+
+
+def wpt_baseline_browser(entry: dict) -> str:
+    return (entry.get("baseline_run") or "") if entry.get("carried") else "baseline"
+
+
+def confirm_wpt_regressions(
+    candidates: list[dict],
+    rerun: Optional[WptRerun],
+    baseline: bool,
+    historical_baselines: Optional[dict[str, bool]] = None,
+) -> tuple[list[dict], list[dict]]:
+    baseline_states = {"baseline": baseline, **(historical_baselines or {})}
+    passing = PASS_STATUSES["wpt"]
+    deadline = time.monotonic() + WPT_RERUN_BUDGET
+    confirmed = []
+    unconfirmed = [
+        unsafe_wpt_finding(entry) for entry in candidates if not safe_wpt_test_id(json.loads(entry["test"])[1])
+    ]
+    for index, (test_id, entries) in enumerate(wpt_files(candidates).items()):
+        baselines = dict.fromkeys(wpt_baseline_browser(entry) for entry in entries)
+        browsers = ["candidate", *(browser for browser in baselines if baseline_states.get(browser))]
+        evidence: dict[str, list[dict[str, str]]] = {browser: [] for browser in browsers}
+        reason = None
+        if rerun is None:
+            reason = "candidate runtime unavailable"
+        elif index >= WPT_RERUN_LIMIT:
+            reason = "test limit reached"
+        else:
+            for _ in range(WPT_RERUN_ATTEMPTS):
+                for browser in browsers:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        reason = "time budget exhausted"
+                        break
+                    report = rerun(test_id, browser, min(remaining, WPT_RERUN_TIMEOUT))
+                    if browser == "candidate":
+                        for entry in entries:
+                            key = entry["test"]
+                            if entry.get("seeded") and wpt_completed(report.get(key)):
+                                report = {**report, key: "FAIL"}
+                    evidence[browser].append(report)
+                    if browser == "candidate" and all(
+                        any(report.get(entry["test"]) in passing for report in evidence["candidate"])
+                        for entry in entries
+                    ):
+                        break
+                else:
+                    continue
+                break
+
+        for entry in entries:
+            browser = wpt_baseline_browser(entry)
+            attempts = {
+                "candidate": [report.get(entry["test"]) for report in evidence["candidate"]],
+                "baseline": [report.get(entry["test"]) for report in evidence.get(browser, [])],
+            }
+            finding = classify_wpt_reruns(entry, attempts, baseline_states.get(browser), reason)
+            (confirmed if finding["confirmation"] == "confirmed" else unconfirmed).append(finding)
+    return confirmed, unconfirmed
+
+
+def classify_wpt_reruns(entry: dict, attempts: dict, baseline: Optional[bool], reason: Optional[str]) -> dict:
+    if not safe_wpt_test_id(json.loads(entry["test"])[1]):
+        return unsafe_wpt_finding(entry)
+    passing = PASS_STATUSES["wpt"]
+    after, before = attempts["candidate"], attempts["baseline"]
+    finding = {**entry, "reruns": attempts}
+    if entry.get("carried") and baseline is False:
+        finding["baseline_unavailable"] = True
+    if any(status in passing for status in after):
+        finding["confirmation"] = "flaky"
+    elif any(wpt_failed(status) for status in before):
+        finding["confirmation"] = "baseline-also-fails"
+    elif (
+        len(after) == WPT_RERUN_ATTEMPTS
+        and all(wpt_failed(status) for status in after)
+        and (
+            baseline is False
+            or (baseline is True and len(before) == WPT_RERUN_ATTEMPTS and all(status in passing for status in before))
+        )
+    ):
+        finding["confirmation"] = "confirmed"
+    else:
+        finding.update(
+            confirmation="inconclusive",
+            reason=reason
+            or ("original baseline not verified" if baseline is None else "missing or skipped rerun result"),
+        )
+    return finding
+
+
+def classify_wpt_confirmation(candidates: list[dict], evidence: dict) -> tuple[list[dict], list[dict]]:
+    confirmed, unconfirmed = [], []
+    historical_baselines = evidence.get("historical_baselines", {})
+    for entry in candidates:
+        row = evidence["results"].get(entry["test"], {})
+        attempts = row.get("reruns", {}) if isinstance(row, dict) else {}
+        if not isinstance(attempts, dict) or not all(
+            isinstance(items := attempts.get(browser), list)
+            and len(items) <= WPT_RERUN_ATTEMPTS
+            and all(status is None or isinstance(status, str) for status in items)
+            for browser in ("candidate", "baseline")
+        ):
+            attempts = {"candidate": [], "baseline": []}
+        reason = row.get("reason") if isinstance(row, dict) else None
+        if not row:
+            reason = "missing confirmation evidence"
+        baseline = (
+            historical_baselines.get(wpt_baseline_browser(entry)) if entry.get("carried") else evidence["baseline"]
+        )
+        finding = classify_wpt_reruns(
+            entry,
+            attempts,
+            baseline,
+            reason if isinstance(reason, str) else None,
+        )
+        (confirmed if finding["confirmation"] == "confirmed" else unconfirmed).append(finding)
+    return confirmed, unconfirmed
 
 
 def read_statuses(path: Path, key: str = "results") -> dict[str, str]:
@@ -65,6 +300,53 @@ def regressions(suite: str, previous: dict[str, str], current: dict[str, str]) -
     ]
 
 
+def read_nightly_report(directory: Path) -> dict:
+    path = directory / "regressions.json"
+    return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+
+
+def wpt_candidates(
+    previous: dict[str, str],
+    current: dict[str, str],
+    seed: str,
+    previous_report: dict,
+) -> tuple[list[dict], bool]:
+    unchecked, attempted = [], []
+    for finding in previous_report.get("suites", {}).get("wpt", {}).get("unconfirmed_regressions", []):
+        if finding["confirmation"] != "inconclusive" or finding.get("seeded"):
+            continue
+        test = finding["test"]
+        if wpt_failed(previous.get(test)) and wpt_failed(current.get(test)):
+            baseline_run = (
+                finding.get("baseline_run") if finding.get("carried") else previous_report.get("baseline_run")
+            )
+            entry = {
+                "test": test,
+                "before": finding["before"],
+                "after": current[test],
+                "carried": True,
+                "baseline_run": baseline_run,
+            }
+            if finding.get("rerun_attempted") or finding["reruns"]["candidate"]:
+                entry["rerun_attempted"] = True
+                if "last_attempted_run_number" in finding:
+                    entry["last_attempted_run_number"] = finding["last_attempted_run_number"]
+                attempted.append(entry)
+            else:
+                unchecked.append(entry)
+    attempted.sort(key=lambda entry: entry.get("last_attempted_run_number", 0))
+    candidates = [*regressions("wpt", previous, current), *unchecked, *attempted]
+    if not seed:
+        return candidates, True
+    key = json.dumps(["", seed])
+    if not wpt_completed(current.get(key)) or previous.get(key) not in PASS_STATUSES["wpt"]:
+        return candidates, False
+    return [
+        {"test": key, "before": previous[key], "after": "FAIL", "seeded": True},
+        *(entry for entry in candidates if entry["test"] != key),
+    ], True
+
+
 def markdown_code_span(text: str) -> str:
     text = " ".join(text.splitlines())
     fence = "`" * (max(map(len, re.findall(r"`+", text)), default=0) + 1)
@@ -73,6 +355,8 @@ def markdown_code_span(text: str) -> str:
 
 def wpt_test_changed(test: str, changed_files: set[str]) -> bool:
     test_id = json.loads(test)[1]
+    if not isinstance(test_id, str):
+        return False
     path = unquote(re.split(r"[?#]", test_id, maxsplit=1)[0]).lstrip("/")
     if path in changed_files:
         return True
@@ -101,16 +385,18 @@ def summarize(
     revisions: dict[str, str],
     site_baseline: Optional[Path] = None,
     wpt_changed_files: Optional[set[str]] = None,
+    wpt_rerun: Optional[WptRerun] = None,
+    wpt_baseline_reruns: bool = False,
+    seed_wpt_regression: str = "",
+    wpt_confirmation: Optional[dict] = None,
+    wpt_historical_baselines: Optional[dict[str, bool]] = None,
+    run_number: int = 0,
 ) -> tuple[str, int, int, int]:
     output.mkdir(parents=True, exist_ok=True)
     previous_label = f"nightly run {run_id}" if run_id else "none (first retained run)"
     lines = ["# Nightly compatibility", "", f"Comparison baseline: {previous_label}", ""]
-    baseline_report = baseline / "regressions.json"
-    previous_revisions = (
-        json.loads(baseline_report.read_text(encoding="utf-8")).get("revisions", {})
-        if baseline_report.is_file()
-        else {}
-    )
+    previous_report = read_nightly_report(baseline)
+    previous_revisions = previous_report.get("revisions", {})
     previous_revisions.setdefault("wpt", "")
     for name, revision in revisions.items():
         lines.append(f"- {name} revision: <code>{html.escape(revision or 'unavailable')}</code>")
@@ -154,17 +440,23 @@ def summarize(
             continue
 
         (output / f"{suite}-statuses.json").write_text(json.dumps(current), encoding="utf-8")
-        new = regressions(suite, previous, current)
-        detail.update(compared=found_baseline, tests=len(current), regressions=new)
+        if suite == "wpt":
+            new, seed_valid = wpt_candidates(previous, current, seed_wpt_regression, previous_report)
+            if seed_wpt_regression:
+                lines.append(f"Requested synthetic WPT regression: {markdown_code_span(seed_wpt_regression)}.")
+                if not seed_valid:
+                    errors += 1
+                    lines.append(
+                        "Cannot seed: the test needs a completed candidate result and a passing baseline result."
+                    )
+        else:
+            new = regressions(suite, previous, current)
+        detail.update(compared=found_baseline, tests=len(current))
         if not found_baseline:
             lines.extend([f"Recorded first baseline ({len(current):,} results); no comparison yet.", ""])
             continue
 
         soft = suite == "sites"
-        if soft:
-            soft_count += len(new)
-        else:
-            hard_count += len(new)
         label = "site regressions (advisory)" if soft else "new regressions"
         previous_revision = previous_revisions.get(suite)
         current_revision = revisions.get(suite)
@@ -175,10 +467,50 @@ def summarize(
                 for entry in new:
                     if wpt_test_changed(entry["test"], wpt_changed_files):
                         entry["label"] = WPT_TEST_CHANGE_LABEL
+        if suite == "wpt" and new:
+            if wpt_confirmation is not None:
+                new, unconfirmed = classify_wpt_confirmation(new, wpt_confirmation)
+                candidate_only = not wpt_confirmation["baseline"]
+            else:
+                new, unconfirmed = confirm_wpt_regressions(
+                    new,
+                    wpt_rerun,
+                    wpt_baseline_reruns,
+                    wpt_historical_baselines,
+                )
+                candidate_only = wpt_rerun and not wpt_baseline_reruns
+            if run_number:
+                for entry in unconfirmed:
+                    if entry["confirmation"] == "inconclusive" and entry["reruns"]["candidate"]:
+                        entry["last_attempted_run_number"] = run_number
+            detail["unconfirmed_regressions"] = unconfirmed
+            if candidate_only:
+                lines.append("Baseline runtime unavailable; confirmation uses candidate reruns only.")
+            if unconfirmed:
+                counts = Counter(entry["confirmation"] for entry in unconfirmed)
+                counts_text = ", ".join(f"{count:,} {kind}" for kind, count in sorted(counts.items()))
+                lines.append(f"Excluded from regressions: {counts_text}. See regressions.json for details.")
+                if counts["inconclusive"]:
+                    lines.append(
+                        "Inconclusive WPT findings will be retried against future candidates if they still fail."
+                    )
+                if any(entry.get("seeded") for entry in unconfirmed):
+                    errors += 1
+                    lines.append("The synthetic WPT regression could not be confirmed.")
+
+        detail["regressions"] = new
+        if soft:
+            soft_count += len(new)
+        else:
+            hard_count += len(new)
         lines.extend([f"{len(current):,} results; **{len(new):,} {label}**.", ""])
         displayed = new[:25] + [entry for entry in new[25:] if "label" in entry]
         for entry in displayed:
             annotation = f" — {entry['label']}" if "label" in entry else ""
+            if entry.get("seeded"):
+                annotation += " — seeded (synthetic)"
+            if entry.get("baseline_unavailable"):
+                annotation += " — original baseline runtime expired; candidate-only confirmation"
             lines.append(
                 f"- {markdown_code_span(entry['test'])}: "
                 f"{html.escape(entry['before'])} → {html.escape(entry['after'])}{annotation}"
@@ -213,11 +545,27 @@ def main() -> int:
     parser.add_argument("--baseline-run", default="")
     parser.add_argument("--site-baseline", type=Path)
     parser.add_argument("--wpt-changed-files", type=Path)
+    parser.add_argument("--seed-wpt-regression", default="")
+    parser.add_argument("--wpt-confirmation", type=Path)
     for suite in PASS_STATUSES:
         parser.add_argument(f"--{suite}", required=True)
     for name in ("browser", "wpt", "test262"):
         parser.add_argument(f"--{name}-revision", required=True)
     args = parser.parse_args()
+    confirmation = None
+    if args.wpt_confirmation and args.wpt_confirmation.is_file():
+        try:
+            confirmation = json.loads(args.wpt_confirmation.read_text(encoding="utf-8"))
+            if type(confirmation["baseline"]) is not bool or not isinstance(confirmation["results"], dict):
+                raise ValueError("Invalid WPT confirmation")
+            historical_baselines = confirmation.get("historical_baselines", {})
+            if not isinstance(historical_baselines, dict) or any(
+                type(state) is not bool for state in historical_baselines.values()
+            ):
+                raise ValueError("Invalid historical baseline availability")
+        except (OSError, ValueError, TypeError, KeyError):
+            print("::warning::Invalid WPT confirmation artifact; WPT candidates remain inconclusive.")
+            confirmation = None
 
     summary, hard, soft, errors = summarize(
         args.baseline,
@@ -232,6 +580,9 @@ def main() -> int:
             if args.wpt_changed_files and args.wpt_changed_files.is_file()
             else None
         ),
+        seed_wpt_regression=args.seed_wpt_regression,
+        wpt_confirmation=confirmation,
+        run_number=int(os.environ.get("GITHUB_RUN_NUMBER", "0")),
     )
     if summary_path := os.environ.get("GITHUB_STEP_SUMMARY"):
         with open(summary_path, "a", encoding="utf-8") as stream:

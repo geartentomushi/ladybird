@@ -1,0 +1,5 @@
+hidden popover offsetWidth: 0
+display:contents c-v:hidden popover visible: true
+open slotted popover visible: true
+locked slotted popover offsetWidth: 0
+auto-container child rendered with top-layer popover: true

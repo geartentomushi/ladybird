@@ -571,6 +571,9 @@ size_t find_forced_line_break(Utf16View const& text, bool preserve_line_feeds)
         auto code_point = *iterator;
         if (code_point == '\n' && preserve_line_feeds)
             return text.iterator_offset(iterator);
+        // CSS renders U+000B as a visible control, not a forced line break.
+        if (code_point == 0x0b)
+            continue;
         // BK and NL have no printable ASCII members.
         if (code_point >= 0x20 && code_point < 0x7f)
             continue;

@@ -93,6 +93,11 @@ Status tags:
 
 ## Layout & Rendering
 
+### Render vertical tab as a visible control *(Active; PR pending)*
+- **Issue**: U+000B was invisible and forced a line break.
+- **Why it existed**: Inline layout used Unicode's mandatory-break and ASCII whitespace classifications for U+000B.
+- **Fix**: Treat U+000B as a symbol in CSS inline layout and shape its control picture without changing DOM offsets.
+
 ### Fetch CSS mask images with anonymous CORS *(Active)*
 - **Issue**: CSS masks could use cross-origin images without the image server's permission.
 - **Why it existed**: Masks used the same unrestricted image requests and resource cache entries as CSS backgrounds.
@@ -102,6 +107,16 @@ Status tags:
 - **Issue**: A trailing U+3000 could cause premature wrapping or count toward alignment with `white-space: pre-wrap`.
 - **Why it existed**: Run fitting and emergency wrapping measured it as ordinary text, and line alignment only hung it in collapsing whitespace modes.
 - **Fix**: Leave trailing U+3000 on the line without counting its hanging advance for fitting and alignment, including when emergency wrapping is enabled.
+
+### [PR #70](https://github.com/geartentomushi/ladybird/pull/70) — Avoid zero-width ellipse corner division *(Active)*
+- **Issue**: A `clip-path` ellipse centered on a reference-box edge could crash WebContent.
+- **Why it existed**: Corner radius resolution divided by a zero aspect ratio.
+- **Fix**: Handle zero width before calculating the aspect ratio, preserving the existing zero-height fallback.
+
+### Wrap Unicode space separators under `break-spaces` *(Active; PR pending)*
+- **Issue**: Adjacent ideographic spaces could overflow as a group instead of wrapping after each separator.
+- **Why it existed**: Chunking relied on the default Unicode boundaries, which can keep consecutive separators together.
+- **Fix**: Add soft wrap opportunities after breakable Unicode space separators, including across inline boundaries. Keep their advances and preserve the rules for non-breaking separators.
 
 ### [PR #55](https://github.com/geartentomushi/ladybird/pull/55) — Wrap text around float reference boxes and insets *(Active)*
 - **Issue**: Text wrapped around the full float even when a page set a smaller `shape-outside` box or inset.
@@ -203,6 +218,11 @@ Status tags:
 - **Why it existed**: Those geometry/CSSOM entry points did not force layout through skipped `content-visibility` ancestors or self, and `update_scrollable_overflow()` clamped stored scroll offsets to `0` while descendants were skipped.
 - **Fix**: Wired `ScopedForcedContentVisibilityLayout` into `Element::client_*`, `Element::scroll_*`/`scroll()`, `CSSStyleProperties` resolved-value lookup, and `HTMLImageElement` dimensions/`x`/`y`, and skipped scroll-offset clamping in `update_scrollable_overflow()` while a scroll container's contents are skipped.
 
+### [PR #77](https://github.com/geartentomushi/ladybird/pull/77) — Skip top-layer elements under skipped `content-visibility` ancestors *(Active)*
+- **Issue**: Modal `<dialog>` and popover elements placed in the top layer still rendered on screen even when a flat-tree ancestor had `content-visibility: hidden` (including after slotting or `moveBefore()`), and slotted top-layer descendants did not always keep `content-visibility: auto` ancestors relevant.
+- **Why it existed**: Top-layer planning only checked `display: none` on flat-tree ancestors, not `content-visibility` skipping, and ancestor style/slot/move changes did not trigger a top-layer viewport replan.
+- **Fix**: Extended `has_unrendered_flat_tree_ancestor()` in the Rust layout planner to skip top-layer elements under `content-visibility: hidden` or irrelevant `content-visibility: auto` ancestors, updated flat-tree top-layer relevancy and viewport proximity checks in `Element`, and re-evaluated open top-layer elements in `Document::process_pending_top_layer_layout_changes()`.
+
 ### Commits `4168eb6fca` & `5617099320` — Test coverage for WebKit clip and font-feature aliases *(Active)*
 - **Issue**: Needed regression coverage to ensure `-webkit-background-clip` and `-webkit-font-feature-settings` aliases render properly.
 - **Why it existed**: Alias rendering behavior lacked dedicated ref/text tests.
@@ -216,6 +236,11 @@ Status tags:
 - **Issue**: A style query that used `attr()` could behave as if the attribute were missing, even after the container's attribute changed.
 - **Why it existed**: The style-query evaluator did not receive the container's attributes, and changes to those attributes did not invalidate queries that read them.
 - **Fix**: Supply the queried container's attributes during substitution and re-evaluate dependent styles when its attributes change.
+
+### [PR #75](https://github.com/geartentomushi/ladybird/pull/75) — Scope CSS counter updates inside style containment *(Active)*
+- **Issue**: Counter increments and assignments inside a size query container or an explicit style container could change numbering outside it.
+- **Why it existed**: Counter resolution reused the innermost matching counter without checking whether it was created in the same containment scope.
+- **Fix**: Start a local counter when a scoped update would otherwise change an outer counter; keep outer values visible to read-only counter uses.
 
 ### [PR #68](https://github.com/geartentomushi/ladybird/pull/68) — Compare unitless zero correctly in container style queries *(Active)*
 - **Issue**: A style query could match when it compared a plain zero with a zero angle, time, or other incompatible unit.
@@ -291,6 +316,11 @@ Status tags:
 - **Why it existed**: Newly started image requests inside an already-loaded iframe still incremented the ancestor's load-delay counter.
 - **Fix**: Stopped post-load iframe image fetches from delaying ancestor document load events.
 
+### [PR #80](https://github.com/geartentomushi/ladybird/pull/80) — Do not hang the page load when an iframe is reloaded during its navigation *(Active)*
+- **Issue**: A page whose iframe called `location.reload()` or `navigation.reload()` before the iframe finished loading (for example a hidden `loading="lazy"` iframe, as in WPT `iframe-loading-lazy-reload-location-reload.html`) could stay in `readyState` "interactive" and never fire its `load` event. The lazy iframe could also stay on `about:blank` instead of loading its `src`.
+- **Why it existed**: The iframe marks itself as delaying the parent's `load` event when a navigation starts. Three timings of the reload left that mark set: a reload that cancels the navigation never cleared it; a navigation that starts while the reload is applied was dropped without clearing it; and a reload that started before a newer navigation still reloaded the old document, which could cancel the newer navigation's response so it never finished.
+- **Fix**: The mark is cleared once a reload or traversal that cancelled the navigation has finished; a navigation that starts while a reload is applied now waits for the reload and then loads (matching Chrome, Firefox and Safari on the WPT test); and a reload no longer reloads an iframe that a newer navigation is loading.
+
 ### [PR #1](https://github.com/geartentomushi/ladybird/pull/1) — Reject unsupported `CredentialsContainer` requests with `NotSupportedError` *(Superseded by upstream WebAuthn)*
 - **Issue**: Sites calling `navigator.credentials.get()` hung or threw an unexpected error on login pages.
 - **Why it existed**: `CredentialsContainer` had no WebAuthn implementation yet.
@@ -299,6 +329,11 @@ Status tags:
 ---
 
 ## Testing, Tooling & Linters
+
+### Confirm fork nightly WPT regressions on rerun *(Active)*
+- **Issue**: A nightly flagged 44 WPT regressions that did not reliably reproduce.
+- **Why it existed**: Comparing one run per browser confused browser regressions with flaky tests and shard-dependent failures.
+- **Fix**: Rerun flagged tests in isolation on the same WPT revision, pairing with the previous nightly's runtime when retained. Only reproduced regressions count; other findings and their rerun statuses remain in `regressions.json`. Manual nightly dispatch can seed a clearly marked file-level WPT failure to verify the gate without modifying baseline data.
 
 ### [PR #47](https://github.com/geartentomushi/ladybird/pull/47) — Check that scoped WebDriver headers preserve User-Agent Client Hints *(Active)*
 - **Issue**: The WebDriver BiDi test failed when a request with a custom `User-Agent` still sent the browser's default User-Agent Client Hints.

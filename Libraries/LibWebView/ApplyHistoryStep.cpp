@@ -136,6 +136,22 @@ void ApplyHistoryStep::get_changing_and_nonchanging_navigables()
         });
     }
 
+    // AD-HOC: A reload leaves a navigable to a navigation admitted after it (see set_ongoing_navigation_to_traversal()),
+    //         so it must not populate that navigable's reloaded document either. Doing so would abort the document the
+    //         navigation is replacing while it loads, which can abort the fetch of the navigation's response body and
+    //         leave it delaying its container document's load event forever. The reload does not apply to that
+    //         navigable, so its entry is no longer pending a reload either, like after a reload that does not apply.
+    if (m_navigation_type == Web::Bindings::NavigationType::Reload) {
+        changing_navigables.remove_all_matching([&](CanonicalNavigable const& navigable) {
+            if (!is_claimed_by_a_navigation_admitted_after_this_reload(navigable))
+                return false;
+            auto& document_state = m_session_history.get_the_target_history_entry(navigable, m_target_step)->document_state;
+            document_state->reload_pending = false;
+            document_state->reload_bypasses_cache = false;
+            return true;
+        });
+    }
+
     // 7. Let nonchangingNavigablesThatStillNeedUpdates be the result of getting all navigables that only need
     //    history object length/index update given traversable and targetStep.
     m_nonchanging_navigables_that_still_need_updates = m_session_history.get_all_navigables_that_only_need_history_object_length_index_update(m_traversable, m_target_step);
@@ -489,16 +505,19 @@ void ApplyHistoryStep::set_ongoing_navigation_to_traversal(CanonicalNavigable& n
     //         whose document only it activates, and aborts the navigation, as specified. The specification's traversal
     //         queue does not model Ladybird's independently admitted UI-process navigations.
     //         See https://github.com/whatwg/html/issues/12581.
-    if (m_navigation_type == Web::Bindings::NavigationType::Reload) {
-        auto ongoing_navigation_id = navigable.ongoing_navigation_id();
-        auto ongoing_navigation = ongoing_navigation_id.has_value() ? navigable.navigation_with_id(*ongoing_navigation_id) : nullptr;
-        if (ongoing_navigation && ongoing_navigation->sequence_number > m_operation_sequence_number)
-            return;
-    }
+    if (m_navigation_type == Web::Bindings::NavigationType::Reload && is_claimed_by_a_navigation_admitted_after_this_reload(navigable))
+        return;
 
     // The marker cancels navigation-start requests that arrive while this operation is on the traversal queue, matching
     // navigate()'s "if navigable's ongoing navigation is 'traversal', then return".
     navigable.set_ongoing_navigation_to_traversal(m_operation_id);
+}
+
+bool ApplyHistoryStep::is_claimed_by_a_navigation_admitted_after_this_reload(CanonicalNavigable const& navigable) const
+{
+    auto ongoing_navigation_id = navigable.ongoing_navigation_id();
+    auto ongoing_navigation = ongoing_navigation_id.has_value() ? navigable.navigation_with_id(*ongoing_navigation_id) : nullptr;
+    return ongoing_navigation && ongoing_navigation->sequence_number > m_operation_sequence_number;
 }
 
 ChangingNavigable* ApplyHistoryStep::changing_navigable(Web::HTML::CrossProcessId navigable_id) const

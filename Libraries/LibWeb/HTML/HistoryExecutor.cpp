@@ -144,8 +144,10 @@ void HistoryExecutor::complete_ui_history_operation(CrossProcessId operation_id,
 
     // AD-HOC: A canceled or stale operation can leave a claimed navigable whose continuation was never applied.
     for (auto navigable_id : changing_navigable_ids) {
-        if (auto navigable = local_navigable_with_id(navigable_id))
+        if (auto navigable = local_navigable_with_id(navigable_id)) {
             navigable->clear_ongoing_history_traversal();
+            navigable->finish_ongoing_history_traversal();
+        }
     }
 
     for (auto& document : populated_documents)
@@ -399,7 +401,9 @@ NonnullRefPtr<SessionHistoryEntry> HistoryExecutor::claim_ui_target_entry(LocalN
     // AD-HOC: A push or replace leaves a newer navigation's ID in place, as that navigation goes on and commits after
     //         this one, and nulls the ID of the navigation it finalizes. See https://github.com/whatwg/html/issues/12581.
     if (ongoing_navigation_is_traversal) {
+        auto supersedes_a_navigation = navigable.ongoing_navigation().has<Utf16String>();
         navigable.set_ongoing_navigation_without_informing_navigation_api(HTML::LocalNavigable::Traversal::Tag);
+        navigable.note_ongoing_history_traversal(navigation_type == Bindings::NavigationType::Reload, supersedes_a_navigation);
 
         // AD-HOC: Only step 11 of navigate stops an iframe's lazy loading, but the update for a navigable's creation
         //         also traverses a child that a repopulated document created, to the entry its restored nested history
@@ -768,6 +772,8 @@ Optional<HistoryExecutor::DequeuedChangingNavigableContinuation> HistoryExecutor
         else {
             queue_global_task(Task::Source::NavigationAndTraversal, relevant_global_object(*resolved_document), update_document);
         }
+
+        navigable->finish_ongoing_history_traversal();
 
         // 6. Increment completedChangeJobs.
         on_complete->function()(move(activated_navigable_state), move(previous_entry_persisted_state));

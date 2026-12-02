@@ -1,0 +1,9 @@
+<!doctype html>
+<link rel="match" href="../expected/white-space-vertical-tab-ref.html">
+<style>
+    body { font-size: 48px; }
+    .preserve { white-space: pre-wrap; }
+    div::after { content: "\000B"; }
+</style>
+<div></div>
+<p class="preserve">A&#11;B</p>

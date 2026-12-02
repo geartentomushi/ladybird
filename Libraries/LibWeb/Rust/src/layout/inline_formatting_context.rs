@@ -2394,9 +2394,7 @@ impl<'context> InlineFormattingContext<'context> {
                 // https://drafts.csswg.org/css-text-4/#valdef-white-space-collapse-break-spaces
                 // A soft wrap opportunity exists after every preserved white space character and after every other
                 // space separator (including between adjacent spaces).
-                return if line_ends_in_whitespace
-                    || (style.line_break() == line_break::ANYWHERE && item.can_break_before)
-                {
+                return if line_ends_in_whitespace || item.can_break_before {
                     TextItemWrapOpportunity::BeforeText
                 } else {
                     TextItemWrapOpportunity::None

@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<style>
+    div { font: 20px/20px Ahem; width: 0; white-space: break-spaces; }
+</style>
+<div id="ideographic">X&#x3000;&#x3000;X</div>
+<div id="split">X<span>&#x3000;</span><span>&#x3000;</span>X</div>
+<div id="en-space">X&#x2002;&#x2002;X</div>
+<div id="figure-space">X&#x2007;&#x2007;X</div>
+<div id="narrow-no-break-space">X&#x202F;&#x202F;X</div>
+<div id="separator-before-glue">X&#x3000;&#x2007;X</div>
+<div id="separator-before-space">X&#x3000; X</div>
+<div id="split-before-space">X&#x3000;<span> </span>X</div>
+<script>
+    test(() => {
+        for (const div of document.querySelectorAll("div")) {
+            const range = document.createRange();
+            const top = div.getBoundingClientRect().top;
+            const offsets = [];
+            const walker = document.createTreeWalker(div, NodeFilter.SHOW_TEXT);
+            while (walker.nextNode()) {
+                const text = walker.currentNode;
+                for (let index = 0; index < text.length; ++index) {
+                    range.setStart(text, index);
+                    range.setEnd(text, index + 1);
+                    offsets.push(range.getBoundingClientRect().top - top);
+                }
+            }
+            println(`${div.id}: ${offsets.join(", ")}`);
+        }
+    });
+</script>
