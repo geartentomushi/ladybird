@@ -2159,11 +2159,13 @@ impl<'builder, 'context> LineBuilder<'builder, 'context> {
         // The minimum height consists of a minimum height above the baseline and a minimum depth below it, exactly as
         // if each line box starts with a zero-width inline box with the element's font and line height properties.
         let has_strut = self.line_has_strut_of_block_container(line_index, &text);
-        // NB: A line that holds nothing taking part in its alignment is no line box, so it has no strut to want a font.
+        // NB: A line that holds nothing taking part in its alignment and ends in no forced break is no line box, so it
+        //     has no strut to want a font.
         if has_strut
-            && self.line(line_index).fragments[..strut_fragment_start.min(fragment_count)]
-                .iter()
-                .any(line_box_fragment::LineBoxFragmentData::takes_part_in_line_alignment)
+            && (self.line(line_index).has_forced_break
+                || self.line(line_index).fragments[..strut_fragment_start.min(fragment_count)]
+                    .iter()
+                    .any(line_box_fragment::LineBoxFragmentData::takes_part_in_line_alignment))
         {
             want_first_available_font_load(containing_style);
         }

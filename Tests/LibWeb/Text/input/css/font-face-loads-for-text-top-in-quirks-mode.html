@@ -1,0 +1,19 @@
+<style>
+    @font-face { font-family: QuirksFace; src: url(../wpt-import/fonts/Ahem.ttf?quirks); }
+    @font-face { font-family: BreakFace; src: url(../wpt-import/fonts/Ahem.ttf?break); }
+    .box { display: inline-block; width: 20px; height: 20px; vertical-align: text-top; }
+</style>
+<!-- In quirks mode, a line with no text in its block has no strut, but a text-top box still aligns with its parent's
+     first available font, so that face loads. A blank line with only a forced break has a strut, so its face loads too. -->
+<div style="font: 20px/30px QuirksFace"><span class="box"></span></div>
+<div style="font: 20px/30px BreakFace"><br></div>
+<script src="../include.js"></script>
+<script>
+    asyncTest(async done => {
+        await document.fonts.ready;
+        println(`quirks mode: ${document.compatMode}`);
+        for (const face of document.fonts)
+            println(`${face.family}: ${face.status}`);
+        done();
+    });
+</script>
