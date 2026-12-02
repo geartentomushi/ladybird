@@ -97,7 +97,7 @@ pub(super) struct InFlowBlockEntry {
     /// The child's cells as its layout left them.
     pub(super) cells: used_values::RootInputCells,
     /// The baselines of the child's contents as its layout left them.
-    pub(super) baselines: formatting_context::DerivedBaselines,
+    pub(super) baselines: formatting_context::CachedBaselines,
     /// The inline offset of the child's content box in its containing block.
     pub(super) content_inline_offset: CssPixels,
     /// What the child's contents left in their margin state, with the top margin group they collapsed into.
@@ -141,6 +141,7 @@ impl InFlowBlockCacheStore {
                         return 0;
                     }
                     shallow
+                        + entry.baselines.heap_size(sizer)
                         + crate::heap_size::vec_bytes(&entry.floats_placed_by_contents)
                         + crate::heap_size::small_vec_bytes(&entry.floats_read_by_contents.floats_in_reach)
                 })

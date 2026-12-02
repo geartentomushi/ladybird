@@ -36,18 +36,19 @@ impl LayoutScratch {
     pub(crate) fn report_memory(&self, report: &mut super::memory_report::LayoutMemoryReport) {
         use super::memory_report::LayoutMemoryOwner;
         let mut cached_fragments = Vec::new();
-        let mut payloads_past_runs = 0;
+        let mut cached_result_bytes = 0;
         let mut bytes = self.intrinsic_size_caches.heap_size()
-            + self.fc_run_cache_store.heap_size(&mut report.sizer, |entry, _| {
+            + self.fc_run_cache_store.heap_size(&mut report.sizer, |entry, sizer| {
+                cached_result_bytes += entry.result.outcome.baselines.heap_size(sizer);
                 let Some(root) = &entry.result.fragment else {
                     return;
                 };
                 cached_fragments.push(root.fragment.clone());
                 if let Some(payloads) = &root.payloads_past_run {
-                    payloads_past_runs += size_of_val(&**payloads) + payloads.heap_bytes();
+                    cached_result_bytes += size_of_val(&**payloads) + payloads.heap_bytes();
                 }
             })
-            + payloads_past_runs
+            + cached_result_bytes
             + self.in_flow_block_cache_store.heap_size(&mut report.sizer);
         bytes += self.text_memos.heap_size(&mut report.sizer);
         bytes += self.prepared_inline_content_memos.heap_size(&mut report.sizer);

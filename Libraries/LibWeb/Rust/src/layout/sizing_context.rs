@@ -3823,7 +3823,7 @@ impl<'pass, 'container> SizingContext<'pass, 'container> {
             self.pass,
             self.normal_layout_measurement_shape(node, inline_size, block_size, constraints),
         );
-        (result.automatic_content_block_size, result.baselines)
+        (result.automatic_content_block_size, result.baselines.derive())
     }
 
     /// The min-content or max-content block size of a box that establishes an orthogonal flow: its block axis here is

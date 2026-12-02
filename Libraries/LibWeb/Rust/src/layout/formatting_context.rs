@@ -5,6 +5,7 @@
  */
 
 use super::*;
+use crate::css::css_enums::baseline_metric;
 
 pub(super) const CALC_NUMERIC_KIND_LENGTH: u8 = 4;
 
@@ -172,8 +173,8 @@ pub(crate) fn run_root_without_parent_fragments(
         unreachable!("a run creates its root's result");
     };
     RootLaidOutWithoutParentFragments {
-        result: layout.outcome,
         root_cells_left_by_run: layout.cells(),
+        result: layout.into_outcome(),
     }
 }
 
@@ -986,6 +987,75 @@ pub(crate) struct DerivedBaselines {
     // NB: Inline alignment can export a descendant flex/grid first baseline through block containers while
     //     ordinary container derivation must retain the distinct last baseline set.
     pub(crate) inline_alignment: Option<CssPixels>,
+    alphabetic_adjustment: AlphabeticBaselines,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct AlphabeticBaselines {
+    first: CssPixels,
+    last: CssPixels,
+    inline_alignment: CssPixels,
+}
+
+const _: () = assert!(size_of::<CachedBaselines>() == size_of::<[Option<CssPixels>; 3]>());
+
+/// Baselines retained in layout memos. Keep the extra alphabetic data out of
+/// the entry when the dominant and alphabetic coordinates coincide.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct CachedBaselines {
+    coordinates: [CssPixels; 3],
+    present: u8,
+    alphabetic_adjustment: Option<std::sync::Arc<AlphabeticBaselines>>,
+}
+
+impl From<DerivedBaselines> for CachedBaselines {
+    fn from(baselines: DerivedBaselines) -> Self {
+        let mut cached = Self::default();
+        for (index, coordinate) in [baselines.first, baselines.last, baselines.inline_alignment]
+            .into_iter()
+            .enumerate()
+        {
+            if let Some(coordinate) = coordinate {
+                cached.coordinates[index] = coordinate;
+                cached.present |= 1 << index;
+            }
+        }
+        if baselines.alphabetic_adjustment != AlphabeticBaselines::default() {
+            cached.alphabetic_adjustment = Some(std::sync::Arc::new(baselines.alphabetic_adjustment));
+        }
+        cached
+    }
+}
+
+impl CachedBaselines {
+    pub(crate) fn heap_size(&self, sizer: &mut crate::heap_size::HeapSizer) -> usize {
+        self.alphabetic_adjustment
+            .as_ref()
+            .map_or(0, |offset| sizer.arc_shallow(offset))
+    }
+
+    pub(crate) fn derive(&self) -> DerivedBaselines {
+        let coordinate = |index: usize| (self.present & (1 << index) != 0).then(|| self.coordinates[index]);
+        DerivedBaselines {
+            first: coordinate(0),
+            last: coordinate(1),
+            inline_alignment: coordinate(2),
+            alphabetic_adjustment: self.alphabetic_adjustment.as_deref().copied().unwrap_or_default(),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct BaselineCoordinates {
+    pub(crate) first: Option<CssPixels>,
+    pub(crate) last: Option<CssPixels>,
+    pub(crate) inline_alignment: Option<CssPixels>,
+}
+
+impl From<BaselineCoordinates> for DerivedBaselines {
+    fn from(coordinates: BaselineCoordinates) -> Self {
+        Self::new(coordinates.first, coordinates.last, coordinates.inline_alignment)
+    }
 }
 
 /// The first, last and inline-alignment baselines of a line, relative to the content box of its block container.
@@ -994,6 +1064,7 @@ pub(crate) struct LineBaselines {
     pub(crate) first: CssPixels,
     pub(crate) last: CssPixels,
     pub(crate) inline_alignment: CssPixels,
+    alphabetic: AlphabeticBaselines,
 }
 
 /// The baselines a line gives its block container where it holds `box_`, a block-level box with `cells` and
@@ -1006,14 +1077,19 @@ pub(crate) fn baselines_of_block_level_box_on_line(
     content_block_offset: CssPixels,
 ) -> LineBaselines {
     let offset_from_margin_edge = content_block_offset - cells.margin_box_top(cells.uses_collapsing_borders_model);
-    let baseline = |baseline_set, purpose| {
-        offset_from_margin_edge
-            + box_baseline_for_purpose(pass, box_, cells, baseline_set, content_baselines, purpose, false)
+    let baseline = |baseline_set, purpose, baselines| {
+        offset_from_margin_edge + box_baseline_for_purpose(pass, box_, cells, baseline_set, baselines, purpose, false)
     };
+    let alphabetic = content_baselines.with_alphabetic_coordinates();
     LineBaselines {
-        first: baseline(BaselineSet::First, BaselinePurpose::Container),
-        last: baseline(BaselineSet::Last, BaselinePurpose::Container),
-        inline_alignment: baseline(BaselineSet::Last, BaselinePurpose::InlineAlignment),
+        first: baseline(BaselineSet::First, BaselinePurpose::Container, content_baselines),
+        last: baseline(BaselineSet::Last, BaselinePurpose::Container, content_baselines),
+        inline_alignment: baseline(BaselineSet::Last, BaselinePurpose::InlineAlignment, content_baselines),
+        alphabetic: AlphabeticBaselines {
+            first: baseline(BaselineSet::First, BaselinePurpose::Container, alphabetic),
+            last: baseline(BaselineSet::Last, BaselinePurpose::Container, alphabetic),
+            inline_alignment: baseline(BaselineSet::Last, BaselinePurpose::InlineAlignment, alphabetic),
+        },
     }
 }
 
@@ -1029,12 +1105,17 @@ pub(crate) fn derive_baselines_from_lines(lines: &[line_box::LineBoxData], style
         let last = remaining_lines.rfind(|line| !line.is_empty()).unwrap_or(first);
         let baselines_of_line = |line: &line_box::LineBoxData| {
             if !line.has_block_level_box {
-                let baseline =
-                    line.physical_vertical_end() - line.block_length + line.baseline - distance_to_dominant_baseline;
+                let alphabetic = line.physical_vertical_end() - line.block_length + line.baseline;
+                let baseline = alphabetic - distance_to_dominant_baseline;
                 return LineBaselines {
                     first: baseline,
                     last: baseline,
                     inline_alignment: baseline,
+                    alphabetic: AlphabeticBaselines {
+                        first: alphabetic,
+                        last: alphabetic,
+                        inline_alignment: alphabetic,
+                    },
                 };
             }
             assert_eq!(line.fragments.len(), 1);
@@ -1042,10 +1123,17 @@ pub(crate) fn derive_baselines_from_lines(lines: &[line_box::LineBoxData], style
                 .expect("a line interrupted for a block-level box keeps the box")
                 .baselines
         };
+        let first = baselines_of_line(first);
+        let last = baselines_of_line(last);
         return DerivedBaselines {
-            first: Some(baselines_of_line(first).first),
-            last: Some(baselines_of_line(last).last),
-            inline_alignment: Some(baselines_of_line(last).inline_alignment),
+            first: Some(first.first),
+            last: Some(last.last),
+            inline_alignment: Some(last.inline_alignment),
+            alphabetic_adjustment: AlphabeticBaselines {
+                first: first.alphabetic.first - first.first,
+                last: last.alphabetic.last - last.last,
+                inline_alignment: last.alphabetic.inline_alignment - last.inline_alignment,
+            },
         };
     }
 
@@ -1053,10 +1141,116 @@ pub(crate) fn derive_baselines_from_lines(lines: &[line_box::LineBoxData], style
 }
 
 impl DerivedBaselines {
+    pub(crate) fn coordinates_for_inline_alignment(
+        self,
+        facts: NodeFacts<'_>,
+        style: StyleValues<'_>,
+    ) -> BaselineCoordinates {
+        let svg_reset = style.svg_reset();
+        if facts.is_atomic_inline()
+            && facts.display().is_flow_root_inside()
+            && matches!(
+                style.writing_mode(),
+                writing_mode::VERTICAL_RL | writing_mode::VERTICAL_LR
+            )
+            && svg_reset.has_alignment_baseline
+            && svg_reset.alignment_baseline == baseline_metric::ALPHABETIC
+        {
+            self.with_alphabetic_coordinates().coordinates()
+        } else {
+            self.coordinates()
+        }
+    }
+
+    pub(crate) fn new(first: Option<CssPixels>, last: Option<CssPixels>, inline_alignment: Option<CssPixels>) -> Self {
+        Self {
+            first,
+            last,
+            inline_alignment,
+            ..Self::default()
+        }
+    }
+
+    pub(crate) fn with_alphabetic_coordinates(self) -> Self {
+        Self::new(
+            self.first.map(|first| first + self.alphabetic_adjustment.first),
+            self.last.map(|last| last + self.alphabetic_adjustment.last),
+            self.inline_alignment
+                .map(|baseline| baseline + self.alphabetic_adjustment.inline_alignment),
+        )
+    }
+
+    pub(crate) fn with_alphabetic_baselines(mut self, alphabetic: Self) -> Self {
+        let offset = |dominant: Option<CssPixels>, alphabetic: Option<CssPixels>| {
+            dominant
+                .zip(alphabetic)
+                .map_or(CssPixels::default(), |(dominant, alphabetic)| alphabetic - dominant)
+        };
+        self.alphabetic_adjustment = AlphabeticBaselines {
+            first: offset(self.first, alphabetic.first),
+            last: offset(self.last, alphabetic.last),
+            inline_alignment: offset(self.inline_alignment, alphabetic.inline_alignment),
+        };
+        self
+    }
+
+    pub(crate) fn coordinates(self) -> BaselineCoordinates {
+        BaselineCoordinates {
+            first: self.first,
+            last: self.last,
+            inline_alignment: self.inline_alignment,
+        }
+    }
+
+    pub(crate) fn note_column_row(&mut self, mut row: Self, offset: CssPixels) {
+        row.first = row.first.map(|baseline| baseline + offset);
+        row.last = row.last.map(|baseline| baseline + offset);
+        if row.inline_alignment.is_none() {
+            row.inline_alignment = row.last;
+            row.alphabetic_adjustment.inline_alignment = row.alphabetic_adjustment.last;
+        } else {
+            row.inline_alignment = row.inline_alignment.map(|baseline| baseline + offset);
+        }
+        self.note_column_baselines(row);
+    }
+
+    pub(crate) fn note_column_baselines(&mut self, incoming: Self) {
+        if incoming
+            .first
+            .is_some_and(|first| self.first.is_none_or(|current| first < current))
+        {
+            self.first = incoming.first;
+            self.alphabetic_adjustment.first = incoming.alphabetic_adjustment.first;
+        }
+        if incoming
+            .last
+            .is_some_and(|last| self.last.is_none_or(|current| last > current))
+        {
+            self.last = incoming.last;
+            self.alphabetic_adjustment.last = incoming.alphabetic_adjustment.last;
+        }
+        if incoming
+            .inline_alignment
+            .is_some_and(|baseline| self.inline_alignment.is_none_or(|current| baseline > current))
+        {
+            self.inline_alignment = incoming.inline_alignment;
+            self.alphabetic_adjustment.inline_alignment = incoming.alphabetic_adjustment.inline_alignment;
+        }
+    }
+
     /// Folds in the baselines a child laid out after the children folded in so far gives its container. A block
     /// container with block-level children takes its first baseline from the first in-flow child that has one, and its
     /// last baselines from the last.
     pub(crate) fn fold_in_later_child(&mut self, child: DerivedBaselines) {
+        if self.first.is_none() {
+            self.alphabetic_adjustment.first = child.alphabetic_adjustment.first;
+        }
+        if child.last.is_some() {
+            self.alphabetic_adjustment.last = child.alphabetic_adjustment.last;
+        }
+        if child.inline_alignment.is_some() {
+            self.alphabetic_adjustment.inline_alignment = child.alphabetic_adjustment.inline_alignment;
+        }
         self.first = self.first.or(child.first);
         self.last = child.last.or(self.last);
         self.inline_alignment = child.inline_alignment.or(self.inline_alignment);
@@ -1083,7 +1277,7 @@ pub(crate) fn baselines_laid_out_child_gives_container(
     pass: &LayoutPass<'_>,
     child: LaidOutChild<'_, impl BoxMetricCells>,
 ) -> DerivedBaselines {
-    let baseline = |baseline_set, purpose| {
+    let baseline = |baseline_set, purpose, content_baselines: DerivedBaselines| {
         if purpose == BaselinePurpose::InlineAlignment {
             let facts = NodeFacts::new(pass, child.node);
             let display = facts.display();
@@ -1097,17 +1291,54 @@ pub(crate) fn baselines_laid_out_child_gives_container(
                     && !facts.is_scroll_container()
                     && StyleValues::for_node(pass, child.node).baseline_source()
                         == crate::css::css_enums::baseline_source::AUTO
-                    && child.content_baselines.inline_alignment.is_none())
+                    && content_baselines.inline_alignment.is_none())
             {
                 return None;
             }
         }
-        baseline_of_laid_out_child_for_purpose(pass, child, baseline_set, ChildBaselineSource::Own, purpose, false)
+        baseline_of_laid_out_child_for_purpose(
+            pass,
+            LaidOutChild {
+                content_baselines,
+                ..child
+            },
+            baseline_set,
+            ChildBaselineSource::Own,
+            purpose,
+            false,
+        )
+    };
+    let alphabetic = child.content_baselines.with_alphabetic_coordinates();
+    let first = baseline(BaselineSet::First, BaselinePurpose::Container, child.content_baselines);
+    let last = baseline(BaselineSet::Last, BaselinePurpose::Container, child.content_baselines);
+    let inline_alignment = baseline(
+        BaselineSet::Last,
+        BaselinePurpose::InlineAlignment,
+        child.content_baselines,
+    );
+    let adjustment = |dominant: Option<CssPixels>, alphabetic: Option<CssPixels>| {
+        dominant
+            .zip(alphabetic)
+            .map_or(CssPixels::default(), |(dominant, alphabetic)| alphabetic - dominant)
     };
     DerivedBaselines {
-        first: baseline(BaselineSet::First, BaselinePurpose::Container),
-        last: baseline(BaselineSet::Last, BaselinePurpose::Container),
-        inline_alignment: baseline(BaselineSet::Last, BaselinePurpose::InlineAlignment),
+        first,
+        last,
+        inline_alignment,
+        alphabetic_adjustment: AlphabeticBaselines {
+            first: adjustment(
+                first,
+                baseline(BaselineSet::First, BaselinePurpose::Container, alphabetic),
+            ),
+            last: adjustment(
+                last,
+                baseline(BaselineSet::Last, BaselinePurpose::Container, alphabetic),
+            ),
+            inline_alignment: adjustment(
+                inline_alignment,
+                baseline(BaselineSet::Last, BaselinePurpose::InlineAlignment, alphabetic),
+            ),
+        },
     }
 }
 
@@ -1215,11 +1446,11 @@ pub struct BorderData {
     pub width: CssPixels,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct ChildLayoutResult {
     pub automatic_content_block_size: CssPixels,
     pub automatic_line_clamp_max_lines: Option<u32>,
-    pub baselines: DerivedBaselines,
+    pub baselines: CachedBaselines,
     /// For a table wrapper, the inline size its table box gives it.
     pub table_wrapper_content_inline_size: Option<CssPixels>,
     pub table_box_in_wrapper_border_box_block_size: Option<CssPixels>,
@@ -1236,7 +1467,7 @@ pub(crate) struct ChildLayoutResult {
     pub out_of_flow_root_used_insets: Option<run_state::UsedInsets>,
     /// For a box that establishes an orthogonal flow, its baselines along the horizontal axis of its parent's frame,
     /// from the left edge of its content box.
-    pub orthogonal_flow_baselines: Option<DerivedBaselines>,
+    pub orthogonal_flow_baselines: Option<BaselineCoordinates>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -1290,6 +1521,13 @@ pub(crate) enum LayoutResultHandle {
 }
 
 impl LayoutResultHandle {
+    fn into_outcome(self) -> ChildLayoutResult {
+        match self {
+            Self::Owned(result) => result.outcome,
+            Self::Stored(entry) | Self::Reused { entry, .. } => entry.result.outcome.clone(),
+        }
+    }
+
     /// The root's cells as its parent keeps them.
     pub(super) fn cells(&self) -> used_values::RootInputCells {
         match self {
@@ -2694,7 +2932,7 @@ fn lay_out_run_root_and_contents<'pass>(
             },
         )
     };
-    let baselines_in_own_frame = result.baselines;
+    let baselines_in_own_frame = result.baselines.derive();
     // https://drafts.csswg.org/css-sizing-4/#intrinsic-size-override
     // If an element has an explicit intrinsic inner size in an axis, then after laying out the element as normal for
     // size containment, the size of the contents in that axis are instead treated as being the explicit intrinsic inner
@@ -2819,6 +3057,7 @@ fn lay_out_run_root_and_contents<'pass>(
             first: shift(baselines_in_own_frame.first),
             last: shift(baselines_in_own_frame.last),
             inline_alignment: shift(baselines_in_own_frame.inline_alignment),
+            ..baselines_in_own_frame
         };
         if parent_frame.is_orthogonal_to(own_frame) {
             result.orthogonal_flow_baselines = orthogonal_flow_baselines(
@@ -2828,7 +3067,7 @@ fn lay_out_run_root_and_contents<'pass>(
                 own_frame,
             );
         } else {
-            result.baselines = shifted_baselines;
+            result.baselines = shifted_baselines.into();
         }
     }
     let root_line_data = root_lines
@@ -3078,7 +3317,7 @@ fn result_in_parent_frame(
         // parent.
         let content_inline_size = root_in_own_frame.content_inline_size;
         result.orthogonal_flow_baselines = orthogonal_flow_baselines(
-            result.baselines,
+            result.baselines.derive(),
             root_in_own_frame.content_block_size,
             parent_frame,
             own_frame,
@@ -3091,7 +3330,7 @@ fn result_in_parent_frame(
             result.table_wrapper_content_inline_size = Some(result.automatic_content_block_size);
         }
         result.automatic_content_block_size = content_inline_size;
-        result.baselines = DerivedBaselines::default();
+        result.baselines = CachedBaselines::default();
         result.content_block_size_for_aspect_ratio_minimum = None;
         // NB: The block size of a table box in its parent's frame is its inline size in the frame of its wrapper.
         if result.table_box_in_wrapper_border_box_block_size.is_some() {
@@ -3106,7 +3345,7 @@ fn orthogonal_flow_baselines(
     content_block_size: CssPixels,
     parent_frame: geometry::Frame,
     own_frame: geometry::Frame,
-) -> Option<DerivedBaselines> {
+) -> Option<BaselineCoordinates> {
     // NB: The root's baselines lie across its own block axis, which is the horizontal axis of its parent's frame.
     let block_start_is_left = matches!(
         own_frame.side_in(geometry::Side::Top, parent_frame),
@@ -3121,12 +3360,12 @@ fn orthogonal_flow_baselines(
             }
         })
     };
-    let orthogonal_flow_baselines = DerivedBaselines {
+    let orthogonal_flow_baselines = BaselineCoordinates {
         inline_alignment: None,
         first: along_parent_horizontal_axis(baselines.first),
         last: along_parent_horizontal_axis(baselines.last),
     };
-    (orthogonal_flow_baselines != DerivedBaselines::default()).then_some(orthogonal_flow_baselines)
+    (orthogonal_flow_baselines != BaselineCoordinates::default()).then_some(orthogonal_flow_baselines)
 }
 
 /// How far a box's dominant baseline lies from the alphabetic baseline its lines record, toward the top of its frame.
@@ -3148,10 +3387,14 @@ pub(crate) fn distance_from_alphabetic_to_dominant_baseline(style: StyleValues<'
 
 /// Whether the lines of a box with `style` have the central baseline as their dominant one, rather than the alphabetic.
 pub(crate) fn dominant_baseline_is_central(style: StyleValues<'_>) -> bool {
+    has_vertical_baselines(style) && style.text_orientation() != text_orientation::SIDEWAYS
+}
+
+pub(crate) fn has_vertical_baselines(style: StyleValues<'_>) -> bool {
     matches!(
         style.writing_mode(),
         writing_mode::VERTICAL_RL | writing_mode::VERTICAL_LR
-    ) && style.text_orientation() != text_orientation::SIDEWAYS
+    )
 }
 
 fn finalize_atomic_root_block_size(
@@ -3267,12 +3510,17 @@ impl ChildLayout {
     /// The baselines of the child's contents, which the parent's run lays out none of where it sizes the child itself.
     pub(crate) fn baselines(&self) -> DerivedBaselines {
         self.result()
-            .map_or_else(DerivedBaselines::default, |result| result.baselines)
+            .map_or_else(DerivedBaselines::default, |result| result.baselines.derive())
     }
 
     /// For a child that establishes an orthogonal flow, its baselines along the horizontal axis of the parent's frame.
     pub(crate) fn orthogonal_flow_baselines(&self) -> Option<DerivedBaselines> {
-        self.result()?.orthogonal_flow_baselines
+        let coordinates = self.result()?.orthogonal_flow_baselines?;
+        Some(DerivedBaselines::new(
+            coordinates.first,
+            coordinates.last,
+            coordinates.inline_alignment,
+        ))
     }
 
     /// For an absolutely positioned child, the used values of its inset properties.
@@ -3733,7 +3981,7 @@ pub(crate) fn lay_out_measurement_root_for_its_result(
 pub(crate) fn lay_out_shape_for_its_result(pass: LayoutPass<'_>, shape: ChildRunShape) -> ChildLayoutResult {
     let mut layout = layout(pass, &RunRequest::of_shape(shape), RunSideInputs::default());
     pass.receive_residue(layout.take_residue());
-    layout.outcome
+    layout.into_outcome()
 }
 
 // NB: An item that establishes an orthogonal flow sizes itself along its container's block axis, so its run owns its
@@ -4271,6 +4519,21 @@ mod baseline_tests {
     use crate::layout::run_state::LayoutScratch;
 
     #[test]
+    fn cached_alphabetic_offsets_are_counted_once() {
+        use crate::heap_size::{ARC_HEADER_BYTES, HeapSizer};
+        let central = DerivedBaselines::new(Some(CssPixels::from_integer(10)), None, None);
+        let alphabetic = DerivedBaselines::new(Some(CssPixels::from_integer(16)), None, None);
+        let cached = CachedBaselines::from(central.with_alphabetic_baselines(alphabetic));
+        let mut sizer = HeapSizer::default();
+        assert_eq!(CachedBaselines::from(central).heap_size(&mut sizer), 0);
+        assert_eq!(
+            cached.heap_size(&mut sizer),
+            ARC_HEADER_BYTES + size_of::<AlphabeticBaselines>()
+        );
+        assert_eq!(cached.clone().heap_size(&mut sizer), 0);
+    }
+
+    #[test]
     fn block_derivation_preserves_flex_last_baseline() {
         check_block_derivation(keyword::FLEX);
     }
@@ -4330,6 +4593,7 @@ mod baseline_tests {
                         first: Some(CssPixels::from_integer(10)),
                         last: Some(CssPixels::from_integer(30)),
                         inline_alignment: None,
+                        ..DerivedBaselines::default()
                     },
                     content_offset: FfiCssPixelPoint::default(),
                 },

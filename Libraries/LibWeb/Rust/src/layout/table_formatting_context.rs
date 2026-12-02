@@ -1215,7 +1215,7 @@ impl<'pass> formatting_context::FormattingContextAlgorithm<'pass> for TableForma
         formatting_context::AlgorithmOutput::of_root(
             formatting_context::ChildLayoutResult {
                 automatic_content_block_size: self.automatic_content_block_size,
-                baselines: self.derived_baselines_of_root_box(),
+                baselines: self.derived_baselines_of_root_box().into(),
                 ..formatting_context::ChildLayoutResult::default()
             },
             self.table_box_cells(),
@@ -3987,11 +3987,11 @@ impl<'pass> TableFormattingContext<'pass> {
             != 0
         {
             let baseline = math_formatting_context::table_baseline(&self.style(self.run.box_), self.table_box_cells());
-            self.derived_baselines_of_root_box.set(DerivedBaselines {
-                first: Some(baseline),
-                last: Some(baseline),
-                inline_alignment: Some(baseline),
-            });
+            self.derived_baselines_of_root_box.set(DerivedBaselines::new(
+                Some(baseline),
+                Some(baseline),
+                Some(baseline),
+            ));
             return;
         }
 
@@ -4002,15 +4002,15 @@ impl<'pass> TableFormattingContext<'pass> {
             .filter(|&row_index| !self.rows[row_index].is_collapsed)
             .collect::<Vec<_>>();
         let content_block_offset = self.table_box_content_block_offset_in_wrapper;
-        self.derived_baselines_of_root_box.set(DerivedBaselines {
-            inline_alignment: None,
-            first: visible_rows
+        self.derived_baselines_of_root_box.set(DerivedBaselines::new(
+            visible_rows
                 .first()
                 .map(|&row_index| baseline_in_wrapper(row_index) - content_block_offset),
-            last: visible_rows
+            visible_rows
                 .last()
                 .map(|&row_index| baseline_in_wrapper(row_index) - content_block_offset),
-        });
+            None,
+        ));
     }
 
     fn run(&mut self, run: &FormattingContextRun<'pass>, input: LayoutInput, inline_layout: Option<TableInlineLayout>) {

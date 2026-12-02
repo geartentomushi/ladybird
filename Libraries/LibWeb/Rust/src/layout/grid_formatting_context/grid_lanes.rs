@@ -626,6 +626,7 @@ impl GridFormattingContext<'_> {
         &self,
         lanes: GridLanes,
         baseline_set: formatting_context::BaselineSet,
+        alphabetic: bool,
     ) -> Option<CssPixels> {
         let grid_axis = lanes.grid_axis;
         let track_count = self.axis_tracks(grid_axis).len();
@@ -656,7 +657,7 @@ impl GridFormattingContext<'_> {
             } else {
                 formatting_context::ChildBaselineSource::OwnOrSynthesized
             };
-            self.baseline_of_placed_item(item, baseline_set, source)
+            self.baseline_of_placed_item(item, baseline_set, source, alphabetic)
         });
         match baseline_set {
             formatting_context::BaselineSet::First => baselines.min(),

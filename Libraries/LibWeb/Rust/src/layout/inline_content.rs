@@ -524,7 +524,7 @@ pub struct FragmentRecord {
     pub is_text_overflow_ellipsis: bool,
     pub is_atomic_inline: bool,
     pub white_space_collapse: u8,
-    pub(crate) content_baselines: Option<formatting_context::DerivedBaselines>,
+    pub(crate) content_baselines: Option<formatting_context::BaselineCoordinates>,
     pub line_index: u32,
     pub dom_start_offset_in_node: usize,
     pub dom_end_offset_in_node: usize,

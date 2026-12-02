@@ -1460,11 +1460,7 @@ pub(super) fn layout_operator(
         root.content_inline_size = inline_size;
     }
     result.automatic_content_block_size = ascent + descent;
-    result.baselines = DerivedBaselines {
-        inline_alignment: None,
-        first: Some(ascent),
-        last: Some(ascent),
-    };
+    result.baselines = DerivedBaselines::new(Some(ascent), Some(ascent), None).into();
     run.fragments.is_some().then(|| {
         let content = MathContent {
             inline_size,
@@ -1513,7 +1509,7 @@ impl<'pass> formatting_context::FormattingContextAlgorithm<'pass> for MathFormat
         formatting_context::AlgorithmOutput::of_root(
             ChildLayoutResult {
                 automatic_content_block_size: self.automatic_content_block_size(),
-                baselines: self.derived_baselines_of_root_box,
+                baselines: self.derived_baselines_of_root_box.into(),
                 ..ChildLayoutResult::default()
             },
             self.root_cells(),
@@ -2411,11 +2407,7 @@ impl<'pass> MathFormattingContext<'pass> {
             )));
         }
 
-        self.derived_baselines_of_root_box = DerivedBaselines {
-            inline_alignment: None,
-            first: Some(content.ascent),
-            last: Some(content.ascent),
-        };
+        self.derived_baselines_of_root_box = DerivedBaselines::new(Some(content.ascent), Some(content.ascent), None);
         self.content = content;
     }
 

@@ -492,7 +492,7 @@ impl<'pass> formatting_context::FormattingContextAlgorithm<'pass> for FlexFormat
         formatting_context::AlgorithmOutput::of_root(
             formatting_context::ChildLayoutResult {
                 automatic_content_block_size: container_cells.content_block_size,
-                baselines: self.derived_baselines_of_root_box,
+                baselines: self.derived_baselines_of_root_box.into(),
                 in_flow_children_margin_box_block_extent: self.in_flow_items_margin_box_block_extent,
                 ..formatting_context::ChildLayoutResult::default()
             },
@@ -4581,18 +4581,21 @@ impl<'pass> FlexFormattingContext<'pass> {
             Some(last_line) => (Some(0), Some(last_line)),
             None => (None, None),
         };
-        self.derived_baselines_of_root_box = DerivedBaselines {
-            inline_alignment: endmost_line.and_then(|line_index| {
-                self.baseline_of_line_for_purpose(
-                    line_index,
-                    formatting_context::BaselineSet::Last,
-                    formatting_context::BaselinePurpose::InlineAlignment,
-                )
-            }),
-            first: startmost_line
-                .and_then(|line_index| self.baseline_of_line(line_index, formatting_context::BaselineSet::First)),
-            last: endmost_line
-                .and_then(|line_index| self.baseline_of_line(line_index, formatting_context::BaselineSet::Last)),
+        use formatting_context::{BaselinePurpose, BaselineSet};
+        let baselines = |alphabetic| {
+            let baseline = |line: Option<usize>, set, purpose| {
+                line.and_then(|line_index| self.baseline_of_line_for_purpose(line_index, set, purpose, alphabetic))
+            };
+            DerivedBaselines::new(
+                baseline(startmost_line, BaselineSet::First, BaselinePurpose::Container),
+                baseline(endmost_line, BaselineSet::Last, BaselinePurpose::Container),
+                baseline(endmost_line, BaselineSet::Last, BaselinePurpose::InlineAlignment),
+            )
+        };
+        self.derived_baselines_of_root_box = if formatting_context::has_vertical_baselines(self.style(self.run.box_)) {
+            baselines(false).with_alphabetic_baselines(baselines(true))
+        } else {
+            baselines(false)
         };
     }
 
@@ -4671,15 +4674,12 @@ impl<'pass> FlexFormattingContext<'pass> {
     }
 
     // https://drafts.csswg.org/css-flexbox-1/#flex-baselines
-    fn baseline_of_line(&self, line_index: usize, baseline_set: formatting_context::BaselineSet) -> Option<CssPixels> {
-        self.baseline_of_line_for_purpose(line_index, baseline_set, formatting_context::BaselinePurpose::Container)
-    }
-
     fn baseline_of_line_for_purpose(
         &self,
         line_index: usize,
         baseline_set: formatting_context::BaselineSet,
         purpose: formatting_context::BaselinePurpose,
+        alphabetic: bool,
     ) -> Option<CssPixels> {
         let items = &self.flex_lines.get(line_index)?.items;
         // 1. If any of the flex items on the flex container's startmost/endmost flex line participate in first/last
@@ -4701,18 +4701,22 @@ impl<'pass> FlexFormattingContext<'pass> {
             }
         })?;
         let source = self.baseline_source_for_item(item);
+        let mut content_baselines = self.flex_item_details[item].content_baselines;
+        if alphabetic {
+            content_baselines = content_baselines.with_alphabetic_coordinates();
+        }
         formatting_context::baseline_of_laid_out_child_for_purpose(
             &self.run.pass,
             formatting_context::LaidOutChild {
                 node: self.flex_items[item].box_,
                 metrics: &self.flex_item_details[item].cells,
-                content_baselines: self.flex_item_details[item].content_baselines,
+                content_baselines,
                 content_offset: self.item_content_offset(item),
             },
             baseline_set,
             source,
             purpose,
-            self.dominant_baseline_is_central(),
+            !alphabetic && self.dominant_baseline_is_central(),
         )
     }
 
