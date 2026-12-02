@@ -401,6 +401,42 @@ mod tests {
     }
 
     #[test]
+    fn margin_point_queries_and_tangent_bands_agree_with_exhaustive_projection() {
+        let point = |x, y| FloatPoint { x, y };
+        let mut path = Path::new();
+        path.move_to(point(20.0, 10.0));
+        path.quadratic_bezier_curve_to(point(25.0, 15.0), point(30.0, 20.0));
+        path.line_to(point(20.0, 20.0));
+        path.close();
+        let margin = 5.0;
+        let projection = PathProjection::with_margin(&path, WindingRule::Nonzero, 0.0, 30.0, margin).unwrap();
+        // Block ranges include their start but not their end. A point at the
+        // leading tangent hits the contour; a band ending there does not.
+        for (start, end, expected) in [
+            (4.0, 5.0, None),
+            (5.0, 5.0, Some((20.0, 20.0))),
+            (5.0, 6.0, projection.inline_edges(0.0, 40.0, 5.0, 6.0)),
+            (25.0, 25.0, None),
+            (25.0, 26.0, None),
+        ] {
+            let mut exhaustive = (f64::INFINITY, f64::NEG_INFINITY);
+            for piece in &projection.pieces {
+                let (low, high) = piece.y_range();
+                if low > end + margin || (low == end + margin && start < end) || high <= start - margin {
+                    continue;
+                }
+                let (left, right) = piece.offset_edges(start, end, margin);
+                exhaustive.0 = exhaustive.0.min(left);
+                exhaustive.1 = exhaustive.1.max(right);
+            }
+            let exhaustive = (exhaustive.0 <= exhaustive.1).then_some(exhaustive);
+            assert_eq!(exhaustive, expected);
+            assert_eq!(projection.inline_edges(0.0, 40.0, start, end), exhaustive);
+        }
+        assert_eq!(projection.inline_edges(15.0, 15.0, 20.0, 20.0), Some((15.0, 15.0)));
+    }
+
+    #[test]
     fn margin_subtree_pruning_agrees_with_projecting_every_piece() {
         let point = |x, y| FloatPoint { x, y };
         let mut path = Path::new();
