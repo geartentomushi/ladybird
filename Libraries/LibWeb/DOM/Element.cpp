@@ -16,6 +16,7 @@
 #include <AK/NumericLimits.h>
 #include <AK/QuickSort.h>
 #include <AK/SaturatingMath.h>
+#include <AK/ScopeGuard.h>
 #include <AK/Utf16StringBuilder.h>
 #include <LibFetch/Fetch/Infrastructure/HTTP/Requests.h>
 #include <LibFetch/Loader/ContentBlocker.h>
@@ -6235,12 +6236,28 @@ bool Element::meets_focusable_area_rendering_requirements() const
 {
     // https://html.spec.whatwg.org/multipage/interaction.html#focusable-area
     // Elements can only be focusable areas if they are being rendered, delegating their rendering to
-    // their children, or being used as relevant canvas fallback content. Reject display: none
-    // subtrees without forcing layout; display: contents is intentionally allowed by this check.
+    // their children, or being used as relevant canvas fallback content. A style-only read usually
+    // suffices to reject display: none subtrees; display: contents is intentionally allowed.
     if (!is_connected())
         return false;
 
-    if (!const_cast<Element&>(*this).document().update_style_for_element(AbstractElement { *this }, Document::StyleUpdateMode::StopAtDisplayNone))
+    auto& document = const_cast<Element&>(*this).document();
+    auto update_focusability_style = [&] {
+        auto update_style = [&] { return document.update_style_for_element(AbstractElement { *this }, Document::StyleUpdateMode::StopAtDisplayNone); };
+        document.begin_style_stabilization_epoch();
+        ScopeGuard end_stabilization_epoch = [&] { document.end_style_stabilization_epoch(); };
+        auto is_rendered = update_style();
+        if (!document.is_running_update_layout() && !document.layout_is_up_to_date()) {
+            for (auto const* ancestor = this; ancestor; ancestor = ancestor->element_to_inherit_style_from({}).ptr()) {
+                if (ancestor->style_depends_on_size_container_query()) {
+                    document.update_layout(UpdateLayoutReason::ElementFocusability);
+                    return update_style();
+                }
+            }
+        }
+        return is_rendered;
+    };
+    if (!update_focusability_style())
         return false;
 
     // NB: Elements whose boxes are not visible cannot be focused.
