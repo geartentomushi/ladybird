@@ -3787,7 +3787,9 @@ impl<'a> Follower<'a> {
                 let (_, selector) = self.map.resolve(link, self.index);
                 let kind = super::super::component_matching::backed_pseudo_element_kind(&selector.first_compound())
                     .expect("the step reaches a backed pseudo-element");
-                if let Some(backing) = tree.selector_tree(TransactionFactSide::After).backing_element_of(node, kind)
+                if let Some(backing) = tree
+                    .selector_tree(TransactionFactSide::After)
+                    .backing_element_of(node, kind)
                     && self.matches(backing, link)
                 {
                     self.add(backing, RESTYLE_SELF);
