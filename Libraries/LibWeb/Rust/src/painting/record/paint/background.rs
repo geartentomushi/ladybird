@@ -8,15 +8,17 @@ use crate::painting::paint_read::{GeometryRead, PaintRead};
 use crate::painting::record::trace::{Observer, Operation};
 
 use crate::css::css_enums;
-use crate::css::css_pixels::CssPixelRect;
 use crate::css::css_pixels::CssPixels;
+use crate::css::css_pixels::{CssPixelRect, FIXED_POINT_DENOMINATOR};
 use crate::layout::node_data::{NodeKind, NodeSlotId};
 use crate::layout::node_facts;
 use crate::painting::border_radii::BorderRadii;
 use crate::painting::corner_shape::{CornerShapes, Insets, border_contour_path};
 use crate::painting::display_list::builder::PendingInlineClip;
 use crate::painting::display_list::commands::Repeat;
-use crate::painting::display_list::commands::{ContextRef, VISUAL_VIEWPORT_NODE_INDEX};
+use crate::painting::display_list::commands::{
+    ContextRef, RECORD_BOUNDS_LIMIT_IN_DEVICE_PIXELS, VISUAL_VIEWPORT_NODE_INDEX,
+};
 use crate::painting::display_list::device_pixels::DevicePixelConverter;
 use crate::painting::force_dark::ForceDarkRole;
 use crate::painting::node_painting;
@@ -26,12 +28,15 @@ use crate::painting::record::paint::background_resolution::{
     BackgroundPaintInputs, ResolvedBackgroundLayer, background_has_fixed_attachment,
     operator_erases_destination_outside_the_drawn_geometry, resolve_background_for_paint, resolve_background_layers,
 };
-use crate::painting::record::paint::gradient_resolution::{gradient_paint_value, record_gradient_fill};
+use crate::painting::record::paint::gradient_resolution::{
+    ResolvedGradientPaint, gradient_paint_value, record_gradient_fill, record_resolved_gradient_fill,
+};
 use crate::painting::record::paint::table_backgrounds;
 use crate::painting::record::paint::text_decoration;
 use crate::painting::visual_context::SpatialData;
 use libgfx_rust::{
-    CompositingAndBlendingOperator, FloatRect, FloatSize, IntRect, IntSize, MaskKind, ScalingMode, WindingRule,
+    AffineTransform, CompositingAndBlendingOperator, FloatRect, FloatSize, IntRect, IntSize, MaskKind, ScalingMode,
+    WindingRule, multiply_affine,
 };
 
 const MAX_DIRECT_GRADIENT_TILES: f64 = 1000.0;
@@ -1306,7 +1311,15 @@ fn paint_image_layer_in_current_space<O: Observer>(
     } else {
         for dest_rect in device_rects(image_rect) {
             if let Some(gradient) = &resolved_gradient {
-                record_gradient_fill(recorder, gradient, dest_rect, inline_operator);
+                if layer.clip_rect.is_some()
+                    && [dest_rect.x, dest_rect.y, dest_rect.width, dest_rect.height]
+                        .into_iter()
+                        .any(|edge| edge.fract() != 0.0)
+                {
+                    record_fractional_gradient_tile(recorder, gradient, dest_rect, inline_operator);
+                } else {
+                    record_gradient_fill(recorder, gradient, dest_rect, inline_operator);
+                }
                 continue;
             }
             let accumulated_scale =
@@ -1322,6 +1335,33 @@ fn paint_image_layer_in_current_space<O: Observer>(
             );
         }
     }
+}
+
+fn record_fractional_gradient_tile<O: Observer>(
+    recorder: &mut PaintRecorder<'_, O>,
+    gradient: &ResolvedGradientPaint,
+    rect: FloatRect,
+    operator: CompositingAndBlendingOperator,
+) {
+    let scale = (FIXED_POINT_DENOMINATOR as f32)
+        .min((RECORD_BOUNDS_LIMIT_IN_DEVICE_PIXELS / 2) as f32 / rect.width.max(rect.height));
+    let width = (rect.width * scale).round().max(1.0);
+    let height = (rect.height * scale).round().max(1.0);
+    let transform = AffineTransform::new(rect.width / width, 0.0, 0.0, rect.height / height, rect.x, rect.y);
+    let previous_transform = recorder.recorder.ambient_inline_transform();
+    recorder.recorder.set_ambient_inline_transform(Some(
+        previous_transform.map_or(transform, |parent| multiply_affine(parent, transform)),
+    ));
+    let converter = DevicePixelConverter::new(recorder.converter.device_pixels_per_css_pixel() * f64::from(scale));
+    record_resolved_gradient_fill(
+        &mut recorder.recorder,
+        converter,
+        gradient,
+        FloatRect::new(0.0, 0.0, width, height),
+        operator,
+        ForceDarkRole::Background,
+    );
+    recorder.recorder.set_ambient_inline_transform(previous_transform);
 }
 
 fn cached_gradient_tile_size(size: IntSize, tile_count: f64) -> Option<IntSize> {
