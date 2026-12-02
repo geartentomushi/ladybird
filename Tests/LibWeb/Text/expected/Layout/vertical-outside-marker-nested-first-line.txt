@@ -1,2 +1,5 @@
 small: text inset 12, marker offset 0
 large: text inset 12, marker offset 0
+nested: text inset 12, outer marker offset 0, inner marker offset 0
+larger-outer: text inset 12, outer marker offset 0, inner marker offset 0
+larger-inner: text inset 12, outer marker offset 0, inner marker offset 0
