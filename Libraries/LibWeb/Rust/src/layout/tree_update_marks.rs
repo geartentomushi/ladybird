@@ -470,6 +470,9 @@ impl LayoutNodeArena {
             let establishes_counter_scope = crate::layout::counters::establishes_counter_scope;
             let mut change = if old_element.is_some_and(establishes_counter_scope)
                 != new_element.is_some_and(establishes_counter_scope)
+                && engine
+                    .subtree_generated_content_effects(node)
+                    .increments_or_sets_counters
             {
                 GeneratedContentChange::CountersOrQuotes
             } else {
