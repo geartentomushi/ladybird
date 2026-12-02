@@ -187,7 +187,7 @@ Status tags:
 - **Why it existed**: The comparison treated unitless zero as compatible with every dimension.
 - **Fix**: Allow unitless zero to compare with lengths and numbers, but not with other unit types.
 
-### [PR pending] — Update canvas fallback focusability after a container resizes *(Active)*
+### [PR #72](https://github.com/geartentomushi/ladybird/pull/72) — Update canvas fallback focusability after a container resizes *(Active)*
 - **Issue**: A canvas fallback element made visible by a size container query could not take focus immediately after the canvas resized.
 - **Why it existed**: The focus check could read styles based on the previous container size.
 - **Fix**: Bring stale layout up to date before deciding focusability when the element or an ancestor depends on a size container query.
