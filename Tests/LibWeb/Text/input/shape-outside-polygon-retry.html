@@ -1,0 +1,15 @@
+<!DOCTYPE html>
+<script src="include.js"></script>
+<style>
+    section { display: flow-root; width: 200px; font: 10px/10px sans-serif; }
+    i { float: left; width: 100px; height: 100px; shape-outside: polygon(0 0, 100% 0, 0 100%); }
+    b { display: inline-block; width: 140px; height: 10px; vertical-align: top; }
+</style>
+<section><i></i><b></b></section>
+<script>
+    test(() => {
+        const parent = document.querySelector("section").getBoundingClientRect();
+        const child = document.querySelector("b").getBoundingClientRect();
+        println(Math.round(child.left - parent.left) + "," + Math.round(child.top - parent.top));
+    });
+</script>

@@ -2808,7 +2808,9 @@ impl<'pass> BlockFormattingContext<'pass> {
             .contour_float_indices_after(start, self.margin_states.borrow().len() == 1)
             .any(|index| {
                 let (_, shape) = self.positioned_contour(&floats[index]);
-                shape.rounded_retry_boundaries().is_some() && shape.bounds.y < end && shape.bounds.bottom() > start
+                (shape.rounded_retry_boundaries().is_some() || shape.next_path_boundary_after(start).is_some())
+                    && shape.bounds.y < end
+                    && shape.bounds.bottom() > start
             })
     }
 
