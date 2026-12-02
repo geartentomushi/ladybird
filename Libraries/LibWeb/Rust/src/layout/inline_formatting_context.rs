@@ -3237,9 +3237,8 @@ impl<'context> InlineFormattingContext<'context> {
             if let Some(consumed_item_nodes) = consumed_item_nodes.as_mut() {
                 consumed_item_nodes.push((item_index, item.node));
             }
-            // An inline box that holds no in-flow item is on the line that's current when the items reach it. And
-            // whitespace never starts a line, so an empty inline box right after it is on this line too — even if
-            // the line goes on to break at that whitespace.
+            // An inline box that holds no in-flow item is on the line that's current when the items reach it. A box
+            // after whitespace that can move to a new line for an emergency break waits for that whitespace.
             // NB: The start edges that collapsed whitespace left for the next item come before that item too.
             let pending_leading_edges =
                 item_state.leading_margin + item_state.leading_border + item_state.leading_padding;
@@ -3251,6 +3250,7 @@ impl<'context> InlineFormattingContext<'context> {
             item.place_tabs_at_line_position(iterator.prepared_content(), || {
                 line_builder.inline_position_of_next_content() + start_edges_before_transfer
             });
+            let mut place_empty_boxes_after_whitespace = false;
             if iterator.has_empty_inline_boxes() {
                 for empty_box in iterator.empty_inline_boxes_before_last_item() {
                     line_builder
@@ -3259,18 +3259,22 @@ impl<'context> InlineFormattingContext<'context> {
                 if item.is_collapsible_whitespace
                     || (item.type_ == inline_level_iterator::ItemType::Text && item.is_ascii_whitespace(self))
                 {
-                    // NB: Preserved white space stays on the line, hanging off its end if it has to, so a box after
-                    //     it comes after it on the line too.
-                    let preserved_whitespace_inline_size = if item.is_collapsible_whitespace {
-                        CssPixels::default()
-                    } else {
-                        inline_level_iterator::inline_extent([&item])
-                    };
-                    for empty_box in iterator.empty_inline_boxes_after_last_item() {
-                        line_builder.add_strut_of_empty_inline_box(
-                            empty_box.node,
-                            pending_leading_edges + preserved_whitespace_inline_size + empty_box.leading_edges,
-                        );
+                    let style = self.style(self.style_source(item.node));
+                    place_empty_boxes_after_whitespace = !item.is_collapsible_whitespace
+                        && style.white_space_collapse() == white_space_collapse::BREAK_SPACES
+                        && self.overflow_break_applies_to_style(style);
+                    if !place_empty_boxes_after_whitespace {
+                        let preserved_whitespace_inline_size = if item.is_collapsible_whitespace {
+                            CssPixels::default()
+                        } else {
+                            inline_level_iterator::inline_extent([&item])
+                        };
+                        for empty_box in iterator.empty_inline_boxes_after_last_item() {
+                            line_builder.add_strut_of_empty_inline_box(
+                                empty_box.node,
+                                pending_leading_edges + preserved_whitespace_inline_size + empty_box.leading_edges,
+                            );
+                        }
                     }
                 }
             }
@@ -3716,6 +3720,11 @@ impl<'context> InlineFormattingContext<'context> {
                         line_builder.inline_position_of_next_content() + start_edges
                     });
                     line_builder.append_text_item(&mut item, iterator.prepared_content(), style);
+                    if place_empty_boxes_after_whitespace {
+                        for empty_box in iterator.empty_inline_boxes_after_last_item() {
+                            line_builder.add_strut_of_empty_inline_box(empty_box.node, empty_box.leading_edges);
+                        }
+                    }
                 }
             }
         }

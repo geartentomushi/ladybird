@@ -8,6 +8,7 @@
 </style>
 <div id="min">X&#9;</div>
 <div id="float"><i></i>XXXX&#9;X</div>
+<div id="empty">XXXX <span></span>X</div>
 <script>
     test(() => {
         println(`min: ${document.getElementById("min").getBoundingClientRect().width}`);
@@ -16,5 +17,9 @@
         tab.setStart(beside.lastChild, 4);
         tab.setEnd(beside.lastChild, 5);
         println(`tab below float: ${tab.getBoundingClientRect().top - beside.getBoundingClientRect().top}`);
+        const empty = document.getElementById("empty");
+        const box = empty.getBoundingClientRect();
+        const marker = empty.querySelector("span").getBoundingClientRect();
+        println(`span after moved space: ${marker.left - box.left}, ${marker.top - box.top}`);
     });
 </script>
