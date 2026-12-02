@@ -2073,19 +2073,26 @@ impl<'context> InlineFormattingContext<'context> {
         }
     }
 
-    pub(crate) fn intrusion_by_floats_into_containing_block(
-        &self,
-        block_start: CssPixels,
-        block_end: CssPixels,
-    ) -> SpaceUsedByFloats {
+    fn containing_block_rect_for_float_intrusions(&self) -> FfiCssPixelRect {
         let content_box_position_in_bfc_root = self.content_box_position_in_bfc_root();
-        let rect = FfiCssPixelRect {
+        FfiCssPixelRect {
             x: content_box_position_in_bfc_root.x,
             y: content_box_position_in_bfc_root.y,
             width: self.inline_size_of_block_container_holding_lines(),
             height: self.block_container.cells.content_block_size,
-        };
-        self.parent.intrusion_by_floats_into_rect(rect, block_start, block_end)
+        }
+    }
+
+    fn intrusion_by_floats_into_containing_block(
+        &self,
+        block_start: CssPixels,
+        block_end: CssPixels,
+    ) -> SpaceUsedByFloats {
+        self.parent.line_wrapping_intrusions(
+            self.containing_block_rect_for_float_intrusions(),
+            block_start,
+            block_end,
+        )
     }
 
     /// How far floats reach into the start side of a line between these block offsets. A line laid out in an
@@ -2140,11 +2147,16 @@ impl<'context> InlineFormattingContext<'context> {
             > CssPixels::default()
     }
 
-    pub(crate) fn next_float_band_block_start_after(&self, block_offset: CssPixels) -> Option<CssPixels> {
+    pub(crate) fn next_line_wrap_band_block_start_after(
+        &self,
+        block_offset: CssPixels,
+        require_shape_before: Option<CssPixels>,
+    ) -> Option<CssPixels> {
         let containing_block_offset_in_root = self.content_box_position_in_bfc_root().y;
-        let next = self
-            .parent
-            .next_float_band_block_start_after(containing_block_offset_in_root + block_offset);
+        let next = self.parent.next_line_wrap_band_block_start_after(
+            containing_block_offset_in_root + block_offset,
+            require_shape_before.map(|block_end| containing_block_offset_in_root + block_end),
+        );
         next.map(|next| next - containing_block_offset_in_root)
     }
 

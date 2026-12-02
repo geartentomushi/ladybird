@@ -381,18 +381,27 @@ impl<'builder, 'context> LineBuilder<'builder, 'context> {
     fn begin_new_line(&mut self, advance: bool, first_in_sequence: bool, forced: ForcedBreak) {
         let line_height = self.containing_style().line_height();
         if advance {
-            if first_in_sequence {
+            let retrying_empty_line = forced == ForcedBreak::No
+                && self.line_count().checked_sub(2).is_some_and(|index| {
+                    !self.line(index).counts_toward_widows_and_orphans() && self.line(index).block_level_box.is_none()
+                });
+            let next_band = (!first_in_sequence || retrying_empty_line)
+                .then(|| {
+                    self.context().next_line_wrap_band_block_start_after(
+                        self.current_block_offset,
+                        first_in_sequence.then(|| self.current_block_offset + self.line_block_size_for_float_queries()),
+                    )
+                })
+                .flatten();
+            if let Some(next) = next_band {
+                self.current_block_offset = next;
+            } else if first_in_sequence {
                 if self.should_advance_to_last_line_box_block_end && self.line_count() > 1 {
                     let previous_line_end = self.line(self.line_count() - 2).physical_vertical_end();
                     self.current_block_offset = previous_line_end;
                 } else {
                     self.current_block_offset += self.max_block_size_on_current_line.max(line_height);
                 }
-            } else if let Some(next) = self
-                .context()
-                .next_float_band_block_start_after(self.current_block_offset)
-            {
-                self.current_block_offset = next;
             } else {
                 self.current_block_offset += self.max_block_size_on_current_line.max(line_height);
             }
@@ -1147,7 +1156,11 @@ impl<'builder, 'context> LineBuilder<'builder, 'context> {
 
     /// The block offset a float whose margin box is `float_inline_size` wide is placed at: beside the content of the
     /// current line where the float fits there, and below that line otherwise.
-    pub(crate) fn ceiling_for_float_to_be_inserted_here(&mut self, float_inline_size: CssPixels) -> CssPixels {
+    pub(crate) fn ceiling_for_float_to_be_inserted_here(
+        &mut self,
+        float_inline_size: CssPixels,
+        space_after_placing_float: impl FnOnce(CssPixels, CssPixels, CssPixels) -> Option<AvailableSize>,
+    ) -> CssPixels {
         let mut candidate = self.current_block_offset;
         let line_index = self.ensure_last_line_index();
         let mut line = self.line_mut(line_index);
@@ -1159,10 +1172,20 @@ impl<'builder, 'context> LineBuilder<'builder, 'context> {
             needed += self.unbreakable_run_inline_size_interrupted_by_float;
         }
         self.unbreakable_run_inline_size_interrupted_by_float = CssPixels::default();
+        let clearance = self.context().block_axis_float_clearance();
         if current_line_inline_size > CssPixels::default()
-            && self
-                .available_inline_size_for_current_line
-                .pixels_greater_than(needed + float_inline_size)
+            && space_after_placing_float(
+                candidate,
+                candidate + self.line_block_size_for_float_queries(),
+                candidate.max(clearance),
+            )
+            .map_or_else(
+                || {
+                    self.available_inline_size_for_current_line
+                        .pixels_greater_than(needed + float_inline_size)
+                },
+                |space| space.pixels_greater_than(needed),
+            )
         {
             // NB: Align the content so far within the line box, as finishing the line does, to find how far that
             //     line box reaches. Aligning moves the fragments of the line, so put them back afterwards; the line is
@@ -1176,7 +1199,7 @@ impl<'builder, 'context> LineBuilder<'builder, 'context> {
                 .max(line_height)
                 .max(alignment.latest - alignment.earliest);
         }
-        candidate.max(self.context().block_axis_float_clearance())
+        candidate.max(clearance)
     }
 
     fn should_break(&mut self, next_item_inline_size: CssPixels) -> bool {
@@ -2469,14 +2492,16 @@ impl<'builder, 'context> LineBuilder<'builder, 'context> {
         }
     }
 
-    pub(crate) fn recalculate_available_space(&mut self) {
-        let current_line_block_size = self
-            .max_block_size_on_current_line
+    fn line_block_size_for_float_queries(&self) -> CssPixels {
+        self.max_block_size_on_current_line
             .max(self.containing_style().line_height())
-            .max(self.float_fit_height());
+            .max(self.float_fit_height())
+    }
+
+    pub(crate) fn recalculate_available_space(&mut self) {
         self.available_inline_size_for_current_line = self
             .context()
-            .available_space_for_line(self.current_block_offset, current_line_block_size);
+            .available_space_for_line(self.current_block_offset, self.line_block_size_for_float_queries());
         if self.line_count() != 0 {
             let line_index = self.line_count() - 1;
             self.line_mut(line_index).original_available_inline_size = self.available_inline_size_for_current_line;

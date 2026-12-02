@@ -85,7 +85,7 @@ pub(super) struct FloatsReadByContents {
     /// where they read them.
     pub(super) read_before_top_margins_settled: bool,
     pub(super) read_start_from_border_box: Option<CssPixels>,
-    pub(super) floats_in_reach: smallvec::SmallVec<[block_formatting_context::FloatInReach; 2]>,
+    pub(super) floats_in_reach: smallvec::SmallVec<[block_formatting_context::FloatInReach; 1]>,
 }
 
 /// What the layout of an in-flow block container leaves behind for its parent, apart from the flow position it started
