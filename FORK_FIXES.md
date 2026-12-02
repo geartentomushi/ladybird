@@ -98,6 +98,11 @@ Status tags:
 - **Why it existed**: Ladybird parsed the property but used the float's rectangular margin box for both placement and line wrapping.
 - **Fix**: Used the chosen box or rectangular inset for line wrapping and retrying lines, while keeping the margin box for float placement and clearance.
 
+### [PR #58](https://github.com/geartentomushi/ladybird/pull/58) — Honor per-layer CSS mask modes for image masks *(Active)*
+- **Issue**: CSS image masks using `mask-mode: luminance` revealed opaque dark pixels instead of hiding them.
+- **Why it existed**: Every CSS image mask layer contributed its alpha channel, regardless of its mode.
+- **Fix**: Convert each luminance layer to coverage before combining it with the other mask layers; ordinary images using `alpha` or `match-source` still use alpha.
+
 ### [PR #14](https://github.com/geartentomushi/ladybird/pull/14) — Align flex items by their last baselines *(Active)*
 - **Issue**: Flex containers using `align-items: last baseline` or `align-self: last baseline` misaligned items.
 - **Why it existed**: Flexbox formatting context only computed first baselines, ignoring `last baseline`.
