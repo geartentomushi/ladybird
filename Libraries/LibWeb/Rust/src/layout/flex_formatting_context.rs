@@ -492,7 +492,7 @@ impl<'pass> formatting_context::FormattingContextAlgorithm<'pass> for FlexFormat
         formatting_context::AlgorithmOutput::of_root(
             formatting_context::ChildLayoutResult {
                 automatic_content_block_size: container_cells.content_block_size,
-                baselines: self.derived_baselines_of_root_box,
+                baselines: self.derived_baselines_of_root_box.into(),
                 in_flow_children_margin_box_block_extent: self.in_flow_items_margin_box_block_extent,
                 ..formatting_context::ChildLayoutResult::default()
             },
@@ -4581,19 +4581,19 @@ impl<'pass> FlexFormattingContext<'pass> {
             Some(last_line) => (Some(0), Some(last_line)),
             None => (None, None),
         };
-        self.derived_baselines_of_root_box = DerivedBaselines {
-            inline_alignment: endmost_line.and_then(|line_index| {
+        self.derived_baselines_of_root_box = DerivedBaselines::new(
+            startmost_line
+                .and_then(|line_index| self.baseline_of_line(line_index, formatting_context::BaselineSet::First)),
+            endmost_line
+                .and_then(|line_index| self.baseline_of_line(line_index, formatting_context::BaselineSet::Last)),
+            endmost_line.and_then(|line_index| {
                 self.baseline_of_line_for_purpose(
                     line_index,
                     formatting_context::BaselineSet::Last,
                     formatting_context::BaselinePurpose::InlineAlignment,
                 )
             }),
-            first: startmost_line
-                .and_then(|line_index| self.baseline_of_line(line_index, formatting_context::BaselineSet::First)),
-            last: endmost_line
-                .and_then(|line_index| self.baseline_of_line(line_index, formatting_context::BaselineSet::Last)),
-        };
+        );
     }
 
     fn place_item(

@@ -2286,7 +2286,11 @@ impl<'context> InlineFormattingContext<'context> {
                     || fragment.inline_offset != expected_inline_offset
                     || fragment.inline_length != item.inline_size
                     || fragment.block_length != atomic_inline.content_block_size
-                    || fragment.content_baselines != Some(item.content_baselines())
+                    || fragment.content_baselines
+                        != Some(item.content_baselines().coordinates_for_inline_alignment(
+                            self.facts(item.node),
+                            self.style(self.style_source(item.node)),
+                        ))
                     || fragment.border_box_block_start != atomic_inline.border_box_top(false)
                 {
                     matched = false;

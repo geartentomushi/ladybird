@@ -695,6 +695,9 @@ impl<'builder, 'context> LineBuilder<'builder, 'context> {
         let line_index = self.ensure_last_line_index();
         let fragment_index = self.line(line_index).fragments.len();
         let fragment_facts = self.fragment_facts(node);
+        let content_baselines = item
+            .content_baselines()
+            .coordinates_for_inline_alignment(self.facts(node), self.style(self.context().style_source(node)));
         let text_align_is_justify = may_justify_lines(self.containing_style());
         let bidi = self.bidi_for_position(item.bidi_position(prepared));
         self.line_mut(line_index).add_fragment(
@@ -720,7 +723,7 @@ impl<'builder, 'context> LineBuilder<'builder, 'context> {
         {
             let mut line = self.line_mut(line_index);
             let fragment = &mut line.fragments[fragment_index];
-            fragment.content_baselines = Some(item.content_baselines());
+            fragment.content_baselines = Some(content_baselines);
             fragment.box_cells = Some(box_cells);
         }
         self.max_block_size_on_current_line = self.max_block_size_on_current_line.max(margin_block_size);
@@ -1446,7 +1449,8 @@ impl<'builder, 'context> LineBuilder<'builder, 'context> {
             } else {
                 let box_cells = box_cells.expect("the fragment of an element item carries the cells of its box");
                 let content_baselines = content_baselines
-                    .expect("the fragment of an element item carries the content baselines of its box");
+                    .expect("the fragment of an element item carries the content baselines of its box")
+                    .into();
                 let parent_style = self.parent_style(style_source);
                 if self.line(line_index).fragments[fragment_index].is_atomic_inline
                     && !self.facts(node).is_list_item_marker_box()

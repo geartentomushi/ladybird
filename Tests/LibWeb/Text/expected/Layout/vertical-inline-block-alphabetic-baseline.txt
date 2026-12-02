@@ -1,0 +1,6 @@
+alphabetic: shift 0
+default-mixed: shift 0
+default-sideways: shift 6
+default-sideways-parent: shift -6
+alphabetic-sideways-parent: shift 0
+alphabetic-nested: shift 0

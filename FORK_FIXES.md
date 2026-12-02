@@ -113,6 +113,11 @@ Status tags:
 - **Why it existed**: The marker reserved space around the list item's baseline instead of the nested line's baseline.
 - **Fix**: Resolved the marker's line extents against the font of the line that receives it.
 
+### Explicit alphabetic baselines for vertical inline-blocks *(Active)*
+- **Issue**: A vertical inline-block aligned to the wrong position with `alignment-baseline: alphabetic`.
+- **Why it existed**: Line layout exported the dominant baseline but discarded the alphabetic coordinate.
+- **Fix**: Kept alphabetic coordinates alongside the dominant ones and used them for explicit alphabetic alignment.
+
 ### [PR #27](https://github.com/geartentomushi/ladybird/pull/27) — Keep displaced atomic inlines in `line-clamp` line height *(Active)*
 - **Issue**: Clamped lines (`-webkit-line-clamp` / `line-clamp`) collapsed in height when a block ellipsis displaced an atomic inline (like an inline-block or image).
 - **Why it existed**: Removing the displaced fragment dropped its contribution from the clamped line's height calculation.

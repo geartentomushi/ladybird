@@ -1462,7 +1462,7 @@ impl<'pass> formatting_context::FormattingContextAlgorithm<'pass> for GridFormat
         formatting_context::AlgorithmOutput::of_root(
             formatting_context::ChildLayoutResult {
                 automatic_content_block_size: self.automatic_content_block_size(),
-                baselines: self.derived_baselines_of_root_box(),
+                baselines: self.derived_baselines_of_root_box().into(),
                 in_flow_children_margin_box_block_extent: self.in_flow_items_margin_box_block_extent,
                 ..formatting_context::ChildLayoutResult::default()
             },
@@ -5645,11 +5645,11 @@ impl<'pass> GridFormattingContext<'pass> {
         if self.facts(self.run.box_).has_preferred_aspect_ratio() {
             self.in_flow_items_margin_box_block_extent = self.margin_box_block_extent_of_placed_in_flow_items();
         }
-        self.derived_baselines_of_root_box = DerivedBaselines {
-            inline_alignment: None,
-            first: self.baseline_of_items(formatting_context::BaselineSet::First),
-            last: self.baseline_of_items(formatting_context::BaselineSet::Last),
-        };
+        self.derived_baselines_of_root_box = DerivedBaselines::new(
+            self.baseline_of_items(formatting_context::BaselineSet::First),
+            self.baseline_of_items(formatting_context::BaselineSet::Last),
+            None,
+        );
     }
 
     fn item_run_request(

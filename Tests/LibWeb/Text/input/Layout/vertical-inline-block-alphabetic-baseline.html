@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<style>
+    @font-face { font-family: Ahem; src: url("../../../Ref/data/fonts/Ahem.ttf"); }
+    .line { display: inline-block; writing-mode: vertical-rl; height: 100px; font: 20px/1 Ahem; }
+    b { display: inline-block; }
+    .alpha { alignment-baseline: alphabetic; }
+    .sideways, .sideways-parent { text-orientation: sideways; }
+    .mixed { text-orientation: mixed; }
+    .nested b { font-size: 50px; }
+    .nested b span { display: block; font-size: 20px; }
+</style>
+<div class="line" id="alphabetic"><span>X</span><b class="alpha">X</b></div>
+<div class="line" id="default-mixed"><span>X</span><b>X</b></div>
+<div class="line" id="default-sideways"><span>X</span><b class="sideways">X</b></div>
+<div class="line sideways-parent" id="default-sideways-parent"><span>X</span><b class="mixed">X</b></div>
+<div class="line sideways-parent" id="alphabetic-sideways-parent"><span>X</span><b class="mixed alpha">X</b></div>
+<div class="line nested" id="alphabetic-nested"><span>X</span><b class="alpha"><span>X</span></b></div>
+<script>
+    asyncTest(async done => {
+        await document.fonts.load("20px Ahem");
+        for (const line of document.querySelectorAll(".line")) {
+            const [text, atomic] = line.children;
+            const box = atomic.firstElementChild || atomic;
+            println(`${line.id}: shift ${box.getBoundingClientRect().right - text.getBoundingClientRect().right}`);
+        }
+        done();
+    });
+</script>

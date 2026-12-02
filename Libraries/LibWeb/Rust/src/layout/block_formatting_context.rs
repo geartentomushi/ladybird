@@ -1070,7 +1070,7 @@ fn lay_out_in_flow_child_ahead(pass: LayoutPass<'_>, job: InFlowChildJob) -> Opt
                 key,
                 validity,
                 cells: outcome.cells,
-                baselines: outcome.baselines,
+                baselines: outcome.baselines.into(),
                 content_inline_offset: outcome.content_offset.x,
                 margins_left_by_contents: outcome.margins_left_by_contents,
                 floats_read_by_contents: in_flow_block_cache::FloatsReadByContents {
@@ -1432,7 +1432,7 @@ impl<'pass> formatting_context::FormattingContextAlgorithm<'pass> for BlockForma
             automatic_line_clamp_max_lines: self
                 .automatic_line_clamp_max_lines()
                 .map(|lines| u32::try_from(lines).unwrap_or(u32::MAX)),
-            baselines: self.derived_baselines_of_root_box(),
+            baselines: self.derived_baselines_of_root_box().into(),
             table_wrapper_content_inline_size: self.table_box_in_wrapper_border_box_inline_size.get(),
             table_box_in_wrapper_border_box_block_size: self.table_box_in_wrapper_border_box_block_size.get(),
             ..formatting_context::ChildLayoutResult::default()
@@ -4403,7 +4403,7 @@ impl<'pass> BlockFormattingContext<'pass> {
                     collapses_through: reused.collapses_through,
                     collapsed_margin_after_clearance: reused.collapsed_margin_after_clearance,
                     ..LaidOutBlockLevelBox::of_box(
-                        Self::laid_out_box_of_box_laid_out_here(sized_child, entry.baselines),
+                        Self::laid_out_box_of_box_laid_out_here(sized_child, entry.baselines.derive()),
                         fragment_facts,
                     )
                 });
@@ -5961,7 +5961,7 @@ impl<'pass> BlockFormattingContext<'pass> {
             key,
             validity,
             cells: self.metrics_of(sized_child),
-            baselines,
+            baselines: baselines.into(),
             content_inline_offset: content_offset.x,
             margins_left_by_contents: margins_left_by_contents
                 .expect("the contents of an in-flow child collapse their margins in a margin state of their own"),
@@ -6343,7 +6343,7 @@ impl<'pass> BlockFormattingContext<'pass> {
             containing_block_position_in_root,
             in_open_top_margin_group,
         );
-        let baselines = entry.baselines;
+        let baselines = entry.baselines.derive();
         // NB: Reuse hands the box nothing past its fragment, and has the host hear nothing.
         if self.abspos_containing_block_info_contributions_received()
             == abspos_containing_block_info_contributions_received
@@ -7502,7 +7502,7 @@ impl<'pass> BlockFormattingContext<'pass> {
             return ColumnLayout {
                 outcome,
                 consumed_block_size,
-                baselines: layout.outcome.baselines,
+                baselines: layout.outcome.baselines.derive(),
                 root_line_data,
                 contents,
             };
