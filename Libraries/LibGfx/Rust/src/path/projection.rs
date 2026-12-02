@@ -691,6 +691,72 @@ mod tests {
     }
 
     #[test]
+    fn margin_curve_offset_extrema_agree_with_sampled_disks() {
+        let point = |x, y| FloatPoint { x, y };
+        for (controls, weight) in [
+            (vec![point(0.0, 0.0), point(45.0, 21.0), point(4.0, 52.0)], 1.0),
+            (vec![point(0.0, 0.0), point(-45.0, 21.0), point(4.0, 52.0)], 0.6),
+            (
+                vec![point(0.0, 0.0), point(58.0, 4.0), point(-38.0, 40.0), point(4.0, 52.0)],
+                1.0,
+            ),
+        ] {
+            let mut path = Path::new();
+            path.move_to(controls[0]);
+            match *controls {
+                [_, p1, p2] if weight == 1.0 => path.quadratic_bezier_curve_to(p1, p2),
+                [_, p1, p2] => path.geometry.contour_conic_to(p1, p2, weight),
+                [_, p1, p2, p3] => path.cubic_bezier_curve_to(p1, p2, p3),
+                _ => unreachable!(),
+            }
+            path.close();
+            let sample = |t: f64| {
+                let u = 1.0 - t;
+                let weights = if controls.len() == 3 {
+                    [u * u, 2.0 * f64::from(weight) * u * t, t * t, 0.0]
+                } else {
+                    [u * u * u, 3.0 * u * u * t, 3.0 * u * t * t, t * t * t]
+                };
+                let total = weights.iter().sum::<f64>();
+                let coordinate = |get: fn(FloatPoint) -> f32| {
+                    controls
+                        .iter()
+                        .zip(weights)
+                        .map(|(&p, w)| f64::from(get(p)) * w)
+                        .sum::<f64>()
+                        / total
+                };
+                (coordinate(|p| p.x), coordinate(|p| p.y))
+            };
+            let margin = 12.0f64;
+            let projection = PathProjection::with_margin(&path, WindingRule::Nonzero, -12.0, 64.0, margin).unwrap();
+            for (start, end) in [(5.25, 5.25), (12.25, 13.5), (26.0, 29.0), (41.0, 42.25), (48.5, 48.5)] {
+                let mut expected = (f64::INFINITY, f64::NEG_INFINITY);
+                let mut include = |(x, y): (f64, f64)| {
+                    let distance = y - y.clamp(start, end);
+                    let reach_squared = margin.powi(2) - distance.powi(2);
+                    if reach_squared >= 0.0 {
+                        let reach = reach_squared.sqrt();
+                        expected.0 = expected.0.min(x - reach);
+                        expected.1 = expected.1.max(x + reach);
+                    }
+                };
+                for step in 0..=65536 {
+                    let t = f64::from(step) / 65536.0;
+                    include(sample(t));
+                    include((4.0 * t, 52.0 * t));
+                }
+                let (left, right) = projection.inline_edges(-100.0, 100.0, start, end).unwrap();
+                assert!(
+                    (expected.0 - left).abs() < 0.001 && (right - expected.1).abs() < 0.001,
+                    "{controls:?}, band {start}..{end}: ({left}, {right}) vs sampled {expected:?}"
+                );
+                assert!(left <= expected.0 + 1e-9 && right >= expected.1 - 1e-9);
+            }
+        }
+    }
+
+    #[test]
     fn distinct_horizontal_crossings_preserve_fill_between_crossings() {
         let mut path = Path::new();
         for (top, bottom) in [(1.0, 2.0), (1.0, 2.0), (3.0, 4.0), (4.0, 5.0), (4.0, 5.0)] {
