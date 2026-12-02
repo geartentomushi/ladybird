@@ -108,6 +108,7 @@ fn would_change_nothing(
         FfiAnimationTimelineKind::Scroll | FfiAnimationTimelineKind::View | FfiAnimationTimelineKind::Named
     ) && !applied.timing_function.pointer().is_null()
         && AppliedAnimationValues::of(definition) == applied.values
+        && definition.keyframe_scope == applied.keyframe_scope
         && definition.keyframe_set == keyframe_set
         && [
             (definition.timing_function, &applied.timing_function),
@@ -129,6 +130,7 @@ pub(crate) struct AppliedAnimationDefinition {
     values: AppliedAnimationValues,
     /// The keyframe set the plan gave the animation's effect.
     keyframes: Option<Arc<KeyframeSet>>,
+    keyframe_scope: u32,
     /// The computed `animation-timing-function`.
     timing_function: RetainedStyleValueData,
     /// The calculations the edges of the attachment range resolve, or none.
@@ -155,6 +157,7 @@ impl AppliedAnimationDefinition {
             values: AppliedAnimationValues::of(definition),
             // SAFETY: Guaranteed by the caller.
             keyframes: (!keyframe_set.is_null()).then(|| unsafe { KeyframeSet::retained_from_host(keyframe_set) }),
+            keyframe_scope: definition.keyframe_scope,
             timing_function: hold(definition.timing_function),
             range_start_calculated: hold(definition.range_start_calculated),
             range_end_calculated: hold(definition.range_end_calculated),
@@ -398,11 +401,11 @@ impl AnimationKeyframes {
         declaration_scope: DeclarationScope,
         element_tree_scope: TreeScopeID,
         name: &[u16],
-    ) -> Option<&Arc<KeyframeSet>> {
+    ) -> Option<(TreeScopeID, &Arc<KeyframeSet>)> {
         if self.scopes.is_empty() {
             return None;
         }
-        let in_scope = |scope: TreeScopeID| self.scopes.get(&scope)?.get(name);
+        let in_scope = |scope: TreeScopeID| self.scopes.get(&scope)?.get(name).map(|set| (scope, set));
         let declared = match declaration_scope {
             DeclarationScope::Shadow(scope) => in_scope(scope),
             DeclarationScope::Unscoped => None,
@@ -997,7 +1000,7 @@ mod tests {
                 TreeScopeID(scope),
                 &name.encode_utf16().collect::<Vec<_>>(),
             )
-            .map(Arc::as_ptr)
+            .map(|(_, set)| Arc::as_ptr(set))
     }
 
     fn keyframe_sets<const N: usize>() -> [Arc<KeyframeSet>; N] {

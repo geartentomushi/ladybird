@@ -1,0 +1,26 @@
+<!doctype html>
+<script src="../include.js"></script>
+<style>
+    @position-try --fallback { left: 20px; }
+    #host { position: relative; width: 100px; height: 50px; }
+    #target { position: absolute; left: 150px; width: 10px; height: 10px; }
+</style>
+<div id="host">
+    <template shadowrootmode="open">
+        <style>
+            @position-try --fallback { left: 40px; }
+            @keyframes choose-fallback {
+                from, to { position-try-fallbacks: --fallback; }
+            }
+            ::slotted(div) { animation: choose-fallback 10s paused; }
+        </style>
+        <slot></slot>
+    </template>
+    <div id="target"></div>
+</div>
+<script>
+    test(() => {
+        println(getComputedStyle(target).positionTryFallbacks);
+        println(target.offsetLeft);
+    });
+</script>

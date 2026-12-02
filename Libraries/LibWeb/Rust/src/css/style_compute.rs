@@ -2457,6 +2457,7 @@ pub struct FfiComputedAnimation {
     /// The index, in the list of CSS animations the host already holds for this element or
     /// pseudo-element, of the animation this definition claims, or -1 where it asks for a new one.
     pub matched_existing_index: i32,
+    pub keyframe_scope: u32,
     /// The `KeyframeSet` for this definition's name, from the `@keyframes` the scopes in the name's
     /// chain published, which the plan holds, or null where none of them defines it.
     pub keyframe_set: *const c_void,
@@ -6164,7 +6165,12 @@ pub(crate) struct AnimationPlan {
 pub(crate) fn build_computed_animation_list<'k>(
     longhands: crate::css::style::ViewLonghands<'_>,
     existing_animations: &[crate::css::style::animations::CssDefinedAnimation],
-    resolve_keyframes: impl Fn(&[u16]) -> Option<&'k std::sync::Arc<crate::animations::keyframes::KeyframeSet>>,
+    resolve_keyframes: impl Fn(
+        &[u16],
+    ) -> Option<(
+        crate::css::style::tree::TreeScopeID,
+        &'k std::sync::Arc<crate::animations::keyframes::KeyframeSet>,
+    )>,
     plan: &mut AnimationPlan,
 ) {
     let AnimationPlan {
@@ -6217,6 +6223,7 @@ pub(crate) fn build_computed_animation_list<'k>(
             animation_range_edge(range_start_values[index % range_start_values.len()].data(), 0.0);
         let (range_end_name, range_end_px, range_end_percentage, range_end_calculated) =
             animation_range_edge(range_end_values[index % range_end_values.len()].data(), 100.0);
+        let keyframes = resolve_keyframes(name.units());
         animations.push(FfiComputedAnimation {
             duration_is_auto,
             duration,
@@ -6244,7 +6251,8 @@ pub(crate) fn build_computed_animation_list<'k>(
             range_end_percentage,
             range_end_calculated,
             matched_existing_index: crate::css::style::animations::NO_MATCHED_ANIMATION,
-            keyframe_set: resolve_keyframes(name.units()).map_or(std::ptr::null(), |set| {
+            keyframe_scope: keyframes.map_or(0, |(scope, _)| scope.0),
+            keyframe_set: keyframes.map_or(std::ptr::null(), |(_, set)| {
                 keyframe_sets.push(set.clone());
                 std::sync::Arc::as_ptr(set).cast()
             }),
