@@ -7,6 +7,8 @@
 
 use super::*;
 use smallvec::{SmallVec, smallvec};
+use std::collections::BTreeSet;
+use std::ops::Bound::{Excluded, Unbounded};
 
 const MAXIMUM_BALANCING_ROUNDS: usize = 16;
 const MAXIMUM_EARLY_BREAK_ATTEMPTS: usize = 16;
@@ -1249,9 +1251,27 @@ struct MarkerWrapBands {
 #[derive(Clone)]
 struct LineWrapBands {
     bands: SmallVec<[FloatBand; 4]>,
-    curved_float_indices: SmallVec<[usize; 4]>,
+    curved_floats_by_block_end: BTreeSet<(CssPixels, usize)>,
     shaped_float_indices: SmallVec<[usize; 4]>,
     shaped_margin_box_block_end: CssPixels,
+}
+
+impl LineWrapBands {
+    fn curved_float_indices_after(
+        &self,
+        block_start: CssPixels,
+        in_root_margin_state: bool,
+    ) -> impl Iterator<Item = usize> + '_ {
+        // Nested margin groups may move floats after insertion, so only prune in the root margin state.
+        let start = if in_root_margin_state {
+            Excluded((block_start, usize::MAX))
+        } else {
+            Unbounded
+        };
+        self.curved_floats_by_block_end
+            .range((start, Unbounded))
+            .map(|&(_, index)| index)
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -2662,9 +2682,8 @@ impl<'pass> BlockFormattingContext<'pass> {
         let remaining = &bands.bands[first..];
         let floats = self.floats.borrow();
         let curves: SmallVec<_> = bands
-            .curved_float_indices
-            .iter()
-            .filter_map(|&index| {
+            .curved_float_indices_after(block_offset, self.margin_states.borrow().len() == 1)
+            .filter_map(|index| {
                 let floating_box = &floats[index];
                 let (side, shape) = self.positioned_curve(floating_box);
                 (shape.bounds.bottom() > block_offset).then_some((side, shape))
@@ -2770,10 +2789,12 @@ impl<'pass> BlockFormattingContext<'pass> {
             return false;
         }
         let floats = self.floats.borrow();
-        bands.curved_float_indices.iter().any(|&index| {
-            let (_, shape) = self.positioned_curve(&floats[index]);
-            shape.bounds.y < end && shape.bounds.bottom() > start
-        })
+        bands
+            .curved_float_indices_after(start, self.margin_states.borrow().len() == 1)
+            .any(|index| {
+                let (_, shape) = self.positioned_curve(&floats[index]);
+                shape.bounds.y < end && shape.bounds.bottom() > start
+            })
     }
 
     fn next_band_block_start_after(bands: &[FloatBand], block_offset_in_root: CssPixels) -> Option<CssPixels> {
@@ -2875,16 +2896,15 @@ impl<'pass> BlockFormattingContext<'pass> {
         let block_end = box_in_root_rect.y + block_end_in_box;
         self.note_float_read_from(block_start);
         let mut band = Self::merge_bands(&bands.bands, block_start, block_end);
-        if bands.shaped_margin_box_block_end > block_start && !bands.curved_float_indices.is_empty() {
+        if bands.shaped_margin_box_block_end > block_start && !bands.curved_floats_by_block_end.is_empty() {
             let floats = self.floats.borrow();
             self.merge_curves_into_band(
                 &mut band,
                 block_start,
                 block_end,
                 bands
-                    .curved_float_indices
-                    .iter()
-                    .map(|&index| self.positioned_curve(&floats[index])),
+                    .curved_float_indices_after(block_start, self.margin_states.borrow().len() == 1)
+                    .map(|index| self.positioned_curve(&floats[index])),
             );
         }
         self.intrusions_for_band_into_rect(
@@ -3012,7 +3032,7 @@ impl<'pass> BlockFormattingContext<'pass> {
             let wrap_bands = line_wrap_bands.get_or_insert_with(|| {
                 Box::new(LineWrapBands {
                     bands: bands.clone(),
-                    curved_float_indices: SmallVec::new(),
+                    curved_floats_by_block_end: BTreeSet::new(),
                     shaped_float_indices: SmallVec::new(),
                     shaped_margin_box_block_end: block_end,
                 })
@@ -3020,7 +3040,9 @@ impl<'pass> BlockFormattingContext<'pass> {
             wrap_bands.shaped_float_indices.push(float_index);
             wrap_bands.shaped_margin_box_block_end = wrap_bands.shaped_margin_box_block_end.max(block_end);
             if rect.height > CssPixels::default() && rect.width >= CssPixels::default() && shape.is_curved() {
-                wrap_bands.curved_float_indices.push(float_index);
+                wrap_bands
+                    .curved_floats_by_block_end
+                    .insert((rect.bottom(), float_index));
                 for boundary in shape.retry_boundaries() {
                     Self::ensure_band_boundary(&mut wrap_bands.bands, boundary + pending_adjustment);
                 }
