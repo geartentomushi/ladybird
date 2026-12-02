@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<style>
+    .sample {
+        display: flow-root;
+        width: 10ch;
+        font: 20px/1 Ahem;
+        white-space: pre;
+    }
+    .float {
+        float: left;
+        width: 3ch;
+        height: 2em;
+    }
+    #wrapping { white-space: normal; }
+    #full .float { width: 10ch; }
+</style>
+<div class="sample" id="br"><div class="float"></div>1234567<br><span>1234567   </span></div>
+<div class="sample" id="newline"><div class="float"></div>1234567
+<span>1234567   </span></div>
+<div class="sample" id="wrapping"><div class="float"></div>1234567<br><span>12345678</span></div>
+<div class="sample" id="full"><div class="float"></div>1234567<br><span>1234567   </span></div>
+<script>
+    test(() => {
+        for (const sample of document.querySelectorAll(".sample")) {
+            const box = sample.getBoundingClientRect();
+            const line = sample.querySelector("span").getBoundingClientRect();
+            println(`${sample.id}: x=${line.left - box.left}, y=${line.top - box.top}, width=${line.width}`);
+        }
+    });
+</script>
