@@ -5455,26 +5455,28 @@ void Element::determine_proximity_to_the_viewport(Layout::BegunRead const& read)
     };
     bool clipped_out = false;
     for (auto* ancestor = flat_tree_parent_element(); ancestor; ancestor = ancestor->flat_tree_parent_element()) {
+        bool const is_top_layer_boundary = ancestor->rendered_in_top_layer();
         auto const* ancestor_layout = ancestor->unsafe_layout_node(read);
-        if (!ancestor_layout || !ancestor->has_style())
-            continue;
-        auto reset_bits = ancestor->style_reset_bits();
-        if (!reset_bits.has_value())
-            continue;
-        bool clips_x = CSS::overflow_x_from_reset_bits(*reset_bits) != CSS::Overflow::Visible;
-        bool clips_y = CSS::overflow_y_from_reset_bits(*reset_bits) != CSS::Overflow::Visible;
-        if (!clips_x && !clips_y)
-            continue;
-        auto ancestor_rect = Painting::bounding_client_rect(*ancestor_layout, mapping);
-        auto left = clips_x ? max(visible_rect.left(), ancestor_rect.left()) : visible_rect.left();
-        auto right = clips_x ? min(visible_rect.right(), ancestor_rect.right()) : visible_rect.right();
-        auto top = clips_y ? max(visible_rect.top(), ancestor_rect.top()) : visible_rect.top();
-        auto bottom = clips_y ? min(visible_rect.bottom(), ancestor_rect.bottom()) : visible_rect.bottom();
-        if ((clips_x && left > right) || (clips_y && top > bottom)) {
-            clipped_out = true;
-            break;
+        if (ancestor_layout && ancestor->has_style()) {
+            if (auto reset_bits = ancestor->style_reset_bits(); reset_bits.has_value()) {
+                bool clips_x = CSS::overflow_x_from_reset_bits(*reset_bits) != CSS::Overflow::Visible;
+                bool clips_y = CSS::overflow_y_from_reset_bits(*reset_bits) != CSS::Overflow::Visible;
+                if (clips_x || clips_y) {
+                    auto ancestor_rect = Painting::bounding_client_rect(*ancestor_layout, mapping);
+                    auto left = clips_x ? max(visible_rect.left(), ancestor_rect.left()) : visible_rect.left();
+                    auto right = clips_x ? min(visible_rect.right(), ancestor_rect.right()) : visible_rect.right();
+                    auto top = clips_y ? max(visible_rect.top(), ancestor_rect.top()) : visible_rect.top();
+                    auto bottom = clips_y ? min(visible_rect.bottom(), ancestor_rect.bottom()) : visible_rect.bottom();
+                    if ((clips_x && left > right) || (clips_y && top > bottom)) {
+                        clipped_out = true;
+                        break;
+                    }
+                    visible_rect = CSSPixelRect { left, top, right - left, bottom - top };
+                }
+            }
         }
-        visible_rect = CSSPixelRect { left, top, right - left, bottom - top };
+        if (is_top_layer_boundary)
+            break;
     }
     if (!clipped_out && edge_inclusive_intersects(visible_rect, viewport_rect)) {
         ensure_element_rare_data().proximity_to_the_viewport = ProximityToTheViewport::CloseToTheViewport;
@@ -5516,17 +5518,19 @@ bool Element::is_relevant_to_the_user()
     if (document().get_selection()->contains_node(*this, true))
         return true;
 
+    // Either the element or its contents are placed in the top layer.
+    for (auto const& top_layer_element : document().top_layer_elements()) {
+        for (Node const* current = top_layer_element.ptr(); current; current = current->flat_tree_parent()) {
+            if (current == this)
+                return true;
+        }
+    }
+
     bool has_relevant_contents = false;
     for_each_shadow_including_inclusive_descendant([&](Node& node) {
         auto* element = as_if<Element>(node);
         if (!element)
             return TraversalDecision::Continue;
-
-        // Either the element or its contents are placed in the top layer.
-        if (element->in_top_layer()) {
-            has_relevant_contents = true;
-            return TraversalDecision::Break;
-        }
 
         // The element has a flat tree descendant that is captured in a view transition.
         if (element != this && element->captured_in_a_view_transition()) {

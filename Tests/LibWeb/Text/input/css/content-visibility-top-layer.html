@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<style>
+#hidden-container {
+    width: 150px;
+    height: 150px;
+    content-visibility: hidden;
+}
+#popover {
+    width: 80px;
+    height: 80px;
+}
+#spacer {
+    height: 5000px;
+}
+#auto-container {
+    width: 200px;
+    content-visibility: auto;
+}
+#auto-child {
+    height: 60px;
+}
+</style>
+<div id="hidden-container">
+    <div id="popover" popover="manual">hidden popover</div>
+</div>
+<div style="display: contents; content-visibility: hidden;">
+    <div id="contents-popover" popover="manual" style="width: 60px; height: 40px;">contents popover</div>
+</div>
+<div id="host">
+    <template shadowrootmode="open">
+        <style>#lock { content-visibility: hidden; width: 200px; height: 200px; }</style>
+        <slot name="open"></slot>
+        <div id="lock"><slot name="locked"></slot></div>
+    </template>
+    <div id="slotted-pop" popover="manual" slot="open">slotted popover</div>
+</div>
+<div id="spacer"></div>
+<div id="auto-container">
+    <div id="auto-child"></div>
+    <div id="auto-pop" popover="manual">auto popover</div>
+</div>
+<script>
+test(() => {
+    const popover = document.getElementById("popover");
+    popover.showPopover();
+    println("hidden popover offsetWidth: " + popover.offsetWidth);
+
+    const contentsPopover = document.getElementById("contents-popover");
+    contentsPopover.showPopover();
+    println("display:contents c-v:hidden popover visible: " + (contentsPopover.offsetWidth > 0));
+
+    const slottedPop = document.getElementById("slotted-pop");
+    slottedPop.showPopover();
+    println("open slotted popover visible: " + (slottedPop.offsetWidth > 0));
+    slottedPop.slot = "locked";
+    document.body.offsetWidth;
+    println("locked slotted popover offsetWidth: " + slottedPop.offsetWidth);
+
+    const autoPop = document.getElementById("auto-pop");
+    const autoChild = document.getElementById("auto-child");
+    autoPop.showPopover();
+    document.body.offsetWidth;
+    println("auto-container child rendered with top-layer popover: " + autoChild.checkVisibility({ contentVisibilityAuto: true }));
+});
+</script>

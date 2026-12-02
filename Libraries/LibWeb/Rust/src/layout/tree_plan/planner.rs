@@ -3891,12 +3891,26 @@ impl<'a> Planner<'a> {
     fn has_unrendered_flat_tree_ancestor(&self, element: StyleNodeID) -> bool {
         let mut ancestor = self.arena.flat_tree_parent(element);
         while let Some(current) = ancestor {
-            if !self
-                .engine
-                .element_published_box_facts(current)
-                .is_some_and(|facts| !facts.display.is_none())
-            {
+            let Some(facts) = self.engine.element_published_box_facts(current) else {
                 return true;
+            };
+            if facts.display.is_none() {
+                return true;
+            }
+            if !facts.display.is_contents() {
+                let inputs = self.engine.element_layout_inputs(current);
+                let content_visibility = inputs.record.map_or(0, |record| record.summary().content_visibility);
+                let content_visibility_force_layout =
+                    inputs.construction_facts & element_construction_fact::CONTENT_VISIBILITY_FORCE_LAYOUT != 0;
+                let content_visibility_skips_contents = content_visibility
+                    == crate::css::css_enums::content_visibility::HIDDEN
+                    || (!content_visibility_force_layout
+                        && content_visibility == crate::css::css_enums::content_visibility::AUTO
+                        && inputs.construction_facts & element_construction_fact::CONTENT_VISIBILITY_AUTO_IS_RELEVANT
+                            == 0);
+                if content_visibility_skips_contents {
+                    return true;
+                }
             }
             ancestor = self.arena.flat_tree_parent(current);
         }

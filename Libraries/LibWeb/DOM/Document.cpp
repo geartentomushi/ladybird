@@ -10433,19 +10433,67 @@ void Document::process_top_layer_removals()
 // A membership change builds the element's box again: the layout tree build plans the child list of the viewport, where
 // the boxes of the top layer members are, and the list the element's box was in before. Runs after style update so
 // that the build sees the elements' up-to-date computed display.
-void Document::process_pending_top_layer_layout_changes(Layout::BegunRead const&)
+void Document::process_pending_top_layer_layout_changes(Layout::BegunRead const& read)
 {
-    if (m_elements_with_pending_top_layer_membership_change.is_empty())
+    if (m_elements_with_pending_top_layer_membership_change.is_empty() && m_top_layer_elements.is_empty())
         return;
 
-    GC::RootVector<GC::Ref<Element>> elements_with_membership_change { move(m_elements_with_pending_top_layer_membership_change) };
-    for (auto const& element : elements_with_membership_change) {
-        if (element->is_connected())
-            element->set_needs_layout_tree_update(true, SetNeedsLayoutTreeUpdateReason::TopLayerMembershipChange);
+    bool needs_viewport_replan = false;
+
+    if (!m_elements_with_pending_top_layer_membership_change.is_empty()) {
+        GC::RootVector<GC::Ref<Element>> elements_with_membership_change { move(m_elements_with_pending_top_layer_membership_change) };
+        for (auto const& element : elements_with_membership_change) {
+            if (element->is_connected())
+                element->set_needs_layout_tree_update(true, SetNeedsLayoutTreeUpdateReason::TopLayerMembershipChange);
+        }
+        needs_viewport_replan = true;
     }
-    // NB: The box an element that left the top layer had in the viewport's list may no longer be bound to the element,
-    //     so the viewport's list is planned again whatever the elements' marks find.
-    set_needs_layout_tree_update(true, SetNeedsLayoutTreeUpdateReason::TopLayerMembershipChange);
+
+    // Re-evaluate `content-visibility: auto` relevancy and skipped-ancestor state for open top-layer elements,
+    // since style changes, slotting, moves, or forced-layout toggles on ancestors can hide or reveal them.
+    for (auto const& top_layer_element : m_top_layer_elements) {
+        if (!top_layer_element->is_connected() || !top_layer_element->rendered_in_top_layer() || !top_layer_element->has_style())
+            continue;
+        auto top_layer_display = CSS::display_from_ffi_display(top_layer_element->style_group<CSS::ComputedValues::BoxValues>()->display);
+        if (top_layer_display.is_none() || top_layer_display.is_contents())
+            continue;
+        bool skipped_by_ancestor = false;
+        for (Node* current = top_layer_element->flat_tree_parent(); current; current = current->flat_tree_parent()) {
+            auto* ancestor = as_if<Element>(*current);
+            if (!ancestor)
+                continue;
+            if (!ancestor->has_style()) {
+                skipped_by_ancestor = true;
+                continue;
+            }
+            auto ancestor_display = CSS::display_from_ffi_display(ancestor->style_group<CSS::ComputedValues::BoxValues>()->display);
+            if (ancestor_display.is_none()) {
+                skipped_by_ancestor = true;
+                continue;
+            }
+            if (ancestor_display.is_contents())
+                continue;
+            auto cv = static_cast<CSS::ContentVisibility>(ancestor->style_group<CSS::ComputedValues::MiscLayoutValues>()->content_visibility);
+            if (cv == CSS::ContentVisibility::Auto)
+                ancestor->set_content_visibility_auto_is_relevant(true);
+            if (cv == CSS::ContentVisibility::Hidden
+                || (!ancestor->content_visibility_force_layout()
+                    && cv == CSS::ContentVisibility::Auto && !ancestor->content_visibility_auto_is_relevant())) {
+                skipped_by_ancestor = true;
+            }
+        }
+        bool has_layout_node = top_layer_element->unsafe_layout_node(read) != nullptr;
+        if (skipped_by_ancestor == has_layout_node) {
+            top_layer_element->set_needs_layout_tree_update(true, SetNeedsLayoutTreeUpdateReason::TopLayerMembershipChange);
+            needs_viewport_replan = true;
+        }
+    }
+
+    if (needs_viewport_replan) {
+        // NB: The box an element that left the top layer had in the viewport's list may no longer be bound to the element,
+        //     so the viewport's list is planned again whatever the elements' marks find.
+        set_needs_layout_tree_update(true, SetNeedsLayoutTreeUpdateReason::TopLayerMembershipChange);
+    }
 }
 
 Vector<GC::Root<Range>> Document::find_matching_text(Utf16View query, CaseSensitivity case_sensitivity)
