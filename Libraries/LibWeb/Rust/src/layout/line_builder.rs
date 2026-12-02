@@ -1887,7 +1887,8 @@ impl<'builder, 'context> LineBuilder<'builder, 'context> {
             self.line_mut(line_index).trim_trailing_whitespace();
         }
         self.line_mut(line_index).reorder_bidi_fragments(self.context());
-        self.line_mut(line_index).measure_hanging_spaces();
+        self.line_mut(line_index)
+            .measure_hanging_spaces(self.context(), self.available_inline_size_for_current_line);
 
         let current_line_block_size = if self.line(line_index).inline_length_before_block_ellipsis.is_some() {
             self.line(line_index)

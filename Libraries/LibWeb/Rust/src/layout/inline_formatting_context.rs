@@ -2543,23 +2543,33 @@ impl<'context> InlineFormattingContext<'context> {
                 following_inline_size,
                 inline_level_iterator::soft_hyphen_hyphenates(style),
             );
-            let hyphen = if prefix.offset_in_node + prefix.length_in_node == end {
+            let is_last_prefix = prefix.offset_in_node + prefix.length_in_node == end;
+            let hyphen = if is_last_prefix {
                 CssPixels::default()
             } else {
                 inline_level_iterator::hyphen_inline_size_after(self, prepared, &prefix)
+            };
+            let hanging_inline_size = if is_last_prefix && !iterator.next_line_content_continues_run(self) {
+                prefix.hanging_ideographic_whitespace_inline_size(style)
+            } else {
+                CssPixels::default()
             };
             let grapheme_continuation = if overflow_break_allowed {
                 iterator.grapheme_continuation_inline_size(self, &prefix)
             } else {
                 CssPixels::default()
             };
-            if inline_level_iterator::inline_extent([&prefix]) + hyphen + grapheme_continuation > remaining {
+            if inline_level_iterator::inline_extent([&prefix]) - hanging_inline_size + hyphen + grapheme_continuation
+                > remaining
+            {
                 if overflow_break_allowed {
                     let continues_grapheme = prefix.continues_grapheme(prepared);
                     let physical_remaining = line_builder
                         .remaining_inline_size_for_overflow_break()
                         .expect("splitting text requires a definite line width");
-                    if prefix.border_box_inline_size() + hyphen + grapheme_continuation > physical_remaining {
+                    if prefix.border_box_inline_size() - hanging_inline_size + hyphen + grapheme_continuation
+                        > physical_remaining
+                    {
                         let split = self.split_for_overflow_break_before_hyphen(
                             &mut prefix,
                             prepared,
@@ -2655,8 +2665,14 @@ impl<'context> InlineFormattingContext<'context> {
             if !self.overflow_break_applies_to_style(style) {
                 return false;
             }
-            let needed_inline_size =
-                item.border_box_inline_size() + hyphen + iterator.grapheme_continuation_inline_size(self, item);
+            let hanging_inline_size = if iterator.next_line_content_continues_run(self) {
+                CssPixels::default()
+            } else {
+                item.hanging_ideographic_whitespace_inline_size(style)
+            };
+            let needed_inline_size = item.border_box_inline_size() - hanging_inline_size
+                + hyphen
+                + iterator.grapheme_continuation_inline_size(self, item);
             if needed_inline_size <= remaining_inline_size {
                 return false;
             }
@@ -3567,23 +3583,36 @@ impl<'context> InlineFormattingContext<'context> {
                     });
                     let style = self.style(self.parent_node(item.node));
                     if style.text_wrap_mode() == text_wrap_mode::WRAP {
+                        let hanging_inline_size = if iterator.next_line_content_continues_run(self) {
+                            CssPixels::default()
+                        } else {
+                            item.hanging_ideographic_whitespace_inline_size(style)
+                        };
+                        let hangs_in_full = hanging_inline_size > CssPixels::default()
+                            && item.is_hanging_ideographic_whitespace(style)
+                            && !item.carries_inline_box_edges();
                         let is_whitespace = item.is_collapsible_whitespace || item.is_ascii_whitespace(self);
                         let line_ends_in_whitespace = self
                             .line_data()
                             .line_boxes
                             .last()
                             .is_some_and(|line| self.line_is_empty_or_ends_in_whitespace_that_wraps(line));
-                        let opportunity = self.text_item_wrap_opportunity(
-                            iterator.prepared_content(),
-                            &item,
-                            style,
-                            is_whitespace,
-                            iterator.items(),
-                            line_ends_in_whitespace,
-                            can_break_after_previous_overflow_item,
-                        );
-                        let overflow_break_allowed = !is_whitespace && self.overflow_break_applies_to_style(style);
-                        let has_soft_wraps = item.has_soft_wraps(iterator.prepared_content());
+                        let opportunity = if hangs_in_full {
+                            TextItemWrapOpportunity::None
+                        } else {
+                            self.text_item_wrap_opportunity(
+                                iterator.prepared_content(),
+                                &item,
+                                style,
+                                is_whitespace,
+                                iterator.items(),
+                                line_ends_in_whitespace,
+                                can_break_after_previous_overflow_item,
+                            )
+                        };
+                        let overflow_break_allowed =
+                            !is_whitespace && !hangs_in_full && self.overflow_break_applies_to_style(style);
+                        let has_soft_wraps = !hangs_in_full && item.has_soft_wraps(iterator.prepared_content());
                         match opportunity {
                             TextItemWrapOpportunity::BeforeWhitespaceSequence(sequence_inline_size) => {
                                 // https://drafts.csswg.org/css-text-3/#white-space-phase-2
@@ -3635,7 +3664,7 @@ impl<'context> InlineFormattingContext<'context> {
                                         || line_builder.current_line_is_empty();
                                     iterator.unbreakable_run_inline_size(self, &item, stop_at_overflow_breakable_text)
                                 } else {
-                                    inline_level_iterator::inline_extent([&item])
+                                    inline_level_iterator::inline_extent([&item]) - hanging_inline_size
                                 };
                                 if overflow_break_allowed {
                                     line_builder

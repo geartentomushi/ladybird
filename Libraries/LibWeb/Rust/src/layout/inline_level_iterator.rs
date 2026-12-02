@@ -510,7 +510,7 @@ impl Item {
     }
 
     /// Whether the item carries the edges of any inline box it starts or ends.
-    fn carries_inline_box_edges(&self) -> bool {
+    pub(super) fn carries_inline_box_edges(&self) -> bool {
         let none = CssPixels::default();
         self.margin_start != none
             || self.border_start != none
@@ -538,6 +538,27 @@ impl Item {
             .is_some_and(|unit| line_box_fragment::is_ascii_space(*unit))
     }
 
+    pub(crate) fn hanging_ideographic_whitespace_inline_size(&self, style: StyleValues<'_>) -> CssPixels {
+        let whitespace = self.trailing_whitespace;
+        if whitespace.inline_size > whitespace.ascii_inline_size
+            && (matches!(
+                style.white_space_collapse(),
+                white_space_collapse::COLLAPSE | white_space_collapse::PRESERVE_BREAKS
+            ) || (style.white_space_collapse() == white_space_collapse::PRESERVE
+                && style.text_wrap_mode() == text_wrap_mode::WRAP
+                && self.padding_end + self.border_end + self.margin_end == CssPixels::default()))
+        {
+            whitespace.inline_size
+        } else {
+            CssPixels::default()
+        }
+    }
+
+    pub(crate) fn is_hanging_ideographic_whitespace(&self, style: StyleValues<'_>) -> bool {
+        self.trailing_whitespace.length_in_code_units == self.length_in_node
+            && self.hanging_ideographic_whitespace_inline_size(style) > CssPixels::default()
+    }
+
     pub(crate) fn allows_overflow_break(
         &self,
         context: &inline_formatting_context::InlineFormattingContext<'_>,
@@ -545,6 +566,7 @@ impl Item {
         self.type_ == ItemType::Text
             && !self.is_collapsible_whitespace
             && !self.is_ascii_whitespace(context)
+            && !self.is_hanging_ideographic_whitespace(context.style(context.style_source(self.node)))
             && context.overflow_break_applies(self.node)
     }
 
@@ -3409,11 +3431,15 @@ fn sequence_length<'item>(
         }
         match item.type_ {
             ItemType::Text => {
-                if context.style(context.style_source(item.node)).text_wrap_mode() == text_wrap_mode::WRAP {
+                let style = context.style(context.style_source(item.node));
+                if style.text_wrap_mode() == text_wrap_mode::WRAP {
                     if item.is_collapsible_whitespace || item.is_ascii_whitespace(context) {
                         return (length, SequenceEnd::Whitespace);
                     }
-                    if stop_at_overflow_breakable_text && context.overflow_break_applies(item.node) {
+                    if stop_at_overflow_breakable_text
+                        && !item.is_hanging_ideographic_whitespace(style)
+                        && context.overflow_break_applies(item.node)
+                    {
                         return (length, SequenceEnd::OverflowBreakableText);
                     }
                 }
@@ -3498,12 +3524,14 @@ fn sequence_inline_extent<'item>(
             last_content = Some((index, CssPixels::default()));
             continue;
         }
-        let is_collapsible = item.is_collapsible_whitespace
+        let style = context.style(context.style_source(item.node));
+        let collapses_or_hangs = item.is_collapsible_whitespace
             || matches!(
-                context.style(context.style_source(item.node)).white_space_collapse(),
+                style.white_space_collapse(),
                 white_space_collapse::COLLAPSE | white_space_collapse::PRESERVE_BREAKS
-            );
-        if !is_collapsible {
+            )
+            || item.hanging_ideographic_whitespace_inline_size(style) > CssPixels::default();
+        if !collapses_or_hangs {
             last_content = Some((index, CssPixels::default()));
         } else if whitespace.length_in_code_units < item.length_in_node {
             last_content = Some((index, whitespace.inline_size));

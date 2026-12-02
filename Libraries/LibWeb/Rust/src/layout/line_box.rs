@@ -740,13 +740,22 @@ impl LineBoxData {
         }
     }
 
-    pub(super) fn measure_hanging_spaces(&mut self) {
+    pub(super) fn measure_hanging_spaces(
+        &mut self,
+        context: &inline_formatting_context::InlineFormattingContext<'_>,
+        available_inline_size: AvailableSize,
+    ) {
         self.hanging_space_inline_size = CssPixels::default();
+        let preserves_wrapping_spaces = |fragment: &line_box_fragment::LineBoxFragmentData| {
+            fragment.white_space_collapse == white_space_collapse::PRESERVE
+                && context.style(fragment.style_source).text_wrap_mode() == text_wrap_mode::WRAP
+        };
         if !self.visible_fragments().any(|fragment| {
-            matches!(
+            (matches!(
                 fragment.white_space_collapse,
                 white_space_collapse::COLLAPSE | white_space_collapse::PRESERVE_BREAKS
-            ) && fragment.trailing_whitespace.inline_size > fragment.trailing_whitespace.ascii_inline_size
+            ) || preserves_wrapping_spaces(fragment))
+                && fragment.trailing_whitespace.inline_size > fragment.trailing_whitespace.ascii_inline_size
         }) {
             return;
         }
@@ -759,6 +768,7 @@ impl LineBoxData {
         if !ends_on_left {
             indices.reverse();
         }
+        let mut conditional_inline_size = CssPixels::default();
         for index in indices {
             let fragment = &self.fragments[index];
             let left = fragment.inline_offset;
@@ -772,10 +782,13 @@ impl LineBoxData {
             if fragment.length_in_code_units == 0 {
                 continue;
             }
-            if !matches!(
-                fragment.white_space_collapse,
-                white_space_collapse::COLLAPSE | white_space_collapse::PRESERVE_BREAKS
-            ) {
+            let preserves_spaces = preserves_wrapping_spaces(fragment);
+            if !preserves_spaces
+                && !matches!(
+                    fragment.white_space_collapse,
+                    white_space_collapse::COLLAPSE | white_space_collapse::PRESERVE_BREAKS
+                )
+            {
                 break;
             }
             let whitespace = fragment.trailing_whitespace;
@@ -783,11 +796,19 @@ impl LineBoxData {
             if !is_all_whitespace && fragment.current_insert_direction != self.direction {
                 break;
             }
-            self.hanging_space_inline_size += whitespace.inline_size;
+            if preserves_spaces && self.has_forced_break {
+                conditional_inline_size += whitespace.inline_size;
+            } else {
+                self.hanging_space_inline_size += whitespace.inline_size;
+            }
             if !is_all_whitespace {
                 break;
             }
             edge = if ends_on_left { right } else { left };
+        }
+        if let AvailableSize::Definite(available) = available_inline_size {
+            let overflow = self.inline_length - self.hanging_space_inline_size - available;
+            self.hanging_space_inline_size += conditional_inline_size.min(overflow.max(CssPixels::default()));
         }
     }
 

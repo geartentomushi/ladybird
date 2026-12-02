@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<style>
+    div { font: 20px/20px Ahem; width: 4ch; text-align: end; white-space: pre-wrap; }
+    #pre { white-space: pre; }
+    #wrap { width: 2ch; overflow-wrap: anywhere; text-align: start; }
+</style>
+<div id="preserved"><span>XX</span>&#x3000;</div>
+<div id="forced"><span>XX</span>&#x3000;<br>X</div>
+<div id="pre"><span>XX</span>&#x3000;</div>
+<div id="wrap">XX<span>&#x3000;</span>XX</div>
+<script>
+    test(() => {
+        for (const div of document.querySelectorAll("div")) {
+            const box = div.getBoundingClientRect();
+            const span = div.querySelector("span").getBoundingClientRect();
+            println(`${div.id}: ${span.left - box.left}, ${span.top - box.top}, ${box.height}`);
+        }
+    });
+</script>
