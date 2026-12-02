@@ -620,6 +620,12 @@ impl RetainedState {
                 self.sibling_position(candidate)
                     .map(|position| (u64::from(position.count), u64::from(position.index)))
             };
+            // https://drafts.csswg.org/css-viewport/#effective-zoom
+            // Layout's container dimensions are scaled; resolve size query lengths in the same coordinate space.
+            let size_length = crate::css::style_compute::FfiLengthResolutionContext {
+                zoom: f64::from(view.payloads.inherited_values().effective_zoom()),
+                ..length
+            };
             let facts = ContainerFacts {
                 container_available: true,
                 size_available: snapshot.has_committed_box && inputs.size_queries_available,
@@ -628,7 +634,7 @@ impl RetainedState {
                 // The host applies the container's new style to its box before its descendants are
                 // styled, so the writing mode is the record's, not the last commit's.
                 inline_axis_horizontal,
-                length_resolution_context: std::ptr::from_ref(&length).cast(),
+                length_resolution_context: std::ptr::from_ref(&size_length).cast(),
                 tree_counting: &tree_counting,
                 scroll_state_available: requirements & CONTAINER_QUERY_REQUIRES_SCROLL_STATE != 0,
                 stuck: snapshot.stuck,
