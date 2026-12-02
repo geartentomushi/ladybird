@@ -642,6 +642,8 @@ void LocalNavigable::visit_edges(Cell::Visitor& visitor)
         if (parked.navigation.has_value())
             parked.navigation->visit_edges(visitor);
     }
+    if (m_navigation_waiting_for_ongoing_reload.has_value())
+        m_navigation_waiting_for_ongoing_reload->visit_edges(visitor);
 
     for (auto& async_scroll_operation : m_pending_async_scroll_operations)
         visitor.visit(async_scroll_operation.promises);
@@ -1625,11 +1627,53 @@ void LocalNavigable::set_ongoing_navigation_without_informing_navigation_api(Var
         return;
 
     m_ongoing_navigation = ongoing_navigation;
+    if (m_ongoing_navigation.has<Utf16String>())
+        m_navigation_waiting_for_ongoing_reload.clear();
 
     for (auto& navigation_observer : m_navigation_observers) {
         if (navigation_observer.ongoing_navigation_changed())
             navigation_observer.ongoing_navigation_changed()->function()();
     }
+}
+
+void LocalNavigable::note_ongoing_history_traversal(bool is_reload, bool supersedes_a_navigation)
+{
+    VERIFY(m_ongoing_navigation.has<Traversal>());
+    m_ongoing_history_traversal_is_reload = is_reload;
+    m_ongoing_history_traversal_superseded_a_navigation |= supersedes_a_navigation;
+}
+
+void LocalNavigable::finish_ongoing_history_traversal()
+{
+    if (m_ongoing_navigation.has<Traversal>())
+        return;
+
+    auto superseded_a_navigation = exchange(m_ongoing_history_traversal_superseded_a_navigation, false);
+    m_ongoing_history_traversal_is_reload = false;
+
+    // A newer navigation owns navigable's is delaying load events now.
+    if (m_ongoing_navigation.has<Utf16String>())
+        return;
+
+    // AD-HOC: A navigation that waited for a reload goes on now that the reload's document is active, as the newest.
+    //         See begin_navigation().
+    if (m_navigation_waiting_for_ongoing_reload.has_value() && !has_been_destroyed() && active_window()) {
+        queue_global_task(Task::Source::NavigationAndTraversal, relevant_global_object(*active_window()), GC::create_function(heap(), GC::captures(*this), [](auto& self) {
+            if (!self.m_navigation_waiting_for_ongoing_reload.has_value())
+                return;
+            self.begin_navigation(self.m_navigation_waiting_for_ongoing_reload.release_value());
+            if (!self.has_been_destroyed() && !self.ongoing_navigation().template has<Utf16String>())
+                self.set_delaying_load_events(false);
+        }));
+        return;
+    }
+    m_navigation_waiting_for_ongoing_reload.clear();
+
+    // AD-HOC: The traversal aborted a navigation that made navigable delay the load event of its container document.
+    //         The UI process ends that navigation without telling this process, so navigable stops delaying the load
+    //         event once the traversal's document is active, or the container document never finishes loading.
+    if (superseded_a_navigation && is_delaying_load_events())
+        set_delaying_load_events(false);
 }
 
 void LocalNavigable::clear_ongoing_history_traversal()
@@ -3677,10 +3721,25 @@ void LocalNavigable::begin_navigation(PreparedNavigation navigation)
 
     // 18. If navigable's ongoing navigation is "traversal", then:
     if (ongoing_navigation().has<Traversal>()) {
+        // AD-HOC: A navigation that starts while a child navigable's reload is applied waits for the reload and then
+        //         goes on, as the newest, like one the UI process admits after a reload. Dropping it would, e.g., leave a
+        //         lazy-loaded iframe whose initial about:blank document a script reloaded without ever loading its src,
+        //         where other browsers load it. Navigable keeps delaying the load event while it waits.
+        //         A navigation.navigate() call is left to the spec, which rejects its promises.
+        if (m_ongoing_history_traversal_is_reload && parent() && !navigation.api_method_tracker) {
+            m_navigation_waiting_for_ongoing_reload = move(navigation);
+            return;
+        }
+
         // 1. Invoke WebDriver BiDi navigation failed with navigable and a new WebDriver BiDi navigation status whose id
         //    is navigationId, status is "canceled", and url is url.
         if (WebDriver::BiDi::is_active())
             WebDriver::BiDi::navigation_event(*this, "browsingContext.navigationFailed"sv, navigation_id, url);
+
+        // AD-HOC: Step 15 set navigable's is delaying load events, and nothing else would unset it for this navigation.
+        //         The traversal supersedes it, so navigable stops delaying once the traversal's document is active,
+        //         rather than now, while a navigation waiting for the reload or the traversal itself still holds it.
+        m_ongoing_history_traversal_superseded_a_navigation = true;
 
         // 2. Return.
         return;

@@ -172,6 +172,7 @@ private:
     void append_the_claimed_target_entry_again(CanonicalNavigable&, CanonicalSessionHistoryEntry& claimed_target_entry);
 
     void set_ongoing_navigation_to_traversal(CanonicalNavigable&, CanonicalSessionHistoryEntry const&);
+    bool is_claimed_by_a_navigation_admitted_after_this_reload(CanonicalNavigable const&) const;
     void return_result(Web::HTML::HistoryStepResult);
 
     CanonicalTraversable& m_traversable;
