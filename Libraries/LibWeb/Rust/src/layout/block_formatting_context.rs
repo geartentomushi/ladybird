@@ -1227,6 +1227,7 @@ struct FloatPlacement {
 #[derive(Clone)]
 struct LineWrapBands {
     bands: SmallVec<[FloatBand; 4]>,
+    shaped_float_indices: SmallVec<[usize; 4]>,
     shaped_margin_box_block_end: CssPixels,
 }
 
@@ -2667,25 +2668,19 @@ impl<'pass> BlockFormattingContext<'pass> {
         bounds: FloatShapeBounds,
     ) -> bool {
         self.note_float_read_from(block_start);
-        if self
-            .line_wrap_bands
-            .borrow()
-            .as_ref()
-            .is_none_or(|bands| bands.shaped_margin_box_block_end <= block_start)
-        {
+        let bands = self.line_wrap_bands.borrow();
+        let Some(bands) = bands.as_ref() else {
+            return false;
+        };
+        if bands.shaped_margin_box_block_end <= block_start {
             return false;
         }
-        self.floats.borrow().iter().rev().any(|floating_box| {
-            let Some(contour) = floating_box.line_wrap_rect_in_root_coordinate_space else {
-                return false;
-            };
-            let margin_box = floating_box.margin_box_rect_in_root_coordinate_space;
-            if margin_box.width <= CssPixels::default() || margin_box.height <= CssPixels::default() {
-                return false;
-            }
+        let floats = self.floats.borrow();
+        bands.shaped_float_indices.iter().rev().any(|&index| {
+            let floating_box = &floats[index];
             let rect = match bounds {
-                FloatShapeBounds::Contour => contour,
-                FloatShapeBounds::MarginBox => margin_box,
+                FloatShapeBounds::Contour => floating_box.line_wrap_rect_in_root_coordinate_space.unwrap(),
+                FloatShapeBounds::MarginBox => floating_box.margin_box_rect_in_root_coordinate_space,
             };
             let adjustment = self.block_offset_adjustment_from_pending_ancestor_block_start_margins(floating_box.box_);
             rect.width >= CssPixels::default()
@@ -2881,7 +2876,7 @@ impl<'pass> BlockFormattingContext<'pass> {
         bands.push(band);
     }
 
-    fn add_float_to_bands(&self, floating_box: FloatingBox) {
+    fn add_float_to_bands(&self, float_index: usize, floating_box: FloatingBox) {
         let pending_adjustment =
             self.block_offset_adjustment_from_pending_ancestor_block_start_margins(floating_box.box_);
         let margin_box_rect = floating_box
@@ -2912,9 +2907,11 @@ impl<'pass> BlockFormattingContext<'pass> {
             let wrap_bands = line_wrap_bands.get_or_insert_with(|| {
                 Box::new(LineWrapBands {
                     bands: bands.clone(),
+                    shaped_float_indices: SmallVec::new(),
                     shaped_margin_box_block_end: block_end,
                 })
             });
+            wrap_bands.shaped_float_indices.push(float_index);
             wrap_bands.shaped_margin_box_block_end = wrap_bands.shaped_margin_box_block_end.max(block_end);
             if rect.height > CssPixels::default() && rect.width >= CssPixels::default() {
                 let shape_start = rect.y + pending_adjustment;
@@ -2978,8 +2975,8 @@ impl<'pass> BlockFormattingContext<'pass> {
         self.lowest_left_margin_edge.set(None);
         self.lowest_right_margin_edge.set(None);
         let floats = self.floats.borrow();
-        for &floating_box in floats.iter() {
-            self.add_float_to_bands(floating_box);
+        for (index, &floating_box) in floats.iter().enumerate() {
+            self.add_float_to_bands(index, floating_box);
         }
     }
 
@@ -8644,8 +8641,9 @@ impl<'pass> BlockFormattingContext<'pass> {
                     )
                 });
         }
+        let float_index = self.floating_box_count();
         self.floats.borrow_mut().push(floating_box);
-        self.add_float_to_bands(floating_box);
+        self.add_float_to_bands(float_index, floating_box);
         (floating_box, content_block_offset)
     }
 

@@ -20,6 +20,7 @@
     #inline-float-opposite i:first-child { shape-outside: inset(0 80px 0 0); }
     #inline-float-opposite i:last-child { float: right; width: 60px; }
     #inline-float-opposite b { width: 150px; }
+    #inline-float-opposite .empty { float: right; width: 0; height: 1px; }
     #outside-marker i { shape-outside: inset(0 80px 0 0); }
     #outside-marker ul { margin: 0; padding: 0; }
     #outside-marker li::marker { content: "M"; }
@@ -47,7 +48,7 @@
 <section id="degenerate"><i></i><b></b></section>
 <section id="rounded"><i></i><b></b></section>
 <section id="inline-float"><i></i><b></b><i></i></section>
-<section id="inline-float-opposite"><i></i><b></b><i></i></section>
+<section id="inline-float-opposite"><i></i><i class="empty"></i><i class="empty"></i><b></b><i></i></section>
 <section id="outside-marker"><i></i><ul><li><b></b></li><li class="spacer" aria-hidden="true"></li><li><b></b></li></ul></section>
 <section class="retry-cache"><i class="early-float"></i><div class="spacer"></div><i class="plain-float"></i><div><b></b></div></section>
 <section class="placement-cache"><i class="early-float"></i><div class="spacer"></div><i class="plain-float"></i><div><b></b><i></i></div></section>
