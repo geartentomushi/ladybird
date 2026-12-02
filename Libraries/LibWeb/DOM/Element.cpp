@@ -5374,14 +5374,32 @@ bool Element::check_visibility(CheckVisibilityOptions const& options)
     Layout::ForcedReadScope read { document() };
     document().update_layout_if_needed_for_node(*this, UpdateLayoutReason::ElementCheckVisibility);
 
+    // Fast-path step 2 before forcing skipped content-visibility layout when an already-styled ancestor has
+    // content-visibility: hidden.
+    for (auto* element = flat_tree_parent_element(); element; element = element->flat_tree_parent_element()) {
+        if (element->has_style()
+            && static_cast<CSS::ContentVisibility>(element->style_group<CSS::ComputedValues::MiscLayoutValues>()->content_visibility) == CSS::ContentVisibility::Hidden)
+            return false;
+    }
+
     // 1. If this does not have an associated box, return false.
     auto const* layout_node = this->layout_node(read);
+    Optional<ScopedForcedContentVisibilityLayout> forced_layout;
+    if (!layout_node || !Painting::has_committed_box(*layout_node)) {
+        // https://drafts.csswg.org/css-contain-2/#content-visibility
+        // Skipped content-visibility: auto subtrees still have associated boxes for checkVisibility() unless
+        // contentVisibilityAuto is requested (step 5).
+        forced_layout.emplace(*this, UpdateLayoutReason::ElementCheckVisibility);
+        if (forced_layout->forced_any())
+            layout_node = this->layout_node(read);
+    }
     if (!layout_node || !Painting::has_committed_box(*layout_node))
         return false;
 
     // 2. If an ancestor of this in the flat tree has content-visibility: hidden, return false.
     for (auto* element = flat_tree_parent_element(); element; element = element->flat_tree_parent_element()) {
-        if (static_cast<CSS::ContentVisibility>(element->style_group<CSS::ComputedValues::MiscLayoutValues>()->content_visibility) == CSS::ContentVisibility::Hidden)
+        if (element->has_style()
+            && static_cast<CSS::ContentVisibility>(element->style_group<CSS::ComputedValues::MiscLayoutValues>()->content_visibility) == CSS::ContentVisibility::Hidden)
             return false;
     }
 

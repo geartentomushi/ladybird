@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<style>
+    .spacer {
+        height: 10000px;
+    }
+    .cv-auto {
+        content-visibility: auto;
+    }
+    .cv-hidden {
+        content-visibility: hidden;
+    }
+    .display-none {
+        display: none;
+    }
+    .visibility-hidden {
+        visibility: hidden;
+    }
+</style>
+
+<div class="spacer"></div>
+
+<div class="cv-auto">
+    <div id="offscreen-child">hello</div>
+</div>
+
+<div class="cv-auto">
+    <div class="cv-auto">
+        <div id="nested-auto-child">nested</div>
+    </div>
+</div>
+
+<div class="cv-auto">
+    <div id="vis-hidden-child" class="visibility-hidden">hidden</div>
+</div>
+
+<div class="cv-auto">
+    <div id="display-none-child" class="display-none">none</div>
+</div>
+
+<div class="cv-auto">
+    <div class="cv-hidden">
+        <div id="hidden-in-auto-child">hidden-in-auto</div>
+    </div>
+</div>
+
+<div class="cv-hidden">
+    <div id="cv-hidden-child">hidden</div>
+</div>
+
+<script src="../include.js"></script>
+<script>
+    test(() => {
+        const offscreen = document.getElementById("offscreen-child");
+        println("offscreen default: " + offscreen.checkVisibility());
+        println("offscreen cvAuto=false: " + offscreen.checkVisibility({ contentVisibilityAuto: false }));
+        println("offscreen cvAuto=true: " + offscreen.checkVisibility({ contentVisibilityAuto: true }));
+
+        const nested = document.getElementById("nested-auto-child");
+        println("nested default: " + nested.checkVisibility());
+        println("nested cvAuto=true: " + nested.checkVisibility({ contentVisibilityAuto: true }));
+
+        const visHidden = document.getElementById("vis-hidden-child");
+        println("visHidden default: " + visHidden.checkVisibility());
+        println("visHidden checkVisibilityCSS=true: " + visHidden.checkVisibility({ checkVisibilityCSS: true }));
+        println("visHidden cvAuto=true: " + visHidden.checkVisibility({ contentVisibilityAuto: true }));
+
+        const displayNone = document.getElementById("display-none-child");
+        println("displayNone default: " + displayNone.checkVisibility());
+
+        const hiddenInAuto = document.getElementById("hidden-in-auto-child");
+        println("hiddenInAuto default: " + hiddenInAuto.checkVisibility());
+
+        const cvHidden = document.getElementById("cv-hidden-child");
+        println("cvHidden default: " + cvHidden.checkVisibility());
+    });
+</script>
