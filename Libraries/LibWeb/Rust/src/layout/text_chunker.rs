@@ -1516,9 +1516,12 @@ impl<'text> TextChunker<'text> {
 
             while self.current_index < self.text.len() {
                 code_point = self.current_code_point();
+                let can_break_before_preserved_space = self.break_after_preserved_tabs
+                    && self.line_breaker.line_break == line_break::ANYWHERE
+                    && can_break_at_current_position;
 
                 if code_point == '\t' as u32 {
-                    if let Some(chunk) = self.try_commit_chunk_at_cursor(&pending, false) {
+                    if let Some(chunk) = self.try_commit_chunk_at_cursor(&pending, can_break_before_preserved_space) {
                         return Some(chunk);
                     }
 
@@ -1603,7 +1606,8 @@ impl<'text> TextChunker<'text> {
                         // Whitespace encountered, and we're allowed to break on whitespace.
                         // If we have accumulated some code points in the current chunk, commit them now and continue
                         // with the whitespace next time.
-                        if let Some(chunk) = self.try_commit_chunk_at_cursor(&pending, false) {
+                        if let Some(chunk) = self.try_commit_chunk_at_cursor(&pending, can_break_before_preserved_space)
+                        {
                             return Some(chunk);
                         }
 

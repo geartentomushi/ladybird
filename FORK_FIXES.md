@@ -108,6 +108,11 @@ Status tags:
 - **Why it existed**: The mask painter only recognized background box names and treated the geometry-box aliases as unknown.
 - **Fix**: Use the content box for `fill-box` and the border box for `stroke-box` and `view-box` on CSS layout boxes.
 
+### Wrap before preserved spaces with `line-break: anywhere` *(Active; PR pending)*
+- **Issue**: Text using `white-space: break-spaces` ignored `line-break: anywhere` before preserved spaces and tabs.
+- **Why it existed**: Chunking and line fitting dropped the break opportunity before that whitespace.
+- **Fix**: Carry those grapheme boundaries through to line fitting and intrinsic sizing.
+
 ### [PR #14](https://github.com/geartentomushi/ladybird/pull/14) — Align flex items by their last baselines *(Active)*
 - **Issue**: Flex containers using `align-items: last baseline` or `align-self: last baseline` misaligned items.
 - **Why it existed**: Flexbox formatting context only computed first baselines, ignoring `last baseline`.
