@@ -453,6 +453,16 @@ pub(crate) fn background_color_can_be_compositor_animated(
     })
 }
 
+// https://drafts.fxtf.org/css-masking-1/#typedef-geometry-box
+fn mask_box_for_css_layout(keyword: u16) -> u8 {
+    use css_enums::{background_box, keyword as keywords};
+    match keyword {
+        keywords::FILL_BOX => background_box::CONTENT_BOX,
+        keywords::STROKE_BOX | keywords::VIEW_BOX => background_box::BORDER_BOX,
+        _ => css_enums::keyword_to_background_box(keyword).unwrap_or(background_box::BORDER_BOX),
+    }
+}
+
 fn computed_mask_layers(style: ComputedValuesView<'_>, facts_owner: NodeSlotId) -> Vec<ComputedLayer<'_>> {
     use css_enums::mix_blend_mode;
     let mask = style.mask();
@@ -480,18 +490,15 @@ fn computed_mask_layers(style: ComputedValuesView<'_>, facts_owner: NodeSlotId) 
         };
         let PositionPayload { edge_x, edge_y } = &**position_payload;
         let clip_keyword = keyword_of(cycled(&clip_items, index));
-        let clip = css_enums::keyword_to_background_box(clip_keyword).unwrap_or(css_enums::background_box::BORDER_BOX);
-        let origin = css_enums::keyword_to_background_box(keyword_of(cycled(&origin_items, index)))
-            .unwrap_or(css_enums::background_box::BORDER_BOX);
         layers.push(ComputedLayer {
             image: layer_image_source(image_item, facts_owner, FfiLayerImageList::Mask, index as u32),
             attachment: css_enums::background_attachment::SCROLL,
             blend_mode: mix_blend_mode::NORMAL,
-            clip,
+            clip: mask_box_for_css_layout(clip_keyword),
             // FIXME: A mask layer with mask-clip: no-clip shouldn't be clipped at all, but it's still clipped to the
             //        border box's rectangle.
             clip_follows_corners: clip_keyword != css_enums::keyword::NO_CLIP,
-            origin,
+            origin: mask_box_for_css_layout(keyword_of(cycled(&origin_items, index))),
             position_x: edge_offset(edge_x.data()),
             position_y: edge_offset(edge_y.data()),
             repeat_x: *repeat_x,

@@ -103,6 +103,11 @@ Status tags:
 - **Why it existed**: Every CSS image mask layer contributed its alpha channel, regardless of its mode.
 - **Fix**: Convert each luminance layer to coverage before combining it with the other mask layers; ordinary images using `alpha` or `match-source` still use alpha.
 
+### [PR #64](https://github.com/geartentomushi/ladybird/pull/64) — Honor CSS layout-box aliases for `mask-clip` and `mask-origin` *(Active)*
+- **Issue**: On CSS layout boxes, `fill-box` clipped and positioned mask images against the border box.
+- **Why it existed**: The mask painter only recognized background box names and treated the geometry-box aliases as unknown.
+- **Fix**: Use the content box for `fill-box` and the border box for `stroke-box` and `view-box` on CSS layout boxes.
+
 ### [PR #14](https://github.com/geartentomushi/ladybird/pull/14) — Align flex items by their last baselines *(Active)*
 - **Issue**: Flex containers using `align-items: last baseline` or `align-self: last baseline` misaligned items.
 - **Why it existed**: Flexbox formatting context only computed first baselines, ignoring `last baseline`.
