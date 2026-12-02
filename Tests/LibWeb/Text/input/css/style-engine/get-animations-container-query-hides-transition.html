@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<script src="../../include.js"></script>
+<style>
+    #container { container-type: inline-size; width: 300px; }
+    #container.narrow { width: 100px; }
+    #target { opacity: 1; transition: opacity 1000s; }
+    .narrow #target { opacity: 0.5; }
+    @container (max-width: 200px) {
+        #parent { display: none; }
+    }
+</style>
+<div id="container"><div id="parent"><div id="target"></div></div></div>
+<script>
+    test(() => {
+        const parent = target.parentElement;
+        println(`Initial display: ${getComputedStyle(parent).display}`);
+        container.classList.add("narrow");
+        println(`Transitions: ${target.getAnimations().length}`);
+        println(`Final display: ${getComputedStyle(parent).display}`);
+    });
+</script>

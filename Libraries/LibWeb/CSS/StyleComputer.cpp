@@ -365,7 +365,14 @@ void StyleComputer::record_transition_baseline_for_later_passes(DOM::AbstractEle
 
 void StyleComputer::commit_transition_stabilization_epoch()
 {
-    Animations::RustFFI::animations_document_animations_commit_provisional_transitions(&document().document_animations(), Animations::in_execution_context_of_animation, nullptr, Animations::web_animation_perform_host_effect);
+    Animations::RustFFI::animations_document_animations_commit_provisional_transitions(
+        &document().document_animations(), Animations::in_execution_context_of_animation, nullptr, Animations::web_animation_perform_host_effect,
+        [](Animations::RustFFI::FfiOwningElement owner) {
+            auto const& element = *static_cast<DOM::Element const*>(owner.element);
+            auto const pseudo_element = owner.has_pseudo_element ? static_cast<PseudoElement>(owner.pseudo_element) : Optional<PseudoElement> {};
+            auto const& style = element.installed_style(pseudo_element);
+            return element.is_connected() && style && !has_flag(style.dependency_flags(), StyleRecordDependencyFlag::InDisplayNoneSubtree);
+        });
     if (exchange(m_transition_baselines_recorded, false))
         StyleEngineFFI::style_engine_release_transition_baselines(m_style_engine.host());
 }

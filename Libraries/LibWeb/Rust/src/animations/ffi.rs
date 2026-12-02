@@ -2029,7 +2029,8 @@ pub unsafe extern "C" fn animations_document_animations_run_transition_step(
 /// Commits the transition actions the outermost style stabilization epoch of `document` decided, as the epoch commits:
 /// each removes the transition its property had, cancels it in an execution context the host opens through
 /// `in_execution_context` with `context` where it is not idle, or commits the transition the epoch started, which
-/// associates it with its target. The host performs what that asks of it through `perform`.
+/// associates it with its target if `target_is_rendered` still holds. The host performs what that asks of it through
+/// `perform`.
 ///
 /// # Safety
 /// `document` must be live for the call, which the host may change as it performs.
@@ -2039,12 +2040,13 @@ pub unsafe extern "C" fn animations_document_animations_commit_provisional_trans
     in_execution_context: FfiInExecutionContext,
     context: *mut c_void,
     perform: HostEffectPerformer,
+    target_is_rendered: unsafe extern "C" fn(FfiOwningElement) -> bool,
 ) {
     // NB: The states stay with the document until every action is taken, which keeps what they name alive.
     let mut index = 0;
     // SAFETY: Guaranteed by the caller, for each read below; no borrow outlives the read.
     while index < unsafe { &*document }.provisional_transitions.len() {
-        let (action, animations, slot, property, committed, proposed) = {
+        let (action, animations, slot, property, committed, proposed, target) = {
             // SAFETY: As above.
             let state = unsafe { &*document }.provisional_transitions.state(index);
             (
@@ -2054,6 +2056,7 @@ pub unsafe extern "C" fn animations_document_animations_commit_provisional_trans
                 state.property,
                 state.committed.clone(),
                 state.proposed.clone(),
+                state.target,
             )
         };
         index += 1;
@@ -2078,6 +2081,16 @@ pub unsafe extern "C" fn animations_document_animations_commit_provisional_trans
         };
         let commit_proposed_transition = || {
             let proposed = proposed.clone().expect("a started transition was proposed");
+            let owner = FfiOwningElement {
+                element: target.element.as_ptr(),
+                pseudo_element: target.pseudo_element.unwrap_or(0),
+                has_pseudo_element: target.pseudo_element.is_some(),
+            };
+            // SAFETY: The provisional state keeps its target alive.
+            if !unsafe { target_is_rendered(owner) } {
+                discard_provisional_transition(&proposed, perform);
+                return;
+            }
             // SAFETY: The state keeps the element that owns the lists alive. Associating the transition with its
             //         target reaches the lists again, after this borrow ends.
             let effects = transitions::commit_provisional_transition(
