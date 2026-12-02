@@ -103,6 +103,11 @@ Status tags:
 - **Why it existed**: Run fitting and emergency wrapping measured it as ordinary text, and line alignment only hung it in collapsing whitespace modes.
 - **Fix**: Leave trailing U+3000 on the line without counting its hanging advance for fitting and alignment, including when emergency wrapping is enabled.
 
+### [Avoid zero-width ellipse corner division](https://github.com/geartentomushi/ladybird/compare/master...devin/task-27-ellipse-corner-crash) *(Active)*
+- **Issue**: A `clip-path` ellipse centered on a reference-box edge could crash WebContent.
+- **Why it existed**: Corner radius resolution divided by a zero aspect ratio.
+- **Fix**: Handle zero width before calculating the aspect ratio, preserving the existing zero-height fallback.
+
 ### [PR #55](https://github.com/geartentomushi/ladybird/pull/55) — Wrap text around float reference boxes and insets *(Active)*
 - **Issue**: Text wrapped around the full float even when a page set a smaller `shape-outside` box or inset.
 - **Why it existed**: Ladybird parsed the property but used the float's rectangular margin box for both placement and line wrapping.

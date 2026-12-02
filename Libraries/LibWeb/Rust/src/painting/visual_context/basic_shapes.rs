@@ -180,6 +180,9 @@ fn ellipse_corner_shape(center: CssPixelPoint, reference_box: CssPixelRect, take
     if height == CssPixels::from_raw(0) {
         return CssPixelSize::new(CssPixels::from_raw(i32::MAX), CssPixels::from_raw(1));
     }
+    if width == CssPixels::from_raw(0) {
+        return CssPixelSize::new(CssPixels::from_raw(0), CssPixels::from_raw(0));
+    }
 
     let aspect_ratio = crate::css::css_pixels::CssPixelFraction::ratio_of(width, height);
     let p_x = corner.x - center.x;
