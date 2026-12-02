@@ -7,8 +7,13 @@ import tempfile
 import unittest
 
 from pathlib import Path
+from unittest.mock import patch
 
 from nightly_regressions import summarize
+
+
+def repeat_wpt_regression(test_id, browser, timeout):
+    return {json.dumps(["", test_id, "assertion"]): "FAIL" if browser == "candidate" else "PASS"}
 
 
 class NightlyRegressionsTest(unittest.TestCase):
@@ -63,7 +68,10 @@ class NightlyRegressionsTest(unittest.TestCase):
         output = self.root / "output"
         summarize(self.root / "none", self.reports, baseline, "", self.results, self.revisions)
         self.write_reports(wpt="FAIL", test262="TIMEOUT_ERROR", sites="FAIL")
-        summary, hard, soft, errors = summarize(baseline, self.reports, output, "12", self.results, self.revisions)
+        summary, hard, soft, errors = summarize(
+            baseline, self.reports, output, "12", self.results, self.revisions,
+            wpt_rerun=repeat_wpt_regression, wpt_baseline_reruns=True,
+        )
         self.assertEqual((hard, soft, errors), (2, 1, 0))
         self.assertIn("site regressions (advisory)", summary)
         data = json.loads((output / "regressions.json").read_text(encoding="utf-8"))
@@ -71,6 +79,79 @@ class NightlyRegressionsTest(unittest.TestCase):
         [regression] = data["suites"]["wpt"]["regressions"]
         self.assertEqual(json.loads(regression["test"]), ["", "/example.html", "assertion"])
         self.assertEqual(regression["after"], "FAIL")
+
+    def test_only_reproduced_wpt_changes_are_counted(self):
+        statuses = {
+            "/baseline-also-fails.html": ([["FAIL", "FAIL"]] * 3, [["FAIL", "FAIL"]] * 3),
+            "/flaky.html?variant": ([["ERROR", "FAIL"], ["OK", "PASS"]], [["OK", "PASS"]]),
+            "/missing.html": ([["SKIP", None]] * 3, [["OK", None]] * 3),
+            "/seeded.html": ([["ERROR", "FAIL"]] * 3, [["OK", "PASS"]] * 3),
+            "/unverified.html": ([], []),
+        }
+
+        def write_wpt(file_status, subtest_status):
+            self.write_json(
+                "wpt-1.json",
+                {"results": [
+                    {"test": test, "status": file_status, "subtests": [{"name": "assertion", "status": subtest_status}]}
+                    for test in statuses
+                ]},
+            )
+
+        calls = []
+        attempts = {
+            (test, browser): iter(rows)
+            for test, pair in statuses.items()
+            for browser, rows in zip(("candidate", "baseline"), pair)
+        }
+
+        def rerun(test, browser, timeout):
+            calls.append((test, browser))
+            file_status, subtest_status = next(attempts[test, browser])
+            return {
+                json.dumps(["", test]): file_status,
+                json.dumps(["", test, "assertion"]): subtest_status,
+            }
+
+        results = {"wpt": "success"}
+        baseline, output = self.root / "baseline", self.root / "output"
+        write_wpt("OK", "PASS")
+        summarize(self.root / "none", self.reports, baseline, "", results, self.revisions)
+        write_wpt("ERROR", "FAIL")
+        with patch("nightly_regressions.WPT_RERUN_LIMIT", 4):
+            summary, hard, soft, errors = summarize(
+                baseline, self.reports, output, "12", results, self.revisions,
+                wpt_rerun=rerun, wpt_baseline_reruns=True,
+            )
+        self.assertEqual((hard, soft, errors), (2, 0, 0))
+        self.assertIn("Excluded from regressions: 2 baseline-also-fails, 2 flaky, 4 inconclusive", summary)
+        self.assertEqual(
+            [browser for test, browser in calls if test == "/seeded.html"],
+            ["candidate", "baseline"] * 3,
+        )
+        self.assertEqual(
+            [browser for test, browser in calls if test == "/flaky.html?variant"],
+            ["candidate", "baseline", "candidate"],
+        )
+        data = json.loads((output / "regressions.json").read_text(encoding="utf-8"))["suites"]["wpt"]
+        self.assertEqual({json.loads(entry["test"])[1] for entry in data["regressions"]}, {"/seeded.html"})
+        self.assertEqual(data["regressions"][0]["reruns"], {"candidate": ["FAIL"] * 3, "baseline": ["PASS"] * 3})
+        self.assertIn("test limit reached", {entry.get("reason") for entry in data["unconfirmed_regressions"]})
+
+    def test_candidate_runtime_required_but_baseline_runtime_optional(self):
+        results = {"wpt": "success"}
+        baseline, output = self.root / "baseline", self.root / "output"
+        self.write_reports()
+        summarize(self.root / "none", self.reports, baseline, "", results, self.revisions)
+        self.write_reports(wpt="FAIL")
+        summary, hard, soft, errors = summarize(baseline, self.reports, output, "12", results, self.revisions)
+        self.assertEqual((hard, soft, errors), (0, 0, 0))
+        self.assertIn("1 inconclusive", summary)
+        summary, hard, soft, errors = summarize(
+            baseline, self.reports, output, "12", results, self.revisions, wpt_rerun=repeat_wpt_regression,
+        )
+        self.assertEqual((hard, soft, errors), (1, 0, 0))
+        self.assertIn("Baseline runtime unavailable", summary)
 
     def test_report_names_are_literal_markdown_code(self):
         name = "``[link](https://example.com) <b>bold</b>\n\n# Heading`"
@@ -113,7 +194,9 @@ class NightlyRegressionsTest(unittest.TestCase):
         summarize(self.root / "none", self.reports, baseline, "", self.results, self.revisions)
         self.write_reports(wpt="FAIL", test262="FAILED")
         revisions = {**self.revisions, "browser": "browser-b", "wpt": "wpt-b"}
-        summary, hard, soft, errors = summarize(baseline, self.reports, output, "12", self.results, revisions)
+        summary, hard, soft, errors = summarize(
+            baseline, self.reports, output, "12", self.results, revisions, wpt_rerun=repeat_wpt_regression,
+        )
         self.assertEqual((hard, soft, errors), (2, 0, 0))
         self.assertIn("test suite changed (rev wpt-a→wpt-b)", summary)
         self.assertIn("browser revision: <code>browser-b</code>", summary)
@@ -174,6 +257,7 @@ class NightlyRegressionsTest(unittest.TestCase):
             self.results,
             {**self.revisions, "wpt": "wpt-b"},
             wpt_changed_files=changed_files,
+            wpt_rerun=repeat_wpt_regression,
         )
         self.assertEqual((hard, soft, errors), (len(changed_tests + unchanged_tests), 0, 0))
         data = json.loads((output / "regressions.json").read_text(encoding="utf-8"))
@@ -195,7 +279,8 @@ class NightlyRegressionsTest(unittest.TestCase):
         (baseline / "regressions.json").unlink()
         self.write_reports(wpt="FAIL")
         summary, hard, soft, errors = summarize(
-            baseline, self.reports, output, "12", self.results, self.revisions, wpt_changed_files={"example.html"}
+            baseline, self.reports, output, "12", self.results, self.revisions,
+            wpt_changed_files={"example.html"}, wpt_rerun=repeat_wpt_regression,
         )
         self.assertEqual((hard, soft, errors), (1, 0, 0))
         self.assertNotIn("upstream test changed", summary)

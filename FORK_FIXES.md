@@ -275,6 +275,11 @@ Status tags:
 
 ## Testing, Tooling & Linters
 
+### Confirm fork nightly WPT regressions on rerun *(Active)*
+- **Issue**: A nightly flagged 44 WPT regressions that did not reliably reproduce.
+- **Why it existed**: Comparing one run per browser confused browser regressions with flaky tests and shard-dependent failures.
+- **Fix**: Rerun flagged tests in isolation on the same WPT revision, pairing with the previous nightly's runtime when retained. Only reproduced regressions count; other findings and their rerun statuses remain in `regressions.json`.
+
 ### [PR #47](https://github.com/geartentomushi/ladybird/pull/47) — Check that scoped WebDriver headers preserve User-Agent Client Hints *(Active)*
 - **Issue**: The WebDriver BiDi test failed when a request with a custom `User-Agent` still sent the browser's default User-Agent Client Hints.
 - **Why it existed**: The test expected `network.setExtraHeaders` to remove the hints, but the command only sets the named headers. The upstream sync restored header processing that leaves the other headers unchanged.

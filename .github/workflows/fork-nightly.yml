@@ -219,6 +219,7 @@ jobs:
     if: ${{ !cancelled() && github.repository == 'geartentomushi/ladybird' && github.ref == 'refs/heads/master' }}
     needs: [build, wpt, test262, sites]
     runs-on: ubuntu-24.04
+    container: *ci_container
     permissions:
       contents: read
       actions: read
@@ -245,6 +246,10 @@ jobs:
               });
               if (artifacts.some(artifact => !artifact.expired)) {
                 core.setOutput("run-id", String(run.id));
+                const { data: { artifacts: runtimes } } = await github.rest.actions.listWorkflowRunArtifacts({
+                  ...repo, run_id: run.id, name: "nightly-runtime",
+                });
+                core.setOutput("has-runtime", runtimes.some(artifact => !artifact.expired));
                 break;
               }
             }
@@ -307,7 +312,59 @@ jobs:
             > "$RUNNER_TEMP/wpt-changed-files.tmp"
           mv "$RUNNER_TEMP/wpt-changed-files.tmp" "$RUNNER_TEMP/wpt-changed-files"
 
+      - name: Download candidate WPT runtime
+        if: needs.wpt.result == 'success' && steps.baseline.outputs.run-id != ''
+        id: candidate-runtime
+        continue-on-error: true
+        uses: actions/download-artifact@v8
+        with:
+          name: nightly-runtime
+          path: wpt-candidate
+
+      - name: Download baseline WPT runtime
+        if: steps.candidate-runtime.outcome == 'success' && steps.baseline.outputs.has-runtime == 'true'
+        id: baseline-runtime
+        continue-on-error: true
+        uses: actions/download-artifact@v8
+        with:
+          name: nightly-runtime
+          path: wpt-baseline
+          run-id: ${{ steps.baseline.outputs.run-id }}
+          github-token: ${{ github.token }}
+
+      - name: Prepare WPT confirmation
+        if: steps.candidate-runtime.outcome == 'success'
+        id: wpt-confirmation
+        continue-on-error: true
+        timeout-minutes: 10
+        shell: bash
+        env:
+          WPT_REVISION: ${{ needs.build.outputs.wpt-revision }}
+          BASELINE_RUNTIME_DOWNLOADED: ${{ steps.baseline-runtime.outcome == 'success' }}
+        run: |
+          tar -xzf wpt-candidate/nightly-runtime.tar.gz -C wpt-candidate
+          test -x wpt-candidate/Install/bin/ladybird
+          test -x wpt-candidate/Install/bin/ladybird-driver
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          git config --global --add safe.directory "$GITHUB_WORKSPACE/Tests/LibWeb/WPT/wpt"
+          git init Tests/LibWeb/WPT/wpt
+          git -C Tests/LibWeb/WPT/wpt fetch --depth=1 https://github.com/web-platform-tests/wpt.git "$WPT_REVISION"
+          git -C Tests/LibWeb/WPT/wpt checkout --detach FETCH_HEAD
+          pulseaudio --system -D --exit-idle-time=-1 \
+            --load="module-native-protocol-unix auth-anonymous=1 socket=/tmp/pulse-native" \
+            --load="module-null-sink sink_name=virtual_sink"
+          echo "candidate=wpt-candidate/Install" >> "$GITHUB_OUTPUT"
+          if [[ "$BASELINE_RUNTIME_DOWNLOADED" == 'true' ]]; then
+            if tar -xzf wpt-baseline/nightly-runtime.tar.gz -C wpt-baseline &&
+              [[ -x wpt-baseline/Install/bin/ladybird && -x wpt-baseline/Install/bin/ladybird-driver ]]; then
+              echo "baseline=wpt-baseline/Install" >> "$GITHUB_OUTPUT"
+            else
+              echo "::warning::Baseline WPT runtime could not be extracted."
+            fi
+          fi
+
       - name: Compare nightly reports
+        shell: bash
         env:
           WPT_RESULT: ${{ needs.wpt.result }}
           TEST262_RESULT: ${{ needs.test262.result }}
@@ -316,9 +373,20 @@ jobs:
           BROWSER_REVISION: ${{ github.sha }}
           WPT_REVISION: ${{ needs.build.outputs.wpt-revision }}
           TEST262_REVISION: ${{ needs.test262.outputs.revision }}
+          WPT_CANDIDATE_RUNTIME: ${{ steps.wpt-confirmation.outputs.candidate }}
+          WPT_BASELINE_RUNTIME: ${{ steps.wpt-confirmation.outputs.baseline }}
+          PULSE_SERVER: unix:/tmp/pulse-native
         run: |
           python3 Meta/test-nightly-regressions.py
+          rerun_args=()
+          if [[ -n "$WPT_CANDIDATE_RUNTIME" ]]; then
+            rerun_args+=(--wpt-candidate-runtime "$WPT_CANDIDATE_RUNTIME")
+          fi
+          if [[ -n "$WPT_BASELINE_RUNTIME" ]]; then
+            rerun_args+=(--wpt-baseline-runtime "$WPT_BASELINE_RUNTIME")
+          fi
           python3 Meta/nightly_regressions.py --baseline baseline --reports reports --output summary \
+            "${rerun_args[@]}" \
             --site-baseline Meta/SiteSmoke/baseline.json \
             --wpt-changed-files "$RUNNER_TEMP/wpt-changed-files" \
             --wpt "$WPT_RESULT" --test262 "$TEST262_RESULT" --sites "$SITES_RESULT" --baseline-run "$BASELINE_RUN" \
