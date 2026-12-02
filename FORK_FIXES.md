@@ -207,7 +207,7 @@ Status tags:
 
 ## CSSOM & Style Performance
 
-### [PR pending] — Scope CSS counter updates inside style containment *(Active)*
+### [PR #75](https://github.com/geartentomushi/ladybird/pull/75) — Scope CSS counter updates inside style containment *(Active)*
 - **Issue**: Counter increments and assignments inside a size query container or an explicit style container could change numbering outside it.
 - **Why it existed**: Counter resolution reused the innermost matching counter without checking whether it was created in the same containment scope.
 - **Fix**: Start a local counter when a scoped update would otherwise change an outer counter; keep outer values visible to read-only counter uses.
