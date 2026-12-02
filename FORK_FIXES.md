@@ -208,6 +208,11 @@ Status tags:
 - **Why it existed**: Those geometry/CSSOM entry points did not force layout through skipped `content-visibility` ancestors or self, and `update_scrollable_overflow()` clamped stored scroll offsets to `0` while descendants were skipped.
 - **Fix**: Wired `ScopedForcedContentVisibilityLayout` into `Element::client_*`, `Element::scroll_*`/`scroll()`, `CSSStyleProperties` resolved-value lookup, and `HTMLImageElement` dimensions/`x`/`y`, and skipped scroll-offset clamping in `update_scrollable_overflow()` while a scroll container's contents are skipped.
 
+### [PR #77](https://github.com/geartentomushi/ladybird/pull/77) — Skip top-layer elements under skipped `content-visibility` ancestors *(Active)*
+- **Issue**: Modal `<dialog>` and popover elements placed in the top layer still rendered on screen even when a flat-tree ancestor had `content-visibility: hidden` (including after slotting or `moveBefore()`), and slotted top-layer descendants did not always keep `content-visibility: auto` ancestors relevant.
+- **Why it existed**: Top-layer planning only checked `display: none` on flat-tree ancestors, not `content-visibility` skipping, and ancestor style/slot/move changes did not trigger a top-layer viewport replan.
+- **Fix**: Extended `has_unrendered_flat_tree_ancestor()` in the Rust layout planner to skip top-layer elements under `content-visibility: hidden` or irrelevant `content-visibility: auto` ancestors, updated flat-tree top-layer relevancy and viewport proximity checks in `Element`, and re-evaluated open top-layer elements in `Document::process_pending_top_layer_layout_changes()`.
+
 ### Commits `4168eb6fca` & `5617099320` — Test coverage for WebKit clip and font-feature aliases *(Active)*
 - **Issue**: Needed regression coverage to ensure `-webkit-background-clip` and `-webkit-font-feature-settings` aliases render properly.
 - **Why it existed**: Alias rendering behavior lacked dedicated ref/text tests.
