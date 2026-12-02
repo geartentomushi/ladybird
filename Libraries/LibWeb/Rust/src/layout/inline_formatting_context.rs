@@ -2085,7 +2085,7 @@ impl<'context> InlineFormattingContext<'context> {
             width: self.inline_size_of_block_container_holding_lines(),
             height: self.block_container.cells.content_block_size,
         };
-        self.parent.intrusion_by_floats_into_rect(rect, block_start, block_end)
+        self.parent.line_wrapping_intrusions(rect, block_start, block_end)
     }
 
     /// How far floats reach into the start side of a line between these block offsets. A line laid out in an
@@ -2140,11 +2140,15 @@ impl<'context> InlineFormattingContext<'context> {
             > CssPixels::default()
     }
 
-    pub(crate) fn next_float_band_block_start_after(&self, block_offset: CssPixels) -> Option<CssPixels> {
+    pub(crate) fn next_line_wrap_band_block_start_after(
+        &self,
+        block_offset: CssPixels,
+        require_shape: bool,
+    ) -> Option<CssPixels> {
         let containing_block_offset_in_root = self.content_box_position_in_bfc_root().y;
         let next = self
             .parent
-            .next_float_band_block_start_after(containing_block_offset_in_root + block_offset);
+            .next_line_wrap_band_block_start_after(containing_block_offset_in_root + block_offset, require_shape);
         next.map(|next| next - containing_block_offset_in_root)
     }
 

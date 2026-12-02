@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<script src="include.js"></script>
+<style>
+    section { display: flow-root; width: 240px; line-height: 20px; }
+    i { float: left; width: 100px; height: 100px; }
+    b { display: inline-block; width: 10px; vertical-align: top; }
+    #left i, #right i { shape-outside: inset(20% 30% 40% 30%); }
+    #right { text-align: right; }
+    #right i { float: right; }
+    #boxes i { width: 60px; height: 60px; padding: 10px; border: 5px solid; margin: 7px; }
+    #retry i { width: 120px; shape-outside: inset(0 0 95px); }
+    #retry b { width: 220px; }
+    #placement i:first-child { shape-outside: inset(0 100% 0 0); }
+    #clear { clear: both; }
+    #degenerate i { shape-outside: inset(0 150% 0 50%); }
+    #rounded i { shape-outside: inset(20px round 10px); }
+</style>
+<section id="left"><i></i><b></b><br><b></b><br><b></b><br><b></b></section>
+<section id="right"><i></i><b></b><br><b></b><br><b></b><br><b></b></section>
+<section id="boxes"><i></i><br><b></b></section>
+<section id="retry"><i></i><b></b></section>
+<section id="placement"><i></i><i></i><div id="clear"></div></section>
+<section id="degenerate"><i></i><b></b></section>
+<section id="rounded"><i></i><b></b></section>
+<script>
+    test(() => {
+        const rect = (element) => element.getBoundingClientRect();
+        const offsets = (section, side) => Array.from(section.querySelectorAll("b"), (marker) =>
+            side === "left" ? rect(marker).left - rect(section).left : rect(section).right - rect(marker).right);
+        const top = (section, child) => rect(child).top - rect(section).top;
+
+        const left = document.getElementById("left");
+        const right = document.getElementById("right");
+        println(`Left float: ${offsets(left, "left")}`);
+        println(`Right float: ${offsets(right, "right")}`);
+
+        const boxes = document.getElementById("boxes");
+        for (const box of ["margin-box", "border-box", "padding-box", "content-box", "inset(0) content-box"]) {
+            boxes.querySelector("i").style.shapeOutside = box;
+            println(`${box}: ${offsets(boxes, "left")}`);
+        }
+
+        const retry = document.getElementById("retry");
+        println(`Retry at inset edge: ${top(retry, retry.querySelector("b"))}`);
+
+        const placement = document.getElementById("placement");
+        println(`Second float: ${rect(placement.querySelector("i + i")).left - rect(placement).left}`);
+        println(`Clearance: ${top(placement, document.getElementById("clear"))}`);
+        println(`Proportionally reduced insets: ${offsets(document.getElementById("degenerate"), "left")}`);
+        println(`Rounded inset fallback: ${offsets(document.getElementById("rounded"), "left")}`);
+    });
+</script>

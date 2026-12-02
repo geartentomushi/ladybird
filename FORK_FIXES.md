@@ -93,6 +93,11 @@ Status tags:
 
 ## Layout & Rendering
 
+### [PR pending](https://github.com/geartentomushi/ladybird/compare/master...devin/task-27-shape-outside-inset) — Wrap text around float reference boxes and insets *(Active)*
+- **Issue**: Text wrapped around the full float even when a page set a smaller `shape-outside` box or inset.
+- **Why it existed**: Ladybird parsed the property but used the float's rectangular margin box for both placement and line wrapping.
+- **Fix**: Used the chosen box or rectangular inset for line wrapping and retrying lines, while keeping the margin box for float placement and clearance.
+
 ### [PR #14](https://github.com/geartentomushi/ladybird/pull/14) — Align flex items by their last baselines *(Active)*
 - **Issue**: Flex containers using `align-items: last baseline` or `align-self: last baseline` misaligned items.
 - **Why it existed**: Flexbox formatting context only computed first baselines, ignoring `last baseline`.

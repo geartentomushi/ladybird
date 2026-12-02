@@ -1,0 +1,12 @@
+Left float: 0,70,70,0
+Right float: 0,70,70,0
+margin-box: 104
+border-box: 97
+padding-box: 92
+content-box: 82
+inset(0) content-box: 82
+Retry at inset edge: 5
+Second float: 100
+Clearance: 100
+Proportionally reduced insets: 25
+Rounded inset fallback: 100

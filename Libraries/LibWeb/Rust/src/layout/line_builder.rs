@@ -381,18 +381,25 @@ impl<'builder, 'context> LineBuilder<'builder, 'context> {
     fn begin_new_line(&mut self, advance: bool, first_in_sequence: bool, forced: ForcedBreak) {
         let line_height = self.containing_style().line_height();
         if advance {
-            if first_in_sequence {
+            let retrying_empty_line = forced == ForcedBreak::No
+                && self.line_count().checked_sub(2).is_some_and(|index| {
+                    !self.line(index).counts_toward_widows_and_orphans() && self.line(index).block_level_box.is_none()
+                });
+            let next_band = (!first_in_sequence || retrying_empty_line)
+                .then(|| {
+                    self.context()
+                        .next_line_wrap_band_block_start_after(self.current_block_offset, first_in_sequence)
+                })
+                .flatten();
+            if let Some(next) = next_band {
+                self.current_block_offset = next;
+            } else if first_in_sequence {
                 if self.should_advance_to_last_line_box_block_end && self.line_count() > 1 {
                     let previous_line_end = self.line(self.line_count() - 2).physical_vertical_end();
                     self.current_block_offset = previous_line_end;
                 } else {
                     self.current_block_offset += self.max_block_size_on_current_line.max(line_height);
                 }
-            } else if let Some(next) = self
-                .context()
-                .next_float_band_block_start_after(self.current_block_offset)
-            {
-                self.current_block_offset = next;
             } else {
                 self.current_block_offset += self.max_block_size_on_current_line.max(line_height);
             }
