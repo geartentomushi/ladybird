@@ -434,9 +434,11 @@ fn collect_attr_names_read(values: &[ComponentValue], names: &mut Vec<Vec<u16>>,
                         // A name that substitution computes can be any name.
                         None => *any_name = true,
                     }
-                    // An attribute value read with a syntax is substituted in turn, so an attr() in
-                    // it can name any attribute.
-                    *any_name |= values.iter().take_while(|value| !value.is_comma()).any(|value| {
+                    // An explicit or substituted type() can make the attribute value undergo
+                    // substitution in turn, where attr() can name any attribute.
+                    let first_argument =
+                        &values[..values.iter().position(ComponentValue::is_comma).unwrap_or(values.len())];
+                    *any_name |= contains_arbitrary_substitution_function(first_argument) || first_argument.iter().any(|value| {
                         matches!(&value.kind, ComponentKind::Function { name, .. } if equals_ascii_case_insensitive(name, b"type"))
                     });
                 }
@@ -491,6 +493,7 @@ mod tests {
         );
         // A name that substitution computes can be any name; a type() in the fallback is not a syntax.
         assert!(attr_names_read("attr(var(--name))").1);
+        assert!(attr_names_read("attr(data-foo var(--syntax))").1);
         assert!(!attr_names_read("attr(data-foo, type(*))").1);
     }
 
