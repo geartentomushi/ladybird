@@ -144,6 +144,17 @@ impl InFlowBlockCacheStore {
                         + entry.baselines.heap_size(sizer)
                         + crate::heap_size::vec_bytes(&entry.floats_placed_by_contents)
                         + std::mem::size_of_val(&*entry.floats_read_by_contents.floats_in_reach)
+                        + entry
+                            .floats_placed_by_contents
+                            .iter()
+                            .map(|float| float.shape_heap_size(sizer))
+                            .sum::<usize>()
+                        + entry
+                            .floats_read_by_contents
+                            .floats_in_reach
+                            .iter()
+                            .map(|float| float.shape_heap_size(sizer))
+                            .sum::<usize>()
                 })
                 .sum()
         })

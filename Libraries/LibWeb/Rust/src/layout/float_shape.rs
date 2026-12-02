@@ -39,6 +39,10 @@ impl Shape {
         self.curve.is_some()
     }
 
+    pub(super) fn heap_size(&self, sizer: &mut crate::heap_size::HeapSizer) -> usize {
+        self.curve.as_ref().map_or(0, |curve| sizer.arc_shallow(curve))
+    }
+
     pub(super) fn curved_inline_edges(
         &self,
         block_start: CssPixels,
@@ -96,6 +100,27 @@ fn arc_inset(horizontal: CssPixels, vertical: CssPixels, distance: CssPixels) ->
     }
     let ratio = (distance.to_double() / vertical.to_double()).clamp(0.0, 1.0);
     CssPixels::nearest_value_for(horizontal.to_double() * (1.0 - (1.0 - ratio * ratio).sqrt()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::heap_size::HeapSizer;
+
+    #[test]
+    fn translated_shapes_share_the_retained_curve_allocation() {
+        let shape = Shape {
+            bounds: CssPixelRect::default(),
+            curve: Some(Arc::new(Curve {
+                rect_from_bounds: CssPixelRect::default(),
+                radii: BorderRadii::default(),
+            })),
+        };
+        let translated = shape.translated(CssPixels::from_integer(10), CssPixels::default());
+        let mut sizer = HeapSizer::default();
+        assert_eq!(shape.heap_size(&mut sizer), size_of::<Curve>() + 2 * size_of::<usize>());
+        assert_eq!(translated.heap_size(&mut sizer), 0);
+    }
 }
 
 pub(super) fn resolve_shape(

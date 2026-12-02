@@ -1143,6 +1143,14 @@ pub(crate) struct FloatInReach {
     inline_intrusion_from_box: CssPixels,
 }
 
+impl FloatInReach {
+    pub(super) fn shape_heap_size(&self, sizer: &mut crate::heap_size::HeapSizer) -> usize {
+        self.line_wrap_shape_from_box
+            .as_ref()
+            .map_or(0, |shape| shape.heap_size(sizer))
+    }
+}
+
 #[derive(Clone)]
 pub(crate) struct FloatingBox {
     box_: Node,
@@ -1167,6 +1175,12 @@ pub(crate) struct FloatingBox {
 }
 
 impl FloatingBox {
+    pub(super) fn shape_heap_size(&self, sizer: &mut crate::heap_size::HeapSizer) -> usize {
+        self.line_wrap_shape_in_root_coordinate_space
+            .as_ref()
+            .map_or(0, |shape| shape.heap_size(sizer))
+    }
+
     fn translated(&self, x: CssPixels, y: CssPixels) -> Self {
         let mut result = self.clone();
         result.margin_box_rect_in_root_coordinate_space =
