@@ -10,7 +10,9 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from nightly_regressions import confirm_wpt_regressions, summarize, wpt_candidates
+from nightly_regressions import confirm_wpt_regressions
+from nightly_regressions import summarize
+from nightly_regressions import wpt_candidates
 
 
 def repeat_wpt_regression(test_id, browser, timeout):
@@ -70,8 +72,14 @@ class NightlyRegressionsTest(unittest.TestCase):
         summarize(self.root / "none", self.reports, baseline, "", self.results, self.revisions)
         self.write_reports(wpt="FAIL", test262="TIMEOUT_ERROR", sites="FAIL")
         summary, hard, soft, errors = summarize(
-            baseline, self.reports, output, "12", self.results, self.revisions,
-            wpt_rerun=repeat_wpt_regression, wpt_baseline_reruns=True,
+            baseline,
+            self.reports,
+            output,
+            "12",
+            self.results,
+            self.revisions,
+            wpt_rerun=repeat_wpt_regression,
+            wpt_baseline_reruns=True,
         )
         self.assertEqual((hard, soft, errors), (2, 1, 0))
         self.assertIn("site regressions (advisory)", summary)
@@ -93,10 +101,16 @@ class NightlyRegressionsTest(unittest.TestCase):
         def write_wpt(file_status, subtest_status):
             self.write_json(
                 "wpt-1.json",
-                {"results": [
-                    {"test": test, "status": file_status, "subtests": [{"name": "assertion", "status": subtest_status}]}
-                    for test in statuses
-                ]},
+                {
+                    "results": [
+                        {
+                            "test": test,
+                            "status": file_status,
+                            "subtests": [{"name": "assertion", "status": subtest_status}],
+                        }
+                        for test in statuses
+                    ]
+                },
             )
 
         calls = []
@@ -121,8 +135,14 @@ class NightlyRegressionsTest(unittest.TestCase):
         write_wpt("ERROR", "FAIL")
         with patch("nightly_regressions.WPT_RERUN_LIMIT", 4):
             summary, hard, soft, errors = summarize(
-                baseline, self.reports, output, "12", results, self.revisions,
-                wpt_rerun=rerun, wpt_baseline_reruns=True,
+                baseline,
+                self.reports,
+                output,
+                "12",
+                results,
+                self.revisions,
+                wpt_rerun=rerun,
+                wpt_baseline_reruns=True,
             )
         self.assertEqual((hard, soft, errors), (2, 0, 0))
         self.assertIn("Excluded from regressions: 2 baseline-also-fails, 2 flaky, 4 inconclusive", summary)
@@ -145,13 +165,22 @@ class NightlyRegressionsTest(unittest.TestCase):
         summarize(self.root / "none", self.reports, baseline, "", self.results, self.revisions)
         self.write_reports(wpt="FAIL", test262="FAILED", sites="FAIL")
         test = json.dumps(["", "/example.html", "assertion"])
-        confirmation = {"baseline": True, "results": {
-            test: {"reruns": {"candidate": ["PASS"], "baseline": []}},
-            "test.js": {"reruns": {"candidate": ["PASS"], "baseline": []}},
-            "https://example.com/": {"reruns": {"candidate": ["PASS"], "baseline": []}},
-        }}
+        confirmation = {
+            "baseline": True,
+            "results": {
+                test: {"reruns": {"candidate": ["PASS"], "baseline": []}},
+                "test.js": {"reruns": {"candidate": ["PASS"], "baseline": []}},
+                "https://example.com/": {"reruns": {"candidate": ["PASS"], "baseline": []}},
+            },
+        }
         _, hard, soft, errors = summarize(
-            baseline, self.reports, output, "12", self.results, self.revisions, wpt_confirmation=confirmation,
+            baseline,
+            self.reports,
+            output,
+            "12",
+            self.results,
+            self.revisions,
+            wpt_confirmation=confirmation,
         )
         self.assertEqual((hard, soft, errors), (1, 1, 0))
         suites = json.loads((output / "regressions.json").read_text(encoding="utf-8"))["suites"]
@@ -166,10 +195,15 @@ class NightlyRegressionsTest(unittest.TestCase):
         test_ids = [f"/{index:02d}.html" for index in range(52)]
 
         def write_wpt(status, recovered=()):
-            self.write_json("wpt-1.json", {"results": [
-                {"test": test, "status": "OK" if test in recovered else status, "subtests": []}
-                for test in test_ids
-            ]})
+            self.write_json(
+                "wpt-1.json",
+                {
+                    "results": [
+                        {"test": test, "status": "OK" if test in recovered else status, "subtests": []}
+                        for test in test_ids
+                    ]
+                },
+            )
 
         calls = []
 
@@ -181,8 +215,14 @@ class NightlyRegressionsTest(unittest.TestCase):
         summarize(self.root / "none", self.reports, baseline, "", results, self.revisions)
         write_wpt("FAIL")
         summary, hard, soft, errors = summarize(
-            baseline, self.reports, capped, "12", results, self.revisions,
-            wpt_rerun=rerun, wpt_baseline_reruns=True,
+            baseline,
+            self.reports,
+            capped,
+            "12",
+            results,
+            self.revisions,
+            wpt_rerun=rerun,
+            wpt_baseline_reruns=True,
         )
         first_calls = {test for test, _ in calls}
         # The workflow selects only a successful nightly as its comparison baseline.
@@ -200,8 +240,15 @@ class NightlyRegressionsTest(unittest.TestCase):
             with self.subTest(historical=historical):
                 calls.clear()
                 _, next_hard, _, _ = summarize(
-                    selected, self.reports, next_night, "13", results, self.revisions,
-                    wpt_rerun=rerun, wpt_baseline_reruns=True, wpt_historical_baselines=historical,
+                    selected,
+                    self.reports,
+                    next_night,
+                    "13",
+                    results,
+                    self.revisions,
+                    wpt_rerun=rerun,
+                    wpt_baseline_reruns=True,
+                    wpt_historical_baselines=historical,
                 )
                 self.assertEqual(next_hard, int(bool(historical)))
                 self.assertEqual(calls, [(test_ids[50], browser) for browser in expected_calls])
@@ -214,11 +261,18 @@ class NightlyRegressionsTest(unittest.TestCase):
                 self.assertEqual(finding["reruns"], {"baseline": baseline_results, "candidate": ["FAIL"] * 3})
                 self.assertEqual(finding.get("baseline_unavailable", False), historical == {"12": False})
                 confirmation = {
-                    "baseline": True, "historical_baselines": historical,
+                    "baseline": True,
+                    "historical_baselines": historical,
                     "results": {test: {"reruns": finding["reruns"]}},
                 }
                 _, hosted_hard, _, _ = summarize(
-                    selected, self.reports, next_night, "13", results, self.revisions, wpt_confirmation=confirmation,
+                    selected,
+                    self.reports,
+                    next_night,
+                    "13",
+                    results,
+                    self.revisions,
+                    wpt_confirmation=confirmation,
                 )
                 self.assertEqual(hosted_hard, next_hard)
                 replay = json.loads((next_night / "regressions.json").read_text(encoding="utf-8"))["suites"]
@@ -228,10 +282,17 @@ class NightlyRegressionsTest(unittest.TestCase):
         retried, unchecked, fresh = (json.dumps(["", f"/{name}.html"]) for name in ("a", "b", "z"))
         previous = {retried: "FAIL", unchecked: "FAIL", fresh: "OK"}
         current = dict.fromkeys(previous, "FAIL")
-        previous_report = {"baseline_run": "12", "suites": {"wpt": {"unconfirmed_regressions": [
-            {"test": test, "before": "OK", "confirmation": "inconclusive", "reruns": {"candidate": reruns}}
-            for test, reruns in [(retried, [None]), (unchecked, [])]
-        ]}}}
+        previous_report = {
+            "baseline_run": "12",
+            "suites": {
+                "wpt": {
+                    "unconfirmed_regressions": [
+                        {"test": test, "before": "OK", "confirmation": "inconclusive", "reruns": {"candidate": reruns}}
+                        for test, reruns in [(retried, [None]), (unchecked, [])]
+                    ]
+                }
+            },
+        }
         calls = []
 
         def rerun(test, browser, timeout):
@@ -258,10 +319,9 @@ class NightlyRegressionsTest(unittest.TestCase):
         calls = set()
 
         def write_wpt(status):
-            self.write_json("wpt-1.json", {"results": [
-                {"test": test, "status": status, "subtests": []}
-                for test in test_ids
-            ]})
+            self.write_json(
+                "wpt-1.json", {"results": [{"test": test, "status": status, "subtests": []} for test in test_ids]}
+            )
 
         def rerun(test, browser, timeout):
             calls.add(test)
@@ -282,23 +342,32 @@ class NightlyRegressionsTest(unittest.TestCase):
                 calls.clear()
                 output = self.root / f"night-{run_number}"
                 _, hard, _, errors = summarize(
-                    previous, self.reports, output, str(99 + run_number), results, self.revisions,
-                    wpt_rerun=rerun, run_number=run_number,
+                    previous,
+                    self.reports,
+                    output,
+                    str(99 + run_number),
+                    results,
+                    self.revisions,
+                    wpt_rerun=rerun,
+                    run_number=run_number,
                 )
                 self.assertEqual((hard, errors), (0, 0))
                 self.assertEqual(len(calls), cap)
                 attempts_per_night.append(calls.copy())
                 last_attempt.update(dict.fromkeys(calls, run_number))
                 suites = json.loads((output / "regressions.json").read_text(encoding="utf-8"))["suites"]
-                self.assertEqual({
-                    json.loads(entry["test"])[1]: entry["last_attempted_run_number"]
-                    for entry in suites["wpt"]["unconfirmed_regressions"]
-                }, last_attempt)
+                self.assertEqual(
+                    {
+                        json.loads(entry["test"])[1]: entry["last_attempted_run_number"]
+                        for entry in suites["wpt"]["unconfirmed_regressions"]
+                    },
+                    last_attempt,
+                )
                 previous = output
 
         for start in range(len(attempts_per_night) - nights_per_rotation + 1):
             with self.subTest(start=start):
-                self.assertEqual(set.union(*attempts_per_night[start:start + nights_per_rotation]), set(test_ids))
+                self.assertEqual(set.union(*attempts_per_night[start : start + nights_per_rotation]), set(test_ids))
 
     def test_candidate_runtime_required_but_baseline_runtime_optional(self):
         results = {"wpt": "success"}
@@ -310,7 +379,13 @@ class NightlyRegressionsTest(unittest.TestCase):
         self.assertEqual((hard, soft, errors), (0, 0, 0))
         self.assertIn("1 inconclusive", summary)
         summary, hard, soft, errors = summarize(
-            baseline, self.reports, output, "12", results, self.revisions, wpt_rerun=repeat_wpt_regression,
+            baseline,
+            self.reports,
+            output,
+            "12",
+            results,
+            self.revisions,
+            wpt_rerun=repeat_wpt_regression,
         )
         self.assertEqual((hard, soft, errors), (1, 0, 0))
         self.assertIn("Baseline runtime unavailable", summary)
@@ -332,22 +407,42 @@ class NightlyRegressionsTest(unittest.TestCase):
             return raw_reruns
 
         summary, hard, soft, errors = summarize(
-            baseline, self.reports, output, "12", results, self.revisions,
-            wpt_rerun=rerun, wpt_baseline_reruns=True, seed_wpt_regression=seed_id,
+            baseline,
+            self.reports,
+            output,
+            "12",
+            results,
+            self.revisions,
+            wpt_rerun=rerun,
+            wpt_baseline_reruns=True,
+            seed_wpt_regression=seed_id,
         )
         self.assertEqual((hard, soft, errors), (1, 0, 0))
         self.assertIn("seeded (synthetic)", summary)
         data = json.loads((output / "regressions.json").read_text(encoding="utf-8"))["suites"]["wpt"]
-        self.assertEqual(data["regressions"], [{
-            "test": seed_key, "before": "PASS", "after": "FAIL", "seeded": True, "confirmation": "confirmed",
-            "reruns": {"candidate": ["FAIL"] * 3, "baseline": ["PASS"] * 3},
-        }])
+        self.assertEqual(
+            data["regressions"],
+            [
+                {
+                    "test": seed_key,
+                    "before": "PASS",
+                    "after": "FAIL",
+                    "seeded": True,
+                    "confirmation": "confirmed",
+                    "reruns": {"candidate": ["FAIL"] * 3, "baseline": ["PASS"] * 3},
+                }
+            ],
+        )
         [flaky] = data["unconfirmed_regressions"]
         self.assertEqual((flaky["test"], flaky["confirmation"]), (flaky_key, "flaky"))
         self.assertNotIn("seeded", flaky)
-        self.assertEqual(calls, [(seed_id, browser) for browser in ["candidate", "baseline"] * 3] + [
-            ("/example.html", "candidate"),
-        ])
+        self.assertEqual(
+            calls,
+            [(seed_id, browser) for browser in ["candidate", "baseline"] * 3]
+            + [
+                ("/example.html", "candidate"),
+            ],
+        )
         for directory in (baseline, output):
             raw_statuses = json.loads((directory / "wpt-statuses.json").read_text(encoding="utf-8"))
             self.assertEqual(raw_statuses[seed_key], "PASS")
@@ -359,7 +454,13 @@ class NightlyRegressionsTest(unittest.TestCase):
         self.write_reports()
         summarize(self.root / "none", self.reports, baseline, "", results, self.revisions)
         summary, hard, soft, errors = summarize(
-            baseline, self.reports, output, "12", results, self.revisions, seed_wpt_regression="/missing.html",
+            baseline,
+            self.reports,
+            output,
+            "12",
+            results,
+            self.revisions,
+            seed_wpt_regression="/missing.html",
         )
         self.assertEqual((hard, soft, errors), (0, 0, 1))
         self.assertIn("Cannot seed", summary)
@@ -368,9 +469,17 @@ class NightlyRegressionsTest(unittest.TestCase):
         for baseline_status, expected in (("FAIL", "baseline-also-fails"), ("PASS", "inconclusive")):
             with self.subTest(baseline_status=baseline_status):
                 summary, hard, soft, errors = summarize(
-                    baseline, self.reports, output, "12", results, self.revisions,
-                    wpt_rerun=lambda test, browser, timeout: {key: baseline_status} if browser == "baseline" else {},
-                    wpt_baseline_reruns=True, seed_wpt_regression="/ref.html",
+                    baseline,
+                    self.reports,
+                    output,
+                    "12",
+                    results,
+                    self.revisions,
+                    wpt_rerun=lambda test, browser, timeout, status=baseline_status: (
+                        {key: status} if browser == "baseline" else {}
+                    ),
+                    wpt_baseline_reruns=True,
+                    seed_wpt_regression="/ref.html",
                 )
                 self.assertEqual((hard, soft, errors), (0, 0, 1))
                 self.assertIn("synthetic WPT regression could not be confirmed", summary)
@@ -422,7 +531,13 @@ class NightlyRegressionsTest(unittest.TestCase):
         self.write_reports(wpt="FAIL", test262="FAILED")
         revisions = {**self.revisions, "browser": "browser-b", "wpt": "wpt-b"}
         summary, hard, soft, errors = summarize(
-            baseline, self.reports, output, "12", self.results, revisions, wpt_rerun=repeat_wpt_regression,
+            baseline,
+            self.reports,
+            output,
+            "12",
+            self.results,
+            revisions,
+            wpt_rerun=repeat_wpt_regression,
         )
         self.assertEqual((hard, soft, errors), (2, 0, 0))
         self.assertIn("test suite changed (rev wpt-a→wpt-b)", summary)
@@ -506,8 +621,14 @@ class NightlyRegressionsTest(unittest.TestCase):
         (baseline / "regressions.json").unlink()
         self.write_reports(wpt="FAIL")
         summary, hard, soft, errors = summarize(
-            baseline, self.reports, output, "12", self.results, self.revisions,
-            wpt_changed_files={"example.html"}, wpt_rerun=repeat_wpt_regression,
+            baseline,
+            self.reports,
+            output,
+            "12",
+            self.results,
+            self.revisions,
+            wpt_changed_files={"example.html"},
+            wpt_rerun=repeat_wpt_regression,
         )
         self.assertEqual((hard, soft, errors), (1, 0, 0))
         self.assertNotIn("upstream test changed", summary)
