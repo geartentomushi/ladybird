@@ -1182,6 +1182,42 @@ impl DerivedBaselines {
         }
     }
 
+    pub(crate) fn note_column_row(&mut self, mut row: Self, offset: CssPixels) {
+        row.first = row.first.map(|baseline| baseline + offset);
+        row.last = row.last.map(|baseline| baseline + offset);
+        if row.inline_alignment.is_none() {
+            row.inline_alignment = row.last;
+            row.alphabetic_adjustment.inline_alignment = row.alphabetic_adjustment.last;
+        } else {
+            row.inline_alignment = row.inline_alignment.map(|baseline| baseline + offset);
+        }
+        self.note_column_baselines(row);
+    }
+
+    pub(crate) fn note_column_baselines(&mut self, incoming: Self) {
+        if incoming
+            .first
+            .is_some_and(|first| self.first.is_none_or(|current| first < current))
+        {
+            self.first = incoming.first;
+            self.alphabetic_adjustment.first = incoming.alphabetic_adjustment.first;
+        }
+        if incoming
+            .last
+            .is_some_and(|last| self.last.is_none_or(|current| last > current))
+        {
+            self.last = incoming.last;
+            self.alphabetic_adjustment.last = incoming.alphabetic_adjustment.last;
+        }
+        if incoming
+            .inline_alignment
+            .is_some_and(|baseline| self.inline_alignment.is_none_or(|current| baseline > current))
+        {
+            self.inline_alignment = incoming.inline_alignment;
+            self.alphabetic_adjustment.inline_alignment = incoming.alphabetic_adjustment.inline_alignment;
+        }
+    }
+
     /// Folds in the baselines a child laid out after the children folded in so far gives its container. A block
     /// container with block-level children takes its first baseline from the first in-flow child that has one, and its
     /// last baselines from the last.

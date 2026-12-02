@@ -9,6 +9,7 @@
     .mixed { text-orientation: mixed; }
     .nested b { font-size: 50px; }
     .nested b span { display: block; font-size: 20px; }
+    .columns { columns: 2; column-gap: 0; inline-size: 40px; }
 </style>
 <div class="line" id="alphabetic"><span>X</span><b class="alpha">X</b></div>
 <div class="line" id="default-mixed"><span>X</span><b>X</b></div>
@@ -16,6 +17,7 @@
 <div class="line sideways-parent" id="default-sideways-parent"><span>X</span><b class="mixed">X</b></div>
 <div class="line sideways-parent" id="alphabetic-sideways-parent"><span>X</span><b class="mixed alpha">X</b></div>
 <div class="line nested" id="alphabetic-nested"><span>X</span><b class="alpha"><span>X</span></b></div>
+<div class="line" id="alphabetic-multicol"><span>X</span><b class="alpha columns"><span>X</span></b></div>
 <script>
     asyncTest(async done => {
         await document.fonts.load("20px Ahem");
