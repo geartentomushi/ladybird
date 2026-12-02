@@ -5100,9 +5100,6 @@ void Element::scroll(Bindings::ScrollToOptions options, GC::Ptr<WebIDL::Promise>
     Layout::ForcedReadScope read { document };
     document.update_layout(UpdateLayoutReason::ElementScroll);
 
-    // AD-HOC: The steps below scroll the window with x, y and the behavior of options, where the spec passes scrollX
-    //         and y as two arguments and so drops the behavior. Other engines keep it, so a "smooth" or "instant"
-    //         scroll of the root element is not turned into one by the root's scroll-behavior.
     ScrollToOptions window_options;
     window_options.left = x;
     window_options.top = y;
@@ -5110,6 +5107,8 @@ void Element::scroll(Bindings::ScrollToOptions options, GC::Ptr<WebIDL::Promise>
 
     // 8. If the element is the root element, return the Promise returned by scroll() on window after the method is
     //    invoked with scrollX on window as first argument and y as second argument, and abort the remaining steps.
+    // AD-HOC: Scroll the window with x, y and the behavior of options. Passing two arguments drops the behavior, so
+    //         the root's scroll-behavior would decide; other engines keep the requested behavior.
     if (document.document_element() == this) {
         window->scroll(window_options, promise, relative_displacement);
         return;
