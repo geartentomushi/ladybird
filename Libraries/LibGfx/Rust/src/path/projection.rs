@@ -66,6 +66,12 @@ struct Piece {
     first: Point,
     last: Point,
     subtree_high: f64,
+    subtree_inline: [f64; 2],
+}
+
+fn disk_inline_reach(margin: f64, distance: f64) -> f64 {
+    let distance = distance.min(margin);
+    ((margin - distance) * (margin + distance)).sqrt()
 }
 
 impl Piece {
@@ -81,7 +87,7 @@ impl Piece {
         let mut edges = (f64::INFINITY, f64::NEG_INFINITY);
         if low == high {
             let d = (low - low.clamp(start, end)).abs().min(margin);
-            let reach = ((margin - d) * (margin + d)).sqrt();
+            let reach = disk_inline_reach(margin, d);
             return (
                 self.first.x.min(self.last.x) - reach,
                 self.first.x.max(self.last.x) + reach,
@@ -107,7 +113,7 @@ impl Piece {
             } else if lo == hi && (lo == low || lo == high) {
                 let x = self.x_at(lo);
                 let d = (lo - line).abs().min(margin);
-                let reach = ((margin - d) * (margin + d)).sqrt();
+                let reach = disk_inline_reach(margin, d);
                 edges.0 = edges.0.min(x - reach);
                 edges.1 = edges.1.max(x + reach);
             }
@@ -166,7 +172,7 @@ impl PathProjection {
         let mut boundaries = Vec::new();
         let mut left = f64::INFINITY;
         let mut right = f64::NEG_INFINITY;
-        let mut append_segment = |segment| {
+        let append_segment = |segment| {
             let curve = Curve::from_segment(&segment);
             let mut parameters = curve.turning_parameters(|point| point.y);
             parameters.extend(curve.turning_parameters(|point| point.x));
@@ -193,6 +199,7 @@ impl PathProjection {
                     first,
                     last,
                     subtree_high: first.y.max(last.y),
+                    subtree_inline: [first.x.min(last.x), first.x.max(last.x)],
                 });
             }
         };
@@ -230,17 +237,20 @@ impl PathProjection {
         &self.boundaries
     }
 
-    fn index_piece_ranges(pieces: &mut [Piece]) -> f64 {
+    fn index_piece_ranges(pieces: &mut [Piece]) {
         let middle = pieces.len() / 2;
         let (lower, rest) = pieces.split_at_mut(middle);
         let Some((piece, upper)) = rest.split_first_mut() else {
-            return f64::NEG_INFINITY;
+            return;
         };
-        piece.subtree_high = piece
-            .subtree_high
-            .max(Self::index_piece_ranges(lower))
-            .max(Self::index_piece_ranges(upper));
-        piece.subtree_high
+        for child in [lower, upper] {
+            Self::index_piece_ranges(child);
+            if let Some(child) = child.get(child.len() / 2) {
+                piece.subtree_high = piece.subtree_high.max(child.subtree_high);
+                piece.subtree_inline[0] = piece.subtree_inline[0].min(child.subtree_inline[0]);
+                piece.subtree_inline[1] = piece.subtree_inline[1].max(child.subtree_inline[1]);
+            }
+        }
     }
 
     fn for_each_overlapping_piece(pieces: &[Piece], start: f64, end: f64, visit: &mut impl FnMut(&Piece)) {
@@ -260,24 +270,75 @@ impl PathProjection {
     }
 
     pub fn inline_edges(&self, clip_left: f64, clip_right: f64, start: f64, end: f64) -> Option<(f64, f64)> {
-        let (mut left, mut right) = self
-            .fill_inline_edges(clip_left, clip_right, start, end)
-            .unwrap_or((f64::INFINITY, f64::NEG_INFINITY));
+        let mut edges = (f64::INFINITY, f64::NEG_INFINITY);
         if self.margin > 0.0 {
-            Self::for_each_overlapping_piece(&self.pieces, start - self.margin, end + self.margin, &mut |piece| {
-                let (low, high) = piece.y_range();
-                if (start < end && low == end + self.margin) || high == start - self.margin {
-                    return;
-                }
-                let (a, b) = piece.offset_edges(start, end, self.margin);
-                let (a, b) = (a.max(clip_left), b.min(clip_right));
-                if a <= b {
-                    left = left.min(a);
-                    right = right.max(b);
-                }
-            });
+            Self::include_margin_edges(
+                &self.pieces,
+                [clip_left, clip_right],
+                [start, end],
+                self.margin,
+                &mut edges,
+            );
+            if edges == (clip_left, clip_right) {
+                return Some(edges);
+            }
         }
-        (left <= right).then_some((left, right))
+        if let Some((left, right)) = self.fill_inline_edges(clip_left, clip_right, start, end) {
+            edges = (edges.0.min(left), edges.1.max(right));
+        }
+        (edges.0 <= edges.1).then_some(edges)
+    }
+
+    fn include_margin_edges(
+        pieces: &[Piece],
+        [clip_left, clip_right]: [f64; 2],
+        [start, end]: [f64; 2],
+        margin: f64,
+        edges: &mut (f64, f64),
+    ) {
+        let (lower, rest) = pieces.split_at(pieces.len() / 2);
+        let Some((piece, upper)) = rest.split_first() else {
+            return;
+        };
+        let distance_from_band = |low: f64, high: f64| (start - high).max(low - end).max(0.0);
+        // The nearest block distance gives an upper bound on every disk's inline reach in the subtree.
+        let may_improve = |[left, right]: [f64; 2], distance, (best_left, best_right)| {
+            if distance > margin {
+                return false;
+            }
+            let reach = disk_inline_reach(margin, distance);
+            let left = (left - reach).max(clip_left);
+            let right = (right + reach).min(clip_right);
+            left <= right && (left < best_left || right > best_right)
+        };
+        if !may_improve(
+            piece.subtree_inline,
+            distance_from_band(pieces[0].y_range().0, piece.subtree_high),
+            *edges,
+        ) {
+            return;
+        }
+        let (low, high) = piece.y_range();
+        let (a, b) = (piece.first.x, piece.last.x);
+        if ((start == end || low != end + margin) && high != start - margin)
+            && may_improve([a.min(b), a.max(b)], distance_from_band(low, high), *edges)
+        {
+            let (a, b) = piece.offset_edges(start, end, margin);
+            let (a, b) = (a.max(clip_left), b.min(clip_right));
+            if a <= b {
+                *edges = (edges.0.min(a), edges.1.max(b));
+            }
+        }
+        let band = [start, end];
+        let clip = [clip_left, clip_right];
+        let near = if low > start.midpoint(end) {
+            [lower, upper]
+        } else {
+            [upper, lower]
+        };
+        for child in near {
+            Self::include_margin_edges(child, clip, band, margin, edges);
+        }
     }
 
     fn fill_inline_edges(&self, clip_left: f64, clip_right: f64, start: f64, end: f64) -> Option<(f64, f64)> {
@@ -394,6 +455,43 @@ mod tests {
         let projection = PathProjection::with_margin(&path, WindingRule::Nonzero, 0.0, 50.0, 10.0).unwrap();
         assert_eq!(projection.inline_edges(0.0, 43.0, 0.0, 1.0), Some((14.0, 43.0)));
         assert_eq!(projection.inline_edges(0.0, 43.0, 3.0, 4.0), None);
+    }
+
+    #[test]
+    fn margin_subtree_pruning_agrees_with_projecting_every_piece() {
+        let point = |x, y| FloatPoint { x, y };
+        let mut path = Path::new();
+        path.move_to(point(-10.0, 0.0));
+        path.cubic_bezier_curve_to(point(55.0, 10.0), point(30.0, 40.0), point(5.0, 20.0));
+        path.quadratic_bezier_curve_to(point(15.0, 10.0), point(0.0, 30.0));
+        path.line_to(point(-5.0, 35.0));
+        path.close();
+        let margin = 7.0;
+        let projection = PathProjection::with_margin(&path, WindingRule::Nonzero, -10.0, 45.0, margin).unwrap();
+        for (left, right) in [(-30.0, 70.0), (0.0, 20.0), (35.0, 55.0)] {
+            for line in -10..45 {
+                let start = f64::from(line) + 0.125;
+                let end = start + 2.5;
+                let mut expected = projection
+                    .fill_inline_edges(left, right, start, end)
+                    .unwrap_or((f64::INFINITY, f64::NEG_INFINITY));
+                for piece in &projection.pieces {
+                    let (low, high) = piece.y_range();
+                    if low >= end + margin || high <= start - margin {
+                        continue;
+                    }
+                    let (a, b) = piece.offset_edges(start, end, margin);
+                    let (a, b) = (a.max(left), b.min(right));
+                    if a <= b {
+                        expected = (expected.0.min(a), expected.1.max(b));
+                    }
+                }
+                assert_eq!(
+                    projection.inline_edges(left, right, start, end),
+                    (expected.0 <= expected.1).then_some(expected)
+                );
+            }
+        }
     }
 
     #[test]
