@@ -23,6 +23,12 @@
         root.scroll({ left: 0, top: 0, behavior: "instant" });
         root.scroll({ left: 1000, top: 1000, behavior: "smooth" });
         println(`smooth scroll moved at once: ${root.scrollTop === 1000}`);
+        while (root.scrollTop !== 1000)
+            await frames(1);
+        println(`smooth scroll arrived: ${root.scrollLeft},${root.scrollTop}`);
+
+        root.scroll({ left: 0, top: 0, behavior: "instant" });
+        root.scroll({ left: 1000, top: 1000, behavior: "smooth" });
 
         // An instant scroll to the position the viewport still has stops the smooth scroll.
         root.scroll({ left: 0, top: 0, behavior: "instant" });
