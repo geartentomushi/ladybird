@@ -1004,8 +1004,10 @@ pub(super) fn mask_layer_presence(layout_arena: &impl PaintRead, slot: NodeSlotI
     use super::MaskLayerOrigin;
     let mut layers = Vec::new();
     let kind = layout_arena.node_kind_if_live(slot);
+    let svg_mask_area = crate::painting::svg_masking::mask_area(layout_arena, slot);
     if kind.is_some_and(node_painting::is_svg)
         && !kind.is_some_and(node_facts::kind_is_svg_resource_box)
+        && svg_mask_area.is_none()
         && let Some(style) = layout_arena.node_style_if_live(slot)
         && style_queries::mask_layers_have_image(style.mask())
         && let Some(geometry) = paintable_geometry::committed_svg_geometry(layout_arena, slot)
@@ -1045,7 +1047,7 @@ pub(super) fn mask_layer_presence(layout_arena: &impl PaintRead, slot: NodeSlotI
         });
     }
     if kind.is_some_and(node_painting::supports_svg_masking) {
-        if let Some(mask_area) = crate::painting::svg_masking::mask_area(layout_arena, slot) {
+        if let Some(mask_area) = svg_mask_area {
             layers.push(MaskLayerPresenceEntry {
                 origin: MaskLayerOrigin::SvgMask,
                 area: mask_area,

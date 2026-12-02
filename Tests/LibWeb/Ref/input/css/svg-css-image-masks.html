@@ -38,3 +38,9 @@
           style="mask-image: linear-gradient(black, black), linear-gradient(black, black);
                  mask-clip: fill-box, stroke-box; mask-composite: intersect"/>
 </svg>
+<svg width="100" height="60">
+    <mask id="left" mask-type="alpha"><rect width="50" height="60" fill="white"/></mask>
+    <rect width="100" height="60" fill="green"
+          style="mask-image: url(#left), linear-gradient(to right, transparent 50%, black 50%);
+                 mask-composite: add"/>
+</svg>
