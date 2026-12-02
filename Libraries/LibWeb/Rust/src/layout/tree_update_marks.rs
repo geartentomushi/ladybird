@@ -48,6 +48,7 @@ enum GeneratedContentChange {
     None,
     ListItems,
     CountersOrQuotes,
+    CounterScope,
 }
 
 /// One byte of marks per identity, in the element and the text index spaces apart. The low bits
@@ -124,7 +125,9 @@ impl LayoutTreeUpdateMarks {
         let bit = match change {
             GeneratedContentChange::None => return,
             GeneratedContentChange::ListItems => LIST_ITEM_CHANGED,
-            GeneratedContentChange::CountersOrQuotes => GENERATED_CONTENT_CHANGED,
+            GeneratedContentChange::CountersOrQuotes | GeneratedContentChange::CounterScope => {
+                GENERATED_CONTENT_CHANGED
+            }
         };
         self.update(node, |marks| marks | bit);
     }
@@ -413,6 +416,20 @@ impl LayoutNodeArena {
             let change = self.generated_content_change_of_style_change(node, row);
             self.layout_tree_update_marks_mut()
                 .note_generated_content_change(node, change);
+            if change == GeneratedContentChange::CounterScope {
+                let enclosing_scope = self.with_style_store(|engine| {
+                    crate::layout::counters::counter_mutation_scope(
+                        engine,
+                        crate::layout::counters::CounterOwner::element(node),
+                    )
+                });
+                if let Some(scope_root) = enclosing_scope.or_else(|| {
+                    self.document_style_node()
+                        .and_then(|document| self.first_dom_child(document))
+                }) {
+                    self.mark_layout_tree_update(Some(scope_root), FfiLayoutTreeUpdateMark::style_change(0));
+                }
+            }
         }
         let classification = self.classify_layout_tree_update(row, mark.is_structural_boundary_self_rebuild);
         if classification.marks_partial_relayout_boundary_self_only {
@@ -468,16 +485,14 @@ impl LayoutNodeArena {
                 .filter(|style| !style.display().is_none());
             let old_element = style_of_row(row);
             let establishes_counter_scope = crate::layout::counters::establishes_counter_scope;
-            let mut change = if old_element.is_some_and(establishes_counter_scope)
-                != new_element.is_some_and(establishes_counter_scope)
+            if old_element.is_some_and(establishes_counter_scope) != new_element.is_some_and(establishes_counter_scope)
                 && engine
                     .subtree_generated_content_effects(node)
                     .increments_or_sets_counters
             {
-                GeneratedContentChange::CountersOrQuotes
-            } else {
-                change_of(old_element, new_element)
-            };
+                return GeneratedContentChange::CounterScope;
+            }
+            let mut change = change_of(old_element, new_element);
             for generated_for in [GENERATED_FOR_BEFORE, GENERATED_FOR_AFTER, GENERATED_FOR_MARKER] {
                 if change == GeneratedContentChange::CountersOrQuotes {
                     break;
