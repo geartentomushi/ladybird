@@ -260,9 +260,12 @@ def wpt_candidates(
             }
             if finding.get("rerun_attempted") or finding["reruns"]["candidate"]:
                 entry["rerun_attempted"] = True
+                if "last_attempted_run_number" in finding:
+                    entry["last_attempted_run_number"] = finding["last_attempted_run_number"]
                 attempted.append(entry)
             else:
                 unchecked.append(entry)
+    attempted.sort(key=lambda entry: entry.get("last_attempted_run_number", 0))
     candidates = [*regressions("wpt", previous, current), *unchecked, *attempted]
     if not seed:
         return candidates, True
@@ -316,6 +319,7 @@ def summarize(
     seed_wpt_regression: str = "",
     wpt_confirmation: Optional[dict] = None,
     wpt_historical_baselines: Optional[dict[str, bool]] = None,
+    run_number: int = 0,
 ) -> tuple[str, int, int, int]:
     output.mkdir(parents=True, exist_ok=True)
     previous_label = f"nightly run {run_id}" if run_id else "none (first retained run)"
@@ -399,6 +403,10 @@ def summarize(
                     new, wpt_rerun, wpt_baseline_reruns, wpt_historical_baselines,
                 )
                 candidate_only = wpt_rerun and not wpt_baseline_reruns
+            if run_number:
+                for entry in unconfirmed:
+                    if entry["confirmation"] == "inconclusive" and entry["reruns"]["candidate"]:
+                        entry["last_attempted_run_number"] = run_number
             detail["unconfirmed_regressions"] = unconfirmed
             if candidate_only:
                 lines.append("Baseline runtime unavailable; confirmation uses candidate reruns only.")
@@ -494,6 +502,7 @@ def main() -> int:
         ),
         seed_wpt_regression=args.seed_wpt_regression,
         wpt_confirmation=confirmation,
+        run_number=int(os.environ.get("GITHUB_RUN_NUMBER", "0")),
     )
     if summary_path := os.environ.get("GITHUB_STEP_SUMMARY"):
         with open(summary_path, "a", encoding="utf-8") as stream:

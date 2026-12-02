@@ -3,6 +3,7 @@
 # SPDX-License-Identifier: BSD-2-Clause
 
 import json
+import math
 import tempfile
 import unittest
 
@@ -249,6 +250,55 @@ class NightlyRegressionsTest(unittest.TestCase):
         self.assertEqual([entry["test"] for entry in next_candidates], [retried])
         self.assertTrue(next_candidates[0]["rerun_attempted"])
         self.assertEqual(next_candidates[0]["baseline_run"], "12")
+
+    def test_persistent_inconclusives_rotate_through_the_rerun_cap(self):
+        test_ids = [f"/{index}.html" for index in range(7)]
+        cap = 3
+        results = {"wpt": "success"}
+        calls = set()
+
+        def write_wpt(status):
+            self.write_json("wpt-1.json", {"results": [
+                {"test": test, "status": status, "subtests": []}
+                for test in test_ids
+            ]})
+
+        def rerun(test, browser, timeout):
+            calls.add(test)
+            return {}
+
+        baseline, previous = self.root / "baseline", self.root / "initial"
+        write_wpt("OK")
+        summarize(self.root / "none", self.reports, baseline, "", results, self.revisions)
+        write_wpt("FAIL")
+        summarize(baseline, self.reports, previous, "100", results, self.revisions, wpt_rerun=rerun, run_number=1)
+        self.assertEqual(calls, set(test_ids))
+
+        nights_per_rotation = math.ceil(len(test_ids) / cap)
+        attempts_per_night = []
+        last_attempt = dict.fromkeys(test_ids, 1)
+        with patch("nightly_regressions.WPT_RERUN_LIMIT", cap):
+            for run_number in range(2, 2 + 2 * nights_per_rotation):
+                calls.clear()
+                output = self.root / f"night-{run_number}"
+                _, hard, _, errors = summarize(
+                    previous, self.reports, output, str(99 + run_number), results, self.revisions,
+                    wpt_rerun=rerun, run_number=run_number,
+                )
+                self.assertEqual((hard, errors), (0, 0))
+                self.assertEqual(len(calls), cap)
+                attempts_per_night.append(calls.copy())
+                last_attempt.update(dict.fromkeys(calls, run_number))
+                suites = json.loads((output / "regressions.json").read_text(encoding="utf-8"))["suites"]
+                self.assertEqual({
+                    json.loads(entry["test"])[1]: entry["last_attempted_run_number"]
+                    for entry in suites["wpt"]["unconfirmed_regressions"]
+                }, last_attempt)
+                previous = output
+
+        for start in range(len(attempts_per_night) - nights_per_rotation + 1):
+            with self.subTest(start=start):
+                self.assertEqual(set.union(*attempts_per_night[start:start + nights_per_rotation]), set(test_ids))
 
     def test_candidate_runtime_required_but_baseline_runtime_optional(self):
         results = {"wpt": "success"}
