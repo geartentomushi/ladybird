@@ -149,7 +149,17 @@ impl PathProjection {
                 if low < start || low > end || (low == end && start < end) {
                     return;
                 }
-                (piece.first.x, piece.last.x)
+                let min_x = piece.first.x.min(piece.last.x);
+                let max_x = piece.first.x.max(piece.last.x);
+                if min_x < clip_left && clip_left <= max_x {
+                    left = clip_left;
+                    right = right.max(clip_left);
+                }
+                if min_x <= clip_right && clip_right < max_x {
+                    right = clip_right;
+                    left = left.min(clip_right);
+                }
+                return;
             } else {
                 if high <= start || low > end || (low == end && start < end) {
                     return;
