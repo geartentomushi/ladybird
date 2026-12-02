@@ -137,7 +137,7 @@ impl GridFormattingContext<'_> {
         let grid_axis = lanes.grid_axis;
         let resolved = |input: &PlacementInput| grid_axis.select(input.column, input.row);
         let subgridded = self.container_is_subgridded(grid_axis);
-        let lines = grid_axis.select(&self.column_lines, &self.row_lines);
+        let lines = self.axis_lines(grid_axis);
         let explicit_track_count = lines.len().saturating_sub(1) as i32;
 
         // https://drafts.csswg.org/css-grid-3/#grid-lanes-track-templates
@@ -181,7 +181,7 @@ impl GridFormattingContext<'_> {
         }
 
         let (explicit_start_field, lines) = grid_axis.select(
-            (&mut self.explicit_column_start, &mut self.column_lines),
+            (&mut self.explicit_column_start, Rc::make_mut(&mut self.column_lines)),
             (&mut self.explicit_row_start, &mut self.row_lines),
         );
         *explicit_start_field = explicit_start;

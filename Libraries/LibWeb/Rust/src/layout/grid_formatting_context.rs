@@ -10,6 +10,7 @@ use crate::css::style_value::GridTrackSizeListPayload;
 use crate::css::style_value::StyleValueBox;
 use crate::css::style_value::StyleValueData;
 use std::ops::Range;
+use std::rc::Rc;
 
 mod grid_lanes;
 
@@ -1176,8 +1177,8 @@ struct SubgridBaselineProbeKey {
     column_position: i32,
     column_span: usize,
     extra_margins: [CssPixels; 4],
-    column_line_count: usize,
-    column_line_names: Vec<(usize, LineName)>,
+    // Share the full snapshot: a named area's lines can be projected from outside the subgrid's span.
+    column_line_names: GridColumnLines,
     column_sizes: Vec<CssPixels>,
     inherited_gap_size: CssPixels,
     gutter_size: CssPixels,
@@ -1187,6 +1188,7 @@ struct SubgridBaselineProbeKey {
 }
 
 type SubgridBaselineProbeResult = (CssPixels, DerivedBaselines);
+type GridColumnLines = Rc<Vec<Vec<LineName>>>;
 
 /// Measurements for column subgrids during one run of an independent grid, shared by every subgrid context
 /// nested under it — so a nest of subgrids measures each one once per key, rather than once per request at
@@ -1221,7 +1223,7 @@ pub(crate) struct GridFormattingContext<'pass> {
     parent_grid: Option<ParentGridData<'pass>>,
     available_space: Option<AvailableSpace>,
     layout_input: Option<LayoutInput>,
-    column_lines: Vec<Vec<LineName>>,
+    column_lines: GridColumnLines,
     row_lines: Vec<Vec<LineName>>,
     columns: Vec<Track<'pass>>,
     rows: Vec<Track<'pass>>,
@@ -1381,7 +1383,7 @@ impl GridTrackOffsets {
 #[derive(Clone)]
 struct ParentGridData<'pass> {
     placement_of_this_container: Option<GridItemPlacement>,
-    column_lines: Vec<Vec<LineName>>,
+    column_lines: GridColumnLines,
     row_lines: Vec<Vec<LineName>>,
     columns: Vec<Track<'pass>>,
     rows: Vec<Track<'pass>>,
@@ -1497,7 +1499,7 @@ impl<'pass> GridFormattingContext<'pass> {
             parent_grid: subgrid_parent.map(|parent| parent.grid.clone()),
             available_space: None,
             layout_input: None,
-            column_lines: Vec::new(),
+            column_lines: GridColumnLines::default(),
             row_lines: Vec::new(),
             columns: Vec::new(),
             rows: Vec::new(),
@@ -1557,7 +1559,7 @@ impl<'pass> GridFormattingContext<'pass> {
         self.layout_input = Some(input);
         self.maximum_inline_size_resolved_by_caller = None;
         self.item_runs_offered_to_row_measurements = None;
-        self.column_lines.clear();
+        self.column_lines = GridColumnLines::default();
         self.row_lines.clear();
         self.columns.clear();
         self.rows.clear();
@@ -1972,7 +1974,7 @@ impl<'pass> GridFormattingContext<'pass> {
             let end = start + parent_item.span(parent_axis) as i32;
             project_area_lines(
                 lines,
-                parent_axis.select(&parent.column_lines, &parent.row_lines),
+                parent_axis.select(parent.column_lines.as_slice(), parent.row_lines.as_slice()),
                 start,
                 end,
                 self.subgrid_axis_runs_against_parent(axis),
@@ -2101,7 +2103,7 @@ impl<'pass> GridFormattingContext<'pass> {
             let parent_axis = self.parent_axis(axis);
             let track_count = parent_item.span(parent_axis);
             let parent = self.parent_grid().unwrap();
-            let lines = parent_axis.select(&parent.column_lines, &parent.row_lines);
+            let lines = parent_axis.select(parent.column_lines.as_slice(), parent.row_lines.as_slice());
             let start = (parent_item.position(parent_axis).max(0) as usize).min(lines.len());
             let end = start.saturating_add(track_count.saturating_add(1)).min(lines.len());
             if self.subgrid_axis_runs_against_parent(axis) {
@@ -2170,7 +2172,7 @@ impl<'pass> GridFormattingContext<'pass> {
         );
         self.explicit_column_line_count = columns.lines.len();
         self.explicit_row_line_count = rows.lines.len();
-        self.column_lines = columns.lines;
+        self.column_lines = Rc::new(columns.lines);
         self.row_lines = rows.lines;
         if let Some(lanes) = self.lanes {
             // https://drafts.csswg.org/css-grid-3/#grid-lanes-track-properties
@@ -2184,11 +2186,12 @@ impl<'pass> GridFormattingContext<'pass> {
             // * line 1 (line -2) corresponds to the start edge of the stacking range
             // * line 2 (line -1) corresponds to the end edge of the stacking range
             let stacking_axis = lanes.stacking_axis();
-            *stacking_axis.select(&mut self.column_lines, &mut self.row_lines) = vec![Vec::new(), Vec::new()];
             *stacking_axis.select(&mut self.explicit_column_line_count, &mut self.explicit_row_line_count) = 2;
             if stacking_axis.is_column() {
+                self.column_lines = Rc::new(vec![Vec::new(), Vec::new()]);
                 return (Vec::new(), rows.tracks);
             }
+            self.row_lines = vec![Vec::new(), Vec::new()];
             return (columns.tracks, Vec::new());
         }
         (columns.tracks, rows.tracks)
@@ -2422,8 +2425,8 @@ impl<'pass> GridFormattingContext<'pass> {
         if !subgridded_columns && self.explicit_column_start > 0 {
             let mut lines = Vec::with_capacity(self.column_lines.len() + self.explicit_column_start);
             lines.resize_with(self.explicit_column_start, Vec::new);
-            lines.append(&mut self.column_lines);
-            self.column_lines = lines;
+            lines.append(Rc::make_mut(&mut self.column_lines));
+            self.column_lines = Rc::new(lines);
         }
         if !subgridded_rows && self.explicit_row_start > 0 {
             let mut lines = Vec::with_capacity(self.row_lines.len() + self.explicit_row_start);
@@ -2438,8 +2441,7 @@ impl<'pass> GridFormattingContext<'pass> {
             self.items.push(item);
         }
         if !subgridded_columns {
-            self.column_lines
-                .resize_with(result.column_count.saturating_add(1), Vec::new);
+            Rc::make_mut(&mut self.column_lines).resize_with(result.column_count.saturating_add(1), Vec::new);
         }
         if !subgridded_rows {
             self.row_lines.resize_with(result.row_count.saturating_add(1), Vec::new);
@@ -2624,7 +2626,7 @@ impl<'pass> GridFormattingContext<'pass> {
     }
 
     fn axis_lines(&self, axis: Axis) -> &[Vec<LineName>] {
-        axis.select(&self.column_lines, &self.row_lines)
+        axis.select(self.column_lines.as_slice(), self.row_lines.as_slice())
     }
 
     fn explicit_line_count(&self, axis: Axis) -> usize {
@@ -3944,7 +3946,7 @@ impl<'pass> GridFormattingContext<'pass> {
             subgrid: subgrid.box_,
             constraints,
             placement: subgrid.placement(),
-            column_lines: self.column_lines.clone(),
+            column_lines: self.column_lines.as_ref().clone(),
             row_lines: self.row_lines.clone(),
         };
         if let Some((_, sizes)) = self
@@ -5910,19 +5912,7 @@ impl<'pass> GridFormattingContext<'pass> {
                 item.extra_margin_bottom,
                 item.extra_margin_left,
             ],
-            column_line_count: self.column_lines.len(),
-            column_line_names: self
-                .column_lines
-                .iter()
-                .enumerate()
-                .flat_map(|(index, names)| {
-                    names.iter().filter_map(move |&name| {
-                        // The implicit lines of areas starting or ending outside the subgrid can be projected onto it.
-                        ((column_start..=column_end).contains(&index) || (name.implicit && name.area_name_raw != 0))
-                            .then_some((index, name))
-                    })
-                })
-                .collect(),
+            column_line_names: self.column_lines.clone(),
             column_sizes: self.columns[column_start.min(self.columns.len())..column_end.min(self.columns.len())]
                 .iter()
                 .map(|column| column.base_size)
