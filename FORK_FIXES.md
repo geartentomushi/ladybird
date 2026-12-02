@@ -128,6 +128,11 @@ Status tags:
 - **Why it existed**: The emergency wrap path only considered non-whitespace text.
 - **Fix**: Allow the line to break before an overflowing preserved space or tab, and count the break for min-content sizing when the wrap mode requires it.
 
+### [PR #71](https://github.com/geartentomushi/ladybird/pull/71) — Paint CSS image masks on SVG graphics *(Active)*
+- **Issue**: A shape or group inside an SVG ignored ordinary CSS image and gradient masks.
+- **Why it existed**: SVG painting only recorded masks and clip paths that referenced SVG resources.
+- **Fix**: Record CSS image layers when painting the SVG graphic, using its fill, stroke, and viewport boxes to place and clip the mask.
+
 ### [PR #14](https://github.com/geartentomushi/ladybird/pull/14) — Align flex items by their last baselines *(Active)*
 - **Issue**: Flex containers using `align-items: last baseline` or `align-self: last baseline` misaligned items.
 - **Why it existed**: Flexbox formatting context only computed first baselines, ignoring `last baseline`.
