@@ -46,7 +46,7 @@
 <section id="retry"><i></i><b></b></section>
 <section id="placement"><i></i><i></i><div id="clear"></div></section>
 <section id="degenerate"><i></i><b></b></section>
-<section id="rounded"><i></i><b></b></section>
+<section id="rounded"><i></i><b></b><br><b></b><br><b></b><br><b></b></section>
 <section id="inline-float"><i></i><b></b><i></i></section>
 <section id="inline-float-opposite"><i></i><i class="empty"></i><i class="empty"></i><b></b><i></i></section>
 <section id="outside-marker"><i></i><ul><li><b></b></li><li class="spacer" aria-hidden="true"></li><li><b></b></li></ul></section>
@@ -78,7 +78,7 @@
         println(`Second float: ${rect(placement.querySelector("i + i")).left - rect(placement).left}`);
         println(`Clearance: ${top(placement, document.getElementById("clear"))}`);
         println(`Proportionally reduced insets: ${offsets(document.getElementById("degenerate"), "left")}`);
-        println(`Rounded inset fallback: ${offsets(document.getElementById("rounded"), "left")}`);
+        println(`Rounded inset: ${offsets(document.getElementById("rounded"), "left")}`);
 
         const inlineFloat = document.getElementById("inline-float");
         println(`Float after inline content: ${top(inlineFloat, inlineFloat.querySelector("i + b + i"))}`);

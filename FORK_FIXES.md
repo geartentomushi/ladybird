@@ -118,6 +118,11 @@ Status tags:
 - **Why it existed**: Chunking relied on the default Unicode boundaries, which can keep consecutive separators together.
 - **Fix**: Add soft wrap opportunities after breakable Unicode space separators, including across inline boundaries. Keep their advances and preserve the rules for non-breaking separators.
 
+### [Wrap text around curved floats](https://github.com/geartentomushi/ladybird/compare/master...devin/task-27-shape-outside-circle-ellipse) *(Active)*
+- **Issue**: Floats with `circle()`, `ellipse()`, or rounded `inset()` still wrapped text as a rectangle.
+- **Why it existed**: The line-wrapping bands could only represent rectangular contours.
+- **Fix**: Resolve curved contours and calculate their widest point over the line's block range, without changing margin-box float placement or clearance.
+
 ### [PR #55](https://github.com/geartentomushi/ladybird/pull/55) — Wrap text around float reference boxes and insets *(Active)*
 - **Issue**: Text wrapped around the full float even when a page set a smaller `shape-outside` box or inset.
 - **Why it existed**: Ladybird parsed the property but used the float's rectangular margin box for both placement and line wrapping.

@@ -9,7 +9,7 @@ Retry at inset edge: 5
 Second float: 100
 Clearance: 100
 Proportionally reduced insets: 25
-Rounded inset fallback: 100
+Rounded inset: 0,80,80,80
 Float after inline content: 20
 Inline content beside first float: 20
 Opposite float after inline content: 0

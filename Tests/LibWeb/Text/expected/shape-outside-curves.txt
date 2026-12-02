@@ -1,0 +1,7 @@
+circle: 90,99,100,99,90,0
+ellipse: 72,79,80,79,72,0
+inset: 100,100,100,99,90,0
+clipped: 100,0,0
+zero: 0,0,0
+Second float: 100
+Clearance: 100
