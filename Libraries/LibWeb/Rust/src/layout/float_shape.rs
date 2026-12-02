@@ -198,9 +198,9 @@ mod tests {
     #[test]
     fn counts_retained_path_buffers_once() {
         let mut path = Path::default();
-        path.move_to(libgfx_rust::FloatPoint::new(0.0, 0.0));
-        path.line_to(libgfx_rust::FloatPoint::new(10.0, 0.0));
-        path.line_to(libgfx_rust::FloatPoint::new(10.0, 10.0));
+        path.move_to(libgfx_rust::FloatPoint { x: 0.0, y: 0.0 });
+        path.line_to(libgfx_rust::FloatPoint { x: 10.0, y: 0.0 });
+        path.line_to(libgfx_rust::FloatPoint { x: 10.0, y: 10.0 });
         path.close();
         let projection = PathProjection::new(&path, WindingRule::Nonzero).unwrap();
         let retry_boundaries_from_bounds = vec![CssPixels::default(), CssPixels::from_integer(10)];
