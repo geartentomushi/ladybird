@@ -14,6 +14,8 @@
     .fixed .inner { height: 100px; align-content: center; }
     .fixed .inner > :first-child { padding-bottom: 0; }
     .fixed .peer { height: 80px; padding-top: 0; }
+    .deep .inner { align-items: baseline; }
+    .deep .inner > .inner { padding: 0; }
     i { display: inline-block; width: 1px; height: 1px; }
 </style>
 <div id="subgrid" class="outer"><div class="inner"><div>X<i></i></div><div></div></div><div class="peer">X<i></i></div></div>
@@ -22,9 +24,18 @@
 <div id="explicit-leader" class="outer leader explicit"><div class="inner"><div>X<i></i></div><div></div></div><div class="peer">X<i></i></div></div>
 <div id="subgrid-fixed" class="outer fixed"><div class="inner"><div>X<i></i></div><div></div></div><div class="peer">X<i></i></div></div>
 <div id="explicit-fixed" class="outer fixed explicit"><div class="inner"><div>X<i></i></div><div></div></div><div class="peer">X<i></i></div></div>
+<div id="subgrid-deep" class="outer deep"><div class="peer">X<i></i></div></div>
 <script>
     asyncTest(async done => {
         await document.fonts.load("20px Ahem");
+        let nested = document.getElementById("subgrid-deep");
+        for (let depth = 0; depth < 8; ++depth) {
+            const subgrid = document.createElement("div");
+            subgrid.className = "inner";
+            nested.prepend(subgrid);
+            nested = subgrid;
+        }
+        nested.innerHTML = "<div>X<i></i></div><div></div>";
         for (const grid of document.querySelectorAll(".outer")) {
             const row = grid.getBoundingClientRect();
             const baselines = Array.from(grid.querySelectorAll("i"), marker => marker.getBoundingClientRect().bottom - row.top);
