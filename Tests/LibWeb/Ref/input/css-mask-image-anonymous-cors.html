@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<title>CSS mask image fetches use anonymous CORS</title>
+<link rel="match" href="../expected/css-mask-image-anonymous-cors-ref.html">
+<script src="../../Text/input/include.js"></script>
+<style>
+    section { display: flex; }
+    div {
+        width: 50px;
+        height: 50px;
+        background-size: 50px 50px;
+        mask-size: 50px 50px;
+    }
+</style>
+<body>
+<script>
+    const server = httpTestServer();
+    const greenPNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgaGAAAAEEAIFw9selAAAAAElFTkSuQmCC";
+    function imageURL(name, headers) {
+        const url = server.echoURL(`/${name}.png`);
+        const xhr = new XMLHttpRequest();
+        xhr.open("POST", `${server.baseURL}/echo`, false);
+        xhr.setRequestHeader("Content-Type", "application/json");
+        xhr.send(JSON.stringify({
+            method: "GET",
+            path: new URL(url).pathname,
+            status: 200,
+            headers: { "Content-Type": "image/png", "Cache-Control": "no-store", ...headers },
+            body: greenPNG,
+            body_encoding: "base64",
+        }));
+        return url;
+    }
+
+    const blocked = imageURL("no-acao", {});
+    const allowed = imageURL("anonymous", { "Access-Control-Allow-Origin": "*" });
+    const allowedWithoutCredentials = imageURL("anonymous-despite-modifier", { "Access-Control-Allow-Origin": "*" });
+    document.write(`
+        <section>
+            <div style="background-image: url('${blocked}')"></div>
+            <div style="background: red; mask-image: url('${blocked}')"></div>
+            <div style="background: red; mask-image: image-set(url('${blocked}') 1x)"></div>
+            <div style="background: green; mask-image: url('${allowed}')"></div>
+            <div style="background: green; mask-image: url('${allowedWithoutCredentials}' cross-origin(use-credentials))"></div>
+        </section>
+    `);
+    document.body.offsetWidth;
+</script>
+</body>

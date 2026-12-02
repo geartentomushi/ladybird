@@ -65,7 +65,7 @@ public:
         friend class ImageStyleValue;
 
     public:
-        Client(DOM::Document&, ImageStyleValue const&);
+        Client(DOM::Document&, ImageStyleValue const&, CorsMode = CorsMode::NoCors);
         virtual ~Client();
         virtual void image_style_value_did_update(ImageStyleValue&) = 0;
 
@@ -86,7 +86,7 @@ public:
     static ValueComparingNonnullRefPtr<ImageStyleValue const> adopt_rust_style_value_data(StyleValueFFI::StyleValueData const*);
     virtual ~ImageStyleValue() override;
 
-    virtual void load_any_resources(DOM::Document&) override;
+    virtual void load_any_resources(DOM::Document&, CorsMode) override;
 
     virtual bool is_paintable(GC::Ptr<HTML::DecodedImageData> decoded_image_data) const override { return !!decoded_image_data; }
 
@@ -97,15 +97,15 @@ private:
     ImageStyleValue(URL const&, Optional<::URL::URL> style_resource_base_url = {});
     explicit ImageStyleValue(StyleValueFFI::StyleValueData const*);
 
-    void register_client(Client&) const;
+    void register_client(Client&, CorsMode) const;
     void unregister_client(Client&) const;
     void notify_clients_did_update() const;
     void update_style_sheet_resource_context(StyleSheetState const&);
-    GC::Ptr<HTML::SharedResourceRequest> fetch_image(DOM::Document&) const;
+    GC::Ptr<HTML::SharedResourceRequest> fetch_image(DOM::Document&, CorsMode) const;
+    static CorsMode effective_cors_mode(DOM::Document const&, ::URL::URL const&, CorsMode);
     Optional<::URL::URL> resolved_url(DOM::Document const&) const;
-    Optional<ImageStyleValueResourceKey> resource_key(DOM::Document const&) const;
+    Optional<ImageStyleValueResourceKey> resource_key(DOM::Document const&, CorsMode) const;
     ::URL::URL style_resource_base_url(DOM::Document const&) const;
-    ImageStyleValueResource* resource_registered_by_clients(DOM::Document const&) const;
 
     // NB: StyleValue dispatches operations by type tag, so it may call private impls.
     friend class StyleValue;

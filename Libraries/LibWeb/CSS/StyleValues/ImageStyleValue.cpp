@@ -167,7 +167,7 @@ ImageStyleValue::~ImageStyleValue()
         facades.remove(it);
 }
 
-GC::Ptr<HTML::SharedResourceRequest> ImageStyleValue::fetch_image(DOM::Document& document) const
+GC::Ptr<HTML::SharedResourceRequest> ImageStyleValue::fetch_image(DOM::Document& document, CorsMode cors_mode) const
 {
     auto resolved_url = this->resolved_url(document);
     if (!resolved_url.has_value())
@@ -183,30 +183,18 @@ GC::Ptr<HTML::SharedResourceRequest> ImageStyleValue::fetch_image(DOM::Document&
         .parent_style_sheet_origin_clean = m_parent_style_sheet_origin_clean,
     };
 
-    return fetch_an_external_image_for_a_stylesheet(request_url, rule_or_declaration, document);
+    return fetch_an_external_image_for_a_stylesheet(request_url, rule_or_declaration, document, effective_cors_mode(document, *resolved_url, cors_mode));
 }
 
-void ImageStyleValue::load_any_resources(DOM::Document& document)
+void ImageStyleValue::load_any_resources(DOM::Document& document, CorsMode cors_mode)
 {
     // NB: Prefetching for inactive documents would load images merely from parsing or cloning declarations. If these
     //     declarations are later rendered in an active document, register_client() will fetch their images then.
     if (!document.is_fully_active())
         return;
 
-    if (resource_registered_by_clients(document))
-        return;
-    if (auto key = resource_key(document); key.has_value() && document.css_image_resource(*key))
-        return;
-    fetch_image(document);
-}
-
-ImageStyleValueResource* ImageStyleValue::resource_registered_by_clients(DOM::Document const& document) const
-{
-    for (auto const* client : m_clients) {
-        if (client->m_resource && client->document().ptr() == &document)
-            return client->m_resource;
-    }
-    return nullptr;
+    if (auto key = resource_key(document, cors_mode); key.has_value() && !document.css_image_resource(*key))
+        fetch_image(document, cors_mode);
 }
 
 void ImageStyleValue::set_style_sheet(StyleSheetState* style_sheet)
@@ -228,7 +216,7 @@ void ImageStyleValue::update_style_sheet_resource_context(StyleSheetState const&
     m_should_absolutize_url_for_computed_value = true;
 }
 
-void ImageStyleValue::register_client(Client& client) const
+void ImageStyleValue::register_client(Client& client, CorsMode cors_mode) const
 {
     auto result = m_clients.set(&client);
     VERIFY(result == AK::HashSetResult::InsertedNewEntry);
@@ -236,22 +224,19 @@ void ImageStyleValue::register_client(Client& client) const
     if (!document)
         return;
 
-    auto* resource = resource_registered_by_clients(*document);
+    auto key = resource_key(*document, cors_mode);
+    if (!key.has_value())
+        return;
+
+    auto* resource = document->css_image_resource(*key);
     if (!resource) {
-        auto key = resource_key(*document);
-        if (!key.has_value())
-            return;
+        auto resource_request = fetch_image(*document, cors_mode);
 
-        resource = document->css_image_resource(*key);
-        if (!resource) {
-            auto resource_request = fetch_image(*document);
+        // NB: This can only fail if the URL is invalid or ResourceLoader is not initialized, neither of which should be
+        //     the case here.
+        VERIFY(resource_request);
 
-            // NB: This can only fail if the URL is invalid or ResourceLoader is not initialized, neither of which should be
-            //     the case here.
-            VERIFY(resource_request);
-
-            resource = &document->create_css_image_resource(key.release_value(), *resource_request);
-        }
+        resource = &document->create_css_image_resource(key.release_value(), *resource_request);
     }
 
     resource->register_image_style_value(*this);
@@ -304,16 +289,29 @@ Optional<::URL::URL> ImageStyleValue::resolved_url(DOM::Document const& document
     return resolved_url;
 }
 
-Optional<ImageStyleValueResourceKey> ImageStyleValue::resource_key(DOM::Document const& document) const
+CorsMode ImageStyleValue::effective_cors_mode(DOM::Document const& document, ::URL::URL const& url, CorsMode cors_mode)
+{
+    // Keep supporting local file subresources in file documents, whose origins are otherwise opaque to CORS.
+    if (url.scheme() == "file"sv && document.origin().is_file_origin())
+        return CorsMode::NoCors;
+    return cors_mode;
+}
+
+Optional<ImageStyleValueResourceKey> ImageStyleValue::resource_key(DOM::Document const& document, CorsMode cors_mode) const
 {
     auto resolved_url = this->resolved_url(document);
     if (!resolved_url.has_value())
         return {};
 
+    cors_mode = effective_cors_mode(document, *resolved_url, cors_mode);
+
     // OPTIMIZATION: Most url() values have no request modifiers, so don't rebuild the URL value for those.
-    if (m_value->image._0->url_modifiers.length == 0)
-        return ImageStyleValueResourceKey { .url = resolved_url.release_value(), .cross_origin = {}, .integrity = {}, .referrer_policy = {} };
-    return ImageStyleValueResourceKey::create(resolved_url.release_value(), url_value());
+    auto key = m_value->image._0->url_modifiers.length == 0
+        ? ImageStyleValueResourceKey { .url = resolved_url.release_value(), .cross_origin = {}, .integrity = {}, .referrer_policy = {} }
+        : ImageStyleValueResourceKey::create(resolved_url.release_value(), url_value());
+    if (cors_mode == CorsMode::Cors)
+        key.cross_origin = CrossOriginModifierValue::Anonymous;
+    return key;
 }
 
 ::URL::URL ImageStyleValue::style_resource_base_url(DOM::Document const& document) const
@@ -323,11 +321,11 @@ Optional<ImageStyleValueResourceKey> ImageStyleValue::resource_key(DOM::Document
     });
 }
 
-ImageStyleValue::Client::Client(DOM::Document& document, ImageStyleValue const& image_style_value)
+ImageStyleValue::Client::Client(DOM::Document& document, ImageStyleValue const& image_style_value, CorsMode cors_mode)
     : m_image_style_value(image_style_value)
     , m_document(document)
 {
-    m_image_style_value.register_client(*this);
+    m_image_style_value.register_client(*this, cors_mode);
 }
 
 ImageStyleValue::Client::~Client()

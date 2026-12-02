@@ -25,7 +25,7 @@ public:
 
     virtual ~ImageSetStyleValue() override = default;
 
-    virtual void load_any_resources(DOM::Document&) override;
+    virtual void load_any_resources(DOM::Document&, CorsMode) override;
 
     virtual Optional<Painting::ImagePaint> image_paint(Painting::ImagePaintRequest const&) const override;
     virtual bool is_paintable(GC::Ptr<HTML::DecodedImageData>) const override;
