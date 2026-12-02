@@ -1168,7 +1168,11 @@ impl<'builder, 'context> LineBuilder<'builder, 'context> {
         if current_line_inline_size > CssPixels::default()
             && self
                 .context()
-                .available_space_for_float(self.current_block_offset, self.line_block_size_for_float_queries())
+                .available_space_for_float_beside_shaped_line(
+                    self.current_block_offset,
+                    self.line_block_size_for_float_queries(),
+                )
+                .unwrap_or(self.available_inline_size_for_current_line)
                 .pixels_greater_than(needed + float_inline_size)
         {
             // NB: Align the content so far within the line box, as finishing the line does, to find how far that

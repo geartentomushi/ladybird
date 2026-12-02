@@ -2737,7 +2737,7 @@ impl<'pass> BlockFormattingContext<'pass> {
         }
     }
 
-    pub(crate) fn intrusion_by_floats_into_rect(
+    fn intrusion_by_floats_into_rect(
         &self,
         box_in_root_rect: FfiCssPixelRect,
         block_start_in_box: CssPixels,
@@ -2776,6 +2776,18 @@ impl<'pass> BlockFormattingContext<'pass> {
                 box_in_root_rect.height,
             ),
         )
+    }
+
+    pub(crate) fn margin_box_intrusions_for_shaped_line(
+        &self,
+        rect: FfiCssPixelRect,
+        block_start: CssPixels,
+        block_end: CssPixels,
+    ) -> Option<inline_formatting_context::SpaceUsedByFloats> {
+        self.line_wrap_bands
+            .borrow()
+            .is_some()
+            .then(|| self.intrusion_by_floats_into_rect(rect, block_start, block_end))
     }
 
     fn place_float(
