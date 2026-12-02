@@ -146,6 +146,7 @@ impl PathProjection {
     pub fn inline_edges(&self, clip_left: f64, clip_right: f64, start: f64, end: f64) -> Option<(f64, f64)> {
         let mut left = f64::INFINITY;
         let mut right = f64::NEG_INFINITY;
+        let (mut checked_left_height, mut checked_right_height) = (None, None);
         Self::for_each_overlapping_piece(&self.pieces, start, end, &mut |piece| {
             let (low, high) = piece.y_range();
             if high < start || low > end || (low == end && start < end) {
@@ -155,13 +156,20 @@ impl PathProjection {
                 let min_x = piece.first.x.min(piece.last.x);
                 let max_x = piece.first.x.max(piece.last.x);
                 let occupied = |x| self.fills_at(x, low, false) || (low > start && self.fills_at(x, low, true));
-                if left > clip_left && min_x < clip_left && clip_left <= max_x && occupied(clip_left) {
-                    left = clip_left;
-                    right = right.max(clip_left);
+                if left > clip_left && min_x < clip_left && clip_left <= max_x && checked_left_height != Some(low) {
+                    checked_left_height = Some(low);
+                    if occupied(clip_left) {
+                        left = clip_left;
+                        right = right.max(clip_left);
+                    }
                 }
-                if right < clip_right && min_x <= clip_right && clip_right < max_x && occupied(clip_right) {
-                    right = clip_right;
-                    left = left.min(clip_right);
+                if right < clip_right && min_x <= clip_right && clip_right < max_x && checked_right_height != Some(low)
+                {
+                    checked_right_height = Some(low);
+                    if occupied(clip_right) {
+                        right = clip_right;
+                        left = left.min(clip_right);
+                    }
                 }
                 return;
             }
@@ -215,6 +223,22 @@ impl PathProjection {
 mod tests {
     use super::*;
     use crate::geometry::FloatPoint;
+
+    #[test]
+    fn coincident_horizontal_crossings_follow_the_fill_rule() {
+        let mut path = Path::new();
+        for extent in [10.0, 20.0] {
+            path.move_to(FloatPoint { x: -extent, y: 0.0 });
+            path.line_to(FloatPoint { x: extent, y: 0.0 });
+            path.line_to(FloatPoint { x: extent, y: 20.0 });
+            path.line_to(FloatPoint { x: -extent, y: 20.0 });
+            path.close();
+        }
+        for (rule, expected) in [(WindingRule::EvenOdd, None), (WindingRule::Nonzero, Some((-5.0, 5.0)))] {
+            let projection = PathProjection::new(&path, rule, 0.0, 20.0).unwrap();
+            assert_eq!(projection.inline_edges(-5.0, 5.0, 0.0, 10.0), expected);
+        }
+    }
 
     #[test]
     fn indexed_slice_keeps_long_edges_and_skips_disjoint_ranges() {
