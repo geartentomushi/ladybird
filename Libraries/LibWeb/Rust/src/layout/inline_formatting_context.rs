@@ -3237,9 +3237,8 @@ impl<'context> InlineFormattingContext<'context> {
             if let Some(consumed_item_nodes) = consumed_item_nodes.as_mut() {
                 consumed_item_nodes.push((item_index, item.node));
             }
-            // An inline box that holds no in-flow item is on the line that's current when the items reach it. And
-            // whitespace never starts a line, so an empty inline box right after it is on this line too — even if
-            // the line goes on to break at that whitespace.
+            // An inline box that holds no in-flow item is on the line that's current when the items reach it. A box
+            // after whitespace that can move to a new line for an emergency break waits for that whitespace.
             // NB: The start edges that collapsed whitespace left for the next item come before that item too.
             let pending_leading_edges =
                 item_state.leading_margin + item_state.leading_border + item_state.leading_padding;
@@ -3251,6 +3250,7 @@ impl<'context> InlineFormattingContext<'context> {
             item.place_tabs_at_line_position(iterator.prepared_content(), || {
                 line_builder.inline_position_of_next_content() + start_edges_before_transfer
             });
+            let mut place_empty_boxes_after_whitespace = false;
             if iterator.has_empty_inline_boxes() {
                 for empty_box in iterator.empty_inline_boxes_before_last_item() {
                     line_builder
@@ -3259,18 +3259,22 @@ impl<'context> InlineFormattingContext<'context> {
                 if item.is_collapsible_whitespace
                     || (item.type_ == inline_level_iterator::ItemType::Text && item.is_ascii_whitespace(self))
                 {
-                    // NB: Preserved white space stays on the line, hanging off its end if it has to, so a box after
-                    //     it comes after it on the line too.
-                    let preserved_whitespace_inline_size = if item.is_collapsible_whitespace {
-                        CssPixels::default()
-                    } else {
-                        inline_level_iterator::inline_extent([&item])
-                    };
-                    for empty_box in iterator.empty_inline_boxes_after_last_item() {
-                        line_builder.add_strut_of_empty_inline_box(
-                            empty_box.node,
-                            pending_leading_edges + preserved_whitespace_inline_size + empty_box.leading_edges,
-                        );
+                    let style = self.style(self.style_source(item.node));
+                    place_empty_boxes_after_whitespace = !item.is_collapsible_whitespace
+                        && style.white_space_collapse() == white_space_collapse::BREAK_SPACES
+                        && self.overflow_break_applies_to_style(style);
+                    if !place_empty_boxes_after_whitespace {
+                        let preserved_whitespace_inline_size = if item.is_collapsible_whitespace {
+                            CssPixels::default()
+                        } else {
+                            inline_level_iterator::inline_extent([&item])
+                        };
+                        for empty_box in iterator.empty_inline_boxes_after_last_item() {
+                            line_builder.add_strut_of_empty_inline_box(
+                                empty_box.node,
+                                pending_leading_edges + preserved_whitespace_inline_size + empty_box.leading_edges,
+                            );
+                        }
                     }
                 }
             }
@@ -3651,6 +3655,37 @@ impl<'context> InlineFormattingContext<'context> {
                             }
                             TextItemWrapOpportunity::None => {}
                         }
+                        // https://drafts.csswg.org/css-text-4/#overflow-wrap-property
+                        // A preserved space is also a typographic character unit for emergency wrapping.
+                        if opportunity == TextItemWrapOpportunity::None
+                            && is_whitespace
+                            && style.white_space_collapse() == white_space_collapse::BREAK_SPACES
+                            && self.overflow_break_applies_to_style(style)
+                            && !item.continues_grapheme(iterator.prepared_content())
+                            && !line_builder.current_line_is_empty()
+                        {
+                            let extent = inline_level_iterator::inline_extent([&item]);
+                            if line_builder
+                                .remaining_inline_size_for_overflow_break()
+                                .is_some_and(|remaining| extent > remaining)
+                            {
+                                let prepared = iterator.prepared_content();
+                                let mut extent_at = |position| {
+                                    extent - item.inline_size
+                                        + item.inline_size_with_tabs_at(prepared, position + start_edges)
+                                };
+                                line_builder.break_line_sized_by(
+                                    line_builder::ForcedBreak::No,
+                                    None,
+                                    Some(extent),
+                                    Some(&mut extent_at),
+                                );
+                                if line_limit.as_mut().is_some_and(|limit| limit.is_reached(self)) {
+                                    stopped_at_line_limit = true;
+                                    break;
+                                }
+                            }
+                        }
                         if overflow_break_allowed || has_soft_wraps {
                             if self.break_overflowing_text_item(
                                 line_builder,
@@ -3685,6 +3720,11 @@ impl<'context> InlineFormattingContext<'context> {
                         line_builder.inline_position_of_next_content() + start_edges
                     });
                     line_builder.append_text_item(&mut item, iterator.prepared_content(), style);
+                    if place_empty_boxes_after_whitespace {
+                        for empty_box in iterator.empty_inline_boxes_after_last_item() {
+                            line_builder.add_strut_of_empty_inline_box(empty_box.node, empty_box.leading_edges);
+                        }
+                    }
                 }
             }
         }
@@ -4884,9 +4924,18 @@ impl LinesWithoutLineBoxes {
 
     fn start_line_if_empty(&mut self) {
         if !self.has_fragments {
-            self.inline_size += self
-                .text_indentation
-                .indent_of_line(self.first_line.is_none(), self.follows_forced_break);
+            self.inline_size = self.inline_position_of_next_content();
+        }
+    }
+
+    fn inline_position_of_next_content(&self) -> CssPixels {
+        if self.has_fragments {
+            self.inline_size
+        } else {
+            self.inline_size
+                + self
+                    .text_indentation
+                    .indent_of_line(self.first_line.is_none(), self.follows_forced_break)
         }
     }
 
@@ -5122,10 +5171,10 @@ impl ContentSizingLines {
                 });
                 if style.text_wrap_mode() == text_wrap_mode::WRAP {
                     let is_whitespace = item.is_collapsible_whitespace || item.is_ascii_whitespace(context);
-                    let breaks_between_graphemes = !is_whitespace && breaks_between_graphemes(style);
+                    let breaks_text_between_graphemes = !is_whitespace && breaks_between_graphemes(style);
                     let opportunity = if self.lines.breaks_before_next_fragment() {
                         let can_break_after_previous_grapheme_broken_item =
-                            previous_text_item_breaks_between_graphemes && !breaks_between_graphemes;
+                            previous_text_item_breaks_between_graphemes && !breaks_text_between_graphemes;
                         context.text_item_wrap_opportunity(
                             prepared,
                             item,
@@ -5144,14 +5193,27 @@ impl ContentSizingLines {
                             self.lines.finish();
                             return;
                         }
-                        if opportunity == TextItemWrapOpportunity::BeforeText {
+                        let breaks_before_whitespace = opportunity == TextItemWrapOpportunity::BeforeText
+                            || (self.lines.breaks_before_next_fragment()
+                                && style.white_space_collapse() == white_space_collapse::BREAK_SPACES
+                                && breaks_between_graphemes(style)
+                                && !item.continues_grapheme(prepared));
+                        let border_box_inline_size = if breaks_before_whitespace {
                             self.lines.finish();
-                        }
+                            let start_edges = margin_start + border_start + padding_start;
+                            let tab_inline_size = item.inline_size_with_tabs_at(
+                                prepared,
+                                self.lines.inline_position_of_next_content() + start_edges,
+                            );
+                            border_box_inline_size - item.inline_size + tab_inline_size
+                        } else {
+                            border_box_inline_size
+                        };
                         self.lines
                             .append(border_box_inline_size, true, trailing_whitespace_inline_size);
                         return;
                     }
-                    if breaks_between_graphemes && self.measures_min_content() {
+                    if breaks_text_between_graphemes && self.measures_min_content() {
                         self.previous_text_item_breaks_between_graphemes = true;
                         self.append_text_broken_between_graphemes(
                             context,

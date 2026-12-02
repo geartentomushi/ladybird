@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<style>
+    div { width: 4ch; font: 20px/20px Ahem; white-space: break-spaces; overflow-wrap: anywhere; }
+    #min, #legacy { width: min-content; }
+    #min { tab-size: 4; }
+    #legacy { word-break: break-word; overflow-wrap: normal; }
+    #float { width: 6ch; tab-size: 5; }
+    #float i { float: right; width: 2ch; height: 60px; }
+</style>
+<div id="min">X&#9;</div>
+<div id="float"><i></i>XXXX&#9;X</div>
+<div id="empty">XXXX <span></span>X</div>
+<div id="legacy">XXX X</div>
+<script>
+    test(() => {
+        println(`min: ${document.getElementById("min").getBoundingClientRect().width}`);
+        println(`legacy: ${document.getElementById("legacy").getBoundingClientRect().width}`);
+        const beside = document.getElementById("float");
+        const tab = new Range();
+        tab.setStart(beside.lastChild, 4);
+        tab.setEnd(beside.lastChild, 5);
+        println(`tab below float: ${tab.getBoundingClientRect().top - beside.getBoundingClientRect().top}`);
+        const empty = document.getElementById("empty");
+        const box = empty.getBoundingClientRect();
+        const marker = empty.querySelector("span").getBoundingClientRect();
+        println(`span after moved space: ${marker.left - box.left}, ${marker.top - box.top}`);
+    });
+</script>

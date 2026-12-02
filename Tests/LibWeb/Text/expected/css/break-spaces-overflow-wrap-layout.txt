@@ -1,0 +1,4 @@
+min: 80
+legacy: 20
+tab below float: 60
+span after moved space: 20, 20

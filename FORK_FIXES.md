@@ -118,6 +118,11 @@ Status tags:
 - **Why it existed**: Chunking and line fitting dropped the break opportunity before that whitespace.
 - **Fix**: Carry those grapheme boundaries through to line fitting and intrinsic sizing.
 
+### Allow emergency wrapping before preserved spaces *(Active; PR pending)*
+- **Issue**: A preserved space could overflow a line under `white-space: break-spaces` even when emergency wrapping was enabled.
+- **Why it existed**: The emergency wrap path only considered non-whitespace text.
+- **Fix**: Allow the line to break before an overflowing preserved space or tab, and count the break for min-content sizing when the wrap mode requires it.
+
 ### [PR #14](https://github.com/geartentomushi/ladybird/pull/14) — Align flex items by their last baselines *(Active)*
 - **Issue**: Flex containers using `align-items: last baseline` or `align-self: last baseline` misaligned items.
 - **Why it existed**: Flexbox formatting context only computed first baselines, ignoring `last baseline`.

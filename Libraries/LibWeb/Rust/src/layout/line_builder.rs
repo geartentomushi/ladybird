@@ -453,7 +453,7 @@ impl<'builder, 'context> LineBuilder<'builder, 'context> {
     /// Breaks the line, as break_line() does. `size_at`, where given, is the inline size of the next content where a
     /// line starts at the given position, for content whose size depends on that (tabs, e.g.): Each line the break
     /// moves past floats to is checked with the size the content would have there.
-    fn break_line_sized_by(
+    pub(super) fn break_line_sized_by(
         &mut self,
         forced: ForcedBreak,
         forced_break: Option<inline_content::ForcedBreakPosition>,
