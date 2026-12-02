@@ -177,7 +177,7 @@ Status tags:
 
 ## CSSOM & Style Performance
 
-### [PR pending] — Compare unitless zero correctly in container style queries *(Active)*
+### [PR #68](https://github.com/geartentomushi/ladybird/pull/68) — Compare unitless zero correctly in container style queries *(Active)*
 - **Issue**: A style query could match when it compared a plain zero with a zero angle, time, or other incompatible unit.
 - **Why it existed**: The comparison treated unitless zero as compatible with every dimension.
 - **Fix**: Allow unitless zero to compare with lengths and numbers, but not with other unit types.
