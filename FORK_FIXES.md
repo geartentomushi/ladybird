@@ -108,6 +108,11 @@ Status tags:
 - **Why it existed**: Corner radius resolution divided by a zero aspect ratio.
 - **Fix**: Handle zero width before calculating the aspect ratio, preserving the existing zero-height fallback.
 
+### Wrap Unicode space separators under `break-spaces` *(Active; PR pending)*
+- **Issue**: Adjacent ideographic spaces could overflow as a group instead of wrapping after each separator.
+- **Why it existed**: Chunking relied on the default Unicode boundaries, which can keep consecutive separators together.
+- **Fix**: Add soft wrap opportunities after breakable Unicode space separators, including across inline boundaries. Keep their advances and preserve the rules for non-breaking separators.
+
 ### [PR #55](https://github.com/geartentomushi/ladybird/pull/55) — Wrap text around float reference boxes and insets *(Active)*
 - **Issue**: Text wrapped around the full float even when a page set a smaller `shape-outside` box or inset.
 - **Why it existed**: Ladybird parsed the property but used the float's rectangular margin box for both placement and line wrapping.

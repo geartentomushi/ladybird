@@ -1985,6 +1985,9 @@ impl<'pass> InlineContentPreparer<'pass> {
                 // NB: A soft hyphen ending the previous text is a hyphenation opportunity of that text, by its own style.
                 let breaks_after_soft_hyphen =
                     previous_node.is_none_or(|node| self.style(self.pass.parent(node)).hyphens() != hyphens::NONE);
+                let breaks_after_space_separators = previous_node.is_some_and(|node| {
+                    self.style(self.pass.parent(node)).white_space_collapse() == white_space_collapse::BREAK_SPACES
+                });
                 let opportunity_with = |word_break| {
                     text_chunker::soft_wrap_opportunity_between(
                         previous_text,
@@ -1995,6 +1998,7 @@ impl<'pass> InlineContentPreparer<'pass> {
                         style.line_break(),
                         line_break_language,
                         breaks_after_soft_hyphen,
+                        breaks_after_space_separators,
                     )
                 };
                 can_break_before = opportunity_with(style.word_break())
