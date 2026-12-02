@@ -1165,7 +1165,8 @@ impl<'builder, 'context> LineBuilder<'builder, 'context> {
         self.unbreakable_run_inline_size_interrupted_by_float = CssPixels::default();
         if current_line_inline_size > CssPixels::default()
             && self
-                .available_inline_size_for_current_line
+                .context()
+                .available_space_for_float(self.current_block_offset, self.line_block_size_for_float_queries())
                 .pixels_greater_than(needed + float_inline_size)
         {
             // NB: Align the content so far within the line box, as finishing the line does, to find how far that
@@ -2471,14 +2472,16 @@ impl<'builder, 'context> LineBuilder<'builder, 'context> {
         }
     }
 
-    pub(crate) fn recalculate_available_space(&mut self) {
-        let current_line_block_size = self
-            .max_block_size_on_current_line
+    fn line_block_size_for_float_queries(&self) -> CssPixels {
+        self.max_block_size_on_current_line
             .max(self.containing_style().line_height())
-            .max(self.float_fit_height());
+            .max(self.float_fit_height())
+    }
+
+    pub(crate) fn recalculate_available_space(&mut self) {
         self.available_inline_size_for_current_line = self
             .context()
-            .available_space_for_line(self.current_block_offset, current_line_block_size);
+            .available_space_for_line(self.current_block_offset, self.line_block_size_for_float_queries());
         if self.line_count() != 0 {
             let line_index = self.line_count() - 1;
             self.line_mut(line_index).original_available_inline_size = self.available_inline_size_for_current_line;

@@ -2073,19 +2073,39 @@ impl<'context> InlineFormattingContext<'context> {
         }
     }
 
-    pub(crate) fn intrusion_by_floats_into_containing_block(
-        &self,
-        block_start: CssPixels,
-        block_end: CssPixels,
-    ) -> SpaceUsedByFloats {
+    fn containing_block_rect_for_float_intrusions(&self) -> FfiCssPixelRect {
         let content_box_position_in_bfc_root = self.content_box_position_in_bfc_root();
-        let rect = FfiCssPixelRect {
+        FfiCssPixelRect {
             x: content_box_position_in_bfc_root.x,
             y: content_box_position_in_bfc_root.y,
             width: self.inline_size_of_block_container_holding_lines(),
             height: self.block_container.cells.content_block_size,
+        }
+    }
+
+    fn intrusion_by_floats_into_containing_block(
+        &self,
+        block_start: CssPixels,
+        block_end: CssPixels,
+    ) -> SpaceUsedByFloats {
+        self.parent
+            .line_wrapping_intrusions(self.containing_block_rect_for_float_intrusions(), block_start, block_end)
+    }
+
+    pub(crate) fn available_space_for_float(
+        &self,
+        block_offset: CssPixels,
+        line_block_size: CssPixels,
+    ) -> AvailableSize {
+        let AvailableSize::Definite(inline_size) = self.input.available_space.inline_size else {
+            return self.input.available_space.inline_size;
         };
-        self.parent.line_wrapping_intrusions(rect, block_start, block_end)
+        let intrusions = self.parent.intrusion_by_floats_into_rect(
+            self.containing_block_rect_for_float_intrusions(),
+            block_offset,
+            block_offset + line_block_size,
+        );
+        AvailableSize::definite(inline_size - intrusions.left - intrusions.right)
     }
 
     /// How far floats reach into the start side of a line between these block offsets. A line laid out in an

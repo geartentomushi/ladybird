@@ -2722,7 +2722,7 @@ impl<'pass> BlockFormattingContext<'pass> {
         }
     }
 
-    fn intrusion_by_floats_into_rect(
+    pub(crate) fn intrusion_by_floats_into_rect(
         &self,
         box_in_root_rect: FfiCssPixelRect,
         block_start_in_box: CssPixels,
