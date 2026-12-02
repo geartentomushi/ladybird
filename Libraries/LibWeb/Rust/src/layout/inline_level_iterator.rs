@@ -545,7 +545,8 @@ impl Item {
                 style.white_space_collapse(),
                 white_space_collapse::COLLAPSE | white_space_collapse::PRESERVE_BREAKS
             ) || (style.white_space_collapse() == white_space_collapse::PRESERVE
-                && style.text_wrap_mode() == text_wrap_mode::WRAP))
+                && style.text_wrap_mode() == text_wrap_mode::WRAP
+                && self.padding_end + self.border_end + self.margin_end == CssPixels::default()))
         {
             whitespace.inline_size
         } else {

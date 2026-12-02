@@ -2,9 +2,11 @@
 <script src="../include.js"></script>
 <style>
     div { font: 20px/20px Ahem; white-space: pre-wrap; }
-    #glued { width: 4ch; }
+    #glued, #padded { width: 4ch; }
+    #padded span { padding-inline-end: 1ch; }
 </style>
 <div id="glued">XXX<wbr><span>&#x3000;</span>&#x3001;</div>
+<div id="padded">XX<wbr><span>X&#x3000;</span></div>
 <script>
     test(() => {
         for (const div of document.querySelectorAll("div")) {
