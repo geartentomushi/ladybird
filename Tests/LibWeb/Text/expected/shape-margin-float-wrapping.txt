@@ -1,0 +1,11 @@
+Inset and percentage: 0,90,90,90,0
+After mutation: 80
+Exact circle expansion: true
+Ellipse offset: 80.03125
+Elliptical inset corner: true
+Sloped edge and open path: 44.140625,44.140625
+Cubic shape: 94
+Clipped to margin box: 100,100,0
+Very large circle margin: 100
+No shape: 100
+Float placement and clearance: 100,100

@@ -336,7 +336,13 @@ fn inset_to_path(
     rounded_rect_path(top_edge, right_edge, bottom_edge, left_edge, radii)
 }
 
-fn rounded_rect_path(top_edge: f32, right_edge: f32, bottom_edge: f32, left_edge: f32, radii: BorderRadii) -> Path {
+pub(crate) fn rounded_rect_path(
+    top_edge: f32,
+    right_edge: f32,
+    bottom_edge: f32,
+    left_edge: f32,
+    radii: BorderRadii,
+) -> Path {
     if !radii.has_any_radius() {
         return path_from_resolved_rect(top_edge, right_edge, bottom_edge, left_edge);
     }

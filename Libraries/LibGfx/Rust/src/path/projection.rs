@@ -7,6 +7,7 @@
 use super::Path;
 use super::curves::{Curve, Point};
 use super::hit_test::{curve_point, for_each_filled_segment, parameter_at};
+use super::offset_projection::project_offset;
 use crate::paint_enums::WindingRule;
 use std::mem::size_of;
 
@@ -21,6 +22,52 @@ struct Piece {
 }
 
 impl Piece {
+    fn parameter_at_y(&self, y: f64) -> f64 {
+        if self.first.y == self.last.y {
+            return self.from;
+        }
+        parameter_at(&self.curve, self.from, self.to, self.first.y, self.last.y, y, |p| p.y)
+    }
+
+    fn offset_edges(&self, start: f64, end: f64, margin: f64) -> (f64, f64) {
+        let (low, high) = self.y_range();
+        let mut edges = (f64::INFINITY, f64::NEG_INFINITY);
+        if low == high {
+            let d = (low - low.clamp(start, end)).abs().min(margin);
+            let reach = ((margin - d) * (margin + d)).sqrt();
+            return (
+                self.first.x.min(self.last.x) - reach,
+                self.first.x.max(self.last.x) + reach,
+            );
+        }
+        let parameters = |lo, hi| {
+            let a = self.parameter_at_y(lo);
+            let b = self.parameter_at_y(hi);
+            (a.min(b), a.max(b))
+        };
+        if low <= end && high >= start {
+            let a = self.x_at(low.max(start));
+            let b = self.x_at(high.min(end));
+            edges = (a.min(b) - margin, a.max(b) + margin);
+        }
+        for (lo, hi, line) in [
+            (low.max(start - margin), high.min(start), start),
+            (low.max(end), high.min(end + margin), end),
+        ] {
+            if lo < hi {
+                let (from, to) = parameters(lo, hi);
+                project_offset(&self.curve, from, to, line, margin, &mut edges);
+            } else if lo == hi && (lo == low || lo == high) {
+                let x = self.x_at(lo);
+                let d = (lo - line).abs().min(margin);
+                let reach = ((margin - d) * (margin + d)).sqrt();
+                edges.0 = edges.0.min(x - reach);
+                edges.1 = edges.1.max(x + reach);
+            }
+        }
+        edges
+    }
+
     fn x_at(&self, y: f64) -> f64 {
         if matches!(self.curve, Curve::Line(_)) {
             return self
@@ -46,6 +93,7 @@ pub struct PathProjection {
     boundaries: Vec<f64>,
     bounds: [f64; 4],
     fill_rule: WindingRule,
+    margin: f64,
 }
 
 impl PathProjection {
@@ -54,6 +102,16 @@ impl PathProjection {
     }
 
     pub fn new(path: &Path, fill_rule: WindingRule, block_start: f64, block_end: f64) -> Option<Self> {
+        Self::with_margin(path, fill_rule, block_start, block_end, 0.0)
+    }
+
+    pub fn with_margin(
+        path: &Path,
+        fill_rule: WindingRule,
+        block_start: f64,
+        block_end: f64,
+        margin: f64,
+    ) -> Option<Self> {
         if block_start >= block_end || !path.geometry.has_geometry() {
             return None;
         }
@@ -72,10 +130,13 @@ impl PathProjection {
             for pair in parameters.windows(2) {
                 let (from, to) = (pair[0], pair[1]);
                 let (first, last) = (curve_point(&curve, from), curve_point(&curve, to));
-                if first.y.max(last.y) < block_start || first.y.min(last.y) > block_end {
+                if first.y.max(last.y) < block_start - margin || first.y.min(last.y) > block_end + margin {
                     continue;
                 }
                 boundaries.extend([first.y, last.y]);
+                if margin > 0.0 {
+                    boundaries.extend([first.y - margin, first.y + margin, last.y - margin, last.y + margin]);
+                }
                 left = left.min(first.x).min(last.x);
                 right = right.max(first.x).max(last.x);
                 pieces.push(Piece {
@@ -90,7 +151,7 @@ impl PathProjection {
         });
         boundaries.sort_by(f64::total_cmp);
         boundaries.dedup();
-        let bounds = [left, *boundaries.first()?, right, *boundaries.last()?];
+        let bounds = [left - margin, *boundaries.first()?, right + margin, *boundaries.last()?];
         if bounds[1] == bounds[3] {
             return None;
         }
@@ -103,6 +164,7 @@ impl PathProjection {
             boundaries,
             bounds,
             fill_rule,
+            margin,
         })
     }
 
@@ -144,6 +206,27 @@ impl PathProjection {
     }
 
     pub fn inline_edges(&self, clip_left: f64, clip_right: f64, start: f64, end: f64) -> Option<(f64, f64)> {
+        let (mut left, mut right) = self
+            .fill_inline_edges(clip_left, clip_right, start, end)
+            .unwrap_or((f64::INFINITY, f64::NEG_INFINITY));
+        if self.margin > 0.0 {
+            Self::for_each_overlapping_piece(&self.pieces, start - self.margin, end + self.margin, &mut |piece| {
+                let (low, high) = piece.y_range();
+                if (start < end && low == end + self.margin) || high == start - self.margin {
+                    return;
+                }
+                let (a, b) = piece.offset_edges(start, end, self.margin);
+                let (a, b) = (a.max(clip_left), b.min(clip_right));
+                if a <= b {
+                    left = left.min(a);
+                    right = right.max(b);
+                }
+            });
+        }
+        (left <= right).then_some((left, right))
+    }
+
+    fn fill_inline_edges(&self, clip_left: f64, clip_right: f64, start: f64, end: f64) -> Option<(f64, f64)> {
         let mut left = f64::INFINITY;
         let mut right = f64::NEG_INFINITY;
         let (mut left_heights, mut right_heights) = (Vec::new(), Vec::new());
@@ -245,6 +328,16 @@ impl PathProjection {
 mod tests {
     use super::*;
     use crate::geometry::FloatPoint;
+
+    #[test]
+    fn margin_reaches_the_clip_from_pieces_whose_centers_are_outside_it() {
+        let mut path = Path::new();
+        path.move_to(FloatPoint { x: 20.0, y: -8.0 });
+        path.line_to(FloatPoint { x: 40.0, y: -8.0 });
+        let projection = PathProjection::with_margin(&path, WindingRule::Nonzero, 0.0, 50.0, 10.0).unwrap();
+        assert_eq!(projection.inline_edges(0.0, 43.0, 0.0, 1.0), Some((14.0, 43.0)));
+        assert_eq!(projection.inline_edges(0.0, 43.0, 3.0, 4.0), None);
+    }
 
     #[test]
     fn distinct_horizontal_crossings_preserve_fill_between_crossings() {

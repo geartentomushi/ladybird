@@ -1,0 +1,31 @@
+<!doctype html>
+<script src="include.js"></script>
+<style>
+    section { display: flow-root; width: 200px; font: 10px/10px sans-serif; }
+    i { float: left; width: 100px; height: 100px; }
+    b { display: inline-block; width: 10px; height: 10px; vertical-align: top; }
+    #right { text-align: right; }
+    #right i { float: right; width: 60px; height: 60px; margin: 20px; shape-outside: border-box; shape-margin: 15px; }
+    #path i { shape-outside: path("M -20 20 H -8 V 40 H -20 Z M 112 20 H 130 V 40 H 112 Z"); shape-margin: 10px; }
+    #vertical { writing-mode: vertical-lr; width: 110px; height: 200px; }
+    #vertical i { shape-outside: inset(20px); shape-margin: 5%; }
+</style>
+<section id="right"><i></i><b></b><br><b></b><br><b></b></section>
+<section id="path"><i></i><b></b><br><b></b><br><b></b></section>
+<section id="vertical"><i></i><b></b><br><b></b><br><b></b></section>
+<script>
+    test(() => {
+        for (const section of document.querySelectorAll("section")) {
+            const rect = section.getBoundingClientRect();
+            const offsets = Array.from(section.querySelectorAll("b"), marker => {
+                const bounds = marker.getBoundingClientRect();
+                if (section.id === "right")
+                    return rect.right - bounds.right;
+                if (section.id === "vertical")
+                    return bounds.top - rect.top;
+                return bounds.left - rect.left;
+            });
+            println(section.id + ": " + offsets);
+        }
+    });
+</script>

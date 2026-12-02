@@ -22,6 +22,7 @@ pub mod ffi;
 mod geometry;
 mod hit_test;
 mod measure;
+mod offset_projection;
 mod projection;
 mod stroke;
 mod svg_text;

@@ -12,6 +12,7 @@ use crate::css::style_value::{BasicShapeData, RetainedStyleValueData, StyleValue
 use crate::painting::border_radii::{BorderRadii, normalize_border_radii_data};
 use crate::painting::visual_context::basic_shapes::{
     basic_shape_device_path, basic_shape_kind, position_resolved, resolve_circle_radius, resolve_ellipse_radii,
+    rounded_rect_path,
 };
 use crate::painting::visual_context::node_values::{border_radius_pair, border_radius_pair_of_value};
 use libgfx_rust::WindingRule;
@@ -231,6 +232,7 @@ mod tests {
 
 pub(super) fn resolve_shape(
     shape_outside: &StyleValueData,
+    shape_margin: CssPixels,
     border: &BorderValues,
     has_border_shape: bool,
     metrics: &impl BoxMetricCells,
@@ -369,7 +371,8 @@ pub(super) fn resolve_shape(
             }
             basic_shape_kind::POLYGON | basic_shape_kind::PATH | basic_shape_kind::SHAPE => {
                 let (path, fill_rule) = basic_shape_device_path(shape, physical_reference, 1.0);
-                return Some(resolve_path_contour(path, fill_rule, rect, margin_box, frame));
+                let path = path_in_frame(path, rect, frame);
+                return Some(resolve_path_contour(path, fill_rule, rect, margin_box, shape_margin));
             }
             _ => return None,
         };
@@ -379,6 +382,34 @@ pub(super) fn resolve_shape(
         radii = radii_in_frame(radii, frame);
     }
 
+    if shape_margin > zero && rect.width >= zero && rect.height >= zero {
+        if radial
+            && radii.values[0] == radii.values[1]
+            && i64::from(rect.width.raw_value()) + 2 * i64::from(shape_margin.raw_value()) <= i64::from(i32::MAX)
+        {
+            rect = CssPixelRect::new(
+                rect.x - shape_margin,
+                rect.y - shape_margin,
+                rect.width + shape_margin + shape_margin,
+                rect.height + shape_margin + shape_margin,
+            );
+            radii.values.iter_mut().for_each(|radius| *radius += shape_margin);
+        } else {
+            for corner in radii.values.as_chunks_mut::<2>().0 {
+                if corner.contains(&zero) {
+                    corner.fill(zero);
+                }
+            }
+            let path = rounded_rect_path(0.0, rect.width.to_float(), rect.height.to_float(), 0.0, radii);
+            return Some(resolve_path_contour(
+                path,
+                WindingRule::Nonzero,
+                rect,
+                margin_box,
+                shape_margin,
+            ));
+        }
+    }
     let bounds = clip_to_margin_box(rect, margin_box);
     let contour = (radial || radii.has_any_radius()).then(|| {
         Arc::new(Contour::Rounded {
@@ -389,14 +420,8 @@ pub(super) fn resolve_shape(
     Some(Shape { bounds, contour })
 }
 
-fn resolve_path_contour(
-    path: Path,
-    fill_rule: WindingRule,
-    reference_rect: CssPixelRect,
-    margin_box: CssPixelRect,
-    frame: geometry::Frame,
-) -> Shape {
-    let path = if frame.is_transposed() {
+fn path_in_frame(path: Path, reference_rect: CssPixelRect, frame: geometry::Frame) -> Path {
+    if frame.is_transposed() {
         let inline_scale = if frame.horizontal_axis_is_reversed() { -1.0 } else { 1.0 };
         let block_scale = if frame.vertical_axis_is_reversed() { -1.0 } else { 1.0 };
         path.copy_transformed([
@@ -417,28 +442,34 @@ fn resolve_path_contour(
         ])
     } else {
         path
-    };
-    let Some(projection) = PathProjection::new(
+    }
+}
+
+fn resolve_path_contour(
+    path: Path,
+    fill_rule: WindingRule,
+    reference_rect: CssPixelRect,
+    margin_box: CssPixelRect,
+    shape_margin: CssPixels,
+) -> Shape {
+    let Some(projection) = PathProjection::with_margin(
         &path,
         fill_rule,
         (margin_box.y - reference_rect.y).to_double(),
         (margin_box.bottom() - reference_rect.y).to_double(),
+        shape_margin.to_double(),
     ) else {
         return Shape {
             bounds: CssPixelRect::default(),
             contour: None,
         };
     };
-    let [left, top, right, bottom] = projection.bounds().map(CssPixels::nearest_value_for);
-    let bounds = clip_to_margin_box(
-        CssPixelRect::new(
-            reference_rect.x + left,
-            reference_rect.y + top,
-            right - left,
-            bottom - top,
-        ),
-        margin_box,
-    );
+    let [left, top, right, bottom] = projection.bounds();
+    let left = CssPixels::nearest_value_for(left + reference_rect.x.to_double()).max(margin_box.x);
+    let top = CssPixels::nearest_value_for(top + reference_rect.y.to_double()).max(margin_box.y);
+    let right = CssPixels::nearest_value_for(right + reference_rect.x.to_double()).min(margin_box.right());
+    let bottom = CssPixels::nearest_value_for(bottom + reference_rect.y.to_double()).min(margin_box.bottom());
+    let bounds = CssPixelRect::new(left, top, right - left, bottom - top);
     if bounds.width < CssPixels::default() || bounds.height <= CssPixels::default() {
         return Shape { bounds, contour: None };
     }
