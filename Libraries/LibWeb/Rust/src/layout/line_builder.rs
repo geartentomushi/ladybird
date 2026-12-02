@@ -1266,11 +1266,13 @@ impl<'builder, 'context> LineBuilder<'builder, 'context> {
             // it establishes.
             vertical_align::TOP | vertical_align::BOTTOM => alphabetic,
             vertical_align::TEXT_TOP => {
+                want_first_available_font_load(parent_style);
                 self.current_block_offset + line_box_baseline
                     - CssPixels::nearest_value_for_f32(parent_style.font_ascent())
                     + metrics.effective_box_block_start_offset
             }
             vertical_align::TEXT_BOTTOM => {
+                want_first_available_font_load(parent_style);
                 self.current_block_offset
                     + line_box_baseline
                     + CssPixels::nearest_value_for_f32(parent_style.font_descent())
@@ -2157,7 +2159,12 @@ impl<'builder, 'context> LineBuilder<'builder, 'context> {
         // The minimum height consists of a minimum height above the baseline and a minimum depth below it, exactly as
         // if each line box starts with a zero-width inline box with the element's font and line height properties.
         let has_strut = self.line_has_strut_of_block_container(line_index, &text);
-        if has_strut {
+        // NB: A line that holds nothing taking part in its alignment is no line box, so it has no strut to want a font.
+        if has_strut
+            && self.line(line_index).fragments[..strut_fragment_start.min(fragment_count)]
+                .iter()
+                .any(line_box_fragment::LineBoxFragmentData::takes_part_in_line_alignment)
+        {
             want_first_available_font_load(containing_style);
         }
         // FIXME: The strut belongs on the baseline in a vertical line too, but that's the central baseline there, which

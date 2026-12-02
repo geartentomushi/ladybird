@@ -1,4 +1,5 @@
 StrutFace: loaded
 InlineBoxFace: loaded
 EmptyBlockFace: unloaded
+AbsposOnlyFace: unloaded
 text-top box offset: 44
