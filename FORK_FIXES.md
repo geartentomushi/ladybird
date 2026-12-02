@@ -98,6 +98,11 @@ Status tags:
 - **Why it existed**: Masks used the same unrestricted image requests and resource cache entries as CSS backgrounds.
 - **Fix**: Use anonymous CORS for mask images, with the containing document as the origin. Keep those requests separate from ordinary image loads.
 
+### Hang trailing ideographic spaces *(Active; PR pending)*
+- **Issue**: A trailing U+3000 could cause premature wrapping or count toward alignment with `white-space: pre-wrap`.
+- **Why it existed**: Run fitting and emergency wrapping measured it as ordinary text, and line alignment only hung it in collapsing whitespace modes.
+- **Fix**: Leave trailing U+3000 on the line without counting its hanging advance for fitting and alignment, including when emergency wrapping is enabled.
+
 ### [PR #55](https://github.com/geartentomushi/ladybird/pull/55) — Wrap text around float reference boxes and insets *(Active)*
 - **Issue**: Text wrapped around the full float even when a page set a smaller `shape-outside` box or inset.
 - **Why it existed**: Ladybird parsed the property but used the float's rectangular margin box for both placement and line wrapping.

@@ -1,0 +1,4 @@
+preserved: 40, 0, 20
+forced: 20, 0, 40
+pre: 20, 0, 20
+wrap: 40, 0, 40
