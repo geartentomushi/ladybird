@@ -48,6 +48,7 @@ struct AppliedAnimationValues {
     range_start_percentage: f64,
     range_end_px: f64,
     range_end_percentage: f64,
+    keyframe_scope: u32,
     duration_is_auto: bool,
     direction: u8,
     play_state: u8,
@@ -85,6 +86,7 @@ impl AppliedAnimationValues {
             range_end_name: animation.range_end_name,
             range_end_px: animation.range_end_px,
             range_end_percentage: animation.range_end_percentage,
+            keyframe_scope: animation.keyframe_scope,
         }
     }
 }
@@ -108,7 +110,6 @@ fn would_change_nothing(
         FfiAnimationTimelineKind::Scroll | FfiAnimationTimelineKind::View | FfiAnimationTimelineKind::Named
     ) && !applied.timing_function.pointer().is_null()
         && AppliedAnimationValues::of(definition) == applied.values
-        && definition.keyframe_scope == applied.keyframe_scope
         && definition.keyframe_set == keyframe_set
         && [
             (definition.timing_function, &applied.timing_function),
@@ -130,7 +131,6 @@ pub(crate) struct AppliedAnimationDefinition {
     values: AppliedAnimationValues,
     /// The keyframe set the plan gave the animation's effect.
     keyframes: Option<Arc<KeyframeSet>>,
-    keyframe_scope: u32,
     /// The computed `animation-timing-function`.
     timing_function: RetainedStyleValueData,
     /// The calculations the edges of the attachment range resolve, or none.
@@ -157,7 +157,6 @@ impl AppliedAnimationDefinition {
             values: AppliedAnimationValues::of(definition),
             // SAFETY: Guaranteed by the caller.
             keyframes: (!keyframe_set.is_null()).then(|| unsafe { KeyframeSet::retained_from_host(keyframe_set) }),
-            keyframe_scope: definition.keyframe_scope,
             timing_function: hold(definition.timing_function),
             range_start_calculated: hold(definition.range_start_calculated),
             range_end_calculated: hold(definition.range_end_calculated),

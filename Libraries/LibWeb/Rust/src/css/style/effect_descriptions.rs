@@ -136,7 +136,7 @@ pub(crate) struct EffectDescription {
     /// https://www.w3.org/TR/web-animations-1/#keyframe
     /// Shared with everything else that runs the keyframes, or none for an effect with no keyframes.
     pub(crate) keyframe_set: Option<Arc<KeyframeSet>>,
-    pub(crate) keyframe_scope: Option<crate::css::style::tree::TreeScopeID>,
+    pub(crate) keyframe_scope: crate::css::style::tree::TreeScopeID,
     /// https://www.w3.org/TR/web-animations-1/#time-transformations
     pub(crate) timing_function: CompactEasing,
     pub(crate) animation: EffectAnimation,
@@ -208,7 +208,7 @@ impl PublishedEffect {
                     1.0,
                 ))),
                 timing_function: CompactEasing::of(easing),
-                keyframe_scope: None,
+                keyframe_scope: crate::css::style::tree::TreeScopeID::DOCUMENT,
                 animation: EffectAnimation::LaneTransition,
                 composite: FfiCompositeOperation::Replace,
             }),
@@ -320,7 +320,7 @@ impl EffectDescription {
         Self {
             identity,
             keyframe_set: None,
-            keyframe_scope: None,
+            keyframe_scope: crate::css::style::tree::TreeScopeID::DOCUMENT,
             timing_function: CompactEasing::Linear,
             animation: EffectAnimation::Unassociated,
             composite: FfiCompositeOperation::Replace,

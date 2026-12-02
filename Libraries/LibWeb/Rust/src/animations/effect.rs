@@ -290,13 +290,13 @@ impl AnimationEffectRecord {
     }
 
     pub(crate) fn set_keyframes(&mut self, keyframes: Option<Arc<KeyframeSet>>) {
-        self.set_scoped_keyframes(keyframes, None);
+        self.set_scoped_keyframes(keyframes, crate::css::style::tree::TreeScopeID::DOCUMENT);
     }
 
     pub(crate) fn set_scoped_keyframes(
         &mut self,
         keyframes: Option<Arc<KeyframeSet>>,
-        scope: Option<crate::css::style::tree::TreeScopeID>,
+        scope: crate::css::style::tree::TreeScopeID,
     ) {
         let description = self.describe();
         description.keyframe_set = keyframes;

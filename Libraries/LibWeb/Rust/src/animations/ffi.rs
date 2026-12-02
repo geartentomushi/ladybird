@@ -1022,7 +1022,7 @@ unsafe fn set_effect_keyframes(effect: &EffectHandle, keyframes: *const c_void, 
         return false;
     }
     let keyframes = keyframes.cast::<KeyframeSet>();
-    let scope = (!keyframes.is_null()).then_some(crate::css::style::tree::TreeScopeID(scope));
+    let scope = crate::css::style::tree::TreeScopeID(scope);
     {
         let record = effect.borrow();
         let current = record.keyframes().map_or(std::ptr::null(), Arc::as_ptr);
