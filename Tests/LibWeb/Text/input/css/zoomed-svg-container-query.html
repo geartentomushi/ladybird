@@ -1,0 +1,17 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<style>
+    svg { container-type: inline-size; height: 20px; zoom: 2; }
+    @container (width >= 100px) { rect { --matched: yes; } }
+</style>
+<svg><rect width="10" height="10"/></svg>
+<script>
+    test(() => {
+        const container = document.querySelector("svg");
+        for (const width of [99, 100, 101]) {
+            container.style.width = `${width}px`;
+            const matches = !!getComputedStyle(container.firstElementChild).getPropertyValue("--matched");
+            println(`${width}px: ${matches}`);
+        }
+    });
+</script>

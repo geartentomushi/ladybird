@@ -623,9 +623,14 @@ impl RetainedState {
             };
             // https://drafts.csswg.org/css-viewport/#effective-zoom
             // Resolve the whole query value in CSS pixels and convert the result to layout pixels for comparison.
-            let layout_zoom =
-                |view: computed::StyleRecordView<'_>| f64::from(view.payloads.inherited_values().effective_zoom());
-            let zoom = layout_zoom(view);
+            let layout_zoom = |node, view: computed::StyleRecordView<'_>| {
+                if self.projection.adjustment_facts(node) & bridge::element_adjustment_fact::IS_SVG_ELEMENT != 0 {
+                    1.0
+                } else {
+                    f64::from(view.payloads.inherited_values().effective_zoom())
+                }
+            };
+            let zoom = layout_zoom(candidate, view);
             let root_zoom = root_font.map_or(
                 self.document_style_computation_inputs.root_effective_zoom,
                 super::pipeline::compute::RootFontInputs::effective_zoom,
@@ -646,7 +651,7 @@ impl RetainedState {
                 let zoom = records
                     .query_row(node)
                     .and_then(|row| records.record_view(node, row))
-                    .map_or(1.0, layout_zoom);
+                    .map_or(1.0, |view| layout_zoom(node, view));
                 basis.basis / zoom
             };
             let [width_basis, height_basis] = bases.width_and_height();
