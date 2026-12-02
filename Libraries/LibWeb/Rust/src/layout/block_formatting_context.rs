@@ -2615,6 +2615,17 @@ impl<'pass> BlockFormattingContext<'pass> {
         bands[Self::band_index_at(&bands, block_offset)]
     }
 
+    fn line_wrap_bands_at_or_below(&self, block_offset: CssPixels) -> Option<Box<SmallVec<[FloatBand; 4]>>> {
+        let bands = self.line_wrap_bands.borrow();
+        let bands = bands.as_ref()?;
+        let first = bands.partition_point(|band| band.block_start <= block_offset) - 1;
+        let remaining = &bands[first..];
+        if remaining.len() == 1 && remaining[0].left_intrusion.is_none() && remaining[0].right_intrusion.is_none() {
+            return None;
+        }
+        Some(Box::new(SmallVec::from_slice(remaining)))
+    }
+
     fn note_float_read_from(&self, block_position_in_root: CssPixels) {
         let reads = self.float_reads.get();
         self.float_reads.set(FloatReads {
@@ -4873,7 +4884,9 @@ impl<'pass> BlockFormattingContext<'pass> {
                 inline_space_used_before_children_formatted = if has_independent_formatting_context {
                     self.intrusion_by_floats_into_rect(rect.into(), marker_block_offset, marker_block_offset)
                 } else {
-                    marker_wrap_bands = self.line_wrap_bands.borrow().clone().map(|bands| (rect, bands));
+                    if facts.children_are_inline() {
+                        marker_wrap_bands = self.line_wrap_bands_at_or_below(rect.y).map(|bands| (rect, bands));
+                    }
                     self.line_wrapping_intrusions(rect.into(), marker_block_offset, marker_block_offset)
                 };
                 if box_opens_top_margin_group {

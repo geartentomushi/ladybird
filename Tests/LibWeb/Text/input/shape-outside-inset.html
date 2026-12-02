@@ -23,6 +23,7 @@
     #outside-marker i { shape-outside: inset(0 80px 0 0); }
     #outside-marker ul { margin: 0; padding: 0; }
     #outside-marker li::marker { content: "M"; }
+    #outside-marker .spacer { height: 100px; }
     .retry-cache .early-float { height: 10px; }
     .retry-cache .spacer { height: 10px; }
     .retry-cache .plain-float { width: 200px; height: 5px; }
@@ -37,7 +38,7 @@
 <section id="rounded"><i></i><b></b></section>
 <section id="inline-float"><i></i><b></b><i></i></section>
 <section id="inline-float-opposite"><i></i><b></b><i></i></section>
-<section id="outside-marker"><i></i><ul><li><b></b></li></ul></section>
+<section id="outside-marker"><i></i><ul><li><b></b></li><li class="spacer" aria-hidden="true"></li><li><b></b></li></ul></section>
 <section class="retry-cache"><i class="early-float"></i><div class="spacer"></div><i class="plain-float"></i><div><b></b></div></section>
 <script>
     test(() => {
@@ -74,10 +75,13 @@
         println(`Opposite float after inline content: ${top(oppositeFloat, oppositeFloat.querySelector("i + b + i"))}`);
         println(`Inline content between floats: ${offsets(oppositeFloat, "left")}`);
 
-        const listItem = document.querySelector("#outside-marker li");
-        const marker = internals.dumpLayoutTree(listItem).match(/ListItemMarkerBox .* at \[(-?[\d.]+),[^\]]+\] \[0\+0\+0 ([\d.]+)/);
-        const markerRight = Number(marker[1]) + Number(marker[2]);
-        println(`Outside marker follows inset: ${Math.abs(markerRight - rect(listItem.querySelector("b")).left) <= 1}`);
+        const markerFollowsLine = item => {
+            const marker = internals.dumpLayoutTree(item).match(/ListItemMarkerBox .* at \[(-?[\d.]+),[^\]]+\] \[0\+0\+0 ([\d.]+)/);
+            const markerRight = Number(marker[1]) + Number(marker[2]);
+            return Math.abs(markerRight - rect(item.querySelector("b")).left) <= 1;
+        };
+        println(`Outside marker follows inset: ${markerFollowsLine(document.querySelector("#outside-marker li:first-child"))}`);
+        println(`Outside marker below inset follows unshifted line: ${markerFollowsLine(document.querySelector("#outside-marker li:last-child"))}`);
 
         const retryCache = document.querySelector(".retry-cache");
         const lineTop = section => {

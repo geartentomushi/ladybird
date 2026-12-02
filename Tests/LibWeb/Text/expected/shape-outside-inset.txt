@@ -15,4 +15,5 @@ Inline content beside first float: 20
 Opposite float after inline content: 0
 Inline content between floats: 20
 Outside marker follows inset: true
+Outside marker below inset follows unshifted line: true
 Retry below an earlier shape (original, toggled, fresh): 20,20,20
