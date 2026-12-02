@@ -1,21 +1,22 @@
 <!DOCTYPE html>
 <script src="../include.js"></script>
 <style>
-    body { counter-reset: n 9; font: 20px monospace; }
+    body { counter-reset: n 9; }
     #increment { counter-increment: n 100; }
-    #inside, #outside, #reference { display: inline-block; }
+    #inside, #outside { display: inline-block; }
     #inside::before, #outside::before { content: counter(n); }
 </style>
 <section id="scope">
     <span id="increment"></span><span id="inside"></span>
 </section>
 <span id="outside"></span>
-<span id="reference">9</span>
 <script>
     test(() => {
-        const oneDigit = element => element.offsetWidth === reference.offsetWidth;
+        function counterValue(element) {
+            return internals.dumpLayoutTree(element).match(/^\s*"([0-9]+)"$/m)?.[1];
+        }
         function check() {
-            println(`Inside one digit: ${oneDigit(inside)}; outside one digit: ${oneDigit(outside)}`);
+            println(`Inside: ${counterValue(inside)}; outside: ${counterValue(outside)}`);
         }
         check();
         scope.style.contain = "style";
