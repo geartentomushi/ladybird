@@ -1015,8 +1015,12 @@ impl<'builder, 'context> LineBuilder<'builder, 'context> {
         }
         let mut line = self.line_mut(line_index);
         let inline_offset = line.inline_length + leading_edges;
+        let fragments_before = line.fragments.len();
         match line.inline_box_struts.iter_mut().find(|strut| strut.box_ == box_) {
-            Some(strut) => strut.inline_offset = inline_offset,
+            Some(strut) => {
+                strut.inline_offset = inline_offset;
+                strut.fragments_before = fragments_before;
+            }
             None => line.add_inline_box_strut(box_, leading_edges),
         }
     }

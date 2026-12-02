@@ -50,6 +50,7 @@ pub(crate) struct InlineBoxBaseline {
 pub(crate) struct InlineBoxStrut {
     pub(crate) box_: Node,
     pub(crate) inline_offset: CssPixels,
+    pub(super) fragments_before: usize,
 }
 
 /// What text-overflow elided from the end of a line.
@@ -579,6 +580,7 @@ impl LineBoxData {
         self.inline_box_struts.push(InlineBoxStrut {
             box_,
             inline_offset: self.record.inline_length + leading_edges,
+            fragments_before: self.fragments.len(),
         });
     }
 
@@ -614,6 +616,12 @@ impl LineBoxData {
             // Removing a zero-width fragment changes the fragment count without moving placed markers.
             if changes_inline_size {
                 marker.inline_offset = marker.inline_offset.min(inline_end);
+            }
+        }
+        for strut in &mut self.inline_box_struts {
+            if strut.fragments_before > fragment_index {
+                strut.inline_offset -= advance;
+                strut.fragments_before -= usize::from(removed_fragment);
             }
         }
     }
