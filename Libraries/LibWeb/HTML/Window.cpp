@@ -1996,7 +1996,7 @@ void Window::scroll(ScrollToOptions const& options, GC::Ptr<WebIDL::Promise> pro
 
     // 10. If position is the same as the viewport’s current scroll position, and the viewport does not have an ongoing
     //     smooth scroll, return a resolved Promise and abort the remaining steps.
-    if (position == viewport_rect.location()) {
+    if (position == viewport_rect.location() && !navigable->viewport_has_ongoing_smooth_scroll()) {
         TemporaryExecutionContext temporary_execution_context { relevant_settings_object() };
         if (promise)
             WebIDL::resolve_promise(*promise);

@@ -7928,6 +7928,14 @@ bool LocalNavigable::scroll_viewport_by_delta(CSSPixelPoint delta, Bindings::Scr
 }
 
 // https://drafts.csswg.org/cssom-view/#viewport-perform-a-scroll
+bool LocalNavigable::viewport_has_ongoing_smooth_scroll() const
+{
+    auto document = active_document();
+    if (!document)
+        return false;
+    return in_flight_scroll_for(Web::AsyncScrollNodeStableID { .node_id = document->unique_id(), .kind = Web::AsyncScrollNodeKind::Viewport }).has_value();
+}
+
 GC::Ref<WebIDL::Promise> LocalNavigable::perform_a_scroll_of_the_viewport(CSSPixelPoint position, Bindings::ScrollBehavior behavior, ScrollTrigger trigger, Optional<CSSPixelPoint> relative_displacement, Painting::ScrollKind scroll_kind, Compositing::ScrollAnimationKind animation_kind)
 {
     // 1. Let doc be the viewport’s associated Document.
