@@ -683,6 +683,7 @@ public:
         Normal,
         OnlyIfNeeded,
         StopAtDisplayNone,
+        Focusability,
     };
     bool update_style_for_element(AbstractElement const&);
     bool update_style_for_element(AbstractElement const&, StyleUpdateMode);

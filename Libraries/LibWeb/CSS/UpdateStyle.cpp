@@ -780,6 +780,23 @@ static bool update_style_for_element(Layout::BegunRead const& read, DOM::Documen
         return false;
     document.ensure_style_engine_tracks_tree();
 
+    bool const reads_focusability = mode == StyleUpdateMode::Focusability;
+    if (reads_focusability)
+        mode = StyleUpdateMode::StopAtDisplayNone;
+    auto focusability_depends_on_stale_layout = [&] {
+        if (!reads_focusability || document.is_running_update_layout() || document.layout_is_up_to_date())
+            return false;
+        for (auto const* ancestor = &abstract_element.element(); ancestor; ancestor = ancestor->element_to_inherit_style_from({}).ptr()) {
+            if (ancestor->style_depends_on_size_container_query())
+                return true;
+        }
+        return false;
+    };
+    auto update_layout_and_read_style = [&] {
+        document.update_layout(DOM::UpdateLayoutReason::ElementFocusability);
+        return update_style_for_element(read, document, abstract_element, mode);
+    };
+
     // OPTIMIZATION: When nothing style-related is pending anywhere that could affect this document, nothing below
     //               runs a style update, and the scan of the inheritance chain answers the read directly where the
     //               chain has style throughout, or a display:none element stops the read above every element without.
@@ -790,8 +807,11 @@ static bool update_style_for_element(Layout::BegunRead const& read, DOM::Documen
         && embedding_document_chain_has_no_pending_style_or_layout_work(document)) {
         StyleReactionApplication application { read, document };
         auto answer = StyleEngineFFI::style_engine_read_settled_inheritance_chain(document.style_computer().style_engine().host(), &read, &application, first_element_of_inheritance_chain(abstract_element), static_cast<StyleEngineFFI::FfiStyleUpdateMode>(mode));
-        if (answer != StyleEngineFFI::FfiTargetedStyleAnswer::NeedsStyleUpdate)
+        if (answer != StyleEngineFFI::FfiTargetedStyleAnswer::NeedsStyleUpdate) {
+            if (focusability_depends_on_stale_layout())
+                return update_layout_and_read_style();
             return answer_style_read(abstract_element, answer);
+        }
     }
 
     // A read of an element in a display:none subtree may be answered by the children waiting to arrive there.
@@ -800,7 +820,8 @@ static bool update_style_for_element(Layout::BegunRead const& read, DOM::Documen
         && read_element.has_inclusive_ancestor_with_display_none_ignoring_animations();
     take_in_and_publish_pending_style_arrivals(document, read_may_need_waiting_children ? HiddenChildArrivals::TakeIn : HiddenChildArrivals::MayWait, read);
     document.update_highlight_style_observability();
-    StyleUpdateScope style_update_scope { document.style_computer() };
+    Optional<StyleUpdateScope> style_update_scope;
+    style_update_scope.emplace(document.style_computer());
     // Refresh computed properties for an abstract element. An ordinary read first consumes the complete exact
     // reaction batch. A reentrant layout read leaves that transaction untouched and walks the flat-tree inheritance
     // chain, re-cascading from the rootmost stale element on the path back down to the target.
@@ -880,8 +901,13 @@ static bool update_style_for_element(Layout::BegunRead const& read, DOM::Documen
         auto const& style = abstract_element.installed_style();
         // NB: An element moved below a display:none element holds the record it had where it stood.
         if (style && !has_flag(style.dependency_flags(), StyleRecordDependencyFlag::InDisplayNoneSubtree)
-            && !abstract_element.element().has_inclusive_ancestor_with_display_none_ignoring_animations())
+            && !abstract_element.element().has_inclusive_ancestor_with_display_none_ignoring_animations()) {
+            if (focusability_depends_on_stale_layout()) {
+                style_update_scope.clear();
+                return update_layout_and_read_style();
+            }
             return true;
+        }
     }
 
     auto read_inheritance_chain = [&] {
@@ -906,6 +932,10 @@ static bool update_style_for_element(Layout::BegunRead const& read, DOM::Documen
         }
         update_style(read, document, RecordedStyleUpdate { DocumentWithoutBrowsingContext::Update });
         answer = read_inheritance_chain();
+    }
+    if (focusability_depends_on_stale_layout()) {
+        style_update_scope.clear();
+        return update_layout_and_read_style();
     }
     return answer_style_read(abstract_element, answer);
 }
