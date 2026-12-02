@@ -2608,7 +2608,7 @@ impl RetainedState {
             sibling_positions: _,
             // Too many only walk more, and an element's identity is used again.
             containers_counted_by_style_queries: _,
-            containers_read_by_attr_style_queries: _,
+            containers_read_by_attr_style_queries,
             // Dropped in `forget_departed_elements` when a relation holds a departed element.
             // Scratch of one transaction.
             // Not keyed by style node.
@@ -2664,6 +2664,10 @@ impl RetainedState {
             });
         }
         size_container_queries.retire(node);
+        containers_read_by_attr_style_queries
+            .lock()
+            .expect("the attr() containers are never held across a panic")
+            .remove(&node);
         if backing_elements.contains_key(&node) {
             backing_elements.remove(&node);
         }

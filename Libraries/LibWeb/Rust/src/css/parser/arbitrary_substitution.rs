@@ -347,8 +347,8 @@ pub(crate) fn collect_arbitrary_substitution_function_presence(
     Ok(())
 }
 
-/// The attribute names the `attr()`s a document holds can read, ASCII-lowercased, or every name
-/// once one computes its name. The document's host copies an attribute's value text only for names
+/// The attribute names that `attr()`s can read, or every name when the reads are not statically known.
+/// The document's host uses ASCII-lowercased names and copies an attribute's value text only for names
 /// a selector or this set can read, and backfills its elements when the set grows.
 #[derive(Default)]
 pub(crate) struct AttrNamesRead {
@@ -365,17 +365,38 @@ impl AttrNamesRead {
 
     /// Whether an `attr()` may read an attribute with this local name.
     pub(crate) fn may_read(&self, local_name: &[u16]) -> bool {
-        self.any_name || self.names.contains(ascii_lowercase(local_name).as_slice())
+        self.may_read_with_case(local_name, true)
+    }
+
+    pub(crate) fn may_read_with_case(&self, local_name: &[u16], ascii_case_insensitive: bool) -> bool {
+        self.any_name
+            || if ascii_case_insensitive {
+                self.names.contains(ascii_lowercase(local_name).as_slice())
+            } else {
+                self.names.contains(local_name)
+            }
     }
 
     /// Record what the `attr()` functions of a declared value can read.
     pub(crate) fn note(&mut self, values: &[ComponentValue]) {
+        self.note_with_case(values, true);
+    }
+
+    pub(crate) fn note_with_case(&mut self, values: &[ComponentValue], ascii_case_insensitive: bool) {
+        if self.any_name {
+            return;
+        }
         let mut names = Vec::new();
         let mut any_name = false;
         collect_attr_names_read(values, &mut names, &mut any_name);
         let mut grew = any_name && !self.any_name;
         self.any_name |= any_name;
         for name in names {
+            let name = if ascii_case_insensitive {
+                ascii_lowercase(name)
+            } else {
+                name.to_vec()
+            };
             grew |= self.names.insert(name.into_boxed_slice());
         }
         if grew {
@@ -413,7 +434,7 @@ fn ascii_lowercase(text: &[u16]) -> Vec<u16> {
 
 // https://drafts.csswg.org/css-values-5/#attr-notation
 // attr( <attr-name> <attr-type>? , <declaration-value>?), where <attr-name> = [ <ident-token>? '|' ]? <ident-token>
-fn collect_attr_names_read(values: &[ComponentValue], names: &mut Vec<Vec<u16>>, any_name: &mut bool) {
+fn collect_attr_names_read<'a>(values: &'a [ComponentValue], names: &mut Vec<&'a [u16]>, any_name: &mut bool) {
     for value in values {
         let nested = match &value.kind {
             ComponentKind::Function { name, values } => {
@@ -430,7 +451,7 @@ fn collect_attr_names_read(values: &[ComponentValue], names: &mut Vec<Vec<u16>>,
                         local = values.get(position + 1).and_then(ComponentValue::ident);
                     }
                     match local {
-                        Some(local) => names.push(ascii_lowercase(local)),
+                        Some(local) => names.push(local),
                         // A name that substitution computes can be any name.
                         None => *any_name = true,
                     }
@@ -459,8 +480,8 @@ pub(crate) fn declaration_value_is_valid(values: &[ComponentValue]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{
-        SubstitutionFunctionsPresence, collect_arbitrary_substitution_function_presence, collect_attr_names_read,
-        declaration_value_is_valid,
+        AttrNamesRead, SubstitutionFunctionsPresence, ascii_lowercase,
+        collect_arbitrary_substitution_function_presence, collect_attr_names_read, declaration_value_is_valid,
     };
     use crate::css::css_tokenizer::tokenize_for_parser;
     use crate::css::parser::component_value::consume_a_list_of_component_values;
@@ -471,9 +492,24 @@ mod tests {
         let mut any_name = false;
         collect_attr_names_read(&values, &mut names, &mut any_name);
         (
-            names.iter().map(|name| String::from_utf16_lossy(name)).collect(),
+            names
+                .iter()
+                .map(|name| String::from_utf16_lossy(&ascii_lowercase(name)))
+                .collect(),
             any_name,
         )
+    }
+
+    #[test]
+    fn attr_dependencies_respect_case_and_keep_unknown_reads() {
+        let mut names = AttrNamesRead::default();
+        let values = consume_a_list_of_component_values(tokenize_for_parser(b"attr(viewBox)")).unwrap();
+        names.note_with_case(&values, false);
+        assert!(names.may_read_with_case(&"viewBox".encode_utf16().collect::<Vec<_>>(), false));
+        assert!(!names.may_read_with_case(&"viewbox".encode_utf16().collect::<Vec<_>>(), false));
+        let values = consume_a_list_of_component_values(tokenize_for_parser(b"attr(data-foo var(--syntax))")).unwrap();
+        names.note_with_case(&values, false);
+        assert!(names.may_read_with_case(&"data-other".encode_utf16().collect::<Vec<_>>(), false));
     }
 
     #[test]

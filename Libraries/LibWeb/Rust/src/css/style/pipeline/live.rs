@@ -1220,7 +1220,7 @@ impl Live {
                             for reader in readers {
                                 self.hints.add(reader, RESTYLE_SELF);
                             }
-                            if Self::attribute_is_read_by_style_query(state, node) {
+                            if Self::attribute_is_read_by_style_query(state, node, name) {
                                 self.hints.add(node, CONTAINERS_MOVED);
                             }
                         }
@@ -1835,7 +1835,7 @@ impl Live {
                         .into_iter()
                         .all(|name| name.is_none() || untested(Trigger::Attribute(name)))
                         && self.attribute_readers(state, node).next().is_none()
-                        && !Self::attribute_is_read_by_style_query(state, node)
+                        && !Self::attribute_is_read_by_style_query(state, node, name)
                 }
                 LocalFeatureKey::CustomState(custom_state) => untested(Trigger::CustomState(custom_state)),
                 LocalFeatureKey::Emptiness => untested(Trigger::Emptiness),
@@ -1874,12 +1874,21 @@ impl Live {
             })
     }
 
-    fn attribute_is_read_by_style_query(state: &RetainedState, node: StyleNodeID) -> bool {
+    fn attribute_is_read_by_style_query(state: &RetainedState, node: StyleNodeID, name: StyleAtomID) -> bool {
+        let Some(name) = state.projection.attribute_substitution_name(name) else {
+            return false;
+        };
+        let insensitive = !state.html_element_namespace.is_none()
+            && state
+                .projection
+                .facts(node)
+                .is_some_and(|facts| facts.namespace() == state.html_element_namespace);
         state
             .containers_read_by_attr_style_queries
             .lock()
             .expect("the attr() containers are never held across a panic")
-            .contains(&node)
+            .get(&node)
+            .is_some_and(|reads| reads.may_read_with_case(name, insensitive))
     }
 
     /// Note the elements that moved among their siblings within a parent, which leave where they

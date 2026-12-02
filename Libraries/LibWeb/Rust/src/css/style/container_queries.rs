@@ -617,6 +617,7 @@ impl RetainedState {
             }
             let read_sibling_position = std::cell::Cell::new(false);
             let mut attributes = None;
+            let mut attribute_reads = crate::css::parser::arbitrary_substitution::AttrNamesRead::default();
             let tree_counting = || {
                 read_sibling_position.set(true);
                 self.sibling_position(candidate)
@@ -755,6 +756,7 @@ impl RetainedState {
                                 self.html_element_namespace,
                             )
                         });
+                        feature.note_attr_names(&mut attribute_reads, attributes.names_are_ascii_case_insensitive);
                         Some((
                             attributes.attributes.as_slice(),
                             attributes.names_are_ascii_case_insensitive,
@@ -779,7 +781,9 @@ impl RetainedState {
                 self.containers_read_by_attr_style_queries
                     .lock()
                     .expect("the attr() containers are never held across a panic")
-                    .insert(candidate);
+                    .entry(candidate)
+                    .or_default()
+                    .include(&attribute_reads);
             }
             // NB: Its siblings moving is what moves the answer, as for a record reading its own place.
             if read_sibling_position.get() {

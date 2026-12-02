@@ -483,6 +483,10 @@ impl StyleFeature {
         });
         presence.attr
     }
+
+    pub(crate) fn note_attr_names(&self, names: &mut super::arbitrary_substitution::AttrNamesRead, insensitive: bool) {
+        self.for_each_value(|values| names.note_with_case(values, insensitive));
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
