@@ -3737,7 +3737,9 @@ void LocalNavigable::begin_navigation(PreparedNavigation navigation)
             WebDriver::BiDi::navigation_event(*this, "browsingContext.navigationFailed"sv, navigation_id, url);
 
         // AD-HOC: Step 15 set navigable's is delaying load events, and nothing else would unset it for this navigation.
-        stop_delaying_load_events_for_navigation(navigation_id);
+        //         The traversal supersedes it, so navigable stops delaying once the traversal's document is active,
+        //         rather than now, while a navigation waiting for the reload or the traversal itself still holds it.
+        m_ongoing_history_traversal_superseded_a_navigation = true;
 
         // 2. Return.
         return;
