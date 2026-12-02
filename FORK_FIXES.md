@@ -223,6 +223,11 @@ Status tags:
 - **Why it existed**: Top-layer planning only checked `display: none` on flat-tree ancestors, not `content-visibility` skipping, and ancestor style/slot/move changes did not trigger a top-layer viewport replan.
 - **Fix**: Extended `has_unrendered_flat_tree_ancestor()` in the Rust layout planner to skip top-layer elements under `content-visibility: hidden` or irrelevant `content-visibility: auto` ancestors, updated flat-tree top-layer relevancy and viewport proximity checks in `Element`, and re-evaluated open top-layer elements in `Document::process_pending_top_layer_layout_changes()`.
 
+### [PR #85](https://github.com/geartentomushi/ladybird/pull/85) — Force layout for `checkVisibility()` inside skipped `content-visibility: auto` subtrees *(Active)*
+- **Issue**: `Element.checkVisibility()` returned `false` by default for elements inside offscreen or nested `content-visibility: auto` containers, even when `{ contentVisibilityAuto: true }` was not requested.
+- **Why it existed**: `Element::check_visibility()` checked for an associated layout box before forcing layout through skipped `content-visibility: auto` ancestors, so skipped descendants had no layout node and failed step 1.
+- **Fix**: Wired `ScopedForcedContentVisibilityLayout` into `Element::check_visibility()` when an element lacks a committed box (with a fast-path return for `content-visibility: hidden` ancestors), so skipped `content-visibility: auto` descendants still resolve their boxes and CSS visibility while `{ contentVisibilityAuto: true }` continues to report `false`.
+
 ### Commits `4168eb6fca` & `5617099320` — Test coverage for WebKit clip and font-feature aliases *(Active)*
 - **Issue**: Needed regression coverage to ensure `-webkit-background-clip` and `-webkit-font-feature-settings` aliases render properly.
 - **Why it existed**: Alias rendering behavior lacked dedicated ref/text tests.
