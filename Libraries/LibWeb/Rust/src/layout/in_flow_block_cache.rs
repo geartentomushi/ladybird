@@ -85,7 +85,7 @@ pub(super) struct FloatsReadByContents {
     /// where they read them.
     pub(super) read_before_top_margins_settled: bool,
     pub(super) read_start_from_border_box: Option<CssPixels>,
-    pub(super) floats_in_reach: smallvec::SmallVec<[block_formatting_context::FloatInReach; 1]>,
+    pub(super) floats_in_reach: Box<[block_formatting_context::FloatInReach]>,
 }
 
 /// What the layout of an in-flow block container leaves behind for its parent, apart from the flow position it started
@@ -143,7 +143,18 @@ impl InFlowBlockCacheStore {
                     shallow
                         + entry.baselines.heap_size(sizer)
                         + crate::heap_size::vec_bytes(&entry.floats_placed_by_contents)
-                        + crate::heap_size::small_vec_bytes(&entry.floats_read_by_contents.floats_in_reach)
+                        + std::mem::size_of_val(&*entry.floats_read_by_contents.floats_in_reach)
+                        + entry
+                            .floats_placed_by_contents
+                            .iter()
+                            .map(|float| float.shape_heap_size(sizer))
+                            .sum::<usize>()
+                        + entry
+                            .floats_read_by_contents
+                            .floats_in_reach
+                            .iter()
+                            .map(|float| float.shape_heap_size(sizer))
+                            .sum::<usize>()
                 })
                 .sum()
         })

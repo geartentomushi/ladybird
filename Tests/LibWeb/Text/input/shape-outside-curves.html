@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<script src="include.js"></script>
+<style>
+    section { display: flow-root; width: 240px; font: 16px/20px sans-serif; }
+    i { float: left; width: 100px; height: 100px; }
+    b { display: inline-block; width: 10px; height: 20px; vertical-align: top; }
+    #circle i { shape-outside: circle(50%); }
+    #ellipse { text-align: right; }
+    #ellipse i { float: right; shape-outside: ellipse(40px 50% at 60px 50%); }
+    #inset i { shape-outside: inset(0 round 50px 0 50px 0); }
+    #clipped i { shape-outside: circle(25px at 125px 0); }
+    #zero i { shape-outside: circle(0); }
+    #placement i:first-child { shape-outside: ellipse(30px 40px); }
+    #placement div { clear: both; }
+</style>
+<section id="circle"><i></i><b></b><br><b></b><br><b></b><br><b></b><br><b></b><br><b></b></section>
+<section id="ellipse"><i></i><b></b><br><b></b><br><b></b><br><b></b><br><b></b><br><b></b></section>
+<section id="inset"><i></i><b></b><br><b></b><br><b></b><br><b></b><br><b></b><br><b></b></section>
+<section id="clipped"><i></i><b></b><br><b></b><br><b></b></section>
+<section id="zero"><i></i><b></b><br><b></b><br><b></b></section>
+<section id="placement"><i></i><i></i><div></div></section>
+<script>
+    test(() => {
+        const rect = element => element.getBoundingClientRect();
+        for (const id of ["circle", "ellipse", "inset", "clipped", "zero"]) {
+            const section = document.getElementById(id);
+            const bounds = rect(section);
+            const offsets = Array.from(section.querySelectorAll("b"), marker =>
+                Math.round(id === "ellipse" ? bounds.right - rect(marker).right : rect(marker).left - bounds.left));
+            println(`${id}: ${offsets}`);
+        }
+        const placement = document.getElementById("placement");
+        println(`Second float: ${rect(placement.querySelector("i + i")).left - rect(placement).left}`);
+        println(`Clearance: ${rect(placement.querySelector("div")).top - rect(placement).top}`);
+    });
+</script>

@@ -17,7 +17,7 @@ use crate::painting::{paintable_geometry, style_queries};
 use libgfx_rust::path::Path;
 use libgfx_rust::{FloatPoint, FloatSize, WindingRule};
 
-pub(super) mod basic_shape_kind {
+pub(crate) mod basic_shape_kind {
     pub const INSET: u8 = 0;
     pub const CIRCLE: u8 = 3;
     pub const ELLIPSE: u8 = 4;
@@ -137,10 +137,23 @@ pub(crate) fn resolve_circle_size(
     center: CssPixelPoint,
     reference_box: CssPixelRect,
 ) -> CssPixels {
+    let radius = resolve_circle_radius(radius, center, reference_box);
+    if radius == CssPixels::default() {
+        CssPixels::from_raw(1)
+    } else {
+        radius
+    }
+}
+
+pub(crate) fn resolve_circle_radius(
+    radius: &StyleValueData,
+    center: CssPixelPoint,
+    reference_box: CssPixelRect,
+) -> CssPixels {
     let components = radial_size_components(radius);
     assert!(components.len() == 1);
     let component = &components[0];
-    let resolved_size = if component.is_extent {
+    if component.is_extent {
         match component.extent {
             radial_extent::CLOSEST_SIDE => {
                 let side_distances = side_shape(center, reference_box, true);
@@ -164,11 +177,7 @@ pub(crate) fn resolve_circle_size(
                 .to_float()
                 .max(0.0),
         )
-    };
-    if resolved_size == CssPixels::from_raw(0) {
-        return CssPixels::from_raw(1);
     }
-    resolved_size
 }
 
 fn ellipse_corner_shape(center: CssPixelPoint, reference_box: CssPixelRect, take_farthest: bool) -> CssPixelSize {
@@ -197,6 +206,24 @@ pub(crate) fn resolve_ellipse_size(
     center: CssPixelPoint,
     reference_box: CssPixelRect,
 ) -> CssPixelSize {
+    let resolved_size = resolve_ellipse_radii(radius, center, reference_box);
+    let zero = CssPixels::from_raw(0);
+    let arbitrary_small_number = CssPixels::from_raw(1);
+    let arbitrary_large_number = CssPixels::from_raw(i32::MAX);
+    if resolved_size.width <= zero {
+        return CssPixelSize::new(arbitrary_small_number, arbitrary_large_number);
+    }
+    if resolved_size.height <= zero {
+        return CssPixelSize::new(arbitrary_large_number, arbitrary_small_number);
+    }
+    resolved_size
+}
+
+pub(crate) fn resolve_ellipse_radii(
+    radius: &StyleValueData,
+    center: CssPixelPoint,
+    reference_box: CssPixelRect,
+) -> CssPixelSize {
     let components = radial_size_components(radius);
     assert!(components.len() == 1 || components.len() == 2);
     let resolve_component = |component: &RadialSizeComponent<'_>, reference_size: CssPixels| -> CssPixelSize {
@@ -213,20 +240,10 @@ pub(crate) fn resolve_ellipse_size(
             CssPixelSize::new(value, value)
         }
     };
-    let resolved_size = CssPixelSize::new(
+    CssPixelSize::new(
         resolve_component(&components[0], reference_box.width).width,
         resolve_component(components.last().unwrap(), reference_box.height).height,
-    );
-    let zero = CssPixels::from_raw(0);
-    let arbitrary_small_number = CssPixels::from_raw(1);
-    let arbitrary_large_number = CssPixels::from_raw(i32::MAX);
-    if resolved_size.width <= zero {
-        return CssPixelSize::new(arbitrary_small_number, arbitrary_large_number);
-    }
-    if resolved_size.height <= zero {
-        return CssPixelSize::new(arbitrary_large_number, arbitrary_small_number);
-    }
-    resolved_size
+    )
 }
 
 pub(crate) fn position_resolved(position: Option<&StyleValueData>, rect: CssPixelRect) -> CssPixelPoint {

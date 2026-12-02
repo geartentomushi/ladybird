@@ -379,6 +379,16 @@ impl<'builder, 'context> LineBuilder<'builder, 'context> {
     }
 
     fn begin_new_line(&mut self, advance: bool, first_in_sequence: bool, forced: ForcedBreak) {
+        self.begin_new_line_for_width(advance, first_in_sequence, forced, None);
+    }
+
+    fn begin_new_line_for_width(
+        &mut self,
+        advance: bool,
+        first_in_sequence: bool,
+        forced: ForcedBreak,
+        next_size: Option<CssPixels>,
+    ) {
         let line_height = self.containing_style().line_height();
         if advance {
             let retrying_empty_line = forced == ForcedBreak::No
@@ -394,7 +404,19 @@ impl<'builder, 'context> LineBuilder<'builder, 'context> {
                 })
                 .flatten();
             if let Some(next) = next_band {
-                self.current_block_offset = next;
+                self.current_block_offset = if retrying_empty_line && let Some(width) = next_size {
+                    let previous_line = self.line_count() - 2;
+                    self.context()
+                        .line_wrap_offset_before_boundary(
+                            self.current_block_offset,
+                            next,
+                            self.containing_style().line_height().max(self.float_fit_height()),
+                            width + self.line(previous_line).indent,
+                        )
+                        .unwrap_or(next)
+                } else {
+                    next
+                };
             } else if first_in_sequence {
                 if self.should_advance_to_last_line_box_block_end && self.line_count() > 1 {
                     let previous_line_end = self.line(self.line_count() - 2).physical_vertical_end();
@@ -489,7 +511,12 @@ impl<'builder, 'context> LineBuilder<'builder, 'context> {
         let mut break_count = 0usize;
         loop {
             self.push_line_box();
-            self.begin_new_line(true, break_count == 0, forced);
+            self.begin_new_line_for_width(
+                true,
+                break_count == 0,
+                forced,
+                if size_at.is_none() { next_size } else { None },
+            );
             break_count += 1;
             let line_height = self.containing_style().line_height();
             let current_line_block_size = self

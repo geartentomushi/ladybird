@@ -1,0 +1,16 @@
+<!DOCTYPE html>
+<script src="include.js"></script>
+<style>
+    section { display: flow-root; width: 200px; font: 1px/1px sans-serif; }
+    i { float: left; width: 100px; height: 100px; }
+    b { display: inline-block; vertical-align: top; width: 1px; height: 1px; margin-top: 20px; }
+</style>
+<section><i style="shape-outside: inset(20px round 20%)"></i><b></b></section>
+<section><i style="shape-outside: inset(20px round 20px)"></i><b></b></section>
+<script>
+    test(() => {
+        const offsets = Array.from(document.querySelectorAll("b"), marker =>
+            marker.getBoundingClientRect().left - marker.parentElement.getBoundingClientRect().left);
+        println(offsets[0] === offsets[1]);
+    });
+</script>
