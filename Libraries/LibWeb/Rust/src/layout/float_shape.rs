@@ -10,45 +10,55 @@ use super::{
 use crate::css::style_value::{BasicShapeData, RetainedStyleValueData, StyleValueData};
 use crate::painting::border_radii::{BorderRadii, normalize_border_radii_data};
 use crate::painting::visual_context::basic_shapes::{
-    basic_shape_kind, position_resolved, resolve_circle_radius, resolve_ellipse_radii,
+    basic_shape_device_path, basic_shape_kind, position_resolved, resolve_circle_radius, resolve_ellipse_radii,
 };
 use crate::painting::visual_context::node_values::border_radius_pair_of_value;
+use libgfx_rust::WindingRule;
+use libgfx_rust::path::{Path, PathProjection};
 use std::sync::Arc;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(super) struct Shape {
     pub(super) bounds: CssPixelRect,
-    curve: Option<Arc<Curve>>,
+    contour: Option<Arc<Contour>>,
 }
 
-#[derive(Debug, PartialEq, Eq)]
-struct Curve {
-    rect_from_bounds: CssPixelRect,
-    radii: BorderRadii,
+#[derive(Debug, PartialEq)]
+enum Contour {
+    Rounded {
+        rect_from_bounds: CssPixelRect,
+        radii: BorderRadii,
+    },
+    Path {
+        projection: PathProjection,
+        inline_origin_from_bounds: CssPixels,
+        block_origin_from_bounds: CssPixels,
+        retry_boundaries_from_bounds: Vec<CssPixels>,
+    },
 }
 
 impl Shape {
     pub(super) fn translated(&self, x: CssPixels, y: CssPixels) -> Self {
         Self {
             bounds: self.bounds.translated(x, y),
-            curve: self.curve.clone(),
+            contour: self.contour.clone(),
         }
     }
 
-    pub(super) fn is_curved(&self) -> bool {
-        self.curve.is_some()
+    pub(super) fn has_contour(&self) -> bool {
+        self.contour.is_some()
     }
 
     pub(super) fn heap_size(&self, sizer: &mut crate::heap_size::HeapSizer) -> usize {
-        self.curve.as_ref().map_or(0, |curve| sizer.arc_shallow(curve))
+        self.contour.as_ref().map_or(0, |contour| sizer.arc_shallow(contour))
     }
 
-    pub(super) fn curved_inline_edges(
+    pub(super) fn contour_inline_edges(
         &self,
         block_start: CssPixels,
         block_end: CssPixels,
     ) -> Option<(CssPixels, CssPixels)> {
-        let curve = self.curve.as_ref()?;
+        let contour = self.contour.as_deref()?;
         let bounds = self.bounds;
         if bounds.width < CssPixels::default()
             || bounds.height <= CssPixels::default()
@@ -60,8 +70,33 @@ impl Shape {
         }
         let start = block_start.max(bounds.y) - bounds.y;
         let end = block_end.max(block_start).min(bounds.bottom()) - bounds.y;
-        let rect = curve.rect_from_bounds;
-        let [tl_h, tl_v, tr_h, tr_v, br_h, br_v, bl_h, bl_v] = curve.radii.values;
+        let Contour::Rounded {
+            rect_from_bounds: rect,
+            radii,
+        } = contour
+        else {
+            let Contour::Path {
+                projection,
+                inline_origin_from_bounds,
+                block_origin_from_bounds,
+                ..
+            } = contour
+            else {
+                unreachable!();
+            };
+            let (left, right) = projection.inline_edges(
+                (-*inline_origin_from_bounds).to_double(),
+                (bounds.width - *inline_origin_from_bounds).to_double(),
+                (start - *block_origin_from_bounds).to_double(),
+                (end - *block_origin_from_bounds).to_double(),
+            )?;
+            let origin = bounds.x + *inline_origin_from_bounds;
+            return Some((
+                origin + CssPixels::nearest_value_for(left),
+                origin + CssPixels::nearest_value_for(right),
+            ));
+        };
+        let [tl_h, tl_v, tr_h, tr_v, br_h, br_v, bl_h, bl_v] = radii.values;
         let inset = |top_h: CssPixels, top_v: CssPixels, bottom_h: CssPixels, bottom_v: CssPixels| {
             let top_shoulder = rect.y + top_v;
             let bottom_shoulder = rect.bottom() - bottom_v;
@@ -78,19 +113,38 @@ impl Shape {
         (left <= right).then_some((left, right))
     }
 
-    pub(super) fn retry_boundaries(&self) -> [CssPixels; 6] {
-        let curve = self.curve.as_ref().unwrap();
-        let rect = curve.rect_from_bounds;
-        let [_, tl, _, tr, _, br, _, bl] = curve.radii.values;
+    pub(super) fn rounded_retry_boundaries(&self) -> Option<[CssPixels; 6]> {
+        let Contour::Rounded {
+            rect_from_bounds: rect,
+            radii,
+        } = self.contour.as_deref()?
+        else {
+            return None;
+        };
+        let [_, tl, _, tr, _, br, _, bl] = radii.values;
         let clamp = |at| (self.bounds.y + at).clamp(self.bounds.y, self.bounds.bottom());
-        [
+        Some([
             self.bounds.y,
             clamp(rect.y + tl),
             clamp(rect.y + tr),
             clamp(rect.bottom() - bl),
             clamp(rect.bottom() - br),
             self.bounds.bottom(),
-        ]
+        ])
+    }
+
+    pub(super) fn next_path_boundary_after(&self, block_offset: CssPixels) -> Option<CssPixels> {
+        let Contour::Path {
+            retry_boundaries_from_bounds: boundaries,
+            ..
+        } = self.contour.as_deref()?
+        else {
+            return None;
+        };
+        let offset = block_offset - self.bounds.y;
+        boundaries
+            .get(boundaries.partition_point(|&boundary| boundary <= offset))
+            .map(|&boundary| self.bounds.y + boundary)
     }
 }
 
@@ -111,14 +165,14 @@ mod tests {
     fn translated_shapes_share_the_retained_curve_allocation() {
         let shape = Shape {
             bounds: CssPixelRect::default(),
-            curve: Some(Arc::new(Curve {
+            contour: Some(Arc::new(Contour::Rounded {
                 rect_from_bounds: CssPixelRect::default(),
                 radii: BorderRadii::default(),
             })),
         };
         let translated = shape.translated(CssPixels::from_integer(10), CssPixels::default());
         let mut sizer = HeapSizer::default();
-        assert_eq!(shape.heap_size(&mut sizer), size_of::<Curve>() + 2 * size_of::<usize>());
+        assert_eq!(shape.heap_size(&mut sizer), size_of::<Contour>() + 2 * size_of::<usize>());
         assert_eq!(translated.heap_size(&mut sizer), 0);
     }
 }
@@ -223,6 +277,10 @@ pub(super) fn resolve_shape(
                 radii.values = [rx, ry, rx, ry, rx, ry, rx, ry];
                 CssPixelRect::new(center.x - rx, center.y - ry, rx + rx, ry + ry)
             }
+            basic_shape_kind::POLYGON | basic_shape_kind::PATH | basic_shape_kind::SHAPE => {
+                let (path, fill_rule) = basic_shape_device_path(shape, physical_reference, 1.0);
+                return Some(resolve_path_contour(path, fill_rule, rect, margin_box, frame));
+            }
             _ => return None,
         };
         rect = frame
@@ -231,20 +289,92 @@ pub(super) fn resolve_shape(
         radii = radii_in_frame(radii, frame);
     }
 
+    let bounds = clip_to_margin_box(rect, margin_box);
+    let contour = (radial || radii.has_any_radius()).then(|| {
+        Arc::new(Contour::Rounded {
+            rect_from_bounds: rect.translated(-bounds.x, -bounds.y),
+            radii,
+        })
+    });
+    Some(Shape { bounds, contour })
+}
+
+fn resolve_path_contour(
+    path: Path,
+    fill_rule: WindingRule,
+    reference_rect: CssPixelRect,
+    margin_box: CssPixelRect,
+    frame: geometry::Frame,
+) -> Shape {
+    let path = if frame.is_transposed() {
+        let inline_scale = if frame.horizontal_axis_is_reversed() { -1.0 } else { 1.0 };
+        let block_scale = if frame.vertical_axis_is_reversed() { -1.0 } else { 1.0 };
+        path.copy_transformed([
+            0.0,
+            block_scale,
+            inline_scale,
+            0.0,
+            if inline_scale < 0.0 {
+                reference_rect.width.to_float()
+            } else {
+                0.0
+            },
+            if block_scale < 0.0 {
+                reference_rect.height.to_float()
+            } else {
+                0.0
+            },
+        ])
+    } else {
+        path
+    };
+    let Some(projection) = PathProjection::new(&path, fill_rule) else {
+        return Shape {
+            bounds: CssPixelRect::default(),
+            contour: None,
+        };
+    };
+    let [left, top, right, bottom] = projection.bounds().map(CssPixels::nearest_value_for);
+    let bounds = clip_to_margin_box(
+        CssPixelRect::new(
+            reference_rect.x + left,
+            reference_rect.y + top,
+            right - left,
+            bottom - top,
+        ),
+        margin_box,
+    );
+    let inline_origin_from_bounds = reference_rect.x - bounds.x;
+    let block_origin_from_bounds = reference_rect.y - bounds.y;
+    let mut retry_boundaries_from_bounds = Vec::new();
+    if bounds.height > CssPixels::default() {
+        retry_boundaries_from_bounds.push(CssPixels::default());
+        retry_boundaries_from_bounds.extend(projection.block_boundaries().iter().filter_map(|&boundary| {
+            let offset = CssPixels::nearest_value_for(boundary) + block_origin_from_bounds;
+            (offset > CssPixels::default() && offset < bounds.height).then_some(offset)
+        }));
+        retry_boundaries_from_bounds.push(bounds.height);
+        retry_boundaries_from_bounds.dedup();
+    }
+    Shape {
+        bounds,
+        contour: Some(Arc::new(Contour::Path {
+            projection,
+            inline_origin_from_bounds,
+            block_origin_from_bounds,
+            retry_boundaries_from_bounds,
+        })),
+    }
+}
+
+fn clip_to_margin_box(rect: CssPixelRect, margin_box: CssPixelRect) -> CssPixelRect {
     // https://drafts.csswg.org/css-shapes-1/#shape-outside-property
     // A vertical edge still excludes inline content, unlike an empty or purely horizontal shape.
     let left = rect.x.max(margin_box.x);
     let right = rect.right().min(margin_box.right());
     let top = rect.y.max(margin_box.y);
     let bottom = rect.bottom().min(margin_box.bottom());
-    let bounds = CssPixelRect::new(left, top, right - left, bottom - top);
-    let curve = (radial || radii.has_any_radius()).then(|| {
-        Arc::new(Curve {
-            rect_from_bounds: rect.translated(-bounds.x, -bounds.y),
-            radii,
-        })
-    });
-    Some(Shape { bounds, curve })
+    CssPixelRect::new(left, top, right - left, bottom - top)
 }
 
 fn resolve(value: &RetainedStyleValueData, basis: CssPixels) -> CssPixels {

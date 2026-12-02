@@ -72,7 +72,7 @@ pub fn contains(geometry: &PathGeometry, x: f32, y: f32, fill_rule: WindingRule)
 
 /// Calls the callback with the segments that bound the fill: those of the path, and a line back
 /// to the start of every subpath that does not end there.
-fn for_each_filled_segment(geometry: &PathGeometry, mut callback: impl FnMut(Segment)) {
+pub(super) fn for_each_filled_segment(geometry: &PathGeometry, mut callback: impl FnMut(Segment)) {
     // The start of the subpath that is being walked, and where the walk is in it.
     let mut open_subpath: Option<(FloatPoint, FloatPoint)> = None;
     let close_open_subpath = |open_subpath: Option<(FloatPoint, FloatPoint)>, callback: &mut dyn FnMut(Segment)| {
@@ -179,7 +179,7 @@ fn monotonic_pieces(curve: &Curve, from: f64, to: f64, coordinate: impl Fn(Point
     parameters.windows(2).map(|range| (range[0], range[1])).collect()
 }
 
-fn curve_point(curve: &Curve, t: f64) -> Point {
+pub(super) fn curve_point(curve: &Curve, t: f64) -> Point {
     if t == 0.0 {
         curve.start()
     } else if t == 1.0 {
@@ -223,7 +223,7 @@ fn add_crossing_of_line(
 
 /// The parameter in the range where the curve goes one way in the coordinate at which it reaches the given
 /// value.
-fn parameter_at(
+pub(super) fn parameter_at(
     curve: &Curve,
     mut from: f64,
     mut to: f64,

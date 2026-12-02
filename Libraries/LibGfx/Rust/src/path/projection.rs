@@ -1,0 +1,147 @@
+/*
+ * Copyright (c) 2026-present, the Ladybird developers.
+ *
+ * SPDX-License-Identifier: BSD-2-Clause
+ */
+
+use super::Path;
+use super::curves::{Curve, Point};
+use super::hit_test::{curve_point, for_each_filled_segment, parameter_at};
+use crate::paint_enums::WindingRule;
+
+#[derive(Debug, PartialEq)]
+struct Piece {
+    curve: Curve,
+    from: f64,
+    to: f64,
+    first: Point,
+    last: Point,
+}
+
+impl Piece {
+    fn x_at(&self, y: f64) -> f64 {
+        if matches!(self.curve, Curve::Line(_)) {
+            return self
+                .first
+                .lerp(self.last, (y - self.first.y) / (self.last.y - self.first.y))
+                .x;
+        }
+        let t = parameter_at(&self.curve, self.from, self.to, self.first.y, self.last.y, y, |point| {
+            point.y
+        });
+        curve_point(&self.curve, t).x
+    }
+
+    fn y_range(&self) -> (f64, f64) {
+        (self.first.y.min(self.last.y), self.first.y.max(self.last.y))
+    }
+}
+
+/// The projection of a path's fill and edges in a horizontal slice.
+#[derive(Debug, PartialEq)]
+pub struct PathProjection {
+    pieces: Vec<Piece>,
+    boundaries: Vec<f64>,
+    bounds: [f64; 4],
+    fill_rule: WindingRule,
+}
+
+impl PathProjection {
+    pub fn new(path: &Path, fill_rule: WindingRule) -> Option<Self> {
+        if !path.geometry.has_geometry() {
+            return None;
+        }
+        let mut pieces = Vec::new();
+        let mut boundaries = Vec::new();
+        let mut left = f64::INFINITY;
+        let mut right = f64::NEG_INFINITY;
+        for_each_filled_segment(&path.geometry, |segment| {
+            let curve = Curve::from_segment(&segment);
+            let mut parameters = curve.turning_parameters(|point| point.y);
+            parameters.extend(curve.turning_parameters(|point| point.x));
+            parameters.push(0.0);
+            parameters.push(1.0);
+            parameters.sort_by(f64::total_cmp);
+            parameters.dedup();
+            for pair in parameters.windows(2) {
+                let (from, to) = (pair[0], pair[1]);
+                let (first, last) = (curve_point(&curve, from), curve_point(&curve, to));
+                if first.y == last.y {
+                    continue;
+                }
+                boundaries.extend([first.y, last.y]);
+                left = left.min(first.x).min(last.x);
+                right = right.max(first.x).max(last.x);
+                pieces.push(Piece {
+                    curve,
+                    from,
+                    to,
+                    first,
+                    last,
+                });
+            }
+        });
+        boundaries.sort_by(f64::total_cmp);
+        boundaries.dedup();
+        let bounds = [left, *boundaries.first()?, right, *boundaries.last()?];
+        Some(Self {
+            pieces,
+            boundaries,
+            bounds,
+            fill_rule,
+        })
+    }
+
+    pub fn bounds(&self) -> [f64; 4] {
+        self.bounds
+    }
+
+    pub fn block_boundaries(&self) -> &[f64] {
+        &self.boundaries
+    }
+
+    pub fn inline_edges(&self, clip_left: f64, clip_right: f64, start: f64, end: f64) -> Option<(f64, f64)> {
+        let mut left = f64::INFINITY;
+        let mut right = f64::NEG_INFINITY;
+        for piece in &self.pieces {
+            let (low, high) = piece.y_range();
+            if high <= start || low > end || (low == end && start < end) {
+                continue;
+            }
+            let start_x = piece.x_at(low.max(start));
+            let end_x = piece.x_at(high.min(end));
+            let min_x = start_x.min(end_x).max(clip_left);
+            let max_x = start_x.max(end_x).min(clip_right);
+            if min_x <= max_x {
+                left = left.min(min_x);
+                right = right.max(max_x);
+            }
+        }
+
+        // If no edge crosses a side of the clip, its occupancy is constant through this slice.
+        let middle = start.midpoint(end);
+        if self.bounds[0] < clip_left && left > clip_left && self.fills_at(clip_left, middle) {
+            left = clip_left;
+            right = right.max(left);
+        }
+        if self.bounds[2] > clip_right && right < clip_right && self.fills_at(clip_right, middle) {
+            right = clip_right;
+            left = left.min(right);
+        }
+        (left <= right).then_some((left, right))
+    }
+
+    fn fills_at(&self, x: f64, y: f64) -> bool {
+        let mut winding = 0i64;
+        for piece in &self.pieces {
+            let (low, high) = piece.y_range();
+            if (low..high).contains(&y) && piece.x_at(y) > x {
+                winding += if piece.first.y < piece.last.y { 1 } else { -1 };
+            }
+        }
+        match self.fill_rule {
+            WindingRule::Nonzero => winding != 0,
+            WindingRule::EvenOdd => winding % 2 != 0,
+        }
+    }
+}
