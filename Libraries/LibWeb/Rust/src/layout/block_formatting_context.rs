@@ -260,7 +260,7 @@ struct UnplacedBlockLevelBox {
 pub(crate) struct StateBeforeFindingLineBreaks {
     float_count: usize,
     bands: SmallVec<[FloatBand; 4]>,
-    line_wrap_bands: Option<Box<SmallVec<[FloatBand; 4]>>>,
+    line_wrap_bands: Option<Box<LineWrapBands>>,
     lowest_left_margin_edge: Option<CssPixels>,
     lowest_right_margin_edge: Option<CssPixels>,
     margin_state: BlockMarginState,
@@ -1224,6 +1224,12 @@ struct FloatPlacement {
     offset_from_edge: CssPixels,
 }
 
+#[derive(Clone)]
+struct LineWrapBands {
+    bands: SmallVec<[FloatBand; 4]>,
+    shaped_margin_box_block_end: CssPixels,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum BreakMode {
     AllBreaks,
@@ -1288,7 +1294,7 @@ pub(crate) struct BlockFormattingContext<'pass> {
     floats: RefCell<Vec<FloatingBox>>,
     deferred_float_sides: Cell<u8>,
     bands: RefCell<SmallVec<[FloatBand; 4]>>,
-    line_wrap_bands: RefCell<Option<Box<SmallVec<[FloatBand; 4]>>>>,
+    line_wrap_bands: RefCell<Option<Box<LineWrapBands>>>,
     lowest_left_margin_edge: Cell<Option<CssPixels>>,
     lowest_right_margin_edge: Cell<Option<CssPixels>>,
     lowest_floating_descendant_bottom_margin_edge: Cell<Option<CssPixels>>,
@@ -2622,7 +2628,7 @@ impl<'pass> BlockFormattingContext<'pass> {
 
     fn line_wrap_bands_at_or_below(&self, block_offset: CssPixels) -> Option<Box<SmallVec<[FloatBand; 4]>>> {
         let bands = self.line_wrap_bands.borrow();
-        let bands = bands.as_ref()?;
+        let bands = &bands.as_ref()?.bands;
         let first = bands.partition_point(|band| band.block_start <= block_offset) - 1;
         let remaining = &bands[first..];
         if remaining.len() == 1 && remaining[0].left_intrusion.is_none() && remaining[0].right_intrusion.is_none() {
@@ -2661,6 +2667,14 @@ impl<'pass> BlockFormattingContext<'pass> {
         bounds: FloatShapeBounds,
     ) -> bool {
         self.note_float_read_from(block_start);
+        if self
+            .line_wrap_bands
+            .borrow()
+            .as_ref()
+            .is_none_or(|bands| bands.shaped_margin_box_block_end <= block_start)
+        {
+            return false;
+        }
         self.floats.borrow().iter().rev().any(|floating_box| {
             let Some(contour) = floating_box.line_wrap_rect_in_root_coordinate_space else {
                 return false;
@@ -2693,7 +2707,7 @@ impl<'pass> BlockFormattingContext<'pass> {
                 return None;
             }
             self.note_float_read_from(block_offset_in_root);
-            Self::next_band_block_start_after(bands, block_offset_in_root)
+            Self::next_band_block_start_after(&bands.bands, block_offset_in_root)
         } else if require_shape_before_in_root.is_some() {
             None
         } else {
@@ -2799,7 +2813,7 @@ impl<'pass> BlockFormattingContext<'pass> {
         let block_start = box_in_root_rect.y + block_start_in_box;
         let block_end = box_in_root_rect.y + block_end_in_box;
         self.note_float_read_from(block_start);
-        let band = Self::merge_bands(bands, block_start, block_end);
+        let band = Self::merge_bands(&bands.bands, block_start, block_end);
         self.intrusions_for_band_into_rect(
             band,
             CssPixelRect::new(
@@ -2895,7 +2909,13 @@ impl<'pass> BlockFormattingContext<'pass> {
         let mut bands = self.bands.borrow_mut();
         let mut line_wrap_bands = self.line_wrap_bands.borrow_mut();
         if let Some(rect) = floating_box.line_wrap_rect_in_root_coordinate_space {
-            let wrap_bands = line_wrap_bands.get_or_insert_with(|| Box::new(bands.clone()));
+            let wrap_bands = line_wrap_bands.get_or_insert_with(|| {
+                Box::new(LineWrapBands {
+                    bands: bands.clone(),
+                    shaped_margin_box_block_end: block_end,
+                })
+            });
+            wrap_bands.shaped_margin_box_block_end = wrap_bands.shaped_margin_box_block_end.max(block_end);
             if rect.height > CssPixels::default() && rect.width >= CssPixels::default() {
                 let shape_start = rect.y + pending_adjustment;
                 let shape_end = rect.bottom() + pending_adjustment;
@@ -2904,10 +2924,22 @@ impl<'pass> BlockFormattingContext<'pass> {
                 } else {
                     root_inline_size - rect.x
                 };
-                Self::add_intrusion_to_bands(wrap_bands, floating_box.side, shape_start, shape_end, shape_intrusion);
+                Self::add_intrusion_to_bands(
+                    &mut wrap_bands.bands,
+                    floating_box.side,
+                    shape_start,
+                    shape_end,
+                    shape_intrusion,
+                );
             }
         } else if let Some(wrap_bands) = line_wrap_bands.as_mut() {
-            Self::add_intrusion_to_bands(wrap_bands, floating_box.side, block_start, block_end, intrusion);
+            Self::add_intrusion_to_bands(
+                &mut wrap_bands.bands,
+                floating_box.side,
+                block_start,
+                block_end,
+                intrusion,
+            );
         }
         Self::add_intrusion_to_bands(&mut bands, floating_box.side, block_start, block_end, intrusion);
     }
