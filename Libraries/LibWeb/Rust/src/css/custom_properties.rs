@@ -1356,6 +1356,7 @@ impl GuardedSubstitutionContexts {
 struct ASFResolutionContext<'a> {
     guarded_contexts: GuardedSubstitutionContexts,
     attributes: Option<&'a HashMap<Vec<u16>, Vec<u16>>>,
+    retained_attributes: Option<&'a [SubstitutionAttribute<'a>]>,
     inheritance_store: Option<&'a CustomPropertyStore>,
     attribute_names_are_ascii_case_insensitive: bool,
     contains_attr_tainted_values: bool,
@@ -2818,15 +2819,9 @@ pub(crate) fn evaluate_retained_container_style_feature(
     tree_counting: Option<(u64, u64)>,
     attributes: Option<(&[SubstitutionAttribute<'_>], bool)>,
 ) -> (MatchResult, bool) {
-    let attribute_values = attributes.map(|(attributes, _)| {
-        attributes
-            .iter()
-            .map(|attribute| (attribute.name.to_vec(), attribute.value.to_utf16().into_owned()))
-            .collect()
-    });
     let mut dependencies = None;
     let mut context = ASFResolutionContext {
-        attributes: attribute_values.as_ref(),
+        retained_attributes: attributes.map(|(attributes, _)| attributes),
         attribute_names_are_ascii_case_insensitive: attributes.is_some_and(|(_, insensitive)| insensitive),
         inheritance_store: store.and_then(|store| store.inheritance_parent.as_deref()),
         style_query_length_resolution_context: Some(length_resolution_context),
@@ -3507,16 +3502,33 @@ fn replace_attr_function(
         }
     };
     let syntax_was_omitted = matches!(syntax, AttrSyntax::Omitted);
-    let attribute_value = context.attributes.and_then(|attributes| {
-        attributes.get(&attribute_name).or_else(|| {
-            context.attribute_names_are_ascii_case_insensitive.then(|| {
-                attributes
-                    .iter()
-                    .find(|(name, _)| name.eq_ignore_ascii_case_utf16(&attribute_name))
-                    .map(|(_, value)| value)
-            })?
-        })
-    });
+    let attribute_value = if let Some(attributes) = context.retained_attributes {
+        attributes
+            .iter()
+            .find(|attribute| attribute.name == attribute_name)
+            .or_else(|| {
+                context.attribute_names_are_ascii_case_insensitive.then(|| {
+                    attributes
+                        .iter()
+                        .find(|attribute| attribute.name.eq_ignore_ascii_case_utf16(&attribute_name))
+                })?
+            })
+            .map(|attribute| attribute.value.to_utf16())
+    } else {
+        context
+            .attributes
+            .and_then(|attributes| {
+                attributes.get(&attribute_name).or_else(|| {
+                    context.attribute_names_are_ascii_case_insensitive.then(|| {
+                        attributes
+                            .iter()
+                            .find(|(name, _)| name.eq_ignore_ascii_case_utf16(&attribute_name))
+                            .map(|(_, value)| value)
+                    })?
+                })
+            })
+            .map(|value| Cow::Borrowed(value.as_slice()))
+    };
     let Some(attribute_value) = attribute_value else {
         return attr_fallback(
             store,
@@ -3528,6 +3540,7 @@ fn replace_attr_function(
             recursion_depth,
         );
     };
+    let attribute_value = attribute_value.as_ref();
 
     let resolved = match syntax {
         AttrSyntax::Omitted | AttrSyntax::RawString => parse_substitution_values(TokenizerInput::Utf16(
