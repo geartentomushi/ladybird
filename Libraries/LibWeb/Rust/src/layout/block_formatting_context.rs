@@ -1252,6 +1252,7 @@ struct MarkerWrapBands {
 struct LineWrapBands {
     bands: SmallVec<[FloatBand; 4]>,
     curved_floats_by_block_end: BTreeSet<(CssPixels, usize)>,
+    curved_floats_by_inline_extent: [BTreeSet<(CssPixels, usize)>; 2],
     shaped_float_indices: SmallVec<[usize; 4]>,
     shaped_margin_box_block_end: CssPixels,
 }
@@ -2898,14 +2899,45 @@ impl<'pass> BlockFormattingContext<'pass> {
         let mut band = Self::merge_bands(&bands.bands, block_start, block_end);
         if bands.shaped_margin_box_block_end > block_start && !bands.curved_floats_by_block_end.is_empty() {
             let floats = self.floats.borrow();
-            self.merge_curves_into_band(
-                &mut band,
-                block_start,
-                block_end,
-                bands
-                    .curved_float_indices_after(block_start, self.margin_states.borrow().len() == 1)
-                    .map(|index| self.positioned_curve(&floats[index])),
-            );
+            let in_root_margin_state = self.margin_states.borrow().len() == 1;
+            let mut active = bands.curved_float_indices_after(block_start, in_root_margin_state);
+            'extents: for (side, curves) in [FloatSide::Left, FloatSide::Right]
+                .into_iter()
+                .zip(&bands.curved_floats_by_inline_extent)
+            {
+                let intrusion = if side == FloatSide::Left {
+                    &mut band.left_intrusion
+                } else {
+                    &mut band.right_intrusion
+                };
+                for &(extent, index) in curves.iter().rev() {
+                    if *intrusion >= Some(extent) {
+                        break;
+                    }
+                    // Search by inline extent, but fall back to the block index if
+                    // enumerating the active curves would take fewer steps.
+                    if active.next().is_none() {
+                        self.merge_curves_into_band(
+                            &mut band,
+                            block_start,
+                            block_end,
+                            bands
+                                .curved_float_indices_after(block_start, in_root_margin_state)
+                                .map(|index| self.positioned_curve(&floats[index])),
+                        );
+                        break 'extents;
+                    }
+                    let (_, shape) = self.positioned_curve(&floats[index]);
+                    if let Some((left, right)) = shape.curved_inline_edges(block_start, block_end) {
+                        let edge = if side == FloatSide::Left {
+                            right
+                        } else {
+                            self.root_cells.content_inline_size - left
+                        };
+                        *intrusion = (*intrusion).max(Some(edge));
+                    }
+                }
+            }
         }
         self.intrusions_for_band_into_rect(
             band,
@@ -3033,6 +3065,7 @@ impl<'pass> BlockFormattingContext<'pass> {
                 Box::new(LineWrapBands {
                     bands: bands.clone(),
                     curved_floats_by_block_end: BTreeSet::new(),
+                    curved_floats_by_inline_extent: Default::default(),
                     shaped_float_indices: SmallVec::new(),
                     shaped_margin_box_block_end: block_end,
                 })
@@ -3043,6 +3076,12 @@ impl<'pass> BlockFormattingContext<'pass> {
                 wrap_bands
                     .curved_floats_by_block_end
                     .insert((rect.bottom(), float_index));
+                let (side_index, extent) = if floating_box.side == FloatSide::Left {
+                    (0, rect.right())
+                } else {
+                    (1, root_inline_size - rect.x)
+                };
+                wrap_bands.curved_floats_by_inline_extent[side_index].insert((extent, float_index));
                 for boundary in shape.retry_boundaries() {
                     Self::ensure_band_boundary(&mut wrap_bands.bands, boundary + pending_adjustment);
                 }
