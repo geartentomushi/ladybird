@@ -418,7 +418,13 @@ HTMLImageElement::Dimensions HTMLImageElement::determine_the_dimensions(Optional
     const_cast<DOM::Document&>(document()).update_layout_if_needed_for_node(*this, update_layout_reason);
 
     // 1. If element is being rendered, then return the width and height of element's content box, in CSS pixels. [CSS]
-    if (auto const* layout_node = this->layout_node(read); layout_node && Painting::has_committed_box(*layout_node)) {
+    Optional<DOM::ScopedForcedContentVisibilityLayout> forced_layout;
+    auto const* layout_node = this->layout_node(read);
+    if (!layout_node) {
+        forced_layout.emplace(*this, update_layout_reason);
+        layout_node = this->layout_node(read);
+    }
+    if (layout_node && Painting::has_committed_box(*layout_node)) {
         auto content_size = Painting::content_size(*layout_node);
         return { content_size.width().to_double(), content_size.height().to_double() };
     }
@@ -581,7 +587,12 @@ int HTMLImageElement::x() const
     Layout::ForcedReadScope read { document() };
     const_cast<DOM::Document&>(document()).update_layout_if_needed_for_node(*this, DOM::UpdateLayoutReason::HTMLImageElementX);
 
+    Optional<DOM::ScopedForcedContentVisibilityLayout> forced_layout;
     auto const* layout_node = this->layout_node(read);
+    if (!layout_node) {
+        forced_layout.emplace(*this, DOM::UpdateLayoutReason::HTMLImageElementX);
+        layout_node = this->layout_node(read);
+    }
     if (!layout_node || !Painting::has_committed_box(*layout_node))
         return 0;
 
@@ -597,7 +608,12 @@ int HTMLImageElement::y() const
     Layout::ForcedReadScope read { document() };
     const_cast<DOM::Document&>(document()).update_layout_if_needed_for_node(*this, DOM::UpdateLayoutReason::HTMLImageElementY);
 
+    Optional<DOM::ScopedForcedContentVisibilityLayout> forced_layout;
     auto const* layout_node = this->layout_node(read);
+    if (!layout_node) {
+        forced_layout.emplace(*this, DOM::UpdateLayoutReason::HTMLImageElementY);
+        layout_node = this->layout_node(read);
+    }
     if (!layout_node || !Painting::has_committed_box(*layout_node))
         return 0;
 

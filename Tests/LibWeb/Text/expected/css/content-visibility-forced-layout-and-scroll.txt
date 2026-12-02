@@ -1,0 +1,8 @@
+clientWidth: 100
+clientHeight: 40
+computedWidth: 100px
+outer.scrollLeft: 25
+outer.scrollTop: 30
+outer.scrollWidth: 300
+outer.scrollHeight: 300
+restored scrollTop: 400

@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<style>
+body { margin: 0; padding: 0; }
+#outer {
+    width: 100px;
+    height: 100px;
+    overflow: scroll;
+    content-visibility: hidden;
+}
+#inner {
+    margin: 25px;
+    width: 250px;
+    height: 250px;
+}
+#pct-container {
+    width: 200px;
+    content-visibility: hidden;
+}
+#pct-child {
+    width: 50%;
+    height: 40px;
+}
+#restore-scroller {
+    width: 100px;
+    height: 100px;
+    overflow-y: scroll;
+}
+#restore-spacer {
+    height: 1000px;
+}
+</style>
+<div id="outer"><div id="inner"></div></div>
+<div id="pct-container"><div id="pct-child"></div></div>
+<div id="restore-scroller"><div id="restore-spacer"></div></div>
+<script>
+test(() => {
+    const outer = document.getElementById("outer");
+    const inner = document.getElementById("inner");
+    const pctChild = document.getElementById("pct-child");
+    const restoreScroller = document.getElementById("restore-scroller");
+
+    println("clientWidth: " + pctChild.clientWidth);
+    println("clientHeight: " + pctChild.clientHeight);
+    println("computedWidth: " + getComputedStyle(pctChild).width);
+
+    outer.scrollLeft = 25;
+    outer.scrollTop = 30;
+    println("outer.scrollLeft: " + outer.scrollLeft);
+    println("outer.scrollTop: " + outer.scrollTop);
+    println("outer.scrollWidth: " + outer.scrollWidth);
+    println("outer.scrollHeight: " + outer.scrollHeight);
+
+    restoreScroller.scrollTop = 400;
+    restoreScroller.style.contentVisibility = "hidden";
+    restoreScroller.getBoundingClientRect();
+    restoreScroller.style.contentVisibility = "visible";
+    println("restored scrollTop: " + restoreScroller.scrollTop);
+});
+</script>
