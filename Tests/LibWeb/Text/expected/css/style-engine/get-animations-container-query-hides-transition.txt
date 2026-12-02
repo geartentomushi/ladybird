@@ -1,0 +1,3 @@
+Initial display: block
+Transitions: 0
+Final display: none

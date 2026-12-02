@@ -1,0 +1,6 @@
+Initial opacity: 0.5
+Transitions: 0
+Final opacity: 0.5
+Initial opacity: 0.5
+Transitions: 0
+Final opacity: 0.5

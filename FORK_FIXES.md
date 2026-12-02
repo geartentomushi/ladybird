@@ -157,6 +157,11 @@ Status tags:
 
 ## CSSOM & Style Performance
 
+### [PR #57](https://github.com/geartentomushi/ladybird/pull/57) — Report current container-driven animations from `getAnimations()` *(Active)*
+- **Issue**: A script that resized a query container and immediately called `getAnimations()` could miss animations that should have just started.
+- **Why it existed**: The animation lookup applied pending style changes but still used the container's last laid-out size.
+- **Fix**: Bring layout up to date before listing animations when the requested styles depend on container size.
+
 ### [PR #24](https://github.com/geartentomushi/ladybird/pull/24) — Stop CSSOM `insertRule` / `deleteRule` from rescanning the whole sheet *(Active)*
 - **Issue**: Sites that dynamically inject thousands of CSS rules via CSS-in-JS (`sheet.insertRule()` / `deleteRule()`) froze for seconds (quadratic time).
 - **Why it existed**: Every single `insertRule` or `deleteRule` call rescanned the entire stylesheet and invalidated all document style caches.
