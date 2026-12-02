@@ -15,7 +15,7 @@ struct ICOLoadingContext;
 class ICOImageDecoderPlugin final : public ImageDecoderPlugin {
 public:
     static bool sniff(ReadonlyBytes);
-    static ErrorOr<NonnullOwnPtr<ImageDecoderPlugin>> create(ReadonlyBytes);
+    static ErrorOr<NonnullOwnPtr<ImageDecoderPlugin>> create(ReadonlyBytes, bool apply_image_orientation = true);
 
     virtual ~ICOImageDecoderPlugin() override;
 

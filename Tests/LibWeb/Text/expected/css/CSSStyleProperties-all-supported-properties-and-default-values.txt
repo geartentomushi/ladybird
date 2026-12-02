@@ -768,6 +768,8 @@ All supported properties and their default values exposed from CSSStylePropertie
 'hyphenateCharacter': 'auto'
 'hyphenate-character': 'auto'
 'hyphens': 'manual'
+'imageOrientation': 'from-image'
+'image-orientation': 'from-image'
 'imageRendering': 'auto'
 'image-rendering': 'auto'
 'inlineSize': '284px'

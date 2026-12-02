@@ -128,6 +128,11 @@ Status tags:
 - **Why it existed**: Every CSS image mask layer contributed its alpha channel, regardless of its mode.
 - **Fix**: Convert each luminance layer to coverage before combining it with the other mask layers; ordinary images using `alpha` or `match-source` still use alpha.
 
+### Honor `image-orientation: none` for CSS images *(Active; PR pending)*
+- **Issue**: A CSS mask still appeared flipped with `image-orientation: none`. The luminance fix in PR #58 exposed this existing gap.
+- **Why it existed**: The CSS property was not implemented, so image decoders always applied the embedded orientation before CSS could use the image.
+- **Fix**: Decode CSS images without their embedded orientation when requested, including for masks, backgrounds, and generated content. Keep the default orientation and always honor it for opaque cross-origin images.
+
 ### [PR #64](https://github.com/geartentomushi/ladybird/pull/64) — Honor CSS layout-box aliases for `mask-clip` and `mask-origin` *(Active)*
 - **Issue**: On CSS layout boxes, `fill-box` clipped and positioned mask images against the border box.
 - **Why it existed**: The mask painter only recognized background box names and treated the geometry-box aliases as unknown.

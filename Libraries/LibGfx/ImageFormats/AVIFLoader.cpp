@@ -80,7 +80,7 @@ static TIFF::Orientation orientation_of(avifImage const& image)
     return mirrored_left_to_right[angle];
 }
 
-static ErrorOr<void> decode_avif_header(AVIFLoadingContext& context)
+static ErrorOr<void> decode_avif_header(AVIFLoadingContext& context, bool apply_image_orientation = true)
 {
     if (context.state >= AVIFLoadingContext::HeaderDecoded)
         return {};
@@ -108,7 +108,7 @@ static ErrorOr<void> decode_avif_header(AVIFLoadingContext& context)
 
     // Image header now decoded, save some results for fast access in other parts of the plugin.
     context.decoded_size = IntSize { context.decoder->image->width, context.decoder->image->height };
-    context.orientation = orientation_of(*context.decoder->image);
+    context.orientation = apply_image_orientation ? orientation_of(*context.decoder->image) : TIFF::Orientation::Default;
     context.size = ExifOrientedBitmap::oriented_size(context.decoded_size, context.orientation);
     context.has_alpha = context.decoder->alphaPresent == 1;
     context.image_count = context.decoder->imageCount;
@@ -179,11 +179,11 @@ bool AVIFImageDecoderPlugin::sniff(ReadonlyBytes data)
     return !decode_avif_header(context).is_error();
 }
 
-ErrorOr<NonnullOwnPtr<ImageDecoderPlugin>> AVIFImageDecoderPlugin::create(ReadonlyBytes data)
+ErrorOr<NonnullOwnPtr<ImageDecoderPlugin>> AVIFImageDecoderPlugin::create(ReadonlyBytes data, bool apply_image_orientation)
 {
     auto context = TRY(try_make<AVIFLoadingContext>());
     auto plugin = TRY(adopt_nonnull_own_or_enomem(new (nothrow) AVIFImageDecoderPlugin(data, move(context))));
-    TRY(decode_avif_header(*plugin->m_context));
+    TRY(decode_avif_header(*plugin->m_context, apply_image_orientation));
     return plugin;
 }
 

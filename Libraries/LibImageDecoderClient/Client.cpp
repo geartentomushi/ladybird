@@ -28,7 +28,7 @@ void Client::die()
         promise.value->reject(Error::from_string_literal("ImageDecoder disconnected"));
 }
 
-NonnullRefPtr<Core::Promise<DecodedImage>> Client::decode_image(ReadonlyBytes encoded_data, Function<ErrorOr<void>(DecodedImage&)> on_resolved, Function<void(Error&)> on_rejected, Optional<Gfx::IntSize> ideal_size, Optional<ByteString> mime_type)
+NonnullRefPtr<Core::Promise<DecodedImage>> Client::decode_image(ReadonlyBytes encoded_data, Function<ErrorOr<void>(DecodedImage&)> on_resolved, Function<void(Error&)> on_rejected, Optional<Gfx::IntSize> ideal_size, Optional<ByteString> mime_type, bool apply_exif_orientation)
 {
     verify_event_loop();
     auto promise = Core::Promise<DecodedImage>::construct();
@@ -55,12 +55,12 @@ NonnullRefPtr<Core::Promise<DecodedImage>> Client::decode_image(ReadonlyBytes en
     i64 request_id = m_next_request_id++;
     m_token_promises.set(request_id, promise);
 
-    async_decode_image(encoded_buffer, ideal_size, mime_type, request_id);
+    async_decode_image(encoded_buffer, ideal_size, mime_type, apply_exif_orientation, request_id);
 
     return promise;
 }
 
-ErrorOr<DecodedFirstFrame> Client::decode_first_frame_synchronously(ReadonlyBytes encoded_data, Optional<ByteString> mime_type)
+ErrorOr<DecodedFirstFrame> Client::decode_first_frame_synchronously(ReadonlyBytes encoded_data, Optional<ByteString> mime_type, bool apply_exif_orientation)
 {
     verify_event_loop();
     if (encoded_data.is_empty())
@@ -69,7 +69,7 @@ ErrorOr<DecodedFirstFrame> Client::decode_first_frame_synchronously(ReadonlyByte
     auto encoded_buffer = TRY(Core::AnonymousBuffer::create_with_size(encoded_data.size()));
     memcpy(encoded_buffer.data<void>(), encoded_data.data(), encoded_data.size());
 
-    auto response_or_error = try_decode_first_frame_synchronously(move(encoded_buffer), move(mime_type));
+    auto response_or_error = try_decode_first_frame_synchronously(move(encoded_buffer), move(mime_type), apply_exif_orientation);
     if (response_or_error.is_error())
         return Error::from_string_literal("ImageDecoder disconnected");
     auto response = response_or_error.release_value();

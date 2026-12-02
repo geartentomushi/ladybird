@@ -8454,7 +8454,7 @@ CSS::ImageStyleValueResource* Document::css_image_resource(URL::URL const& url)
 
 CSS::ImageStyleValueResource* Document::css_image_resource(CSS::ImageStyleValueResourceKey const& key)
 {
-    if (!key.has_request_url_modifiers())
+    if (!key.needs_extended_key())
         return css_image_resource(key.url);
 
     auto it = m_css_image_resources_with_request_url_modifiers.find(key);
@@ -8470,7 +8470,7 @@ CSS::ImageStyleValueResource& Document::create_css_image_resource(CSS::ImageStyl
 
     auto resource = make<CSS::ImageStyleValueResource>(key, request, *this);
     auto& resource_ref = *resource;
-    if (key.has_request_url_modifiers())
+    if (key.needs_extended_key())
         m_css_image_resources_with_request_url_modifiers.set(move(key), move(resource));
     else
         m_css_image_resources.set(move(key.url), move(resource));
@@ -8482,7 +8482,7 @@ void Document::remove_css_image_resource_if_unused(CSS::ImageStyleValueResourceK
     auto* resource = css_image_resource(key);
     if (!resource || !resource->can_be_removed())
         return;
-    if (key.has_request_url_modifiers())
+    if (key.needs_extended_key())
         m_css_image_resources_with_request_url_modifiers.remove(key);
     else
         m_css_image_resources.remove(key.url);

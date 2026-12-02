@@ -15,7 +15,7 @@ class JPEGXLLoadingContext;
 class JPEGXLImageDecoderPlugin : public ImageDecoderPlugin {
 public:
     static bool sniff(ReadonlyBytes);
-    static ErrorOr<NonnullOwnPtr<ImageDecoderPlugin>> create(ReadonlyBytes);
+    static ErrorOr<NonnullOwnPtr<ImageDecoderPlugin>> create(ReadonlyBytes, bool apply_image_orientation = true);
 
     virtual ~JPEGXLImageDecoderPlugin() override;
 

@@ -167,7 +167,7 @@ ImageStyleValue::~ImageStyleValue()
         facades.remove(it);
 }
 
-GC::Ptr<HTML::SharedResourceRequest> ImageStyleValue::fetch_image(DOM::Document& document, CorsMode cors_mode) const
+GC::Ptr<HTML::SharedResourceRequest> ImageStyleValue::fetch_image(DOM::Document& document, CorsMode cors_mode, bool apply_image_orientation) const
 {
     auto resolved_url = this->resolved_url(document);
     if (!resolved_url.has_value())
@@ -183,18 +183,18 @@ GC::Ptr<HTML::SharedResourceRequest> ImageStyleValue::fetch_image(DOM::Document&
         .parent_style_sheet_origin_clean = m_parent_style_sheet_origin_clean,
     };
 
-    return fetch_an_external_image_for_a_stylesheet(request_url, rule_or_declaration, document, effective_cors_mode(document, *resolved_url, cors_mode));
+    return fetch_an_external_image_for_a_stylesheet(request_url, rule_or_declaration, document, effective_cors_mode(document, *resolved_url, cors_mode), apply_image_orientation);
 }
 
-void ImageStyleValue::load_any_resources(DOM::Document& document, CorsMode cors_mode)
+void ImageStyleValue::load_any_resources(DOM::Document& document, CorsMode cors_mode, bool apply_image_orientation)
 {
     // NB: Prefetching for inactive documents would load images merely from parsing or cloning declarations. If these
     //     declarations are later rendered in an active document, register_client() will fetch their images then.
     if (!document.is_fully_active())
         return;
 
-    if (auto key = resource_key(document, cors_mode); key.has_value() && !document.css_image_resource(*key))
-        fetch_image(document, cors_mode);
+    if (auto key = resource_key(document, cors_mode, apply_image_orientation); key.has_value() && !document.css_image_resource(*key))
+        fetch_image(document, cors_mode, apply_image_orientation);
 }
 
 void ImageStyleValue::set_style_sheet(StyleSheetState* style_sheet)
@@ -216,7 +216,7 @@ void ImageStyleValue::update_style_sheet_resource_context(StyleSheetState const&
     m_should_absolutize_url_for_computed_value = true;
 }
 
-void ImageStyleValue::register_client(Client& client, CorsMode cors_mode) const
+void ImageStyleValue::register_client(Client& client, CorsMode cors_mode, bool apply_image_orientation) const
 {
     auto result = m_clients.set(&client);
     VERIFY(result == AK::HashSetResult::InsertedNewEntry);
@@ -224,13 +224,13 @@ void ImageStyleValue::register_client(Client& client, CorsMode cors_mode) const
     if (!document)
         return;
 
-    auto key = resource_key(*document, cors_mode);
+    auto key = resource_key(*document, cors_mode, apply_image_orientation);
     if (!key.has_value())
         return;
 
     auto* resource = document->css_image_resource(*key);
     if (!resource) {
-        auto resource_request = fetch_image(*document, cors_mode);
+        auto resource_request = fetch_image(*document, cors_mode, apply_image_orientation);
 
         // NB: This can only fail if the URL is invalid or ResourceLoader is not initialized, neither of which should be
         //     the case here.
@@ -297,7 +297,7 @@ CorsMode ImageStyleValue::effective_cors_mode(DOM::Document const& document, ::U
     return cors_mode;
 }
 
-Optional<ImageStyleValueResourceKey> ImageStyleValue::resource_key(DOM::Document const& document, CorsMode cors_mode) const
+Optional<ImageStyleValueResourceKey> ImageStyleValue::resource_key(DOM::Document const& document, CorsMode cors_mode, bool apply_image_orientation) const
 {
     auto resolved_url = this->resolved_url(document);
     if (!resolved_url.has_value())
@@ -311,6 +311,7 @@ Optional<ImageStyleValueResourceKey> ImageStyleValue::resource_key(DOM::Document
         : ImageStyleValueResourceKey::create(resolved_url.release_value(), url_value());
     if (cors_mode == CorsMode::Cors)
         key.cross_origin = CrossOriginModifierValue::Anonymous;
+    key.apply_image_orientation = apply_image_orientation;
     return key;
 }
 
@@ -321,11 +322,11 @@ Optional<ImageStyleValueResourceKey> ImageStyleValue::resource_key(DOM::Document
     });
 }
 
-ImageStyleValue::Client::Client(DOM::Document& document, ImageStyleValue const& image_style_value, CorsMode cors_mode)
+ImageStyleValue::Client::Client(DOM::Document& document, ImageStyleValue const& image_style_value, CorsMode cors_mode, bool apply_image_orientation)
     : m_image_style_value(image_style_value)
     , m_document(document)
 {
-    m_image_style_value.register_client(*this, cors_mode);
+    m_image_style_value.register_client(*this, cors_mode, apply_image_orientation);
 }
 
 ImageStyleValue::Client::~Client()

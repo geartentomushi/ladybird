@@ -24,6 +24,7 @@ struct ICOLoadingContext {
     ImageDecoders::FFI::ICOImageInfo info {};
     State state { State::DirectoryDecoded };
     RefPtr<Bitmap> bitmap;
+    bool apply_image_orientation { true };
 };
 
 ICOImageDecoderPlugin::ICOImageDecoderPlugin(NonnullOwnPtr<ICOLoadingContext> context)
@@ -38,7 +39,7 @@ bool ICOImageDecoderPlugin::sniff(ReadonlyBytes data)
     return ImageDecoders::FFI::ico_rust_sniff(data.data(), data.size());
 }
 
-ErrorOr<NonnullOwnPtr<ImageDecoderPlugin>> ICOImageDecoderPlugin::create(ReadonlyBytes data)
+ErrorOr<NonnullOwnPtr<ImageDecoderPlugin>> ICOImageDecoderPlugin::create(ReadonlyBytes data, bool apply_image_orientation)
 {
     ImageDecoders::FFI::ICOImageInfo info {};
     if (!ImageDecoders::FFI::ico_rust_decode_directory(data.data(), data.size(), &info))
@@ -47,6 +48,7 @@ ErrorOr<NonnullOwnPtr<ImageDecoderPlugin>> ICOImageDecoderPlugin::create(Readonl
     auto context = TRY(adopt_nonnull_own_or_enomem(new (nothrow) ICOLoadingContext));
     context->data = data;
     context->info = info;
+    context->apply_image_orientation = apply_image_orientation;
     return TRY(adopt_nonnull_own_or_enomem(new (nothrow) ICOImageDecoderPlugin(move(context))));
 }
 
@@ -59,7 +61,7 @@ ErrorOr<NonnullRefPtr<Bitmap>> ICOImageDecoderPlugin::decode_image()
 {
     auto image = m_context->data.slice(m_context->info.image_offset, m_context->info.image_size);
     if (PNGImageDecoderPlugin::sniff(image)) {
-        auto png_decoder = TRY(PNGImageDecoderPlugin::create(image));
+        auto png_decoder = TRY(PNGImageDecoderPlugin::create(image, m_context->apply_image_orientation));
         return TRY(png_decoder->frame(0)).image;
     }
     auto bmp_decoder = TRY(BMPImageDecoderPlugin::create_as_included_in_ico({}, image));

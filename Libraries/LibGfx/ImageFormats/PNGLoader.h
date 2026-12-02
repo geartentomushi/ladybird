@@ -15,7 +15,7 @@ struct PNGLoadingContext;
 class PNGImageDecoderPlugin final : public ImageDecoderPlugin {
 public:
     static bool sniff(ReadonlyBytes);
-    static ErrorOr<NonnullOwnPtr<ImageDecoderPlugin>> create(ReadonlyBytes);
+    static ErrorOr<NonnullOwnPtr<ImageDecoderPlugin>> create(ReadonlyBytes, bool apply_exif_orientation = true);
 
     virtual ~PNGImageDecoderPlugin() override;
 

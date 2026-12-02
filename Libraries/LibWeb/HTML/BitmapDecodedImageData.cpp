@@ -42,7 +42,7 @@ static BitmapDecodedImageData::DiscardableFrameList& discardable_frames()
     return *list;
 }
 
-ErrorOr<GC::Ref<BitmapDecodedImageData>> BitmapDecodedImageData::create(Vector<Frame>&& frames, size_t loop_count, bool animated, ByteBuffer encoded_data)
+ErrorOr<GC::Ref<BitmapDecodedImageData>> BitmapDecodedImageData::create(Vector<Frame>&& frames, size_t loop_count, bool animated, ByteBuffer encoded_data, bool apply_exif_orientation)
 {
     (void)loop_count;
     (void)animated;
@@ -57,14 +57,15 @@ ErrorOr<GC::Ref<BitmapDecodedImageData>> BitmapDecodedImageData::create(Vector<F
         if (auto copy = ByteBuffer::copy(encoded_data.bytes()); !copy.is_error())
             encoded_data = copy.release_value();
     }
-    return GC::Heap::the().allocate<BitmapDecodedImageData>(move(frames[0].frame), move(encoded_data));
+    return GC::Heap::the().allocate<BitmapDecodedImageData>(move(frames[0].frame), move(encoded_data), apply_exif_orientation);
 }
 
-BitmapDecodedImageData::BitmapDecodedImageData(Gfx::DecodedImageFrame&& frame, ByteBuffer encoded_data)
+BitmapDecodedImageData::BitmapDecodedImageData(Gfx::DecodedImageFrame&& frame, ByteBuffer encoded_data, bool apply_exif_orientation)
     : m_frame(move(frame))
     , m_size(m_frame->size())
     , m_encoded_data(move(encoded_data))
     , m_frame_id(m_frame->id())
+    , m_apply_exif_orientation(apply_exif_orientation)
 {
     if (!m_encoded_data.is_empty())
         did_decode_frame();
@@ -181,7 +182,7 @@ Optional<Gfx::DecodedImageFrame> BitmapDecodedImageData::ensure_frame() const
     if (m_retry_decoding_again_timer && m_retry_decoding_again_timer->is_active())
         return {};
 
-    auto decoded_or_error = Platform::ImageCodecPlugin::the().decode_first_frame_synchronously(m_encoded_data);
+    auto decoded_or_error = Platform::ImageCodecPlugin::the().decode_first_frame_synchronously(m_encoded_data, m_apply_exif_orientation);
     if (decoded_or_error.is_error()) {
         dbgln("BitmapDecodedImageData: Could not decode discarded frame again: {}", decoded_or_error.error());
         did_fail_to_decode_again();

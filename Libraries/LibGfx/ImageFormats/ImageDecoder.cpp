@@ -16,29 +16,38 @@
 
 namespace Gfx {
 
-static ErrorOr<OwnPtr<ImageDecoderPlugin>> probe_and_sniff_for_appropriate_plugin(ReadonlyBytes bytes)
+template<auto Create>
+static ErrorOr<NonnullOwnPtr<ImageDecoderPlugin>> create_image_plugin(ReadonlyBytes bytes, bool apply_exif_orientation)
+{
+    if constexpr (requires { Create(bytes, apply_exif_orientation); })
+        return Create(bytes, apply_exif_orientation);
+    else
+        return Create(bytes);
+}
+
+static ErrorOr<OwnPtr<ImageDecoderPlugin>> probe_and_sniff_for_appropriate_plugin(ReadonlyBytes bytes, bool apply_exif_orientation)
 {
     struct ImagePluginInitializer {
         bool (*sniff)(ReadonlyBytes) = nullptr;
-        ErrorOr<NonnullOwnPtr<ImageDecoderPlugin>> (*create)(ReadonlyBytes) = nullptr;
+        ErrorOr<NonnullOwnPtr<ImageDecoderPlugin>> (*create)(ReadonlyBytes, bool) = nullptr;
     };
 
     static constexpr ImagePluginInitializer s_initializers[] = {
-        { BMPImageDecoderPlugin::sniff, BMPImageDecoderPlugin::create },
-        { GIFImageDecoderPlugin::sniff, GIFImageDecoderPlugin::create },
-        { ICOImageDecoderPlugin::sniff, ICOImageDecoderPlugin::create },
-        { JPEGImageDecoderPlugin::sniff, JPEGImageDecoderPlugin::create },
-        { JPEGXLImageDecoderPlugin::sniff, JPEGXLImageDecoderPlugin::create },
-        { PNGImageDecoderPlugin::sniff, PNGImageDecoderPlugin::create },
-        { WebPImageDecoderPlugin::sniff, WebPImageDecoderPlugin::create },
-        { AVIFImageDecoderPlugin::sniff, AVIFImageDecoderPlugin::create }
+        { BMPImageDecoderPlugin::sniff, create_image_plugin<BMPImageDecoderPlugin::create> },
+        { GIFImageDecoderPlugin::sniff, create_image_plugin<GIFImageDecoderPlugin::create> },
+        { ICOImageDecoderPlugin::sniff, create_image_plugin<ICOImageDecoderPlugin::create> },
+        { JPEGImageDecoderPlugin::sniff, create_image_plugin<JPEGImageDecoderPlugin::create> },
+        { JPEGXLImageDecoderPlugin::sniff, create_image_plugin<JPEGXLImageDecoderPlugin::create> },
+        { PNGImageDecoderPlugin::sniff, create_image_plugin<PNGImageDecoderPlugin::create> },
+        { WebPImageDecoderPlugin::sniff, create_image_plugin<WebPImageDecoderPlugin::create> },
+        { AVIFImageDecoderPlugin::sniff, create_image_plugin<AVIFImageDecoderPlugin::create> }
     };
 
     for (auto& plugin : s_initializers) {
         auto sniff_result = plugin.sniff(bytes);
         if (!sniff_result)
             continue;
-        return TRY(plugin.create(bytes));
+        return TRY(plugin.create(bytes, apply_exif_orientation));
     }
     return OwnPtr<ImageDecoderPlugin> {};
 }
@@ -64,9 +73,9 @@ ErrorOr<ColorSpace> ImageDecoder::color_space()
     return ColorSpace::from_icc_bytes(maybe_icc_data.value());
 }
 
-ErrorOr<RefPtr<ImageDecoder>> ImageDecoder::try_create_for_raw_bytes(ReadonlyBytes bytes, [[maybe_unused]] Optional<ByteString> mime_type)
+ErrorOr<RefPtr<ImageDecoder>> ImageDecoder::try_create_for_raw_bytes(ReadonlyBytes bytes, [[maybe_unused]] Optional<ByteString> mime_type, bool apply_exif_orientation)
 {
-    if (auto plugin = TRY(probe_and_sniff_for_appropriate_plugin(bytes)); plugin)
+    if (auto plugin = TRY(probe_and_sniff_for_appropriate_plugin(bytes, apply_exif_orientation)); plugin)
         return adopt_ref_if_nonnull(new (nothrow) ImageDecoder(plugin.release_nonnull()));
 
     return RefPtr<ImageDecoder> {};

@@ -40,6 +40,7 @@ struct JPEGLoadingContext {
     ErrorOr<void> decode();
     void read_exif_metadata(jpeg_decompress_struct const&);
     ErrorOr<void> apply_exif_orientation();
+    bool use_exif_orientation { true };
 };
 
 struct JPEGErrorManager : jpeg_error_mgr {
@@ -219,7 +220,7 @@ ErrorOr<void> JPEGLoadingContext::decode()
     if (cmyk_bitmap && !rgb_bitmap)
         rgb_bitmap = TRY(cmyk_bitmap->to_low_quality_rgb());
 
-    if (exif_metadata)
+    if (use_exif_orientation && exif_metadata)
         TRY(apply_exif_orientation());
 
     return {};
@@ -301,9 +302,11 @@ bool JPEGImageDecoderPlugin::sniff(ReadonlyBytes data)
         && data.data()[2] == 0xFF;
 }
 
-ErrorOr<NonnullOwnPtr<ImageDecoderPlugin>> JPEGImageDecoderPlugin::create(ReadonlyBytes data)
+ErrorOr<NonnullOwnPtr<ImageDecoderPlugin>> JPEGImageDecoderPlugin::create(ReadonlyBytes data, bool apply_exif_orientation)
 {
-    return adopt_own(*new JPEGImageDecoderPlugin(make<JPEGLoadingContext>(data)));
+    auto context = make<JPEGLoadingContext>(data);
+    context->use_exif_orientation = apply_exif_orientation;
+    return adopt_own(*new JPEGImageDecoderPlugin(move(context)));
 }
 
 ErrorOr<ImageFrameDescriptor> JPEGImageDecoderPlugin::frame(size_t index, Optional<IntSize>)

@@ -458,6 +458,7 @@ impl_computed_payload_clone_and_eq!(InheritedUIValues {
     color_scheme,
     color_schemes,
     color_scheme_only,
+    image_orientation,
     image_rendering,
 });
 
@@ -967,6 +968,21 @@ pub(crate) unsafe fn style_group_payloads_hold_image_values(payloads: &[*const c
 /// # Safety
 /// Every non-null payload must be a live payload of the group at its index.
 pub(crate) unsafe fn style_group_payloads_move_image_values(old: &[*const c_void], new: &[*const c_void]) -> bool {
+    let image_orientation = |payloads: &[*const c_void]| {
+        let payload = payloads[group_index::INHERITED_UI];
+        if payload.is_null() {
+            return crate::css::css_enums::image_orientation::FROM_IMAGE;
+        }
+        // SAFETY: The caller guarantees that the inherited UI payload is live.
+        unsafe { payload_ref::<InheritedUIValues>(payload).image_orientation }
+    };
+    // SAFETY: Both records' payloads are live at their respective indices.
+    if image_orientation(old) != image_orientation(new)
+        && unsafe { style_group_payloads_hold_image_values(old) || style_group_payloads_hold_image_values(new) }
+    {
+        return true;
+    }
+
     old.iter()
         .zip(new)
         .enumerate()
@@ -2772,6 +2788,7 @@ pub(crate) fn group_field_descriptors(group: usize) -> &'static [GroupFieldDescr
             SCROLLBAR_COLOR => RequireKeyword(k::AUTO),
             COLOR_SCHEME @ color_scheme => ResolvedU8,
             COLOR_SCHEME => RequireInitialValue,
+            IMAGE_ORIENTATION @ image_orientation => EnumKeyword(enums::keyword_to_image_orientation),
             IMAGE_RENDERING @ image_rendering => EnumKeyword(enums::keyword_to_image_rendering),
         },
         group_index::TRANSFORM => fields! { TransformValues:
@@ -6245,6 +6262,7 @@ impl InheritedUIValues {
             },
             color_scheme: 0,
             color_schemes: RetainedUtf16FlyStringList::from_vec(Vec::new()),
+            image_orientation: crate::css::css_enums::image_orientation::FROM_IMAGE,
             image_rendering: crate::css::css_enums::image_rendering::AUTO,
             color_scheme_only: false,
         }

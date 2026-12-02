@@ -1220,6 +1220,7 @@ pub struct InheritedUIValues {
     pub color_scheme: u8,
     pub color_schemes: crate::css::retained_fly_string::RetainedUtf16FlyStringList,
     pub color_scheme_only: bool,
+    pub image_orientation: u8,
     pub image_rendering: u8,
 }
 

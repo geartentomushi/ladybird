@@ -47,6 +47,7 @@ font-width: 100%
 forced-color-adjust: auto
 hyphenate-character: auto
 hyphens: manual
+image-orientation: from-image
 image-rendering: auto
 interpolate-size: numeric-only
 letter-spacing: normal

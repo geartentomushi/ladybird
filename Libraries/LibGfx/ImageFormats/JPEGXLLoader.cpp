@@ -131,10 +131,10 @@ bool JPEGXLImageDecoderPlugin::sniff(ReadonlyBytes data)
     return ImageDecoders::FFI::jpegxl_rust_sniff(data.data(), data.size());
 }
 
-ErrorOr<NonnullOwnPtr<ImageDecoderPlugin>> JPEGXLImageDecoderPlugin::create(ReadonlyBytes data)
+ErrorOr<NonnullOwnPtr<ImageDecoderPlugin>> JPEGXLImageDecoderPlugin::create(ReadonlyBytes data, bool apply_image_orientation)
 {
     ImageDecoders::FFI::JPEGXLImageInfo info {};
-    auto* decoder = ImageDecoders::FFI::jpegxl_rust_decoder_new(data.data(), data.size(), &info);
+    auto* decoder = ImageDecoders::FFI::jpegxl_rust_decoder_new(data.data(), data.size(), apply_image_orientation, &info);
     if (!decoder)
         return Error::from_string_literal("JPEGXLImageDecoderPlugin: Unable to decode basic information.");
     ArmedScopeGuard free_decoder = [decoder]() { ImageDecoders::FFI::jpegxl_rust_decoder_free(decoder); };

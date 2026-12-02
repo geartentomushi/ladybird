@@ -60,6 +60,7 @@ pub unsafe extern "C" fn jpegxl_rust_sniff(data: *const u8, data_len: usize) -> 
 pub unsafe extern "C" fn jpegxl_rust_decoder_new(
     data: *const u8,
     data_len: usize,
+    apply_image_orientation: bool,
     out_info: *mut JPEGXLImageInfo,
 ) -> *mut JPEGXLDecoder {
     catch_panic_or(std::ptr::null_mut(), || {
@@ -72,6 +73,7 @@ pub unsafe extern "C" fn jpegxl_rust_decoder_new(
 
         let mut input = data;
         let mut options = JxlDecoderOptions::default();
+        options.adjust_orientation = apply_image_orientation;
         // All decoded frames are full-canvas, coalesced frames.
         options.coalescing = true;
         let Some(mut decoder) = decode_header(&mut input, options) else {
