@@ -93,6 +93,11 @@ Status tags:
 
 ## Layout & Rendering
 
+### Fetch CSS mask images with anonymous CORS *(Active)*
+- **Issue**: CSS masks could use cross-origin images without the image server's permission.
+- **Why it existed**: Masks used the same unrestricted image requests and resource cache entries as CSS backgrounds.
+- **Fix**: Use anonymous CORS for mask images, with the containing document as the origin. Keep those requests separate from ordinary image loads.
+
 ### [PR #55](https://github.com/geartentomushi/ladybird/pull/55) — Wrap text around float reference boxes and insets *(Active)*
 - **Issue**: Text wrapped around the full float even when a page set a smaller `shape-outside` box or inset.
 - **Why it existed**: Ladybird parsed the property but used the float's rectangular margin box for both placement and line wrapping.

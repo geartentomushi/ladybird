@@ -162,7 +162,7 @@ GC::Ptr<Fetch::Infrastructure::FetchController> fetch_a_style_resource(StyleReso
 }
 
 // https://drafts.csswg.org/css-images-4/#fetch-an-external-image-for-a-stylesheet
-GC::Ptr<HTML::SharedResourceRequest> fetch_an_external_image_for_a_stylesheet(StyleResourceURL const& url_value, RuleOrDeclaration declaration, DOM::Document& document)
+GC::Ptr<HTML::SharedResourceRequest> fetch_an_external_image_for_a_stylesheet(StyleResourceURL const& url_value, RuleOrDeclaration declaration, DOM::Document& document, CorsMode cors_mode)
 {
     if (!ResourceLoader::is_initialized())
         return {};
@@ -175,9 +175,14 @@ GC::Ptr<HTML::SharedResourceRequest> fetch_an_external_image_for_a_stylesheet(St
     // NB: We can't directly call fetch_a_style_resource() because we want to make use of SharedResourceRequest to
     //     deduplicate image requests.
 
-    auto request = fetch_a_style_resource_impl(url_value, declaration, Fetch::Infrastructure::Request::Destination::Image, CorsMode::NoCors);
+    auto request = fetch_a_style_resource_impl(url_value, declaration, Fetch::Infrastructure::Request::Destination::Image, cors_mode);
     if (!request)
         return {};
+
+    // https://drafts.fxtf.org/css-masking-1/#security
+    // Mask images must use anonymous CORS, even if a URL modifier requests credentials.
+    if (cors_mode == CorsMode::Cors)
+        request->set_credentials_mode(Fetch::Infrastructure::Request::CredentialsMode::SameOrigin);
 
     auto shared_resource_request = HTML::SharedResourceRequest::get_or_create(document, *request);
 

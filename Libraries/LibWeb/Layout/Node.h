@@ -311,7 +311,7 @@ public:
     public:
         AK_ALLOC_WITH_KMALLOC;
 
-        ImageObserver(NodeWithStyle&, NonnullRefPtr<CSS::ImageStyleValue const> image);
+        ImageObserver(NodeWithStyle&, NonnullRefPtr<CSS::ImageStyleValue const> image, CSS::CorsMode);
         virtual ~ImageObserver() override;
 
         virtual void image_style_value_did_update(CSS::ImageStyleValue&) override;

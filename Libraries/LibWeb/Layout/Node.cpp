@@ -238,8 +238,8 @@ NodeWithStyle::NodeWithStyle(DOM::Document& document, BindToPreparedArenaSlot bi
     m_has_layout_derived_style = RustFFI::layout_row_style_is_derived(document_host(), slot);
 }
 
-NodeWithStyle::ImageObserver::ImageObserver(NodeWithStyle& owner, NonnullRefPtr<CSS::ImageStyleValue const> image)
-    : CSS::ImageStyleValue::Client(owner.document(), *image)
+NodeWithStyle::ImageObserver::ImageObserver(NodeWithStyle& owner, NonnullRefPtr<CSS::ImageStyleValue const> image, CSS::CorsMode cors_mode)
+    : CSS::ImageStyleValue::Client(owner.document(), *image, cors_mode)
     , m_owner(owner)
     , m_image(move(image))
 {
@@ -293,13 +293,13 @@ void NodeWithStyle::clear_image_observers()
 
 void NodeWithStyle::rebuild_image_observers(Vector<RefPtr<CSS::CursorStyleValue const>> cursor_style_values)
 {
-    auto observer_for = [&](CSS::AbstractImageStyleValue const* abstract_image) -> OwnPtr<ImageObserver> {
+    auto observer_for = [&](CSS::AbstractImageStyleValue const* abstract_image, CSS::CorsMode cors_mode = CSS::CorsMode::NoCors) -> OwnPtr<ImageObserver> {
         if (!abstract_image)
             return nullptr;
         auto const* image_to_observe = abstract_image->selected_image_style_value();
         if (!image_to_observe)
             return nullptr;
-        return make<ImageObserver>(*this, *image_to_observe);
+        return make<ImageObserver>(*this, *image_to_observe, cors_mode);
     };
 
     // NB: A background image the old observers told paint timing of is not told of again.
@@ -330,7 +330,7 @@ void NodeWithStyle::rebuild_image_observers(Vector<RefPtr<CSS::CursorStyleValue 
         new_observers->background_layers.append(move(observer));
     }
     for (auto const& image : mask_images())
-        new_observers->mask_layers.append(observer_for(image.ptr()));
+        new_observers->mask_layers.append(observer_for(image.ptr(), CSS::CorsMode::Cors));
     for (auto const& cursor_style_value : cursor_style_values)
         new_observers->cursors.append(cursor_style_value ? observer_for(&cursor_style_value->image()) : nullptr);
     new_observers->border_image_source = observer_for(border_image_source());
@@ -485,15 +485,15 @@ void NodeWithStyle::attach_style_resources(CSS::StyleRecordID style_record, Pain
         return;
     }
 
-    auto load_image = [&](CSS::AbstractImageStyleValue const* image) {
+    auto load_image = [&](CSS::AbstractImageStyleValue const* image, CSS::CorsMode cors_mode = CSS::CorsMode::NoCors) {
         if (image)
-            const_cast<CSS::AbstractImageStyleValue&>(*image).load_any_resources(*this);
+            const_cast<CSS::AbstractImageStyleValue&>(*image).load_any_resources(document(), cors_mode);
     };
 
     for (auto const& image : background_images())
         load_image(image.ptr());
     for (auto const& image : mask_images())
-        load_image(image.ptr());
+        load_image(image.ptr(), CSS::CorsMode::Cors);
     load_image(border_image_source());
     load_image(mask_border_source());
     Vector<RefPtr<CSS::CursorStyleValue const>> cursor_style_values;

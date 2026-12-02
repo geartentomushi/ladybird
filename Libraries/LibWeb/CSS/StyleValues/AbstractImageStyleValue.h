@@ -9,6 +9,7 @@
 
 #pragma once
 
+#include <LibWeb/CSS/Fetch.h>
 #include <LibWeb/CSS/PercentageOr.h>
 #include <LibWeb/CSS/Sizing.h>
 #include <LibWeb/CSS/StyleValues/ColorStyleValue.h>
@@ -23,8 +24,7 @@ class WEB_API AbstractImageStyleValue : public StyleValue {
 public:
     using StyleValue::StyleValue;
 
-    virtual void load_any_resources(DOM::Document&) { }
-    virtual void load_any_resources(Layout::NodeWithStyle const&);
+    virtual void load_any_resources(DOM::Document&, CorsMode = CorsMode::NoCors) { }
 
     virtual bool is_paintable(GC::Ptr<HTML::DecodedImageData>) const { return true; }
     virtual SizeWithAspectRatio natural_size(HTML::DecodedImageData const&) const;

@@ -18,7 +18,7 @@
 namespace Web::CSS {
 
 // NB: Identifies the image request of a url() value. Besides the URL, this holds the values of the URL request
-//     modifiers, which set the mode, credentials mode, integrity metadata and referrer policy of the request. Only
+//     modifiers and the effective cross-origin setting of the request. Only
 //     url() values with the same key share an ImageStyleValueResource, so that each of them gets the checks for its
 //     own kind of request.
 struct ImageStyleValueResourceKey {
