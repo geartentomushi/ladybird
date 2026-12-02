@@ -182,7 +182,7 @@ pub(super) fn resolve_shape(
                     physical_size.width - left - right,
                     physical_size.height - top - bottom,
                 );
-                radii = inset_radii(shape, inset);
+                radii = inset_radii(shape, physical_reference, inset);
                 inset
             }
             basic_shape_kind::CIRCLE | basic_shape_kind::ELLIPSE => {
@@ -226,7 +226,7 @@ fn resolve(value: &RetainedStyleValueData, basis: CssPixels) -> CssPixels {
     LengthPercentageRef::over(value.data()).to_px(basis)
 }
 
-fn inset_radii(shape: &BasicShapeData, rect: CssPixelRect) -> BorderRadii {
+fn inset_radii(shape: &BasicShapeData, reference_box: CssPixelRect, rect: CssPixelRect) -> BorderRadii {
     let StyleValueData::BorderRadiusRect(corners) = shape.v4.data() else {
         unreachable!("computed inset has a border-radius rect");
     };
@@ -238,7 +238,7 @@ fn inset_radii(shape: &BasicShapeData, rect: CssPixelRect) -> BorderRadii {
     ];
     let mut radii = normalize_border_radii_data(
         rect,
-        rect,
+        reference_box,
         corners.map(|corner| border_radius_pair_of_value(corner.data())),
     );
     for corner in radii.values.as_chunks_mut::<2>().0 {
