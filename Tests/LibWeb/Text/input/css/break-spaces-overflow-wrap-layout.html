@@ -3,10 +3,18 @@
 <style>
     div { width: 4ch; font: 20px/20px Ahem; white-space: break-spaces; overflow-wrap: anywhere; }
     #min { width: min-content; tab-size: 4; }
+    #float { width: 6ch; tab-size: 5; }
+    #float i { float: right; width: 2ch; height: 60px; }
 </style>
 <div id="min">X&#9;</div>
+<div id="float"><i></i>XXXX&#9;X</div>
 <script>
     test(() => {
         println(`min: ${document.getElementById("min").getBoundingClientRect().width}`);
+        const beside = document.getElementById("float");
+        const tab = new Range();
+        tab.setStart(beside.lastChild, 4);
+        tab.setEnd(beside.lastChild, 5);
+        println(`tab below float: ${tab.getBoundingClientRect().top - beside.getBoundingClientRect().top}`);
     });
 </script>

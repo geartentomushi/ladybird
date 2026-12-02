@@ -3665,7 +3665,17 @@ impl<'context> InlineFormattingContext<'context> {
                                 .remaining_inline_size_for_overflow_break()
                                 .is_some_and(|remaining| extent > remaining)
                             {
-                                line_builder.break_line(line_builder::ForcedBreak::No, None, None);
+                                let prepared = iterator.prepared_content();
+                                let mut extent_at = |position| {
+                                    extent - item.inline_size
+                                        + item.inline_size_with_tabs_at(prepared, position + start_edges)
+                                };
+                                line_builder.break_line_sized_by(
+                                    line_builder::ForcedBreak::No,
+                                    None,
+                                    Some(extent),
+                                    Some(&mut extent_at),
+                                );
                                 if line_limit.as_mut().is_some_and(|limit| limit.is_reached(self)) {
                                     stopped_at_line_limit = true;
                                     break;
