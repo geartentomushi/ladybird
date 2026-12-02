@@ -1177,7 +1177,7 @@ GC::Ref<WebIDL::DOMException> validate_and_extract_error_to_dom_exception(Valida
 
 class ScopedForcedContentVisibilityLayout {
 public:
-    ScopedForcedContentVisibilityLayout(Node const& node, UpdateLayoutReason reason);
+    ScopedForcedContentVisibilityLayout(Node const& node, UpdateLayoutReason reason, bool include_self = false);
     ScopedForcedContentVisibilityLayout(Node const& first, Node const& second, UpdateLayoutReason reason);
     ~ScopedForcedContentVisibilityLayout();
 

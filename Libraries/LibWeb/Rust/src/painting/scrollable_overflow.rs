@@ -177,6 +177,17 @@ pub(crate) fn update_scrollable_overflow(arena: &mut LayoutNodeArena) -> Vec<(No
         if offset == CssPixelPoint::default() {
             continue;
         }
+        // Preserve stored scroll offsets while an element's contents are skipped by content-visibility.
+        if let Some(style) = crate::layout::node_facts::node_style_view(arena.data(slot))
+            && arena.node_skips_its_contents(slot, style)
+            && arena.dom_node_style_node(slot).is_none_or(|element| {
+                arena.with_style_store(|engine| engine.element_construction_facts(element))
+                    & crate::css::style::bridge::element_construction_fact::CONTENT_VISIBILITY_FORCE_LAYOUT
+                    == 0
+            })
+        {
+            continue;
+        }
         let Some((minimum, maximum)) =
             crate::painting::chrome_geometry::scroll_offset_bounds(&arena.paintable_rows(), slot)
         else {

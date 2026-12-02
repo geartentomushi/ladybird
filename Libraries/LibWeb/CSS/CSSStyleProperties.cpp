@@ -590,7 +590,10 @@ static bool element_generates_no_box(DOM::AbstractElement abstract_element, Comp
 // Brings style (and, when the property needs it, layout) up to date for computed-style property
 // access, and returns the layout node to read used values from (may be null). An empty Optional
 // means the element cannot expose computed style at all (disconnected, or no browsing context).
-static Optional<Layout::NodeWithStyle*> prepare_computed_style_and_layout_for_property(DOM::AbstractElement abstract_element, PropertyID property_id)
+static Optional<Layout::NodeWithStyle*> prepare_computed_style_and_layout_for_property(
+    DOM::AbstractElement abstract_element,
+    PropertyID property_id,
+    Optional<DOM::ScopedForcedContentVisibilityLayout>& forced_layout)
 {
     if (!element_exposes_computed_style(abstract_element.element()))
         return {};
@@ -615,6 +618,10 @@ static Optional<Layout::NodeWithStyle*> prepare_computed_style_and_layout_for_pr
         // always need update_layout() to ensure both style and layout tree are up to date.
         abstract_element.document().update_layout_if_needed_for_node(abstract_element.element(), DOM::UpdateLayoutReason::ResolvedCSSStyleDeclarationProperty);
         layout_node = abstract_element.layout_node(read);
+        if (!layout_node) {
+            forced_layout.emplace(abstract_element.element(), DOM::UpdateLayoutReason::ResolvedCSSStyleDeclarationProperty);
+            layout_node = abstract_element.layout_node(read);
+        }
     }
     // Ensure styles are up to date. update_layout()/update_style() skip display:none subtrees,
     // so the leaf and its inheritance ancestors may still be stale at this point.
@@ -638,6 +645,10 @@ static Optional<Layout::NodeWithStyle*> prepare_computed_style_and_layout_for_pr
         if (auto style = abstract_element.computed_style(); style && min_or_max_size_holds_anchor_function(*style, property_id)) {
             abstract_element.document().update_layout_if_needed_for_node(abstract_element.element(), DOM::UpdateLayoutReason::ResolvedCSSStyleDeclarationProperty);
             layout_node = abstract_element.layout_node(read);
+            if (!layout_node && !forced_layout.has_value()) {
+                forced_layout.emplace(abstract_element.element(), DOM::UpdateLayoutReason::ResolvedCSSStyleDeclarationProperty);
+                layout_node = abstract_element.layout_node(read);
+            }
         }
     }
 
@@ -694,7 +705,8 @@ Optional<RefPtr<StyleValue const>> CSSStyleProperties::resolved_value_read_from_
         return OptionalNone {};
     }
 
-    auto prepared = prepare_computed_style_and_layout_for_property(abstract_element, property_id);
+    Optional<DOM::ScopedForcedContentVisibilityLayout> forced_layout;
+    auto prepared = prepare_computed_style_and_layout_for_property(abstract_element, property_id, forced_layout);
     if (!prepared.has_value())
         return RefPtr<StyleValue const> {};
 
@@ -721,7 +733,8 @@ Optional<StyleProperty> CSSStyleProperties::get_direct_property(PropertyNameAndI
         auto abstract_element = *owner_node();
         Layout::ForcedReadScope read { abstract_element.document() };
 
-        auto maybe_layout_node = prepare_computed_style_and_layout_for_property(abstract_element, property_id);
+        Optional<DOM::ScopedForcedContentVisibilityLayout> forced_layout;
+        auto maybe_layout_node = prepare_computed_style_and_layout_for_property(abstract_element, property_id, forced_layout);
         if (!maybe_layout_node.has_value())
             return {};
         auto* layout_node = *maybe_layout_node;
@@ -873,7 +886,8 @@ Optional<Utf16String> CSSStyleProperties::serialized_computed_value_from_stored_
         return {};
     auto abstract_element = *owner_node();
 
-    auto maybe_layout_node = prepare_computed_style_and_layout_for_property(abstract_element, property_id);
+    Optional<DOM::ScopedForcedContentVisibilityLayout> forced_layout;
+    auto maybe_layout_node = prepare_computed_style_and_layout_for_property(abstract_element, property_id, forced_layout);
     if (!maybe_layout_node.has_value())
         return {};
     auto* layout_node = *maybe_layout_node;

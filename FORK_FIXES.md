@@ -178,6 +178,11 @@ Status tags:
 - **Why it existed**: Ladybird only skipped contents for `content-visibility: hidden` and had no relevancy tracking (viewport proximity, focus, selection, top layer, view transitions, anchors), no `ContentVisibilityAutoStateChangeEvent` interface, and no forced-layout path for geometry queries.
 - **Fix**: Added `ContentVisibilityAutoStateChangeEvent` and `oncontentvisibilityautostatechange`, tracked live relevancy on `DOM::Element` and published it into Rust layout planning so irrelevant `auto` boxes skip descendants with dynamic size containment, wired `scrollIntoView()` and text-fragment navigation to reveal skipped `auto` ancestors, and added forced-layout support for DOM geometry queries under skipped subtrees.
 
+### PR #TBD — Force layout for CSSOM/scroll/`<img>` APIs and preserve scroll offsets in skipped `content-visibility` subtrees *(Active)*
+- **Issue**: `clientWidth`/`clientHeight`, `scrollLeft`/`scrollTop`/`scrollWidth`/`scrollHeight`/`scroll()`, `getComputedStyle()` for layout-dependent properties, and `<img>` `x`/`y`/`width`/`height` returned `0` or unresolved values inside skipped `content-visibility` subtrees, and hiding a scroll container with `content-visibility: hidden` reset its scroll offset to `0` when shown again.
+- **Why it existed**: Those geometry/CSSOM entry points did not force layout through skipped `content-visibility` ancestors or self, and `update_scrollable_overflow()` clamped stored scroll offsets to `0` while descendants were skipped.
+- **Fix**: Wired `ScopedForcedContentVisibilityLayout` into `Element::client_*`, `Element::scroll_*`/`scroll()`, `CSSStyleProperties` resolved-value lookup, and `HTMLImageElement` dimensions/`x`/`y`, and skipped scroll-offset clamping in `update_scrollable_overflow()` while a scroll container's contents are skipped.
+
 ### Commits `4168eb6fca` & `5617099320` — Test coverage for WebKit clip and font-feature aliases *(Active)*
 - **Issue**: Needed regression coverage to ensure `-webkit-background-clip` and `-webkit-font-feature-settings` aliases render properly.
 - **Why it existed**: Alias rendering behavior lacked dedicated ref/text tests.

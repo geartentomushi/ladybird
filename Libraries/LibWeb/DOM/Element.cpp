@@ -2179,10 +2179,19 @@ bool Element::serializes_as_void() const
         && (is_void_element() || local_name().is_one_of(HTML::TagNames::basefont, HTML::TagNames::bgsound, HTML::TagNames::frame, HTML::TagNames::keygen));
 }
 
-ScopedForcedContentVisibilityLayout::ScopedForcedContentVisibilityLayout(Node const& node, UpdateLayoutReason reason)
+static bool element_is_skipping_its_contents(Element const& element)
+{
+    if (!element.has_style() || element.content_visibility_force_layout())
+        return false;
+    auto cv = static_cast<CSS::ContentVisibility>(element.style_group<CSS::ComputedValues::MiscLayoutValues>()->content_visibility);
+    return cv == CSS::ContentVisibility::Hidden
+        || (cv == CSS::ContentVisibility::Auto && !element.content_visibility_auto_is_relevant());
+}
+
+ScopedForcedContentVisibilityLayout::ScopedForcedContentVisibilityLayout(Node const& node, UpdateLayoutReason reason, bool include_self)
     : m_reason(reason)
 {
-    collect_skipped_ancestors(node);
+    collect_skipped_ancestors(node, include_self);
     apply_and_update_layout(const_cast<Document&>(node.document()), reason);
 }
 
@@ -2382,7 +2391,12 @@ int Element::client_width() const
     const_cast<Document&>(document()).update_layout_if_needed_for_node(*this, UpdateLayoutReason::ElementClientWidth);
 
     // 1. If the element has no associated CSS layout box or if the CSS layout box is inline, return zero.
+    Optional<ScopedForcedContentVisibilityLayout> forced_layout;
     auto const* layout_node = this->layout_node(read);
+    if (!layout_node) {
+        forced_layout.emplace(*this, UpdateLayoutReason::ElementClientWidth);
+        layout_node = this->layout_node(read);
+    }
     if (!layout_node || layout_node->is_fragmented_inline() || !Painting::has_committed_box(*layout_node))
         return 0;
 
@@ -2410,7 +2424,12 @@ int Element::client_height() const
     const_cast<Document&>(document()).update_layout_if_needed_for_node(*this, UpdateLayoutReason::ElementClientHeight);
 
     // 1. If the element has no associated CSS layout box or if the CSS layout box is inline, return zero.
+    Optional<ScopedForcedContentVisibilityLayout> forced_layout;
     auto const* layout_node = this->layout_node(read);
+    if (!layout_node) {
+        forced_layout.emplace(*this, UpdateLayoutReason::ElementClientHeight);
+        layout_node = this->layout_node(read);
+    }
     if (!layout_node || layout_node->is_fragmented_inline() || !Painting::has_committed_box(*layout_node))
         return 0;
 
@@ -3129,7 +3148,12 @@ double Element::scroll_top() const
     // 8. If the element does not have any associated box, return zero and terminate these steps.
     // NB: A box that is not a scroll container is never scrolled away from its default alignment, even if it keeps a
     //     stored scroll offset from when it was one for restoration when it becomes one again.
+    Optional<ScopedForcedContentVisibilityLayout> forced_layout;
     auto const* layout_node = this->layout_node(read);
+    if (!layout_node) {
+        forced_layout.emplace(*this, UpdateLayoutReason::ElementScrollTop);
+        layout_node = this->layout_node(read);
+    }
     if (!layout_node || !layout_node->is_scroll_container())
         return 0.0;
 
@@ -3175,7 +3199,12 @@ double Element::scroll_left() const
     // 8. If the element does not have any associated box, return zero and terminate these steps.
     // NB: A box that is not a scroll container is never scrolled away from its default alignment, even if it keeps a
     //     stored scroll offset from when it was one for restoration when it becomes one again.
+    Optional<ScopedForcedContentVisibilityLayout> forced_layout;
     auto const* layout_node = this->layout_node(read);
+    if (!layout_node) {
+        forced_layout.emplace(*this, UpdateLayoutReason::ElementScrollLeft);
+        layout_node = this->layout_node(read);
+    }
     if (!layout_node || !layout_node->is_scroll_container())
         return 0.0;
 
@@ -3228,7 +3257,12 @@ void Element::set_scroll_left(double x)
     }
 
     // 10. If the element does not have any associated box, the element has no associated scrolling box, or the element has no overflow, terminate these steps.
+    Optional<ScopedForcedContentVisibilityLayout> forced_layout;
     auto* layout_node = this->layout_node(read);
+    if (!layout_node || element_is_skipping_its_contents(*this)) {
+        forced_layout.emplace(*this, UpdateLayoutReason::ElementSetScrollLeft, true);
+        layout_node = this->layout_node(read);
+    }
     if (!layout_node)
         return;
 
@@ -3288,7 +3322,12 @@ void Element::set_scroll_top(double y)
     }
 
     // 10. If the element does not have any associated box, the element has no associated scrolling box, or the element has no overflow, terminate these steps.
+    Optional<ScopedForcedContentVisibilityLayout> forced_layout;
     auto* layout_node = this->layout_node(read);
+    if (!layout_node || element_is_skipping_its_contents(*this)) {
+        forced_layout.emplace(*this, UpdateLayoutReason::ElementSetScrollTop, true);
+        layout_node = this->layout_node(read);
+    }
     if (!layout_node)
         return;
 
@@ -3340,7 +3379,12 @@ int Element::scroll_width()
         return max(viewport_scrolling_area_width, viewport_width);
 
     // 6. If the element does not have any associated box return zero and terminate these steps.
+    Optional<ScopedForcedContentVisibilityLayout> forced_layout;
     auto const* layout_node = this->layout_node(read);
+    if (!layout_node || element_is_skipping_its_contents(*this)) {
+        forced_layout.emplace(*this, UpdateLayoutReason::ElementScrollWidth, true);
+        layout_node = this->layout_node(read);
+    }
     if (!layout_node || !Painting::has_committed_box(*layout_node))
         return 0;
 
@@ -3387,7 +3431,12 @@ int Element::scroll_height()
         return max(viewport_scrolling_area_height, viewport_height);
 
     // 6. If the element does not have any associated box return zero and terminate these steps.
+    Optional<ScopedForcedContentVisibilityLayout> forced_layout;
     auto const* layout_node = this->layout_node(read);
+    if (!layout_node || element_is_skipping_its_contents(*this)) {
+        forced_layout.emplace(*this, UpdateLayoutReason::ElementScrollHeight, true);
+        layout_node = this->layout_node(read);
+    }
     if (!layout_node || !Painting::has_committed_box(*layout_node))
         return 0;
 
@@ -5223,6 +5272,12 @@ void Element::scroll(Bindings::ScrollToOptions options, GC::Ptr<WebIDL::Promise>
     // NB: Ensure that layout is up-to-date before looking at metrics.
     Layout::ForcedReadScope read { document };
     document.update_layout(UpdateLayoutReason::ElementScroll);
+    Optional<ScopedForcedContentVisibilityLayout> forced_layout;
+    if (document.document_element() != this
+        && !(document.body() == this && document.in_quirks_mode() && !is_potentially_scrollable())
+        && (!this->layout_node(read) || element_is_skipping_its_contents(*this))) {
+        forced_layout.emplace(*this, UpdateLayoutReason::ElementScroll, true);
+    }
 
     ScrollToOptions window_options;
     window_options.left = x;
