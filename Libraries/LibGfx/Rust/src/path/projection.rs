@@ -17,6 +17,7 @@ struct Piece {
     to: f64,
     first: Point,
     last: Point,
+    subtree_high: f64,
 }
 
 impl Piece {
@@ -80,12 +81,20 @@ impl PathProjection {
                     to,
                     first,
                     last,
+                    subtree_high: first.y.max(last.y),
                 });
             }
         });
         boundaries.sort_by(f64::total_cmp);
         boundaries.dedup();
         let bounds = [left, *boundaries.first()?, right, *boundaries.last()?];
+        if bounds[1] == bounds[3] {
+            return None;
+        }
+        // Each median stores its subtree's maximum block end, so expired pieces
+        // can be pruned even when a long edge starts before the queried slice.
+        pieces.sort_unstable_by(|a, b| a.y_range().0.total_cmp(&b.y_range().0));
+        Self::index_piece_ranges(&mut pieces);
         Some(Self {
             pieces,
             boundaries,
@@ -102,19 +111,48 @@ impl PathProjection {
         &self.boundaries
     }
 
+    fn index_piece_ranges(pieces: &mut [Piece]) -> f64 {
+        let middle = pieces.len() / 2;
+        let (lower, rest) = pieces.split_at_mut(middle);
+        let Some((piece, upper)) = rest.split_first_mut() else {
+            return f64::NEG_INFINITY;
+        };
+        piece.subtree_high = piece
+            .subtree_high
+            .max(Self::index_piece_ranges(lower))
+            .max(Self::index_piece_ranges(upper));
+        piece.subtree_high
+    }
+
+    fn for_each_overlapping_piece(pieces: &[Piece], start: f64, end: f64, visit: &mut impl FnMut(&Piece)) {
+        let (lower, rest) = pieces.split_at(pieces.len() / 2);
+        let Some((piece, upper)) = rest.split_first() else {
+            return;
+        };
+        if piece.subtree_high < start || pieces[0].y_range().0 > end {
+            return;
+        }
+        Self::for_each_overlapping_piece(lower, start, end, visit);
+        let (low, high) = piece.y_range();
+        if high >= start && low <= end {
+            visit(piece);
+        }
+        Self::for_each_overlapping_piece(upper, start, end, visit);
+    }
+
     pub fn inline_edges(&self, clip_left: f64, clip_right: f64, start: f64, end: f64) -> Option<(f64, f64)> {
         let mut left = f64::INFINITY;
         let mut right = f64::NEG_INFINITY;
-        for piece in &self.pieces {
+        Self::for_each_overlapping_piece(&self.pieces, start, end, &mut |piece| {
             let (low, high) = piece.y_range();
             let (start_x, end_x) = if low == high {
                 if low < start || low > end || (low == end && start < end) {
-                    continue;
+                    return;
                 }
                 (piece.first.x, piece.last.x)
             } else {
                 if high <= start || low > end || (low == end && start < end) {
-                    continue;
+                    return;
                 }
                 (piece.x_at(low.max(start)), piece.x_at(high.min(end)))
             };
@@ -124,7 +162,7 @@ impl PathProjection {
                 left = left.min(min_x);
                 right = right.max(max_x);
             }
-        }
+        });
 
         // If no edge crosses a side of the clip, its occupancy is constant through this slice.
         let middle = start.midpoint(end);
@@ -141,15 +179,41 @@ impl PathProjection {
 
     fn fills_at(&self, x: f64, y: f64) -> bool {
         let mut winding = 0i64;
-        for piece in &self.pieces {
+        Self::for_each_overlapping_piece(&self.pieces, y, y, &mut |piece| {
             let (low, high) = piece.y_range();
             if (low..high).contains(&y) && piece.x_at(y) > x {
                 winding += if piece.first.y < piece.last.y { 1 } else { -1 };
             }
-        }
+        });
         match self.fill_rule {
             WindingRule::Nonzero => winding != 0,
             WindingRule::EvenOdd => winding % 2 != 0,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::geometry::FloatPoint;
+
+    #[test]
+    fn indexed_slice_keeps_long_edges_and_skips_disjoint_ranges() {
+        let mut path = Path::new();
+        path.move_to(FloatPoint { x: 0.0, y: 0.0 });
+        for y in 0..1000 {
+            path.line_to(FloatPoint {
+                x: 100.0 - (y % 2) as f32,
+                y: y as f32,
+            });
+        }
+        path.line_to(FloatPoint { x: 0.0, y: 999.0 });
+        path.close();
+        let projection = PathProjection::new(&path, WindingRule::Nonzero).unwrap();
+        let mut candidates = 0;
+        PathProjection::for_each_overlapping_piece(&projection.pieces, 500.25, 500.75, &mut |_| candidates += 1);
+        assert_eq!(candidates, 2);
+        assert_eq!(projection.inline_edges(0.0, 100.0, 500.25, 500.75), Some((0.0, 99.75)));
+        assert_eq!(projection.inline_edges(10.0, 90.0, 500.25, 500.75), Some((10.0, 90.0)));
     }
 }
