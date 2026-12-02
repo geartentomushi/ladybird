@@ -39,15 +39,46 @@ static void for_each_associated_animation(DOM::Element const& element, bool subt
     }
 }
 
+static bool animation_style_depends_on_layout(DOM::Element const& element)
+{
+    for (auto const* ancestor = &element; ancestor; ancestor = ancestor->element_to_inherit_style_from({}).ptr()) {
+        if (ancestor->style_depends_on_size_container_query())
+            return true;
+    }
+    return false;
+}
+
 // NB: The Rust implementations of getAnimations() collect the associated animations of an element, or of the subtree
 //     of a node where `subtree` is set, with this, after the pending style changes are applied, and keep the relevant
 //     ones and sort them themselves.
 void web_animation_for_each_associated_animation(DOM::Node* node_pointer, bool subtree, void* context, void (*on_animation)(void* context, RustFFI::AnimationCell const*))
 {
     auto& node = *node_pointer;
-    node.document().update_style();
+    auto& document = node.document();
+    // https://drafts.csswg.org/web-animations-1/#dom-animatable-getanimations
+    // https://drafts.csswg.org/web-animations-1/#dom-documentorshadowroot-getanimations
+    // Calling getAnimations() triggers a style change event, so the list reflects pending style changes.
+    document.update_style();
+
+    auto const* element = as_if<DOM::Element>(node);
+    if (node.is_connected() && !document.layout_is_up_to_date()) {
+        bool depends_on_layout = false;
+        if (subtree) {
+            node.for_each_in_inclusive_subtree_of_type<DOM::Element>([&](auto const& descendant) {
+                depends_on_layout = animation_style_depends_on_layout(descendant);
+                return depends_on_layout ? TraversalDecision::Break : TraversalDecision::Continue;
+            });
+        } else if (element) {
+            depends_on_layout = animation_style_depends_on_layout(*element);
+        }
+        // https://drafts.csswg.org/css-conditional-5/#animated-containers
+        // Changes in container query evaluation are part of the style change event.
+        if (depends_on_layout)
+            document.update_layout(DOM::UpdateLayoutReason::GetAnimations);
+    }
+
     Function<void(AnimationRef const&)> push = [&](AnimationRef const& animation) { on_animation(context, &animation.record()); };
-    if (auto const* element = as_if<DOM::Element>(node)) {
+    if (element) {
         for_each_associated_animation(*element, subtree, push);
         return;
     }
