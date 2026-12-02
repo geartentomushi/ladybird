@@ -9,7 +9,7 @@ use crate::painting::record::trace::{Observer, Operation};
 
 use crate::css::css_enums;
 use crate::css::css_pixels::CssPixels;
-use crate::css::css_pixels::{CssPixelRect, FIXED_POINT_DENOMINATOR};
+use crate::css::css_pixels::{CssPixelRect, CssPixelSize, FIXED_POINT_DENOMINATOR};
 use crate::layout::node_data::{NodeKind, NodeSlotId};
 use crate::layout::node_facts;
 use crate::painting::border_radii::BorderRadii;
@@ -1316,7 +1316,7 @@ fn paint_image_layer_in_current_space<O: Observer>(
                         .into_iter()
                         .any(|edge| edge.fract() != 0.0)
                 {
-                    record_fractional_gradient_tile(recorder, gradient, dest_rect, inline_operator);
+                    record_fractional_gradient_tile(recorder, gradient, image_rect.size(), dest_rect, inline_operator);
                 } else {
                     record_gradient_fill(recorder, gradient, dest_rect, inline_operator);
                 }
@@ -1340,19 +1340,22 @@ fn paint_image_layer_in_current_space<O: Observer>(
 fn record_fractional_gradient_tile<O: Observer>(
     recorder: &mut PaintRecorder<'_, O>,
     gradient: &ResolvedGradientPaint,
+    tile_size: CssPixelSize,
     rect: FloatRect,
     operator: CompositingAndBlendingOperator,
 ) {
-    let scale = (FIXED_POINT_DENOMINATOR as f32)
-        .min((RECORD_BOUNDS_LIMIT_IN_DEVICE_PIXELS / 2) as f32 / rect.width.max(rect.height));
-    let width = (rect.width * scale).round().max(1.0);
-    let height = (rect.height * scale).round().max(1.0);
+    let css_width = tile_size.width.to_double();
+    let css_height = tile_size.height.to_double();
+    let units_per_css_pixel = f64::from(FIXED_POINT_DENOMINATOR)
+        .min((RECORD_BOUNDS_LIMIT_IN_DEVICE_PIXELS / 2) as f64 / css_width.max(css_height));
+    let width = (css_width * units_per_css_pixel).round().max(1.0) as f32;
+    let height = (css_height * units_per_css_pixel).round().max(1.0) as f32;
     let transform = AffineTransform::new(rect.width / width, 0.0, 0.0, rect.height / height, rect.x, rect.y);
     let previous_transform = recorder.recorder.ambient_inline_transform();
     recorder.recorder.set_ambient_inline_transform(Some(
         previous_transform.map_or(transform, |parent| multiply_affine(parent, transform)),
     ));
-    let converter = DevicePixelConverter::new(recorder.converter.device_pixels_per_css_pixel() * f64::from(scale));
+    let converter = DevicePixelConverter::new(units_per_css_pixel);
     record_resolved_gradient_fill(
         &mut recorder.recorder,
         converter,
