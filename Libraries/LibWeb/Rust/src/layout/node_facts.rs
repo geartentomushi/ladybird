@@ -31,18 +31,22 @@ pub(crate) fn node_may_have_replaced_content_facts_including_size_containment(da
     let Some(style) = node_style_view(data) else {
         return false;
     };
-    style.has_size_containment() || style.is_size_container()
+    style.has_size_containment()
+        || style.is_size_container()
+        || style.content_visibility() == crate::css::css_enums::content_visibility::AUTO
 }
 
 // https://drafts.csswg.org/css-contain-2/#containment-size
-fn style_has_size_containment(style: ComputedValuesView<'_>) -> bool {
+fn style_has_size_containment(style: ComputedValuesView<'_>, skips_contents: bool) -> bool {
     // Giving an element size containment has no effect if its inner display type is 'table', or if its principal box
     // is an internal table box.
     let display = style.display();
     if display.is_table_inside() || display.is_internal_table() {
         return false;
     }
-    style.has_size_containment() || style.is_size_container()
+    style.has_size_containment()
+        || style.is_size_container()
+        || (skips_contents && style.content_visibility() == crate::css::css_enums::content_visibility::AUTO)
 }
 
 // https://drafts.csswg.org/css-contain-2/#containment-inline-size
@@ -55,15 +59,12 @@ fn style_has_inline_size_containment(style: ComputedValuesView<'_>) -> bool {
     style.has_inline_size_containment() || style.is_inline_size_container()
 }
 
-pub(crate) fn style_skips_its_contents(style: ComputedValuesView<'_>) -> bool {
-    style.content_visibility() == crate::css::css_enums::content_visibility::HIDDEN
-}
-
 pub(crate) fn explicit_intrinsic_physical_width(
     style: ComputedValuesView<'_>,
     last_remembered: Option<super::layout_node_arena::LastRememberedSize>,
+    skips_contents: bool,
 ) -> CssPixels {
-    if style_skips_its_contents(style) && style.contain_intrinsic_width_has_auto() {
+    if skips_contents && style.contain_intrinsic_width_has_auto() {
         let is_horizontal = style.writing_mode() == crate::css::css_enums::writing_mode::HORIZONTAL_TB;
         let remembered = last_remembered.and_then(|size| {
             if is_horizontal {
@@ -86,8 +87,9 @@ pub(crate) fn explicit_intrinsic_physical_width(
 pub(crate) fn explicit_intrinsic_physical_height(
     style: ComputedValuesView<'_>,
     last_remembered: Option<super::layout_node_arena::LastRememberedSize>,
+    skips_contents: bool,
 ) -> CssPixels {
-    if style_skips_its_contents(style) && style.contain_intrinsic_height_has_auto() {
+    if skips_contents && style.contain_intrinsic_height_has_auto() {
         let is_horizontal = style.writing_mode() == crate::css::css_enums::writing_mode::HORIZONTAL_TB;
         let remembered = last_remembered.and_then(|size| {
             if is_horizontal {
@@ -113,12 +115,21 @@ fn apply_inline_size_containment(
     facts: &mut ReplacedContentFacts,
     style: ComputedValuesView<'_>,
     last_remembered: Option<super::layout_node_arena::LastRememberedSize>,
+    skips_contents: bool,
 ) {
     let is_horizontal = style.writing_mode() == crate::css::css_enums::writing_mode::HORIZONTAL_TB;
     if is_horizontal {
-        facts.auto_content_size.width = Some(explicit_intrinsic_physical_width(style, last_remembered));
+        facts.auto_content_size.width = Some(explicit_intrinsic_physical_width(
+            style,
+            last_remembered,
+            skips_contents,
+        ));
     } else {
-        facts.auto_content_size.height = Some(explicit_intrinsic_physical_height(style, last_remembered));
+        facts.auto_content_size.height = Some(explicit_intrinsic_physical_height(
+            style,
+            last_remembered,
+            skips_contents,
+        ));
     }
     // NB: The natural aspect ratio must not restore an inline size from the block size.
     facts.auto_content_size.aspect_ratio = None;
@@ -130,6 +141,7 @@ pub(crate) fn derived_replaced_content_facts(
     data: &NodeData,
     input: ReplacedContentInput,
     last_remembered: Option<super::layout_node_arena::LastRememberedSize>,
+    skips_contents: bool,
 ) -> ReplacedContentFacts {
     if data.kind.get() == NodeKind::SVGImageBox {
         return svg_image_facts(input);
@@ -137,7 +149,7 @@ pub(crate) fn derived_replaced_content_facts(
     node_style_view(data).map_or_else(Default::default, |style| {
         replaced_content_facts(
             data.kind.get(),
-            ReplacedContentStyle::of(style, input, last_remembered),
+            ReplacedContentStyle::of(style, input, last_remembered, skips_contents),
             input,
         )
     })
@@ -165,6 +177,7 @@ impl ReplacedContentStyle {
         style: ComputedValuesView<'_>,
         input: ReplacedContentInput,
         last_remembered: Option<super::layout_node_arena::LastRememberedSize>,
+        skips_contents: bool,
     ) -> Self {
         // https://drafts.csswg.org/css-contain-2/#containment-size
         // Replaced elements must be treated as having a natural width and height of 0 and no natural aspect ratio.
@@ -181,10 +194,10 @@ impl ReplacedContentStyle {
             _ => (0.0, 0.0),
         };
         Self {
-            size_contained: style_has_size_containment(style).then(|| {
+            size_contained: style_has_size_containment(style, skips_contents).then(|| {
                 (
-                    explicit_intrinsic_physical_width(style, last_remembered),
-                    explicit_intrinsic_physical_height(style, last_remembered),
+                    explicit_intrinsic_physical_width(style, last_remembered, skips_contents),
+                    explicit_intrinsic_physical_height(style, last_remembered, skips_contents),
                 )
             }),
             zero_advance: CssPixels::nearest_value_for_f32(style.font_zero_advance()),
@@ -1043,7 +1056,8 @@ impl<'pass> NodeFacts<'pass> {
             && style_has_inline_size_containment(style)
         {
             let last_remembered = self.pass.arena().element_last_remembered_size(self.node);
-            apply_inline_size_containment(&mut facts, style, last_remembered);
+            let skips_contents = self.pass.arena().node_skips_its_contents(self.node, style);
+            apply_inline_size_containment(&mut facts, style, last_remembered, skips_contents);
         }
         facts
     }
@@ -1052,11 +1066,13 @@ impl<'pass> NodeFacts<'pass> {
         let Some(style) = node_style_view(self.data()) else {
             return CssPixels::default();
         };
-        let last_remembered = self.pass.arena().element_last_remembered_size(self.node);
+        let arena = self.pass.arena();
+        let last_remembered = arena.element_last_remembered_size(self.node);
+        let skips_contents = arena.node_skips_its_contents(self.node, style);
         if self.pass.frame.is_transposed() {
-            explicit_intrinsic_physical_height(style, last_remembered)
+            explicit_intrinsic_physical_height(style, last_remembered, skips_contents)
         } else {
-            explicit_intrinsic_physical_width(style, last_remembered)
+            explicit_intrinsic_physical_width(style, last_remembered, skips_contents)
         }
     }
 
@@ -1064,11 +1080,13 @@ impl<'pass> NodeFacts<'pass> {
         let Some(style) = node_style_view(self.data()) else {
             return CssPixels::default();
         };
-        let last_remembered = self.pass.arena().element_last_remembered_size(self.node);
+        let arena = self.pass.arena();
+        let last_remembered = arena.element_last_remembered_size(self.node);
+        let skips_contents = arena.node_skips_its_contents(self.node, style);
         if self.pass.frame.is_transposed() {
-            explicit_intrinsic_physical_width(style, last_remembered)
+            explicit_intrinsic_physical_width(style, last_remembered, skips_contents)
         } else {
-            explicit_intrinsic_physical_height(style, last_remembered)
+            explicit_intrinsic_physical_height(style, last_remembered, skips_contents)
         }
     }
 
@@ -1171,9 +1189,12 @@ impl<'pass> NodeFacts<'pass> {
     /// viewport, so the pass negotiates it rather than reading synced facts.
     #[cold]
     fn svg_root_replaced_content(&self) -> ReplacedContentFacts {
-        let last_remembered = self.pass.arena().element_last_remembered_size(self.node);
-        let mut facts = derived_replaced_content_facts(self.data(), ReplacedContentInput::None, last_remembered);
         let arena = self.pass.arena();
+        let last_remembered = arena.element_last_remembered_size(self.node);
+        let skips_contents =
+            node_style_view(self.data()).is_some_and(|style| arena.node_skips_its_contents(self.node, style));
+        let mut facts =
+            derived_replaced_content_facts(self.data(), ReplacedContentInput::None, last_remembered, skips_contents);
         let is_document_element_box = arena.is_document_svg_root_box(self.node);
         let size_contained = self.node_has_size_containment();
         if size_contained && !is_document_element_box {
@@ -1611,7 +1632,10 @@ impl<'pass> NodeFacts<'pass> {
     }
 
     pub(crate) fn node_has_size_containment(&self) -> bool {
-        node_style_view(self.data()).is_some_and(style_has_size_containment)
+        node_style_view(self.data()).is_some_and(|style| {
+            let skips_contents = self.pass.arena().node_skips_its_contents(self.node, style);
+            style_has_size_containment(style, skips_contents)
+        })
     }
 
     // https://drafts.csswg.org/css-contain-2/#containment-inline-size

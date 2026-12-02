@@ -857,6 +857,7 @@ public:
     bool rendered_in_top_layer() const { return m_rendered_in_top_layer; }
 
     ProximityToTheViewport proximity_to_the_viewport() const;
+    void set_proximity_to_the_viewport(ProximityToTheViewport);
     void determine_proximity_to_the_viewport(Layout::BegunRead const& read);
 
     // https://w3c.github.io/paint-timing/#set-of-elements-with-rendered-text
@@ -864,6 +865,16 @@ public:
     void append_to_set_of_elements_with_rendered_text() { m_is_in_set_of_elements_with_rendered_text = true; }
     void remove_from_set_of_elements_with_rendered_text() { m_is_in_set_of_elements_with_rendered_text = false; }
     bool is_relevant_to_the_user();
+
+    bool content_visibility_auto_is_relevant() const;
+    bool set_content_visibility_auto_is_relevant(bool);
+    bool content_visibility_force_layout() const;
+    void set_content_visibility_force_layout(bool);
+    void update_content_visibility_auto_relevancy_if_needed();
+    void reveal_content_visibility_auto_ancestors();
+    void queue_content_visibility_auto_state_change_event(bool skipped);
+    Optional<bool> last_reported_content_visibility_auto_skipped() const;
+    void set_last_reported_content_visibility_auto_skipped(Optional<bool>);
 
     // https://drafts.csswg.org/css-contain-2/#skips-its-contents
     bool skips_its_contents();

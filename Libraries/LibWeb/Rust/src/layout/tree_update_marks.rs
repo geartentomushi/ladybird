@@ -431,17 +431,19 @@ impl LayoutNodeArena {
     /// box, still has does not.
     fn generated_content_change_of_style_change(&self, node: StyleNodeID, row: NodeSlotId) -> GeneratedContentChange {
         use super::node_data::{GENERATED_FOR_AFTER, GENERATED_FOR_BEFORE, GENERATED_FOR_MARKER, pseudo_kind_of};
-        fn change_of(
-            old: Option<ComputedValuesView<'_>>,
-            new: Option<ComputedValuesView<'_>>,
-        ) -> GeneratedContentChange {
+        let has_counters = !self.counters_sets().is_empty();
+        let change_of = |old: Option<ComputedValuesView<'_>>, new: Option<ComputedValuesView<'_>>| {
             let (counters_or_quotes, list_item) = match (old, new) {
                 (None, None) => (false, false),
                 (Some(old), Some(new)) => (
                     old.counter_reset() != new.counter_reset()
                         || old.counter_increment() != new.counter_increment()
                         || old.counter_set() != new.counter_set()
-                        || old.content_quote_transfer() != new.content_quote_transfer(),
+                        || old.content_quote_transfer() != new.content_quote_transfer()
+                        || (has_counters
+                            && (crate::painting::style_queries::has_style_containment(old)
+                                != crate::painting::style_queries::has_style_containment(new)
+                                || old.content_visibility() != new.content_visibility())),
                     old.display().is_list_item() != new.display().is_list_item(),
                 ),
                 (Some(style), None) | (None, Some(style)) => {
@@ -453,7 +455,7 @@ impl LayoutNodeArena {
                 (false, true) => GeneratedContentChange::ListItems,
                 (false, false) => GeneratedContentChange::None,
             }
-        }
+        };
         let style_of_row = |row: NodeSlotId| {
             (!row.is_invalid())
                 .then(|| crate::layout::node_facts::node_style_view(self.data(row)))

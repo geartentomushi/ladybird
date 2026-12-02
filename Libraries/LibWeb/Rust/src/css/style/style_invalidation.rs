@@ -559,7 +559,6 @@ fn property_invalidation(property: u16, old: ComputedValuesView<'_>, new: Comput
         property,
         property_id::APPEARANCE
             | property_id::CONTENT
-            | property_id::CONTENT_VISIBILITY
             | property_id::TEXT_TRANSFORM
             | property_id::_WEBKIT_TEXT_SECURITY
     ) {
@@ -584,7 +583,7 @@ fn property_invalidation(property: u16, old: ComputedValuesView<'_>, new: Comput
     }
     if matches!(
         property,
-        property_id::DISPLAY | property_id::FLOAT | property_id::POSITION
+        property_id::DISPLAY | property_id::FLOAT | property_id::POSITION | property_id::CONTENT_VISIBILITY
     ) {
         return StyleInvalidation::full();
     }

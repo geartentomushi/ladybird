@@ -2533,7 +2533,15 @@ impl<'a> Planner<'a> {
             std::mem::replace(&mut self.in_unit_list, self.unit.is_some() && node == self.root_row);
         let has_assigned_nodes = engine.assigned_node_count(element) != 0;
         let shadow_root = engine.shadow_root_of(element);
-        let content_visibility_hidden = content_visibility == crate::css::css_enums::content_visibility::HIDDEN;
+        let content_visibility_force_layout = construction_facts
+            & crate::css::style::bridge::element_construction_fact::CONTENT_VISIBILITY_FORCE_LAYOUT
+            != 0;
+        let content_visibility_skips_contents = !content_visibility_force_layout
+            && (content_visibility == crate::css::css_enums::content_visibility::HIDDEN
+                || (content_visibility == crate::css::css_enums::content_visibility::AUTO
+                    && construction_facts
+                        & crate::css::style::bridge::element_construction_fact::CONTENT_VISIBILITY_AUTO_IS_RELEVANT
+                        == 0));
         let planned = self.tree.node(node);
         let (kind, flags, facts) = (planned.kind(), planned.flags(), planned.facts());
         // https://drafts.csswg.org/css-tables-3/#fixup-algorithm
@@ -2547,7 +2555,7 @@ impl<'a> Planner<'a> {
         let is_table_column = table_display.is_some_and(|display| display.is_table_column());
         let is_table_column_group = table_display.is_some_and(|display| display.is_table_column_group());
         // NB: Neither the children nor the pseudo-elements of a box whose children are discarded get a box.
-        let children_are_discarded = content_visibility_hidden || is_table_column;
+        let children_are_discarded = content_visibility_skips_contents || is_table_column;
         let enclosing_in_column_group_list = std::mem::replace(&mut self.in_column_group_list, is_table_column_group);
         // https://w3c.github.io/mathml-core/#space-mspace
         // The mspace empty element represents a blank space of any desired size, as set by its attributes.

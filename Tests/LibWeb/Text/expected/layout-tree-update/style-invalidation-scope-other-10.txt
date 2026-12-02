@@ -5,7 +5,7 @@ PRESERVED: content-visibility auto -> visible on flex in flow-root | DOM parent
 PRESERVED: content-visibility auto -> visible on flex in flow-root | preceding sibling
 PRESERVED: content-visibility auto -> visible on flex in flow-root | preceding sibling descendant
 RECREATED: content-visibility auto -> visible on flex in flow-root | target
-RECREATED: content-visibility auto -> visible on flex in flow-root | target descendant
+CREATED: content-visibility auto -> visible on flex in flow-root | target descendant
 PRESERVED: content-visibility auto -> visible on flex in flow-root | following sibling
 PRESERVED: content-visibility auto -> visible on flex in flow-root | following sibling descendant
 STATS: content-visibility auto -> visible on flex in flow-root | rebuilt [BlockContainer<SECTION>#DOM-parent]

@@ -330,6 +330,21 @@ struct TextDirectiveSearchContext {
 // https://wicg.github.io/scroll-to-text-fragment/#invoking-text-directives
 GC::RootVector<GC::Ref<DOM::Range>> invoke_text_directives(Vector<TextDirective> const& text_directives, DOM::Document& document)
 {
+    // https://drafts.csswg.org/css-contain-2/#content-visibility
+    // `content-visibility: auto` subtrees are searchable by text-fragment navigation, so temporarily
+    // unskip any skipped `content-visibility: auto` elements while building SearchableText.
+    document.update_style();
+    GC::RootVector<GC::Ref<DOM::Element>> temporarily_revealed;
+    document.for_each_in_inclusive_subtree_of_type<DOM::Element>([&](DOM::Element& element) {
+        if (element.has_style()
+            && static_cast<CSS::ContentVisibility>(element.style_group<CSS::ComputedValues::MiscLayoutValues>()->content_visibility) == CSS::ContentVisibility::Auto
+            && !element.content_visibility_auto_is_relevant()) {
+            element.set_content_visibility_auto_is_relevant(true);
+            temporarily_revealed.append(element);
+        }
+        return TraversalDecision::Continue;
+    });
+
     // 1. Let ranges be a list of ranges, initially empty.
     GC::RootVector<GC::Ref<DOM::Range>> ranges;
 
@@ -339,6 +354,19 @@ GC::RootVector<GC::Ref<DOM::Range>> invoke_text_directives(Vector<TextDirective>
         //    document is non-null, then append it to ranges.
         if (auto range = find_a_range_from_a_text_directive(directive, document); range.has_value())
             ranges.append(*range);
+    }
+
+    for (auto const& element : temporarily_revealed) {
+        bool contains_match = false;
+        for (auto const& range : ranges) {
+            if (element->is_inclusive_ancestor_of(*range->start_container())
+                || element->is_inclusive_ancestor_of(*range->end_container())) {
+                contains_match = true;
+                break;
+            }
+        }
+        if (!contains_match)
+            element->set_content_visibility_auto_is_relevant(false);
     }
 
     // 3. Return ranges.

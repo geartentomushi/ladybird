@@ -1,0 +1,7 @@
+near rect: 45
+far rect (skipped): 784x200
+hidden child forced rect: 120x45
+far child forced rect: 120x45
+events after initial frames: near:false:true, far:true:true
+far rect (revealed): 45
+events after scroll: near:false:true, far:true:true, far:false:true, near:true:true

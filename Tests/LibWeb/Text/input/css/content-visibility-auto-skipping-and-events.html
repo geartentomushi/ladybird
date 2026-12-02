@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<style>
+  #spacer { height: 4000px; }
+  .auto-box {
+    content-visibility: auto;
+    contain-intrinsic-size: 100px 200px;
+  }
+  .hidden-box {
+    content-visibility: hidden;
+  }
+  .child {
+    width: 120px;
+    height: 45px;
+  }
+</style>
+<div id="near" class="auto-box"><div id="near-child" class="child">near</div></div>
+<div id="hidden" class="hidden-box"><div id="hidden-child" class="child">hidden</div></div>
+<div id="spacer"></div>
+<div id="far" class="auto-box"><div id="far-child" class="child">far</div></div>
+<script>
+  asyncTest(async done => {
+    const events = [];
+    near.addEventListener("contentvisibilityautostatechange", e => {
+      events.push(`near:${e.skipped}:${e instanceof ContentVisibilityAutoStateChangeEvent}`);
+    });
+    far.addEventListener("contentvisibilityautostatechange", e => {
+      events.push(`far:${e.skipped}:${e instanceof ContentVisibilityAutoStateChangeEvent}`);
+    });
+
+    await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+
+    println(`near rect: ${near.getBoundingClientRect().height}`);
+    println(`far rect (skipped): ${far.getBoundingClientRect().width}x${far.getBoundingClientRect().height}`);
+    println(`hidden child forced rect: ${document.getElementById("hidden-child").getBoundingClientRect().width}x${document.getElementById("hidden-child").getBoundingClientRect().height}`);
+    println(`far child forced rect: ${document.getElementById("far-child").getBoundingClientRect().width}x${document.getElementById("far-child").getBoundingClientRect().height}`);
+    println(`events after initial frames: ${events.join(", ")}`);
+
+    far.scrollIntoView();
+    await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+
+    println(`far rect (revealed): ${far.getBoundingClientRect().height}`);
+    println(`events after scroll: ${events.join(", ")}`);
+    done();
+  });
+</script>

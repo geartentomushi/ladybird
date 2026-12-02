@@ -5,9 +5,9 @@ PRESERVED: content-visibility auto -> visible on inline list-item in inline list
 PRESERVED: content-visibility auto -> visible on inline list-item in inline list-item | preceding sibling
 PRESERVED: content-visibility auto -> visible on inline list-item in inline list-item | preceding sibling descendant
 RECREATED: content-visibility auto -> visible on inline list-item in inline list-item | target
-RECREATED: content-visibility auto -> visible on inline list-item in inline list-item | target descendant
-PRESERVED: content-visibility auto -> visible on inline list-item in inline list-item | following sibling
-PRESERVED: content-visibility auto -> visible on inline list-item in inline list-item | following sibling descendant
+CREATED: content-visibility auto -> visible on inline list-item in inline list-item | target descendant
+RECREATED: content-visibility auto -> visible on inline list-item in inline list-item | following sibling
+RECREATED: content-visibility auto -> visible on inline list-item in inline list-item | following sibling descendant
 STATS: content-visibility auto -> visible on inline list-item in inline list-item | rebuilt [ListItemBox<SECTION>#DOM-parent]
 PASS: content-visibility auto -> visible on inline list-item in inline list-item | incremental tree matches full rebuild
 PRESERVED: content-visibility hidden -> visible on table-row-group in list-item | fixture ancestor
@@ -18,8 +18,8 @@ PRESERVED: content-visibility hidden -> visible on table-row-group in list-item 
 PRESERVED: content-visibility hidden -> visible on table-row-group in list-item | preceding sibling descendant
 RECREATED: content-visibility hidden -> visible on table-row-group in list-item | target
 CREATED: content-visibility hidden -> visible on table-row-group in list-item | target descendant
-PRESERVED: content-visibility hidden -> visible on table-row-group in list-item | following sibling
-PRESERVED: content-visibility hidden -> visible on table-row-group in list-item | following sibling descendant
+RECREATED: content-visibility hidden -> visible on table-row-group in list-item | following sibling
+RECREATED: content-visibility hidden -> visible on table-row-group in list-item | following sibling descendant
 STATS: content-visibility hidden -> visible on table-row-group in list-item | rebuilt [ListItemBox<SECTION>#DOM-parent]
 PASS: content-visibility hidden -> visible on table-row-group in list-item | incremental tree matches full rebuild
 PRESERVED: overflow-x visible -> clip on block flow-root in list-item | fixture ancestor

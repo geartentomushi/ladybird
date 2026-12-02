@@ -61,7 +61,10 @@ pub(crate) fn planned_record_style_facts(style: ComputedValuesView<'_>) -> u32 {
     if style.is_absolutely_positioned() {
         facts |= IS_ABSOLUTELY_POSITIONED;
     }
-    if style.has_size_containment() || style.is_size_container() {
+    if style.has_size_containment()
+        || style.is_size_container()
+        || style.content_visibility() == crate::css::css_enums::content_visibility::AUTO
+    {
         facts |= HAS_SIZE_CONTAINMENT_OR_IS_SIZE_CONTAINER;
     }
     let effects = style.effects();

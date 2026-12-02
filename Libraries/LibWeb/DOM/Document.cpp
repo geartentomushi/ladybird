@@ -4378,6 +4378,15 @@ void Document::set_focused_area(GC::Ptr<Node> node, InvalidateFocusPseudoClasses
     if (new_focused_element)
         new_focused_element->did_receive_focus();
 
+    auto update_auto_cv_ancestors = [](GC::Ptr<Node> target) {
+        for (auto* current = target.ptr(); current; current = current->flat_tree_parent()) {
+            if (auto* element = as_if<Element>(*current))
+                element->update_content_visibility_auto_relevancy_if_needed();
+        }
+    };
+    update_auto_cv_ancestors(old_focused_area);
+    update_auto_cv_ancestors(node);
+
     reset_cursor_blink_cycle();
 
     set_needs_repaint(InvalidateDisplayList::PaintCommands);
@@ -4925,8 +4934,10 @@ void Document::scroll_to_the_fragment(bool allow_text_directive_scroll)
 
         // AD-HOC: Revealing ancestors changes their layout participation. Refresh layout before
         //         computing the range geometry used for scrolling.
-        if (is_text_directive)
+        if (is_text_directive) {
+            target->reveal_content_visibility_auto_ancestors();
             update_layout(UpdateLayoutReason::RangeGetClientRects);
+        }
 
         // 9. Let blockPosition be "center" if scrollTarget is a range, "start" otherwise.
         auto const block_position = scroll_target.has<GC::Ptr<Range>>()
@@ -9974,6 +9985,20 @@ void Document::forget_disconnected_last_remembered_sizes()
     for (auto& element : disconnected) {
         element->clear_parked_last_remembered_size();
         m_disconnected_elements_with_last_remembered_size.remove(*element);
+    }
+}
+
+void Document::update_content_visibility_auto_relevancy_for_selection()
+{
+    if (!has_boxes_with_auto_content_visibility() || !layout_node_arena_if_created())
+        return;
+    Layout::ForcedReadScope read { *this };
+    for (auto box_slot : paint_state().boxes_with_auto_content_visibility()) {
+        auto* layout_node = Painting::layout_node_for_committed_slot(read, layout_node_arena(), box_slot);
+        if (!layout_node)
+            continue;
+        if (auto* element = as_if<Element>(layout_node->dom_node()))
+            element->update_content_visibility_auto_relevancy_if_needed();
     }
 }
 

@@ -572,6 +572,8 @@ void Selection::set_range(GC::Ptr<DOM::Range> range)
     if (range)
         range->set_associated_selection({}, this);
 
+    m_document->update_content_visibility_auto_relevancy_for_selection();
+
     // https://w3c.github.io/editing/docs/execCommand/#state-override
     // Whenever the number of ranges in the selection changes to something different, and whenever a boundary point of
     // the range at a given index in the selection changes to something different, the state override and value override

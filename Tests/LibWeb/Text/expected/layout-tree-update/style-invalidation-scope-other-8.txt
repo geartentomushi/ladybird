@@ -6,8 +6,8 @@ PRESERVED: content-visibility visible -> hidden on list-item in grid | preceding
 PRESERVED: content-visibility visible -> hidden on list-item in grid | preceding sibling descendant
 RECREATED: content-visibility visible -> hidden on list-item in grid | target
 REMOVED: content-visibility visible -> hidden on list-item in grid | target descendant
-PRESERVED: content-visibility visible -> hidden on list-item in grid | following sibling
-PRESERVED: content-visibility visible -> hidden on list-item in grid | following sibling descendant
+RECREATED: content-visibility visible -> hidden on list-item in grid | following sibling
+RECREATED: content-visibility visible -> hidden on list-item in grid | following sibling descendant
 STATS: content-visibility visible -> hidden on list-item in grid | rebuilt [Box<SECTION>#DOM-parent]
 PASS: content-visibility visible -> hidden on list-item in grid | incremental tree matches full rebuild
 PRESERVED: content-visibility hidden -> visible on -webkit-inline-box in grid | fixture ancestor
