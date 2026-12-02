@@ -1184,7 +1184,7 @@ public:
     bool forced_any() const { return !m_forced_ancestors.is_empty(); }
 
 private:
-    void collect_skipped_ancestors(Node const& node);
+    void collect_skipped_ancestors(Node const& node, bool include_self = false);
     void apply_and_update_layout(Document& document, UpdateLayoutReason reason);
 
     GC::Ptr<Document> m_document;

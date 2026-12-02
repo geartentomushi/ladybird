@@ -414,7 +414,17 @@ Vector<Gfx::DoubleRect> Range::client_rects()
     document.update_layout(DOM::UpdateLayoutReason::RangeGetClientRects);
     Layout::ForcedReadScope read { document };
     Optional<ScopedForcedContentVisibilityLayout> forced_layout;
-    if (!start_container()->layout_node(read) || !end_container()->layout_node(read))
+    auto needs_forced_layout = [&](Node const& node) {
+        if (!node.layout_node(read))
+            return true;
+        if (auto const* element = as_if<Element>(node); element && element->has_style()) {
+            auto cv = static_cast<CSS::ContentVisibility>(element->style_group<CSS::ComputedValues::MiscLayoutValues>()->content_visibility);
+            return cv == CSS::ContentVisibility::Hidden
+                || (cv == CSS::ContentVisibility::Auto && !element->content_visibility_auto_is_relevant());
+        }
+        return false;
+    };
+    if (needs_forced_layout(*start_container()) || needs_forced_layout(*end_container()))
         forced_layout.emplace(*start_container(), *end_container(), DOM::UpdateLayoutReason::RangeGetClientRects);
     Vector<Gfx::DoubleRect> rects;
     Optional<Layout::RustFFI::FfiViewportMapping> viewport_mapping;

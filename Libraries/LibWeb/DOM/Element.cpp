@@ -2189,14 +2189,15 @@ ScopedForcedContentVisibilityLayout::ScopedForcedContentVisibilityLayout(Node co
 ScopedForcedContentVisibilityLayout::ScopedForcedContentVisibilityLayout(Node const& first, Node const& second, UpdateLayoutReason reason)
     : m_reason(reason)
 {
-    collect_skipped_ancestors(first);
-    collect_skipped_ancestors(second);
+    collect_skipped_ancestors(first, true);
+    collect_skipped_ancestors(second, true);
     apply_and_update_layout(const_cast<Document&>(first.document()), reason);
 }
 
-void ScopedForcedContentVisibilityLayout::collect_skipped_ancestors(Node const& node)
+void ScopedForcedContentVisibilityLayout::collect_skipped_ancestors(Node const& node, bool include_self)
 {
-    for (Node* ancestor = const_cast<Node*>(&node)->flat_tree_parent(); ancestor; ancestor = ancestor->flat_tree_parent()) {
+    Node* start = include_self ? const_cast<Node*>(&node) : const_cast<Node*>(&node)->flat_tree_parent();
+    for (Node* ancestor = start; ancestor; ancestor = ancestor->flat_tree_parent()) {
         auto* ancestor_element = as_if<Element>(ancestor);
         if (!ancestor_element || !ancestor_element->has_style() || ancestor_element->content_visibility_force_layout())
             continue;
@@ -5403,19 +5404,21 @@ void Element::determine_proximity_to_the_viewport(Layout::BegunRead const& read)
         if (!ancestor_layout || !ancestor->has_style())
             continue;
         auto reset_bits = ancestor->style_reset_bits();
-        if (!reset_bits.has_value()
-            || (CSS::overflow_x_from_reset_bits(*reset_bits) == CSS::Overflow::Visible
-                && CSS::overflow_y_from_reset_bits(*reset_bits) == CSS::Overflow::Visible))
+        if (!reset_bits.has_value())
+            continue;
+        bool clips_x = CSS::overflow_x_from_reset_bits(*reset_bits) != CSS::Overflow::Visible;
+        bool clips_y = CSS::overflow_y_from_reset_bits(*reset_bits) != CSS::Overflow::Visible;
+        if (!clips_x && !clips_y)
             continue;
         auto ancestor_rect = Painting::bounding_client_rect(*ancestor_layout, mapping);
-        if (!edge_inclusive_intersects(visible_rect, ancestor_rect)) {
+        auto left = clips_x ? max(visible_rect.left(), ancestor_rect.left()) : visible_rect.left();
+        auto right = clips_x ? min(visible_rect.right(), ancestor_rect.right()) : visible_rect.right();
+        auto top = clips_y ? max(visible_rect.top(), ancestor_rect.top()) : visible_rect.top();
+        auto bottom = clips_y ? min(visible_rect.bottom(), ancestor_rect.bottom()) : visible_rect.bottom();
+        if ((clips_x && left > right) || (clips_y && top > bottom)) {
             clipped_out = true;
             break;
         }
-        auto left = max(visible_rect.left(), ancestor_rect.left());
-        auto top = max(visible_rect.top(), ancestor_rect.top());
-        auto right = min(visible_rect.right(), ancestor_rect.right());
-        auto bottom = min(visible_rect.bottom(), ancestor_rect.bottom());
         visible_rect = CSSPixelRect { left, top, right - left, bottom - top };
     }
     if (!clipped_out && edge_inclusive_intersects(visible_rect, viewport_rect)) {
