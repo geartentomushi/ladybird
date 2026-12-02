@@ -7,6 +7,7 @@
  */
 
 #include "Animatable.h"
+#include <AK/HashTable.h>
 #include <AK/ScopeGuard.h>
 #include <LibJS/HostClassBuilder.h>
 #include <LibWeb/CSS/StyleComputer.h>
@@ -40,9 +41,11 @@ static void for_each_associated_animation(DOM::Element const& element, bool subt
     }
 }
 
-static bool animation_style_depends_on_layout(DOM::Element const& element)
+static bool animation_style_depends_on_layout(DOM::Element const& element, HashTable<DOM::Element const*>* checked = nullptr)
 {
     for (auto const* ancestor = &element; ancestor; ancestor = ancestor->element_to_inherit_style_from({}).ptr()) {
+        if (checked && checked->set(ancestor, AK::HashSetExistingEntryBehavior::Keep) == AK::HashSetResult::KeptExistingEntry)
+            return false;
         if (ancestor->style_depends_on_size_container_query())
             return true;
     }
@@ -69,8 +72,9 @@ void web_animation_for_each_associated_animation(DOM::Node* node_pointer, bool s
         if (!document.layout_is_up_to_date()) {
             bool depends_on_layout = false;
             if (subtree) {
+                HashTable<DOM::Element const*> checked;
                 node.for_each_in_inclusive_subtree_of_type<DOM::Element>([&](auto const& descendant) {
-                    depends_on_layout = animation_style_depends_on_layout(descendant);
+                    depends_on_layout = animation_style_depends_on_layout(descendant, &checked);
                     return depends_on_layout ? TraversalDecision::Break : TraversalDecision::Continue;
                 });
             } else if (element) {
