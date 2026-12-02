@@ -429,15 +429,28 @@ fn paint_background_layers<O: Observer>(
             // within the layer's clip: the layer plays as an isolated group composited with the
             // operator, and the command's own clip bounds the erase. The group takes the layer's
             // inline clips as its own, so a rounded clip bounds the erase to the box's curve.
-            recorder.record_with_inline_clips(&layer_inline_clips, |recorder| {
+            let clips_source_only = layer_erases_uncovered_destination && layer.clip_rect.is_some();
+            let (group_clips, source_clips) = if clips_source_only {
+                (&[][..], layer_inline_clips.as_slice())
+            } else {
+                (layer_inline_clips.as_slice(), &[][..])
+            };
+            let composite_rect = if clips_source_only {
+                unrounded_device_rect(converter, background_rect)
+            } else {
+                unshrunken_clip_float_rect
+            };
+            recorder.record_with_inline_clips(group_clips, |recorder| {
                 let mut group = recorder.recorder.begin_isolated_group();
                 let mask_kind = if layer.mask_uses_luminance {
                     // Convert this layer to coverage before compositing it with the other mask layers.
-                    recorder.recorder.fill_rect(
-                        unshrunken_clip_rect,
-                        libgfx_rust::Color(0xffffffff),
-                        ForceDarkRole::Background,
-                    );
+                    recorder.record_with_inline_clips(source_clips, |recorder| {
+                        recorder.recorder.fill_rect(
+                            unshrunken_clip_rect,
+                            libgfx_rust::Color(0xffffffff),
+                            ForceDarkRole::Background,
+                        );
+                    });
                     recorder.recorder.begin_group_mask(&mut group);
                     // An empty mask command span would leave the white fill unmasked.
                     recorder.recorder.fill_rect_with_compositing_and_blending_operator(
@@ -450,24 +463,26 @@ fn paint_background_layers<O: Observer>(
                 } else {
                     MaskKind::Alpha
                 };
-                recorder.trace_paint(Operation::Named(Some(paintable), "mask-layer"), |recorder| {
-                    if layer.image.is_some() {
-                        paint_image_layer(
-                            recorder,
-                            paintable,
-                            layer,
-                            inputs.image_rendering,
-                            css_clip_rect,
-                            clip_rect,
-                            CompositingAndBlendingOperator::Normal,
-                            backdrop,
-                            inputs.visible_device_rect,
-                        );
-                    }
+                recorder.record_with_inline_clips(source_clips, |recorder| {
+                    recorder.trace_paint(Operation::Named(Some(paintable), "mask-layer"), |recorder| {
+                        if layer.image.is_some() {
+                            paint_image_layer(
+                                recorder,
+                                paintable,
+                                layer,
+                                inputs.image_rendering,
+                                css_clip_rect,
+                                clip_rect,
+                                CompositingAndBlendingOperator::Normal,
+                                backdrop,
+                                inputs.visible_device_rect,
+                            );
+                        }
+                    });
                 });
                 recorder.recorder.finish_isolated_group(
                     group,
-                    unshrunken_clip_float_rect,
+                    composite_rect,
                     compositing_and_blending_operator,
                     mask_kind,
                 );
