@@ -470,6 +470,24 @@ fn mask_box_for_css_layout(keyword: u16) -> u8 {
     }
 }
 
+pub(crate) fn svg_css_mask_area(style: ComputedValuesView<'_>, geometry: SvgGeometry) -> CssPixelRect {
+    let mask = style.mask();
+    let mut area = css_pixel_rect_of(geometry.stroke_bounding_box);
+    if let Some(clips) = style_queries::handle_value(&mask.mask_clip) {
+        let image_count = style_queries::handle_value(&mask.mask_image)
+            .map(|images| style_queries::comma_items(images).len())
+            .unwrap_or(0);
+        if style_queries::comma_items(clips)
+            .into_iter()
+            .take(image_count)
+            .any(|clip| keyword_of(clip) == css_enums::keyword::VIEW_BOX)
+        {
+            area.unite(css_pixel_rect_of(geometry.viewport_user_rect));
+        }
+    }
+    area
+}
+
 fn computed_mask_layers(
     style: ComputedValuesView<'_>,
     facts_owner: NodeSlotId,
@@ -923,7 +941,7 @@ pub(crate) fn resolve_mask_layers<'a, O: Observer>(
         .and_then(|_| crate::painting::paintable_geometry::committed_svg_geometry(recorder.source, paintable));
     let border_rect = svg_geometry.map_or_else(
         || absolute_border_box_rect(recorder.source, paintable),
-        |geometry| css_pixel_rect_of(geometry.stroke_bounding_box),
+        |geometry| svg_css_mask_area(style, geometry),
     );
     let layers = computed_mask_layers(style, paintable, svg_geometry);
     resolve_layers(

@@ -1006,14 +1006,13 @@ pub(super) fn mask_layer_presence(layout_arena: &impl PaintRead, slot: NodeSlotI
     let kind = layout_arena.node_kind_if_live(slot);
     if kind.is_some_and(node_painting::is_svg)
         && !kind.is_some_and(node_facts::kind_is_svg_resource_box)
-        && layout_arena
-            .node_style_if_live(slot)
-            .is_some_and(|style| style_queries::mask_layers_have_image(style.mask()))
+        && let Some(style) = layout_arena.node_style_if_live(slot)
+        && style_queries::mask_layers_have_image(style.mask())
         && let Some(geometry) = paintable_geometry::committed_svg_geometry(layout_arena, slot)
     {
         layers.push(MaskLayerPresenceEntry {
             origin: MaskLayerOrigin::CssMaskLayers,
-            area: crate::layout::svg_formatting_context::css_pixel_rect_of(geometry.stroke_bounding_box),
+            area: crate::painting::record::paint::background_resolution::svg_css_mask_area(style, geometry),
             kind: libgfx_rust::MaskKind::Alpha,
         });
     }
