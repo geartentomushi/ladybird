@@ -953,6 +953,55 @@ fn paint_image_layer_in_current_space<O: Observer>(
 
     let inline_operator = compositing_and_blending_operator;
 
+    if layer.clip_rect.is_some()
+        && (repeat_x_has_gap || repeat_y_has_gap)
+        && let crate::painting::image_content::ImageContent::Raster(Some(frame)) = &facts.content
+    {
+        let tile_rect = unrounded_device_rect(converter, image_rect);
+        let scale = converter.device_pixels_per_css_pixel() as f32;
+        let tile_step = FloatSize {
+            width: if repeat_x {
+                x_step.to_float() * scale
+            } else {
+                tile_rect.width
+            },
+            height: if repeat_y {
+                y_step.to_float() * scale
+            } else {
+                tile_rect.height
+            },
+        };
+        let frame_id = recorder.register_image_frame(frame);
+        let source_rect = FloatRect::new(0.0, 0.0, frame.width() as f32, frame.height() as f32);
+        let scaling_mode = to_gfx_scaling_mode(
+            image_rendering,
+            (frame.width(), frame.height()),
+            (tile_rect.width.round() as i32, tile_rect.height.round() as i32),
+        );
+        let group = (inline_operator != CompositingAndBlendingOperator::Normal)
+            .then(|| recorder.recorder.begin_isolated_group());
+        recorder.recorder.draw_tiled_decoded_image_frame(
+            tile_rect,
+            clip_rect,
+            source_rect,
+            tile_step,
+            frame_id,
+            scaling_mode,
+            (!repeat_x).then_some(1),
+            (!repeat_y).then_some(1),
+            ForceDarkRole::None,
+        );
+        if let Some(group) = group {
+            recorder.recorder.finish_isolated_group(
+                group,
+                unrounded_device_rect(converter, css_clip_rect),
+                inline_operator,
+                MaskKind::Alpha,
+            );
+        }
+        return;
+    }
+
     if let (None, Some(single_pixel_color)) = (&resolved_gradient, facts.single_pixel_color)
         && !repeat_x_has_gap
         && !repeat_y_has_gap
