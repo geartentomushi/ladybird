@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<style>
+    @font-face { font-family: StrutFace; src: url(../wpt-import/fonts/Ahem.ttf?strut); }
+    @font-face { font-family: InlineBoxFace; src: url(../wpt-import/fonts/Ahem.ttf?inline-box); }
+    @font-face { font-family: EmptyBlockFace; src: url(../wpt-import/fonts/Ahem.ttf?empty-block); }
+    @font-face { font-family: AbsposOnlyFace; src: url(../wpt-import/fonts/Ahem.ttf?abspos-only); }
+    .line { font: 20px/30px serif; }
+    .box { display: inline-block; width: 20px; height: 20px; }
+    .filler { display: inline-block; width: 20px; height: 60px; }
+    .text-top { vertical-align: text-top; }
+</style>
+<!-- None of these elements holds text. A line box still starts with a strut that has the metrics of its block's first
+     available font, and an inline box has those of its own, so both faces load. An empty block has no line box, nor has
+     one that holds only an absolutely positioned box. -->
+<div id="strut" class="line" style="font-family: StrutFace"><span class="filler"></span><span id="target" class="box text-top"></span></div>
+<div class="line"><span style="font-family: InlineBoxFace"><span class="box"></span></span></div>
+<div class="line" style="font-family: EmptyBlockFace"></div>
+<div class="line" style="font-family: AbsposOnlyFace"><span class="box" style="position: absolute"></span></div>
+<script src="../include.js"></script>
+<script>
+    asyncTest(async done => {
+        await document.fonts.ready;
+        for (const face of document.fonts)
+            println(`${face.family}: ${face.status}`);
+        const target = document.getElementById("target");
+        // Ahem has an ascent of 0.8em, so the top of the parent's content area is 16px above the baseline.
+        println(`text-top box offset: ${target.offsetTop - document.getElementById("strut").offsetTop}`);
+        done();
+    });
+</script>

@@ -1455,6 +1455,22 @@ impl FrozenFontList {
         }
     }
 
+    /// https://drafts.csswg.org/css-fonts-4/#first-available-font
+    /// Wants the load of the face that becomes the first available font once it loads, as a render pass that uses the
+    /// metrics of that font does. A face after it is wanted only once the faces ahead of it fail, as with code points.
+    pub fn want_first_available_font_load(&self) {
+        const SPACE: u32 = 0x20;
+        for entry in self.entries.iter().filter(|entry| entry.covers(SPACE, &self.ranges)) {
+            if entry.font().is_some() {
+                return;
+            }
+            if let Some((face_id, _)) = entry.pending() {
+                self.note_wanted_pending_face(entry, face_id);
+                return;
+            }
+        }
+    }
+
     fn note_wanted_pending_face(&self, entry: &FrozenEntry, face_id: u64) {
         if entry.wanted.swap(true, std::sync::atomic::Ordering::Relaxed) {
             return;

@@ -128,6 +128,11 @@ Status tags:
 - **Why it existed**: Ladybird understood the CSS `text-wrap: pretty` setting but used its normal greedy line-wrapping rules.
 - **Fix**: Tried moving text from the previous line when that makes the last line less abrupt without adding an extra line or overflowing.
 
+### [PR #51](https://github.com/geartentomushi/ladybird/pull/51) — Load web fonts that only a line's strut uses *(Active)*
+- **Issue**: A web font set on a block or inline box with no text of its own (for example, a row of icons, images or inline-blocks) never downloaded, so the line height and `vertical-align: text-top` / `text-bottom` used the fallback font's metrics and boxes were placed a few pixels off.
+- **Why it existed**: Ladybird only started a web font download when a character was shaped with it or a length read its metrics. The invisible "strut" each line starts with also reads the font's ascent and descent, but it did not ask for the download.
+- **Fix**: Building a line's strut, for the block or for an inline box, now asks for the font's load the same way shaped text does, so the font loads (and delays the load event) and the line is laid out again with its real metrics.
+
 ### Commits `4168eb6fca` & `5617099320` — Test coverage for WebKit clip and font-feature aliases *(Active)*
 - **Issue**: Needed regression coverage to ensure `-webkit-background-clip` and `-webkit-font-feature-settings` aliases render properly.
 - **Why it existed**: Alias rendering behavior lacked dedicated ref/text tests.
