@@ -8,6 +8,7 @@ use crate::css::css_tokenizer::ParserTokenKind;
 use crate::css::parser::component_value::{ComponentKind, ComponentValue};
 use crate::css::parser::value_parser::equals_ascii_case_insensitive;
 use std::collections::HashSet;
+use std::sync::Arc;
 
 #[derive(Clone, Copy)]
 pub(crate) enum ArbitrarySubstitutionFunction {
@@ -350,10 +351,10 @@ pub(crate) fn collect_arbitrary_substitution_function_presence(
 /// The attribute names that `attr()`s can read, or every name when the reads are not statically known.
 /// The document's host uses ASCII-lowercased names and copies an attribute's value text only for names
 /// a selector or this set can read, and backfills its elements when the set grows.
-#[derive(Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct AttrNamesRead {
     any_name: bool,
-    names: HashSet<Box<[u16]>>,
+    names: HashSet<Arc<[u16]>>,
     generation: u64,
 }
 
@@ -397,7 +398,7 @@ impl AttrNamesRead {
             } else {
                 name.to_vec()
             };
-            grew |= self.names.insert(name.into_boxed_slice());
+            grew |= self.names.insert(name.into());
         }
         if grew {
             self.generation += 1;
@@ -416,7 +417,11 @@ impl AttrNamesRead {
     /// The bytes the names hold on the heap.
     pub(crate) fn heap_size(&self) -> usize {
         crate::heap_size::set_bytes(&self.names)
-            + self.names.iter().map(|name| size_of_val::<[u16]>(name)).sum::<usize>()
+            + self
+                .names
+                .iter()
+                .map(|name| crate::heap_size::ARC_HEADER_BYTES + size_of_val::<[u16]>(name))
+                .sum::<usize>()
     }
 }
 
@@ -498,6 +503,22 @@ mod tests {
                 .collect(),
             any_name,
         )
+    }
+
+    #[test]
+    fn including_attr_dependencies_shares_name_storage() {
+        let values = consume_a_list_of_component_values(tokenize_for_parser(b"attr(data-ShArEd)")).unwrap();
+        let mut query_names = AttrNamesRead::default();
+        query_names.note(&values);
+        let mut first_container = AttrNamesRead::default();
+        let mut second_container = AttrNamesRead::default();
+        first_container.include(&query_names);
+        second_container.include(&query_names);
+        let name: Vec<_> = "data-shared".encode_utf16().collect();
+        assert!(std::sync::Arc::ptr_eq(
+            first_container.names.get(name.as_slice()).unwrap(),
+            second_container.names.get(name.as_slice()).unwrap(),
+        ));
     }
 
     #[test]

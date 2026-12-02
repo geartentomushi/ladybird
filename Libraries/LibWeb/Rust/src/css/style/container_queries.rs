@@ -744,11 +744,11 @@ impl RetainedState {
             }
             // SAFETY: The facts' length context is live for the call.
             let result = unsafe {
-                crate::css::parser::query_parser::evaluate_container_query(query, &facts, &mut |feature| {
+                crate::css::parser::query_parser::evaluate_container_query(query, &facts, &mut |feature, attr_names| {
                     let Some(context) = &style_context else {
                         return MatchResult::Unknown;
                     };
-                    let query_attributes = if feature.reads_attributes() {
+                    let query_attributes = if let Some(attr_names) = attr_names {
                         let attributes = attributes.get_or_insert_with(|| {
                             super::custom_property_cascade::SubstitutionAttributes::of(
                                 &self.projection,
@@ -756,7 +756,7 @@ impl RetainedState {
                                 self.html_element_namespace,
                             )
                         });
-                        feature.note_attr_names(&mut attribute_reads, attributes.names_are_ascii_case_insensitive);
+                        attribute_reads.include(&attr_names[usize::from(attributes.names_are_ascii_case_insensitive)]);
                         Some((
                             attributes.attributes.as_slice(),
                             attributes.names_are_ascii_case_insensitive,
