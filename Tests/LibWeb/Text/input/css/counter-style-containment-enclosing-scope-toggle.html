@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<style>
+    main { contain: style; }
+    #before { counter-reset: n 9; }
+    #increment { counter-increment: n 100; }
+    .reader::before { content: counter(n); }
+</style>
+<main>
+    <div id="before" class="reader"></div>
+    <div>
+        <section id="scope">
+            <div id="increment"></div>
+            <div id="inside" class="reader"></div>
+        </section>
+    </div>
+    <div id="after" class="reader"></div>
+</main>
+<script>
+    test(() => {
+        function counterValue(element) {
+            return internals.dumpLayoutTree(element).match(/^\s*"([0-9]+)"$/m)?.[1];
+        }
+        function check() {
+            println(`Before: ${counterValue(before)}; inside: ${counterValue(inside)}; after: ${counterValue(after)}`);
+        }
+        check();
+        scope.style.contain = "style";
+        check();
+        scope.style.contain = "none";
+        check();
+    });
+</script>
