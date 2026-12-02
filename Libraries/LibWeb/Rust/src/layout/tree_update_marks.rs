@@ -466,7 +466,15 @@ impl LayoutNodeArena {
             let new_element = engine
                 .published_style_view(node, None)
                 .filter(|style| !style.display().is_none());
-            let mut change = change_of(style_of_row(row), new_element);
+            let old_element = style_of_row(row);
+            let establishes_counter_scope = crate::layout::counters::establishes_counter_scope;
+            let mut change = if old_element.is_some_and(establishes_counter_scope)
+                != new_element.is_some_and(establishes_counter_scope)
+            {
+                GeneratedContentChange::CountersOrQuotes
+            } else {
+                change_of(old_element, new_element)
+            };
             for generated_for in [GENERATED_FOR_BEFORE, GENERATED_FOR_AFTER, GENERATED_FOR_MARKER] {
                 if change == GeneratedContentChange::CountersOrQuotes {
                     break;

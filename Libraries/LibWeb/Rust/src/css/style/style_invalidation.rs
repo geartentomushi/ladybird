@@ -533,6 +533,23 @@ fn viewport_propagated_overflow_invalidation() -> StyleInvalidation {
 }
 
 fn property_invalidation(property: u16, old: ComputedValuesView<'_>, new: ComputedValuesView<'_>) -> StyleInvalidation {
+    let mut result = property_invalidation_impl(property, old, new);
+    if matches!(
+        property,
+        property_id::CONTAIN | property_id::CONTAINER_TYPE | property_id::CONTENT_VISIBILITY
+    ) && crate::layout::counters::establishes_counter_scope(old)
+        != crate::layout::counters::establishes_counter_scope(new)
+    {
+        result.ensure_level(INVALIDATION_REBUILD_LAYOUT_TREE);
+    }
+    result
+}
+
+fn property_invalidation_impl(
+    property: u16,
+    old: ComputedValuesView<'_>,
+    new: ComputedValuesView<'_>,
+) -> StyleInvalidation {
     let old_display = old.display();
     let new_display = new.display();
     if property == property_id::POSITION && old.is_absolutely_positioned() != new.is_absolutely_positioned() {
