@@ -1,0 +1,15 @@
+<!DOCTYPE quirks>
+<style>
+    html { scroll-behavior: smooth; }
+    body { margin: 0; }
+</style>
+<div style="width: 5000px; height: 5000px"></div>
+<script src="include.js"></script>
+<script>
+    // In quirks mode, a script scroll of the body scrolls the window with the behavior it asks for.
+    test(() => {
+        document.body.scroll({ left: 300, top: 400, behavior: "instant" });
+        println(`quirks mode: ${document.compatMode}`);
+        println(`body scroll: ${window.scrollX},${window.scrollY}`);
+    });
+</script>

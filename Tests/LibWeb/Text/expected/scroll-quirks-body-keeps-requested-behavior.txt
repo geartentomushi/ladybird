@@ -1,0 +1,2 @@
+quirks mode: BackCompat
+body scroll: 300,400
