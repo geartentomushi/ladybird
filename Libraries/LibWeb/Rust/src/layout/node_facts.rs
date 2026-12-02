@@ -55,30 +55,70 @@ fn style_has_inline_size_containment(style: ComputedValuesView<'_>) -> bool {
     style.has_inline_size_containment() || style.is_inline_size_container()
 }
 
-// NB: Like size containment in that axis, a replaced element takes its explicit intrinsic inner inline size, or zero,
-//     as its natural inline size, and has no natural aspect ratio.
-fn apply_inline_size_containment(facts: &mut ReplacedContentFacts, style: ComputedValuesView<'_>) {
-    let is_horizontal = style.writing_mode() == crate::css::css_enums::writing_mode::HORIZONTAL_TB;
-    let (has_length, length) = if is_horizontal {
-        (
-            style.contain_intrinsic_width_has_length(),
-            style.contain_intrinsic_width_px(),
-        )
-    } else {
-        (
-            style.contain_intrinsic_height_has_length(),
-            style.contain_intrinsic_height_px(),
-        )
-    };
-    let inline_size = if has_length {
-        CssPixels::nearest_value_for(length)
+pub(crate) fn style_skips_its_contents(style: ComputedValuesView<'_>) -> bool {
+    style.content_visibility() == crate::css::css_enums::content_visibility::HIDDEN
+}
+
+pub(crate) fn explicit_intrinsic_physical_width(
+    style: ComputedValuesView<'_>,
+    last_remembered: Option<super::layout_node_arena::LastRememberedSize>,
+) -> CssPixels {
+    if style_skips_its_contents(style) && style.contain_intrinsic_width_has_auto() {
+        let is_horizontal = style.writing_mode() == crate::css::css_enums::writing_mode::HORIZONTAL_TB;
+        let remembered = last_remembered.and_then(|size| {
+            if is_horizontal {
+                size.inline_size
+            } else {
+                size.block_size
+            }
+        });
+        if let Some(px) = remembered {
+            return CssPixels::nearest_value_for(px * f64::from(style.effective_zoom()));
+        }
+    }
+    if style.contain_intrinsic_width_has_length() {
+        CssPixels::nearest_value_for(style.contain_intrinsic_width_px())
     } else {
         CssPixels::default()
-    };
-    if is_horizontal {
-        facts.auto_content_size.width = Some(inline_size);
+    }
+}
+
+pub(crate) fn explicit_intrinsic_physical_height(
+    style: ComputedValuesView<'_>,
+    last_remembered: Option<super::layout_node_arena::LastRememberedSize>,
+) -> CssPixels {
+    if style_skips_its_contents(style) && style.contain_intrinsic_height_has_auto() {
+        let is_horizontal = style.writing_mode() == crate::css::css_enums::writing_mode::HORIZONTAL_TB;
+        let remembered = last_remembered.and_then(|size| {
+            if is_horizontal {
+                size.block_size
+            } else {
+                size.inline_size
+            }
+        });
+        if let Some(px) = remembered {
+            return CssPixels::nearest_value_for(px * f64::from(style.effective_zoom()));
+        }
+    }
+    if style.contain_intrinsic_height_has_length() {
+        CssPixels::nearest_value_for(style.contain_intrinsic_height_px())
     } else {
-        facts.auto_content_size.height = Some(inline_size);
+        CssPixels::default()
+    }
+}
+
+// NB: Like size containment in that axis, a replaced element takes its explicit intrinsic inner inline size, or zero,
+//     as its natural inline size, and has no natural aspect ratio.
+fn apply_inline_size_containment(
+    facts: &mut ReplacedContentFacts,
+    style: ComputedValuesView<'_>,
+    last_remembered: Option<super::layout_node_arena::LastRememberedSize>,
+) {
+    let is_horizontal = style.writing_mode() == crate::css::css_enums::writing_mode::HORIZONTAL_TB;
+    if is_horizontal {
+        facts.auto_content_size.width = Some(explicit_intrinsic_physical_width(style, last_remembered));
+    } else {
+        facts.auto_content_size.height = Some(explicit_intrinsic_physical_height(style, last_remembered));
     }
     // NB: The natural aspect ratio must not restore an inline size from the block size.
     facts.auto_content_size.aspect_ratio = None;
@@ -86,12 +126,20 @@ fn apply_inline_size_containment(facts: &mut ReplacedContentFacts, style: Comput
 
 /// The replaced content facts of an enrolled node, from its kind, its computed style and what its
 /// element published as the input of its replaced content.
-pub(crate) fn derived_replaced_content_facts(data: &NodeData, input: ReplacedContentInput) -> ReplacedContentFacts {
+pub(crate) fn derived_replaced_content_facts(
+    data: &NodeData,
+    input: ReplacedContentInput,
+    last_remembered: Option<super::layout_node_arena::LastRememberedSize>,
+) -> ReplacedContentFacts {
     if data.kind.get() == NodeKind::SVGImageBox {
         return svg_image_facts(input);
     }
     node_style_view(data).map_or_else(Default::default, |style| {
-        replaced_content_facts(data.kind.get(), ReplacedContentStyle::of(style, input), input)
+        replaced_content_facts(
+            data.kind.get(),
+            ReplacedContentStyle::of(style, input, last_remembered),
+            input,
+        )
     })
 }
 
@@ -113,19 +161,16 @@ struct ReplacedContentStyle {
 }
 
 impl ReplacedContentStyle {
-    fn of(style: ComputedValuesView<'_>, input: ReplacedContentInput) -> Self {
+    fn of(
+        style: ComputedValuesView<'_>,
+        input: ReplacedContentInput,
+        last_remembered: Option<super::layout_node_arena::LastRememberedSize>,
+    ) -> Self {
         // https://drafts.csswg.org/css-contain-2/#containment-size
         // Replaced elements must be treated as having a natural width and height of 0 and no natural aspect ratio.
         // https://drafts.csswg.org/css-sizing-4/#intrinsic-size-override
         // If an element has an explicit intrinsic inner size in an axis, [...] the size of the contents in that axis
         // are instead treated as being the explicit intrinsic inner size.
-        let explicit_size = |has_length: bool, length_px: f64| {
-            if has_length {
-                CssPixels::nearest_value_for(length_px)
-            } else {
-                CssPixels::default()
-            }
-        };
         let (average_advance, maximum_advance) = match input {
             ReplacedContentInput::Input {
                 is_text_entry: true, ..
@@ -138,14 +183,8 @@ impl ReplacedContentStyle {
         Self {
             size_contained: style_has_size_containment(style).then(|| {
                 (
-                    explicit_size(
-                        style.contain_intrinsic_width_has_length(),
-                        style.contain_intrinsic_width_px(),
-                    ),
-                    explicit_size(
-                        style.contain_intrinsic_height_has_length(),
-                        style.contain_intrinsic_height_px(),
-                    ),
+                    explicit_intrinsic_physical_width(style, last_remembered),
+                    explicit_intrinsic_physical_height(style, last_remembered),
                 )
             }),
             zero_advance: CssPixels::nearest_value_for_f32(style.font_zero_advance()),
@@ -1003,9 +1042,34 @@ impl<'pass> NodeFacts<'pass> {
             && let Some(style) = node_style_view(self.data())
             && style_has_inline_size_containment(style)
         {
-            apply_inline_size_containment(&mut facts, style);
+            let last_remembered = self.pass.arena().element_last_remembered_size(self.node);
+            apply_inline_size_containment(&mut facts, style, last_remembered);
         }
         facts
+    }
+
+    pub(crate) fn explicit_intrinsic_inner_inline_size(&self) -> CssPixels {
+        let Some(style) = node_style_view(self.data()) else {
+            return CssPixels::default();
+        };
+        let last_remembered = self.pass.arena().element_last_remembered_size(self.node);
+        if self.pass.frame.is_transposed() {
+            explicit_intrinsic_physical_height(style, last_remembered)
+        } else {
+            explicit_intrinsic_physical_width(style, last_remembered)
+        }
+    }
+
+    pub(crate) fn explicit_intrinsic_inner_block_size(&self) -> CssPixels {
+        let Some(style) = node_style_view(self.data()) else {
+            return CssPixels::default();
+        };
+        let last_remembered = self.pass.arena().element_last_remembered_size(self.node);
+        if self.pass.frame.is_transposed() {
+            explicit_intrinsic_physical_width(style, last_remembered)
+        } else {
+            explicit_intrinsic_physical_height(style, last_remembered)
+        }
     }
 
     fn zoomed_physical_replaced_content(&self) -> ReplacedContentFacts {
@@ -1107,7 +1171,8 @@ impl<'pass> NodeFacts<'pass> {
     /// viewport, so the pass negotiates it rather than reading synced facts.
     #[cold]
     fn svg_root_replaced_content(&self) -> ReplacedContentFacts {
-        let mut facts = derived_replaced_content_facts(self.data(), ReplacedContentInput::None);
+        let last_remembered = self.pass.arena().element_last_remembered_size(self.node);
+        let mut facts = derived_replaced_content_facts(self.data(), ReplacedContentInput::None, last_remembered);
         let arena = self.pass.arena();
         let is_document_element_box = arena.is_document_svg_root_box(self.node);
         let size_contained = self.node_has_size_containment();

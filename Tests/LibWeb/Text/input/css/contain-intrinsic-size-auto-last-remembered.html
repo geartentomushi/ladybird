@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<style>
+#box {
+    width: max-content;
+    height: max-content;
+    contain-intrinsic-size: auto 10px auto 20px;
+}
+#child {
+    width: 120px;
+    height: 80px;
+}
+</style>
+<div id="box"><div id="child"></div></div>
+<script>
+asyncTest(async done => {
+    const box = document.getElementById("box");
+    const nextFrame = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+
+    // Before first ResizeObserver timing point, hidden uses fallback.
+    box.style.contentVisibility = "hidden";
+    println(`initial hidden: ${box.clientWidth}x${box.clientHeight}`);
+
+    // Show and let ResizeObserver timing point record 120x80.
+    box.style.contentVisibility = "visible";
+    await nextFrame();
+    println(`visible: ${box.clientWidth}x${box.clientHeight}`);
+
+    // Hide: should use last remembered size 120x80.
+    box.style.contentVisibility = "hidden";
+    println(`hidden after record: ${box.clientWidth}x${box.clientHeight}`);
+
+    // Vertical writing mode: inline (120) becomes physical height, block (80) becomes physical width.
+    box.style.writingMode = "vertical-rl";
+    println(`vertical-rl hidden: ${box.clientWidth}x${box.clientHeight}`);
+    box.style.writingMode = "horizontal-tb";
+
+    // Disconnect and reconnect before rendering update: remembered size preserved.
+    const parent = box.parentNode;
+    box.remove();
+    parent.appendChild(box);
+    println(`same-frame reconnect: ${box.clientWidth}x${box.clientHeight}`);
+
+    // Disconnect across rendering update: remembered size forgotten, reverts to fallback 10x20.
+    box.remove();
+    await nextFrame();
+    parent.appendChild(box);
+    println(`post-frame reconnect: ${box.clientWidth}x${box.clientHeight}`);
+
+    done();
+});
+</script>

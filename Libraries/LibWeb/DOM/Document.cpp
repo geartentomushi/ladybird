@@ -9952,6 +9952,31 @@ static size_t calculate_depth_for_node(Node const& node)
     return depth;
 }
 
+void Document::register_disconnected_element_with_last_remembered_size(Element& element)
+{
+    m_disconnected_elements_with_last_remembered_size.set(element);
+}
+
+void Document::unregister_disconnected_element_with_last_remembered_size(Element& element)
+{
+    m_disconnected_elements_with_last_remembered_size.remove(element);
+}
+
+void Document::forget_disconnected_last_remembered_sizes()
+{
+    if (m_disconnected_elements_with_last_remembered_size.is_empty())
+        return;
+    GC::RootVector<GC::Ref<Element>> disconnected;
+    for (auto& element : m_disconnected_elements_with_last_remembered_size) {
+        if (!element.is_connected())
+            disconnected.append(element);
+    }
+    for (auto& element : disconnected) {
+        element->clear_parked_last_remembered_size();
+        m_disconnected_elements_with_last_remembered_size.remove(*element);
+    }
+}
+
 // https://drafts.csswg.org/resize-observer-1/#gather-active-observations-h
 void Document::gather_active_observations_at_depth(size_t depth, u64 rendering_update_serial)
 {

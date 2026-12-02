@@ -1268,6 +1268,13 @@ static void update_style_and_layout_for_rendering(DOM::Document& document, u64 u
         if (had_initial_visible_content_visibility_determination)
             continue;
 
+        // https://drafts.csswg.org/css-sizing-4/#last-remembered
+        // At the time that ResizeObserver events are determined and delivered, record the last
+        // remembered size of rendered elements and forget any disconnected ones.
+        document.forget_disconnected_last_remembered_sizes();
+        if (auto* layout_node_arena = document.layout_node_arena_if_created())
+            Layout::RustFFI::render_state_record_last_remembered_sizes(layout_node_arena->host());
+
         // 5. Gather active resize observations at depth resizeObserverDepth for doc.
         document.gather_active_observations_at_depth(resize_observer_depth, update_serial);
 

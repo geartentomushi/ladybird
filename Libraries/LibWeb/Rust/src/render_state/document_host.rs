@@ -805,6 +805,17 @@ impl DocumentHost {
         self.facts_where(|moves| !moves.arena_facts).map(|facts| facts.arena)
     }
 
+    /// Whether the arena may currently hold any element's last remembered size without forcing a read
+    /// to land an in-flight frame on documents that never used `contain-intrinsic-size: auto`.
+    pub(crate) fn may_have_last_remembered_sizes(&self) -> bool {
+        if let Some(facts) = self.known_arena_facts() {
+            return facts.has_last_remembered_sizes;
+        }
+        self.facts.get().is_some_and(|facts| {
+            facts.arena.has_last_remembered_sizes || facts.arena.may_have_contain_intrinsic_size_auto
+        })
+    }
+
     /// Whether the document's layout is up to date as of every write the host made, unless its layout tree update marks
     /// ask for a build of it, where the host knows: a write only ever leaves layout staler, and only a layout round, or
     /// a frame's, lays it out, so stale layout stays stale until one runs, and fresh layout stays fresh until the host

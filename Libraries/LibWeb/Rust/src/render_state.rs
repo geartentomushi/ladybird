@@ -192,6 +192,8 @@ impl RenderState {
                     .is_some(),
                 may_have_auto_content_visibility: arena.may_have_auto_content_visibility(),
                 may_have_position_options: arena.may_have_position_options(),
+                may_have_contain_intrinsic_size_auto: arena.may_have_contain_intrinsic_size_auto(),
+                has_last_remembered_sizes: arena.has_last_remembered_sizes(),
             },
             selector_attribute_value_text_requirements_version: engine
                 .selector_attribute_value_text_requirements_version(),
@@ -366,6 +368,10 @@ pub(crate) struct ArenaFacts {
     pub(crate) may_have_auto_content_visibility: bool,
     /// Whether a box was laid out with position options, or has a last successful position option.
     pub(crate) may_have_position_options: bool,
+    /// Whether a row has ever been given a style with `contain-intrinsic-*: auto`.
+    pub(crate) may_have_contain_intrinsic_size_auto: bool,
+    /// Whether any element currently has a recorded last remembered size.
+    pub(crate) has_last_remembered_sizes: bool,
 }
 
 // Every write the host makes is moved through its queue and into the render state, so a variant that carries a large

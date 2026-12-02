@@ -334,6 +334,7 @@ public:
     // The element's StyleEngine identity, or 0 while it has none. Disconnected and never-styled
     // elements keep 0, which is what makes them free.
     void set_style_node_id(CSS::StyleNodeID);
+    void clear_parked_last_remembered_size();
 
     GC::Ptr<Element> implicit_anchor_element() const;
     void set_implicit_anchor_element(GC::Ptr<Element>);

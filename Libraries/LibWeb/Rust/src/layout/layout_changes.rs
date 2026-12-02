@@ -53,6 +53,13 @@ pub(crate) enum LayoutChange {
     RecordPartialRelayoutEscape,
     /// https://drafts.csswg.org/css-anchor-position-1/#record-the-last-successful-position-option
     RecordLastSuccessfulPositionOptions,
+    /// https://drafts.csswg.org/css-sizing-4/#last-remembered
+    RecordLastRememberedSizes,
+    /// Restores an element's last remembered size onto a newly assigned style node identity.
+    SetElementLastRememberedSize {
+        element: StyleNodeID,
+        size: super::layout_node_arena::LastRememberedSize,
+    },
     /// The DOM node identified by `old` took `new`. Its rows, and those of the pseudo-elements `generated_for` lists,
     /// take the new identity along with their bindings, and the old one leaves every row carrying it. The host clears the
     /// layout tree update marks the new one's previous holder left as it queues the change.
@@ -204,6 +211,8 @@ impl LayoutChange {
             | Self::MarkBox { .. }
             | Self::ApplyLayoutTreeUpdateMark { .. }
             | Self::RecordPartialRelayoutEscape
+            | Self::RecordLastRememberedSizes
+            | Self::SetElementLastRememberedSize { .. }
             | Self::SetAnchorNameElements { .. }
             | Self::SetImplicitAnchorElement { .. }
             | Self::SetElementScrollOffset { .. }
@@ -278,6 +287,10 @@ impl LayoutChange {
             Self::ApplyLayoutTreeUpdateMark { node, mark } => arena.apply_layout_tree_update_mark(node, mark),
             Self::RecordPartialRelayoutEscape => arena.record_partial_relayout_escape(),
             Self::RecordLastSuccessfulPositionOptions => arena.record_last_successful_position_options(),
+            Self::RecordLastRememberedSizes => arena.record_last_remembered_sizes(),
+            Self::SetElementLastRememberedSize { element, size } => {
+                arena.set_element_last_remembered_size(element, size)
+            }
             Self::StyleNodeChanged {
                 old,
                 new,
@@ -562,6 +575,71 @@ pub extern "C" fn render_state_record_last_successful_position_options(host: &Do
         return;
     }
     queue(host, LayoutChange::RecordLastSuccessfulPositionOptions);
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct FfiLastRememberedSize {
+    pub has_inline: bool,
+    pub has_block: bool,
+    pub inline_px: f64,
+    pub block_px: f64,
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn render_state_record_last_remembered_sizes(host: &DocumentHost) {
+    if host
+        .known_arena_facts()
+        .is_some_and(|facts| !facts.may_have_contain_intrinsic_size_auto)
+    {
+        return;
+    }
+    queue(host, LayoutChange::RecordLastRememberedSizes);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn render_state_may_have_last_remembered_sizes(host: &DocumentHost) -> bool {
+    host.may_have_last_remembered_sizes()
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn render_state_set_element_last_remembered_size(
+    host: &DocumentHost,
+    element: u32,
+    size: FfiLastRememberedSize,
+) {
+    let Some(element) = StyleNodeID::from_raw(element) else {
+        return;
+    };
+    let size = super::layout_node_arena::LastRememberedSize {
+        inline_size: size.has_inline.then_some(size.inline_px),
+        block_size: size.has_block.then_some(size.block_px),
+    };
+    queue(host, LayoutChange::SetElementLastRememberedSize { element, size });
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn render_state_get_element_last_remembered_size(
+    host: &DocumentHost,
+    read: &crate::render_state::BegunRead,
+    element: u32,
+    out: &mut FfiLastRememberedSize,
+) -> bool {
+    let Some(element) = StyleNodeID::from_raw(element) else {
+        return false;
+    };
+    let Some(size) = crate::painting::ffi::read_arena(host, read, element, |arena, element| {
+        arena.element_last_remembered_size_for_style_node(element)
+    }) else {
+        return false;
+    };
+    *out = FfiLastRememberedSize {
+        has_inline: size.inline_size.is_some(),
+        has_block: size.block_size.is_some(),
+        inline_px: size.inline_size.unwrap_or(0.0),
+        block_px: size.block_size.unwrap_or(0.0),
+    };
+    true
 }
 
 #[unsafe(no_mangle)]
