@@ -2529,12 +2529,10 @@ impl StyleRangeValue {
 
     // https://drafts.csswg.org/css-conditional-5/#style-container
     fn compare(self, comparison: FeatureComparison, other: Self) -> bool {
-        // A unitless zero compares with any dimension.
-        let is_dimension = |kind| !matches!(kind, CanonicalNumericType::Number | CanonicalNumericType::Percentage);
         let is_unitless_zero = |value: Self| value.kind == CanonicalNumericType::Number && value.value == 0.0;
         if self.kind != other.kind
-            && !(is_unitless_zero(self) && is_dimension(other.kind))
-            && !(is_unitless_zero(other) && is_dimension(self.kind))
+            && !(is_unitless_zero(self) && other.kind == CanonicalNumericType::Length)
+            && !(is_unitless_zero(other) && self.kind == CanonicalNumericType::Length)
         {
             return false;
         }
@@ -3920,6 +3918,27 @@ pub(crate) fn resolve_vars(
 mod tests {
     use super::*;
     use crate::css::parser::syntax::parse_with_syntax;
+
+    #[test]
+    fn style_range_unitless_zero_only_matches_numbers_and_lengths() {
+        let zero = StyleRangeValue {
+            kind: CanonicalNumericType::Number,
+            value: 0.0,
+        };
+        for (kind, matches) in [
+            (CanonicalNumericType::Number, true),
+            (CanonicalNumericType::Length, true),
+            (CanonicalNumericType::Percentage, false),
+            (CanonicalNumericType::Angle, false),
+            (CanonicalNumericType::Time, false),
+            (CanonicalNumericType::Frequency, false),
+            (CanonicalNumericType::Resolution, false),
+        ] {
+            let typed_zero = StyleRangeValue { kind, value: 0.0 };
+            assert_eq!(zero.compare(FeatureComparison::Equal, typed_zero), matches);
+            assert_eq!(typed_zero.compare(FeatureComparison::Equal, zero), matches);
+        }
+    }
 
     #[test]
     fn style_queries_only_report_sibling_dependencies_for_tree_counting() {
