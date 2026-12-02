@@ -397,7 +397,7 @@ impl SearchTextBuilder {
                 node,
                 offset: offset + 1,
             };
-            if collapse && matches!(unit, 0x09 | 0x0b..=0x0d | 0x20) {
+            if collapse && matches!(unit, 0x09 | 0x0c | 0x0d | 0x20) {
                 self.pending_space.get_or_insert((start, end)).1 = end;
                 continue;
             }

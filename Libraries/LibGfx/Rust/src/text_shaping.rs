@@ -326,7 +326,7 @@ fn is_hangul_filler(code_point: u32) -> bool {
 }
 
 fn is_ascii_space(code_unit: u16) -> bool {
-    matches!(code_unit, 0x20 | 0x09 | 0x0A | 0x0B | 0x0C | 0x0D)
+    matches!(code_unit, 0x20 | 0x09 | 0x0A | 0x0C | 0x0D)
 }
 
 // https://drafts.csswg.org/css-text-3/#white-space-phase-2
@@ -366,10 +366,16 @@ pub(crate) fn shape_text(
     joining_context: JoiningContext,
     vertical_forms: bool,
 ) -> Shape {
+    // Show vertical tab as a control picture without changing UTF-16 glyph offsets.
+    let visible_text: Option<Vec<u16>> = text.contains(&0x0b).then(|| {
+        text.iter()
+            .map(|&unit| if unit == 0x0b { 0x240b } else { unit })
+            .collect()
+    });
     let ascent = font.facts().ascent;
     let buffer = shape_into_buffer(
         ShapingFont::from(font),
-        ShapingText::from_utf16(text),
+        ShapingText::from_utf16(visible_text.as_deref().unwrap_or(text)),
         text_type,
         letter_spacing,
         joining_context,

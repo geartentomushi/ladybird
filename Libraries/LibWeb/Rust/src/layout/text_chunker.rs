@@ -10,6 +10,9 @@ use std::borrow::Cow;
 
 use libgfx_rust::font::{EmojiPresentation, FontHandle, FrozenFontList, emoji_presentation_for_code_point};
 
+pub(super) const VERTICAL_TAB: u16 = 0x000b;
+pub(super) const VERTICAL_TAB_PICTURE: u16 = 0x240b;
+
 #[derive(Clone, Copy)]
 #[repr(u8)]
 enum LineBreakMode {
@@ -263,7 +266,11 @@ mod line_break_class {
 }
 
 fn line_break_class(code_point: u32) -> u8 {
-    unicode_layout_line_break_class(code_point)
+    unicode_layout_line_break_class(if code_point == u32::from(VERTICAL_TAB) {
+        u32::from(VERTICAL_TAB_PICTURE)
+    } else {
+        code_point
+    })
 }
 
 pub(super) fn next_forced_line_break(text: &[u16], preserve_line_feeds: bool) -> usize {
@@ -360,9 +367,7 @@ mod unicode_test_stubs {
         // SAFETY: The caller supplies the UTF-16 slice for the duration of this call.
         let text = unsafe { std::slice::from_raw_parts(text, length) };
         text.iter()
-            .position(|&unit| {
-                matches!(unit, 0x0b | 0x0c | 0x85 | 0x2028 | 0x2029) || (preserve_line_feeds && unit == 0x0a)
-            })
+            .position(|&unit| matches!(unit, 0x0c | 0x85 | 0x2028 | 0x2029) || (preserve_line_feeds && unit == 0x0a))
             .unwrap_or(length)
     }
     #[unsafe(no_mangle)]
@@ -699,6 +704,7 @@ struct LineSegmenter<'text> {
     mode: LineBreakMode,
     text_is_broken_with_ascii_rules: std::cell::OnceCell<bool>,
     handle: std::cell::OnceCell<IcuSegmenterHandle>,
+    symbol_text: std::cell::OnceCell<Option<Box<[u16]>>>,
     /// Where the last search for a boundary started, and the boundary it found, so that no boundary lies before it.
     last_search: std::cell::Cell<Option<(usize, usize)>>,
 }
@@ -717,15 +723,35 @@ impl<'text> LineSegmenter<'text> {
             mode,
             text_is_broken_with_ascii_rules: std::cell::OnceCell::new(),
             handle: std::cell::OnceCell::new(),
+            symbol_text: std::cell::OnceCell::new(),
             last_search: std::cell::Cell::new(None),
         }
     }
 
     fn handle(&self) -> &IcuSegmenterHandle {
         self.handle.get_or_init(|| {
+            // CSS treats vertical tab as a symbol, including for soft wrapping.
+            let text = self
+                .symbol_text
+                .get_or_init(|| {
+                    self.text.contains(&VERTICAL_TAB).then(|| {
+                        self.text
+                            .iter()
+                            .map(|&unit| {
+                                if unit == VERTICAL_TAB {
+                                    VERTICAL_TAB_PICTURE
+                                } else {
+                                    unit
+                                }
+                            })
+                            .collect()
+                    })
+                })
+                .as_deref()
+                .unwrap_or(self.text);
             // SAFETY: See GraphemeSegmenter::new; the same lifetime contract holds,
-            // and the C++ side picks the ASCII line-breaking fast path internally.
-            let raw = unsafe { unicode_layout_line_segmenter_create(self.text.as_ptr(), self.text.len(), self.mode) };
+            // and symbol_text outlives the handle.
+            let raw = unsafe { unicode_layout_line_segmenter_create(text.as_ptr(), text.len(), self.mode) };
             IcuSegmenterHandle { raw }
         })
     }
@@ -734,7 +760,7 @@ impl<'text> LineSegmenter<'text> {
         let text_is_broken_with_ascii_rules = *self.text_is_broken_with_ascii_rules.get_or_init(|| {
             self.text
                 .iter()
-                .all(|&code_unit| matches!(code_unit, 0x09..=0x0d | 0x20..=0x7e))
+                .all(|&code_unit| code_point_is_ascii_space(u32::from(code_unit)) || matches!(code_unit, 0x21..=0x7e))
         });
         if text_is_broken_with_ascii_rules
             && let Some(is_boundary) = ascii_line_break_at_whitespace_or_text_edge(self.text, index)
@@ -823,7 +849,7 @@ pub(super) fn code_unit_length_for_code_point(code_point: u32) -> usize {
 }
 
 fn code_point_is_ascii_space(code_point: u32) -> bool {
-    matches!(code_point, 0x09..=0x0d | 0x20)
+    u16::try_from(code_point).is_ok_and(line_box_fragment::is_ascii_space)
 }
 
 fn is_interword_space(code_point: u32) -> bool {
@@ -1435,7 +1461,9 @@ impl<'text> TextChunker<'text> {
     }
 
     fn expected_font_for(&self, code_point: u32) -> Cow<'text, FontHandle> {
-        if is_interword_space(code_point) {
+        if code_point == u32::from(VERTICAL_TAB) {
+            self.font_for_code_point_at(self.current_index, u32::from(VERTICAL_TAB_PICTURE))
+        } else if is_interword_space(code_point) {
             self.font_for_space(code_point)
         } else if code_point == '\t' as u32 {
             // NB: A tab is drawn as a shift to a tab stop rather than as a glyph, so it takes the font that a space in

@@ -408,9 +408,11 @@ pub(crate) fn content_is_white_space(style: ComputedValuesView<'_>) -> bool {
     value_list(content_payload.content.optional_data())
         .iter()
         .all(|item| match item.optional_data() {
-            Some(StyleValueData::String { string, .. }) => {
-                string.units().iter().all(|unit| matches!(unit, 0x09..=0x0d | 0x20))
-            }
+            Some(StyleValueData::String { string, .. }) => string
+                .units()
+                .iter()
+                .copied()
+                .all(super::line_box_fragment::is_ascii_space),
             Some(StyleValueData::Keyword { keyword }) => {
                 !matches!(*keyword, keyword::OPEN_QUOTE | keyword::CLOSE_QUOTE)
             }

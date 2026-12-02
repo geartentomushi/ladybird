@@ -518,6 +518,11 @@ impl ParagraphBuilder {
         let offset = self.text.len();
         let collapsible = collapses_spaces && text.iter().all(|unit| matches!(*unit, 0x09 | 0x20));
         self.append(node, start, text, collapsible);
+        for unit in &mut self.text[offset..] {
+            if *unit == text_chunker::VERTICAL_TAB {
+                *unit = text_chunker::VERTICAL_TAB_PICTURE;
+            }
+        }
         let mut line_start = 0;
         while line_start < text.len() {
             let next = line_start + text_chunker::next_forced_line_break(&text[line_start..], false);

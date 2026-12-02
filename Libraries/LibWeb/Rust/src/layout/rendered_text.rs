@@ -646,7 +646,7 @@ fn sync_text_content(arena: &mut LayoutNodeArena, id: NodeSlotId) {
         let masks_text =
             options.text_security != crate::css::css_enums::text_security::NONE || options.is_password_input;
         let untransformed_text_is_ascii_whitespace =
-            !masks_text && source.iter().all(|unit| matches!(unit, 0x09..=0x0d | 0x20));
+            !masks_text && source.iter().copied().all(super::line_box_fragment::is_ascii_space);
         let is_svg = super::node_facts::kind_is_svg_box(arena.data(parent).kind.get());
         let svg_source_text = (is_svg && !masks_text).then(|| Box::from(&source[..]));
         let rendered = render_text(source, key.locale.as_deref(), key.options);

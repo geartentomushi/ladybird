@@ -93,6 +93,11 @@ Status tags:
 
 ## Layout & Rendering
 
+### Render vertical tab as a visible control *(Active; PR pending)*
+- **Issue**: U+000B was invisible and forced a line break.
+- **Why it existed**: Inline layout used Unicode's mandatory-break and ASCII whitespace classifications for U+000B.
+- **Fix**: Treat U+000B as a symbol in CSS inline layout and shape its control picture without changing DOM offsets.
+
 ### Fetch CSS mask images with anonymous CORS *(Active)*
 - **Issue**: CSS masks could use cross-origin images without the image server's permission.
 - **Why it existed**: Masks used the same unrestricted image requests and resource cache entries as CSS backgrounds.
