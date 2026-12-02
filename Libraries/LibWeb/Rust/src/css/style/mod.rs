@@ -327,6 +327,8 @@ pub struct RetainedState {
     /// The elements a style() container query asked as containers with a value counting their place among their
     /// siblings. A fork shares them, as too many only walk more. An element's identity used again stays here too.
     containers_counted_by_style_queries: Arc<Mutex<HashSet<StyleNodeID>>>,
+    containers_read_by_attr_style_queries:
+        Arc<Mutex<HashMap<StyleNodeID, super::parser::arbitrary_substitution::AttrNamesRead>>>,
     /// What the engine keeps of the document it owns, which a fork goes on keeping.
     live_style: Option<Box<pipeline::Live>>,
     /// Whether this is the state the host writes, on which alone the engine starts.

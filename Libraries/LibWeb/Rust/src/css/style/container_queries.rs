@@ -616,6 +616,8 @@ impl RetainedState {
                 });
             }
             let read_sibling_position = std::cell::Cell::new(false);
+            let mut attributes = None;
+            let mut attribute_reads = crate::css::parser::arbitrary_substitution::AttrNamesRead::default();
             let tree_counting = || {
                 read_sibling_position.set(true);
                 self.sibling_position(candidate)
@@ -742,24 +744,47 @@ impl RetainedState {
             }
             // SAFETY: The facts' length context is live for the call.
             let result = unsafe {
-                crate::css::parser::query_parser::evaluate_container_query(query, &facts, &mut |feature| {
+                crate::css::parser::query_parser::evaluate_container_query(query, &facts, &mut |feature, attr_names| {
                     let Some(context) = &style_context else {
                         return MatchResult::Unknown;
                     };
-                    let mut read = false;
-                    let result = crate::css::custom_properties::evaluate_retained_container_style_feature(
+                    let query_attributes = if let Some(attr_names) = attr_names {
+                        let attributes = attributes.get_or_insert_with(|| {
+                            super::custom_property_cascade::SubstitutionAttributes::of(
+                                &self.projection,
+                                candidate,
+                                self.html_element_namespace,
+                            )
+                        });
+                        attribute_reads.include(&attr_names[usize::from(attributes.names_are_ascii_case_insensitive)]);
+                        Some((
+                            attributes.attributes.as_slice(),
+                            attributes.names_are_ascii_case_insensitive,
+                        ))
+                    } else {
+                        None
+                    };
+                    let (result, read) = crate::css::custom_properties::evaluate_retained_container_style_feature(
                         context.store,
                         context.registry,
                         feature,
                         &length,
                         context.color,
                         context.tree_counting,
-                        &mut read,
+                        query_attributes,
                     );
                     read_sibling_position.set(read_sibling_position.get() || read);
                     result
                 })
             };
+            if attributes.is_some() {
+                self.containers_read_by_attr_style_queries
+                    .lock()
+                    .expect("the attr() containers are never held across a panic")
+                    .entry(candidate)
+                    .or_default()
+                    .include(&attribute_reads);
+            }
             // NB: Its siblings moving is what moves the answer, as for a record reading its own place.
             if read_sibling_position.get() {
                 self.containers_counted_by_style_queries

@@ -2,8 +2,7 @@ Harness status: OK
 
 Found 91 tests
 
-90 Pass
-1 Fail
+91 Pass
 Pass	style((--foo: bar))
 Pass	style((--baz: qux))
 Pass	style((unknown))
@@ -82,7 +81,7 @@ Pass	style(--length > 3)
 Pass	style(--number > 3px)
 Pass	style(--x >= 3ms)
 Pass	style(--length <= 30px)
-Fail	style(1px < attr(xyzzy type(<length>)) < 10px)
+Pass	style(1px < attr(xyzzy type(<length>)) < 10px)
 Pass	style(1px < attr(plugh, 5px) < 10px)
 Pass	style(1px < attr(plugh type(<length>), 5px) < 10px)
 Pass	style(1px < attr(xyzzy) < 10px)

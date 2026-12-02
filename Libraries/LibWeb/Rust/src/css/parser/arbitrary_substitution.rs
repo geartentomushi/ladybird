@@ -8,6 +8,7 @@ use crate::css::css_tokenizer::ParserTokenKind;
 use crate::css::parser::component_value::{ComponentKind, ComponentValue};
 use crate::css::parser::value_parser::equals_ascii_case_insensitive;
 use std::collections::HashSet;
+use std::sync::Arc;
 
 #[derive(Clone, Copy)]
 pub(crate) enum ArbitrarySubstitutionFunction {
@@ -347,13 +348,13 @@ pub(crate) fn collect_arbitrary_substitution_function_presence(
     Ok(())
 }
 
-/// The attribute names the `attr()`s a document holds can read, ASCII-lowercased, or every name
-/// once one computes its name. The document's host copies an attribute's value text only for names
+/// The attribute names that `attr()`s can read, or every name when the reads are not statically known.
+/// The document's host uses ASCII-lowercased names and copies an attribute's value text only for names
 /// a selector or this set can read, and backfills its elements when the set grows.
-#[derive(Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct AttrNamesRead {
     any_name: bool,
-    names: HashSet<Box<[u16]>>,
+    names: HashSet<Arc<[u16]>>,
     generation: u64,
 }
 
@@ -365,18 +366,39 @@ impl AttrNamesRead {
 
     /// Whether an `attr()` may read an attribute with this local name.
     pub(crate) fn may_read(&self, local_name: &[u16]) -> bool {
-        self.any_name || self.names.contains(ascii_lowercase(local_name).as_slice())
+        self.may_read_with_case(local_name, true)
+    }
+
+    pub(crate) fn may_read_with_case(&self, local_name: &[u16], ascii_case_insensitive: bool) -> bool {
+        self.any_name
+            || if ascii_case_insensitive {
+                self.names.contains(ascii_lowercase(local_name).as_slice())
+            } else {
+                self.names.contains(local_name)
+            }
     }
 
     /// Record what the `attr()` functions of a declared value can read.
     pub(crate) fn note(&mut self, values: &[ComponentValue]) {
+        self.note_with_case(values, true);
+    }
+
+    pub(crate) fn note_with_case(&mut self, values: &[ComponentValue], ascii_case_insensitive: bool) {
+        if self.any_name {
+            return;
+        }
         let mut names = Vec::new();
         let mut any_name = false;
         collect_attr_names_read(values, &mut names, &mut any_name);
         let mut grew = any_name && !self.any_name;
         self.any_name |= any_name;
         for name in names {
-            grew |= self.names.insert(name.into_boxed_slice());
+            let name = if ascii_case_insensitive {
+                ascii_lowercase(name)
+            } else {
+                name.to_vec()
+            };
+            grew |= self.names.insert(name.into());
         }
         if grew {
             self.generation += 1;
@@ -395,7 +417,11 @@ impl AttrNamesRead {
     /// The bytes the names hold on the heap.
     pub(crate) fn heap_size(&self) -> usize {
         crate::heap_size::set_bytes(&self.names)
-            + self.names.iter().map(|name| size_of_val::<[u16]>(name)).sum::<usize>()
+            + self
+                .names
+                .iter()
+                .map(|name| crate::heap_size::ARC_HEADER_BYTES + size_of_val::<[u16]>(name))
+                .sum::<usize>()
     }
 }
 
@@ -413,7 +439,7 @@ fn ascii_lowercase(text: &[u16]) -> Vec<u16> {
 
 // https://drafts.csswg.org/css-values-5/#attr-notation
 // attr( <attr-name> <attr-type>? , <declaration-value>?), where <attr-name> = [ <ident-token>? '|' ]? <ident-token>
-fn collect_attr_names_read(values: &[ComponentValue], names: &mut Vec<Vec<u16>>, any_name: &mut bool) {
+fn collect_attr_names_read<'a>(values: &'a [ComponentValue], names: &mut Vec<&'a [u16]>, any_name: &mut bool) {
     for value in values {
         let nested = match &value.kind {
             ComponentKind::Function { name, values } => {
@@ -430,13 +456,15 @@ fn collect_attr_names_read(values: &[ComponentValue], names: &mut Vec<Vec<u16>>,
                         local = values.get(position + 1).and_then(ComponentValue::ident);
                     }
                     match local {
-                        Some(local) => names.push(ascii_lowercase(local)),
+                        Some(local) => names.push(local),
                         // A name that substitution computes can be any name.
                         None => *any_name = true,
                     }
-                    // An attribute value read with a syntax is substituted in turn, so an attr() in
-                    // it can name any attribute.
-                    *any_name |= values.iter().take_while(|value| !value.is_comma()).any(|value| {
+                    // An explicit or substituted type() can make the attribute value undergo
+                    // substitution in turn, where attr() can name any attribute.
+                    let first_argument =
+                        &values[..values.iter().position(ComponentValue::is_comma).unwrap_or(values.len())];
+                    *any_name |= contains_arbitrary_substitution_function(first_argument) || first_argument.iter().any(|value| {
                         matches!(&value.kind, ComponentKind::Function { name, .. } if equals_ascii_case_insensitive(name, b"type"))
                     });
                 }
@@ -457,8 +485,8 @@ pub(crate) fn declaration_value_is_valid(values: &[ComponentValue]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{
-        SubstitutionFunctionsPresence, collect_arbitrary_substitution_function_presence, collect_attr_names_read,
-        declaration_value_is_valid,
+        AttrNamesRead, SubstitutionFunctionsPresence, ascii_lowercase,
+        collect_arbitrary_substitution_function_presence, collect_attr_names_read, declaration_value_is_valid,
     };
     use crate::css::css_tokenizer::tokenize_for_parser;
     use crate::css::parser::component_value::consume_a_list_of_component_values;
@@ -469,9 +497,40 @@ mod tests {
         let mut any_name = false;
         collect_attr_names_read(&values, &mut names, &mut any_name);
         (
-            names.iter().map(|name| String::from_utf16_lossy(name)).collect(),
+            names
+                .iter()
+                .map(|name| String::from_utf16_lossy(&ascii_lowercase(name)))
+                .collect(),
             any_name,
         )
+    }
+
+    #[test]
+    fn including_attr_dependencies_shares_name_storage() {
+        let values = consume_a_list_of_component_values(tokenize_for_parser(b"attr(data-ShArEd)")).unwrap();
+        let mut query_names = AttrNamesRead::default();
+        query_names.note(&values);
+        let mut first_container = AttrNamesRead::default();
+        let mut second_container = AttrNamesRead::default();
+        first_container.include(&query_names);
+        second_container.include(&query_names);
+        let name: Vec<_> = "data-shared".encode_utf16().collect();
+        assert!(std::sync::Arc::ptr_eq(
+            first_container.names.get(name.as_slice()).unwrap(),
+            second_container.names.get(name.as_slice()).unwrap(),
+        ));
+    }
+
+    #[test]
+    fn attr_dependencies_respect_case_and_keep_unknown_reads() {
+        let mut names = AttrNamesRead::default();
+        let values = consume_a_list_of_component_values(tokenize_for_parser(b"attr(viewBox)")).unwrap();
+        names.note_with_case(&values, false);
+        assert!(names.may_read_with_case(&"viewBox".encode_utf16().collect::<Vec<_>>(), false));
+        assert!(!names.may_read_with_case(&"viewbox".encode_utf16().collect::<Vec<_>>(), false));
+        let values = consume_a_list_of_component_values(tokenize_for_parser(b"attr(data-foo var(--syntax))")).unwrap();
+        names.note_with_case(&values, false);
+        assert!(names.may_read_with_case(&"data-other".encode_utf16().collect::<Vec<_>>(), false));
     }
 
     #[test]
@@ -491,6 +550,7 @@ mod tests {
         );
         // A name that substitution computes can be any name; a type() in the fallback is not a syntax.
         assert!(attr_names_read("attr(var(--name))").1);
+        assert!(attr_names_read("attr(data-foo var(--syntax))").1);
         assert!(!attr_names_read("attr(data-foo, type(*))").1);
     }
 

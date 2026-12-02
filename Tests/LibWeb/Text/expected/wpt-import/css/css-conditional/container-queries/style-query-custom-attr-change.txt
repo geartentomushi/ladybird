@@ -1,0 +1,7 @@
+Harness status: OK
+
+Found 2 tests
+
+2 Pass
+Pass	Initially, container does not match. Target is red.
+Pass	Changing myAttribute to 'correct' in container makes target color green

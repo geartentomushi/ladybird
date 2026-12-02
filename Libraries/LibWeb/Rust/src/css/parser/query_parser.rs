@@ -10,6 +10,7 @@ use crate::css::css_string::CssString;
 use crate::css::css_tokenizer::{ParserString, ParserTokenKind, TextDetacher, TokenizerInput, tokenize_for_parser};
 use crate::css::custom_properties::environment_variable_is_known;
 use crate::css::ffi_support::{FfiUtf16View, OwnedArc};
+use crate::css::parser::arbitrary_substitution::AttrNamesRead;
 use crate::css::parser::component_value::{
     ComponentKind, ComponentValue, consume_a_list_of_component_values, trim_whitespace,
 };
@@ -450,6 +451,61 @@ pub(crate) enum StyleFeature {
     },
 }
 
+impl StyleFeature {
+    fn for_each_value(&self, mut visit: impl FnMut(&[ComponentValue])) {
+        match self {
+            Self::Boolean(_) => {}
+            Self::Plain { value, .. } => visit(value),
+            Self::Range {
+                left, middle, right, ..
+            } => {
+                let mut visit_operand = |operand: &StyleRangeValue| {
+                    if let StyleRangeValue::Components(values) = operand {
+                        visit(values);
+                    }
+                };
+                visit_operand(left);
+                visit_operand(middle);
+                if let Some((_, right)) = right {
+                    visit_operand(right);
+                }
+            }
+        }
+    }
+
+    pub(crate) fn reads_attributes(&self) -> bool {
+        use super::arbitrary_substitution::{
+            SubstitutionFunctionsPresence, collect_arbitrary_substitution_function_presence,
+        };
+
+        let mut presence = SubstitutionFunctionsPresence::default();
+        self.for_each_value(|values| {
+            let _ = collect_arbitrary_substitution_function_presence(values, &mut presence);
+        });
+        presence.attr
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct ParsedStyleFeature {
+    feature: StyleFeature,
+    attr_names: Option<Arc<[AttrNamesRead; 2]>>,
+}
+
+impl ParsedStyleFeature {
+    fn expression(feature: StyleFeature) -> Expression {
+        let attr_names = feature.reads_attributes().then(|| {
+            let mut names = [AttrNamesRead::default(), AttrNamesRead::default()];
+            feature.for_each_value(|values| {
+                names[0].note_with_case(values, false);
+                names[1].note_with_case(values, true);
+            });
+            Arc::new(names)
+        });
+        Expression::StyleFeature(Box::new(Self { feature, attr_names }))
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Expression {
     Not(Box<Expression>),
@@ -469,7 +525,7 @@ pub(crate) enum Expression {
     SupportsFeature(SupportsFeature),
     StyleFunction(Box<Expression>),
     /// Boxed, as the largest feature, so that the expressions of other features stay small.
-    StyleFeature(Box<StyleFeature>),
+    StyleFeature(Box<ParsedStyleFeature>),
     ScrollStateFunction(Box<Expression>),
 }
 
@@ -1324,21 +1380,21 @@ where
             let middle = parse_style_range_value(&values[middle_start..second_index])?;
             let right = parse_style_range_value(&values[second_index + second_consumed..])?;
             stream.position = stream.values.len();
-            return Some(Expression::StyleFeature(Box::new(StyleFeature::Range {
+            return Some(ParsedStyleFeature::expression(StyleFeature::Range {
                 left,
                 left_comparison,
                 middle,
                 right: Some((right_comparison, right)),
-            })));
+            }));
         }
         let middle = parse_style_range_value(&values[middle_start..])?;
         stream.position = stream.values.len();
-        return Some(Expression::StyleFeature(Box::new(StyleFeature::Range {
+        return Some(ParsedStyleFeature::expression(StyleFeature::Range {
             left,
             left_comparison,
             middle,
             right: None,
-        })));
+        }));
     }
 
     if let Some(colon) = values.iter().position(ComponentValue::is_colon) {
@@ -1359,12 +1415,12 @@ where
             return None;
         }
         stream.position = stream.values.len();
-        return Some(Expression::StyleFeature(Box::new(StyleFeature::Plain {
+        return Some(ParsedStyleFeature::expression(StyleFeature::Plain {
             name,
             value: value.to_vec(),
             original_source: original_source(original_values),
             original_value_source: original_source(value),
-        })));
+        }));
     }
 
     let name = single_ident(values)?;
@@ -1376,14 +1432,16 @@ where
         });
     }
     stream.position = stream.values.len();
-    Some(Expression::StyleFeature(Box::new(StyleFeature::Boolean(name))))
+    Some(ParsedStyleFeature::expression(StyleFeature::Boolean(name)))
 }
 
 /// A `<style-range>` as `style()` parses it, or `None` where the values are not one.
 pub(crate) fn parse_style_range(values: &[ComponentValue]) -> Option<StyleFeature> {
     let mut stream = TokenStream::new(values);
     match parse_style_feature(&mut stream, &resolve_query_feature)? {
-        Expression::StyleFeature(feature) if matches!(*feature, StyleFeature::Range { .. }) => Some(*feature),
+        Expression::StyleFeature(feature) if matches!(feature.feature, StyleFeature::Range { .. }) => {
+            Some(feature.feature)
+        }
         _ => None,
     }
 }
@@ -1576,6 +1634,32 @@ pub struct FfiQueryHandle {
 }
 
 impl FfiQueryHandle {
+    pub(crate) fn note_style_query_attr_names(&self, names: &mut super::arbitrary_substitution::AttrNamesRead) {
+        fn note(expression: &Expression, names: &mut super::arbitrary_substitution::AttrNamesRead) {
+            match expression {
+                Expression::Not(child) | Expression::InParens(child) | Expression::StyleFunction(child) => {
+                    note(child, names);
+                }
+                Expression::And(children) | Expression::Or(children) => {
+                    children.iter().for_each(|child| note(child, names));
+                }
+                Expression::StyleFeature(feature) => {
+                    if let Some(attr_names) = &feature.attr_names {
+                        names.include(&attr_names[1]);
+                    }
+                }
+                _ => {}
+            }
+        }
+        if let QueryTree::Expression {
+            expression,
+            kind: QueryKind::Size | QueryKind::Style,
+        } = &self.tree
+        {
+            note(expression, names);
+        }
+    }
+
     /// Which first available fonts a container query's size features hold lengths relative to a
     /// metric of: the container's, through an `ex`, `cap`, `ch` or `lh`, and the document element's,
     /// through their root-relative forms.
@@ -1686,7 +1770,7 @@ impl Expression {
             // NB: A query feature's value holds its own text.
             Self::QueryFeature(_) => {}
             Self::SupportsFeature(feature) => feature.detach(detacher),
-            Self::StyleFeature(feature) => feature.detach(detacher),
+            Self::StyleFeature(feature) => feature.feature.detach(detacher),
         }
     }
 }
@@ -1997,7 +2081,7 @@ fn serialize_expression(sink: &mut TextSink, expression: &Expression, kind: Quer
             serialize_expression(sink, child, QueryKind::ScrollState);
             sink.push_ascii(")");
         }
-        Expression::StyleFeature(feature) => match &**feature {
+        Expression::StyleFeature(feature) => match &feature.feature {
             StyleFeature::Boolean(name) => serialize_style_property_name(sink, name),
             StyleFeature::Plain {
                 name,
@@ -2865,7 +2949,7 @@ fn evaluate_container_scroll_state_feature(feature: &QueryFeature, facts: &Conta
 }
 
 /// How a container condition answers a `style()` feature.
-pub(crate) type EvaluateStyleFeature<'a> = dyn FnMut(&StyleFeature) -> MatchResult + 'a;
+pub(crate) type EvaluateStyleFeature<'a> = dyn FnMut(&StyleFeature, Option<&[AttrNamesRead; 2]>) -> MatchResult + 'a;
 
 fn evaluate_container_expression(
     expression: &Expression,
@@ -2922,7 +3006,7 @@ fn evaluate_container_expression_in(
             evaluate_container_scroll_state_feature(feature, facts)
         }
         Expression::QueryFeature(feature) => evaluate_container_size_feature(feature, facts, length_context),
-        Expression::StyleFeature(feature) => style(feature),
+        Expression::StyleFeature(feature) => style(&feature.feature, feature.attr_names.as_deref()),
         _ => MatchResult::Unknown,
     }
 }

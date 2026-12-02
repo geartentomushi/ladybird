@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<style>
+    #container { --attr-syntax: type(<length>); --expected: 20px; }
+    #target { color: red; }
+    @container style(--expected: attr(data-expression var(--attr-syntax))) {
+        #target { color: green; }
+    }
+</style>
+<div id="container" data-expression="attr(data-length type(<length>))" data-length="10px">
+    <span id="target">Target</span>
+</div>
+<script>
+    test(() => {
+        println(getComputedStyle(target).color);
+        container.setAttribute("data-length", "20px");
+        println(getComputedStyle(target).color);
+        container.removeAttribute("data-length");
+        println(getComputedStyle(target).color);
+    });
+</script>

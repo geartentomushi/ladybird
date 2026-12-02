@@ -1356,6 +1356,7 @@ impl GuardedSubstitutionContexts {
 struct ASFResolutionContext<'a> {
     guarded_contexts: GuardedSubstitutionContexts,
     attributes: Option<&'a HashMap<Vec<u16>, Vec<u16>>>,
+    retained_attributes: Option<&'a [SubstitutionAttribute<'a>]>,
     inheritance_store: Option<&'a CustomPropertyStore>,
     attribute_names_are_ascii_case_insensitive: bool,
     contains_attr_tainted_values: bool,
@@ -2816,10 +2817,12 @@ pub(crate) fn evaluate_retained_container_style_feature(
     length_resolution_context: &crate::css::style_compute::FfiLengthResolutionContext,
     color_resolution_input: crate::css::color_resolution::ColorResolutionInput<'_>,
     tree_counting: Option<(u64, u64)>,
-    read_sibling_position: &mut bool,
-) -> MatchResult {
+    attributes: Option<(&[SubstitutionAttribute<'_>], bool)>,
+) -> (MatchResult, bool) {
     let mut dependencies = None;
     let mut context = ASFResolutionContext {
+        retained_attributes: attributes.map(|(attributes, _)| attributes),
+        attribute_names_are_ascii_case_insensitive: attributes.is_some_and(|(_, insensitive)| insensitive),
         inheritance_store: store.and_then(|store| store.inheritance_parent.as_deref()),
         style_query_length_resolution_context: Some(length_resolution_context),
         style_query_color_resolution_input: Some(color_resolution_input),
@@ -2854,15 +2857,16 @@ pub(crate) fn evaluate_retained_container_style_feature(
         }
         StyleFeature::Range { .. } => evaluate_style_range(store, registry, feature, &mut context, 0),
     };
-    *read_sibling_position |=
+    let read_sibling_position =
         dependencies.is_some_and(|dependencies: Box<StyleQueryDependencies>| dependencies.sibling_position);
-    match result {
+    let result = match result {
         ConditionEvaluation::Match(true) => MatchResult::True,
         ConditionEvaluation::Match(false) => MatchResult::False,
         ConditionEvaluation::Invalid | ConditionEvaluation::NotHandled | ConditionEvaluation::Cyclic => {
             MatchResult::Unknown
         }
-    }
+    };
+    (result, read_sibling_position)
 }
 
 fn evaluate_style_query(
@@ -3498,16 +3502,33 @@ fn replace_attr_function(
         }
     };
     let syntax_was_omitted = matches!(syntax, AttrSyntax::Omitted);
-    let attribute_value = context.attributes.and_then(|attributes| {
-        attributes.get(&attribute_name).or_else(|| {
-            context.attribute_names_are_ascii_case_insensitive.then(|| {
-                attributes
-                    .iter()
-                    .find(|(name, _)| name.eq_ignore_ascii_case_utf16(&attribute_name))
-                    .map(|(_, value)| value)
-            })?
-        })
-    });
+    let attribute_value = if let Some(attributes) = context.retained_attributes {
+        attributes
+            .iter()
+            .find(|attribute| attribute.name == attribute_name)
+            .or_else(|| {
+                context.attribute_names_are_ascii_case_insensitive.then(|| {
+                    attributes
+                        .iter()
+                        .find(|attribute| attribute.name.eq_ignore_ascii_case_utf16(&attribute_name))
+                })?
+            })
+            .map(|attribute| attribute.value.to_utf16())
+    } else {
+        context
+            .attributes
+            .and_then(|attributes| {
+                attributes.get(&attribute_name).or_else(|| {
+                    context.attribute_names_are_ascii_case_insensitive.then(|| {
+                        attributes
+                            .iter()
+                            .find(|(name, _)| name.eq_ignore_ascii_case_utf16(&attribute_name))
+                            .map(|(_, value)| value)
+                    })?
+                })
+            })
+            .map(|value| Cow::Borrowed(value.as_slice()))
+    };
     let Some(attribute_value) = attribute_value else {
         return attr_fallback(
             store,
@@ -3519,6 +3540,7 @@ fn replace_attr_function(
             recursion_depth,
         );
     };
+    let attribute_value = attribute_value.as_ref();
 
     let resolved = match syntax {
         AttrSyntax::Omitted | AttrSyntax::RawString => parse_substitution_values(TokenizerInput::Utf16(

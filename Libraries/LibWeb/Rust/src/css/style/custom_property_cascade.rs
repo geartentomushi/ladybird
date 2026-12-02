@@ -593,8 +593,8 @@ pub(super) struct SubstitutionInputs<'a> {
 /// attributes in no namespace, by local name, with its value's text, and whether names match ASCII
 /// case-insensitively, as an HTML element's do. It points into the facts it borrows.
 pub(super) struct SubstitutionAttributes<'a> {
-    attributes: Vec<SubstitutionAttribute<'a>>,
-    names_are_ascii_case_insensitive: bool,
+    pub(super) attributes: Vec<SubstitutionAttribute<'a>>,
+    pub(super) names_are_ascii_case_insensitive: bool,
 }
 
 impl<'a> SubstitutionAttributes<'a> {

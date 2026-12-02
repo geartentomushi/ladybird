@@ -232,6 +232,11 @@ Status tags:
 
 ## CSSOM & Style Performance
 
+### [PR #78](https://github.com/geartentomushi/ladybird/pull/78) — Resolve `attr()` against the container in style queries *(Active)*
+- **Issue**: A style query that used `attr()` could behave as if the attribute were missing, even after the container's attribute changed.
+- **Why it existed**: The style-query evaluator did not receive the container's attributes, and changes to those attributes did not invalidate queries that read them.
+- **Fix**: Supply the queried container's attributes during substitution and re-evaluate dependent styles when its attributes change.
+
 ### [PR #75](https://github.com/geartentomushi/ladybird/pull/75) — Scope CSS counter updates inside style containment *(Active)*
 - **Issue**: Counter increments and assignments inside a size query container or an explicit style container could change numbering outside it.
 - **Why it existed**: Counter resolution reused the innermost matching counter without checking whether it was created in the same containment scope.

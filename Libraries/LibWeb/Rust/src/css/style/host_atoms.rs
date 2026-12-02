@@ -557,6 +557,18 @@ pub(crate) fn note_attr_names_read_by_change(host: &DocumentHost, change: &Arena
     match change {
         ArenaChange::Rule(write) => match write {
             Rule::PublishRules { rules, .. } => {
+                {
+                    let mut atoms = host.engine_memo().atoms.borrow_mut();
+                    for condition in rules
+                        .iter()
+                        .flat_map(|rule| rule.containers.iter())
+                        .flat_map(|data| data.conditions.iter())
+                    {
+                        if let Some(query) = &condition.query {
+                            query.note_style_query_attr_names(&mut atoms.attr_names_read);
+                        }
+                    }
+                }
                 for declarations in rules.iter().filter_map(|rule| rule.declarations.as_ref()) {
                     note_attr_names_read_by_block(host, declarations);
                 }
