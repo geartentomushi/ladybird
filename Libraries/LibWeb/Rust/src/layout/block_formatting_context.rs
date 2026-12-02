@@ -8799,13 +8799,20 @@ impl<'pass> BlockFormattingContext<'pass> {
         margin_box_rect.x = floating_box.margin_box_left_in_root_coordinate_space();
         floating_box.margin_box_rect_in_root_coordinate_space = margin_box_rect;
         if let Some(shape_outside) = style.misc_layout().shape_outside.data() {
-            floating_box.line_wrap_shape_in_root_coordinate_space =
-                float_shape::resolve_shape(shape_outside, float_box, margin_box, self.run.pass.frame).map(|shape| {
-                    shape.translated(
-                        margin_box_rect.x + floating_box.left_margin_edge_to_content_edge,
-                        containing_block_rect.y + content_block_offset,
-                    )
-                });
+            floating_box.line_wrap_shape_in_root_coordinate_space = float_shape::resolve_shape(
+                shape_outside,
+                style.border(),
+                crate::painting::border_shape::has_border_shape(*style),
+                float_box,
+                margin_box,
+                self.run.pass.frame,
+            )
+            .map(|shape| {
+                shape.translated(
+                    margin_box_rect.x + floating_box.left_margin_edge_to_content_edge,
+                    containing_block_rect.y + content_block_offset,
+                )
+            });
         }
         let float_index = self.floating_box_count();
         self.add_float_to_bands(float_index, &floating_box);

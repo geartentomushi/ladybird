@@ -7,12 +7,13 @@
 use super::{
     CssPixelRect, CssPixels, FfiCssPixelSize, LengthPercentageRef, geometry, keyword, used_values::BoxMetricCells,
 };
+use crate::css::computed_value_types::BorderValues;
 use crate::css::style_value::{BasicShapeData, RetainedStyleValueData, StyleValueData};
 use crate::painting::border_radii::{BorderRadii, normalize_border_radii_data};
 use crate::painting::visual_context::basic_shapes::{
     basic_shape_device_path, basic_shape_kind, position_resolved, resolve_circle_radius, resolve_ellipse_radii,
 };
-use crate::painting::visual_context::node_values::border_radius_pair_of_value;
+use crate::painting::visual_context::node_values::{border_radius_pair, border_radius_pair_of_value};
 use libgfx_rust::WindingRule;
 use libgfx_rust::path::{Path, PathProjection};
 use std::mem::size_of;
@@ -230,6 +231,8 @@ mod tests {
 
 pub(super) fn resolve_shape(
     shape_outside: &StyleValueData,
+    border: &BorderValues,
+    has_border_shape: bool,
     metrics: &impl BoxMetricCells,
     margin_box: CssPixelRect,
     frame: geometry::Frame,
@@ -249,35 +252,71 @@ pub(super) fn resolve_shape(
         _ => return None,
     };
 
+    let rect_for_edges = |[top, right, bottom, left]: [CssPixels; 4]| {
+        CssPixelRect::new(
+            -left,
+            -top,
+            left + metrics.content_inline_size() + right,
+            top + metrics.content_block_size() + bottom,
+        )
+    };
+    let border_box_edges = || {
+        [
+            metrics.border_box_top(false),
+            metrics.border_box_right(false),
+            metrics.border_box_bottom(false),
+            metrics.border_box_left(false),
+        ]
+    };
+    let mut radii = BorderRadii::default();
     let mut rect = match reference_box {
         keyword::MARGIN_BOX => margin_box,
-        keyword::BORDER_BOX | keyword::PADDING_BOX | keyword::CONTENT_BOX => {
-            let [top, right, bottom, left] = match reference_box {
-                keyword::BORDER_BOX => [
-                    metrics.border_box_top(false),
-                    metrics.border_box_right(false),
-                    metrics.border_box_bottom(false),
-                    metrics.border_box_left(false),
-                ],
-                keyword::PADDING_BOX => [
-                    metrics.padding_top(),
-                    metrics.padding_right(),
-                    metrics.padding_bottom(),
-                    metrics.padding_left(),
-                ],
-                _ => [CssPixels::default(); 4],
-            };
-            CssPixelRect::new(
-                -left,
-                -top,
-                left + metrics.content_inline_size() + right,
-                top + metrics.content_block_size() + bottom,
-            )
+        keyword::BORDER_BOX => rect_for_edges(border_box_edges()),
+        keyword::PADDING_BOX => rect_for_edges([
+            metrics.padding_top(),
+            metrics.padding_right(),
+            metrics.padding_bottom(),
+            metrics.padding_left(),
+        ]),
+        keyword::CONTENT_BOX => rect_for_edges([CssPixels::default(); 4]),
+        keyword::HALF_BORDER_BOX => {
+            // https://drafts.csswg.org/css-shapes-1/#valdef-shape-box-half-border-box
+            let [top, right, bottom, left] = [
+                metrics.border_top(),
+                metrics.border_right(),
+                metrics.border_bottom(),
+                metrics.border_left(),
+            ]
+            .map(|width| width.scaled(0.5));
+            let edges = border_box_edges();
+            if shape.is_none() && !has_border_shape {
+                let border_rect = rect_for_edges(edges);
+                let (width, height) = if frame.is_transposed() {
+                    (border_rect.height, border_rect.width)
+                } else {
+                    (border_rect.width, border_rect.height)
+                };
+                let physical_border = CssPixelRect::new(CssPixels::default(), CssPixels::default(), width, height);
+                radii = radii_in_frame(
+                    normalize_border_radii_data(
+                        physical_border,
+                        physical_border,
+                        [
+                            border_radius_pair(&border.border_top_left_radius),
+                            border_radius_pair(&border.border_top_right_radius),
+                            border_radius_pair(&border.border_bottom_right_radius),
+                            border_radius_pair(&border.border_bottom_left_radius),
+                        ],
+                    ),
+                    frame,
+                )
+                .shrunken(top, right, bottom, left);
+            }
+            rect_for_edges([edges[0] - top, edges[1] - right, edges[2] - bottom, edges[3] - left])
         }
         _ => return None,
     };
 
-    let mut radii = BorderRadii::default();
     let frame_size = FfiCssPixelSize {
         width: rect.width,
         height: rect.height,

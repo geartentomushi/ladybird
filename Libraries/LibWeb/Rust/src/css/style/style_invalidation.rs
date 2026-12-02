@@ -674,7 +674,21 @@ fn property_invalidation_impl(
             result.ensure_visual_context(VISUAL_CONTEXT_UPDATE_VALUES);
         }
         result.ensure_level(INVALIDATION_REPAINT);
-    } else if property_metadata::property_affects_layout(property) {
+    } else if property_metadata::property_affects_layout(property)
+        || (matches!(
+            property,
+            property_id::BORDER_BOTTOM_LEFT_RADIUS
+                | property_id::BORDER_BOTTOM_RIGHT_RADIUS
+                | property_id::BORDER_TOP_LEFT_RADIUS
+                | property_id::BORDER_TOP_RIGHT_RADIUS
+                | property_id::BORDER_SHAPE
+        ) && new.is_floating()
+            && matches!(
+                new.misc_layout().shape_outside.data(),
+                Some(StyleValueData::Keyword { keyword })
+                    if *keyword == crate::css::css_enums::keyword::HALF_BORDER_BOX
+            ))
+    {
         result.ensure_level(INVALIDATION_RELAYOUT);
     }
     if property_metadata::property_affects_scrollable_overflow(property)
