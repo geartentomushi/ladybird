@@ -32,6 +32,7 @@ enum Contour {
     },
     Path {
         projection: PathProjection,
+        inline_clip_from_origin: [CssPixels; 2],
         inline_origin_from_bounds: CssPixels,
         block_origin_from_bounds: CssPixels,
         retry_boundaries_from_bounds: Vec<CssPixels>,
@@ -93,6 +94,7 @@ impl Shape {
         else {
             let Contour::Path {
                 projection,
+                inline_clip_from_origin: [clip_left, clip_right],
                 inline_origin_from_bounds,
                 block_origin_from_bounds,
                 ..
@@ -101,8 +103,8 @@ impl Shape {
                 unreachable!();
             };
             let (left, right) = projection.inline_edges(
-                (-*inline_origin_from_bounds).to_double(),
-                (bounds.width - *inline_origin_from_bounds).to_double(),
+                clip_left.to_double(),
+                clip_right.to_double(),
                 (start - *block_origin_from_bounds).to_double(),
                 (end - *block_origin_from_bounds).to_double(),
             )?;
@@ -210,6 +212,7 @@ mod tests {
             bounds: CssPixelRect::default(),
             contour: Some(Arc::new(Contour::Path {
                 projection,
+                inline_clip_from_origin: [CssPixels::default(), CssPixels::from_integer(10)],
                 inline_origin_from_bounds: CssPixels::default(),
                 block_origin_from_bounds: CssPixels::default(),
                 retry_boundaries_from_bounds,
@@ -414,6 +417,7 @@ fn resolve_path_contour(
         bounds,
         contour: Some(Arc::new(Contour::Path {
             projection,
+            inline_clip_from_origin: [margin_box.x - reference_rect.x, margin_box.right() - reference_rect.x],
             inline_origin_from_bounds,
             block_origin_from_bounds,
             retry_boundaries_from_bounds,
