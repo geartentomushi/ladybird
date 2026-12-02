@@ -17,6 +17,7 @@ use crate::painting::corner_shape::{CornerShapes, Insets, border_contour_path};
 use crate::painting::display_list::builder::PendingInlineClip;
 use crate::painting::display_list::commands::Repeat;
 use crate::painting::display_list::commands::{ContextRef, VISUAL_VIEWPORT_NODE_INDEX};
+use crate::painting::display_list::device_pixels::DevicePixelConverter;
 use crate::painting::force_dark::ForceDarkRole;
 use crate::painting::node_painting;
 use crate::painting::paintable_data::FfiPixelBox;
@@ -34,6 +35,16 @@ use libgfx_rust::{
 };
 
 const MAX_DIRECT_GRADIENT_TILES: f64 = 1000.0;
+
+fn unrounded_device_rect(converter: DevicePixelConverter, rect: CssPixelRect) -> FloatRect {
+    let scale = converter.device_pixels_per_css_pixel() as f32;
+    FloatRect::new(
+        rect.x.to_float() * scale,
+        rect.y.to_float() * scale,
+        rect.width.to_float() * scale,
+        rect.height.to_float() * scale,
+    )
+}
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct BackgroundBox {
@@ -370,7 +381,15 @@ fn paint_background_layers<O: Observer>(
         }
         let clip_box = background_box_for(layer.clip, border_box, padding, border);
         let css_clip_rect = layer.clip_rect.unwrap_or(clip_box.rect);
-        let unshrunken_clip_rect = converter.rounded_device_rect(css_clip_rect);
+        let (unshrunken_clip_rect, unshrunken_clip_float_rect) = if layer.clip_rect.is_some() {
+            (
+                converter.enclosing_device_rect(css_clip_rect),
+                unrounded_device_rect(converter, css_clip_rect),
+            )
+        } else {
+            let rect = converter.rounded_device_rect(css_clip_rect);
+            (rect, rect.to_float())
+        };
         let mut clip_rect = unshrunken_clip_rect;
         if !is_root_element && layer.clip_rect.is_none() && layer.clip == css_enums::background_box::BORDER_BOX {
             clip_rect = clip_rect.shrunken(clip_shrink.0, clip_shrink.1, clip_shrink.2, clip_shrink.3);
@@ -388,7 +407,6 @@ fn paint_background_layers<O: Observer>(
 
         let mut layer_inline_clips = Vec::new();
         if !is_root_element {
-            let unshrunken_clip_float_rect = unshrunken_clip_rect.to_float();
             if layer.clip_follows_corners {
                 let corner_radii = clip_box.radii.corners_unconditionally(&converter);
                 if let Some(clip) = contour_clip(css_clip_rect) {
@@ -449,7 +467,7 @@ fn paint_background_layers<O: Observer>(
                 });
                 recorder.recorder.finish_isolated_group(
                     group,
-                    unshrunken_clip_rect.to_float(),
+                    unshrunken_clip_float_rect,
                     compositing_and_blending_operator,
                     mask_kind,
                 );
@@ -874,7 +892,7 @@ fn paint_image_layer_in_current_space<O: Observer>(
         rect
     };
 
-    let device_rects = |image_rect: CssPixelRect| -> Vec<IntRect> {
+    let device_rects = |image_rect: CssPixelRect| -> Vec<FloatRect> {
         let mut rects = Vec::new();
         let mut rect = image_rect;
         let mut image_y = image_y;
@@ -883,8 +901,14 @@ fn paint_image_layer_in_current_space<O: Observer>(
             let mut image_x = initial_image_x;
             while image_x < css_clip_rect.right() {
                 rect.x = image_x;
-                let image_device_rect = tile_device_rect(rect);
-                if visible_device_rect.is_none_or(|visible| !visible.intersected(image_device_rect).is_empty()) {
+                let image_device_rect = if layer.clip_rect.is_some() {
+                    unrounded_device_rect(converter, rect)
+                } else {
+                    tile_device_rect(rect).to_float()
+                };
+                if visible_device_rect
+                    .is_none_or(|visible| !visible.to_float().intersected(image_device_rect).is_empty())
+                {
                     rects.push(image_device_rect);
                 }
                 if !repeat_x {
@@ -1176,12 +1200,7 @@ fn paint_image_layer_in_current_space<O: Observer>(
         // Record a gradient once and let the player repeat its raster, including any space between tiles.
         // Keep the content local to the tile so moving the background can reuse the same cached raster.
         let scale = converter.device_pixels_per_css_pixel() as f32;
-        let dest_rect = FloatRect::new(
-            image_rect.x.to_float() * scale,
-            image_rect.y.to_float() * scale,
-            image_rect.width.to_float() * scale,
-            image_rect.height.to_float() * scale,
-        );
+        let dest_rect = unrounded_device_rect(converter, image_rect);
         let tile_step = FloatSize {
             width: if repeat_x {
                 x_step.to_float() * scale
@@ -1221,8 +1240,7 @@ fn paint_image_layer_in_current_space<O: Observer>(
             },
         );
     } else {
-        for image_device_rect in device_rects(image_rect) {
-            let dest_rect = image_device_rect.to_float();
+        for dest_rect in device_rects(image_rect) {
             if let Some(gradient) = &resolved_gradient {
                 record_gradient_fill(recorder, gradient, dest_rect, inline_operator);
                 continue;
