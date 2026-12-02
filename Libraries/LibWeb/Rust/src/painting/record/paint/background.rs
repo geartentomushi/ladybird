@@ -1043,8 +1043,11 @@ fn paint_image_layer_in_current_space<O: Observer>(
         }
     } else if facts.content != crate::painting::image_content::ImageContent::None
         && ((repeat_x || repeat_y) || compositing_and_blending_operator != CompositingAndBlendingOperator::Normal)
-        && !repeat_x_has_gap
-        && !repeat_y_has_gap
+        && ((!repeat_x_has_gap && !repeat_y_has_gap)
+            || matches!(
+                facts.content,
+                crate::painting::image_content::ImageContent::Vector { .. }
+            ))
     {
         // Use a dedicated painting command for repeated images instead of recording a separate command for each
         // instance of a repeated background, so the painter has the opportunity to optimize the painting of
