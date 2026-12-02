@@ -71,9 +71,6 @@ impl PathProjection {
             for pair in parameters.windows(2) {
                 let (from, to) = (pair[0], pair[1]);
                 let (first, last) = (curve_point(&curve, from), curve_point(&curve, to));
-                if first.y == last.y {
-                    continue;
-                }
                 boundaries.extend([first.y, last.y]);
                 left = left.min(first.x).min(last.x);
                 right = right.max(first.x).max(last.x);
@@ -110,11 +107,17 @@ impl PathProjection {
         let mut right = f64::NEG_INFINITY;
         for piece in &self.pieces {
             let (low, high) = piece.y_range();
-            if high <= start || low > end || (low == end && start < end) {
-                continue;
-            }
-            let start_x = piece.x_at(low.max(start));
-            let end_x = piece.x_at(high.min(end));
+            let (start_x, end_x) = if low == high {
+                if low < start || low > end || (low == end && start < end) {
+                    continue;
+                }
+                (piece.first.x, piece.last.x)
+            } else {
+                if high <= start || low > end || (low == end && start < end) {
+                    continue;
+                }
+                (piece.x_at(low.max(start)), piece.x_at(high.min(end)))
+            };
             let min_x = start_x.min(end_x).max(clip_left);
             let max_x = start_x.max(end_x).min(clip_right);
             if min_x <= max_x {
