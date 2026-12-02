@@ -1,0 +1,8 @@
+Harness status: OK
+
+Found 3 tests
+
+3 Pass
+Pass	Initially, container does not match. Target is red.
+Pass	Changing viewBox to '10 10 10 10' in container makes target color green
+Pass	Changing viewbox to ' ' in container does not affect target

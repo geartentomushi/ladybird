@@ -1703,6 +1703,7 @@ impl StyleEngine {
                 html_element_namespace: StyleAtomID::NONE,
                 sibling_positions: crate::fork::ForkReset::default(),
                 containers_counted_by_style_queries: Default::default(),
+                containers_read_by_attr_style_queries: Default::default(),
                 live_style: None,
                 live_style_may_start: crate::fork::ForkReset::original(),
                 live_counters: Default::default(),
@@ -2607,6 +2608,7 @@ impl RetainedState {
             sibling_positions: _,
             // Too many only walk more, and an element's identity is used again.
             containers_counted_by_style_queries: _,
+            containers_read_by_attr_style_queries: _,
             // Dropped in `forget_departed_elements` when a relation holds a departed element.
             // Scratch of one transaction.
             // Not keyed by style node.

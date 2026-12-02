@@ -450,6 +450,41 @@ pub(crate) enum StyleFeature {
     },
 }
 
+impl StyleFeature {
+    fn for_each_value(&self, mut visit: impl FnMut(&[ComponentValue])) {
+        match self {
+            Self::Boolean(_) => {}
+            Self::Plain { value, .. } => visit(value),
+            Self::Range {
+                left, middle, right, ..
+            } => {
+                let mut visit_operand = |operand: &StyleRangeValue| {
+                    if let StyleRangeValue::Components(values) = operand {
+                        visit(values);
+                    }
+                };
+                visit_operand(left);
+                visit_operand(middle);
+                if let Some((_, right)) = right {
+                    visit_operand(right);
+                }
+            }
+        }
+    }
+
+    pub(crate) fn reads_attributes(&self) -> bool {
+        use super::arbitrary_substitution::{
+            SubstitutionFunctionsPresence, collect_arbitrary_substitution_function_presence,
+        };
+
+        let mut presence = SubstitutionFunctionsPresence::default();
+        self.for_each_value(|values| {
+            let _ = collect_arbitrary_substitution_function_presence(values, &mut presence);
+        });
+        presence.attr
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Expression {
     Not(Box<Expression>),
@@ -1576,6 +1611,28 @@ pub struct FfiQueryHandle {
 }
 
 impl FfiQueryHandle {
+    pub(crate) fn note_style_query_attr_names(&self, names: &mut super::arbitrary_substitution::AttrNamesRead) {
+        fn note(expression: &Expression, names: &mut super::arbitrary_substitution::AttrNamesRead) {
+            match expression {
+                Expression::Not(child) | Expression::InParens(child) | Expression::StyleFunction(child) => {
+                    note(child, names);
+                }
+                Expression::And(children) | Expression::Or(children) => {
+                    children.iter().for_each(|child| note(child, names));
+                }
+                Expression::StyleFeature(feature) => feature.for_each_value(|values| names.note(values)),
+                _ => {}
+            }
+        }
+        if let QueryTree::Expression {
+            expression,
+            kind: QueryKind::Size | QueryKind::Style,
+        } = &self.tree
+        {
+            note(expression, names);
+        }
+    }
+
     /// Which first available fonts a container query's size features hold lengths relative to a
     /// metric of: the container's, through an `ex`, `cap`, `ch` or `lh`, and the document element's,
     /// through their root-relative forms.

@@ -2816,10 +2816,18 @@ pub(crate) fn evaluate_retained_container_style_feature(
     length_resolution_context: &crate::css::style_compute::FfiLengthResolutionContext,
     color_resolution_input: crate::css::color_resolution::ColorResolutionInput<'_>,
     tree_counting: Option<(u64, u64)>,
-    read_sibling_position: &mut bool,
-) -> MatchResult {
+    attributes: Option<(&[SubstitutionAttribute<'_>], bool)>,
+) -> (MatchResult, bool) {
+    let attribute_values = attributes.map(|(attributes, _)| {
+        attributes
+            .iter()
+            .map(|attribute| (attribute.name.to_vec(), attribute.value.to_utf16().into_owned()))
+            .collect()
+    });
     let mut dependencies = None;
     let mut context = ASFResolutionContext {
+        attributes: attribute_values.as_ref(),
+        attribute_names_are_ascii_case_insensitive: attributes.is_some_and(|(_, insensitive)| insensitive),
         inheritance_store: store.and_then(|store| store.inheritance_parent.as_deref()),
         style_query_length_resolution_context: Some(length_resolution_context),
         style_query_color_resolution_input: Some(color_resolution_input),
@@ -2854,15 +2862,16 @@ pub(crate) fn evaluate_retained_container_style_feature(
         }
         StyleFeature::Range { .. } => evaluate_style_range(store, registry, feature, &mut context, 0),
     };
-    *read_sibling_position |=
+    let read_sibling_position =
         dependencies.is_some_and(|dependencies: Box<StyleQueryDependencies>| dependencies.sibling_position);
-    match result {
+    let result = match result {
         ConditionEvaluation::Match(true) => MatchResult::True,
         ConditionEvaluation::Match(false) => MatchResult::False,
         ConditionEvaluation::Invalid | ConditionEvaluation::NotHandled | ConditionEvaluation::Cyclic => {
             MatchResult::Unknown
         }
-    }
+    };
+    (result, read_sibling_position)
 }
 
 fn evaluate_style_query(

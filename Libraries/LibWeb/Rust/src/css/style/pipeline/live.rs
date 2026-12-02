@@ -1220,6 +1220,9 @@ impl Live {
                             for reader in readers {
                                 self.hints.add(reader, RESTYLE_SELF);
                             }
+                            if Self::attribute_is_read_by_style_query(state, node) {
+                                self.hints.add(node, CONTAINERS_MOVED);
+                            }
                         }
                         LocalFeatureKey::CustomState(state) => {
                             add_trigger(by_element, node, Trigger::CustomState(state));
@@ -1832,6 +1835,7 @@ impl Live {
                         .into_iter()
                         .all(|name| name.is_none() || untested(Trigger::Attribute(name)))
                         && self.attribute_readers(state, node).next().is_none()
+                        && !Self::attribute_is_read_by_style_query(state, node)
                 }
                 LocalFeatureKey::CustomState(custom_state) => untested(Trigger::CustomState(custom_state)),
                 LocalFeatureKey::Emptiness => untested(Trigger::Emptiness),
@@ -1868,6 +1872,14 @@ impl Live {
                         .iter()
                         .any(|(_, record)| record.rare().reads.reads_attributes)
             })
+    }
+
+    fn attribute_is_read_by_style_query(state: &RetainedState, node: StyleNodeID) -> bool {
+        state
+            .containers_read_by_attr_style_queries
+            .lock()
+            .expect("the attr() containers are never held across a panic")
+            .contains(&node)
     }
 
     /// Note the elements that moved among their siblings within a parent, which leave where they
