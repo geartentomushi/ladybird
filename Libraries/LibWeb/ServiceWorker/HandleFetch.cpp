@@ -5,6 +5,7 @@
  */
 
 #include <LibGC/Function.h>
+#include <LibHTTP/HeaderList.h>
 #include <LibWeb/Fetch/Infrastructure/FetchController.h>
 #include <LibWeb/HTML/WorkerAgentParent.h>
 #include <LibWeb/ServiceWorker/HandleFetch.h>
@@ -25,8 +26,16 @@ void handle_fetch(GC::Ref<Fetch::Infrastructure::FetchController> controller, No
         return;
     }
 
-    // NB: The request crosses over to the worker's thread, so it gets a copy of its own.
-    active_worker->agent->dispatch_service_worker_fetch_event(request->clone(), controller->service_worker_client_id(), GC::create_function(GC::Heap::the(), GC::captures(controller), [](GC::Ref<Fetch::Infrastructure::FetchController>& controller, RefPtr<Fetch::Infrastructure::Response> response) {
+    // NB: The request crosses over to the worker's thread, so it gets a copy of its own, sharing nothing that is
+    //     reference counted without atomics.
+    auto request_for_worker = request->clone();
+    if (auto const& overrides = request_for_worker->generated_header_overrides()) {
+        auto overrides_copy = HTTP::HeaderList::create();
+        for (auto const& header : *overrides)
+            overrides_copy->append(header);
+        request_for_worker->set_generated_header_overrides(move(overrides_copy));
+    }
+    active_worker->agent->dispatch_service_worker_fetch_event(move(request_for_worker), controller->service_worker_client_id(), GC::create_function(GC::Heap::the(), GC::captures(controller), [](GC::Ref<Fetch::Infrastructure::FetchController>& controller, RefPtr<Fetch::Infrastructure::Response> response) {
         controller->resolve_service_worker_fetch(move(response));
     }));
 }
