@@ -40,6 +40,27 @@
         const conic = shape("repeating-conic-gradient(at top center, black 0deg 90deg, transparent 90deg 180deg)");
         println(`Conic repeated sector: ${offset(conic)}`);
 
+        function conicRows(side, origin, angle) {
+            const fixture = shape(`repeating-conic-gradient(from ${angle}deg at ${origin} center, #2358ac 0deg 90deg, transparent 90deg 180deg)`);
+            fixture.float.style.cssFloat = side;
+            fixture.float.style.height = "40px";
+            if (side === "right")
+                fixture.section.style.textAlign = "right";
+            fixture.section.append(document.createElement("br"), document.createElement("b"));
+            const bounds = fixture.section.getBoundingClientRect();
+            return Array.from(fixture.section.querySelectorAll("b"), row => {
+                const rect = row.getBoundingClientRect();
+                return side === "left" ? rect.left - bounds.left : bounds.right - rect.right;
+            }).join(", ");
+        }
+        println(`Conic top center, left: ${conicRows("left", "top", 0)}`);
+        println(`Conic top center, right: ${conicRows("right", "top", 90)}`);
+        println(`Conic bottom center, left: ${conicRows("left", "bottom", 90)}`);
+        println(`Conic bottom center, right: ${conicRows("right", "bottom", 0)}`);
+        const emptyConic = shape("repeating-conic-gradient(at top left, black 0deg 90deg, transparent 90deg 180deg)");
+        emptyConic.float.style.shapeMargin = "3px";
+        println(`Conic sector only touches the box: ${offset(emptyConic)}`);
+
         const zero = shape("repeating-linear-gradient(to right, black 20px, transparent 20px)");
         zero.float.style.shapeImageThreshold = ".6";
         println(`Zero period below threshold: ${offset(zero)}`);

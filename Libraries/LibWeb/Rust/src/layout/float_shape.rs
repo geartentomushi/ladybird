@@ -484,9 +484,15 @@ pub(super) fn resolve_gradient_shape(
             }
             ResolvedGradientPaint::Conic { data, position } => {
                 let [cx, cy] = [position.x.to_double(), position.y.to_double()];
-                let angle = f64::from(data.start_angle).to_radians();
                 let half_plane = |turn: f64| {
-                    let (sin, cos) = ak::math::sincos(angle + turn * std::f64::consts::TAU);
+                    let angle = (f64::from(data.start_angle) + turn * 360.0).rem_euclid(360.0);
+                    let (sin, cos) = match angle {
+                        0.0 => (0.0, 1.0),
+                        90.0 => (1.0, 0.0),
+                        180.0 => (0.0, -1.0),
+                        270.0 => (-1.0, 0.0),
+                        _ => ak::math::sincos(angle.to_radians()),
+                    };
                     move |[x, y]: [f64; 2]| cos * (x - cx) + sin * (y - cy)
                 };
                 for_each_opaque_gradient_band(
@@ -503,7 +509,9 @@ pub(super) fn resolve_gradient_shape(
                         for (from, to) in [(from, middle), (middle, to)] {
                             let polygon = clip_gradient_band(&corners, &half_plane(from), 0.0, true);
                             let polygon = clip_gradient_band(&polygon, &half_plane(to), 0.0, false);
-                            append_polygon(&mut path, &polygon);
+                            if polygon_has_area(&polygon) {
+                                append_polygon(&mut path, &polygon);
+                            }
                         }
                     },
                 )?;
@@ -662,6 +670,25 @@ fn opaque_gradient_bands(stops: &ColorStops, threshold: f64, first: f64, scale: 
         include(start, extent);
     }
     bands
+}
+
+fn polygon_has_area(polygon: &[[f64; 2]]) -> bool {
+    let Some((&first, rest)) = polygon.split_first() else {
+        return false;
+    };
+    let first = path_point(first);
+    let relative = |point| {
+        let point = path_point(point);
+        [
+            f64::from(point.x) - f64::from(first.x),
+            f64::from(point.y) - f64::from(first.y),
+        ]
+    };
+    rest.windows(2).any(|pair| {
+        let [ax, ay] = relative(pair[0]);
+        let [bx, by] = relative(pair[1]);
+        ax * by != ay * bx
+    })
 }
 
 fn append_polygon(path: &mut Path, polygon: &[[f64; 2]]) {
