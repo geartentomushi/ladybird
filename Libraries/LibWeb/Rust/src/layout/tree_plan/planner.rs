@@ -3033,18 +3033,20 @@ impl<'a> Planner<'a> {
     /// Plans the box of `resource`, the `<mask>` or `<clipPath>` that `referrer` references, as a child of the box of
     /// `referrer`, `node`.
     fn plan_svg_mask_or_clip_path(&mut self, referrer: StyleNodeID, node: NodeSlotId, resource: StyleNodeID) {
+        let is_mask = self.engine.element_adjustment_facts(resource) & element_adjustment_fact::IS_SVG_MASK_ELEMENT != 0;
+        if self.resource_box_is_being_built(resource) || (is_mask && self.nested_mask_resource_budget == Some(0)) {
+            return;
+        }
+        if is_mask && let Some(remaining) = &mut self.nested_mask_resource_budget {
+            *remaining -= 1;
+        }
         let enclosing_mode = self.layout_svg_mask_or_clip_path;
         let enclosing_has_svg_root = self.has_svg_root;
         self.layout_svg_mask_or_clip_path = true;
         self.has_svg_root = true;
         self.tree.open_parent(node);
-        if !self.resource_box_is_being_built(resource) && self.nested_mask_resource_budget != Some(0) {
-            if let Some(remaining) = &mut self.nested_mask_resource_budget {
-                *remaining -= 1;
-            }
-            self.plan_svg_resource_content(resource);
-            self.report_svg_resource_reference(resource, referrer);
-        }
+        self.plan_svg_resource_content(resource);
+        self.report_svg_resource_reference(resource, referrer);
         self.tree.close_parent();
         self.has_svg_root = enclosing_has_svg_root;
         self.layout_svg_mask_or_clip_path = enclosing_mode;
