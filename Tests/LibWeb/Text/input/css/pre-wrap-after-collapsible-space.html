@@ -1,0 +1,13 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<style>
+    div { font: 20px/1 Ahem; width: 60px; white-space: pre-wrap; }
+    #collapsible { white-space: normal; }
+</style>
+<div><span id="collapsible">XX </span><span id="preserved"> </span></div>
+<script>
+    test(() => {
+        println(`Fitting text and collapsible space: ${document.getElementById("collapsible").offsetWidth}`);
+        println(`Overflowing preserved space: ${document.getElementById("preserved").offsetWidth}`);
+    });
+</script>

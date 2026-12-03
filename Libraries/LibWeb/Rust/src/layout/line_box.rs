@@ -635,6 +635,7 @@ impl LineBoxData {
         // The whitespace fragments removed so far that follow on from the same node.
         let mut removed_whitespace: Option<(Node, line_box_fragment::TrailingWhitespace)> = None;
         let mut fragment_index = self.fragments.len();
+        let mut collapsed_hanging_space = false;
         // Record the whitespace trimmed from each retained fragment and those following it. Only whitespace trimmed
         // from before the fragment changes its position.
         let mut whitespace_at_or_after_retained_fragments = Vec::new();
@@ -645,6 +646,13 @@ impl LineBoxData {
             }
             fragment_index -= 1;
             let fragment = &self.fragments[fragment_index];
+            // A zero-width preserved space still separates earlier collapsible whitespace from the line end.
+            if fragment.white_space_collapse == white_space_collapse::PRESERVE
+                && fragment.length_in_code_units == 0
+                && fragment.trimmed_trailing_whitespace.length_in_code_units != 0
+            {
+                break None;
+            }
             let is_unanchored_inline_edge =
                 fragment.text_utf16.is_null() && fragment.glyphs.is_none() && fragment.box_cells.is_none();
             if fragment.is_bidi_inline_edge() || is_unanchored_inline_edge {
@@ -664,7 +672,7 @@ impl LineBoxData {
                     && fragment.inline_offset + fragment.inline_length - fragment.trailing_whitespace.ascii_inline_size
                         >= available
             });
-            if !is_collapsible && !collapses_hanging_space {
+            if !collapses_hanging_space && (collapsed_hanging_space || !is_collapsible) {
                 break None;
             }
             // Trailing ideographic spaces keep their advance. Only the collapsible suffix is removed from the
@@ -686,6 +694,7 @@ impl LineBoxData {
                     let fragment = &mut self.fragments[fragment_index];
                     fragment.remove_trailing_whitespace(trailing_whitespace);
                     self.remove_whitespace_advance(fragment_index, trailing_whitespace.inline_size, false);
+                    collapsed_hanging_space |= collapses_hanging_space;
                 }
                 continue;
             }

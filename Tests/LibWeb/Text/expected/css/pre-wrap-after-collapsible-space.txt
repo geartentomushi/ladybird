@@ -1,0 +1,2 @@
+Fitting text and collapsible space: 60
+Overflowing preserved space: 0
