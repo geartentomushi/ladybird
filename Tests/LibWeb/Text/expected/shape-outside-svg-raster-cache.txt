@@ -1,0 +1,2 @@
+Contours in separate batches: 36, 24
+Cached raster: 0 shape rasterizations, 2 live indexes
