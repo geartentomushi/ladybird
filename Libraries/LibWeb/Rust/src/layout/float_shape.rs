@@ -22,7 +22,7 @@ use libgfx_rust::image_frame::ImageFrameHandle;
 use libgfx_rust::path::{Path, PathProjection};
 use std::collections::{BTreeMap, HashMap};
 use std::mem::size_of;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Shape {
@@ -189,6 +189,7 @@ fn arc_inset(horizontal: CssPixels, vertical: CssPixels, distance: CssPixels) ->
 mod tests {
     use super::*;
     use crate::heap_size::HeapSizer;
+    use crate::layout::writing_mode;
 
     #[test]
     fn identical_raster_shapes_resolve_once_per_layout_pass() {
@@ -246,7 +247,7 @@ mod tests {
                 ..inputs
             },
             RasterShapeInputs {
-                frame: geometry::Frame::of(keyword::writing_mode::VERTICAL_LR),
+                frame: geometry::Frame::of(writing_mode::VERTICAL_LR),
                 ..inputs
             },
         ] {
@@ -275,27 +276,30 @@ mod tests {
             shape_margin: CssPixels::default(),
             frame: geometry::Frame::PHYSICAL,
         };
-        let mut path = Path::default();
-        append_polygon(&mut path, &[[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]);
-        let projection = PathProjection::new(&path, WindingRule::Nonzero, 0.0, 1.0).unwrap();
-        let sample = Shape {
-            bounds: CssPixelRect::default(),
-            contour: Some(Arc::new(Contour::Path {
-                projection,
-                inline_clip_from_origin: [CssPixels::default(), CssPixels::from_integer(1)],
-                inline_origin_from_bounds: CssPixels::default(),
-                block_origin_from_bounds: CssPixels::default(),
-                retry_boundaries_from_bounds: Vec::with_capacity(128),
-            })),
+        let make_shape = || {
+            let mut path = Path::default();
+            append_polygon(&mut path, &[[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]);
+            let projection = PathProjection::new(&path, WindingRule::Nonzero, 0.0, 1.0).unwrap();
+            Shape {
+                bounds: CssPixelRect::default(),
+                contour: Some(Arc::new(Contour::Path {
+                    projection,
+                    inline_clip_from_origin: [CssPixels::default(), CssPixels::from_integer(1)],
+                    inline_origin_from_bounds: CssPixels::default(),
+                    block_origin_from_bounds: CssPixels::default(),
+                    retry_boundaries_from_bounds: Vec::with_capacity(128),
+                })),
+            }
         };
+        let sample = make_shape();
         let entry_bytes = RASTER_SHAPE_ENTRY_BYTES + sample.heap_size(&mut HeapSizer::default());
         let cache = RasterShapeCache {
             budget: 2 * entry_bytes,
             ..RasterShapeCache::default()
         };
-        let mut resolve = |image_id| cache.resolve_with(RasterShapeInputs { image_id, ..inputs }, |_| sample.clone());
+        let resolve = |image_id| cache.resolve_with(RasterShapeInputs { image_id, ..inputs }, |_| make_shape());
         resolve(1);
-        resolve(2);
+        let held = resolve(2);
         cache.resolve_with(inputs, |_| panic!("a retained contour must not be rebuilt"));
         resolve(3);
         let state = cache.state.lock().unwrap();
@@ -308,13 +312,32 @@ mod tests {
                 .contains_key(&RasterShapeInputs { image_id: 2, ..inputs }.key())
         );
         drop(state);
+        let shared = cache.resolve_with(RasterShapeInputs { image_id: 2, ..inputs }, |_| {
+            panic!("a float still holds the evicted contour")
+        });
+        assert!(Arc::ptr_eq(
+            held.contour.as_ref().unwrap(),
+            shared.contour.as_ref().unwrap()
+        ));
+        drop((held, shared));
+        let mut rebuilt = false;
+        cache.resolve_with(RasterShapeInputs { image_id: 2, ..inputs }, |_| {
+            rebuilt = true;
+            make_shape()
+        });
+        assert!(rebuilt);
 
         let cache = RasterShapeCache {
             budget: entry_bytes - 1,
             ..RasterShapeCache::default()
         };
-        cache.resolve_with(inputs, |_| sample);
+        let oversized = cache.resolve_with(inputs, |_| sample);
         assert!(cache.state.lock().unwrap().shapes.is_empty());
+        let shared = cache.resolve_with(inputs, |_| panic!("a float still holds the oversized contour"));
+        assert!(Arc::ptr_eq(
+            oversized.contour.as_ref().unwrap(),
+            shared.contour.as_ref().unwrap()
+        ));
     }
 
     #[test]
@@ -477,6 +500,8 @@ const RASTER_SHAPE_ENTRY_BYTES: usize = size_of::<RasterShapeCacheEntry>()
 struct RasterShapeCacheState {
     shapes: HashMap<RasterShapeKey, RasterShapeCacheEntry>,
     least_recent: BTreeMap<u64, RasterShapeKey>,
+    live_shapes: HashMap<RasterShapeKey, (CssPixelRect, Weak<Contour>)>,
+    live_shape_sweep_at: usize,
     next_use: u64,
     bytes: usize,
 }
@@ -496,6 +521,33 @@ impl Default for RasterShapeCache {
 }
 
 impl RasterShapeCacheState {
+    fn find_live_shape(&mut self, key: RasterShapeKey) -> Option<Shape> {
+        let (bounds, contour) = self.live_shapes.get(&key)?;
+        if let Some(contour) = contour.upgrade() {
+            return Some(Shape {
+                bounds: *bounds,
+                contour: Some(contour),
+            });
+        }
+        self.live_shapes.remove(&key);
+        None
+    }
+
+    fn evict(&mut self, key: RasterShapeKey) {
+        let evicted = self.shapes.remove(&key).unwrap();
+        if let Some((_, bytes)) = evicted.retained {
+            self.bytes -= bytes;
+        }
+        let shape = evicted.shape.get().unwrap();
+        if let Some(contour) = &shape.contour {
+            self.live_shapes.insert(key, (shape.bounds, Arc::downgrade(contour)));
+            if self.live_shapes.len() >= self.live_shape_sweep_at {
+                self.live_shapes.retain(|_, (_, contour)| contour.strong_count() != 0);
+                self.live_shape_sweep_at = self.live_shapes.len().saturating_mul(2).max(256);
+            }
+        }
+    }
+
     fn mark_used(&mut self, key: RasterShapeKey, bytes: usize) {
         let order = self.next_use;
         self.next_use += 1;
@@ -510,13 +562,12 @@ impl RasterShapeCacheState {
 
     fn retain(&mut self, key: RasterShapeKey, bytes: usize, budget: usize) {
         if bytes > budget {
-            self.shapes.remove(&key);
+            self.evict(key);
             return;
         }
         while self.bytes > budget - bytes {
             let (_, oldest) = self.least_recent.pop_first().unwrap();
-            let (_, removed_bytes) = self.shapes.remove(&oldest).unwrap().retained.unwrap();
-            self.bytes -= removed_bytes;
+            self.evict(oldest);
         }
         self.mark_used(key, bytes);
     }
@@ -531,6 +582,9 @@ impl RasterShapeCache {
         let key = inputs.key();
         let shape = {
             let mut state = self.state.lock().unwrap();
+            if let Some(live) = state.find_live_shape(key) {
+                return live;
+            }
             let entry = state.shapes.entry(key).or_default();
             if let Some((_, bytes)) = entry.retained {
                 let shape = entry.shape.get().unwrap().clone();
@@ -541,6 +595,7 @@ impl RasterShapeCache {
         };
         let resolved = shape.get_or_init(|| resolve(inputs));
         let mut state = self.state.lock().unwrap();
+        // A waiter can finish after this entry was evicted and replaced.
         if let Some(entry) = state.shapes.get(&key)
             && Arc::ptr_eq(&entry.shape, &shape)
         {
