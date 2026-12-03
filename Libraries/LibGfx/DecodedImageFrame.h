@@ -29,6 +29,7 @@ namespace Gfx {
 
 struct DecodedImageFrameRasterizerData;
 struct TransposedAlphaData;
+struct AlphaRowIndexCache;
 
 class DecodedImageFrame final {
 public:
@@ -49,6 +50,7 @@ public:
 
         auto const& rasterizer_data() const { return m_rasterizer_data; }
         auto const& transposed_alpha_data() const { return m_transposed_alpha_data; }
+        auto const& alpha_row_index_cache() const { return m_alpha_row_index_cache; }
         size_t transposed_alpha_size_in_bytes() const { return m_transposed_alpha_size.load(AK::MemoryOrder::memory_order_relaxed); }
         void set_transposed_alpha_size_in_bytes(size_t size) const { m_transposed_alpha_size.store(size, AK::MemoryOrder::memory_order_relaxed); }
 
@@ -56,6 +58,7 @@ public:
         u64 m_id { 0 };
         RasterizerDataSlot<DecodedImageFrameRasterizerData> m_rasterizer_data;
         RasterizerDataSlot<TransposedAlphaData> m_transposed_alpha_data;
+        RasterizerDataSlot<AlphaRowIndexCache> m_alpha_row_index_cache;
         mutable Atomic<size_t> m_transposed_alpha_size { 0 };
     };
 

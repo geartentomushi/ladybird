@@ -1,0 +1,2 @@
+Line beside the opaque row: 12 layout units
+Line farther from the opaque row: 11 layout units

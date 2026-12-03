@@ -6,7 +6,12 @@
 
 use std::ffi::c_void;
 use std::ptr::NonNull;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, Weak};
+
+mod alpha_row_index;
+pub use alpha_row_index::AlphaRowIndex;
+
+type AlphaRowIndexCache = Mutex<std::collections::HashMap<(Option<u8>, bool), Weak<AlphaRowIndex>>>;
 
 unsafe extern "C" {
     fn ladybird_gfx_decoded_image_frame_retain(
@@ -15,6 +20,11 @@ unsafe extern "C" {
     ) -> *mut c_void;
     fn ladybird_gfx_decoded_image_frame_release(frame: *mut c_void);
     fn ladybird_gfx_decoded_image_frame_transposed_alpha(frame: *const c_void) -> *const u8;
+    fn ladybird_gfx_decoded_image_frame_alpha_row_index_cache(
+        frame: *const c_void,
+        create: extern "C" fn() -> *mut c_void,
+        destroy: unsafe extern "C" fn(*mut c_void),
+    ) -> *mut c_void;
 }
 
 #[repr(C)]
@@ -189,17 +199,30 @@ impl ImageFrameHandle {
         transpose: bool,
         mut visit: impl FnMut(usize, std::ops::Range<usize>),
     ) {
-        let width = usize::try_from(self.width()).expect("a frame has a width");
-        let height = usize::try_from(self.height()).expect("a frame has a height");
-        if width == 0 || height == 0 {
-            return;
-        }
+        self.for_each_alpha_run_with_cutoff(self.alpha_cutoff(threshold), transpose, &mut visit);
+    }
+
+    fn alpha_cutoff(&self, threshold: f64) -> Option<u8> {
         let has_alpha = match self.bitmap_format_value() {
             BITMAP_FORMAT_VALUE_OF_BGRA8888 | BITMAP_FORMAT_VALUE_OF_RGBA8888 => true,
             BITMAP_FORMAT_VALUE_OF_BGRX8888 | BITMAP_FORMAT_VALUE_OF_RGBX8888 => false,
             _ => unreachable!("a decoded frame has a valid bitmap format"),
         };
-        let Some(minimum_alpha) = minimum_alpha(threshold, has_alpha) else {
+        minimum_alpha(threshold, has_alpha)
+    }
+
+    fn for_each_alpha_run_with_cutoff(
+        &self,
+        minimum_alpha: Option<u8>,
+        transpose: bool,
+        mut visit: impl FnMut(usize, std::ops::Range<usize>),
+    ) {
+        let width = usize::try_from(self.width()).expect("a frame has a width");
+        let height = usize::try_from(self.height()).expect("a frame has a height");
+        if width == 0 || height == 0 {
+            return;
+        }
+        let Some(minimum_alpha) = minimum_alpha else {
             return;
         };
         if minimum_alpha == 0 {
@@ -231,6 +254,37 @@ impl ImageFrameHandle {
                 visit,
             );
         }
+    }
+
+    pub fn alpha_row_index(&self, threshold: f64, transpose: bool) -> Arc<AlphaRowIndex> {
+        extern "C" fn create() -> *mut c_void {
+            Box::into_raw(Box::<AlphaRowIndexCache>::default()).cast()
+        }
+        unsafe extern "C" fn destroy(cache: *mut c_void) {
+            // SAFETY: The decoded frame identity owns the allocation returned by create.
+            drop(unsafe { Box::from_raw(cache.cast::<AlphaRowIndexCache>()) });
+        }
+        // SAFETY: The retained frame keeps its identity and its cache alive until this call returns.
+        let cache = unsafe {
+            &*ladybird_gfx_decoded_image_frame_alpha_row_index_cache(self.as_raw(), create, destroy)
+                .cast::<AlphaRowIndexCache>()
+        };
+        let cutoff = self.alpha_cutoff(threshold);
+        let mut cache = cache.lock().unwrap();
+        if let Some(index) = cache.get(&(cutoff, transpose)).and_then(Weak::upgrade) {
+            return index;
+        }
+        let (rows, columns) = if transpose {
+            (self.width(), self.height())
+        } else {
+            (self.height(), self.width())
+        };
+        let index = Arc::new(AlphaRowIndex::new(rows as usize, columns as u32, |visit| {
+            self.for_each_alpha_run_with_cutoff(cutoff, transpose, visit);
+        }));
+        cache.retain(|_, index| index.strong_count() != 0);
+        cache.insert((cutoff, transpose), Arc::downgrade(&index));
+        index
     }
 
     #[inline]

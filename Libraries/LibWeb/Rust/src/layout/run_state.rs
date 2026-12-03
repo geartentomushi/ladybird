@@ -23,7 +23,6 @@ pub(crate) struct LayoutScratch {
     /// The chunks and grapheme segmenters of the text rows the passes laid out.
     text_memos: super::rendered_text::TextMemos,
     prepared_inline_content_memos: super::prepared_inline_content::PreparedInlineContentMemos,
-    pub(super) raster_shape_cache: super::float_shape::RasterShapeCache,
     fragment_builder_scratch: fragment_tree::FragmentBuilderScratch,
 }
 
@@ -240,7 +239,6 @@ impl LayoutScratch {
 
     /// Brings the run memos up to date with what the commit into `arena` did to their boxes, and sweeps the run cache.
     pub(crate) fn end_layout_pass(&mut self, arena: &mut LayoutNodeArena) {
-        self.raster_shape_cache.clear();
         self.apply_memo_invalidations(arena);
         arena.sweep_stale_fc_run_cache_entries(&mut self.fc_run_cache_store);
     }

@@ -18,11 +18,9 @@ use crate::painting::visual_context::basic_shapes::{
 };
 use crate::painting::visual_context::node_values::{border_radius_pair, border_radius_pair_of_value};
 use libgfx_rust::WindingRule;
-use libgfx_rust::image_frame::ImageFrameHandle;
+use libgfx_rust::image_frame::{AlphaRowIndex, ImageFrameHandle};
 use libgfx_rust::path::{Path, PathProjection};
-use std::collections::{BTreeMap, HashMap};
-use std::mem::size_of;
-use std::sync::{Arc, Mutex, OnceLock, Weak};
+use std::sync::Arc;
 
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Shape {
@@ -32,6 +30,7 @@ pub(super) struct Shape {
 
 #[derive(Debug, PartialEq)]
 enum Contour {
+    Raster(RasterContour),
     Rounded {
         rect_from_bounds: CssPixelRect,
         radii: BorderRadii,
@@ -46,8 +45,16 @@ enum Contour {
 }
 
 impl Contour {
-    fn buffer_bytes(&self) -> usize {
+    fn heap_size(&self, sizer: &mut crate::heap_size::HeapSizer) -> usize {
         match self {
+            Self::Raster(raster) => {
+                let bytes = sizer.arc_shallow(&raster.index);
+                if bytes == 0 {
+                    0
+                } else {
+                    bytes + raster.index.heap_size()
+                }
+            }
             Self::Rounded { .. } => 0,
             Self::Path {
                 projection,
@@ -78,7 +85,7 @@ impl Shape {
         if shallow == 0 {
             return 0;
         }
-        shallow + contour.buffer_bytes()
+        shallow + contour.heap_size(sizer)
     }
 
     pub(super) fn contour_inline_edges(
@@ -98,6 +105,11 @@ impl Shape {
         }
         let start = block_start.max(bounds.y) - bounds.y;
         let end = block_end.max(block_start).min(bounds.bottom()) - bounds.y;
+        if let Contour::Raster(raster) = contour {
+            return raster
+                .inline_edges(start, end)
+                .map(|[left, right]| (bounds.x + left, bounds.x + right));
+        }
         let Contour::Rounded {
             rect_from_bounds: rect,
             radii,
@@ -163,6 +175,19 @@ impl Shape {
     }
 
     pub(super) fn next_path_boundary_after(&self, block_offset: CssPixels) -> Option<CssPixels> {
+        let offset = block_offset - self.bounds.y;
+        if let Contour::Raster(raster) = self.contour.as_deref()? {
+            if offset < CssPixels::default() {
+                return Some(self.bounds.y);
+            }
+            return (offset < self.bounds.height).then(|| {
+                self.bounds.y
+                    + raster
+                        .next_boundary_after(offset)
+                        .unwrap_or(self.bounds.height)
+                        .min(self.bounds.height)
+            });
+        }
         let Contour::Path {
             retry_boundaries_from_bounds: boundaries,
             ..
@@ -170,7 +195,6 @@ impl Shape {
         else {
             return None;
         };
-        let offset = block_offset - self.bounds.y;
         boundaries
             .get(boundaries.partition_point(|&boundary| boundary <= offset))
             .map(|&boundary| self.bounds.y + boundary)
@@ -198,199 +222,6 @@ mod tests {
             raster_retry_boundaries(unit.to_double() / 2.0, unit.to_double()),
             [CssPixels::default(), CssPixels::default(), CssPixels::from_raw(2)]
         );
-    }
-
-    #[test]
-    fn sub_layout_unit_source_rows_are_pooled_into_each_row_they_touch() {
-        let mut pool = RasterRowPool::new(5, 2);
-        let clip = [0.0, 10.0];
-        pool.include(0, [1.0, 2.0], clip, 0.0);
-        pool.include(2, [4.0, 5.0], clip, 0.0);
-        pool.include(4, [7.0, 8.0], clip, 0.0);
-        assert_eq!(pool.rows.len(), 2);
-        assert_eq!(pool.rows[0].inside, Some([1.0, 5.0]));
-        assert_eq!(pool.rows[1].inside, Some([4.0, 8.0]));
-    }
-
-    #[test]
-    fn identical_raster_shapes_resolve_once_per_layout_pass() {
-        let mut cache = RasterShapeCache::default();
-        let inputs = RasterShapeInputs {
-            image_id: 1,
-            threshold: 0.0,
-            content_size: [4096, 1024].map(CssPixels::from_raw),
-            margin_box: CssPixelRect::new(
-                CssPixels::default(),
-                CssPixels::default(),
-                CssPixels::from_raw(4096),
-                CssPixels::from_raw(1024),
-            ),
-            shape_margin: CssPixels::default(),
-            frame: geometry::Frame::PHYSICAL,
-        };
-        let resolutions = std::cell::Cell::new(0);
-        let resolve = |_| {
-            resolutions.set(resolutions.get() + 1);
-            Shape {
-                bounds: CssPixelRect::default(),
-                contour: Some(Arc::new(Contour::Rounded {
-                    rect_from_bounds: CssPixelRect::default(),
-                    radii: BorderRadii::default(),
-                })),
-            }
-        };
-        let first = cache.resolve_with(inputs, resolve);
-        for _ in 1..1000 {
-            let shared = cache.resolve_with(inputs, resolve);
-            assert!(Arc::ptr_eq(
-                first.contour.as_ref().unwrap(),
-                shared.contour.as_ref().unwrap()
-            ));
-        }
-        assert_eq!(resolutions.get(), 1);
-        for distinct in [
-            RasterShapeInputs { image_id: 2, ..inputs },
-            RasterShapeInputs {
-                threshold: 0.5,
-                ..inputs
-            },
-            RasterShapeInputs {
-                content_size: [8192, 1024].map(CssPixels::from_raw),
-                ..inputs
-            },
-            RasterShapeInputs {
-                margin_box: inputs
-                    .margin_box
-                    .translated(CssPixels::from_raw(-64), CssPixels::default()),
-                ..inputs
-            },
-            RasterShapeInputs {
-                shape_margin: CssPixels::from_integer(1),
-                ..inputs
-            },
-            RasterShapeInputs {
-                frame: geometry::Frame::of(writing_mode::VERTICAL_LR),
-                ..inputs
-            },
-        ] {
-            let other = cache.resolve_with(distinct, resolve);
-            assert!(!Arc::ptr_eq(
-                first.contour.as_ref().unwrap(),
-                other.contour.as_ref().unwrap()
-            ));
-        }
-        cache.clear();
-        let next_pass = cache.resolve_with(inputs, resolve);
-        assert!(!Arc::ptr_eq(
-            first.contour.as_ref().unwrap(),
-            next_pass.contour.as_ref().unwrap()
-        ));
-        assert_eq!(resolutions.get(), 8);
-    }
-
-    #[test]
-    fn raster_shape_cache_evicts_least_recently_used_contours() {
-        let inputs = RasterShapeInputs {
-            image_id: 1,
-            threshold: 0.0,
-            content_size: [CssPixels::from_integer(1); 2],
-            margin_box: CssPixelRect::default(),
-            shape_margin: CssPixels::default(),
-            frame: geometry::Frame::PHYSICAL,
-        };
-        let make_shape = || {
-            let mut path = Path::default();
-            append_polygon(&mut path, &[[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]);
-            let projection = PathProjection::new(&path, WindingRule::Nonzero, 0.0, 1.0).unwrap();
-            Shape {
-                bounds: CssPixelRect::default(),
-                contour: Some(Arc::new(Contour::Path {
-                    projection,
-                    inline_clip_from_origin: [CssPixels::default(), CssPixels::from_integer(1)],
-                    inline_origin_from_bounds: CssPixels::default(),
-                    block_origin_from_bounds: CssPixels::default(),
-                    retry_boundaries_from_bounds: Vec::with_capacity(128),
-                })),
-            }
-        };
-        let sample = make_shape();
-        let entry_bytes = RASTER_SHAPE_ENTRY_BYTES + sample.heap_size(&mut HeapSizer::default());
-        let cache = RasterShapeCache {
-            budget: 2 * entry_bytes,
-            ..RasterShapeCache::default()
-        };
-        let resolve = |image_id| cache.resolve_with(RasterShapeInputs { image_id, ..inputs }, |_| make_shape());
-        resolve(1);
-        let held = resolve(2);
-        cache.resolve_with(inputs, |_| panic!("a retained contour must not be rebuilt"));
-        resolve(3);
-        let state = cache.state.lock().unwrap();
-        assert_eq!(state.bytes, 2 * entry_bytes);
-        assert_eq!(state.shapes.len(), 2);
-        assert!(state.shapes.contains_key(&inputs.key()));
-        assert!(
-            !state
-                .shapes
-                .contains_key(&RasterShapeInputs { image_id: 2, ..inputs }.key())
-        );
-        drop(state);
-        let shared = cache.resolve_with(RasterShapeInputs { image_id: 2, ..inputs }, |_| {
-            panic!("a float still holds the evicted contour")
-        });
-        assert!(Arc::ptr_eq(
-            held.contour.as_ref().unwrap(),
-            shared.contour.as_ref().unwrap()
-        ));
-        drop((held, shared));
-        let mut rebuilt = false;
-        cache.resolve_with(RasterShapeInputs { image_id: 2, ..inputs }, |_| {
-            rebuilt = true;
-            make_shape()
-        });
-        assert!(rebuilt);
-
-        let cache = RasterShapeCache {
-            budget: entry_bytes - 1,
-            ..RasterShapeCache::default()
-        };
-        let oversized = cache.resolve_with(inputs, |_| sample);
-        assert!(cache.state.lock().unwrap().shapes.is_empty());
-        let shared = cache.resolve_with(inputs, |_| panic!("a float still holds the oversized contour"));
-        assert!(Arc::ptr_eq(
-            oversized.contour.as_ref().unwrap(),
-            shared.contour.as_ref().unwrap()
-        ));
-    }
-
-    #[test]
-    fn raster_row_extrema_match_projecting_each_run() {
-        let runs = [[0.0, 2.0], [3.0, 4.0], [6.0, 7.0], [9.0, 10.0], [12.0, 14.0]];
-        let mut original = Path::default();
-        for [left, right] in runs {
-            append_polygon(&mut original, &[[left, 0.0], [right, 0.0], [right, 1.0], [left, 1.0]]);
-        }
-        for clip in [[0.0, 14.0], [3.5, 9.5], [4.5, 5.5], [7.0, 7.0], [5.0, 11.0]] {
-            for margin in [0.0, 0.5, 1.0, 3.0] {
-                let mut row = RasterRow::default();
-                for run in runs {
-                    row.include(run, clip, margin);
-                }
-                let mut reduced = Path::default();
-                row.append(&mut reduced, [0.0, 1.0]);
-                let query = |path: &Path, start, end| {
-                    PathProjection::with_margin(path, WindingRule::Nonzero, -4.0, 5.0, margin)
-                        .and_then(|projection| projection.inline_edges(clip[0], clip[1], start, end))
-                        .map(|(a, b)| [a, b].map(CssPixels::nearest_value_for))
-                };
-                for (start, end) in [(-2.0, -1.0), (-0.5, -0.25), (0.25, 0.75), (1.25, 1.5), (2.0, 3.0)] {
-                    assert_eq!(
-                        query(&original, start, end),
-                        query(&reduced, start, end),
-                        "{clip:?}, {margin}, {start}"
-                    );
-                }
-            }
-        }
     }
 
     #[test]
@@ -442,396 +273,121 @@ mod tests {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-struct RasterRow {
-    inside: Option<[f64; 2]>,
-    before: Option<f64>,
-    after: Option<f64>,
+#[derive(Debug, PartialEq)]
+struct RasterContour {
+    index: Arc<AlphaRowIndex>,
+    size: [f64; 2],
+    scale: [f64; 2],
+    reversed: [bool; 2],
+    clip: [f64; 2],
+    margin: CssPixels,
+    origin_from_bounds: [CssPixels; 2],
 }
 
-impl RasterRow {
-    fn include(&mut self, [left, right]: [f64; 2], [clip_left, clip_right]: [f64; 2], margin: f64) {
-        if left <= clip_right && right >= clip_left {
-            let [left, right] = [left.max(clip_left), right.min(clip_right)];
-            self.inside = Some(self.inside.map_or([left, right], |[a, b]| [a.min(left), b.max(right)]));
-        } else if right < clip_left && right + margin >= clip_left {
-            self.before = Some(self.before.map_or(right, |previous| previous.max(right)));
-        } else if left > clip_right && left - margin <= clip_right {
-            self.after = Some(self.after.map_or(left, |previous| previous.min(left)));
-        }
-    }
-
-    fn append(self, path: &mut Path, [top, bottom]: [f64; 2]) {
-        if let Some([left, right]) = self.inside {
-            append_polygon(path, &[[left, top], [right, top], [right, bottom], [left, bottom]]);
-        }
-        for x in [self.before, self.after].into_iter().flatten() {
-            path.move_to(path_point([x, top]));
-            path.line_to(path_point([x, bottom]));
-        }
-    }
-}
-
-struct RasterRowPool {
-    rows: Vec<RasterRow>,
-    source_rows: u64,
-    source_row: usize,
-    target_rows: std::ops::Range<usize>,
-}
-
-impl RasterRowPool {
-    fn new(source_rows: usize, used_rows: usize) -> Self {
-        debug_assert!(used_rows > 0 && used_rows < source_rows);
-        Self {
-            rows: vec![RasterRow::default(); used_rows],
-            source_rows: source_rows as u64,
-            source_row: usize::MAX,
-            target_rows: 0..0,
-        }
-    }
-
-    fn include(&mut self, source_row: usize, run: [f64; 2], clip: [f64; 2], margin: f64) {
-        if self.source_row != source_row {
-            let used_rows = self.rows.len() as u64;
-            let top = source_row as u64 * used_rows / self.source_rows;
-            let bottom = ((source_row as u64 + 1) * used_rows).div_ceil(self.source_rows);
-            self.target_rows = top as usize..bottom as usize;
-            self.source_row = source_row;
-        }
-        for row in &mut self.rows[self.target_rows.clone()] {
-            row.include(run, clip, margin);
-        }
-    }
-}
-
-#[derive(Clone, Copy, Eq, Hash, PartialEq)]
-struct RasterShapeKey {
-    image_id: u64,
-    threshold: u64,
-    content_size: [i32; 2],
-    margin_box: [i32; 4],
-    shape_margin: i32,
-    writing_mode: u8,
-}
-
-#[derive(Clone, Copy)]
-struct RasterShapeInputs {
-    image_id: u64,
-    threshold: f64,
-    content_size: [CssPixels; 2],
-    margin_box: CssPixelRect,
-    shape_margin: CssPixels,
-    frame: geometry::Frame,
-}
-
-impl RasterShapeInputs {
-    fn key(self) -> RasterShapeKey {
-        let bounds = self.margin_box;
-        RasterShapeKey {
-            image_id: self.image_id,
-            threshold: self.threshold.to_bits(),
-            content_size: self.content_size.map(CssPixels::raw_value),
-            margin_box: [bounds.x, bounds.y, bounds.width, bounds.height].map(CssPixels::raw_value),
-            shape_margin: self.shape_margin.raw_value(),
-            writing_mode: self.frame.writing_mode(),
-        }
-    }
-}
-
-#[derive(Default)]
-struct RasterShapeCacheEntry {
-    shape: Arc<OnceLock<Shape>>,
-    retained: Option<(u64, usize)>,
-}
-
-const RASTER_SHAPE_CACHE_BUDGET: usize = 8 * 1024 * 1024;
-const RASTER_SHAPE_ENTRY_BYTES: usize = size_of::<RasterShapeCacheEntry>()
-    + size_of::<OnceLock<Shape>>()
-    + 2 * size_of::<RasterShapeKey>()
-    + size_of::<u64>();
-
-#[derive(Default)]
-struct RasterShapeCacheState {
-    shapes: HashMap<RasterShapeKey, RasterShapeCacheEntry>,
-    least_recent: BTreeMap<u64, RasterShapeKey>,
-    live_shapes: HashMap<RasterShapeKey, (CssPixelRect, Weak<Contour>)>,
-    live_shape_sweep_at: usize,
-    next_use: u64,
-    bytes: usize,
-}
-
-pub(super) struct RasterShapeCache {
-    state: Mutex<RasterShapeCacheState>,
-    budget: usize,
-}
-
-impl Default for RasterShapeCache {
-    fn default() -> Self {
-        Self {
-            state: Mutex::default(),
-            budget: RASTER_SHAPE_CACHE_BUDGET,
-        }
-    }
-}
-
-impl RasterShapeCacheState {
-    fn find_live_shape(&mut self, key: RasterShapeKey) -> Option<Shape> {
-        let (bounds, contour) = self.live_shapes.get(&key)?;
-        if let Some(contour) = contour.upgrade() {
-            return Some(Shape {
-                bounds: *bounds,
-                contour: Some(contour),
-            });
-        }
-        self.live_shapes.remove(&key);
-        None
-    }
-
-    fn evict(&mut self, key: RasterShapeKey) {
-        let evicted = self.shapes.remove(&key).unwrap();
-        if let Some((_, bytes)) = evicted.retained {
-            self.bytes -= bytes;
-        }
-        let shape = evicted.shape.get().unwrap();
-        if let Some(contour) = &shape.contour {
-            self.live_shapes.insert(key, (shape.bounds, Arc::downgrade(contour)));
-            if self.live_shapes.len() >= self.live_shape_sweep_at {
-                self.live_shapes.retain(|_, (_, contour)| contour.strong_count() != 0);
-                self.live_shape_sweep_at = self.live_shapes.len().saturating_mul(2).max(256);
-            }
-        }
-    }
-
-    fn mark_used(&mut self, key: RasterShapeKey, bytes: usize) {
-        let order = self.next_use;
-        self.next_use += 1;
-        let entry = self.shapes.get_mut(&key).unwrap();
-        if let Some((previous, _)) = entry.retained.replace((order, bytes)) {
-            self.least_recent.remove(&previous);
+impl RasterContour {
+    fn inline_edges(&self, start: CssPixels, end: CssPixels) -> Option<[CssPixels; 2]> {
+        let band = [start, end].map(|value| (value - self.origin_from_bounds[1]).to_double());
+        let reverse = |range: [f64; 2], axis| [self.size[axis] - range[1], self.size[axis] - range[0]];
+        let clip = if self.reversed[0] {
+            reverse(self.clip, 0)
         } else {
-            self.bytes += bytes;
-        }
-        self.least_recent.insert(order, key);
-    }
-
-    fn retain(&mut self, key: RasterShapeKey, bytes: usize, budget: usize) {
-        if bytes > budget {
-            self.evict(key);
-            return;
-        }
-        while self.bytes > budget - bytes {
-            let (_, oldest) = self.least_recent.pop_first().unwrap();
-            self.evict(oldest);
-        }
-        self.mark_used(key, bytes);
-    }
-}
-
-impl RasterShapeCache {
-    pub(super) fn clear(&mut self) {
-        *self.state.get_mut().unwrap() = RasterShapeCacheState::default();
-    }
-
-    fn resolve_with(&self, inputs: RasterShapeInputs, resolve: impl FnOnce(RasterShapeInputs) -> Shape) -> Shape {
-        let key = inputs.key();
-        let shape = {
-            let mut state = self.state.lock().unwrap();
-            if let Some(live) = state.find_live_shape(key) {
-                return live;
-            }
-            let entry = state.shapes.entry(key).or_default();
-            if let Some((_, bytes)) = entry.retained {
-                let shape = entry.shape.get().unwrap().clone();
-                state.mark_used(key, bytes);
-                return shape;
-            }
-            entry.shape.clone()
+            self.clip
         };
-        let resolved = shape.get_or_init(|| resolve(inputs));
-        let mut state = self.state.lock().unwrap();
-        // A waiter can finish after this entry was evicted and replaced.
-        if let Some(entry) = state.shapes.get(&key)
-            && Arc::ptr_eq(&entry.shape, &shape)
-        {
-            if let Some((_, bytes)) = entry.retained {
-                state.mark_used(key, bytes);
-            } else {
-                let bytes = RASTER_SHAPE_ENTRY_BYTES
-                    + resolved.contour.as_ref().map_or(0, |contour| {
-                        size_of::<Contour>() + 2 * size_of::<usize>() + contour.buffer_bytes()
-                    });
-                state.retain(key, bytes, self.budget);
-            }
-        }
-        resolved.clone()
+        let band = if self.reversed[1] { reverse(band, 1) } else { band };
+        let edges = self
+            .index
+            .inline_edges(self.scale, clip, band, self.margin.to_double(), self.reversed[1])?;
+        let edges = if self.reversed[0] { reverse(edges, 0) } else { edges };
+        Some(edges.map(|edge| CssPixels::nearest_value_for(edge) + self.origin_from_bounds[0]))
     }
 
-    pub(super) fn resolve(
-        &self,
-        image: &ImageFrameHandle,
-        threshold: f64,
-        shape_margin: CssPixels,
-        metrics: &impl BoxMetricCells,
-        margin_box: CssPixelRect,
-        frame: geometry::Frame,
-    ) -> Shape {
-        let inputs = RasterShapeInputs {
-            // EXIF orientation is applied to the decoded pixels and therefore part of their identity.
-            image_id: image.id(),
-            threshold,
-            content_size: [metrics.content_inline_size(), metrics.content_block_size()],
-            margin_box,
-            shape_margin,
-            frame,
-        };
-        self.resolve_with(inputs, |inputs| resolve_raster_shape(image, inputs))
-    }
-}
-
-fn resolve_raster_shape(image: &ImageFrameHandle, inputs: RasterShapeInputs) -> Shape {
-    let RasterShapeInputs {
-        threshold,
-        shape_margin,
-        content_size,
-        margin_box,
-        frame,
-        ..
-    } = inputs;
-    let mut path = Path::default();
-    let mut retry_boundaries = Vec::new();
-    let [inline, block] = content_size.map(CssPixels::to_double);
-    if inline > 0.0 && block > 0.0 && margin_box.width >= CssPixels::default() {
-        let transpose = frame.is_transposed();
-        let [columns, rows] = if transpose {
-            [image.height(), image.width()]
-        } else {
-            [image.width(), image.height()]
-        };
-        let axis_position = |index: usize, scale: f64, extent: f64, reversed: bool| {
-            let position = (index as f64 * scale) as f32;
-            f64::from(if transpose && reversed {
-                extent as f32 - position
+    fn next_boundary_after(&self, offset: CssPixels) -> Option<CssPixels> {
+        let count = self.index.boundary_count();
+        let boundary_at = |index, shift| {
+            let source = if self.reversed[1] { count - 1 - index } else { index };
+            let position = self.index.boundary(source) as f64 * self.scale[1];
+            let position = if self.reversed[1] {
+                self.size[1] - position
             } else {
                 position
-            })
-        };
-        let inline_position = |column| {
-            axis_position(
-                column,
-                inline / f64::from(columns),
-                inline,
-                frame.horizontal_axis_is_reversed(),
-            )
-        };
-        let source_rows = rows as usize;
-        let used_rows = (content_size[1].raw_value() as usize).min(source_rows);
-        let pool_rows = used_rows < source_rows;
-        let source_block_position =
-            |y| axis_position(y, block / f64::from(rows), block, frame.vertical_axis_is_reversed());
-        let block_position = |y| {
-            if pool_rows {
-                let position = CssPixels::from_raw(y as i32).to_double();
-                if transpose && frame.vertical_axis_is_reversed() {
-                    block - position
-                } else {
-                    position
-                }
-            } else {
-                source_block_position(y)
-            }
-        };
-        let mut append_rows = |row: RasterRow, from: usize, to: usize| {
-            let [a, b] = [from, to].map(block_position);
-            row.append(&mut path, [a.min(b), a.max(b)]);
-        };
-        let clip = [margin_box.x.to_double(), margin_box.right().to_double()];
-        let margin = shape_margin.to_double();
-        let run_in_inline_space = |run: &std::ops::Range<usize>| {
-            let [a, b] = [inline_position(run.start), inline_position(run.end)];
-            [a.min(b), a.max(b)]
-        };
-        let mut current_runs = Vec::new();
-        let mut previous_runs = Vec::new();
-        let mut y = 0;
-        let mut previous_boundaries = [None; 3];
-        let mut add_boundary = |row| {
-            for (previous, boundary) in previous_boundaries
-                .iter_mut()
-                .zip(raster_retry_boundaries(source_block_position(row), margin))
-            {
-                if *previous != Some(boundary) {
-                    retry_boundaries.push(boundary);
-                    *previous = Some(boundary);
-                }
-            }
-        };
-        let mut finish_runs = |current: &mut Vec<_>, y, next| {
-            if *current != previous_runs {
-                add_boundary(y);
-                std::mem::swap(current, &mut previous_runs);
-            }
-            if next != y + 1 {
-                add_boundary(y + 1);
-                previous_runs.clear();
-            }
-            current.clear();
-        };
-        if pool_rows {
-            // A sub-layout-unit source row contributes to each used row it touches.
-            let mut pool = RasterRowPool::new(source_rows, used_rows);
-            image.for_each_alpha_run(threshold, transpose, |next, run| {
-                if next != y {
-                    finish_runs(&mut current_runs, y, next);
-                    y = next;
-                }
-                pool.include(y, run_in_inline_space(&run), clip, margin);
-                current_runs.push(run);
-            });
-            let mut from = 0;
-            while from < used_rows {
-                let row = pool.rows[from];
-                let length = pool.rows[from..].iter().take_while(|&&other| other == row).count();
-                append_rows(row, from, from + length);
-                from += length;
-            }
-        } else {
-            let mut current = RasterRow::default();
-            let mut previous = RasterRow::default();
-            let mut start = 0;
-            let mut finish = |current: RasterRow, y, next| {
-                if current != previous {
-                    append_rows(previous, start, y);
-                    previous = current;
-                    start = y;
-                }
-                if next != y + 1 {
-                    append_rows(previous, start, y + 1);
-                    previous = RasterRow::default();
-                    start = next;
-                }
             };
-            image.for_each_alpha_run(threshold, transpose, |next, run| {
-                if next != y {
-                    finish(std::mem::take(&mut current), y, next);
-                    finish_runs(&mut current_runs, y, next);
-                    y = next;
+            raster_retry_boundaries(position, self.margin.to_double())[shift] + self.origin_from_bounds[1]
+        };
+        (0..3)
+            .filter_map(|shift| {
+                let (mut first, mut end) = (0, count);
+                while first < end {
+                    let mid = first + (end - first) / 2;
+                    if boundary_at(mid, shift) <= offset {
+                        first = mid + 1;
+                    } else {
+                        end = mid;
+                    }
                 }
-                // In a row, wrapping only needs the extrema inside the clip and the nearest edge outside each side.
-                current.include(run_in_inline_space(&run), clip, margin);
-                current_runs.push(run);
-            });
-            finish(current, y, y + 2);
-        }
-        finish_runs(&mut current_runs, y, y + 2);
+                (first < count).then(|| boundary_at(first, shift))
+            })
+            .min()
     }
-    resolve_path_contour_with_retry_boundaries(
-        path,
-        WindingRule::Nonzero,
-        CssPixelRect::default(),
-        margin_box,
-        shape_margin,
-        retry_boundaries,
-    )
+}
+
+pub(super) fn resolve_raster_shape(
+    image: &ImageFrameHandle,
+    threshold: f64,
+    shape_margin: CssPixels,
+    metrics: &impl BoxMetricCells,
+    margin_box: CssPixelRect,
+    frame: geometry::Frame,
+) -> Shape {
+    let size = [metrics.content_inline_size(), metrics.content_block_size()].map(CssPixels::to_double);
+    let empty = || Shape {
+        bounds: CssPixelRect::default(),
+        contour: None,
+    };
+    if size.iter().any(|&extent| extent <= 0.0) || margin_box.width < CssPixels::default() {
+        return empty();
+    }
+    let transpose = frame.is_transposed();
+    let index = image.alpha_row_index(threshold, transpose);
+    let dimensions = index.dimensions();
+    let scale = std::array::from_fn(|axis| size[axis] / dimensions[axis] as f64);
+    let reversed = [
+        transpose && frame.horizontal_axis_is_reversed(),
+        transpose && frame.vertical_axis_is_reversed(),
+    ];
+    let clip = [margin_box.x, margin_box.right()].map(CssPixels::to_double);
+    let mut raster = RasterContour {
+        index,
+        size,
+        scale,
+        reversed,
+        clip,
+        margin: shape_margin,
+        origin_from_bounds: [CssPixels::default(); 2],
+    };
+    let bounds = raster
+        .index
+        .bounds()
+        .and_then(|(_, block)| {
+            let [top, bottom] = block.map(|row| row as f64 * scale[1]);
+            let [top, bottom] = if reversed[1] {
+                [size[1] - bottom, size[1] - top]
+            } else {
+                [top, bottom]
+            };
+            let top = CssPixels::nearest_value_for(top - shape_margin.to_double()).max(margin_box.y);
+            let bottom = CssPixels::nearest_value_for(bottom + shape_margin.to_double()).min(margin_box.bottom());
+            if top >= bottom {
+                return None;
+            }
+            let [left, right] = raster.inline_edges(margin_box.y, margin_box.bottom())?;
+            Some(CssPixelRect::new(left, top, right - left, bottom - top))
+        })
+        .unwrap_or_default();
+    raster.origin_from_bounds = [-bounds.x, -bounds.y];
+    Shape {
+        bounds,
+        contour: Some(Arc::new(Contour::Raster(raster))),
+    }
 }
 
 fn raster_retry_boundaries(position: f64, margin: f64) -> [CssPixels; 3] {
@@ -1344,17 +900,6 @@ fn resolve_path_contour(
     margin_box: CssPixelRect,
     shape_margin: CssPixels,
 ) -> Shape {
-    resolve_path_contour_with_retry_boundaries(path, fill_rule, reference_rect, margin_box, shape_margin, Vec::new())
-}
-
-fn resolve_path_contour_with_retry_boundaries(
-    path: Path,
-    fill_rule: WindingRule,
-    reference_rect: CssPixelRect,
-    margin_box: CssPixelRect,
-    shape_margin: CssPixels,
-    retry_boundaries: Vec<CssPixels>,
-) -> Shape {
     let Some(projection) = PathProjection::with_margin(
         &path,
         fill_rule,
@@ -1384,15 +929,6 @@ fn resolve_path_contour_with_retry_boundaries(
         let offset = CssPixels::nearest_value_for(boundary) + block_origin_from_bounds;
         (offset > CssPixels::default() && offset < bounds.height).then_some(offset)
     }));
-    if !retry_boundaries.is_empty() {
-        retry_boundaries_from_bounds.extend(
-            retry_boundaries
-                .into_iter()
-                .map(|boundary| boundary + block_origin_from_bounds)
-                .filter(|offset| *offset > CssPixels::default() && *offset < bounds.height),
-        );
-        retry_boundaries_from_bounds.sort_unstable();
-    }
     retry_boundaries_from_bounds.push(bounds.height);
     retry_boundaries_from_bounds.dedup();
     Shape {

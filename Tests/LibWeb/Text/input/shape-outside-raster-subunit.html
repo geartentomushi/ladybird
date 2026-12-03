@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<script src="include.js"></script>
+<style>
+    section { display: flow-root; width: 200px; font: 0/0 sans-serif; }
+    i { float: left; width: .296875px; height: .03125px; margin-bottom: 1px; shape-margin: .03125px; }
+    b { display: inline-block; width: 1px; height: .015625px; vertical-align: top; }
+    div { height: .03125px; }
+</style>
+<section><i></i><b></b></section>
+<section><i></i><div></div><b></b></section>
+<script>
+    promiseTest(async () => {
+        const canvas = document.createElement("canvas");
+        canvas.width = 2;
+        canvas.height = 5;
+        canvas.getContext("2d").fillRect(0, 2, 1, 1);
+        const image = canvas.toDataURL();
+        for (const float of document.querySelectorAll("i"))
+            float.style.shapeOutside = `url("${image}")`;
+        const offset = section => 64 * (section.lastElementChild.getBoundingClientRect().left - section.getBoundingClientRect().left);
+        const sections = [...document.querySelectorAll("section")];
+        await waitForCondition(() => sections.every(section => offset(section) < 19));
+        println(`Line beside the opaque row: ${offset(sections[0])} layout units`);
+        println(`Line farther from the opaque row: ${offset(sections[1])} layout units`);
+    });
+</script>

@@ -186,6 +186,14 @@ extern "C" fn ladybird_gfx_decoded_image_frame_transposed_alpha(_frame: *const s
     std::ptr::null()
 }
 #[unsafe(no_mangle)]
+extern "C" fn ladybird_gfx_decoded_image_frame_alpha_row_index_cache(
+    _frame: *const std::ffi::c_void,
+    _create: extern "C" fn() -> *mut std::ffi::c_void,
+    _destroy: unsafe extern "C" fn(*mut std::ffi::c_void),
+) -> *mut std::ffi::c_void {
+    unreachable!("test image frames have no decoded pixels")
+}
+#[unsafe(no_mangle)]
 unsafe extern "C" fn ladybird_gfx_font_snapshot(
     font: *const std::ffi::c_void,
     out_snapshot: *mut libgfx_rust::font::FfiFontSnapshot,

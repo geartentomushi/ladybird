@@ -17,6 +17,7 @@ extern "C" {
 void* ladybird_gfx_decoded_image_frame_retain(void const*, Gfx::FFI::FfiImageFrameSnapshot*);
 void ladybird_gfx_decoded_image_frame_release(void*);
 u8 const* ladybird_gfx_decoded_image_frame_transposed_alpha(void const*);
+void* ladybird_gfx_decoded_image_frame_alpha_row_index_cache(void const*, void* (*)(), void (*)(void*));
 }
 
 static_assert(to_underlying(Gfx::BitmapFormat::BGRx8888) == 1);
@@ -54,6 +55,19 @@ extern "C" u8 const* ladybird_gfx_decoded_image_frame_transposed_alpha(void cons
 
 namespace Gfx {
 
+struct AlphaRowIndexCache final : RasterizerData {
+    AlphaRowIndexCache(void* data, void (*destroy)(void*))
+        : data(data)
+        , destroy(destroy)
+    {
+    }
+
+    ~AlphaRowIndexCache() override { destroy(data); }
+
+    void* data;
+    void (*destroy)(void*);
+};
+
 struct TransposedAlphaData final : RasterizerData {
     explicit TransposedAlphaData(DecodedImageFrame const& frame)
     {
@@ -84,6 +98,12 @@ ReadonlyBytes DecodedImageFrame::transposed_alpha() const
                                                  return data;
                                              })
         .alpha.span();
+}
+
+extern "C" void* ladybird_gfx_decoded_image_frame_alpha_row_index_cache(void const* frame, void* (*create)(), void (*destroy)(void*))
+{
+    auto const& identity = static_cast<Gfx::DecodedImageFrame const*>(frame)->identity();
+    return identity.alpha_row_index_cache().get([&] { return AK::make<AlphaRowIndexCache>(create(), destroy); }).data;
 }
 
 static Atomic<DecodedImageFrame::IdentityDestructionObserver> s_identity_destruction_observer { nullptr };
