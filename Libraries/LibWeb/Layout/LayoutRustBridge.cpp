@@ -187,7 +187,12 @@ static Vector<Optional<Utf16FlyString>> local_mask_layer_fragments(DOM::Element 
 {
     if (!groups)
         return {};
-    auto urls = CSS::style_record_group<CSS::ComputedValues::MaskValues>(groups).layered_mask_urls();
+    auto const& mask = CSS::style_record_group<CSS::ComputedValues::MaskValues>(groups);
+    auto urls = mask.layered_mask_urls();
+    if (urls.is_empty() && !is<SVG::SVGElement>(element)) {
+        if (auto url = mask.mask_url_value(); url.has_value())
+            urls.append(move(url));
+    }
     Vector<Optional<Utf16FlyString>> fragments;
     for (auto const& url : urls) {
         if (url.has_value() && !url->url().starts_with('#')) {

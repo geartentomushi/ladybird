@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<title>Local SVG masks do not hide unsupported generated boxes</title>
+<link rel="match" href="../../expected/css/mask-local-svg-pseudo-ref.html">
+<style>
+    body { margin: 0; }
+    div::before, div::after {
+        content: "";
+        display: block;
+        width: 40px;
+        height: 40px;
+        background: green;
+    }
+    div::before { mask-image: url(#mask); }
+    div::after { mask-image: url(#mask), url(#mask); }
+</style>
+<svg width="0" height="0" style="position: absolute">
+    <mask id="mask" maskContentUnits="objectBoundingBox">
+        <rect width=".5" height="1" fill="white"/>
+    </mask>
+</svg>
+<div></div>
