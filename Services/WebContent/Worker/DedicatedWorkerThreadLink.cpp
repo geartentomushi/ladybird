@@ -190,6 +190,7 @@ void DedicatedWorkerThreadLink::claim_service_worker_clients(u64 request_id)
 
 void DedicatedWorkerThreadLink::post_message_to_service_worker_client(Web::HTML::EnvironmentId id, Web::HTML::SerializedTransferRecord message)
 {
+    message.serialized.same_agent_side_table = nullptr;
     post_to_owner([owner_token = m_owner_token, id = move(id), message = move(message)] mutable {
         Web::HTML::WorkerAgentParent::post_message_to_service_worker_client(owner_token, id, move(message));
     });
@@ -197,6 +198,7 @@ void DedicatedWorkerThreadLink::post_message_to_service_worker_client(Web::HTML:
 
 void DedicatedWorkerThreadLink::post_message_to_service_worker(Optional<Web::ServiceWorker::ClientSnapshot> source, URL::Origin origin, Web::HTML::SerializedTransferRecord message)
 {
+    message.serialized.same_agent_side_table = nullptr;
     post_to_worker([source = move(source), origin = move(origin), message = move(message)](ConnectionFromClient& connection) mutable {
         connection.post_message_to_service_worker(move(source), move(origin), move(message));
     });

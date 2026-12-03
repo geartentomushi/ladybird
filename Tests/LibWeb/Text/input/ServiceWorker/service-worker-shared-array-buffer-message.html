@@ -1,0 +1,24 @@
+<!doctype html>
+<script src="../include.js"></script>
+<script>
+    promiseTest(async () => {
+        const channelName = `sw-messageerror-${uniqueID()}`;
+        const script = await httpTestServer().createEcho("GET", "/worker.js", {
+            status: 200,
+            headers: { "Content-Type": "text/javascript" },
+            body: `
+                const channel = new BroadcastChannel(${JSON.stringify(channelName)});
+                self.onmessage = event => channel.postMessage(event.type);
+                self.onmessageerror = event => channel.postMessage(event.type);
+            `,
+        });
+        const channel = new BroadcastChannel(channelName);
+        const reply = new Promise(resolve => channel.onmessage = event => resolve(event.data));
+        const registration = await navigator.serviceWorker.register(script);
+        const worker = registration.installing ?? registration.waiting ?? registration.active;
+        worker.postMessage({ nested: [new SharedArrayBuffer(16)] });
+        println("service worker event: " + await reply);
+        channel.close();
+        await registration.unregister();
+    });
+</script>
