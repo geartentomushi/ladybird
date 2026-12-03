@@ -40,6 +40,17 @@
         await waitForCondition(() => registration.active?.state === "activated");
         println("skipWaiting switches controller: " + (frameContainer.controller?.scriptURL === secondURL));
 
+        const installSkipURL = await scriptURL("install-skip", `
+            self.addEventListener("install", event => event.waitUntil(self.skipWaiting()));
+        `);
+        const changedDuringInstall = new Promise(resolve =>
+            frameContainer.addEventListener("controllerchange", resolve, { once: true }));
+        await frameContainer.register(installSkipURL);
+        await changedDuringInstall;
+        await waitForCondition(() => registration.active?.state === "activated");
+        println("skipWaiting during install switches controller: " +
+            (frameContainer.controller?.scriptURL === installSkipURL && registration.waiting === null));
+
         const thirdURL = await scriptURL("third");
         await frameContainer.register(thirdURL);
         await waitForCondition(() => registration.installing === null);
