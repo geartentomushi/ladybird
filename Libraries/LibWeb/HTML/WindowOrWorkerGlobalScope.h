@@ -91,8 +91,9 @@ public:
     bool has_pending_activity(DOM::EventTarget const&) const;
     void clear_objects_with_pending_activity() { m_objects_with_pending_activity.clear(); }
 
-    i32 run_steps_after_a_timeout(u64 timeout, GC::Ref<GC::Function<void()>> completion_step);
+    i32 run_steps_after_a_timeout(u64 timeout, GC::Ref<GC::Function<void()>> completion_step, GC::Ptr<GC::Function<void()>> discard_steps = {});
     void cancel_timeout_steps(i32 timer_key);
+    void discard_cancellable_timeouts();
 
     void document_visibility_state_changed(Badge<DOM::Document>);
     void document_audio_play_state_changed(Badge<DOM::Document>);
@@ -162,6 +163,7 @@ private:
     IDAllocator m_timer_id_allocator;
     HashMap<int, GC::Ref<Timer>> m_timers;
     HashTable<int> m_internal_timer_ids;
+    HashMap<i32, GC::Ref<GC::Function<void()>>> m_timeout_discard_steps;
     double m_earliest_timer_deadline { NumericLimits<double>::max() };
 
     // The interval between the wake-ups a hidden document holds its delayed timers back to; a test can shorten it.

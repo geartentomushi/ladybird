@@ -14,7 +14,6 @@ use libjs_rust::api::{
 };
 
 use crate::bindings::callback::CallbackFunction;
-use crate::bindings::global_object::window_or_worker_global_scope_from_global_object;
 use crate::bindings::interface::{
     Ref, Wrappable, allocate, cell_into_abi, with_temporary_execution_context_and_callbacks,
 };
@@ -27,6 +26,13 @@ use crate::dom::abort_signal::{AbortAlgorithm, AnyAbortSignal};
 use super::task_signal::TaskSignal;
 
 unsafe extern "C" {
+    fn web_bindings_delay_scheduler_task(
+        global: *mut c_void,
+        milliseconds: u64,
+        cell: *mut c_void,
+        run: unsafe extern "C" fn(*mut c_void, *mut c_void),
+        discard: unsafe extern "C" fn(*mut c_void, *mut c_void),
+    );
     fn web_bindings_queue_scheduler_task(
         global: *mut c_void,
         source: TaskSource,
@@ -102,6 +108,26 @@ impl EmbedderValue for ScheduledTask {
 }
 
 impl ScheduledTask {
+    fn delay(task: TaskRef, milliseconds: u64) {
+        let global = task.realm.global_object();
+        // SAFETY: The global and task are live. HTML traces the task until the timer runs or is discarded.
+        unsafe {
+            web_bindings_delay_scheduler_task(
+                global.as_ptr().cast(),
+                milliseconds,
+                task.as_ptr().cast(),
+                Self::timer_elapsed,
+                Self::discard,
+            );
+        }
+    }
+
+    unsafe extern "C" fn timer_elapsed(vm: *mut c_void, cell: *mut c_void) {
+        // SAFETY: HTML passes the current VM and the live cell that delay() supplied.
+        let (vm, task) = unsafe { (&*vm.cast::<Vm>(), Self::from_abi(cell)) };
+        Self::enqueue(vm, task);
+    }
+
     fn enqueue(_: &Vm, task: TaskRef) {
         if task.steps.borrow().is_none() {
             return;
@@ -137,7 +163,7 @@ impl ScheduledTask {
     }
 
     unsafe fn from_abi(cell: *mut c_void) -> TaskRef {
-        // SAFETY: HTML passes the live cell that enqueue() supplied.
+        // SAFETY: HTML passes the live cell that enqueue() or delay() supplied.
         unsafe { Gc::from_non_null(NonNull::new_unchecked(cell.cast())) }
     }
 
@@ -165,7 +191,7 @@ impl ScheduledTask {
     }
 
     unsafe extern "C" fn discard(vm: *mut c_void, cell: *mut c_void) {
-        // SAFETY: HTML passes the current VM and the live cell that enqueue() supplied.
+        // SAFETY: HTML passes the current VM and the live cell that enqueue() or delay() supplied.
         let (vm, task) = unsafe { (&*vm.cast::<Vm>(), Self::from_abi(cell)) };
         if let Some(steps) = task.steps.replace(None) {
             steps.remove_abort_algorithm(vm);
@@ -246,9 +272,7 @@ impl Scheduler {
 
         // 11–13. Enqueue the task after the requested delay, or immediately if there is none.
         if options.delay > 0 {
-            let global_scope = window_or_worker_global_scope_from_global_object(self.realm.global_object())
-                .expect("a Scheduler belongs to a Window or WorkerGlobalScope");
-            global_scope.run_steps_after_a_timeout(vm, options.delay, task, ScheduledTask::enqueue);
+            ScheduledTask::delay(task, options.delay);
         } else {
             ScheduledTask::enqueue(vm, task);
         }

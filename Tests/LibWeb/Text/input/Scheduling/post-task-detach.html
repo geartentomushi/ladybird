@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<script>
+    asyncTest(async done => {
+        const controller = new TaskController();
+        let ran = false;
+        const callbacks = [0, 60000].map(delay => {
+            const frame = document.body.appendChild(document.createElement("iframe"));
+            const callback = () => { ran = true; };
+            frame.contentWindow.scheduler.postTask(callback, { delay, signal: controller.signal });
+            frame.remove();
+            return new WeakRef(callback);
+        });
+        await collectGarbageUntilCleared(callbacks, 20);
+        println(`queued callback collected: ${callbacks[0].deref() === undefined}`);
+        println(`delayed callback collected: ${callbacks[1].deref() === undefined}`);
+        println(`detached task ran: ${ran}`);
+        println(`parent signal aborted: ${controller.signal.aborted}`);
+        done();
+    });
+</script>
