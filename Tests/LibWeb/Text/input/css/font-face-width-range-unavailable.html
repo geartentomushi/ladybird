@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<style>
+    @font-face {
+        font-family: TestWidth;
+        src: url("data:font/ttf,invalid");
+        font-stretch: 90% 110%;
+    }
+    @font-face {
+        font-family: TestWidth;
+        src: url("../../../Ref/input/wpt-import/css/css-fonts/support/fonts/RobotoExtremo-VF.subset.ttf");
+        font-stretch: 75%;
+    }
+    #sample, #reference { font: 72px TestWidth, monospace; }
+    #reference { font-stretch: 75%; }
+</style>
+<span id="sample">text</span>
+<span id="reference">text</span>
+<script>
+    promiseTest(async () => {
+        await Promise.allSettled([...document.fonts].map(face => face.load()));
+        const failed = [...document.fonts].find(face => face.stretch === "90% 110%");
+        println(`Best-width face failed to load: ${failed.status === "error"}`);
+        println(`Next-best width selected in the family: ${sample.offsetWidth === reference.offsetWidth}`);
+    });
+</script>

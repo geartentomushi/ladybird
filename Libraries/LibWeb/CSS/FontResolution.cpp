@@ -101,8 +101,6 @@ struct ExplicitVariationAxes {
 // through the document's registry.
 static RefPtr<Gfx::FontCascadeListBuilder> font_for_face(FontFaceSnapshot::Face const& face, FontFaceKey const& key, FontFaceSize size, Gfx::FontVariationSettings const& requested_variations, ExplicitVariationAxes explicit_axes, Gfx::ShapeFeatures const& shape_features, Gfx::FontSynthesisRequest const& synthesis_request)
 {
-    if (face.is_unusable)
-        return {};
     auto point_size = size.points;
     Optional<Gfx::FontVariationSettings> adjusted_variations;
     auto adjust_variations = [&]() -> Gfx::FontVariationSettings& {
@@ -165,6 +163,8 @@ struct MatchingFontCandidate {
 
         auto font_list = Gfx::FontCascadeListBuilder::create();
         for (auto const& face : *faces) {
+            if (face.is_unusable)
+                continue;
             if (auto face_fonts = font_for_face(face, key, size, variations, explicit_axes, shape_features, synthesis_request)) {
                 font_list->extend(move(*face_fonts));
                 continue;
@@ -195,7 +195,7 @@ static RefPtr<Gfx::FontCascadeListBuilder> font_matching_algorithm(FontFaceSnaps
     Vector<MatchingFontCandidate> matching_family_fonts;
     if (source == FontFamilySource::AuthorAndSystem) {
         for (auto const& [key, faces] : snapshot.table()) {
-            if (key.family_name.equals_ignoring_ascii_case(family_name))
+            if (key.family_name.equals_ignoring_ascii_case(family_name) && any_of(faces, [](auto const& face) { return !face.is_unusable; }))
                 matching_family_fonts.empend(key);
         }
     }
