@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<script src="include.js"></script>
+<style>
+    body { font: 16px/20px monospace; }
+    .columns { width: 1800px; columns: 2; column-gap: 0; }
+    section { display: flow-root; width: 900px; text-wrap: balance; break-inside: avoid; }
+    i {
+        float: left;
+        width: 900px;
+        height: 40px;
+        shape-outside: repeating-linear-gradient(to right, black 0px 1px, transparent 1px 2px);
+    }
+    .control i { shape-outside: inset(0 1px 0 0); }
+    b { display: inline-block; width: 1px; height: 20px; vertical-align: top; }
+</style>
+<script>
+    function fixture(className) {
+        const root = document.createElement("div");
+        root.className = className;
+        const words = "Some words to balance, with enough text for several soft-wrapped lines. ".repeat(4);
+        root.innerHTML = `<section><i></i><b></b><br>${words}</section>`.repeat(6);
+        document.body.append(root);
+        return root;
+    }
+    function snapshot(root) {
+        const origin = root.getBoundingClientRect();
+        const relative = rect => [rect.left - origin.left, rect.top - origin.top, rect.width, rect.height];
+        const range = document.createRange();
+        const markers = Array.from(root.querySelectorAll("b"), marker => relative(marker.getBoundingClientRect()));
+        range.selectNodeContents(root);
+        return { markers, lines: Array.from(range.getClientRects(), relative) };
+    }
+    test(() => {
+        for (const mode of ["columns", "lines"]) {
+            const gradient = fixture(mode);
+            const control = fixture(`${mode} control`);
+            const result = snapshot(gradient);
+            println(`${mode}: ${JSON.stringify(result) === JSON.stringify(snapshot(control))}`);
+            println(`${mode} contours: ${result.markers.every(([x]) => x % 900 === 899)}`);
+            if (mode === "columns")
+                println(`fills both columns: ${new Set(result.markers.map(([x]) => x)).size === 2}`);
+        }
+    });
+</script>
