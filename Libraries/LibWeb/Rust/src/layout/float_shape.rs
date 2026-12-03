@@ -185,6 +185,37 @@ mod tests {
     use crate::heap_size::HeapSizer;
 
     #[test]
+    fn raster_row_extrema_match_projecting_each_run() {
+        let runs = [[0.0, 2.0], [3.0, 4.0], [6.0, 7.0], [9.0, 10.0], [12.0, 14.0]];
+        let mut original = Path::default();
+        for [left, right] in runs {
+            append_polygon(&mut original, &[[left, 0.0], [right, 0.0], [right, 1.0], [left, 1.0]]);
+        }
+        for clip in [[0.0, 14.0], [3.5, 9.5], [4.5, 5.5], [7.0, 7.0], [5.0, 11.0]] {
+            for margin in [0.0, 0.5, 1.0, 3.0] {
+                let mut row = RasterRow::default();
+                for run in runs {
+                    row.include(run, clip, margin);
+                }
+                let mut reduced = Path::default();
+                row.append(&mut reduced, [0.0, 1.0]);
+                let query = |path: &Path, start, end| {
+                    PathProjection::with_margin(path, WindingRule::Nonzero, -4.0, 5.0, margin)
+                        .and_then(|projection| projection.inline_edges(clip[0], clip[1], start, end))
+                        .map(|(a, b)| [a, b].map(CssPixels::nearest_value_for))
+                };
+                for (start, end) in [(-2.0, -1.0), (-0.5, -0.25), (0.25, 0.75), (1.25, 1.5), (2.0, 3.0)] {
+                    assert_eq!(
+                        query(&original, start, end),
+                        query(&reduced, start, end),
+                        "{clip:?}, {margin}, {start}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
     fn translated_shapes_share_the_retained_curve_allocation() {
         let shape = Shape {
             bounds: CssPixelRect::default(),
@@ -233,6 +264,36 @@ mod tests {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct RasterRow {
+    inside: Option<[f64; 2]>,
+    before: Option<f64>,
+    after: Option<f64>,
+}
+
+impl RasterRow {
+    fn include(&mut self, [left, right]: [f64; 2], [clip_left, clip_right]: [f64; 2], margin: f64) {
+        if left <= clip_right && right >= clip_left {
+            let [left, right] = [left.max(clip_left), right.min(clip_right)];
+            self.inside = Some(self.inside.map_or([left, right], |[a, b]| [a.min(left), b.max(right)]));
+        } else if right < clip_left && right + margin >= clip_left {
+            self.before = Some(self.before.map_or(right, |previous| previous.max(right)));
+        } else if left > clip_right && left - margin <= clip_right {
+            self.after = Some(self.after.map_or(left, |previous| previous.min(left)));
+        }
+    }
+
+    fn append(self, path: &mut Path, [top, bottom]: [f64; 2]) {
+        if let Some([left, right]) = self.inside {
+            append_polygon(path, &[[left, top], [right, top], [right, bottom], [left, bottom]]);
+        }
+        for x in [self.before, self.after].into_iter().flatten() {
+            path.move_to(path_point([x, top]));
+            path.line_to(path_point([x, bottom]));
+        }
+    }
+}
+
 pub(super) fn resolve_raster_shape(
     image: &ImageFrameHandle,
     threshold: f64,
@@ -241,56 +302,65 @@ pub(super) fn resolve_raster_shape(
     margin_box: CssPixelRect,
     frame: geometry::Frame,
 ) -> Shape {
-    let content_size = frame.size_to_physical(metrics.content_inline_size(), metrics.content_block_size());
     let mut path = Path::default();
-    if content_size.width > CssPixels::default() && content_size.height > CssPixels::default() {
-        let scale_x = content_size.width.to_double() / f64::from(image.width());
-        let scale_y = content_size.height.to_double() / f64::from(image.height());
-        let mut rectangles = |from: usize, to: usize, runs: &[std::ops::Range<usize>]| {
-            let [top, bottom] = [from, to].map(|row| (row as f64 * scale_y) as f32);
-            for run in runs {
-                let [left, right] = [run.start, run.end].map(|column| (column as f64 * scale_x) as f32);
-                path.move_to(libgfx_rust::FloatPoint { x: left, y: top });
-                path.line_to(libgfx_rust::FloatPoint { x: right, y: top });
-                path.line_to(libgfx_rust::FloatPoint { x: right, y: bottom });
-                path.line_to(libgfx_rust::FloatPoint { x: left, y: bottom });
-                path.close();
-            }
+    let [inline, block] = [metrics.content_inline_size(), metrics.content_block_size()].map(CssPixels::to_double);
+    if inline > 0.0 && block > 0.0 && margin_box.width >= CssPixels::default() {
+        let transpose = frame.is_transposed();
+        let [columns, rows] = if transpose {
+            [image.height(), image.width()]
+        } else {
+            [image.width(), image.height()]
         };
-        let mut previous = Vec::new();
-        let mut current = Vec::new();
-        let mut start = 0;
-        let mut row = 0;
-        let mut finish_row = |row, next, current: &mut Vec<_>, previous: &mut Vec<_>| {
-            if current != previous || next != row + 1 {
-                rectangles(start, row, previous);
-                std::mem::swap(current, previous);
-                start = row;
+        let axis_position = |index: usize, scale: f64, extent: f64, reversed: bool| {
+            let position = (index as f64 * scale) as f32;
+            f64::from(if transpose && reversed {
+                extent as f32 - position
+            } else {
+                position
+            })
+        };
+        let inline_position = |column| {
+            axis_position(
+                column,
+                inline / f64::from(columns),
+                inline,
+                frame.horizontal_axis_is_reversed(),
+            )
+        };
+        let mut append_rows = |row: RasterRow, from: usize, to: usize| {
+            let [a, b] =
+                [from, to].map(|y| axis_position(y, block / f64::from(rows), block, frame.vertical_axis_is_reversed()));
+            row.append(&mut path, [a.min(b), a.max(b)]);
+        };
+        let clip = [margin_box.x.to_double(), margin_box.right().to_double()];
+        let mut current = RasterRow::default();
+        let mut previous = RasterRow::default();
+        let (mut start, mut y) = (0, 0);
+        let mut finish = |current: RasterRow, y, next| {
+            if current != previous {
+                append_rows(previous, start, y);
+                previous = current;
+                start = y;
             }
-            if next != row + 1 {
-                rectangles(start, row + 1, previous);
-                previous.clear();
+            if next != y + 1 {
+                append_rows(previous, start, y + 1);
+                previous = RasterRow::default();
                 start = next;
             }
-            current.clear();
         };
-        image.for_each_alpha_run(threshold, |y, run| {
-            if y != row {
-                finish_row(row, y, &mut current, &mut previous);
-                row = y;
+        image.for_each_alpha_run(threshold, transpose, |next, run| {
+            if next != y {
+                finish(std::mem::take(&mut current), y, next);
+                y = next;
             }
-            current.push(run);
+            // In a row, wrapping only needs the extrema inside the clip and the nearest edge outside each side.
+            let [a, b] = [inline_position(run.start), inline_position(run.end)];
+            current.include([a.min(b), a.max(b)], clip, shape_margin.to_double());
         });
-        finish_row(row, row + 2, &mut current, &mut previous);
+        finish(current, y, y + 2);
     }
-    let content_rect = CssPixelRect::new(
-        CssPixels::default(),
-        CssPixels::default(),
-        metrics.content_inline_size(),
-        metrics.content_block_size(),
-    );
     resolve_path_contour(
-        path_in_frame(path, content_rect, frame),
+        path,
         WindingRule::Nonzero,
         CssPixelRect::default(),
         margin_box,

@@ -53,6 +53,7 @@ fn alpha_runs(
     pixels: &[u8],
     width: usize,
     pitch: usize,
+    transpose: bool,
     has_alpha: bool,
     threshold: f64,
     mut visit: impl FnMut(usize, std::ops::Range<usize>),
@@ -63,22 +64,27 @@ fn alpha_runs(
     if width == 0 || pitch == 0 {
         return;
     }
-    for (y, row) in pixels.chunks_exact(pitch).enumerate() {
+    let height = pixels.len() / pitch;
+    let (rows, columns, row_stride, column_stride) = if transpose {
+        (width, height, BYTES_PER_PIXEL, pitch)
+    } else {
+        (height, width, pitch, BYTES_PER_PIXEL)
+    };
+    for y in 0..rows {
         if !has_alpha || minimum_alpha == 0 {
-            visit(y, 0..width);
+            visit(y, 0..columns);
             continue;
         }
-        let row = row[..width * BYTES_PER_PIXEL].chunks_exact(BYTES_PER_PIXEL);
         let mut start = None;
-        for (x, pixel) in row.enumerate() {
-            if pixel[3] >= minimum_alpha {
+        for x in 0..columns {
+            if pixels[y * row_stride + x * column_stride + 3] >= minimum_alpha {
                 start.get_or_insert(x);
             } else if let Some(start) = start.take() {
                 visit(y, start..x);
             }
         }
         if let Some(start) = start {
-            visit(y, start..width);
+            visit(y, start..columns);
         }
     }
 }
@@ -185,19 +191,25 @@ impl ImageFrameHandle {
         NonNull::new(self.0.snapshot.pixels.cast_mut()).expect("a frame has pixels")
     }
 
-    /// Visits maximal runs, in pixel coordinates, whose alpha exceeds `threshold`.
-    pub fn for_each_alpha_run(&self, threshold: f64, visit: impl FnMut(usize, std::ops::Range<usize>)) {
+    /// Visits maximal runs along pixel rows (or columns when transposed) whose alpha exceeds `threshold`.
+    pub fn for_each_alpha_run(
+        &self,
+        threshold: f64,
+        transpose: bool,
+        visit: impl FnMut(usize, std::ops::Range<usize>),
+    ) {
         let has_alpha = match self.bitmap_format_value() {
             BITMAP_FORMAT_VALUE_OF_BGRA8888 | BITMAP_FORMAT_VALUE_OF_RGBA8888 => true,
             BITMAP_FORMAT_VALUE_OF_BGRX8888 | BITMAP_FORMAT_VALUE_OF_RGBX8888 => false,
             _ => unreachable!("a decoded frame has a valid bitmap format"),
         };
         // SAFETY: The frame holds this immutable pixel storage for the duration of the visit.
-        let bytes = unsafe { std::slice::from_raw_parts(self.pixels().as_ptr(), self.size_in_bytes()) };
+        let bytes = unsafe { ak::slice_from_raw_parts(self.pixels().as_ptr(), self.size_in_bytes()) };
         alpha_runs(
             bytes,
             usize::try_from(self.width()).expect("a frame has a width"),
             self.pitch(),
+            transpose,
             has_alpha,
             threshold,
             visit,
@@ -250,20 +262,27 @@ mod tests {
             pixels[24 + index * 4 + 3] = alpha;
         }
         let mut runs = Vec::new();
-        alpha_runs(&pixels, 4, 24, true, 128.0 / 255.0, |row, run| runs.push((row, run)));
+        alpha_runs(&pixels, 4, 24, false, true, 128.0 / 255.0, |row, run| {
+            runs.push((row, run))
+        });
         assert_eq!(runs, [(0, 2..4), (1, 0..1), (1, 2..3)]);
+        runs.clear();
+        alpha_runs(&pixels, 4, 24, true, true, 128.0 / 255.0, |column, run| {
+            runs.push((column, run))
+        });
+        assert_eq!(runs, [(0, 1..2), (2, 0..2), (3, 0..1)]);
     }
 
     #[test]
     fn alpha_runs_treat_x_formats_as_opaque() {
         let pixels = [0; 16];
         let mut runs = Vec::new();
-        alpha_runs(&pixels, 2, 8, false, 0.99, |row, run| runs.push((row, run)));
+        alpha_runs(&pixels, 2, 8, false, false, 0.99, |row, run| runs.push((row, run)));
         assert_eq!(runs, [(0, 0..2), (1, 0..2)]);
-        alpha_runs(&pixels, 2, 8, false, 1.0, |_, _| {
+        alpha_runs(&pixels, 2, 8, false, false, 1.0, |_, _| {
             panic!("opaque pixels do not exceed 1")
         });
-        alpha_runs(&pixels, 2, 8, true, 0.0, |_, _| {
+        alpha_runs(&pixels, 2, 8, false, true, 0.0, |_, _| {
             panic!("transparent pixels do not exceed 0")
         });
     }
