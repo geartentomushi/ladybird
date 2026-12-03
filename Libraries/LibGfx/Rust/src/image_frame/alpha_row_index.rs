@@ -222,13 +222,32 @@ fn partition_columns(columns: u32, before: impl Fn(u32) -> bool) -> u32 {
     first
 }
 
+fn tree_storage_bytes(bands_capacity: usize, leaves: usize) -> usize {
+    bands_capacity * size_of::<usize>() + 2 * leaves * (size_of::<[u32; 2]>() + size_of::<Coverage>())
+}
+
 impl AlphaRowIndex {
+    #[cfg(test)]
     pub(crate) fn new(rows: usize, columns: u32, scan: impl FnOnce(&mut dyn FnMut(usize, Range<usize>))) -> Self {
+        Self::new_bounded(rows, columns, usize::MAX, scan).unwrap()
+    }
+
+    pub(crate) fn new_bounded(
+        rows: usize,
+        columns: u32,
+        budget: usize,
+        scan: impl FnOnce(&mut dyn FnMut(usize, Range<usize>)),
+    ) -> Option<Self> {
         let mut bands = Vec::new();
         let mut row_coverage = Vec::new();
         let mut row_extrema = Vec::new();
         let mut pending = Vec::new();
+        let mut coverage_bytes = 0_usize;
+        let mut exhausted = false;
         let mut append = |end, row: &[[u32; 2]]| {
+            if exhausted {
+                return false;
+            }
             let coverage = Coverage::from_runs(row, columns);
             if row_coverage.last() == Some(&coverage) {
                 *bands.last_mut().unwrap() = end;
@@ -236,14 +255,19 @@ impl AlphaRowIndex {
                 bands.push(end);
                 row_coverage.push(coverage);
                 row_extrema.push(row.first().zip(row.last()).map_or(EMPTY, |(a, b)| [a[0], b[1]]));
+                coverage_bytes = coverage_bytes.saturating_add(row_coverage.last().unwrap().heap_size());
+                exhausted = tree_storage_bytes(bands.capacity(), bands.len().next_power_of_two())
+                    .saturating_add(coverage_bytes)
+                    > budget;
             }
+            !exhausted
         };
         let mut y = 0;
         scan(&mut |row, run| {
             if row != y {
-                append(y + 1, &pending);
+                let fits = append(y + 1, &pending);
                 pending.clear();
-                if row > y + 1 {
+                if fits && row > y + 1 {
                     append(row, &[]);
                 }
                 y = row;
@@ -251,12 +275,16 @@ impl AlphaRowIndex {
             pending.push([run.start as u32, run.end as u32]);
         });
         if rows > 0 {
-            append(y + 1, &pending);
-            if y + 1 < rows {
+            let fits = append(y + 1, &pending);
+            if fits && y + 1 < rows {
                 append(rows, &[]);
             }
         }
         let leaves = bands.len().next_power_of_two();
+        let tree_bytes = tree_storage_bytes(bands.capacity(), leaves);
+        if exhausted || tree_bytes.saturating_add(coverage_bytes) > budget {
+            return None;
+        }
         let mut extrema = vec![EMPTY; 2 * leaves];
         extrema[leaves..leaves + bands.len()].copy_from_slice(&row_extrema);
         let occupied_rows = row_extrema
@@ -277,16 +305,19 @@ impl AlphaRowIndex {
             let [c, d] = extrema[node * 2 + 1];
             extrema[node] = [a.min(c), b.max(d)];
             coverage[node] = coverage[node * 2].union(&coverage[node * 2 + 1], columns);
+            coverage_bytes = coverage_bytes.saturating_add(coverage[node].heap_size());
+            if tree_bytes.saturating_add(coverage_bytes) > budget {
+                return None;
+            }
         }
-        let coverage_bytes = coverage.iter().map(Coverage::heap_size).sum();
-        Self {
+        Some(Self {
             dimensions: [columns as usize, rows],
             bands,
             extrema,
             coverage,
             coverage_bytes,
             occupied_rows,
-        }
+        })
     }
 
     pub fn heap_size(&self) -> usize {
@@ -553,9 +584,12 @@ mod tests {
         for clip in [[75.0, 120.0], [205.0, 250.0], [64.25, 132.5], [133.0, 258.75]] {
             for reach in [0.0, 2.0, 10.0] {
                 let query = |coverage: &Coverage| {
-                    coverage
-                        .clipped(WIDTH, f64::from, clip, reach)
-                        .map(|[lo, hi]| [(f64::from(lo) - reach).max(clip[0]), (f64::from(hi) + reach).min(clip[1])])
+                    coverage.clipped(WIDTH, f64::from, clip, reach).map(|[lo, hi]| {
+                        [
+                            (f64::from(lo) - reach).max(clip[0]),
+                            (f64::from(hi) + reach).min(clip[1]),
+                        ]
+                    })
                 };
                 assert_eq!(query(&compacted), query(&packed), "{clip:?} + {reach}");
             }

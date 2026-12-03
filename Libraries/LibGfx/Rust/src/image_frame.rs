@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
+use std::collections::HashMap;
 use std::ffi::c_void;
 use std::ptr::NonNull;
 use std::sync::{Arc, Mutex, Weak};
@@ -12,14 +13,55 @@ mod alpha_row_index;
 pub use alpha_row_index::AlphaRowIndex;
 
 type AlphaRowIndexKey = (Option<u8>, bool);
-type AlphaRowIndexCache = Mutex<std::collections::HashMap<AlphaRowIndexKey, Weak<AlphaRowIndex>>>;
+type AlphaRowIndexCache = Mutex<AlphaRowIndexes>;
+
+#[derive(Default)]
+struct AlphaRowIndexes {
+    present_alpha: Option<[u64; 4]>,
+    indexes: HashMap<AlphaRowIndexKey, Weak<AlphaRowIndex>>,
+}
+
+const INDEX_ALLOCATION_SIZE: usize = size_of::<AlphaRowIndex>() + 2 * size_of::<usize>();
+
+impl AlphaRowIndexes {
+    fn get_or_build(
+        &mut self,
+        key: AlphaRowIndexKey,
+        budget: usize,
+        build: impl FnOnce(usize) -> Option<AlphaRowIndex>,
+    ) -> Option<(Arc<AlphaRowIndex>, bool)> {
+        if let Some(index) = self.indexes.get(&key).and_then(Weak::upgrade) {
+            return Some((index, false));
+        }
+        let mut live_bytes = 0_usize;
+        self.indexes.retain(|_, weak| {
+            let Some(index) = weak.upgrade() else {
+                return false;
+            };
+            live_bytes = live_bytes.saturating_add(INDEX_ALLOCATION_SIZE + index.heap_size());
+            true
+        });
+        let remaining = budget.saturating_sub(live_bytes);
+        if remaining < INDEX_ALLOCATION_SIZE {
+            return None;
+        }
+        let index = build(remaining - INDEX_ALLOCATION_SIZE)?;
+        let index = Arc::new(index);
+        self.indexes.insert(key, Arc::downgrade(&index));
+        Some((index, true))
+    }
+}
 
 unsafe extern "C" fn alpha_row_index_cache_size(cache: *const c_void) -> usize {
     // SAFETY: The decoded frame identity keeps the allocation alive during the callback.
     let cache = unsafe { &*cache.cast::<AlphaRowIndexCache>() }.lock().unwrap();
-    let map_storage = cache.capacity() * (size_of::<(AlphaRowIndexKey, Weak<AlphaRowIndex>)>() + 1);
-    let index_storage = cache.len() * (size_of::<AlphaRowIndex>() + 2 * size_of::<usize>());
-    let buffers = cache.values().filter_map(Weak::upgrade).map(|index| index.heap_size());
+    let map_storage = cache.indexes.capacity() * (size_of::<(AlphaRowIndexKey, Weak<AlphaRowIndex>)>() + 1);
+    let index_storage = cache.indexes.len() * INDEX_ALLOCATION_SIZE;
+    let buffers = cache
+        .indexes
+        .values()
+        .filter_map(Weak::upgrade)
+        .map(|index| index.heap_size());
     buffers.fold(
         size_of::<AlphaRowIndexCache>() + map_storage + index_storage,
         usize::saturating_add,
@@ -103,6 +145,21 @@ fn minimum_alpha(threshold: f64, has_alpha: bool) -> Option<u8> {
     (0..=u8::MAX)
         .find(|&alpha| f64::from(alpha) / 255.0 > threshold)
         .map(|alpha| if has_alpha { alpha } else { 0 })
+}
+
+fn present_alpha_values(pixels: &[u8], width: usize, pitch: usize) -> [u64; 4] {
+    let mut present = [0; 4];
+    for row in pixels.chunks_exact(pitch) {
+        for pixel in row[..width * BYTES_PER_PIXEL].chunks_exact(BYTES_PER_PIXEL) {
+            let alpha = usize::from(pixel[3]);
+            present[alpha / 64] |= 1 << (alpha % 64);
+        }
+    }
+    present
+}
+
+fn canonical_alpha_cutoff(cutoff: u8, present: &[u64; 4]) -> Option<u8> {
+    (cutoff..=u8::MAX).find(|&alpha| present[usize::from(alpha) / 64] & (1 << (alpha % 64)) != 0)
 }
 
 struct ImageFrameEntry {
@@ -271,7 +328,7 @@ impl ImageFrameHandle {
         }
     }
 
-    pub fn alpha_row_index(&self, threshold: f64, transpose: bool) -> Arc<AlphaRowIndex> {
+    pub fn alpha_row_index(&self, threshold: f64, transpose: bool) -> Option<Arc<AlphaRowIndex>> {
         extern "C" fn create() -> *mut c_void {
             Box::into_raw(Box::<AlphaRowIndexCache>::default()).cast()
         }
@@ -289,25 +346,37 @@ impl ImageFrameHandle {
             )
             .cast::<AlphaRowIndexCache>()
         };
-        let cutoff = self.alpha_cutoff(threshold);
         let mut cache = cache.lock().unwrap();
-        if let Some(index) = cache.get(&(cutoff, transpose)).and_then(Weak::upgrade) {
-            return index;
-        }
+        let cutoff = self.alpha_cutoff(threshold).and_then(|cutoff| {
+            if cutoff == 0 {
+                return Some(cutoff);
+            }
+            let present = cache.present_alpha.get_or_insert_with(|| {
+                // SAFETY: The frame retains this immutable pixel storage for the duration of the scan.
+                let pixels = unsafe { ak::slice_from_raw_parts(self.pixels().as_ptr(), self.size_in_bytes()) };
+                present_alpha_values(pixels, self.width() as usize, self.pitch())
+            });
+            canonical_alpha_cutoff(cutoff, present)
+        });
         let (rows, columns) = if transpose {
             (self.width(), self.height())
         } else {
             (self.height(), self.width())
         };
-        let index = Arc::new(AlphaRowIndex::new(rows as usize, columns as u32, |visit| {
-            self.for_each_alpha_run_with_cutoff(cutoff, transpose, visit);
-        }));
-        cache.retain(|_, index| index.strong_count() != 0);
-        cache.insert((cutoff, transpose), Arc::downgrade(&index));
+        let budget = (self.width() as usize * self.height() as usize)
+            .saturating_mul(2)
+            .max(4096);
+        let (index, created) = cache.get_or_build((cutoff, transpose), budget, |remaining| {
+            AlphaRowIndex::new_bounded(rows as usize, columns as u32, remaining, |visit| {
+                self.for_each_alpha_run_with_cutoff(cutoff, transpose, visit);
+            })
+        })?;
         drop(cache);
-        // SAFETY: The host notification has no arguments and does not retain Rust storage.
-        unsafe { ladybird_gfx_decoded_image_frame_did_create_alpha_row_index() };
-        index
+        if created {
+            // SAFETY: The host notification has no arguments and does not retain Rust storage.
+            unsafe { ladybird_gfx_decoded_image_frame_did_create_alpha_row_index() };
+        }
+        Some(index)
     }
 
     #[inline]
@@ -358,13 +427,57 @@ mod tests {
             visit(1, 3..4);
         }));
         let bytes = index.heap_size();
-        cache.lock().unwrap().insert((Some(1), false), Arc::downgrade(&index));
+        cache
+            .lock()
+            .unwrap()
+            .indexes
+            .insert((Some(1), false), Arc::downgrade(&index));
         let live = cache_size();
         let shared = Arc::clone(&index);
         drop(index);
         assert_eq!(cache_size(), live);
         drop(shared);
         assert_eq!(cache_size(), live - bytes);
+    }
+
+    #[test]
+    fn equivalent_alpha_thresholds_share_the_same_index() {
+        let mut pixels = [0; 24];
+        pixels[3] = 100;
+        pixels[7] = 200;
+        pixels[11] = 150;
+        pixels[15] = 100;
+        pixels[19] = 200;
+        pixels[23] = 150;
+        let present = present_alpha_values(&pixels, 2, 12);
+        let mut indexes = AlphaRowIndexes::default();
+        let key = |cutoff| (canonical_alpha_cutoff(cutoff, &present), false);
+        assert_eq!(key(101), (Some(200), false));
+        assert_eq!(key(201), (None, false));
+        let (first, _) = indexes
+            .get_or_build(key(101), 4096, |remaining| {
+                AlphaRowIndex::new_bounded(2, 2, remaining, |visit| visit(0, 1..2))
+            })
+            .unwrap();
+        let (second, created) = indexes.get_or_build(key(200), 4096, |_| unreachable!()).unwrap();
+        assert!(!created);
+        assert!(Arc::ptr_eq(&first, &second));
+    }
+
+    #[test]
+    fn alpha_row_index_budget_rejects_a_second_live_index_across_axes() {
+        let mut indexes = AlphaRowIndexes::default();
+        let build = |remaining| AlphaRowIndex::new_bounded(2, 4, remaining, |visit| visit(0, 0..2));
+        let bytes = build(usize::MAX).unwrap().heap_size() + INDEX_ALLOCATION_SIZE;
+        let (first, _) = indexes.get_or_build((Some(1), false), bytes, build).unwrap();
+        assert!(
+            indexes
+                .get_or_build((Some(2), true), bytes, |_| unreachable!())
+                .is_none()
+        );
+        drop(first);
+        assert!(indexes.get_or_build((Some(2), true), bytes, build).is_some());
+        assert_eq!(indexes.indexes.len(), 1);
     }
 
     #[test]

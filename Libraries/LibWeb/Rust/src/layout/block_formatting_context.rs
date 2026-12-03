@@ -8826,14 +8826,14 @@ impl<'pass> BlockFormattingContext<'pass> {
                         .layer_image_paint_facts(node, crate::painting::host::FfiLayerImageList::ShapeOutside, 0)
                         .and_then(|facts| match facts.content {
                             crate::painting::image_content::ImageContent::Raster(Some(image)) => {
-                                Some(float_shape::resolve_raster_shape(
+                                float_shape::resolve_raster_shape(
                                     &image,
                                     style.misc_layout().shape_image_threshold,
                                     shape_margin,
                                     float_box,
                                     margin_box,
                                     self.run.pass.frame,
-                                ))
+                                )
                             }
                             _ => None,
                         })

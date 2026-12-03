@@ -357,7 +357,7 @@ pub(super) fn resolve_raster_shape(
     metrics: &impl BoxMetricCells,
     margin_box: CssPixelRect,
     frame: geometry::Frame,
-) -> Shape {
+) -> Option<Shape> {
     let size = [metrics.content_inline_size(), metrics.content_block_size()].map(CssPixels::to_double);
     let empty = || Shape {
         bounds: CssPixelRect::default(),
@@ -368,10 +368,11 @@ pub(super) fn resolve_raster_shape(
         || image.width() <= 0
         || image.height() <= 0
     {
-        return empty();
+        return Some(empty());
     }
     let transpose = frame.is_transposed();
-    let index = image.alpha_row_index(threshold, transpose);
+    // When the shared index budget is full, wrap around the float's box as for an unavailable image.
+    let index = image.alpha_row_index(threshold, transpose)?;
     let reversed = [
         transpose && frame.horizontal_axis_is_reversed(),
         transpose && frame.vertical_axis_is_reversed(),
@@ -404,10 +405,10 @@ pub(super) fn resolve_raster_shape(
         })
         .unwrap_or_default();
     raster.origin_from_bounds = [-bounds.x, -bounds.y];
-    Shape {
+    Some(Shape {
         bounds,
         contour: Some(Arc::new(Contour::Raster(raster))),
-    }
+    })
 }
 
 fn raster_retry_boundaries(position: f64, margin: f64) -> [CssPixels; 3] {
