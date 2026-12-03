@@ -9,13 +9,75 @@ use crate::painting::record::trace::Observer;
 
 use crate::css::css_pixels::{CssPixelRect, CssPixels};
 use crate::layout::node_data::NodeSlotId;
-use crate::painting::record::paint::background_resolution::body_background_is_propagated_to_root;
+use crate::painting::display_list::builder::PendingInlineClip;
+use crate::painting::record::paint::background_resolution::{
+    BackgroundPaintInputs, body_background_is_propagated_to_root, resolve_inline_mask_layers,
+};
 use crate::painting::record::paint::border::{
     ALL_PIECE_EDGES, paint_box_borders, present_css_border_widths, style_borders_data,
 };
 use crate::painting::record::paint::{background, outline, text};
 use crate::painting::record::{PaintPhase, PaintRecorder};
 use crate::painting::style_queries;
+
+pub(crate) fn paint_mask_layers<O: Observer>(recorder: &mut PaintRecorder<'_, O>, paintable: NodeSlotId) {
+    let root = recorder.data(paintable).containing_block;
+    let source = recorder.source;
+    if root.is_invalid() || !source.paintable_row_is_populated(root) {
+        return;
+    }
+    let Some(style) = source.node_style_if_live(paintable) else {
+        return;
+    };
+    let positions = recorder.line_root_positions(root);
+    let side = source.committed_side_data(root);
+    let pieces = side.inline_box_pieces();
+    let piece_rects = || {
+        side.inline_box_piece_indices(paintable)
+            .iter()
+            .copied()
+            .filter(|&index| !pieces[index as usize].is_geometry_only_placeholder)
+            .map(|index| {
+                let piece = &pieces[index as usize];
+                let rect = CssPixelRect::from(piece.border_box_rect)
+                    .translated_by(positions.of_line(side.lines(), piece.line_index as usize));
+                (index, rect)
+            })
+    };
+    let slice = style.misc_layout().box_decoration_break == crate::css::css_enums::box_decoration_break::SLICE;
+    let strip = slice.then(|| InlineStrip::measure(style, piece_rects())).flatten();
+    let edges = (
+        crate::painting::paintable_geometry::committed_padding(source, paintable),
+        crate::painting::paintable_geometry::committed_border(source, paintable),
+    );
+    for (index, piece_rect) in piece_rects() {
+        let piece = &pieces[index as usize];
+        let (rect, radii) = if let Some(strip) = &strip {
+            let rect = strip.rect_of_piece_at(index, piece_rect);
+            let radii = crate::painting::visual_context::node_values::piece_border_radii_data(
+                style,
+                rect.width,
+                rect.height,
+                ALL_PIECE_EDGES,
+            );
+            (rect, radii)
+        } else {
+            (piece_rect, recorder.piece_border_radii(paintable, piece))
+        };
+        let resolved = resolve_inline_mask_layers(recorder, paintable, style, rect, edges);
+        let clip = recorder.converter.rounded_device_rect(piece_rect);
+        let inputs = BackgroundPaintInputs {
+            resolved,
+            border_radii: radii,
+            image_rendering: crate::css::css_enums::image_rendering::AUTO,
+            is_root_element: false,
+            visible_device_rect: Some(clip),
+        };
+        recorder.record_with_inline_clips(&[PendingInlineClip::intersecting_device_rect(clip)], |recorder| {
+            background::paint_resolved_background(recorder, paintable, &inputs);
+        });
+    }
+}
 
 pub(crate) fn paint<O: Observer>(recorder: &mut PaintRecorder<'_, O>, paintable: NodeSlotId, phase: PaintPhase) {
     // Inline decorations are interleaved with text by the containing line's plan.

@@ -944,6 +944,27 @@ pub(crate) fn resolve_background_layers<'a, O: Observer>(
     )
 }
 
+pub(crate) fn resolve_inline_mask_layers<'a, O: Observer>(
+    recorder: &PaintRecorder<'_, O>,
+    paintable: NodeSlotId,
+    style: ComputedValuesView<'a>,
+    border_rect: CssPixelRect,
+    edges: (FfiPixelBox, FfiPixelBox),
+) -> ResolvedBackground<'a> {
+    resolve_layers(
+        recorder,
+        paintable,
+        computed_mask_layers(style, paintable, None, None, None),
+        libgfx_rust::Color(0),
+        css_enums::background_box::BORDER_BOX,
+        border_rect,
+        BorderRadii::default(),
+        Some(edges),
+        LayerType::Mask,
+        style.effective_zoom(),
+    )
+}
+
 pub(crate) fn resolve_mask_layers<'a, O: Observer>(
     recorder: &PaintRecorder<'_, O>,
     paintable: NodeSlotId,
