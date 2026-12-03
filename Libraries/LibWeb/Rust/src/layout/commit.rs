@@ -151,6 +151,18 @@ impl Default for FfiSvgShapeRasterBudget {
     }
 }
 
+impl FfiSvgShapeRasterBudget {
+    pub(super) const EXHAUSTED: Self = Self {
+        remaining_frames: 0,
+        remaining_pixels: 0,
+    };
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn render_state_svg_shape_raster_budget() -> FfiSvgShapeRasterBudget {
+    FfiSvgShapeRasterBudget::default()
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum PreparedRow {
     None,

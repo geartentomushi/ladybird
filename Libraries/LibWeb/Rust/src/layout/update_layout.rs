@@ -632,6 +632,13 @@ pub(crate) struct FlownRound {
 }
 
 impl FlownRound {
+    pub(crate) fn requests_svg_shapes(&self) -> bool {
+        self.answer
+            .commits
+            .iter()
+            .any(|commit| !commit.svg_shape_requests.is_empty())
+    }
+
     /// Takes what the round owes layout nodes of their rows' styles, which the host pays as the frame lands: a layout
     /// node hears of its row's style with the row, not once the host comes to take the round in.
     pub(crate) fn take_shell_style_changes(&mut self) -> HostWorkDue {
@@ -640,8 +647,8 @@ impl FlownRound {
 
     /// Pays what the round owes `host` in `read`, where no layout update goes on from it.
     pub(crate) fn pay(mut self, main_thread: &MainThread, host: &DocumentHost, read: &BegunRead) {
-        self.answer
-            .pay(main_thread, host, read, &mut FfiSvgShapeRasterBudget::default());
+        let mut budget = FfiSvgShapeRasterBudget::EXHAUSTED;
+        self.answer.pay(main_thread, host, read, &mut budget);
     }
 }
 
@@ -1100,6 +1107,9 @@ fn fly_first_round(
 fn take_flown_layout_in(main_thread: &MainThread, document_host: &DocumentHost, read: &BegunRead) -> bool {
     let host = layout_update_host(document_host);
     document_host.take_frame_in_with(read);
+    if document_host.flown_round_requests_svg_shapes() {
+        return false;
+    }
     let Some(FlownRound {
         mut answer,
         rebuilds_tree,
@@ -1109,16 +1119,8 @@ fn take_flown_layout_in(main_thread: &MainThread, document_host: &DocumentHost, 
     };
     // Paying the round drains its commits.
     let resized_size_container = answer.resized_size_containers().next().is_some();
-    let requested_svg_shape = answer
-        .commits
-        .iter()
-        .any(|commit| !commit.svg_shape_requests.is_empty());
-    answer.pay(
-        main_thread,
-        document_host,
-        read,
-        &mut FfiSvgShapeRasterBudget::default(),
-    );
+    let mut budget = FfiSvgShapeRasterBudget::EXHAUSTED;
+    answer.pay(main_thread, document_host, read, &mut budget);
     if rebuilds_tree && host.reconcile_stale_list_item_counters_after_tree_build(main_thread, &answer.rebuilt_roots) {
         return false;
     }
@@ -1132,7 +1134,7 @@ fn take_flown_layout_in(main_thread: &MainThread, document_host: &DocumentHost, 
     }
     // The style written since the round flew is the next layout update's; only container queries the layout decides
     // restyle what the round laid out.
-    !requested_svg_shape && !resized_size_container && !host.container_query_evaluation_is_pending(main_thread, read)
+    !resized_size_container && !host.container_query_evaluation_is_pending(main_thread, read)
 }
 
 fn update_layout(
@@ -1140,6 +1142,7 @@ fn update_layout(
     document_host: &DocumentHost,
     read: &BegunRead,
     inputs: &FfiLayoutUpdateInputs,
+    svg_shape_raster_budget: &mut FfiSvgShapeRasterBudget,
 ) {
     let host = layout_update_host(document_host);
     assert!(
@@ -1161,7 +1164,6 @@ fn update_layout(
     let mut inspection_round_pending = inputs.reason_is_inspect_devtools_layout_data;
     let mut layout_pass: u64 = 0;
     let mut trace = StabilizationTrace::default();
-    let mut svg_shape_raster_budget = FfiSvgShapeRasterBudget::default();
     while layout_pass <= ORDINARY_STABILIZATION_ROUND_LIMIT
         || layout_pass
             < ORDINARY_STABILIZATION_ROUND_LIMIT + u64::from(host.connected_element_count(main_thread, read)) + 1
@@ -1206,7 +1208,7 @@ fn update_layout(
             };
             trace.note_build_reports(&answer);
             rebuilds_tree |= answer.build.is_some();
-            answer.pay(main_thread, document_host, read, &mut svg_shape_raster_budget);
+            answer.pay(main_thread, document_host, read, svg_shape_raster_budget);
             if matches!(answer.end, LayoutRoundEnd::NeedsDocumentStyle) {
                 let facts = host.document_facts(main_thread, read);
                 next = NextRound::Job(next_round(main_thread, document_host, read, &host, facts, true).job);

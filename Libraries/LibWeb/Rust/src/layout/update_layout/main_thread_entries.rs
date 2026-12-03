@@ -26,11 +26,12 @@ pub unsafe extern "C" fn render_state_update_layout(
     host: &DocumentHost,
     read: &BegunRead,
     inputs: &FfiLayoutUpdateInputs,
+    svg_shape_raster_budget: &mut FfiSvgShapeRasterBudget,
 ) {
     // SAFETY: Guaranteed by the entry point's contract.
     let main_thread = unsafe { main_thread(host) };
     abort_on_panic(|| {
-        update_layout(&main_thread, host, read, inputs);
+        update_layout(&main_thread, host, read, inputs, svg_shape_raster_budget);
         attach_owed_image_resources(&main_thread, host, read);
     });
 }

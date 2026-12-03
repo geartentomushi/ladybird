@@ -720,6 +720,13 @@ impl DocumentHost {
         self.flown_round.borrow().is_some()
     }
 
+    pub(crate) fn flown_round_requests_svg_shapes(&self) -> bool {
+        self.flown_round
+            .borrow()
+            .as_ref()
+            .is_some_and(FlownRound::requests_svg_shapes)
+    }
+
     /// Takes what the layout round that flew owes the host, for the layout update that pays it.
     pub(crate) fn take_flown_round(&self) -> Option<FlownRound> {
         let round = self.flown_round.borrow_mut().take();
