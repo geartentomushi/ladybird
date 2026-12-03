@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<script src="include.js"></script>
+<style>
+    main { width: 900px; font: 16px/20px sans-serif; }
+    section { display: flow-root; }
+    i { float: left; width: 900px; height: 40px; }
+    b { display: inline-block; width: 1px; height: 20px; vertical-align: top; }
+    .shaped { shape-outside: repeating-linear-gradient(to right, black 0px 1px, transparent 1px 2px); }
+</style>
+<main>
+    <section><span>Other block</span></section>
+    <section id="target"><div><i></i><b></b></div></section>
+</main>
+<script>
+    internals.forceParallelLayout();
+    test(() => {
+        const target = document.querySelector("#target");
+        const shape = target.querySelector("i");
+        const line = target.querySelector("b");
+        function report() {
+            const origin = target.getBoundingClientRect();
+            const rect = line.getBoundingClientRect();
+            println(`Line position: ${rect.left - origin.left}, ${rect.top - origin.top}`);
+        }
+        report();
+        shape.className = "shaped";
+        report();
+        shape.className = "";
+        report();
+    });
+</script>
