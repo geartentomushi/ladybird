@@ -1,0 +1,23 @@
+<!doctype html>
+<script src="../include.js"></script>
+<style>
+    #normal::before, #normal::after, #normal::marker { content: normal; }
+    #none::before, #none::after { content: none; }
+    #text::before, #text::after { content: "generated"; }
+    #boxless::before, #boxless::after { display: none; content: "boxless"; }
+</style>
+<div id="default"></div>
+<ul><li id="normal"></li></ul>
+<div id="none"></div>
+<div id="text"></div>
+<div id="boxless"></div>
+<script>
+    test(() => {
+        for (const id of ["default", "normal", "none", "text", "boxless"]) {
+            const element = document.getElementById(id);
+            println(id + ": " + ["::before", "::after"].map(pseudo => getComputedStyle(element, pseudo).content).join(" / "));
+        }
+        println("marker: " + getComputedStyle(document.getElementById("normal"), "::marker").content);
+        println("element: " + getComputedStyle(document.getElementById("normal")).content);
+    });
+</script>
