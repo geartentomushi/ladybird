@@ -3635,6 +3635,15 @@ impl<'pass> BlockFormattingContext<'pass> {
         self.floats.borrow().len()
     }
 
+    pub(super) fn has_float_reaching_below(&self, block_position_in_root: CssPixels) -> bool {
+        self.note_float_read_from(block_position_in_root);
+        self.floats.borrow().iter().rev().any(|floating_box| {
+            floating_box.margin_box_rect_in_root_coordinate_space.bottom()
+                + self.block_offset_adjustment_from_pending_ancestor_block_start_margins(floating_box.box_)
+                > block_position_in_root
+        })
+    }
+
     pub(crate) fn take_floating_boxes_from(&self, index: usize) -> Vec<FloatingBox> {
         if self.floating_box_count() == index {
             return Vec::new();

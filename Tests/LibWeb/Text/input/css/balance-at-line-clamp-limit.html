@@ -25,6 +25,7 @@
 <div class="box no-ellipsis"><div class="balance"><span id="no-ellipsis">1 2 3 4 5 6 7 8 9 0 1 2</span></div><div><span>Clamped</span></div></div>
 <div class="box empty-ellipsis"><div class="balance"><span id="empty-ellipsis">1 2 3 4 5 6 7 8 9 0 1 2</span></div><div><span>Clamped</span></div></div>
 <div class="box two-lines"><div class="balance"><span id="intervening-block">1 2 3 4 5 6 7 8 9 0 1 2</span></div><div style="height: 5px"></div>Clamped</div>
+<div class="box two-lines"><div style="float: left; width: 32px; height: 64px"></div><div class="balance" style="clear: left"><span id="cleared-float">1 2 3 4 5 6 7 8 9 0 1 2</span></div></div>
 <script>
     asyncTest(async done => {
         await document.fonts.ready;
