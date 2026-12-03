@@ -1,0 +1,17 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<svg width="100" height="4000" style="overflow: visible">
+    <g id="group" transform="translate(0,3000)"
+        style="display: block; content-visibility: auto; overflow-clip-margin: 4000px">
+        <rect width="50" height="50" fill="green"/>
+    </g>
+</svg>
+<script>
+    asyncTest(async done => {
+        const states = [];
+        group.addEventListener("contentvisibilityautostatechange", event => states.push(event.skipped));
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        println(`Offscreen SVG group skipped: ${states.join(", ")}`);
+        done();
+    });
+</script>

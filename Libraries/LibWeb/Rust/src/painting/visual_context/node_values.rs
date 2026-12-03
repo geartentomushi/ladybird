@@ -488,7 +488,7 @@ fn overflow_property_applies(layout_arena: &impl PaintRead, slot: NodeSlotId) ->
 }
 
 // https://drafts.csswg.org/css-overflow-4/#overflow-clip-edge
-pub(crate) fn overflow_clip_edge_rect(
+fn overflow_clip_edge_rect(
     style: ComputedValuesView<'_>,
     layout_arena: &impl PaintRead,
     slot: NodeSlotId,
