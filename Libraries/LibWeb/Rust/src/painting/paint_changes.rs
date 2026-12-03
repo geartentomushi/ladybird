@@ -32,6 +32,7 @@ use crate::layout::node_data::NodeSlotId;
 use crate::layout::tree_update_marks::MarkedBox;
 use crate::render_state::{ArenaChange, DocumentHost};
 use libgfx_rust::image_frame::{AlphaRowIndex, ImageAlphaLevels, ImageFrameHandle};
+use std::hash::{Hash, Hasher};
 use std::sync::{Arc, Weak};
 
 const SVG_SHAPE_BUDGET: usize = 32 * 1024 * 1024;
@@ -42,11 +43,27 @@ type SvgShapeIndexKey = (SvgShapeRasterKey, bool, Option<u8>);
 const SVG_SHAPE_INDEX_ENTRY_BYTES: usize = size_of::<(SvgShapeIndexKey, Weak<AlphaRowIndex>)>() + 1;
 const SVG_SHAPE_LEVELS_ENTRY_BYTES: usize = size_of::<(SvgShapeRasterKey, ImageAlphaLevels)>() + 1;
 
+struct SvgShapeIndexIdentity(Weak<AlphaRowIndex>);
+
+impl PartialEq for SvgShapeIndexIdentity {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.ptr_eq(&other.0)
+    }
+}
+
+impl Eq for SvgShapeIndexIdentity {}
+
+impl Hash for SvgShapeIndexIdentity {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.0.as_ptr().hash(state);
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct SvgShapeIndexes {
     indexes: FastMap<SvgShapeIndexKey, Weak<AlphaRowIndex>>,
     levels: FastMap<SvgShapeRasterKey, ImageAlphaLevels>,
-    identities: FastSet<usize>,
+    identities: FastSet<SvgShapeIndexIdentity>,
     live_bytes: usize,
     rejected: FastMap<(SvgShapeRasterKey, bool, u64), usize>,
 }
@@ -55,9 +72,9 @@ impl SvgShapeIndexes {
     fn begin_batch(&mut self) {
         self.identities.clear();
         self.live_bytes = 0;
-        self.indexes.retain(|_, index| {
-            let Some(index) = index.upgrade() else { return false };
-            if self.identities.insert(Arc::as_ptr(&index) as usize) {
+        self.indexes.retain(|_, weak| {
+            let Some(index) = weak.upgrade() else { return false };
+            if self.identities.insert(SvgShapeIndexIdentity(weak.clone())) {
                 self.live_bytes += Self::allocation_bytes(&index);
             }
             true
@@ -75,10 +92,11 @@ impl SvgShapeIndexes {
     }
 
     fn insert(&mut self, key: SvgShapeIndexKey, levels: ImageAlphaLevels, index: &Arc<AlphaRowIndex>) {
-        if self.identities.insert(Arc::as_ptr(index) as usize) {
+        let weak = Arc::downgrade(index);
+        if self.identities.insert(SvgShapeIndexIdentity(weak.clone())) {
             self.live_bytes += Self::allocation_bytes(index);
         }
-        self.indexes.insert(key, Arc::downgrade(index));
+        self.indexes.insert(key, weak);
         self.levels.insert(key.0, levels);
     }
 
@@ -86,7 +104,7 @@ impl SvgShapeIndexes {
         self.live_bytes
             + self.indexes.capacity() * SVG_SHAPE_INDEX_ENTRY_BYTES
             + self.levels.capacity() * SVG_SHAPE_LEVELS_ENTRY_BYTES
-            + self.identities.capacity() * (size_of::<usize>() + 1)
+            + self.identities.capacity() * (size_of::<SvgShapeIndexIdentity>() + 1)
             + self.rejected.capacity() * (size_of::<((SvgShapeRasterKey, bool, u64), usize)>() + 1)
     }
 
