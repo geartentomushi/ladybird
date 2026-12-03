@@ -4,9 +4,8 @@
     promiseTest(async () => {
         const server = httpTestServer();
 
-        async function run(registerBeforeNavigation) {
-            const name = registerBeforeNavigation ? "already active" : "activates later";
-            const path = `/service-worker-ready-in-navigated-iframe/${registerBeforeNavigation ? "active" : "pending"}/`;
+        async function run(name, registerBeforeNavigation, readBeforeNavigation = false) {
+            const path = `/service-worker-ready-in-navigated-iframe/${name.replaceAll(" ", "-")}/`;
             const scriptURL = await server.createEcho("GET", `${path}worker.js`, {
                 status: 200,
                 headers: { "Content-Type": "text/javascript", "Cache-Control": "no-store" },
@@ -34,6 +33,11 @@
 
             const frame = document.body.appendChild(document.createElement("iframe"));
             frame.contentWindow.initialWindow = true;
+            let initialReady;
+            if (readBeforeNavigation) {
+                initialReady = frame.contentWindow.navigator.serviceWorker.ready;
+                await new Promise(resolve => setTimeout(resolve, 0));
+            }
             await new Promise(resolve => {
                 frame.onload = resolve;
                 frame.src = frameURL;
@@ -41,6 +45,8 @@
             const child = frame.contentWindow;
             println(`${name}: reused initial Window: ${child.initialWindow === true}`);
             const ready = child.navigator.serviceWorker.ready;
+            if (readBeforeNavigation)
+                println(`${name}: reused initial ready promise: ${ready === initialReady}`);
             if (!registerBeforeNavigation) {
                 await new Promise(resolve => setTimeout(resolve, 0));
                 registration = await register();
@@ -52,7 +58,8 @@
             await registration.unregister();
         }
 
-        await run(true);
-        await run(false);
+        await run("already active", true);
+        await run("activates later", false);
+        await run("ready read before navigation", true, true);
     });
 </script>
