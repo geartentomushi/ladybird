@@ -2529,6 +2529,7 @@ impl<'builder, 'context> LineBuilder<'builder, 'context> {
             }
         }
         self.current_block_offset = self.current_block_offset.max(clearance);
+        self.recalculate_available_space();
     }
 
     /// Gives the whitespace that a line break before it dropped from the start of the current line to the end of the
