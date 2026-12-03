@@ -9,4 +9,5 @@ not-a-response: TypeError
 used-body: TypeError
 canceled: TypeError
 respondWith(fetch()): 200 "from the network"
+opaque image from respondWith(): 7x3
 no respondWith(): 200 "from the network"

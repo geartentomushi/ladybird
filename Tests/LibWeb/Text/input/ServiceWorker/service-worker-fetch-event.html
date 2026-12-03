@@ -39,6 +39,8 @@
                     event.respondWith(Promise.resolve("not a Response"));
                 if (url.pathname.endsWith("/canceled"))
                     event.preventDefault();
+                if (url.pathname.endsWith("/opaque-image"))
+                    event.respondWith(fetch(url.searchParams.get("src"), { mode: "no-cors" }));
                 if (url.pathname.endsWith("/forwarded"))
                     event.respondWith(fetch(new URL("passthrough", url)));
                 if (url.pathname.endsWith("/used-body")) {
@@ -49,6 +51,13 @@
         `;
         const scriptURL = await server.createEcho("GET", `${directory}/service-worker.js`, { status: 200, headers: javascript, body: workerScript });
         const passthroughURL = await server.createEcho("GET", `${directory}/passthrough`, { status: 200, headers: html, body: "from the network" });
+        const imageURL = new URL(await server.createEcho("GET", `${directory}/image.svg`, {
+            status: 200,
+            headers: { "Content-Type": "image/svg+xml", "Cache-Control": "no-store" },
+            body: '<svg xmlns="http://www.w3.org/2000/svg" width="7" height="3"></svg>',
+        }));
+        imageURL.hostname = uniqueLocalhostHostname("cross-origin");
+        const crossOriginImageURL = imageURL.href;
         const scope = new URL(".", passthroughURL).href;
         const sibling = name => new URL(name, passthroughURL).href;
 
@@ -73,6 +82,10 @@
                 }
                 const forwarded = await fetch("${sibling("forwarded")}");
                 results.push(\`respondWith(fetch()): \${forwarded.status} "\${await forwarded.text()}"\`);
+                const image = new Image();
+                image.src = "${sibling("opaque-image")}?src=" + encodeURIComponent("${crossOriginImageURL}");
+                await new Promise(resolve => { image.onload = image.onerror = resolve; });
+                results.push(\`opaque image from respondWith(): \${image.naturalWidth}x\${image.naturalHeight}\`);
                 const passthrough = await fetch("${passthroughURL}");
                 results.push(\`no respondWith(): \${passthrough.status} "\${await passthrough.text()}"\`);
                 parent.postMessage(results, "*");
