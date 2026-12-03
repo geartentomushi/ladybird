@@ -347,6 +347,15 @@ impl ImageFrameHandle {
     }
 
     pub fn alpha_row_index(&self, threshold: f64, transpose: bool) -> Option<Arc<AlphaRowIndex>> {
+        self.alpha_row_index_with_budget(threshold, transpose, usize::MAX)
+    }
+
+    pub fn alpha_row_index_with_budget(
+        &self,
+        threshold: f64,
+        transpose: bool,
+        maximum_index_bytes: usize,
+    ) -> Option<Arc<AlphaRowIndex>> {
         extern "C" fn create() -> *mut c_void {
             Box::into_raw(Box::<AlphaRowIndexCache>::default()).cast()
         }
@@ -383,7 +392,8 @@ impl ImageFrameHandle {
         };
         let budget = (self.width() as usize * self.height() as usize)
             .saturating_mul(2)
-            .max(4096);
+            .max(4096)
+            .min(maximum_index_bytes);
         let (index, created) = cache.get_or_build((cutoff, transpose), budget, |remaining| {
             AlphaRowIndex::new_bounded(rows as usize, columns as u32, remaining, |visit| {
                 self.for_each_alpha_run_with_cutoff(cutoff, transpose, visit);

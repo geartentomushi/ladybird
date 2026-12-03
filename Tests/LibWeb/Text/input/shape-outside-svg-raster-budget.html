@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<script src="include.js"></script>
+<style>
+    section { display: flow-root; width: 3000px; font: 0/0 sans-serif; }
+    i { float: left; }
+    b { display: inline-block; width: 1px; height: 1px; vertical-align: top; }
+</style>
+<script>
+    promiseTest(async () => {
+        const svg = '<svg xmlns="http://www.w3.org/2000/svg"><rect width="16" height="100%"/></svg>';
+        const image = `url("data:image/svg+xml,${encodeURIComponent(svg)}")`;
+        const makeFloat = (width, height) => {
+            const section = document.createElement("section");
+            section.innerHTML = "<i></i><b></b>";
+            const float = section.firstElementChild;
+            float.style.width = `${width}px`;
+            float.style.height = `${height}px`;
+            float.style.shapeOutside = image;
+            document.body.append(section);
+            return () => section.lastElementChild.getBoundingClientRect().left - section.getBoundingClientRect().left;
+        };
+        const offsets = Array.from({length: 40}, (_, i) => makeFloat(1024 + i, 256));
+        const oversized = makeFloat(2048, 2048);
+        await waitForCondition(() => offsets.every(offset => offset() === 16));
+        println(`Distinct sizes using their SVG contour: ${offsets.filter(offset => offset() === 16).length}`);
+        println(`Over-budget raster uses the margin box: ${oversized()}`);
+    });
+</script>

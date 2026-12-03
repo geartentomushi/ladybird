@@ -33,7 +33,8 @@ public:
 
     virtual Optional<Gfx::DecodedImageFrame> default_frame(Gfx::IntSize = {}) const override;
     virtual Optional<Gfx::DecodedImageFrame> current_frame(Gfx::IntSize = {}) const override;
-    Optional<Gfx::DecodedImageFrame> rasterized_frame_at_css_size(CSSPixelSize, CSS::PreferredColorScheme) const;
+    Optional<Gfx::DecodedImageFrame> rasterize_shape_frame(CSSPixelSize, CSS::PreferredColorScheme) const;
+    Layout::RustFFI::DocumentHost const* shape_index_host() const;
 
     virtual Optional<CSSPixels> intrinsic_width() const override;
     virtual Optional<CSSPixels> intrinsic_height() const override;
@@ -70,7 +71,8 @@ private:
         Temporary,
     };
     Layout::RustFFI::DocumentHost const* render_at_scale(Painting::VectorImageKey const&, ColorSchemeLifetime) const;
-    RefPtr<Gfx::Bitmap> render_frame(CSSPixelSize, CSS::PreferredColorScheme) const;
+    Layout::RustFFI::DocumentHost const* render(Painting::VectorImageKey const&, ColorSchemeLifetime, RefPtr<Gfx::Bitmap> shape_target) const;
+    RefPtr<Gfx::Bitmap> render_frame(CSSPixelSize, CSS::PreferredColorScheme, bool for_shape = false) const;
     void did_request_frame();
     void invalidate_cached_rendering();
     static u64 next_vector_content_identity();

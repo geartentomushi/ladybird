@@ -1,0 +1,2 @@
+Distinct sizes using their SVG contour: 40
+Over-budget raster uses the margin box: 2048

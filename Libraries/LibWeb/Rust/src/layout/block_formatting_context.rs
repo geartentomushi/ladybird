@@ -8854,15 +8854,16 @@ impl<'pass> BlockFormattingContext<'pass> {
                                     width_raw: size.width.raw_value(),
                                     height_raw: size.height.raw_value(),
                                     color_scheme: style.inherited_ui().color_scheme,
+                                    transpose: pass.frame.is_transposed(),
+                                    threshold_bits: style.misc_layout().shape_image_threshold.to_bits(),
                                 };
                                 if request.width_raw <= 0 || request.height_raw <= 0 {
                                     return Some(float_shape::Shape::empty());
                                 }
-                                if let Some(image) = pass.arena().svg_shape_frame(request) {
-                                    image.and_then(|image| {
-                                        float_shape::resolve_raster_shape(
-                                            image,
-                                            style.misc_layout().shape_image_threshold,
+                                if let Some(index) = pass.arena().svg_shape_index(request) {
+                                    index.map(|index| {
+                                        float_shape::resolve_indexed_shape(
+                                            index.clone(),
                                             shape_margin,
                                             float_box,
                                             margin_box,

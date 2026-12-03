@@ -241,6 +241,8 @@ size_t SVGDecodedImageData::external_memory_size() const
         size = JS::saturating_add_external_memory_size(size, cached_frame.value.alpha_row_index_size_in_bytes());
         size = JS::saturating_add_external_memory_size(size, cached_frame.value.transposed_alpha_size_in_bytes());
     }
+    if (auto const* arena = m_document->layout_node_arena_if_created())
+        size = JS::saturating_add_external_memory_size(size, Layout::RustFFI::render_state_svg_shape_index_bytes(arena->host()));
 
     return size;
 }
@@ -252,10 +254,15 @@ Layout::RustFFI::DocumentHost const* SVGDecodedImageData::render_at_scale(Painti
 
 Layout::RustFFI::DocumentHost const* SVGDecodedImageData::render_at_scale(Painting::VectorImageKey const& key, ColorSchemeLifetime scheme_lifetime) const
 {
+    return render(key, scheme_lifetime, {});
+}
+
+Layout::RustFFI::DocumentHost const* SVGDecodedImageData::render(Painting::VectorImageKey const& key, ColorSchemeLifetime scheme_lifetime, RefPtr<Gfx::Bitmap> shape_target) const
+{
     ScopedSVGImageDocument scoped_document { *m_document, ScopedSVGImageDocument::FrameRequests::RouteToCurrentImage };
     auto& navigable = *m_document->navigable();
     auto ffi_key = Painting::vector_image_key_to_ffi(key);
-    if (auto const* host = m_document->layout_node_arena_if_created() ? m_document->layout_node_arena().host() : nullptr; host && Layout::RustFFI::render_state_has_vector_image(host, &ffi_key))
+    if (auto const* host = m_document->layout_node_arena_if_created() ? m_document->layout_node_arena().host() : nullptr; !shape_target && host && Layout::RustFFI::render_state_has_vector_image(host, &ffi_key))
         return host;
 
     m_is_recording_display_list = true;
@@ -310,6 +317,10 @@ Layout::RustFFI::DocumentHost const* SVGDecodedImageData::render_at_scale(Painti
 
     VERIFY(m_document->has_committed_viewport_box());
     auto* host = m_document->layout_node_arena().host();
+    if (shape_target) {
+        auto* compositor_host = host_compositor();
+        return compositor_host && compositor_host->rasterize_last_recording(*host, read, shape_target.release_nonnull()) ? host : nullptr;
+    }
     if (!m_document->decoded_svg_holds_foreign_content()) {
         Layout::RustFFI::render_state_keep_last_recording_as_vector_image(host, read, &ffi_key);
         return host;
@@ -345,7 +356,7 @@ Compositor::CompositorHost* SVGDecodedImageData::host_compositor() const
     return page->client().compositor_host();
 }
 
-RefPtr<Gfx::Bitmap> SVGDecodedImageData::render_frame(CSSPixelSize css_size, CSS::PreferredColorScheme color_scheme) const
+RefPtr<Gfx::Bitmap> SVGDecodedImageData::render_frame(CSSPixelSize css_size, CSS::PreferredColorScheme color_scheme, bool for_shape) const
 {
     auto* compositor_host = host_compositor();
     if (!compositor_host)
@@ -360,6 +371,8 @@ RefPtr<Gfx::Bitmap> SVGDecodedImageData::render_frame(CSSPixelSize css_size, CSS
         return nullptr;
 
     Painting::VectorImageKey key { css_size, 1, color_scheme, {} };
+    if (for_shape)
+        return render(key, ColorSchemeLifetime::Temporary, bitmap.value()) ? bitmap.release_value() : nullptr;
     auto const* host = render_at_scale(key, ColorSchemeLifetime::Temporary);
     if (!host)
         return nullptr;
@@ -380,19 +393,14 @@ RefPtr<Gfx::Bitmap> SVGDecodedImageData::render_frame(CSSPixelSize css_size, CSS
 
 Optional<Gfx::DecodedImageFrame> SVGDecodedImageData::current_frame(Gfx::IntSize size) const
 {
-    return rasterized_frame_at_css_size(size.to_type<CSSPixels>(), m_color_scheme);
-}
-
-Optional<Gfx::DecodedImageFrame> SVGDecodedImageData::rasterized_frame_at_css_size(CSSPixelSize size, CSS::PreferredColorScheme color_scheme) const
-{
     if (size.is_empty())
         return {};
 
-    RasterFrameKey key { size, color_scheme };
+    RasterFrameKey key { size.to_type<CSSPixels>(), m_color_scheme };
     if (auto it = m_cached_rendered_frames.find(key); it != m_cached_rendered_frames.end())
         return it->value;
 
-    auto bitmap = render_frame(size, color_scheme);
+    auto bitmap = render_frame(key.size, key.color_scheme);
     if (!bitmap)
         return {};
 
@@ -407,6 +415,22 @@ Optional<Gfx::DecodedImageFrame> SVGDecodedImageData::rasterized_frame_at_css_si
 
     m_cached_rendered_frames.set(key, decoded_frame.value());
     return decoded_frame.release_value();
+}
+
+Optional<Gfx::DecodedImageFrame> SVGDecodedImageData::rasterize_shape_frame(CSSPixelSize size, CSS::PreferredColorScheme color_scheme) const
+{
+    auto bitmap = render_frame(size, color_scheme, true);
+    if (!bitmap)
+        return {};
+    auto frame = Gfx::DecodedImageFrame::create(*bitmap);
+    if (frame.is_error())
+        return {};
+    return frame.release_value();
+}
+
+Layout::RustFFI::DocumentHost const* SVGDecodedImageData::shape_index_host() const
+{
+    return m_document->layout_node_arena().host();
 }
 
 Optional<Gfx::DecodedImageFrame> SVGDecodedImageData::default_frame(Gfx::IntSize size) const

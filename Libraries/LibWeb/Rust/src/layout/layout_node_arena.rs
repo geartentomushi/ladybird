@@ -1303,11 +1303,11 @@ pub(crate) struct LayoutNodeArena {
     math_layout_kinds: CowMap<NodeSlotId, super::math_formatting_context::MathLayoutKind>,
     replaced_paint_facts: Arc<crate::painting::replaced_paint_facts::ReplacedPaintFactsTable>,
     layer_image_paint_facts: Arc<crate::painting::layer_image_paint_facts::LayerImagePaintFactsTable>,
-    svg_shape_frames: HashMap<
+    svg_shape_indexes: HashMap<
         NodeSlotId,
         (
             super::commit::FfiSvgShapeRequest,
-            Option<libgfx_rust::image_frame::ImageFrameHandle>,
+            Option<Arc<libgfx_rust::image_frame::AlphaRowIndex>>,
         ),
     >,
     svg_paint_resources: crate::painting::svg_paint_resources::SvgPaintResources,
@@ -1511,7 +1511,7 @@ impl LayoutNodeArena {
             math_layout_kinds: Default::default(),
             replaced_paint_facts: Default::default(),
             layer_image_paint_facts: Default::default(),
-            svg_shape_frames: Default::default(),
+            svg_shape_indexes: Default::default(),
             svg_paint_resources: crate::painting::svg_paint_resources::SvgPaintResources::default(),
             paint_fact_writes: 0,
             next_rows_built_for_same_node: ForkVec::default(),
@@ -2018,7 +2018,7 @@ impl LayoutNodeArena {
             Arc::make_mut(&mut self.replaced_paint_facts).remove(&id);
             self.paint_fact_writes += 1;
         }
-        self.svg_shape_frames.remove(&id);
+        self.svg_shape_indexes.remove(&id);
         if self.layer_image_paint_facts.contains_key(&id) {
             Arc::make_mut(&mut self.layer_image_paint_facts).remove(&id);
             self.paint_fact_writes += 1;
@@ -4986,24 +4986,24 @@ impl LayoutNodeArena {
             self.note_paint_change_for_repaint(id, RowPaintChange::DRAWING);
         }
         if shape_changed {
-            self.svg_shape_frames.remove(&id);
+            self.svg_shape_indexes.remove(&id);
             self.set_needs_layout_update(id, true);
         }
         changed
     }
 
-    pub(crate) fn svg_shape_frame(
+    pub(crate) fn svg_shape_index(
         &self,
         request: super::commit::FfiSvgShapeRequest,
-    ) -> Option<Option<&libgfx_rust::image_frame::ImageFrameHandle>> {
-        let (completed, frame) = self.svg_shape_frames.get(&request.node)?;
-        (*completed == request).then_some(frame.as_ref())
+    ) -> Option<Option<&Arc<libgfx_rust::image_frame::AlphaRowIndex>>> {
+        let (completed, index) = self.svg_shape_indexes.get(&request.node)?;
+        (*completed == request).then_some(index.as_ref())
     }
 
-    pub(crate) fn set_svg_shape_frame(
+    pub(crate) fn set_svg_shape_index(
         &mut self,
         request: super::commit::FfiSvgShapeRequest,
-        frame: Option<libgfx_rust::image_frame::ImageFrameHandle>,
+        index: Option<Arc<libgfx_rust::image_frame::AlphaRowIndex>>,
     ) {
         use crate::painting::{host::FfiLayerImageList, image_content::ImageContent};
         if !matches!(
@@ -5012,9 +5012,9 @@ impl LayoutNodeArena {
         ) {
             return;
         }
-        let has_frame = frame.is_some();
-        self.svg_shape_frames.insert(request.node, (request, frame));
-        if has_frame {
+        let relayout = index.is_some();
+        self.svg_shape_indexes.insert(request.node, (request, index));
+        if relayout {
             self.set_needs_layout_update(request.node, true);
         }
     }
