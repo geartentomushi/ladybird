@@ -327,7 +327,7 @@ impl LineBoxFragmentData {
         self.text() == [b' ' as u16]
     }
 
-    pub(super) fn justification_opportunities(&self) -> (usize, CssPixels) {
+    pub(super) fn justification_opportunities(&self, letter_spacing: impl FnOnce() -> f32) -> (usize, CssPixels) {
         if self.is_justifiable_whitespace() {
             return (1, self.inline_length);
         }
@@ -335,6 +335,9 @@ impl LineBoxFragmentData {
         let Some(glyphs) = self.glyphs.as_ref().filter(|_| text.contains(&0x00a0)) else {
             return (0, CssPixels::default());
         };
+        let upright_advance = glyphs
+            .is_upright
+            .then(|| glyphs.font.facts().pixel_size + letter_spacing());
         glyphs
             .glyphs
             .placed()
@@ -342,7 +345,7 @@ impl LineBoxFragmentData {
             .fold((0, CssPixels::default()), |(count, advance), placed| {
                 (
                     count + 1,
-                    advance + CssPixels::nearest_value_for_f32(placed.glyph.advance),
+                    advance + CssPixels::nearest_value_for_f32(upright_advance.unwrap_or(placed.glyph.advance)),
                 )
             })
     }
@@ -351,7 +354,11 @@ impl LineBoxFragmentData {
         placed.glyph.length_in_code_units() == 1 && text.get(placed.cluster_start as usize) == Some(&0x00a0)
     }
 
-    pub(super) fn justify_spaces(&mut self, space_sizes: &mut impl Iterator<Item = CssPixels>) -> CssPixels {
+    pub(super) fn justify_spaces(
+        &mut self,
+        space_sizes: &mut impl Iterator<Item = CssPixels>,
+        letter_spacing: impl FnOnce() -> f32,
+    ) -> CssPixels {
         if self.is_justifiable_whitespace() {
             let space_inline_size = space_sizes.next().unwrap();
             let diff = space_inline_size - self.inline_length;
@@ -365,16 +372,22 @@ impl LineBoxFragmentData {
         let Some(glyphs) = &self.glyphs else {
             return CssPixels::default();
         };
+        let upright_advance = glyphs
+            .is_upright
+            .then(|| glyphs.font.facts().pixel_size + letter_spacing());
         let mut adjusted = libgfx_rust::text_layout::GlyphBuffer::default();
         let mut diff = CssPixels::default();
         let mut changed = false;
         for mut placed in glyphs.glyphs.placed() {
             placed.x += diff.to_double() as f32;
             if Self::is_no_break_space_glyph(text, &placed) {
-                let space_diff = space_sizes.next().unwrap() - CssPixels::nearest_value_for_f32(placed.glyph.advance);
+                let advance = upright_advance.unwrap_or(placed.glyph.advance);
+                let space_diff = space_sizes.next().unwrap() - CssPixels::nearest_value_for_f32(advance);
                 diff += space_diff;
                 changed |= space_diff != CssPixels::default();
-                placed.glyph.advance += space_diff.to_double() as f32;
+                if !glyphs.is_upright {
+                    placed.glyph.advance += space_diff.to_double() as f32;
+                }
             }
             adjusted.push_placed(placed);
         }

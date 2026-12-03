@@ -720,6 +720,7 @@ pub(crate) fn apply_to_fragments(
     text_justify: u8,
     atomic_items_are_right_to_left: bool,
     line: &mut line_box::LineBoxData,
+    context: &InlineFormattingContext<'_>,
 ) {
     if text_justify == text_justify::NONE {
         return;
@@ -741,7 +742,9 @@ pub(crate) fn apply_to_fragments(
     let mut whitespace_count = 0usize;
     for (index, fragment) in line.fragments.iter().enumerate() {
         if !fragment.is_fully_truncated && line.hanging_space_fragments.binary_search(&index).is_err() {
-            let (count, advance) = fragment.justification_opportunities();
+            let (count, advance) = fragment.justification_opportunities(|| {
+                context.style(fragment.style_source).letter_spacing().to_double() as f32
+            });
             whitespace_count += count;
             excess_inline_space_including_whitespace += advance;
         }
@@ -780,7 +783,10 @@ pub(crate) fn apply_to_fragments(
         }
         fragment.inline_offset += running_diff;
         if line.hanging_space_fragments.binary_search(&index).is_err() {
-            let diff = fragment.justify_spaces(&mut space_sizes);
+            let style_source = fragment.style_source;
+            let diff = fragment.justify_spaces(&mut space_sizes, || {
+                context.style(style_source).letter_spacing().to_double() as f32
+            });
             if diff == CssPixels::default() {
                 continue;
             }
@@ -4308,6 +4314,7 @@ impl<'context> InlineFormattingContext<'context> {
                     containing_style.text_justify(),
                     self.atomic_items_are_right_to_left,
                     &mut self.line_data_mut().line_boxes[index],
+                    self,
                 );
             }
         }
