@@ -1,0 +1,3 @@
+controls and collapsed spaces add no width: true
+controls add no height: true
+zero-width space still wraps: true

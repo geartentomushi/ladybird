@@ -1495,6 +1495,9 @@ impl<'text> TextChunker<'text> {
             // NB: A tab is drawn as a shift to a tab stop rather than as a glyph, so it takes the font that a space in
             //     its place would take, not a fallback font that happens to have a glyph for it.
             self.font_for_space(' ' as u32)
+        } else if code_point == 0x200b {
+            // A zero-width space adds a break opportunity, not a glyph with fallback font metrics.
+            Cow::Borrowed(self.frozen_font_list.first_available_font())
         } else {
             self.font_for_code_point_at(self.current_index, code_point)
         }
