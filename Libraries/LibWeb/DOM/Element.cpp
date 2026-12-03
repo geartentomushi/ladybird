@@ -4910,7 +4910,7 @@ void Element::replace_installed_style(Layout::BegunRead const& read, CSS::Instal
     // The resources an SVG graphics element's `mask`, `clip-path`, `fill` and `stroke` name are published beside its
     // attributes for the layout tree build to resolve, so they follow every record the element takes.
     auto const style_names_svg_resources = is<SVG::SVGGraphicsElement>(*this)
-        || (!is<SVG::SVGElement>(*this) && ((held_before && Layout::clip_path_is_url(held_before)) || Layout::clip_path_is_url(m_installed_style)));
+        || (!is<SVG::SVGElement>(*this) && ((held_before && Layout::clip_path_is_url(held_before)) || Layout::clip_path_is_url(m_installed_style) || Layout::has_local_mask_layers(*this, held_before) || Layout::has_local_mask_layers(*this, m_installed_style)));
     if (style_names_svg_resources && !!style_record_identity) {
         Layout::publish_svg_style_references(*this);
         if (held_before && Layout::svg_style_references_differ(*this, held_before, m_installed_style))

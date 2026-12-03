@@ -98,6 +98,11 @@ Status tags:
 - **Why it existed**: Float fitting after a forced break required the entire next line to fit, even when its text did not wrap.
 - **Fix**: Allow overflowing preformatted text to stay beside the float, without trimming its spaces or changing the fit check for wrapping text.
 
+### Composite local SVG mask sources in CSS mask layers *(Active; PR pending)*
+- **Issue**: Mask lists combining local SVG masks with one another or with images lost layers.
+- **Why it existed**: Layout only resolved the first SVG mask URL on SVG graphics, and painting applied that resource separately from CSS image layers.
+- **Fix**: Resolve local SVG references by mask layer on CSS and SVG targets, then composite their coverage with the other layers in list order.
+
 ### Trim trailing spaces across inline borders *(Active; PR pending)*
 - **Issue**: A collapsible space before an inline border could remain at the end of a line.
 - **Why it existed**: Edge-only fragments without a bidi position stopped the trailing-whitespace scan.

@@ -114,6 +114,10 @@ pub(crate) enum LayoutChange {
         element: StyleNodeID,
         references: [u32; 4],
     },
+    LocalMaskLayers {
+        element: StyleNodeID,
+        references: Box<[u32]>,
+    },
     /// The clip paths the styles of an element's `::before` and `::after` name.
     PseudoElementClipPathReferences {
         element: StyleNodeID,
@@ -222,6 +226,7 @@ impl LayoutChange {
             | Self::SvgAttributeFacts { .. }
             | Self::MathAttributeFacts { .. }
             | Self::SvgStyleReferences { .. }
+            | Self::LocalMaskLayers { .. }
             | Self::PseudoElementClipPathReferences { .. }
             | Self::SetDocumentIsDecodedSvg(_)
             | Self::SetNodeFlag { .. }
@@ -333,6 +338,9 @@ impl LayoutChange {
             Self::MathAttributeFacts { element, facts } => arena.set_style_node_math_attribute_facts(element, *facts),
             Self::SvgStyleReferences { element, references } => {
                 arena.set_style_node_svg_style_references(element, references);
+            }
+            Self::LocalMaskLayers { element, references } => {
+                arena.set_local_mask_layers(element, references);
             }
             Self::PseudoElementClipPathReferences { element, references } => {
                 arena.set_style_node_pseudo_element_clip_path_references(element, references);
@@ -789,6 +797,20 @@ pub extern "C" fn render_state_set_svg_style_references(
         references: [mask, clip_path, fill, stroke],
     };
     queue(host, change);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn render_state_set_local_mask_layers(host: &DocumentHost, element: u32, references: ak::Span<'_, u32>) {
+    let Some(element) = StyleNodeID::from_raw(element) else {
+        return;
+    };
+    queue(
+        host,
+        LayoutChange::LocalMaskLayers {
+            element,
+            references: references.as_slice().into(),
+        },
+    );
 }
 
 /// Publishes the clip paths the styles of an element's `::before` and `::after` name.

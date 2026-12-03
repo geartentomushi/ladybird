@@ -71,6 +71,7 @@ struct ComputedLayer<'a> {
 
 pub(crate) struct ResolvedBackgroundLayer<'a> {
     pub image: Option<LayerImageSource<'a>>,
+    pub mask_resource: Option<NodeSlotId>,
     pub attachment: u8,
     pub clip: u8,
     pub clip_follows_corners: bool,
@@ -93,6 +94,7 @@ pub(crate) struct ResolvedBackground<'a> {
     pub padding: FfiPixelBox,
     pub border: FfiPixelBox,
     pub layers: Vec<ResolvedBackgroundLayer<'a>>,
+    pub layered_mask_bounds: Option<IntRect>,
     pub paintable_layer_count: usize,
     pub color_clips_to_text: bool,
     pub background_rect: CssPixelRect,
@@ -622,6 +624,7 @@ fn resolve_layers<'a, O: Observer>(
             }
             resolved_layers.push(ResolvedBackgroundLayer {
                 image: None,
+                mask_resource: None,
                 attachment: 0,
                 clip: layer.clip,
                 clip_follows_corners: layer.clip_follows_corners,
@@ -827,6 +830,7 @@ fn resolve_layers<'a, O: Observer>(
 
         resolved_layers.push(ResolvedBackgroundLayer {
             image: Some(image),
+            mask_resource: None,
             attachment: layer.attachment,
             clip: layer.clip,
             clip_follows_corners: layer.clip_follows_corners,
@@ -853,6 +857,7 @@ fn resolve_layers<'a, O: Observer>(
         padding,
         border,
         layers: resolved_layers,
+        layered_mask_bounds: None,
         paintable_layer_count,
         color_clips_to_text: background_color_clip == css_enums::background_box::TEXT,
         background_rect: border_rect,
@@ -978,7 +983,7 @@ pub(crate) fn resolve_mask_layers<'a, O: Observer>(
         None
     };
     let layers = computed_mask_layers(style, paintable, svg_geometry, foreign_object_viewport, unclipped_area);
-    resolve_layers(
+    let mut resolved = resolve_layers(
         recorder,
         paintable,
         layers,
@@ -989,7 +994,16 @@ pub(crate) fn resolve_mask_layers<'a, O: Observer>(
         None,
         LayerType::Mask,
         style.effective_zoom(),
-    )
+    );
+    for (resource, indices) in crate::painting::svg_masking::layered_mask_resources(recorder.source, paintable) {
+        resolved.layered_mask_bounds = Some(effect_rect);
+        for &index in indices.iter() {
+            if let Some(layer) = resolved.layers.get_mut(index) {
+                layer.mask_resource = Some(resource);
+            }
+        }
+    }
+    resolved
 }
 
 pub(crate) fn has_background_to_paint(
@@ -1076,6 +1090,7 @@ pub(crate) fn resolve_background_for_paint<'a, O: Observer>(
             padding: FfiPixelBox::default(),
             border: FfiPixelBox::default(),
             layers: Vec::new(),
+            layered_mask_bounds: None,
             paintable_layer_count: 0,
             color_clips_to_text: false,
             background_rect: CssPixelRect::default(),

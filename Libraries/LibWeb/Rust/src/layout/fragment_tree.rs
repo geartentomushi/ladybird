@@ -155,6 +155,7 @@ pub(crate) struct SvgColorGlyph {
 #[derive(Clone, Default)]
 pub(crate) struct SvgPayload {
     pub(crate) facts: CommittedSvgFacts,
+    pub(crate) mask_layer_indices: Option<std::sync::Arc<[usize]>>,
     pub(crate) geometry: svg_formatting_context::SvgGeometry,
     pub(crate) path: Option<std::sync::Arc<CommittedSvgPath>>,
     /// The path of a text content element, in the parts that paint apart: Text that follows a child element paints
@@ -281,6 +282,7 @@ impl FcPayload {
             Self::Grid(grid) => grid.layout_data.is_none() && grid.used_tracks.is_none(),
             Self::Svg(svg) => {
                 svg.facts == CommittedSvgFacts::default()
+                    && svg.mask_layer_indices.is_none()
                     && svg.geometry == Default::default()
                     && svg.path.is_none()
                     && svg.text_segments.is_none()

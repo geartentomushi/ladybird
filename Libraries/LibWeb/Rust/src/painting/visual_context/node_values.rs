@@ -1007,21 +1007,34 @@ pub(super) fn mask_layer_presence(layout_arena: &impl PaintRead, slot: NodeSlotI
     let mut layers = Vec::new();
     let kind = layout_arena.node_kind_if_live(slot);
     let svg_mask_area = crate::painting::svg_masking::mask_area(layout_arena, slot);
+    let local_mask_resources = || crate::painting::svg_masking::layered_mask_resources(layout_arena, slot);
+    let has_local_mask_resources = local_mask_resources().next().is_some();
+    let include_local_mask_areas = |mut area: CssPixelRect| {
+        for (resource, _) in local_mask_resources() {
+            if let Some(resource_area) = crate::painting::svg_masking::mask_resource_area(layout_arena, slot, resource)
+            {
+                area.unite(resource_area);
+            }
+        }
+        area
+    };
     if kind.is_some_and(node_painting::is_svg)
         && !kind.is_some_and(node_facts::kind_is_svg_resource_box)
         && svg_mask_area.is_none()
         && let Some(style) = layout_arena.node_style_if_live(slot)
-        && style_queries::mask_layers_have_image(style.mask())
+        && (style_queries::mask_layers_have_image(style.mask()) || has_local_mask_resources)
         && let Some(geometry) = paintable_geometry::committed_svg_geometry(layout_arena, slot)
     {
         layers.push(MaskLayerPresenceEntry {
             origin: MaskLayerOrigin::CssMaskLayers,
-            area: crate::painting::record::paint::background_resolution::svg_css_mask_area(style, geometry),
+            area: include_local_mask_areas(
+                crate::painting::record::paint::background_resolution::svg_css_mask_area(style, geometry),
+            ),
             kind: libgfx_rust::MaskKind::Alpha,
         });
     }
     if let Some(style) = layout_arena.node_style_if_live(slot)
-        && style_queries::has_css_mask_image(style.mask())
+        && (style_queries::has_css_mask_image(style.mask()) || has_local_mask_resources)
         && kind.is_some_and(|kind| {
             node_facts::kind_is_box(kind)
                 || (kind == crate::layout::node_data::NodeKind::InlineNode
@@ -1053,7 +1066,7 @@ pub(super) fn mask_layer_presence(layout_arena: &impl PaintRead, slot: NodeSlotI
         }
         layers.push(MaskLayerPresenceEntry {
             origin: MaskLayerOrigin::CssMaskLayers,
-            area,
+            area: include_local_mask_areas(area),
             kind: libgfx_rust::MaskKind::Alpha,
         });
     }

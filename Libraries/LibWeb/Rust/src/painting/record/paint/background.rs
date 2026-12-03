@@ -410,6 +410,41 @@ fn paint_background_layers<O: Observer>(
             painted_mask_layer = true;
         }
 
+        if let Some(resource) = layer.mask_resource {
+            let bounds = resolved
+                .layered_mask_bounds
+                .expect("layered SVG masks have effect bounds");
+            let mut group = recorder.recorder.begin_isolated_group();
+            let area = crate::painting::svg_masking::mask_resource_area(recorder.source, paintable, resource)
+                .unwrap_or_default();
+            let source_rect = converter.enclosing_device_rect(area);
+            if !source_rect.is_empty() {
+                recorder
+                    .recorder
+                    .fill_rect(source_rect, libgfx_rust::Color(0xffffffff), ForceDarkRole::None);
+            }
+            recorder.recorder.begin_group_mask(&mut group);
+            recorder.recorder.fill_rect_with_compositing_and_blending_operator(
+                bounds,
+                libgfx_rust::Color(0),
+                CompositingAndBlendingOperator::Normal,
+                ForceDarkRole::None,
+            );
+            if !source_rect.is_empty() {
+                let clip = PendingInlineClip::intersecting_float_rect(unrounded_device_rect(converter, area));
+                recorder.record_with_inline_clips(&[clip], |recorder| {
+                    recorder.record_layered_svg_mask(paintable, resource, source_rect.to_float());
+                });
+            }
+            recorder.recorder.finish_isolated_group(
+                group,
+                bounds.to_float(),
+                compositing_and_blending_operator,
+                crate::painting::svg_masking::mask_resource_kind(recorder.source, resource),
+            );
+            continue;
+        }
+
         let mut layer_inline_clips = Vec::new();
         if !is_root_element && !layer.no_clip {
             if layer.clip_follows_corners {
@@ -434,13 +469,17 @@ fn paint_background_layers<O: Observer>(
             // within the layer's clip: the layer plays as an isolated group composited with the
             // operator, and the command's own clip bounds the erase. The group takes the layer's
             // inline clips as its own, so a rounded clip bounds the erase to the box's curve.
-            let clips_source_only = layer_erases_uncovered_destination && layer.clip_rect.is_some() && !layer.no_clip;
+            let clips_source_only = layer_erases_uncovered_destination
+                && (layer.clip_rect.is_some() || resolved.layered_mask_bounds.is_some())
+                && !layer.no_clip;
             let (group_clips, source_clips) = if clips_source_only {
                 (&[][..], layer_inline_clips.as_slice())
             } else {
                 (layer_inline_clips.as_slice(), &[][..])
             };
-            let composite_rect = if clips_source_only {
+            let composite_rect = if let Some(bounds) = resolved.layered_mask_bounds {
+                bounds.to_float()
+            } else if clips_source_only {
                 unrounded_device_rect(converter, background_rect)
             } else {
                 unshrunken_clip_float_rect

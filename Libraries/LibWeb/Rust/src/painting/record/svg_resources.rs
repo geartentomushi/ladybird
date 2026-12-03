@@ -193,6 +193,41 @@ impl<O: Observer> PaintRecorder<'_, O> {
         let Some(resource_box) = self.first_child_paintable_of_kind(target, resource_kind) else {
             return;
         };
+        self.record_svg_mask_or_clip_box(
+            target,
+            resource_box,
+            target_to_enclosing_space,
+            consumer_clip_rect,
+            draws_clip_path_geometry,
+            producer,
+        );
+    }
+
+    pub(crate) fn record_layered_svg_mask(
+        &mut self,
+        target: NodeSlotId,
+        resource_box: NodeSlotId,
+        clip_rect: FloatRect,
+    ) {
+        self.record_svg_mask_or_clip_box(
+            target,
+            resource_box,
+            AffineTransform::identity(),
+            clip_rect,
+            false,
+            "svg-mask",
+        );
+    }
+
+    fn record_svg_mask_or_clip_box(
+        &mut self,
+        target: NodeSlotId,
+        resource_box: NodeSlotId,
+        target_to_enclosing_space: AffineTransform,
+        consumer_clip_rect: FloatRect,
+        draws_clip_path_geometry: bool,
+        producer: &'static str,
+    ) {
         let content_units_object_bbox =
             crate::painting::paintable_geometry::committed_svg_resource_content_units_are_object_bounding_box(
                 self.source,
