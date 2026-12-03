@@ -22,6 +22,7 @@ use libgfx_rust::color::Color;
 use libgfx_rust::image_frame::{AlphaRowIndex, ImageFrameHandle};
 use libgfx_rust::path::{Path, PathProjection};
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, Weak};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -50,7 +51,7 @@ enum ContourProjection {
     Path(Arc<PathProjection>),
     Gradient {
         key: Arc<GradientContourKey>,
-        active: Option<Arc<PathProjection>>,
+        active: Option<Arc<TrackedGradientProjection>>,
     },
 }
 
@@ -65,10 +66,10 @@ impl PartialEq for ContourProjection {
 }
 
 impl ContourProjection {
-    fn active(&self) -> &Arc<PathProjection> {
+    fn active(&self) -> &PathProjection {
         match self {
             Self::Path(projection) => projection,
-            Self::Gradient { active, .. } => active.as_ref().expect("only active floats query their projection"),
+            Self::Gradient { active, .. } => &active.as_ref().expect("only active floats query their projection").path,
         }
     }
 }
@@ -100,7 +101,7 @@ impl Contour {
                         }
                         + active.as_ref().map_or(0, |projection| {
                             let shallow = sizer.arc_shallow(projection);
-                            shallow + if shallow == 0 { 0 } else { projection.heap_size() }
+                            shallow + if shallow == 0 { 0 } else { projection.path.heap_size() }
                         })
                 }
             },
@@ -147,7 +148,7 @@ impl Shape {
 
     fn with_gradient_projection(
         &self,
-        active: impl FnOnce(&Arc<GradientContourKey>) -> Option<Arc<PathProjection>>,
+        active: impl FnOnce(&Arc<GradientContourKey>) -> Option<Arc<TrackedGradientProjection>>,
         was_active: bool,
     ) -> Self {
         let Some(Contour::Path {
@@ -176,6 +177,23 @@ impl Shape {
         }
     }
 
+    pub(super) fn has_gradient_projection(&self) -> bool {
+        matches!(
+            self.contour.as_deref(),
+            Some(Contour::Path {
+                projection: ContourProjection::Gradient { .. },
+                ..
+            })
+        )
+    }
+
+    pub(super) fn reaches_line(&self, start: CssPixels, end: CssPixels) -> bool {
+        self.bounds.width >= CssPixels::default()
+            && self.bounds.height > CssPixels::default()
+            && start < self.bounds.bottom()
+            && (end > self.bounds.y || (start >= end && end == self.bounds.y))
+    }
+
     pub(super) fn heap_size(&self, sizer: &mut crate::heap_size::HeapSizer) -> usize {
         let Some(contour) = self.contour.as_ref() else {
             return 0;
@@ -194,12 +212,7 @@ impl Shape {
     ) -> Option<(CssPixels, CssPixels)> {
         let contour = self.contour.as_deref()?;
         let bounds = self.bounds;
-        if bounds.width < CssPixels::default()
-            || bounds.height <= CssPixels::default()
-            || block_end < bounds.y
-            || (block_end == bounds.y && block_end > block_start)
-            || block_start >= bounds.bottom()
-        {
+        if !self.reaches_line(block_start, block_end) {
             return None;
         }
         let start = block_start.max(bounds.y) - bounds.y;
@@ -328,13 +341,14 @@ mod tests {
 
     #[test]
     fn identical_gradient_contents_share_projection_only_within_the_same_memo_scope() {
-        let key = || GradientContourKey {
+        let key = |color| GradientContourKey {
             geometry: GradientGeometryKey::Linear([90.0_f32, 0.0, 0.1].map(f32::to_bits)),
             repeating: true,
-            stops: Box::new([
-                (0.0_f32.to_bits(), Color::from_rgb(0, 0, 0)),
-                (1.0_f32.to_bits(), Color::TRANSPARENT),
-            ]),
+            stops: GradientContourKey::alpha_stops(&ColorStops {
+                colors: vec![color, Color::TRANSPARENT],
+                positions: vec![0.0, 1.0],
+                repeating: true,
+            }),
             size: [6400, 6400],
             threshold: 0.0_f64.to_bits(),
             margin: 0,
@@ -344,7 +358,7 @@ mod tests {
         let build = || {
             let mut path = Path::default();
             append_polygon(&mut path, &[[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]);
-            Ok(PathProjection::new(&path, WindingRule::Nonzero, 0.0, 1.0).map(Arc::new))
+            Ok(PathProjection::new(&path, WindingRule::Nonzero, 0.0, 1.0))
         };
 
         let arena = super::super::layout_node_arena::LayoutNodeArena::new();
@@ -353,19 +367,21 @@ mod tests {
         let pass = super::super::LayoutPass::for_test(&arena, &scratch, &host_findings);
         let first = pass
             .gradient_contours()
-            .projection(Arc::new(key()), build)
+            .projection(Arc::new(key(Color::from_rgb(0, 0, 0))), build)
             .ok()
             .flatten()
             .unwrap();
         let identical = pass
             .gradient_contours()
-            .projection(Arc::new(key()), || panic!("identical inputs should not build again"))
+            .projection(Arc::new(key(Color::from_rgb(255, 0, 0))), || {
+                panic!("identical alpha should not build again")
+            })
             .ok()
             .flatten()
             .unwrap();
         assert!(Arc::ptr_eq(&first, &identical));
 
-        let mut changed = key();
+        let mut changed = key(Color::from_rgb(0, 0, 0));
         changed.size[0] += 64;
         let changed = pass
             .gradient_contours()
@@ -378,7 +394,7 @@ mod tests {
         pass.lay_out_discarded_run(|discarded| {
             let cold = discarded
                 .gradient_contours()
-                .projection(Arc::new(key()), build)
+                .projection(Arc::new(key(Color::from_rgb(0, 0, 0))), build)
                 .ok()
                 .flatten()
                 .unwrap();
@@ -396,10 +412,10 @@ mod tests {
             geometry: GradientGeometryKey::Linear([90.0_f32, 0.0, 0.5].map(f32::to_bits)),
             repeating: true,
             stops: Box::new([
-                (0.0_f32.to_bits(), Color::from_rgb(0, 0, 0)),
-                (0.5_f32.to_bits(), Color::from_rgb(0, 0, 0)),
-                (0.5_f32.to_bits(), Color::TRANSPARENT),
-                (1.0_f32.to_bits(), Color::TRANSPARENT),
+                (0.0_f32.to_bits(), 255),
+                (0.5_f32.to_bits(), 255),
+                (0.5_f32.to_bits(), 0),
+                (1.0_f32.to_bits(), 0),
             ]),
             size: [6400, 6400],
             threshold: 0.0_f64.to_bits(),
@@ -415,10 +431,12 @@ mod tests {
         let weak = Arc::downgrade(&projection);
         let size = CssPixels::from_integer(100);
         let shape = shape_from_projection(
-            Some(projection),
+            ContourProjection::Gradient {
+                key,
+                active: Some(projection),
+            },
             CssPixelRect::default(),
             CssPixelRect::new(CssPixels::default(), CssPixels::default(), size, size),
-            Some(key),
         );
         let edges = shape.contour_inline_edges(CssPixels::default(), size);
         assert!(edges.is_some());
@@ -644,7 +662,7 @@ fn raster_retry_boundaries(position: f64, margin: f64) -> [CssPixels; 3] {
 struct GradientContourKey {
     geometry: GradientGeometryKey,
     repeating: bool,
-    stops: Box<[(u32, Color)]>,
+    stops: Box<[(u32, u8)]>,
     size: [i32; 2],
     threshold: u64,
     margin: i32,
@@ -660,12 +678,21 @@ enum GradientGeometryKey {
 }
 
 impl GradientContourKey {
+    fn alpha_stops(stops: &ColorStops) -> Box<[(u32, u8)]> {
+        stops
+            .positions
+            .iter()
+            .zip(&stops.colors)
+            .map(|(position, color)| (position.to_bits(), color.alpha()))
+            .collect()
+    }
+
     fn projection(self: &Arc<Self>, pass: super::LayoutPass<'_>) -> GradientProjection {
         pass.gradient_contours().projection(self.clone(), || {
             let (positions, colors) = self
                 .stops
                 .iter()
-                .map(|&(bits, color)| (f32::from_bits(bits), color))
+                .map(|&(bits, alpha)| (f32::from_bits(bits), Color::from_rgba(0, 0, 0, alpha)))
                 .unzip();
             let stops = ColorStops {
                 positions,
@@ -695,8 +722,7 @@ impl GradientContourKey {
                 f64::NEG_INFINITY,
                 f64::INFINITY,
                 margin.to_double(),
-            )
-            .map(Arc::new))
+            ))
         })
     }
 }
@@ -728,20 +754,41 @@ fn gradient_parameters(gradient: &ResolvedGradientPaint) -> (GradientGeometryKey
     }
 }
 
-type GradientProjection = Result<Option<Arc<PathProjection>>, OverBudget>;
-type GradientContour = Arc<Mutex<Weak<PathProjection>>>;
+#[derive(Debug, Default)]
+struct GradientProjectionCounts {
+    live: AtomicUsize,
+    peak: AtomicUsize,
+}
+
+#[derive(Debug)]
+struct TrackedGradientProjection {
+    path: PathProjection,
+    counts: Arc<GradientProjectionCounts>,
+}
+
+impl Drop for TrackedGradientProjection {
+    fn drop(&mut self) {
+        self.counts.live.fetch_sub(1, Relaxed);
+    }
+}
+
+type GradientProjection = Result<Option<Arc<TrackedGradientProjection>>, OverBudget>;
+type GradientContour = Arc<Mutex<Weak<TrackedGradientProjection>>>;
 
 #[derive(Default)]
-pub(super) struct GradientContours(Mutex<HashMap<Arc<GradientContourKey>, GradientContour>>);
+pub(super) struct GradientContours {
+    entries: Mutex<HashMap<Arc<GradientContourKey>, GradientContour>>,
+    counts: Arc<GradientProjectionCounts>,
+}
 
 impl GradientContours {
     fn projection(
         &self,
         key: Arc<GradientContourKey>,
-        build: impl FnOnce() -> GradientProjection,
+        build: impl FnOnce() -> Result<Option<PathProjection>, OverBudget>,
     ) -> GradientProjection {
         let entry = {
-            let mut entries = self.0.lock().unwrap();
+            let mut entries = self.entries.lock().unwrap();
             if entries.len() == entries.capacity() {
                 entries.retain(|_, entry| Arc::strong_count(entry) > 1 || entry.lock().unwrap().strong_count() > 0);
                 if entries.len() > entries.capacity() / 2 {
@@ -755,21 +802,25 @@ impl GradientContours {
         if let Some(projection) = cached.upgrade() {
             return Ok(Some(projection));
         }
-        let result = build()?;
+        let result = build()?.map(|path| {
+            let live = self.counts.live.fetch_add(1, Relaxed) + 1;
+            self.counts.peak.fetch_max(live, Relaxed);
+            Arc::new(TrackedGradientProjection {
+                path,
+                counts: self.counts.clone(),
+            })
+        });
         if let Some(projection) = &result {
             *cached = Arc::downgrade(projection);
         }
         Ok(result)
     }
 
-    pub(super) fn clear_and_count_live(&mut self) -> usize {
-        let entries = self.0.get_mut().unwrap();
-        let live = entries
-            .values()
-            .filter(|entry| entry.lock().unwrap().strong_count() > 0)
-            .count();
-        entries.clear();
-        live
+    pub(super) fn clear_and_count(&mut self) -> (usize, usize) {
+        let live = self.counts.live.load(Relaxed);
+        let peak = self.counts.peak.swap(live, Relaxed);
+        self.entries.get_mut().unwrap().clear();
+        (live, peak)
     }
 }
 
@@ -819,12 +870,7 @@ pub(super) fn resolve_gradient_shape(
     let key = Arc::new(GradientContourKey {
         geometry,
         repeating: stops.repeating,
-        stops: stops
-            .positions
-            .iter()
-            .zip(&stops.colors)
-            .map(|(position, color)| (position.to_bits(), *color))
-            .collect(),
+        stops: GradientContourKey::alpha_stops(stops),
         size: [inline.raw_value(), block.raw_value()],
         threshold: threshold.to_bits(),
         margin: shape_margin.raw_value(),
@@ -832,11 +878,16 @@ pub(super) fn resolve_gradient_shape(
         is_left_float,
     });
     let projection = key.projection(pass).ok()?;
+    let Some(projection) = projection else {
+        return Some(Shape::empty());
+    };
     Some(shape_from_projection(
-        projection,
+        ContourProjection::Gradient {
+            key,
+            active: Some(projection),
+        },
         CssPixelRect::default(),
         margin_box,
-        Some(key),
     ))
 }
 
@@ -1464,19 +1515,17 @@ fn resolve_path_contour(
         shape_margin.to_double(),
     )
     .map(Arc::new);
-    shape_from_projection(projection, reference_rect, margin_box, None)
+    projection.map_or_else(Shape::empty, |projection| {
+        shape_from_projection(ContourProjection::Path(projection), reference_rect, margin_box)
+    })
 }
 
 fn shape_from_projection(
-    projection: Option<Arc<PathProjection>>,
+    projection: ContourProjection,
     reference_rect: CssPixelRect,
     margin_box: CssPixelRect,
-    gradient: Option<Arc<GradientContourKey>>,
 ) -> Shape {
-    let Some(projection) = projection else {
-        return Shape::empty();
-    };
-    let [left, top, right, bottom] = projection.bounds();
+    let [left, top, right, bottom] = projection.active().bounds();
     let left = CssPixels::nearest_value_for(left + reference_rect.x.to_double()).max(margin_box.x);
     let top = CssPixels::nearest_value_for(top + reference_rect.y.to_double()).max(margin_box.y);
     let right = CssPixels::nearest_value_for(right + reference_rect.x.to_double()).min(margin_box.right());
@@ -1490,13 +1539,7 @@ fn shape_from_projection(
     Shape {
         bounds,
         contour: Some(Arc::new(Contour::Path {
-            projection: match gradient {
-                Some(key) => ContourProjection::Gradient {
-                    key,
-                    active: Some(projection),
-                },
-                None => ContourProjection::Path(projection),
-            },
+            projection,
             inline_clip_from_origin: [margin_box.x - reference_rect.x, margin_box.right() - reference_rect.x],
             inline_origin_from_bounds,
             block_origin_from_bounds,

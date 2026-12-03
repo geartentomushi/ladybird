@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<script src="include.js"></script>
+<style>
+    main { display: flow-root; width: 1000px; font: 16px/20px monospace; }
+    section { clear: left; }
+    i {
+        float: left;
+        width: 1000px;
+        shape-outside: repeating-linear-gradient(to right, black 0 1px, transparent 1px 2px);
+    }
+    b { display: inline-block; width: 1px; height: 20px; vertical-align: top; }
+</style>
+<script>
+    test(() => {
+        const root = document.createElement("main");
+        for (let n = 0; n < 2000; ++n) {
+            const block = document.createElement("section");
+            block.innerHTML = "<i></i><b></b>";
+            block.firstChild.style.height = `${20 + n / 64}px`;
+            root.append(block);
+        }
+        document.body.append(root);
+        const left = root.getBoundingClientRect().left;
+        const wrapped = Array.from(root.children).filter(block => {
+            const box = block.firstChild.getBoundingClientRect();
+            const line = block.lastChild.getBoundingClientRect();
+            return line.left - left === 999 && line.top === box.top;
+        }).length;
+        println(`Stacked gradient floats wrapped: ${wrapped}`);
+        const { peakLiveGradientProjections } = internals.layoutMemoryReport();
+        println(`Peak live gradient projections bounded: ${peakLiveGradientProjections > 0 && peakLiveGradientProjections <= 4}`);
+    });
+</script>

@@ -1,0 +1,2 @@
+Stacked gradient floats wrapped: 2000
+Peak live gradient projections bounded: true

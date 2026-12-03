@@ -1344,6 +1344,7 @@ pub(crate) struct BlockFormattingContext<'pass> {
     deferred_float_sides: Cell<u8>,
     bands: RefCell<SmallVec<[FloatBand; 4]>>,
     line_wrap_bands: RefCell<Option<Box<LineWrapBands>>>,
+    active_gradient_shapes: RefCell<HashMap<usize, float_shape::Shape>>,
     lowest_left_margin_edge: Cell<Option<CssPixels>>,
     lowest_right_margin_edge: Cell<Option<CssPixels>>,
     lowest_floating_descendant_bottom_margin_edge: Cell<Option<CssPixels>>,
@@ -1561,6 +1562,7 @@ impl<'pass> BlockFormattingContext<'pass> {
             deferred_float_sides: Cell::new(0),
             bands: RefCell::new(smallvec![FloatBand::above_every_float()]),
             line_wrap_bands: RefCell::new(None),
+            active_gradient_shapes: RefCell::new(HashMap::default()),
             lowest_left_margin_edge: Cell::new(None),
             lowest_right_margin_edge: Cell::new(None),
             lowest_floating_descendant_bottom_margin_edge: Cell::new(None),
@@ -2790,7 +2792,15 @@ impl<'pass> BlockFormattingContext<'pass> {
                 .iter()
                 .filter_map(|&index| {
                     let (_, shape) = self.positioned_contour(&floats[index]);
-                    shape.next_path_boundary_after(block_offset_in_root)
+                    if block_offset_in_root < shape.bounds.y {
+                        return Some(shape.bounds.y);
+                    }
+                    if block_offset_in_root >= shape.bounds.bottom() {
+                        return None;
+                    }
+                    shape
+                        .with_active_projection(self.run.pass)
+                        .next_path_boundary_after(block_offset_in_root)
                 })
                 .chain(next_band)
                 .min()
@@ -2814,9 +2824,11 @@ impl<'pass> BlockFormattingContext<'pass> {
             .contour_float_indices_after(start, self.margin_states.borrow().len() == 1)
             .any(|index| {
                 let (_, shape) = self.positioned_contour(&floats[index]);
-                (shape.rounded_retry_boundaries().is_some() || shape.next_path_boundary_after(start).is_some())
-                    && shape.bounds.y < end
+                shape.bounds.y < end
                     && shape.bounds.bottom() > start
+                    && (shape.has_gradient_projection()
+                        || shape.rounded_retry_boundaries().is_some()
+                        || shape.next_path_boundary_after(start).is_some())
             })
     }
 
@@ -2919,8 +2931,32 @@ impl<'pass> BlockFormattingContext<'pass> {
         let block_end = box_in_root_rect.y + block_end_in_box;
         self.note_float_read_from(block_start);
         let mut band = Self::merge_bands(&bands.bands, block_start, block_end);
+        let floats = self.floats.borrow();
+        let mut gradient_shapes = self.active_gradient_shapes.borrow_mut();
+        gradient_shapes.retain(|&index, _| {
+            self.positioned_contour(&floats[index])
+                .1
+                .reaches_line(block_start, block_end)
+        });
         if bands.shaped_margin_box_block_end > block_start && !bands.contour_floats_by_block_end.is_empty() {
-            let floats = self.floats.borrow();
+            let mut positioned_shape = |index: usize| {
+                let (side, shape) = self.positioned_contour(&floats[index]);
+                if !shape.has_gradient_projection() {
+                    return Some((side, shape));
+                }
+                shape.reaches_line(block_start, block_end).then(|| {
+                    let active = gradient_shapes.entry(index).or_insert_with(|| {
+                        floats[index]
+                            .line_wrap_shape_in_root_coordinate_space
+                            .as_ref()
+                            .unwrap()
+                            .with_active_projection(self.run.pass)
+                    });
+                    let adjustment =
+                        self.block_offset_adjustment_from_pending_ancestor_block_start_margins(floats[index].box_);
+                    (side, active.translated(CssPixels::default(), adjustment))
+                })
+            };
             let in_root_margin_state = self.margin_states.borrow().len() == 1;
             let mut active = bands.contour_float_indices_after(block_start, in_root_margin_state);
             'extents: for (side, curves) in [FloatSide::Left, FloatSide::Right]
@@ -2945,12 +2981,13 @@ impl<'pass> BlockFormattingContext<'pass> {
                             block_end,
                             bands
                                 .contour_float_indices_after(block_start, in_root_margin_state)
-                                .map(|index| self.positioned_contour(&floats[index])),
+                                .filter_map(&mut positioned_shape),
                         );
                         break 'extents;
                     }
-                    let (_, shape) = self.positioned_contour(&floats[index]);
-                    if let Some((left, right)) = shape.contour_inline_edges(block_start, block_end) {
+                    if let Some((_, shape)) = positioned_shape(index)
+                        && let Some((left, right)) = shape.contour_inline_edges(block_start, block_end)
+                    {
                         let edge = if side == FloatSide::Left {
                             right
                         } else {
@@ -2986,7 +3023,11 @@ impl<'pass> BlockFormattingContext<'pass> {
         contours: impl Iterator<Item = (FloatSide, float_shape::Shape)>,
     ) {
         for (side, shape) in contours {
-            if let Some((left, right)) = shape.contour_inline_edges(block_start, block_end) {
+            if shape.reaches_line(block_start, block_end)
+                && let Some((left, right)) = shape
+                    .with_active_projection(self.run.pass)
+                    .contour_inline_edges(block_start, block_end)
+            {
                 if side == FloatSide::Left {
                     band.left_intrusion = band.left_intrusion.max(Some(right));
                 } else {
@@ -3165,6 +3206,7 @@ impl<'pass> BlockFormattingContext<'pass> {
     }
 
     fn rebuild_float_bands(&self) {
+        self.active_gradient_shapes.borrow_mut().clear();
         {
             let mut bands = self.bands.borrow_mut();
             bands.clear();
@@ -6204,14 +6246,10 @@ impl<'pass> BlockFormattingContext<'pass> {
                 .floats_placed_by_contents
                 .iter()
                 .map(|floating_box| {
-                    let mut floating_box = floating_box.translated(
+                    floating_box.translated(
                         containing_block_position_in_root.x + content_offset.x,
                         containing_block_position_in_root.y + content_offset.y,
-                    );
-                    if let Some(shape) = &mut floating_box.line_wrap_shape_in_root_coordinate_space {
-                        *shape = shape.with_active_projection(self.run.pass);
-                    }
-                    floating_box
+                    )
                 })
                 .collect(),
         );
@@ -8690,6 +8728,7 @@ impl<'pass> BlockFormattingContext<'pass> {
     /// Takes out the floats added and restores the margins committed to find where lines break since `state` was the
     /// state of this context.
     pub(crate) fn restore_state_after_finding_line_breaks(&self, state: StateBeforeFindingLineBreaks) {
+        self.active_gradient_shapes.borrow_mut().clear();
         *self.margin_state_mut() = state.margin_state;
         self.deferred_float_sides.set(state.deferred_float_sides);
         if self.floating_box_count() == state.float_count {
@@ -8919,6 +8958,19 @@ impl<'pass> BlockFormattingContext<'pass> {
                 });
         }
         let float_index = self.floating_box_count();
+        if let Some(shape) = &mut floating_box.line_wrap_shape_in_root_coordinate_space
+            && shape.has_gradient_projection()
+        {
+            let floats = self.floats.borrow();
+            let mut active = self.active_gradient_shapes.borrow_mut();
+            active.retain(|&index, _| {
+                self.positioned_contour(&floats[index])
+                    .1
+                    .reaches_line(placement.block_start, placement.block_start)
+            });
+            active.insert(float_index, shape.clone());
+            *shape = shape.without_active_projection();
+        }
         self.add_float_to_bands(float_index, &floating_box);
         self.floats.borrow_mut().push(floating_box.clone());
         (floating_box, content_block_offset)
