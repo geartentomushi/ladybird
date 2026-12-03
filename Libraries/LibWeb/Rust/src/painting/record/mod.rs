@@ -804,6 +804,7 @@ impl<O: Observer> PaintRecorder<'_, O> {
             root_transform_bits: root_transform.values.map(f32::to_bits),
             tile_surface_size_bits: [tile_surface_rect.width.to_bits(), tile_surface_rect.height.to_bits()],
             force_dark: self.recorder.force_dark_settings().is_some(),
+            record_first_local_masks_only: self.record_first_local_masks_only,
         };
         if let Some((records, draws_vector_image_placeholders)) = self.scratch.pattern_tile_records.get(&key) {
             self.run_draws_vector_image_placeholders |= *draws_vector_image_placeholders;
@@ -835,4 +836,5 @@ struct PatternTileKey {
     // A tile recorded inside a mask, where force dark is suspended, has authored colors, which a tile on the page
     // can't reuse.
     force_dark: bool,
+    record_first_local_masks_only: bool,
 }
