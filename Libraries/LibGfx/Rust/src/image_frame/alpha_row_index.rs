@@ -6,13 +6,13 @@
 
 use std::ops::Range;
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug)]
 struct RowBand {
     end: usize,
     run_end: usize,
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug)]
 pub struct AlphaRowIndex {
     dimensions: [usize; 2],
     bands: Vec<RowBand>,

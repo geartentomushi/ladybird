@@ -273,7 +273,7 @@ mod tests {
     }
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug)]
 struct RasterContour {
     index: Arc<AlphaRowIndex>,
     size: [f64; 2],
@@ -282,6 +282,18 @@ struct RasterContour {
     clip: [f64; 2],
     margin: CssPixels,
     origin_from_bounds: [CssPixels; 2],
+}
+
+impl PartialEq for RasterContour {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.index, &other.index)
+            && self.size == other.size
+            && self.scale == other.scale
+            && self.reversed == other.reversed
+            && self.clip == other.clip
+            && self.margin == other.margin
+            && self.origin_from_bounds == other.origin_from_bounds
+    }
 }
 
 impl RasterContour {
