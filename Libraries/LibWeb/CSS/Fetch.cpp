@@ -162,7 +162,7 @@ GC::Ptr<Fetch::Infrastructure::FetchController> fetch_a_style_resource(StyleReso
 }
 
 // https://drafts.csswg.org/css-images-4/#fetch-an-external-image-for-a-stylesheet
-GC::Ptr<HTML::SharedResourceRequest> fetch_an_external_image_for_a_stylesheet(StyleResourceURL const& url_value, RuleOrDeclaration declaration, DOM::Document& document, CorsMode cors_mode)
+GC::Ptr<HTML::SharedResourceRequest> fetch_an_external_image_for_a_stylesheet(StyleResourceURL const& url_value, RuleOrDeclaration declaration, DOM::Document& document, CorsMode cors_mode, bool apply_image_orientation)
 {
     if (!ResourceLoader::is_initialized())
         return {};
@@ -184,7 +184,7 @@ GC::Ptr<HTML::SharedResourceRequest> fetch_an_external_image_for_a_stylesheet(St
     if (cors_mode == CorsMode::Cors)
         request->set_credentials_mode(Fetch::Infrastructure::Request::CredentialsMode::SameOrigin);
 
-    auto shared_resource_request = HTML::SharedResourceRequest::get_or_create(document, *request);
+    auto shared_resource_request = HTML::SharedResourceRequest::get_or_create(document, *request, apply_image_orientation);
 
     // NB: A stylesheet's image waits for the fetch without callbacks, or adds them only once the fetch has started,
     //     including a fetch that another user already started.

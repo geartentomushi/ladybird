@@ -89,7 +89,7 @@ ErrorOr<void> PNGLoadingContext::read_image_info(ImageDecoders::FFI::PNGImageInf
     return {};
 }
 
-ErrorOr<NonnullOwnPtr<ImageDecoderPlugin>> PNGImageDecoderPlugin::create(ReadonlyBytes bytes)
+ErrorOr<NonnullOwnPtr<ImageDecoderPlugin>> PNGImageDecoderPlugin::create(ReadonlyBytes bytes, bool apply_exif_orientation)
 {
     auto decoder = adopt_own(*new PNGImageDecoderPlugin);
     auto& context = *decoder->m_context;
@@ -109,7 +109,7 @@ ErrorOr<NonnullOwnPtr<ImageDecoderPlugin>> PNGImageDecoderPlugin::create(Readonl
         return decoder;
     }
 
-    if (context.exif_metadata)
+    if (apply_exif_orientation && context.exif_metadata)
         TRY(context.apply_exif_orientation());
     return decoder;
 }

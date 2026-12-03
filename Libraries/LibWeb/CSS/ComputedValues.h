@@ -594,6 +594,7 @@ public:
             return style_value->as_cursor();
         }
         PreferredColorScheme color_scheme_value() const { return static_cast<PreferredColorScheme>(color_scheme); }
+        bool apply_image_orientation() const { return static_cast<ImageOrientation>(image_orientation) == ImageOrientation::FromImage; }
         ReadonlySpan<Utf16FlyString> color_schemes_span() const
         {
             static_assert(sizeof(Utf16FlyString) == sizeof(size_t));

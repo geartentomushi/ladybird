@@ -18,14 +18,14 @@
 namespace Web::CSS {
 
 // NB: Identifies the image request of a url() value. Besides the URL, this holds the values of the URL request
-//     modifiers and the effective cross-origin setting of the request. Only
-//     url() values with the same key share an ImageStyleValueResource, so that each of them gets the checks for its
-//     own kind of request.
+//     modifiers, the effective cross-origin setting, and the requested image orientation. Only url() values with
+//     the same key share an ImageStyleValueResource.
 struct ImageStyleValueResourceKey {
     ::URL::URL url;
     Optional<CrossOriginModifierValue> cross_origin;
     Optional<Utf16FlyString> integrity;
     Optional<ReferrerPolicyModifierValue> referrer_policy;
+    bool apply_image_orientation { true };
 
     static ImageStyleValueResourceKey create(::URL::URL url, URL const& url_value)
     {
@@ -48,7 +48,7 @@ struct ImageStyleValueResourceKey {
         return key;
     }
 
-    bool has_request_url_modifiers() const { return cross_origin.has_value() || integrity.has_value() || referrer_policy.has_value(); }
+    bool needs_extended_key() const { return !apply_image_orientation || cross_origin.has_value() || integrity.has_value() || referrer_policy.has_value(); }
 
     bool operator==(ImageStyleValueResourceKey const&) const = default;
 };
@@ -63,7 +63,7 @@ struct AK::Traits<Web::CSS::ImageStyleValueResourceKey> : public AK::DefaultTrai
         hash = pair_int_hash(hash, key.cross_origin.has_value() ? to_underlying(*key.cross_origin) + 1 : 0);
         hash = pair_int_hash(hash, key.integrity.has_value() ? key.integrity->hash() : 0);
         hash = pair_int_hash(hash, key.referrer_policy.has_value() ? to_underlying(*key.referrer_policy) + 1 : 0);
-        return hash;
+        return pair_int_hash(hash, key.apply_image_orientation);
     }
 };
 

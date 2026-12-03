@@ -59,9 +59,9 @@ public:
         m_layout_node = nullptr;
     }
 
-    static NonnullOwnPtr<GeneratedContentImageProvider> create(DOM::Document& document, NonnullRefPtr<CSS::AbstractImageStyleValue> image)
+    static NonnullOwnPtr<GeneratedContentImageProvider> create(DOM::Document& document, NonnullRefPtr<CSS::AbstractImageStyleValue> image, bool apply_image_orientation)
     {
-        return adopt_own(*new GeneratedContentImageProvider(document, move(image)));
+        return adopt_own(*new GeneratedContentImageProvider(document, move(image), apply_image_orientation));
     }
 
     void set_layout_node(Layout::Node& layout_node)
@@ -86,8 +86,8 @@ private:
     public:
         AK_ALLOC_WITH_KMALLOC;
 
-        ImageClient(GeneratedContentImageProvider const& owner, DOM::Document& document, CSS::ImageStyleValue const& image)
-            : CSS::ImageStyleValue::Client(document, image)
+        ImageClient(GeneratedContentImageProvider const& owner, DOM::Document& document, CSS::ImageStyleValue const& image, bool apply_image_orientation)
+            : CSS::ImageStyleValue::Client(document, image, CSS::CorsMode::NoCors, apply_image_orientation)
             , m_owner(owner)
         {
         }
@@ -110,11 +110,11 @@ private:
         GeneratedContentImageProvider const& m_owner;
     };
 
-    GeneratedContentImageProvider(DOM::Document& document, NonnullRefPtr<CSS::AbstractImageStyleValue> image)
+    GeneratedContentImageProvider(DOM::Document& document, NonnullRefPtr<CSS::AbstractImageStyleValue> image, bool apply_image_orientation)
         : m_image(move(image))
     {
         if (auto const* image = m_image->selected_image_style_value())
-            m_image_client = make<ImageClient>(*this, document, *image);
+            m_image_client = make<ImageClient>(*this, document, *image, apply_image_orientation);
     }
 
     // The box's replaced content facts are derived from the natural size of the image it shows, which the provider
@@ -150,8 +150,9 @@ private:
 static void attach_owned_image_provider(Box& image_box, CSS::AbstractImageStyleValue& image)
 {
     auto& document = image_box.document();
-    image.load_any_resources(document);
-    auto image_provider = GeneratedContentImageProvider::create(document, image);
+    auto apply_image_orientation = image_box.style_group<CSS::ComputedValues::InheritedUIValues>().apply_image_orientation();
+    image.load_any_resources(document, CSS::CorsMode::NoCors, apply_image_orientation);
+    auto image_provider = GeneratedContentImageProvider::create(document, image, apply_image_orientation);
     auto& image_provider_ref = *image_provider;
     image_box.set_owned_image_provider(move(image_provider));
     image_provider_ref.set_layout_node(image_box);

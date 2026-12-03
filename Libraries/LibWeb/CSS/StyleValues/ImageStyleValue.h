@@ -65,7 +65,7 @@ public:
         friend class ImageStyleValue;
 
     public:
-        Client(DOM::Document&, ImageStyleValue const&, CorsMode = CorsMode::NoCors);
+        Client(DOM::Document&, ImageStyleValue const&, CorsMode = CorsMode::NoCors, bool apply_image_orientation = true);
         virtual ~Client();
         virtual void image_style_value_did_update(ImageStyleValue&) = 0;
 
@@ -86,7 +86,7 @@ public:
     static ValueComparingNonnullRefPtr<ImageStyleValue const> adopt_rust_style_value_data(StyleValueFFI::StyleValueData const*);
     virtual ~ImageStyleValue() override;
 
-    virtual void load_any_resources(DOM::Document&, CorsMode) override;
+    virtual void load_any_resources(DOM::Document&, CorsMode, bool apply_image_orientation) override;
 
     virtual bool is_paintable(GC::Ptr<HTML::DecodedImageData> decoded_image_data) const override { return !!decoded_image_data; }
 
@@ -97,14 +97,14 @@ private:
     ImageStyleValue(URL const&, Optional<::URL::URL> style_resource_base_url = {});
     explicit ImageStyleValue(StyleValueFFI::StyleValueData const*);
 
-    void register_client(Client&, CorsMode) const;
+    void register_client(Client&, CorsMode, bool apply_image_orientation) const;
     void unregister_client(Client&) const;
     void notify_clients_did_update() const;
     void update_style_sheet_resource_context(StyleSheetState const&);
-    GC::Ptr<HTML::SharedResourceRequest> fetch_image(DOM::Document&, CorsMode) const;
+    GC::Ptr<HTML::SharedResourceRequest> fetch_image(DOM::Document&, CorsMode, bool apply_image_orientation) const;
     static CorsMode effective_cors_mode(DOM::Document const&, ::URL::URL const&, CorsMode);
     Optional<::URL::URL> resolved_url(DOM::Document const&) const;
-    Optional<ImageStyleValueResourceKey> resource_key(DOM::Document const&, CorsMode) const;
+    Optional<ImageStyleValueResourceKey> resource_key(DOM::Document const&, CorsMode, bool apply_image_orientation) const;
     ::URL::URL style_resource_base_url(DOM::Document const&) const;
 
     // NB: StyleValue dispatches operations by type tag, so it may call private impls.

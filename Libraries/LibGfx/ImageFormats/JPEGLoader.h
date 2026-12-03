@@ -15,7 +15,7 @@ struct JPEGLoadingContext;
 class JPEGImageDecoderPlugin : public ImageDecoderPlugin {
 public:
     static bool sniff(ReadonlyBytes);
-    static ErrorOr<NonnullOwnPtr<ImageDecoderPlugin>> create(ReadonlyBytes);
+    static ErrorOr<NonnullOwnPtr<ImageDecoderPlugin>> create(ReadonlyBytes, bool apply_exif_orientation = true);
 
     virtual ~JPEGImageDecoderPlugin() override;
     virtual IntSize size() override;

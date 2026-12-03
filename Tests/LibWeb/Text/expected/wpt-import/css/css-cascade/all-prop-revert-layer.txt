@@ -1,8 +1,8 @@
 Harness status: OK
 
-Found 356 tests
+Found 357 tests
 
-356 Pass
+357 Pass
 Pass	accent-color
 Pass	border-collapse
 Pass	border-spacing
@@ -46,6 +46,7 @@ Pass	font-width
 Pass	forced-color-adjust
 Pass	hyphenate-character
 Pass	hyphens
+Pass	image-orientation
 Pass	image-rendering
 Pass	letter-spacing
 Pass	line-break

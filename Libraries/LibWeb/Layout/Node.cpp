@@ -239,7 +239,7 @@ NodeWithStyle::NodeWithStyle(DOM::Document& document, BindToPreparedArenaSlot bi
 }
 
 NodeWithStyle::ImageObserver::ImageObserver(NodeWithStyle& owner, NonnullRefPtr<CSS::ImageStyleValue const> image, CSS::CorsMode cors_mode)
-    : CSS::ImageStyleValue::Client(owner.document(), *image, cors_mode)
+    : CSS::ImageStyleValue::Client(owner.document(), *image, cors_mode, owner.style_group<CSS::ComputedValues::InheritedUIValues>().apply_image_orientation())
     , m_owner(owner)
     , m_image(move(image))
 {
@@ -485,9 +485,10 @@ void NodeWithStyle::attach_style_resources(CSS::StyleRecordID style_record, Pain
         return;
     }
 
+    auto apply_image_orientation = style_group<CSS::ComputedValues::InheritedUIValues>().apply_image_orientation();
     auto load_image = [&](CSS::AbstractImageStyleValue const* image, CSS::CorsMode cors_mode = CSS::CorsMode::NoCors) {
         if (image)
-            const_cast<CSS::AbstractImageStyleValue&>(*image).load_any_resources(document(), cors_mode);
+            const_cast<CSS::AbstractImageStyleValue&>(*image).load_any_resources(document(), cors_mode, apply_image_orientation);
     };
 
     for (auto const& image : background_images())

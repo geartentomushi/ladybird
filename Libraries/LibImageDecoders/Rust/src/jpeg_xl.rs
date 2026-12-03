@@ -14,6 +14,7 @@ use std::ffi::c_void;
 pub struct JPEGXLImageInfo {
     pub width: usize,
     pub height: usize,
+    pub orientation: u8,
     pub is_animated: bool,
     pub alpha_premultiplied: bool,
     pub loop_count: u32,
@@ -87,6 +88,7 @@ pub unsafe extern "C" fn jpegxl_rust_decoder_new(
         *out_info = JPEGXLImageInfo {
             width: basic_info.size.0,
             height: basic_info.size.1,
+            orientation: basic_info.orientation as u8,
             is_animated: basic_info.animation.is_some(),
             alpha_premultiplied,
             loop_count: basic_info.animation.as_ref().map_or(0, |animation| animation.num_loops),

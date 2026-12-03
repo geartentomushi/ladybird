@@ -1,8 +1,8 @@
 Harness status: OK
 
-Found 365 tests
+Found 368 tests
 
-346 Pass
+349 Pass
 19 Fail
 Pass	Setup
 Pass	alignment-baseline (type: discrete) has testAccumulation function
@@ -369,3 +369,6 @@ Pass	grid-template-areas: "". . a b" ". . a b"" onto "none"
 Pass	hyphens (type: discrete) has testAccumulation function
 Pass	hyphens: "none" onto "manual"
 Pass	hyphens: "manual" onto "none"
+Pass	image-orientation (type: discrete) has testAccumulation function
+Pass	image-orientation: "from-image" onto "none"
+Pass	image-orientation: "none" onto "from-image"

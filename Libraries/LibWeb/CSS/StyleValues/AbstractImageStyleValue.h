@@ -24,7 +24,7 @@ class WEB_API AbstractImageStyleValue : public StyleValue {
 public:
     using StyleValue::StyleValue;
 
-    virtual void load_any_resources(DOM::Document&, CorsMode = CorsMode::NoCors) { }
+    virtual void load_any_resources(DOM::Document&, CorsMode = CorsMode::NoCors, bool = true) { }
 
     virtual bool is_paintable(GC::Ptr<HTML::DecodedImageData>) const { return true; }
     virtual SizeWithAspectRatio natural_size(HTML::DecodedImageData const&) const;

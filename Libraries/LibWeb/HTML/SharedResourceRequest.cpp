@@ -55,9 +55,9 @@ GC::Ref<SharedResourceRequest> SharedResourceRequest::get_or_create(DOM::Documen
     return request;
 }
 
-GC::Ref<SharedResourceRequest> SharedResourceRequest::get_or_create(DOM::Document& document, Fetch::Infrastructure::Request const& request)
+GC::Ref<SharedResourceRequest> SharedResourceRequest::get_or_create(DOM::Document& document, Fetch::Infrastructure::Request const& request, bool apply_image_orientation)
 {
-    return get_or_create(document, { request.url(), request.mode(), request.credentials_mode(), request.integrity_metadata(), request.referrer_policy() });
+    return get_or_create(document, { request.url(), request.mode(), request.credentials_mode(), request.integrity_metadata(), request.referrer_policy(), apply_image_orientation });
 }
 
 GC::Ref<SharedResourceRequest> SharedResourceRequest::create_from_image_response_body(DOM::Document& document, URL::URL const& url, Fetch::Infrastructure::Body const& body, bool is_cors_cross_origin, GC::Ptr<GC::Function<void()>> on_body_read)
@@ -346,11 +346,14 @@ void SharedResourceRequest::handle_successful_fetch(URL::URL const& url_string, 
     if (auto sniffed_type = MimeSniff::Resource::sniff(data, { .sniffing_context = MimeSniff::SniffingContext::Image }); sniffed_type.is_image())
         m_image_mime_type = sniffed_type.essence();
 
+    // Opaque cross-origin images must retain their metadata orientation.
+    auto apply_image_orientation = m_key.apply_image_orientation || image_data_is_cors_cross_origin;
+
     // NB: Keeping the encoded data lets the decoded image data discard its frame while it is not in use. The decode
     //     request copies the bytes before it returns, so the handler can own the buffer they are read from.
     auto encoded_data = make<ByteBuffer>(move(data));
     auto encoded_bytes = encoded_data->bytes();
-    auto handle_successful_bitmap_decode = [strong_this = GC::Root(*this), image_data_is_cors_cross_origin, encoded_data = move(encoded_data)](Web::Platform::DecodedImage& result) mutable -> ErrorOr<void> {
+    auto handle_successful_bitmap_decode = [strong_this = GC::Root(*this), image_data_is_cors_cross_origin, apply_image_orientation, encoded_data = move(encoded_data)](Web::Platform::DecodedImage& result) mutable -> ErrorOr<void> {
         if (result.session_id != 0) {
             // Streaming animated decode: create AnimatedBitmapDecodedImageData.
             auto first_frame = Gfx::DecodedImageFrame::create(*result.frames.first().bitmap, result.color_space);
@@ -374,7 +377,7 @@ void SharedResourceRequest::handle_successful_fetch(URL::URL const& url_string, 
                     .duration = static_cast<int>(frame.duration),
                 });
             }
-            strong_this->m_image_data = BitmapDecodedImageData::create(move(frames), result.loop_count, result.is_animated, move(*encoded_data)).release_value_but_fixme_should_propagate_errors();
+            strong_this->m_image_data = BitmapDecodedImageData::create(move(frames), result.loop_count, result.is_animated, move(*encoded_data), apply_image_orientation).release_value_but_fixme_should_propagate_errors();
         }
         strong_this->m_image_data->set_is_cors_cross_origin(image_data_is_cors_cross_origin);
         strong_this->handle_successful_resource_load();
@@ -385,7 +388,7 @@ void SharedResourceRequest::handle_successful_fetch(URL::URL const& url_string, 
         strong_this->handle_failed_fetch();
     };
 
-    (void)Web::Platform::ImageCodecPlugin::the().decode_image(encoded_bytes, move(handle_successful_bitmap_decode), move(handle_failed_decode));
+    (void)Web::Platform::ImageCodecPlugin::the().decode_image(encoded_bytes, move(handle_successful_bitmap_decode), move(handle_failed_decode), apply_image_orientation);
 }
 
 void SharedResourceRequest::handle_failed_fetch()

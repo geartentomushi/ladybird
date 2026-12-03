@@ -65,7 +65,7 @@ AbstractImageStyleValue const* ImageSetStyleValue::selected_image() const
     return options()[*m_selected_option_index].image.ptr();
 }
 
-void ImageSetStyleValue::load_any_resources(DOM::Document& document, CorsMode cors_mode)
+void ImageSetStyleValue::load_any_resources(DOM::Document& document, CorsMode cors_mode, bool apply_image_orientation)
 {
     auto dpr = document.page().client().device_pixels_per_css_pixel();
     if (auto option_index = select_option_index(dpr); option_index.has_value()) {
@@ -73,7 +73,7 @@ void ImageSetStyleValue::load_any_resources(DOM::Document& document, CorsMode co
         m_selected_resolution = Resolution::from_style_value(options()[*option_index].resolution).to_dots_per_pixel();
     }
     if (auto const* selected_image = this->selected_image())
-        const_cast<AbstractImageStyleValue&>(*selected_image).load_any_resources(document, cors_mode);
+        const_cast<AbstractImageStyleValue&>(*selected_image).load_any_resources(document, cors_mode, apply_image_orientation);
 }
 
 SizeWithAspectRatio ImageSetStyleValue::natural_size(HTML::DecodedImageData const& decoded_image_data) const

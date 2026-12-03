@@ -582,6 +582,21 @@ fn property_invalidation_impl(
     ) {
         return StyleInvalidation::rebuild_layout_tree_from(REBUILD_ROOT_SELF);
     }
+    if property == property_id::IMAGE_ORIENTATION
+        && (old.list_style_image_is_set()
+            || new.list_style_image_is_set()
+            || [old, new].into_iter().any(|style| {
+                let Some(StyleValueData::Content(payload)) = style.content_value() else {
+                    return false;
+                };
+                let Some(StyleValueData::ValueList { values, .. }) = payload.content.optional_data() else {
+                    return false;
+                };
+                values.as_slice().iter().any(|value| value.data().is_image())
+            }))
+    {
+        return StyleInvalidation::rebuild_layout_tree_from(REBUILD_ROOT_SELF);
+    }
     if matches!(
         property,
         property_id::LIST_STYLE_TYPE | property_id::LIST_STYLE_IMAGE | property_id::LIST_STYLE_POSITION

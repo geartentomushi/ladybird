@@ -725,6 +725,10 @@
     "manual",
     "auto"
   ],
+  "image-orientation": [
+    "from-image",
+    "none"
+  ],
   "image-rendering": [
     "auto",
     "crisp-edges",

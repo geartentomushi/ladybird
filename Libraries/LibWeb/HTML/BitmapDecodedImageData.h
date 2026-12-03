@@ -28,7 +28,7 @@ public:
 
     // With the encoded data the image was decoded from, the decoded frame may be discarded while it is not in use and
     // decoded again when it is needed.
-    static ErrorOr<GC::Ref<BitmapDecodedImageData>> create(Vector<Frame>&&, size_t loop_count, bool animated, ByteBuffer encoded_data = {});
+    static ErrorOr<GC::Ref<BitmapDecodedImageData>> create(Vector<Frame>&&, size_t loop_count, bool animated, ByteBuffer encoded_data = {}, bool apply_exif_orientation = true);
     virtual ~BitmapDecodedImageData() override;
 
     virtual Optional<Gfx::DecodedImageFrame> default_frame(Gfx::IntSize = {}) const override;
@@ -46,7 +46,7 @@ public:
     static size_t discard_all_discardable_frames();
 
 private:
-    BitmapDecodedImageData(Gfx::DecodedImageFrame&& frame, ByteBuffer encoded_data);
+    BitmapDecodedImageData(Gfx::DecodedImageFrame&& frame, ByteBuffer encoded_data, bool apply_exif_orientation);
 
     virtual void finalize() override;
 
@@ -66,6 +66,7 @@ private:
     Gfx::IntSize m_size;
     mutable ByteBuffer m_encoded_data;
     u64 m_frame_id { 0 };
+    bool m_apply_exif_orientation { true };
     mutable MonotonicTime m_last_used { MonotonicTime::now_coarse() };
     mutable u8 m_failed_attempts_to_decode_again { 0 };
     mutable RefPtr<Core::Timer> m_retry_decoding_again_timer;

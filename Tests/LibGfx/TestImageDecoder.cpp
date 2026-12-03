@@ -1600,6 +1600,25 @@ TEST_CASE(test_jxl_truncated_frame_is_not_counted)
     EXPECT(plugin_decoder->frame(0).is_error());
 }
 
+TEST_CASE(test_jxl_can_ignore_orientation)
+{
+    // A lossless 3×2 JPEG XL with a 90-degree clockwise orientation.
+    static constexpr u8 jpeg_xl[] = {
+        0xff, 0x0a, 0x08, 0x40, 0x0b, 0xc4, 0x04, 0x08, 0x04, 0x01, 0x00, 0x58,
+        0x00, 0x4b, 0x18, 0x8b, 0x15, 0x52, 0x5c, 0x08, 0x36, 0x0e, 0x20, 0x00,
+        0x40, 0x00, 0x98, 0xbb, 0x40, 0x00, 0x00, 0x89, 0x84, 0x2c, 0x07
+    };
+    auto oriented_decoder = TRY_OR_FAIL(Gfx::JPEGXLImageDecoderPlugin::create(jpeg_xl));
+    auto oriented = TRY_OR_FAIL(expect_single_frame_of_size(*oriented_decoder, { 2, 3 }));
+    EXPECT_EQ(oriented.image->get_pixel(0, 0), Gfx::Color::NamedColor::Yellow);
+    EXPECT_EQ(oriented.image->get_pixel(1, 0), Gfx::Color::NamedColor::Red);
+
+    auto unrotated_decoder = TRY_OR_FAIL(Gfx::JPEGXLImageDecoderPlugin::create(jpeg_xl, false));
+    auto unrotated = TRY_OR_FAIL(expect_single_frame_of_size(*unrotated_decoder, { 3, 2 }));
+    EXPECT_EQ(unrotated.image->get_pixel(0, 0), Gfx::Color::NamedColor::Red);
+    EXPECT_EQ(unrotated.image->get_pixel(1, 0), Gfx::Color(0, 255, 0));
+}
+
 TEST_CASE(test_avif_simple_lossy)
 {
     auto file = TRY_OR_FAIL(Core::MappedFile::map(TEST_INPUT("avif/simple-lossy.avif"sv)));

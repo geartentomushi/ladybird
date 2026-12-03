@@ -23,7 +23,7 @@ class SharedResourceRequest final : public JS::Cell {
     GC_DECLARE_ALLOCATOR(SharedResourceRequest);
 
 public:
-    // NB: Only requests with the same mode, credentials mode, integrity metadata and referrer policy share a
+    // NB: Only requests with the same fetch settings and image orientation share a
     //     resource. The origin is the same for every request of a document.
     struct Key {
         URL::URL url;
@@ -32,11 +32,13 @@ public:
         Utf16String integrity_metadata;
         ReferrerPolicy::ReferrerPolicy referrer_policy { ReferrerPolicy::ReferrerPolicy::EmptyString };
 
+        bool apply_image_orientation { true };
+
         [[nodiscard]] bool operator==(Key const&) const = default;
     };
 
     [[nodiscard]] static GC::Ref<SharedResourceRequest> get_or_create(DOM::Document&, URL::URL const&, CORSSettingAttribute);
-    [[nodiscard]] static GC::Ref<SharedResourceRequest> get_or_create(DOM::Document&, Fetch::Infrastructure::Request const&);
+    [[nodiscard]] static GC::Ref<SharedResourceRequest> get_or_create(DOM::Document&, Fetch::Infrastructure::Request const&, bool apply_image_orientation = true);
 
     // Creates a private request that decodes a raster image from the body of a response,
     // instead of fetching it. No fetch checks this resource against the policies of the document, so it is only for
@@ -151,7 +153,8 @@ struct Traits<Web::HTML::SharedResourceRequest::Key> : public DefaultTraits<Web:
         auto hash = pair_int_hash(Traits<URL::URL>::hash(key.url), to_underlying(key.mode));
         hash = pair_int_hash(hash, to_underlying(key.credentials_mode));
         hash = pair_int_hash(hash, key.integrity_metadata.hash());
-        return pair_int_hash(hash, to_underlying(key.referrer_policy));
+        hash = pair_int_hash(hash, to_underlying(key.referrer_policy));
+        return pair_int_hash(hash, key.apply_image_orientation);
     }
 };
 

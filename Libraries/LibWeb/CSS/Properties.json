@@ -3398,6 +3398,16 @@
       "hyphens"
     ]
   },
+  "image-orientation": {
+    "style-group": "InheritedUIValues",
+    "animation-type": "discrete",
+    "inherited": true,
+    "initial": "from-image",
+    "requires-computation": "never",
+    "valid-types": [
+      "image-orientation"
+    ]
+  },
   "image-rendering": {
     "style-group": "InheritedUIValues",
     "animation-type": "discrete",

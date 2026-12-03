@@ -47,11 +47,11 @@ public:
 
     virtual ~ImageCodecPlugin();
 
-    virtual NonnullRefPtr<Core::Promise<DecodedImage>> decode_image(ReadonlyBytes, ESCAPING Function<ErrorOr<void>(DecodedImage&)> on_resolved, ESCAPING Function<void(Error&)> on_rejected) = 0;
+    virtual NonnullRefPtr<Core::Promise<DecodedImage>> decode_image(ReadonlyBytes, ESCAPING Function<ErrorOr<void>(DecodedImage&)> on_resolved, ESCAPING Function<void(Error&)> on_rejected, bool apply_exif_orientation = true) = 0;
 
     // Decodes the first frame of an image while the caller waits, for a caller that needs the pixels of an image it
     // decoded before and has since discarded.
-    virtual ErrorOr<DecodedFirstFrame> decode_first_frame_synchronously(ReadonlyBytes) = 0;
+    virtual ErrorOr<DecodedFirstFrame> decode_first_frame_synchronously(ReadonlyBytes, bool apply_exif_orientation = true) = 0;
 
     virtual void stop_animation_decode(i64 session_id) = 0;
 
