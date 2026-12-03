@@ -37,7 +37,7 @@ namespace Gfx {
 
 static Atomic<u64> s_next_id { 1 };
 
-Font::Font(NonnullRefPtr<Typeface const> typeface, float point_width, float point_height, FontVariationSettings const variations, ShapeFeatures const& features, FontSynthesis synthesis)
+Font::Font(NonnullRefPtr<Typeface const> typeface, float point_width, float point_height, FontVariationSettings const variations, ShapeFeatures const& features, FontSynthesis synthesis, FontMetricOverrides metric_overrides)
     : m_id(s_next_id.fetch_add(1, AK::MemoryOrder::memory_order_relaxed))
     , m_typeface(move(typeface))
     , m_point_width(point_width)
@@ -45,11 +45,15 @@ Font::Font(NonnullRefPtr<Typeface const> typeface, float point_width, float poin
     , m_font_variation_settings(move(variations))
     , m_shape_features(features)
     , m_synthesis(synthesis)
+    , m_metric_overrides(metric_overrides)
 {
     m_pixel_size = m_point_height * (DEFAULT_DPI / POINTS_PER_INCH);
     m_style = m_typeface->style_for_variations(m_font_variation_settings.to_sorted_list());
     m_harfbuzz_font = create_harfbuzz_font();
     m_pixel_metrics = compute_pixel_metrics();
+    m_pixel_metrics.ascent = metric_overrides.ascent.value_or(m_pixel_metrics.ascent);
+    m_pixel_metrics.descent = metric_overrides.descent.value_or(m_pixel_metrics.descent);
+    m_pixel_metrics.line_gap = metric_overrides.line_gap.value_or(m_pixel_metrics.line_gap);
 }
 
 FontPixelMetrics Font::compute_pixel_metrics() const
@@ -168,7 +172,7 @@ float Font::width(Utf16View const& view) const
 
 NonnullRefPtr<Font> Font::invisible_variant() const
 {
-    return m_typeface->invisible_font(m_point_height, m_font_variation_settings, m_shape_features, m_synthesis);
+    return m_typeface->invisible_font(m_point_height, m_font_variation_settings, m_shape_features, m_synthesis, m_metric_overrides);
 }
 
 float Font::pixel_size() const

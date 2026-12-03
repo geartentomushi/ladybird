@@ -81,17 +81,45 @@ struct FontSynthesisRequest {
     bool allows_style { true };
 };
 
+struct FontMetricOverrides {
+    Optional<float> ascent {};
+    Optional<float> descent {};
+    Optional<float> line_gap {};
+
+    bool operator==(FontMetricOverrides const& other) const
+    {
+        return bits(ascent) == bits(other.ascent)
+            && bits(descent) == bits(other.descent)
+            && bits(line_gap) == bits(other.line_gap);
+    }
+
+    unsigned hash() const
+    {
+        return pair_int_hash(pair_int_hash(bits(ascent).value_or(0), bits(descent).value_or(0)), bits(line_gap).value_or(0));
+    }
+
+private:
+    static Optional<u32> bits(Optional<float> value)
+    {
+        if (value.has_value())
+            return bit_cast<u32>(*value);
+        return {};
+    }
+};
+
 struct FontCacheKey {
     float point_size;
     Vector<FontVariationAxis> axes;
     Gfx::ShapeFeatures shape_features;
     FontSynthesis synthesis;
+    FontMetricOverrides metric_overrides;
 
     // Sizes and values compare by their bits, as the hash reads them, so that a key with NaN finds itself.
     bool operator==(FontCacheKey const& other) const
     {
         if (bit_cast<u32>(point_size) != bit_cast<u32>(other.point_size) || axes.size() != other.axes.size() || shape_features != other.shape_features
-            || synthesis.bold != other.synthesis.bold || bit_cast<u32>(synthesis.oblique_angle) != bit_cast<u32>(other.synthesis.oblique_angle))
+            || synthesis.bold != other.synthesis.bold || bit_cast<u32>(synthesis.oblique_angle) != bit_cast<u32>(other.synthesis.oblique_angle)
+            || metric_overrides != other.metric_overrides)
             return false;
         for (size_t index = 0; index < axes.size(); ++index) {
             if (axes[index].tag != other.axes[index].tag || bit_cast<u32>(axes[index].value) != bit_cast<u32>(other.axes[index].value))
@@ -107,7 +135,7 @@ struct FontCacheKey {
             h = pair_int_hash(h, pair_int_hash(axis.tag.to_u32(), bit_cast<u32>(axis.value)));
         h = pair_int_hash(h, Traits<Gfx::ShapeFeatures>::hash(shape_features));
         h = pair_int_hash(h, pair_int_hash(synthesis.bold, bit_cast<u32>(synthesis.oblique_angle)));
-        return h;
+        return pair_int_hash(h, metric_overrides.hash());
     }
 };
 
@@ -152,9 +180,9 @@ public:
     RefPtr<FontDataBacking> font_data_backing() const { return m_font_data; }
     u32 collection_index() const { return m_ttc_index; }
 
-    [[nodiscard]] NonnullRefPtr<Font> font(float point_size, FontVariationSettings const& variations = {}, Gfx::ShapeFeatures const& shape_features = {}, FontSynthesis synthesis = {}) const;
+    [[nodiscard]] NonnullRefPtr<Font> font(float point_size, FontVariationSettings const& variations = {}, Gfx::ShapeFeatures const& shape_features = {}, FontSynthesis synthesis = {}, FontMetricOverrides = {}) const;
     // A font that measures and shapes text like font() but draws nothing. Each call makes a new font.
-    [[nodiscard]] NonnullRefPtr<Font> invisible_font(float point_size, FontVariationSettings const& variations = {}, Gfx::ShapeFeatures const& shape_features = {}, FontSynthesis synthesis = {}) const;
+    [[nodiscard]] NonnullRefPtr<Font> invisible_font(float point_size, FontVariationSettings const& variations = {}, Gfx::ShapeFeatures const& shape_features = {}, FontSynthesis synthesis = {}, FontMetricOverrides = {}) const;
 
     void set_system_font_identifier(SystemFontIdentifier identifier) { m_system_font_identifier = identifier; }
     Optional<SystemFontIdentifier> system_font_identifier() const { return m_system_font_identifier; }

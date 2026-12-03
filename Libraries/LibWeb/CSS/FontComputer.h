@@ -229,6 +229,7 @@ public:
     bool initial_paint_had_pending_fonts() const { return m_initial_paint_had_pending_fonts; }
 
     void clear_computed_font_cache(Utf16FlyString const& family_name);
+    void viewport_metrics_changed();
     void clear_font_feature_values_cache(Utf16FlyString const& family_name);
     void did_load_font(Utf16FlyString const& family_name);
     void did_load_font(FontFaceKey const&);
@@ -267,6 +268,7 @@ private:
 
     void begin_font_face_change_batch();
     void end_font_face_change_batch();
+    void clear_computed_font_cache(Vector<Utf16FlyString> const& family_names);
     void invalidate_changed_font_cascades(Vector<Utf16FlyString> const& family_names);
     void record_font_input_changes(ReadonlySpan<Utf16FlyString> family_names, ReadonlySpan<Gfx::FontCascadeList const*> font_lists);
     // A cascade waiting on faces that loaded, and the cascade the newer @font-face table resolves its request to, which

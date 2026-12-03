@@ -1464,6 +1464,12 @@ pub extern "C" fn rust_style_value_is_computationally_independent(data: &StyleVa
     value_is_computationally_independent(data).expect("computational independence requested for an unsupported value")
 }
 
+#[unsafe(no_mangle)]
+pub extern "C" fn rust_style_value_uses_viewport_without_container(data: &StyleValueData) -> bool {
+    let dependencies = collect_external_value_dependencies(data);
+    dependencies.viewport_axes != 0 || dependencies.container_relative_length_unit_mask != 0
+}
+
 // The computed value of the math-depth value is determined as follows:
 fn compute_math_depth(value: &StyleValueData, inherited_math_depth: i32, inherited_math_style_is_compact: bool) -> i32 {
     match value {

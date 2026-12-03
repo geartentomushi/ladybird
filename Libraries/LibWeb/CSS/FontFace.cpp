@@ -42,6 +42,7 @@
 #include <LibWeb/CSS/StyleValues/StringStyleValue.h>
 #include <LibWeb/CSS/StyleValues/StyleValueList.h>
 #include <LibWeb/CSS/StyleValues/UnicodeRangeStyleValue.h>
+#include <LibWeb/ComputedValuesRustFFI.h>
 #include <LibWeb/DOM/Document.h>
 #include <LibWeb/HTML/Scripting/Agent.h>
 #include <LibWeb/HTML/Scripting/Environments.h>
@@ -797,10 +798,39 @@ WebIDL::ExceptionOr<void> FontFaceState::set_descriptor(DescriptorID descriptor,
     if (auto font_computer = registered_font_computer(); font_computer.has_value()) {
         if (changes_matching_key)
             font_computer->register_font_face(*this);
-        else if (first_is_one_of(descriptor, DescriptorID::UnicodeRange, DescriptorID::SizeAdjust))
+        else if (first_is_one_of(descriptor, DescriptorID::UnicodeRange, DescriptorID::SizeAdjust, DescriptorID::AscentOverride, DescriptorID::DescentOverride, DescriptorID::LineGapOverride))
             font_computer->did_load_font(m_family);
     }
     return {};
+}
+
+static Optional<double> resolve_metric_override(StyleValue const& value, ComputationContext const& context)
+{
+    auto computed_value = value.absolutized(context);
+    if (computed_value->to_keyword() == Keyword::Normal)
+        return {};
+    if (computed_value->is_percentage())
+        return computed_value->as_percentage().percentage().as_fraction();
+    if (auto percentage = computed_value->as_calculated().resolve_percentage({}); percentage.has_value())
+        return percentage->as_fraction();
+    return {};
+}
+
+bool FontFaceState::has_viewport_dependent_metric_overrides() const
+{
+    return m_ascent_override.calculation || m_descent_override.calculation || m_line_gap_override.calculation;
+}
+
+FontFaceState::ResolvedMetricOverrides FontFaceState::metric_overrides(DOM::Document const* document) const
+{
+    if (!document || !has_viewport_dependent_metric_overrides())
+        return { m_ascent_override.fraction, m_descent_override.fraction, m_line_gap_override.fraction };
+
+    ComputationContext context { .length_resolution_context = Length::ResolutionContext::for_document(*document) };
+    auto resolve = [&](MetricOverride const& metric) {
+        return metric.calculation ? resolve_metric_override(*metric.calculation, context) : metric.fraction;
+    };
+    return { resolve(m_ascent_override), resolve(m_descent_override), resolve(m_line_gap_override) };
 }
 
 void FontFaceState::apply_descriptor(DescriptorID descriptor, StyleValue const& value)
@@ -811,6 +841,11 @@ void FontFaceState::apply_descriptor(DescriptorID descriptor, StyleValue const& 
         auto absolutized_value = value.absolutized(context);
         text = serialize_style_value_to_utf16(*absolutized_value);
         return absolutized_value;
+    };
+    auto metric_override = [&]() -> MetricOverride {
+        text = serialize_style_value_to_utf16(value);
+        auto depends_on_viewport = value.is_calculated() && ComputedValuesFFI::rust_style_value_uses_viewport_without_container(value.rust_style_value_data());
+        return { resolve_metric_override(value, computation_context()), depends_on_viewport ? &value : nullptr };
     };
 
     switch (descriptor) {
@@ -838,6 +873,15 @@ void FontFaceState::apply_descriptor(DescriptorID descriptor, StyleValue const& 
             m_unicode_ranges.unchecked_append(range->as_unicode_range().unicode_range());
         break;
     }
+    case DescriptorID::AscentOverride:
+        m_ascent_override = metric_override();
+        break;
+    case DescriptorID::DescentOverride:
+        m_descent_override = metric_override();
+        break;
+    case DescriptorID::LineGapOverride:
+        m_line_gap_override = metric_override();
+        break;
     case DescriptorID::SizeAdjust: {
         auto computed_value = absolutized();
         m_size_adjust = computed_value->is_percentage()

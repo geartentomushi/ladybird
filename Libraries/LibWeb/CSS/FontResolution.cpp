@@ -130,13 +130,25 @@ static RefPtr<Gfx::FontCascadeListBuilder> font_for_face(FontFaceSnapshot::Face 
             adjust_variations().set_optical_sizing(point_size / 0.75f);
     }
     auto const& variations = adjusted_variations.has_value() ? *adjusted_variations : requested_variations;
+    auto metric_in_pixels = [&](Optional<double> fraction) -> Optional<float> {
+        if (!fraction.has_value())
+            return {};
+        if (point_size == 0)
+            return 0;
+        return clamp(*fraction * (point_size / 0.75), 0.0, CSSPixels::max().to_double());
+    };
+    Gfx::FontMetricOverrides metric_overrides {
+        .ascent = metric_in_pixels(face.ascent_override),
+        .descent = metric_in_pixels(face.descent_override),
+        .line_gap = metric_in_pixels(face.line_gap_override),
+    };
     auto font_list = Gfx::FontCascadeListBuilder::create();
     if (face.typeface) {
-        font_list->add(face.typeface->font(point_size, variations, shape_features, synthesis_for_face(face, key, *face.typeface, synthesis_request, variations)), face.unicode_ranges);
+        font_list->add(face.typeface->font(point_size, variations, shape_features, synthesis_for_face(face, key, *face.typeface, synthesis_request, variations), metric_overrides), face.unicode_ranges);
     } else if (face.has_urls) {
-        font_list->add_pending_face(face.unicode_ranges, face.id, face.rendering_state, [face, key, rendering_typeface = face.rendering_typeface, point_size, variations, shape_features, synthesis_request]() -> RefPtr<Gfx::Font const> {
+        font_list->add_pending_face(face.unicode_ranges, face.id, face.rendering_state, [face, key, rendering_typeface = face.rendering_typeface, point_size, variations, shape_features, synthesis_request, metric_overrides]() -> RefPtr<Gfx::Font const> {
             if (auto typeface = rendering_typeface->get())
-                return typeface->font(point_size, variations, shape_features, synthesis_for_face(face, key, *typeface, synthesis_request, variations));
+                return typeface->font(point_size, variations, shape_features, synthesis_for_face(face, key, *typeface, synthesis_request, variations), metric_overrides);
             return {};
         });
     }

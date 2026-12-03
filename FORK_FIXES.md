@@ -359,6 +359,11 @@ Status tags:
 - **Why it existed**: The width descriptor accepted only one value and face matching rounded widths to preset categories.
 - **Fix**: Accept ranges for both `font-width` and `font-stretch`, match their exact percentage bounds, and constrain the width applied by CSS to the chosen face's range.
 
+### Apply per-face font metric overrides *(Active; PR pending)*
+- **Issue**: Fallback fonts with `@font-face` metric overrides used the original font metrics for normal line height, inline layout, and `lh`/`rlh` lengths.
+- **Why it existed**: The descriptors were serialized for CSSOM but not carried into the fonts used by style and layout.
+- **Fix**: Resolve each specified override against that face's adjusted font size, and keep the resulting metrics distinct even when faces share the same underlying font.
+
 ### Report `none` for default generated content *(Active; PR pending)*
 - **Issue**: Computed-style reads returned `normal` for `::before` and `::after` when no content was generated, including when a container query stopped matching.
 - **Why it existed**: The CSSOM path for pseudo-elements without boxes returned the stored keyword without applying the pseudo-element-specific computed value.

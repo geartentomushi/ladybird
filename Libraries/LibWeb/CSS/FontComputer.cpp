@@ -398,13 +398,28 @@ static bool computed_font_families_reference_any_family(ReadonlySpan<ComputedFon
 
 void FontComputer::clear_computed_font_cache(Utf16FlyString const& family_name)
 {
-    Vector<Utf16FlyString> family_names;
-    family_names.append(family_name);
+    clear_computed_font_cache(Vector<Utf16FlyString> { family_name });
+}
+
+void FontComputer::clear_computed_font_cache(Vector<Utf16FlyString> const& family_names)
+{
     bump_environment_generation();
     m_font_cascade_memo->forget_matching(m_environment_generation, [&](auto const& key, auto const&) {
         return computed_font_families_reference_any_family(key.font_families, family_names);
     });
     record_font_input_changes(family_names, {});
+}
+
+void FontComputer::viewport_metrics_changed()
+{
+    Vector<Utf16FlyString> family_names;
+    for (auto const& [key, faces] : m_font_faces) {
+        if (any_of(faces, [](auto const& face) { return face->has_viewport_dependent_metric_overrides(); })
+            && !family_names.contains_slow(key.family_name))
+            family_names.append(key.family_name);
+    }
+    if (!family_names.is_empty())
+        clear_computed_font_cache(family_names);
 }
 
 void FontComputer::invalidate_changed_font_cascades(Vector<Utf16FlyString> const& family_names)
@@ -556,6 +571,7 @@ NonnullRefPtr<FontFaceSnapshot const> FontComputer::font_face_snapshot() const
         // https://drafts.csswg.org/css-fonts-4/#font-style-matching
         // Try the faces of a composite face in reverse order of definition.
         for (auto const& face : faces.in_reverse()) {
+            auto metric_overrides = face->metric_overrides(m_document.ptr());
             snapshot_faces.unchecked_append({
                 .id = face->id(),
                 .typeface = face->typeface(),
@@ -563,6 +579,9 @@ NonnullRefPtr<FontFaceSnapshot const> FontComputer::font_face_snapshot() const
                 .rendering_state = face->rendering_state_without_requesting(),
                 .unicode_ranges = face->unicode_ranges(),
                 .size_adjust = face->size_adjust(),
+                .ascent_override = metric_overrides.ascent,
+                .descent_override = metric_overrides.descent,
+                .line_gap_override = metric_overrides.line_gap,
                 .has_urls = face->has_urls(),
                 .is_unusable = face->is_unusable_for_rendering(),
                 .has_non_default_unicode_range = face->has_non_default_unicode_range(),

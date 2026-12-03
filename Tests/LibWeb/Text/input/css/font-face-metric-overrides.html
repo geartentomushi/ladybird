@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<title>Font metric overrides</title>
+<script src="../include.js"></script>
+<style>
+    @font-face {
+        font-family: Baseline;
+        src: url("../wpt-import/fonts/Ahem.ttf");
+        ascent-override: normal;
+        descent-override: normal;
+        line-gap-override: normal;
+    }
+    @font-face {
+        font-family: Ascent;
+        src: url("../wpt-import/fonts/Ahem.ttf");
+        ascent-override: calc(60% + 60%);
+    }
+    @font-face {
+        font-family: Descent;
+        src: url("../wpt-import/fonts/Ahem.ttf");
+        descent-override: 60%;
+    }
+    @font-face {
+        font-family: Gap;
+        src: url("../wpt-import/fonts/Ahem.ttf");
+        line-gap-override: 40%;
+    }
+    @font-face {
+        font-family: Combined;
+        src: url("../wpt-import/fonts/Ahem.ttf");
+        ascent-override: 160%;
+        descent-override: 40%;
+        line-gap-override: 200%;
+    }
+    @font-face {
+        font-family: Adjusted;
+        src: url("../wpt-import/fonts/Ahem.ttf");
+        size-adjust: 125%;
+        ascent-override: 120%;
+        descent-override: 0%;
+        line-gap-override: 20%;
+    }
+    @font-face {
+        font-family: SpaceOnly;
+        src: url("../wpt-import/fonts/Ahem.ttf");
+        unicode-range: U+20;
+        ascent-override: 80%;
+        descent-override: 20%;
+        line-gap-override: 0%;
+    }
+    @font-face {
+        font-family: Fractional;
+        src: url("../wpt-import/fonts/Ahem.ttf");
+        ascent-override: 33%;
+        descent-override: 17%;
+        line-gap-override: 11%;
+    }
+    body { font: 16px sans-serif; }
+    .sample { font-size: 20px; line-height: normal; }
+    .unit { height: 1lh; }
+    #root-unit { height: 1rlh; }
+    #target { color: red; }
+    @container style(1lh > 60px) {
+        #target { color: green; }
+    }
+</style>
+<div id="samples"></div>
+<div id="root-unit"></div>
+<div id="query-container"><div id="target"></div></div>
+<script>
+    asyncTest(async done => {
+        const families = ["Baseline", "Ascent", "Descent", "Gap", "Combined", "Adjusted"];
+        await Promise.all([
+            ...families.map(family => document.fonts.load("20px " + family)),
+            document.fonts.load("20px SpaceOnly", " "),
+            document.fonts.load("17px Fractional"),
+        ]);
+        document.documentElement.style.font = "20px Combined";
+        document.getElementById("query-container").style.font = "20px Combined";
+        for (const family of [...families, "Missing, Combined", "SpaceOnly, Combined", "Fractional"]) {
+            const sample = document.createElement("div");
+            sample.className = "sample";
+            sample.style.fontFamily = family;
+            if (family === "Fractional")
+                sample.style.fontSize = "17px";
+            sample.innerHTML = '<div>X</div><div class="unit"></div>';
+            samples.appendChild(sample);
+            const [line, unit] = sample.children;
+            println(`${family}: normal box ${line.offsetHeight}px, 1lh ${unit.offsetHeight}px`);
+        }
+        println(`1rlh: ${document.getElementById("root-unit").offsetHeight}px`);
+        println(`1lh style query: ${getComputedStyle(target).color === "rgb(0, 128, 0)" ? "match" : "no match"}`);
+        done();
+    });
+</script>

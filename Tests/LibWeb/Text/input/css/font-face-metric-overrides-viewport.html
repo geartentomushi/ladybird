@@ -1,0 +1,73 @@
+<!doctype html>
+<script src="../include.js"></script>
+<script src="../work-test.js"></script>
+<iframe id="frame" style="width: 400px"></iframe>
+<script>
+    promiseTest(async () => {
+        const loaded = new Promise(resolve => frame.addEventListener("load", resolve, { once: true }));
+        frame.srcdoc = `
+            <!doctype html>
+            <style>
+                @font-face {
+                    font-family: ViewportMetrics;
+                    src: url("../wpt-import/fonts/Ahem.ttf");
+                    ascent-override: calc(10vw / 100px * 100%);
+                    descent-override: 20%;
+                    line-gap-override: 0%;
+                }
+                @font-face {
+                    font-family: ConstantMetrics;
+                    src: url("../wpt-import/fonts/Ahem.ttf");
+                    ascent-override: calc(60% + 60%);
+                }
+                @font-face {
+                    font-family: ContainerWidthMetrics;
+                    src: url("../wpt-import/fonts/Ahem.ttf");
+                    ascent-override: calc(10cqw / 100px * 100%);
+                    descent-override: 20%;
+                    line-gap-override: 0%;
+                }
+                @font-face {
+                    font-family: ContainerInlineMetrics;
+                    src: url("../wpt-import/fonts/Ahem.ttf");
+                    ascent-override: calc(10cqi / 100px * 100%);
+                    descent-override: 20%;
+                    line-gap-override: 0%;
+                }
+                #viewport { font: 20px ViewportMetrics; }
+                #constant { font: 20px ConstantMetrics; }
+                #cqw { font: 20px ContainerWidthMetrics; }
+                #cqi { font: 20px ContainerInlineMetrics; }
+                .unit { height: 1lh; }
+            </style>
+            <div id="viewport"><div>X</div><div class="unit"></div></div>
+            <div id="constant">X</div>
+            <div id="cqw"><div>X</div><div class="unit"></div></div>
+            <div id="cqi"><div>X</div><div class="unit"></div></div>`;
+        await loaded;
+        const document = frame.contentDocument;
+        const child = frame.contentWindow;
+        const families = ["ViewportMetrics", "ConstantMetrics", "ContainerWidthMetrics", "ContainerInlineMetrics"];
+        await Promise.all(families.map(family => document.fonts.load("20px " + family)));
+        const report = () => {
+            for (const [id, label] of [["viewport", "vw"], ["cqw", "cqw"], ["cqi", "cqi"]]) {
+                const [line, unit] = document.getElementById(id).children;
+                println(`${child.innerWidth}px, ${label}: normal box ${line.offsetHeight}px, 1lh ${unit.offsetHeight}px`);
+            }
+        };
+        report();
+        child.internals.beginStyleTrace();
+        frame.style.width = "800px";
+        frame.offsetWidth;
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        report();
+        child.internals.updateStyle();
+        const restyled = parseStyleTrace(child.internals.takeStyleTrace(), { stylePassesOnly: true })
+            .filter(event => event.event === "restyle" && event.outcome !== "kept")
+            .map(event => shortStyleName(event.element));
+        println(`Viewport face restyled: ${restyled.includes("viewport")}`);
+        println(`Constant face restyled: ${restyled.includes("constant")}`);
+        println(`cqw face restyled: ${restyled.includes("cqw")}`);
+        println(`cqi face restyled: ${restyled.includes("cqi")}`);
+    });
+</script>

@@ -2927,6 +2927,7 @@ void Document::invalidate_auto_svg_group_bounds()
 void Document::invalidate_style_for_viewport_change(CSSPixelSize previous_viewport_size)
 {
     invalidate_auto_svg_group_bounds();
+    font_computer().viewport_metrics_changed();
     bool any_registration_read_viewport = false;
     auto invalidate_registered_initial_values = [&](auto& registrations) {
         for (auto& [name, registration] : registrations) {

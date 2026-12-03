@@ -1,0 +1,28 @@
+<!doctype html>
+<script src="../include.js"></script>
+<style>
+    @font-face {
+        font-family: Baseline;
+        src: url("../wpt-import/fonts/Ahem.ttf");
+    }
+    #sample { font: 20px LateMetrics, Baseline; }
+    #unit { height: 1lh; }
+</style>
+<div id="sample"><div id="line">X</div><div id="unit"></div></div>
+<script>
+    promiseTest(async () => {
+        await document.fonts.load("20px Baseline");
+        const face = new FontFace("LateMetrics", 'url("../wpt-import/fonts/Ahem.ttf?late-metrics")', {
+            display: "swap",
+            ascentOverride: "160%",
+            descentOverride: "40%",
+            lineGapOverride: "200%",
+        });
+        document.fonts.add(face);
+        const loading = face.load();
+        const report = () => println(`${face.status}: normal box ${line.offsetHeight}px, 1lh ${unit.offsetHeight}px`);
+        report();
+        await loading;
+        report();
+    });
+</script>

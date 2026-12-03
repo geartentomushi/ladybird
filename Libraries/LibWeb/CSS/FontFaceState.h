@@ -82,6 +82,13 @@ public:
     }
 
     [[nodiscard]] double size_adjust() const { return m_size_adjust; }
+    struct ResolvedMetricOverrides {
+        Optional<double> ascent;
+        Optional<double> descent;
+        Optional<double> line_gap;
+    };
+    [[nodiscard]] bool has_viewport_dependent_metric_overrides() const;
+    [[nodiscard]] ResolvedMetricOverrides metric_overrides(DOM::Document const*) const;
 
     // Whether the font-weight descriptor is auto, which takes the weight range of the font file in place of the
     // range the matching key carries.
@@ -151,6 +158,13 @@ private:
     FontWeightRange m_cached_weight_range { 400, 400 };
     bool m_weight_descriptor_is_auto { true };
     double m_size_adjust { 1 };
+    struct MetricOverride {
+        Optional<double> fraction;
+        RefPtr<StyleValue const> calculation;
+    };
+    MetricOverride m_ascent_override;
+    MetricOverride m_descent_override;
+    MetricOverride m_line_gap_override;
     int m_cached_slope { 0 };
     FontWidthRange m_cached_width_range;
     bool m_width_descriptor_is_auto { true };
