@@ -1604,8 +1604,19 @@ impl LineLimit {
     fn is_reached(&mut self, context: &InlineFormattingContext<'_>) -> bool {
         match self {
             Self::Fragmentainer(limit) => limit.is_reached(context),
-            Self::ClampProbe(limit) => context.line_data().line_boxes.len().saturating_sub(1) > *limit,
+            Self::ClampProbe(limit) => {
+                let data = context.line_data();
+                let lines = &data.line_boxes;
+                // A terminal forced break can leave an unused line box after the last content line.
+                lines.len().saturating_sub(1) > *limit
+                    || (lines.len() > *limit
+                        && lines.last().is_some_and(|line| line.counts_toward_widows_and_orphans()))
+            }
         }
+    }
+
+    fn clamp_probe_would_add_line(&self, context: &InlineFormattingContext<'_>) -> bool {
+        matches!(self, Self::ClampProbe(limit) if context.line_data().line_boxes.len() > *limit)
     }
 }
 
@@ -2655,6 +2666,12 @@ impl<'context> InlineFormattingContext<'context> {
                 *item = prefix;
                 return false;
             }
+            if line_limit
+                .as_deref()
+                .is_some_and(|limit| limit.clamp_probe_would_add_line(self))
+            {
+                return true;
+            }
             line_builder.append_text_item(&mut prefix, prepared, style);
             self.set_current_line_start_offset(item_index, offset);
             line_builder.break_line(line_builder::ForcedBreak::No, None, None);
@@ -2779,6 +2796,12 @@ impl<'context> InlineFormattingContext<'context> {
                 line_builder.break_line(line_builder::ForcedBreak::No, None, Some(needed_inline_size));
                 continue;
             };
+            if line_limit
+                .as_deref()
+                .is_some_and(|limit| limit.clamp_probe_would_add_line(self))
+            {
+                return true;
+            }
             line_builder.append_text_item(&mut prefix, prepared, style);
             self.set_current_line_start_offset(item_index, item.offset_in_node);
             line_builder.break_line(line_builder::ForcedBreak::No, None, None);
@@ -3344,6 +3367,14 @@ impl<'context> InlineFormattingContext<'context> {
             let Some(mut item) = iterator.next() else {
                 break;
             };
+            if item.type_ == inline_level_iterator::ItemType::ForcedBreak
+                && line_limit
+                    .as_ref()
+                    .is_some_and(|limit| limit.clamp_probe_would_add_line(self))
+            {
+                stopped_at_line_limit = true;
+                break;
+            }
             let item_index = item_count - iterator.items().len() - 1;
             if let Some(consumed_item_nodes) = consumed_item_nodes.as_mut() {
                 consumed_item_nodes.push((item_index, item.node));

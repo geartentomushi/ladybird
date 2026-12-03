@@ -29,6 +29,8 @@
 <div class="box empty-ellipsis"><div class="balance"><span id="empty-ellipsis">1 2 3 4 5 6 7 8 9 0 1 2</span></div><div><span>Clamped</span></div></div>
 <div class="box two-lines"><div class="balance"><span id="intervening-block">1 2 3 4 5 6 7 8 9 0 1 2</span></div><div style="height: 5px"></div>Clamped</div>
 <div class="box five-lines balance"><span></span><span id="before-break">1 2 3 4 5 6 7 8 9 0 1 2</span><span class="break-wrapper"><span class="bordered-empty"></span><span class="bordered-empty"></span><br></span><span></span><span></span><span id="after-break">1 2 3 4 5 6 7 8 9 0 1 2</span><span></span></div>
+<div class="box two-lines balance"><span id="terminal-break">1 2 3 4 5 6 7 8 9 0 1 2</span><br></div>
+<div class="box two-lines balance"><span id="before-hidden-break" data-first-line>1 2 3 4 5 6 7 8 9 0 1 2</span><br><span style="vertical-align: top">Hidden</span><span style="vertical-align: top"> line</span><br></div>
 <script>
     asyncTest(async done => {
         await document.fonts.ready;
