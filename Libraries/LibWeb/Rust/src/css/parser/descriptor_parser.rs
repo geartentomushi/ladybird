@@ -426,15 +426,20 @@ fn parse_value_type(
                 ))
             }
         }
-        DescriptorValueType::FontWeightAbsolutePair => {
+        DescriptorValueType::FontWeightAbsolutePair | DescriptorValueType::FontWidthPair => {
             let values = non_whitespace(values);
             if !(1..=2).contains(&values.len()) {
                 return None;
             }
-            let parsed = values
+            let property = if value_type == DescriptorValueType::FontWidthPair {
+                property_id::FONT_WIDTH
+            } else {
+                property_id::FONT_WEIGHT
+            };
+            let mut parsed = values
                 .iter()
                 .map(
-                    |value| match parse_css_value(context, property_id::FONT_WEIGHT, std::slice::from_ref(value)) {
+                    |value| match parse_css_value(context, property, std::slice::from_ref(value)) {
                         ParseOutcome::Parsed(value)
                             if !is_css_wide_keyword(&value)
                                 && !matches!(
@@ -450,7 +455,11 @@ fn parse_value_type(
                     },
                 )
                 .collect::<Option<Vec<_>>>()?;
-            Some(value_list(parsed, 0, false))
+            if property == property_id::FONT_WIDTH && parsed.len() == 1 {
+                parsed.pop()
+            } else {
+                Some(value_list(parsed, 0, false))
+            }
         }
         DescriptorValueType::OptionalDeclarationValue => {
             if !values.is_empty() && !declaration_value_is_valid(values) {

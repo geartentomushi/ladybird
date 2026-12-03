@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<style>
+    @font-face {
+        font-family: Ahem;
+        src: url("data:font/ttf,invalid");
+        font-stretch: 75% 125%;
+    }
+    @font-face {
+        font-family: Reference;
+        src: url("../../../Ref/input/wpt-import/css/css-fonts/support/fonts/RobotoExtremo-VF.subset.ttf");
+    }
+    #sample { font: 72px Ahem, Reference; }
+    #reference { font: 72px Reference; }
+</style>
+<span id="sample">text</span>
+<span id="reference">text</span>
+<script>
+    promiseTest(async () => {
+        await Promise.allSettled([...document.fonts].map(face => face.load()));
+        println(`Failed author family was skipped: ${sample.offsetWidth === reference.offsetWidth}`);
+    });
+</script>

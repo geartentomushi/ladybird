@@ -77,7 +77,7 @@ public:
             .family_name = m_family,
             .weight = m_cached_weight_range,
             .slope = m_cached_slope,
-            .width = m_cached_width,
+            .width = m_cached_width_range,
         };
     }
 
@@ -86,6 +86,7 @@ public:
     // Whether the font-weight descriptor is auto, which takes the weight range of the font file in place of the
     // range the matching key carries.
     [[nodiscard]] bool weight_descriptor_is_auto() const { return m_weight_descriptor_is_auto; }
+    [[nodiscard]] bool width_descriptor_is_auto() const { return m_width_descriptor_is_auto; }
 
     bool should_be_registered_with_font_computer() const;
 
@@ -151,7 +152,8 @@ private:
     bool m_weight_descriptor_is_auto { true };
     double m_size_adjust { 1 };
     int m_cached_slope { 0 };
-    int m_cached_width { 100 };
+    FontWidthRange m_cached_width_range;
+    bool m_width_descriptor_is_auto { true };
     GC::Ptr<FontLoader> m_font_loader;
     GC::Ref<HTML::EnvironmentSettingsObject> m_environment;
 

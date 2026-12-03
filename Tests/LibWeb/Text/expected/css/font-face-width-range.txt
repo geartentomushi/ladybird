@@ -1,0 +1,6 @@
+FontFace preserves the order of the descriptor: 112.5% 87.5%
+width varies inside the range: true
+requested width below the range is clamped: true
+requested width above the range is clamped: true
+explicit width axis can exceed the range: true
+auto width descriptor does not clamp: true

@@ -25,6 +25,7 @@ set(TEST_SOURCES
     TestFetchResponse.cpp
     TestFetchTaskDestination.cpp
     TestFetchURL.cpp
+    TestFontFaceKey.cpp
     TestHighResolutionTime.cpp
     TestHTMLTokenizer.cpp
     TestImageData.cpp

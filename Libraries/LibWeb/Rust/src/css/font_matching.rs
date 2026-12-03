@@ -5,14 +5,15 @@
  */
 
 /// A face of the family being matched, as the font matching algorithm weighs it: its weight range,
-/// its slope, and its width as one of the standard width buckets.
+/// its slope, and its width range in percentages.
 #[derive(Clone, Copy)]
 #[repr(C)]
 pub struct FfiFontMatchingCandidate {
     pub weight_min: i32,
     pub weight_max: i32,
     pub slope: i32,
-    pub width: u32,
+    pub width_min: f64,
+    pub width_max: f64,
 }
 
 /// Writes the order in which to try a family's faces for the desired weight, width and slope to
@@ -22,19 +23,39 @@ pub struct FfiFontMatchingCandidate {
 fn font_matching_order(
     candidates: &[FfiFontMatchingCandidate],
     weight: i32,
-    width: u32,
+    width: f64,
     slope: i32,
     order: &mut [usize],
 ) -> usize {
-    let mut matching: Vec<usize> = (0..candidates.len()).collect();
+    // 1. font-width is tried first. When there is no exact match, search one side of the
+    // requested width before the other, comparing the nearest endpoints on each side.
+    let width_preference = |candidate: &FfiFontMatchingCandidate| {
+        if width < candidate.width_min {
+            (if width > 100.0 { 1 } else { 2 }, candidate.width_min)
+        } else if width > candidate.width_max {
+            (if width <= 100.0 { 1 } else { 2 }, -candidate.width_max)
+        } else {
+            (0, 0.0)
+        }
+    };
+    let Some(best_width) = candidates
+        .iter()
+        .map(width_preference)
+        .reduce(|a, b| if a < b { a } else { b })
+    else {
+        return 0;
+    };
+    let mut matching: Vec<usize> = candidates
+        .iter()
+        .enumerate()
+        .filter_map(|(index, candidate)| (width_preference(candidate) == best_width).then_some(index))
+        .collect();
     let mut narrow_to = |matches: &dyn Fn(&FfiFontMatchingCandidate) -> bool| {
         if matching.iter().any(|&index| matches(&candidates[index])) {
             matching.retain(|&index| matches(&candidates[index]));
         }
     };
 
-    // 1. font-width is tried first.
-    narrow_to(&|candidate| candidate.width == width);
     // 2. font-style is tried next.
     // We don't have complete support of italic and oblique fonts, so matching on font-style can be simplified to:
     // If a matching slope is found, all faces which don't have that matching slope are excluded from the matching set.
@@ -102,7 +123,7 @@ fn font_matching_order(
 pub extern "C" fn rust_font_matching_order(
     candidates: ak::Span<'_, FfiFontMatchingCandidate>,
     weight: i32,
-    width: u32,
+    width: f64,
     slope: i32,
     order: ak::SpanMut<'_, usize>,
 ) -> usize {
@@ -116,16 +137,64 @@ mod tests {
     use super::*;
 
     #[test]
+    fn widths_are_matched_before_weight_using_range_endpoints() {
+        let faces = [
+            (60.0, 80.0, 700),
+            (85.0, 95.5, 400),
+            (96.0, 104.0, 700),
+            (120.0, 130.0, 700),
+        ]
+        .map(|(width_min, width_max, weight)| FfiFontMatchingCandidate {
+            weight_min: weight,
+            weight_max: weight,
+            slope: 0,
+            width_min,
+            width_max,
+        });
+        let matched_face = |width| {
+            let mut order = [0; 4];
+            assert_eq!(font_matching_order(&faces, 400, width, 0, &mut order), 1);
+            order[0]
+        };
+        assert_eq!(matched_face(80.0), 0);
+        assert_eq!(matched_face(95.75), 1);
+        assert_eq!(matched_face(100.0), 2);
+        assert_eq!(matched_face(105.0), 3);
+
+        assert_eq!(matched_face(82.0), 0);
+        assert_eq!(matched_face(110.0), 3);
+    }
+
+    #[test]
+    fn style_then_weight_break_ties_between_overlapping_width_ranges() {
+        let faces = [(80.0, 110.0, 0, 400), (90.0, 120.0, 1, 700), (95.0, 125.0, 1, 500)].map(
+            |(width_min, width_max, slope, weight)| FfiFontMatchingCandidate {
+                weight_min: weight,
+                weight_max: weight,
+                slope,
+                width_min,
+                width_max,
+            },
+        );
+        let mut order = [0; 3];
+        font_matching_order(&faces, 400, 100.0, 1, &mut order);
+        assert_eq!(order[0], 2);
+        font_matching_order(&faces, 700, 100.0, 1, &mut order);
+        assert_eq!(order[0], 1);
+    }
+
+    #[test]
     fn weights_are_tried_in_the_order_the_spec_gives() {
         let faces = [100, 300, 500, 700, 900].map(|weight| FfiFontMatchingCandidate {
             weight_min: weight,
             weight_max: weight,
             slope: 0,
-            width: 5,
+            width_min: 100.0,
+            width_max: 100.0,
         });
         let order = |weight| {
             let mut order = [0; 5];
-            assert_eq!(font_matching_order(&faces, weight, 5, 0, &mut order), 5);
+            assert_eq!(font_matching_order(&faces, weight, 100.0, 0, &mut order), 5);
             order
         };
         assert_eq!(order(400), [2, 1, 0, 3, 4]);
