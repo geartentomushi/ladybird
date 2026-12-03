@@ -1,3 +1,4 @@
 While both indexes would exceed the budget: 8, 2040
 Same contour at unchanged budget: 2040, 0 new rasterizations
+Equivalent thresholds: 1 alpha scans, 1 failed index builds; all fell back: true
 Same contour after the blocker is removed: 16

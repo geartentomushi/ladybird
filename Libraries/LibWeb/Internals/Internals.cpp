@@ -3542,6 +3542,10 @@ GC::Ref<JS::Object> Internals::svg_shape_image_counters(DOM::Element& float_elem
         auto const* host = svg->shape_index_host();
         result->define_direct_property("rasterizations"_utf16_fly_string, JS::Value(static_cast<double>(svg->shape_rasterization_count())), JS::default_attributes);
         result->define_direct_property("liveIndexes"_utf16_fly_string, JS::Value(static_cast<double>(Layout::RustFFI::render_state_svg_shape_live_index_count(host))), JS::default_attributes);
+        size_t alpha_scans, failed_builds;
+        Layout::RustFFI::render_state_svg_shape_index_work_counts(host, &alpha_scans, &failed_builds);
+        result->define_direct_property("alphaScans"_utf16_fly_string, JS::Value(static_cast<double>(alpha_scans)), JS::default_attributes);
+        result->define_direct_property("failedBuilds"_utf16_fly_string, JS::Value(static_cast<double>(failed_builds)), JS::default_attributes);
     }
     return result;
 }

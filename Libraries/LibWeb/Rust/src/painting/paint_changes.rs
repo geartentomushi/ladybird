@@ -65,7 +65,9 @@ pub(crate) struct SvgShapeIndexes {
     levels: FastMap<SvgShapeRasterKey, ImageAlphaLevels>,
     identities: FastSet<SvgShapeIndexIdentity>,
     live_bytes: usize,
-    rejected: FastMap<(SvgShapeRasterKey, bool, u64), usize>,
+    rejected: FastMap<SvgShapeIndexKey, usize>,
+    alpha_scans: usize,
+    failed_builds: usize,
 }
 
 impl SvgShapeIndexes {
@@ -79,25 +81,30 @@ impl SvgShapeIndexes {
             }
             true
         });
-        let retained: FastSet<_> = self.indexes.keys().map(|&(key, _, _)| key).collect();
+        let retained: FastSet<_> = self
+            .indexes
+            .keys()
+            .chain(self.rejected.keys())
+            .map(|&(key, _, _)| key)
+            .collect();
         self.levels.retain(|key, _| retained.contains(key));
     }
 
     pub(super) fn forget_rejections(&mut self) {
         self.rejected.clear();
+        self.levels.clear();
     }
 
     fn allocation_bytes(index: &AlphaRowIndex) -> usize {
         size_of::<AlphaRowIndex>() + 2 * size_of::<usize>() + index.heap_size()
     }
 
-    fn insert(&mut self, key: SvgShapeIndexKey, levels: ImageAlphaLevels, index: &Arc<AlphaRowIndex>) {
+    fn insert(&mut self, key: SvgShapeIndexKey, index: &Arc<AlphaRowIndex>) {
         let weak = Arc::downgrade(index);
         if self.identities.insert(SvgShapeIndexIdentity(weak.clone())) {
             self.live_bytes += Self::allocation_bytes(index);
         }
         self.indexes.insert(key, weak);
-        self.levels.insert(key.0, levels);
     }
 
     fn bytes(&self) -> usize {
@@ -105,7 +112,7 @@ impl SvgShapeIndexes {
             + self.indexes.capacity() * SVG_SHAPE_INDEX_ENTRY_BYTES
             + self.levels.capacity() * SVG_SHAPE_LEVELS_ENTRY_BYTES
             + self.identities.capacity() * (size_of::<SvgShapeIndexIdentity>() + 1)
-            + self.rejected.capacity() * (size_of::<((SvgShapeRasterKey, bool, u64), usize)>() + 1)
+            + self.rejected.capacity() * (size_of::<(SvgShapeIndexKey, usize)>() + 1)
     }
 
     fn remaining(&self, raster_bytes: usize) -> usize {
@@ -394,31 +401,37 @@ pub unsafe extern "C" fn render_state_publish_svg_shape_index(
             let remaining = indexes
                 .remaining(raster_bytes)
                 .saturating_sub(SVG_SHAPE_INDEX_ENTRY_BYTES + SVG_SHAPE_LEVELS_ENTRY_BYTES);
-            let rejection = (raster_key, request.transpose, request.threshold_bits);
-            if indexes
-                .rejected
-                .get(&rejection)
-                .is_some_and(|&previous| remaining <= previous)
-            {
+            if remaining == 0 {
                 return true;
             }
-            if remaining == 0 {
+            if levels.is_some_and(|levels| {
+                indexes
+                    .rejected
+                    .get(&lookup(levels))
+                    .is_some_and(|&previous| remaining <= previous)
+            }) {
                 return true;
             }
             let Some(frame) = frame else {
                 return false;
             };
-            let levels = levels.unwrap_or_else(|| frame.alpha_levels());
+            let levels = levels.unwrap_or_else(|| {
+                indexes.alpha_scans += 1;
+                let levels = frame.alpha_levels();
+                indexes.levels.insert(raster_key, levels);
+                levels
+            });
             let key = lookup(levels);
             let index = frame.alpha_row_index_for_svg(threshold, request.transpose, remaining, levels);
             if let Some(index) = &index {
-                indexes.rejected.remove(&rejection);
-                indexes.insert(key, levels, index);
+                indexes.rejected.remove(&key);
+                indexes.insert(key, index);
             } else {
+                indexes.failed_builds += 1;
                 if indexes.rejected.len() >= 512 {
                     indexes.rejected.clear();
                 }
-                indexes.rejected.insert(rejection, remaining);
+                indexes.rejected.insert(key, remaining);
             }
             (index, levels)
         }
@@ -445,6 +458,17 @@ pub extern "C" fn render_state_begin_svg_shape_batch(host: &DocumentHost) {
 #[unsafe(no_mangle)]
 pub extern "C" fn render_state_svg_shape_index_bytes(host: &DocumentHost) -> usize {
     host.svg_shape_indexes.borrow().bytes()
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn render_state_svg_shape_index_work_counts(
+    host: &DocumentHost,
+    alpha_scans: &mut usize,
+    failed_builds: &mut usize,
+) {
+    let indexes = host.svg_shape_indexes.borrow();
+    *alpha_scans = indexes.alpha_scans;
+    *failed_builds = indexes.failed_builds;
 }
 
 #[unsafe(no_mangle)]
