@@ -128,7 +128,11 @@ impl LayoutMemoryReport {
             + vec_bytes(&content.fragments)
             + vec_bytes(&content.inline_box_pieces)
             + vec_bytes(&content.items)
-            + vec_bytes(&content.elided_content_rects)
+            + size_of_val(&*content.elided_content_rects)
+            + content
+                .hanging_space_overflow
+                .as_deref()
+                .map_or(0, |overflow| overflow.heap_bytes())
             + content.inline_boxes.heap_bytes()
             + content.text_fragments.heap_bytes()
             + content.glyph_ink_of_lines.heap_bytes()
