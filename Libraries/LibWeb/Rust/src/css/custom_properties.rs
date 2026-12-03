@@ -4218,11 +4218,7 @@ mod tests {
         let name = Utf16FlyString::from_utf16(&utf16("--number"));
         let store_with_value = |source: &str| {
             let tokens = parse_substitution_values(source.as_bytes()).unwrap();
-            let value = crate::css::parser::value_parser::unresolved_value(
-                &utf16(source),
-                &tokens,
-                SubstitutionFunctionsPresence::default(),
-            );
+            let value = crate::css::parser::value_parser::unresolved_value(&utf16(source), &tokens, Default::default());
             CustomPropertyStore::child(
                 None,
                 vec![(
