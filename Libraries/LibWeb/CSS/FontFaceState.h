@@ -87,7 +87,7 @@ public:
         Optional<double> descent;
         Optional<double> line_gap;
     };
-    [[nodiscard]] bool has_calculated_metric_overrides() const;
+    [[nodiscard]] bool has_viewport_dependent_metric_overrides() const;
     [[nodiscard]] ResolvedMetricOverrides metric_overrides(DOM::Document const*) const;
 
     // Whether the font-weight descriptor is auto, which takes the weight range of the font file in place of the

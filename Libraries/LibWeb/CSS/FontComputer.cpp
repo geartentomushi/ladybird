@@ -414,7 +414,7 @@ void FontComputer::viewport_metrics_changed()
 {
     Vector<Utf16FlyString> family_names;
     for (auto const& [key, faces] : m_font_faces) {
-        if (any_of(faces, [](auto const& face) { return face->has_calculated_metric_overrides(); })
+        if (any_of(faces, [](auto const& face) { return face->has_viewport_dependent_metric_overrides(); })
             && !family_names.contains_slow(key.family_name))
             family_names.append(key.family_name);
     }

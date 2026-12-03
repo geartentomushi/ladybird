@@ -1,5 +1,6 @@
 <!doctype html>
 <script src="../include.js"></script>
+<script src="../work-test.js"></script>
 <iframe id="frame" style="width: 400px"></iframe>
 <script>
     promiseTest(async () => {
@@ -14,20 +15,35 @@
                     descent-override: 20%;
                     line-gap-override: 0%;
                 }
-                body { font: 20px ViewportMetrics; }
+                @font-face {
+                    font-family: ConstantMetrics;
+                    src: url("../wpt-import/fonts/Ahem.ttf");
+                    ascent-override: calc(60% + 60%);
+                }
+                #viewport { font: 20px ViewportMetrics; }
+                #constant { font: 20px ConstantMetrics; }
                 #unit { height: 1lh; }
             </style>
-            <div id="line">X</div>
-            <div id="unit"></div>`;
+            <div id="viewport"><div id="line">X</div><div id="unit"></div></div>
+            <div id="constant">X</div>`;
         await loaded;
         const document = frame.contentDocument;
-        await document.fonts.load("20px ViewportMetrics");
+        const child = frame.contentWindow;
+        await Promise.all([document.fonts.load("20px ViewportMetrics"), document.fonts.load("20px ConstantMetrics")]);
         const line = document.getElementById("line");
         const unit = document.getElementById("unit");
         const report = () => println(`${frame.contentWindow.innerWidth}px: normal box ${line.offsetHeight}px, 1lh ${unit.offsetHeight}px`);
         report();
+        child.internals.beginStyleTrace();
         frame.style.width = "800px";
+        frame.offsetWidth;
         await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
         report();
+        child.internals.updateStyle();
+        const restyled = parseStyleTrace(child.internals.takeStyleTrace(), { stylePassesOnly: true })
+            .filter(event => event.event === "restyle" && event.outcome !== "kept")
+            .map(event => shortStyleName(event.element));
+        println(`Viewport face restyled: ${restyled.includes("viewport")}`);
+        println(`Constant face restyled: ${restyled.includes("constant")}`);
     });
 </script>

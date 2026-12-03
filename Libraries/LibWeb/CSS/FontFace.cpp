@@ -42,6 +42,7 @@
 #include <LibWeb/CSS/StyleValues/StringStyleValue.h>
 #include <LibWeb/CSS/StyleValues/StyleValueList.h>
 #include <LibWeb/CSS/StyleValues/UnicodeRangeStyleValue.h>
+#include <LibWeb/ComputedValuesRustFFI.h>
 #include <LibWeb/DOM/Document.h>
 #include <LibWeb/HTML/Scripting/Agent.h>
 #include <LibWeb/HTML/Scripting/Environments.h>
@@ -815,14 +816,14 @@ static Optional<double> resolve_metric_override(StyleValue const& value, Computa
     return {};
 }
 
-bool FontFaceState::has_calculated_metric_overrides() const
+bool FontFaceState::has_viewport_dependent_metric_overrides() const
 {
     return m_ascent_override.calculation || m_descent_override.calculation || m_line_gap_override.calculation;
 }
 
 FontFaceState::ResolvedMetricOverrides FontFaceState::metric_overrides(DOM::Document const* document) const
 {
-    if (!document || !has_calculated_metric_overrides())
+    if (!document || !has_viewport_dependent_metric_overrides())
         return { m_ascent_override.fraction, m_descent_override.fraction, m_line_gap_override.fraction };
 
     ComputationContext context { .length_resolution_context = Length::ResolutionContext::for_document(*document) };
@@ -843,7 +844,8 @@ void FontFaceState::apply_descriptor(DescriptorID descriptor, StyleValue const& 
     };
     auto metric_override = [&]() -> MetricOverride {
         text = serialize_style_value_to_utf16(value);
-        return { resolve_metric_override(value, computation_context()), value.is_calculated() ? &value : nullptr };
+        auto depends_on_viewport = value.is_calculated() && ComputedValuesFFI::rust_style_value_uses_viewport_without_container(value.rust_style_value_data());
+        return { resolve_metric_override(value, computation_context()), depends_on_viewport ? &value : nullptr };
     };
 
     switch (descriptor) {
