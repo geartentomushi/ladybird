@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<script src="include.js"></script>
+<style>
+    section { display: flow-root; width: 200px; font: 1px/1px sans-serif; }
+    i { float: left; width: 80px; height: 200px; margin-right: 40px; shape-margin: 45px; }
+    b { display: inline-block; width: 114px; height: 1px; vertical-align: top; }
+    #probe div { height: 119px; }
+</style>
+<section id="automatic"><i></i><b></b></section>
+<section id="probe"><i></i><div></div><b></b></section>
+<section id="unchanged"><i></i><b></b></section>
+<script>
+    promiseTest(async () => {
+        // The outer bands end at x=60. Both middle bands end at x=30,
+        // but the leftmost opaque run disappears at y=119.
+        const png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAADICAYAAADV56A/AAAAQElEQVR4nO3WMQoAIAwDwPz/07o5FMQ69wJZwj0gSbIuPQEAAAAAAACAB0gdAQAA5oAKAQAAgE/QOpwAAABDwQbRukPn16KJPAAAAABJRU5ErkJggg==";
+        const withoutRunChange = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAADICAYAAADV56A/AAAAPklEQVR4nO3WoQ0AMAwDsPz/9MaqkpZuwJGC4gOSJGdoBQAAAAAAAAAW0OEaAAAAAAAAABiG158WAADgV3ABiEodDmVEQUwAAAAASUVORK5CYII=";
+        for (const float of document.querySelectorAll("#automatic i, #probe i"))
+            float.style.shapeOutside = `url("${png}")`;
+        unchanged.querySelector("i").style.shapeOutside = `url("${withoutRunChange}")`;
+        const blockOffset = section => section.querySelector("b").getBoundingClientRect().top - section.getBoundingClientRect().top;
+        await waitForCondition(() => blockOffset(probe) === 119, 80);
+        println(`Probe fits at 119px: ${blockOffset(probe) === 119}`);
+        const automaticOffset = blockOffset(automatic);
+        println(`Automatic line starts in the gap: ${automaticOffset > 115 && automaticOffset <= 119}`);
+        println(`Without a retry boundary at 119px: ${blockOffset(unchanged) > 119}`);
+    });
+</script>

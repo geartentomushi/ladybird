@@ -303,6 +303,7 @@ pub(super) fn resolve_raster_shape(
     frame: geometry::Frame,
 ) -> Shape {
     let mut path = Path::default();
+    let mut retry_boundaries = Vec::new();
     let [inline, block] = [metrics.content_inline_size(), metrics.content_block_size()].map(CssPixels::to_double);
     if inline > 0.0 && block > 0.0 && margin_box.width >= CssPixels::default() {
         let transpose = frame.is_transposed();
@@ -335,7 +336,21 @@ pub(super) fn resolve_raster_shape(
         let clip = [margin_box.x.to_double(), margin_box.right().to_double()];
         let mut current = RasterRow::default();
         let mut previous = RasterRow::default();
+        let mut current_runs = Vec::new();
+        let mut previous_runs = Vec::new();
         let (mut start, mut y) = (0, 0);
+        let block_position = |y| axis_position(y, block / f64::from(rows), block, frame.vertical_axis_is_reversed());
+        let mut finish_runs = |current: &mut Vec<_>, y, next| {
+            if *current != previous_runs {
+                retry_boundaries.push(block_position(y));
+                std::mem::swap(current, &mut previous_runs);
+            }
+            if next != y + 1 {
+                retry_boundaries.push(block_position(y + 1));
+                previous_runs.clear();
+            }
+            current.clear();
+        };
         let mut finish = |current: RasterRow, y, next| {
             if current != previous {
                 append_rows(previous, start, y);
@@ -351,20 +366,24 @@ pub(super) fn resolve_raster_shape(
         image.for_each_alpha_run(threshold, transpose, |next, run| {
             if next != y {
                 finish(std::mem::take(&mut current), y, next);
+                finish_runs(&mut current_runs, y, next);
                 y = next;
             }
             // In a row, wrapping only needs the extrema inside the clip and the nearest edge outside each side.
             let [a, b] = [inline_position(run.start), inline_position(run.end)];
             current.include([a.min(b), a.max(b)], clip, shape_margin.to_double());
+            current_runs.push(run);
         });
         finish(current, y, y + 2);
+        finish_runs(&mut current_runs, y, y + 2);
     }
-    resolve_path_contour(
+    resolve_path_contour_with_retry_boundaries(
         path,
         WindingRule::Nonzero,
         CssPixelRect::default(),
         margin_box,
         shape_margin,
+        retry_boundaries,
     )
 }
 
@@ -874,6 +893,17 @@ fn resolve_path_contour(
     margin_box: CssPixelRect,
     shape_margin: CssPixels,
 ) -> Shape {
+    resolve_path_contour_with_retry_boundaries(path, fill_rule, reference_rect, margin_box, shape_margin, Vec::new())
+}
+
+fn resolve_path_contour_with_retry_boundaries(
+    path: Path,
+    fill_rule: WindingRule,
+    reference_rect: CssPixelRect,
+    margin_box: CssPixelRect,
+    shape_margin: CssPixels,
+    retry_boundaries: Vec<f64>,
+) -> Shape {
     let Some(projection) = PathProjection::with_margin(
         &path,
         fill_rule,
@@ -903,6 +933,17 @@ fn resolve_path_contour(
         let offset = CssPixels::nearest_value_for(boundary) + block_origin_from_bounds;
         (offset > CssPixels::default() && offset < bounds.height).then_some(offset)
     }));
+    if !retry_boundaries.is_empty() {
+        let margin = shape_margin.to_double();
+        retry_boundaries_from_bounds.extend(
+            retry_boundaries
+                .into_iter()
+                .flat_map(|boundary| [boundary - margin, boundary, boundary + margin])
+                .map(|boundary| CssPixels::nearest_value_for(boundary) + block_origin_from_bounds)
+                .filter(|offset| *offset > CssPixels::default() && *offset < bounds.height),
+        );
+        retry_boundaries_from_bounds.sort_unstable();
+    }
     retry_boundaries_from_bounds.push(bounds.height);
     retry_boundaries_from_bounds.dedup();
     Shape {
