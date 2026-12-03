@@ -764,7 +764,7 @@ impl RetainedState {
                     } else {
                         None
                     };
-                    let (result, read) = crate::css::custom_properties::evaluate_retained_container_style_feature(
+                    let (result, reads) = crate::css::custom_properties::evaluate_retained_container_style_feature(
                         context.store,
                         context.registry,
                         feature,
@@ -773,7 +773,8 @@ impl RetainedState {
                         context.tree_counting,
                         query_attributes,
                     );
-                    read_sibling_position.set(read_sibling_position.get() || read);
+                    read_sibling_position.set(read_sibling_position.get() || reads.sibling_position);
+                    verdict.depends_on_size |= reads.container_units;
                     result
                 })
             };

@@ -1,0 +1,34 @@
+<!doctype html>
+<script src="../include.js"></script>
+<style>
+    @property --length {
+        syntax: "<length>";
+        inherits: false;
+        initial-value: 0px;
+    }
+    #outer { container-type: inline-size; width: 200px; }
+    #container { width: 80px; --length: 100px; }
+    @container style(--length: 100px) {
+        #target { --pixels: yes; }
+    }
+    @container style(--length: 50cqi) {
+        #target { --inline: yes; }
+    }
+    @container style(--length: calc(25cqw + 50px)) {
+        #target { --calc: yes; }
+    }
+</style>
+<div id="outer"><div id="container"><div id="target"></div></div></div>
+<script>
+    test(() => {
+        const outer = document.getElementById("outer");
+        const target = document.getElementById("target");
+        for (const width of [200, 300, 200]) {
+            if (outer.style.width || width !== 200)
+                outer.style.width = width + "px";
+            const style = getComputedStyle(target);
+            const matches = ["--pixels", "--inline", "--calc"].map(name => style.getPropertyValue(name) || "no");
+            println(width + "px: " + matches.join(" / "));
+        }
+    });
+</script>
