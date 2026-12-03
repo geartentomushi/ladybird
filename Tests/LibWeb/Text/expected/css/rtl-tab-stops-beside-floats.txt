@@ -2,3 +2,5 @@ logical-start: floats at (360, 0); text at 340+20, 320+20, 300+20
 logical-end: floats at (0, 0); text at 380+20, 320+60, 300+20
 physical-right: floats at (360, 0); text at 340+20, 320+20, 300+20
 logical-clear: floats at (360, 0), (360, 20); text at 340+20, 320+20, 300+20
+max-content: width 40px
+in-flow clearance: clearer starts at 20px; float ends at 20px
