@@ -9,9 +9,21 @@
 #include <AK/NonnullRefPtr.h>
 #include <LibWeb/Crypto/Crypto.h>
 #include <LibWeb/DOMURL/DOMURL.h>
+#include <LibWeb/HTML/EventLoop/EventLoop.h>
+#include <LibWeb/HTML/Scripting/Environments.h>
 #include <LibWeb/ServiceWorker/Registration.h>
 
 namespace Web::ServiceWorker {
+
+bool Registration::has_clients(HTML::EventLoop& event_loop) const
+{
+    bool has_clients = false;
+    event_loop.for_each_related_environment_settings_object([&](auto& client) {
+        if (client.controlling_registration() == this)
+            has_clients = true;
+    });
+    return has_clients;
+}
 
 // FIXME: Surely this needs hooks to be cleared and manipulated at the UA level
 //        Does this need to be serialized to disk as well?

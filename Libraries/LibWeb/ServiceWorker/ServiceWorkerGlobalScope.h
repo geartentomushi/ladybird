@@ -77,7 +77,7 @@ private:
     RefPtr<HTML::DedicatedWorkerThreadLink> m_thread_link;
     enum class ClientRequest { Get,
         MatchAll,
-        Claim };
+        Void };
     struct PendingClientQuery {
         GC::Ref<WebIDL::Promise> promise;
         ClientRequest request;

@@ -38,6 +38,7 @@ public:
     static WEB_API void did_finish_service_worker_fetch_event(WorkerAgentOwnerToken, u64 request_id, RefPtr<Fetch::Infrastructure::Response>);
     static WEB_API Vector<ServiceWorker::ClientSnapshot> query_service_worker_clients(WorkerAgentOwnerToken, Optional<Utf16String> const&, Bindings::ClientType, bool include_uncontrolled, bool& insecure_client);
     static WEB_API void claim_service_worker_clients(WorkerAgentOwnerToken);
+    static WEB_API void request_service_worker_skip_waiting(WorkerAgentOwnerToken);
     static WEB_API void post_message_to_service_worker_client(WorkerAgentOwnerToken, EnvironmentId const&, SerializedTransferRecord);
     static WEB_API void did_write_rtc_transform_encoded_frame(WorkerAgentOwnerToken, u64 transform_id, WebRTC::EncodedFrame);
 
@@ -53,6 +54,8 @@ public:
     // Fails the step if the service worker's script fails to load or run, or the worker goes away.
     void run_service_worker_lifecycle_step(ServiceWorkerLifecycleStep, GC::Ref<GC::Function<void(bool succeeded)>> on_complete);
     void dispatch_service_worker_fetch_event(NonnullRefPtr<Fetch::Infrastructure::Request>, String client_id, String resulting_client_id, NonnullRefPtr<ServiceWorker::FetchEventAbortSignal>, GC::Ref<GC::Function<void(RefPtr<Fetch::Infrastructure::Response>)>> on_response);
+    bool keeps_service_worker_alive_after_owner_discard() const;
+    bool owner_discarded() const;
 
 protected:
     virtual void visit_edges(Cell::Visitor&) override;

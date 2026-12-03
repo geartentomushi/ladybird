@@ -1,0 +1,52 @@
+<!doctype html>
+<script src="../include.js"></script>
+<script>
+    promiseTest(async () => {
+        const server = httpTestServer();
+        const scope = `/service-worker-waiting-${uniqueID()}/`;
+        const container = navigator.serviceWorker;
+        const scriptURL = (version, body = "") => server.createEcho("GET", `${scope}${version}.js`, {
+            status: 200, headers: { "Content-Type": "text/javascript" }, body,
+        });
+        const registration = await container.register(await scriptURL("first"));
+        await waitForCondition(() => registration.active?.state === "activated");
+
+        const frame = document.createElement("iframe");
+        frame.src = await server.createEcho("GET", `${scope}page.html`, {
+            status: 200, headers: { "Content-Type": "text/html" }, body: "<!doctype html>",
+        });
+        const loaded = new Promise(resolve => frame.addEventListener("load", resolve, { once: true }));
+        document.body.append(frame);
+        await loaded;
+        const frameContainer = frame.contentWindow.navigator.serviceWorker;
+        const original = frameContainer.controller;
+        println("original worker controls page: " + (original?.scriptURL === registration.active.scriptURL));
+
+        const secondURL = await scriptURL("second", `
+            self.addEventListener("message", event => {
+                if (event.data === "skip")
+                    event.waitUntil(self.skipWaiting());
+            });
+        `);
+        await frameContainer.register(secondURL);
+        await waitForCondition(() => registration.installing === null);
+        println("replacement stays waiting: " + (registration.waiting?.scriptURL === secondURL));
+        println("original controller stays: " + (frameContainer.controller === original));
+
+        const changed = new Promise(resolve =>
+            frameContainer.addEventListener("controllerchange", resolve, { once: true }));
+        registration.waiting.postMessage("skip");
+        await changed;
+        await waitForCondition(() => registration.active?.state === "activated");
+        println("skipWaiting switches controller: " + (frameContainer.controller?.scriptURL === secondURL));
+
+        const thirdURL = await scriptURL("third");
+        await frameContainer.register(thirdURL);
+        await waitForCondition(() => registration.installing === null);
+        println("third worker waits: " + (registration.waiting?.scriptURL === thirdURL));
+        frame.remove();
+        await waitForCondition(() => registration.active?.scriptURL === thirdURL && registration.active.state === "activated");
+        println("last client leaving activates replacement: " + (registration.waiting === null));
+        await registration.unregister();
+    });
+</script>

@@ -49,6 +49,7 @@ public:
     virtual void dispatch_service_worker_fetch_event(NonnullRefPtr<Web::Fetch::Infrastructure::Request>, String client_id, String resulting_client_id, NonnullRefPtr<Web::ServiceWorker::FetchEventAbortSignal>, u64 request_id) override;
     virtual void query_service_worker_clients(u64 request_id, Optional<Utf16String> id, Web::Bindings::ClientType, bool include_uncontrolled) override;
     virtual void claim_service_worker_clients(u64 request_id) override;
+    virtual void request_service_worker_skip_waiting(u64 request_id) override;
     virtual void post_message_to_service_worker_client(Web::HTML::EnvironmentId, Web::HTML::SerializedTransferRecord) override;
     virtual void post_message_to_service_worker(Optional<Web::ServiceWorker::ClientSnapshot>, URL::Origin, Web::HTML::SerializedTransferRecord) override;
     virtual void rtc_transform_init(u64 transform_id, Web::HTML::SerializedTransferRecord options_record) override;

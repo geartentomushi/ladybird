@@ -35,6 +35,7 @@
 #include <LibWeb/Infra/SerializedURL.h>
 #include <LibWeb/MixedContent/SettingsObject.h>
 #include <LibWeb/Page/Page.h>
+#include <LibWeb/ServiceWorker/Job.h>
 #include <LibWeb/ServiceWorker/ServiceWorker.h>
 #include <LibWeb/ServiceWorker/ServiceWorkerRegistration.h>
 #include <LibWeb/StorageAPI/StorageKey.h>
@@ -127,12 +128,15 @@ void EnvironmentSettingsObject::initialize_service_worker_controller()
         return;
     auto* worker = registration->active_worker();
     if (worker && first_is_one_of(worker->state, ServiceWorker::ServiceWorkerState::Activating, ServiceWorker::ServiceWorkerState::Activated))
-        m_active_service_worker = worker;
+        set_active_service_worker(registration.value(), *worker);
 }
 
-void EnvironmentSettingsObject::set_active_service_worker(ServiceWorker::ServiceWorkerRecord& worker)
+void EnvironmentSettingsObject::set_active_service_worker(ServiceWorker::Registration& registration, ServiceWorker::ServiceWorkerRecord& worker)
 {
+    auto previous_registration = exchange(m_controlling_registration, &registration);
     m_active_service_worker = &worker;
+    if (previous_registration && previous_registration.ptr() != &registration)
+        ServiceWorker::client_stopped_using_registration(responsible_event_loop(), *previous_registration);
 }
 
 void EnvironmentSettingsObject::discard_environment()
@@ -142,6 +146,8 @@ void EnvironmentSettingsObject::discard_environment()
 
     // 1. Set client’s discarded flag.
     set_discarded(true);
+    if (auto registration = exchange(m_controlling_registration, {}))
+        ServiceWorker::client_stopped_using_registration(responsible_event_loop(), *registration);
 }
 
 void EnvironmentSettingsObject::add_owned_worker_agent(WorkerAgentParent& worker_agent)
@@ -159,8 +165,10 @@ void EnvironmentSettingsObject::remove_owned_worker_agent(WorkerAgentParent& wor
 void EnvironmentSettingsObject::release_owned_worker_agents()
 {
     GC::RootVector owned_worker_agents { move(m_owned_worker_agents) };
-    for (auto& worker_agent : owned_worker_agents)
-        worker_agent->terminate();
+    for (auto& worker_agent : owned_worker_agents) {
+        if (!worker_agent->keeps_service_worker_alive_after_owner_discard())
+            worker_agent->terminate();
+    }
 }
 
 JS::ExecutionContext& EnvironmentSettingsObject::realm_execution_context()

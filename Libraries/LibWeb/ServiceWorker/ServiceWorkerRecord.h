@@ -7,6 +7,7 @@
 #pragma once
 
 #include <AK/RefCounted.h>
+#include <AK/WeakPtr.h>
 #include <LibGC/Root.h>
 #include <LibURL/URL.h>
 #include <LibWeb/Bindings/ServiceWorker.h>
@@ -15,6 +16,8 @@
 #include <LibWebCommon/HTML/WorkerAgentTypes.h>
 
 namespace Web::ServiceWorker {
+
+class Registration;
 
 // https://w3c.github.io/ServiceWorker/#dfn-service-worker
 // This class corresponds to "service worker", not "ServiceWorker"
@@ -39,6 +42,7 @@ struct ServiceWorkerRecord : public RefCounted<ServiceWorkerRecord> {
     WorkerType worker_type = WorkerType::Classic;
 
     Optional<HTML::ServiceWorkerRegistrationSnapshot> registration_snapshot;
+    WeakPtr<Registration> registration;
 
     // https://w3c.github.io/ServiceWorker/#dfn-classic-scripts-imported-flag
     // A service worker has an associated classic scripts imported flag. It is initially unset.
@@ -51,6 +55,7 @@ struct ServiceWorkerRecord : public RefCounted<ServiceWorkerRecord> {
     // https://w3c.github.io/ServiceWorker/#service-worker-has-no-pending-events
     // NB: Set while the activate event's extend lifetime promises are pending.
     bool has_pending_events { false };
+    bool skip_waiting { false };
 
     // FIXME: A lot more fields after this...
 };

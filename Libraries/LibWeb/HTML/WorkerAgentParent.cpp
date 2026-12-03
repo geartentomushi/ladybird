@@ -32,6 +32,7 @@
 #include <LibWeb/Page/Page.h>
 #include <LibWeb/ServiceWorker/Client.h>
 #include <LibWeb/ServiceWorker/FetchEventAbortSignal.h>
+#include <LibWeb/ServiceWorker/Job.h>
 #include <LibWeb/ServiceWorker/Registration.h>
 #include <LibWeb/ServiceWorker/ServiceWorker.h>
 #include <LibWeb/ServiceWorker/ServiceWorkerContainer.h>
@@ -326,8 +327,36 @@ void WorkerAgentParent::claim_service_worker_clients(WorkerAgentOwnerToken owner
             return;
         auto match = ServiceWorker::Registration::match(*key, client.creation_url);
         if (match.ptr() == registration.ptr())
-            ServiceWorker::ServiceWorkerContainer::change_controller(client, *worker);
+            ServiceWorker::ServiceWorkerContainer::change_controller(client, registration.value(), *worker);
     });
+}
+
+void WorkerAgentParent::request_service_worker_skip_waiting(WorkerAgentOwnerToken owner_token)
+{
+    auto parent = worker_agent_parents().find(owner_token);
+    if (parent == worker_agent_parents().end() || parent->value->m_agent_type != AgentType::ServiceWorker)
+        return;
+    auto& agent = *parent->value;
+    auto* worker = static_cast<ServiceWorker::ServiceWorker&>(*agent.m_worker_event_target).service_worker_record();
+    if (!worker)
+        return;
+    worker->skip_waiting = true;
+    if (auto registration = worker->registration.strong_ref(); registration && registration->waiting_worker() == worker)
+        ServiceWorker::try_activate(agent.m_outside_settings->responsible_event_loop(), *registration);
+}
+
+bool WorkerAgentParent::keeps_service_worker_alive_after_owner_discard() const
+{
+    if (m_agent_type != AgentType::ServiceWorker)
+        return false;
+    auto* worker = static_cast<ServiceWorker::ServiceWorker&>(*m_worker_event_target).service_worker_record();
+    auto registration = worker ? worker->registration.strong_ref() : nullptr;
+    return registration && (registration->waiting_worker() == worker || (registration->active_worker() == worker && (worker->has_pending_events || registration->has_clients(m_outside_settings->responsible_event_loop()))));
+}
+
+bool WorkerAgentParent::owner_discarded() const
+{
+    return m_outside_settings->discarded();
 }
 
 void WorkerAgentParent::post_message_to_service_worker_client(WorkerAgentOwnerToken owner_token, EnvironmentId const& id, SerializedTransferRecord message)

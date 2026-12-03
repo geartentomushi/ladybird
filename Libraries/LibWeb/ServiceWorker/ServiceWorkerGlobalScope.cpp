@@ -133,9 +133,14 @@ GC::Ref<WebIDL::Promise> ServiceWorkerGlobalScope::skip_waiting()
     //     2. Invoke Try Activate with service worker's containing service worker registration.
     //     3. Resolve promise with undefined.
     // 3. Return promise.
-    // NB: The registration activates a worker as soon as it is installed, since no client is ever controlled by its
-    //     active worker yet. So there's never a waiting worker for the skip waiting flag to promote.
-    return WebIDL::create_resolved_promise(realm(), JS::js_undefined());
+    auto promise = WebIDL::create_promise(realm());
+    auto request_id = m_next_client_query_id++;
+    m_pending_client_queries.set(request_id, PendingClientQuery { promise, ClientRequest::Void });
+    if (m_thread_link)
+        m_thread_link->request_service_worker_skip_waiting(request_id);
+    else
+        did_query_clients(request_id, {}, false);
+    return promise;
 }
 
 // https://w3c.github.io/ServiceWorker/#dom-serviceworkerglobalscope-clients
@@ -318,7 +323,7 @@ GC::Ref<WebIDL::Promise> ServiceWorkerGlobalScope::claim_clients()
 {
     auto promise = WebIDL::create_promise(realm());
     auto request_id = m_next_client_query_id++;
-    m_pending_client_queries.set(request_id, PendingClientQuery { promise, ClientRequest::Claim });
+    m_pending_client_queries.set(request_id, PendingClientQuery { promise, ClientRequest::Void });
     if (m_thread_link)
         m_thread_link->claim_service_worker_clients(request_id);
     else
@@ -334,7 +339,7 @@ void ServiceWorkerGlobalScope::did_query_clients(u64 request_id, Vector<ClientSn
 
     auto& realm = WebIDL::promise_realm(query->promise);
     HTML::TemporaryExecutionContext context { realm };
-    if (query->request == ClientRequest::Claim) {
+    if (query->request == ClientRequest::Void) {
         WebIDL::resolve_promise(query->promise, JS::js_undefined());
         return;
     }

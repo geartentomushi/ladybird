@@ -40,7 +40,7 @@ public:
     void register_(JS::Realm&, TrustedTypes::TrustedScriptURLOrString script_url, RegistrationOptions const&, GC::Ref<WebIDL::Promise>);
 
     static void resolve_ready_promises_after_activation();
-    static void change_controller(HTML::EnvironmentSettingsObject&, ServiceWorkerRecord&);
+    static void change_controller(HTML::EnvironmentSettingsObject&, Registration&, ServiceWorkerRecord&);
     void get_registration(JS::Realm&, Utf16String const& client_url, GC::Ref<WebIDL::Promise>);
     void get_registrations(JS::Realm&, GC::Ref<WebIDL::Promise>);
     void start_messages();

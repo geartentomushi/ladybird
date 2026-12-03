@@ -373,8 +373,14 @@ static void terminate_service_worker(ServiceWorkerRecord& worker)
         agent->terminate();
 }
 
-static void try_activate(GC::Ref<UpdateAlgorithmState>);
 static void try_clear_registration(HTML::EventLoop&, Registration&);
+
+static void stop_unused_worker(Registration& registration)
+{
+    if (auto* worker = registration.active_worker(); worker && worker->agent && worker->agent->owner_discarded()
+        && !worker->agent->keeps_service_worker_alive_after_owner_discard())
+        terminate_service_worker(*worker);
+}
 
 // https://w3c.github.io/ServiceWorker/#activation-algorithm
 static void activate(GC::Ref<UpdateAlgorithmState> state)
@@ -413,7 +419,7 @@ static void activate(GC::Ref<UpdateAlgorithmState> state)
     if (previous_worker) {
         event_loop.for_each_related_environment_settings_object([&](auto& client) {
             if (!client.discarded() && client.active_service_worker() == previous_worker.ptr())
-                ServiceWorkerContainer::change_controller(client, *waiting_worker);
+                ServiceWorkerContainer::change_controller(client, registration, *waiting_worker);
         });
     }
 
@@ -441,29 +447,43 @@ static void activate(GC::Ref<UpdateAlgorithmState> state)
         }
 
         // NB: A replacement that finished installing while this worker was activating waits for it in Try Activate.
-        try_activate(state);
+        try_activate(state->event_loop(), registration);
+        stop_unused_worker(registration);
     }));
 }
 
 // https://w3c.github.io/ServiceWorker/#try-activate-algorithm
-static void try_activate(GC::Ref<UpdateAlgorithmState> state)
+void try_activate(HTML::EventLoop& event_loop, Registration& registration)
 {
-    auto& registration = state->registration();
+    if (Registration::get(registration.storage_key(), registration.scope_url()).ptr() != &registration)
+        return;
 
     // 1. If registration's waiting worker is null, return.
-    if (!registration.waiting_worker())
+    auto* waiting_worker = registration.waiting_worker();
+    if (!waiting_worker)
         return;
 
     // 2. If registration's active worker is not null and registration's active worker's state is "activating", return.
-    if (registration.active_worker() && registration.active_worker()->state == ServiceWorkerState::Activating)
+    auto* active_worker = registration.active_worker();
+    if (active_worker && active_worker->state == ServiceWorkerState::Activating)
         return;
 
     // 3. Invoke Activate with registration if either of the following is true:
     //    - registration's active worker is null.
     //    - The result of running Service Worker Has No Pending Events with registration's active worker is true, and
     //      no service worker client is using registration or registration's waiting worker's skip waiting flag is set.
-    // NB: No service worker client is using any registration, since clients are not controlled yet.
+    if (active_worker && (active_worker->has_pending_events || (!waiting_worker->skip_waiting && registration.has_clients(event_loop))))
+        return;
+
+    auto state = UpdateAlgorithmState::create(registration, nullptr);
+    state->set_new_worker(*waiting_worker, event_loop);
     activate(state);
+}
+
+void client_stopped_using_registration(HTML::EventLoop& event_loop, Registration& registration)
+{
+    try_activate(event_loop, registration);
+    stop_unused_worker(registration);
 }
 
 // https://w3c.github.io/ServiceWorker/#installation-algorithm
@@ -546,7 +566,7 @@ static void install(GC::Ref<Job> job, GC::Ref<UpdateAlgorithmState> state)
 
         // 21. Wait for all the tasks queued by Update Worker State invoked in this algorithm to have executed.
         // 22. Invoke Try Activate with registration.
-        try_activate(state);
+        try_activate(event_loop, registration);
     }));
 }
 
@@ -865,6 +885,7 @@ static void update(JS::VM& vm, GC::Ref<Job> job)
             .scope_url = registration.scope_url(),
             .update_via_cache = registration.update_via_cache(),
         };
+        worker->registration = registration.make_weak_ptr();
         worker->run_if_needed(*job->client);
         auto on_run = GC::create_function(GC::Heap::the(), GC::captures(job, state), [](auto& job, auto& state, bool run_succeeded) {
             auto& vm = JS::VM::the();

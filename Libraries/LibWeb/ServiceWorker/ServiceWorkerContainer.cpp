@@ -417,11 +417,11 @@ void ServiceWorkerContainer::resolve_ready_promises_after_activation()
 }
 
 // https://w3c.github.io/ServiceWorker/#notify-controller-change
-void ServiceWorkerContainer::change_controller(HTML::EnvironmentSettingsObject& client, ServiceWorkerRecord& worker)
+void ServiceWorkerContainer::change_controller(HTML::EnvironmentSettingsObject& client, Registration& registration, ServiceWorkerRecord& worker)
 {
     if (client.active_service_worker() == &worker)
         return;
-    client.set_active_service_worker(worker);
+    client.set_active_service_worker(registration, worker);
     client.get_service_worker_object(&worker);
     HTML::queue_global_task(HTML::Task::Source::DOMManipulation, client.global_object(), GC::create_function(GC::Heap::the(), GC::captures(client), [](auto& client) {
         if (client.discarded())

@@ -188,6 +188,16 @@ void DedicatedWorkerThreadLink::claim_service_worker_clients(u64 request_id)
     });
 }
 
+void DedicatedWorkerThreadLink::request_service_worker_skip_waiting(u64 request_id)
+{
+    post_to_owner([link = NonnullRefPtr { *this }, request_id] {
+        Web::HTML::WorkerAgentParent::request_service_worker_skip_waiting(link->owner_token());
+        link->post_to_worker([request_id](ConnectionFromClient& connection) {
+            connection.did_query_service_worker_clients(request_id, {}, false);
+        });
+    });
+}
+
 void DedicatedWorkerThreadLink::post_message_to_service_worker_client(Web::HTML::EnvironmentId id, Web::HTML::SerializedTransferRecord message)
 {
     message.serialized.same_agent_side_table = nullptr;

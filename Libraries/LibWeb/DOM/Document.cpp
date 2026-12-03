@@ -6508,7 +6508,10 @@ void Document::destroy()
     }
 
     // 8. Remove document from the owner set of each WorkerGlobalScope object whose set contains document.
-    HTML::relevant_settings_object(*this).release_owned_worker_agents();
+    auto& settings = HTML::relevant_settings_object(*this);
+    if (auto window = this->window(); window && &window->associated_document() == this && !m_window_is_taken_over_after_unload)
+        settings.discard_environment();
+    settings.release_owned_worker_agents();
 
     // FIXME: 9. For each workletGlobalScope in document's worklet global scopes, terminate workletGlobalScope.
 

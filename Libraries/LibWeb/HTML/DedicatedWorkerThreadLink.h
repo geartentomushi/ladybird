@@ -43,6 +43,7 @@ public:
     virtual void dispatch_service_worker_fetch_event(NonnullRefPtr<Fetch::Infrastructure::Request>, String client_id, String resulting_client_id, NonnullRefPtr<ServiceWorker::FetchEventAbortSignal>, u64 request_id) = 0;
     virtual void query_service_worker_clients(u64 request_id, Optional<Utf16String> id, Bindings::ClientType, bool include_uncontrolled) = 0;
     virtual void claim_service_worker_clients(u64 request_id) = 0;
+    virtual void request_service_worker_skip_waiting(u64 request_id) = 0;
     virtual void post_message_to_service_worker_client(EnvironmentId, SerializedTransferRecord) = 0;
     virtual void post_message_to_service_worker(Optional<ServiceWorker::ClientSnapshot>, URL::Origin, SerializedTransferRecord) = 0;
 

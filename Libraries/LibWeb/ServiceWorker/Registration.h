@@ -11,6 +11,7 @@
 #include <AK/Time.h>
 #include <AK/Traits.h>
 #include <AK/Vector.h>
+#include <AK/Weakable.h>
 #include <LibURL/URL.h>
 #include <LibWeb/Bindings/ServiceWorkerRegistration.h>
 #include <LibWeb/Forward.h>
@@ -23,7 +24,8 @@ namespace Web::ServiceWorker {
 // This class corresponds to "service worker registration", not "ServiceWorkerRegistration"
 // FIXME: This object needs to live at the user-agent level, in LibWebView, not in LibWeb
 //        .. And it will need some way to synchronize updates to each 'client' (aka process aka ESO)
-class Registration : public RefCounted<Registration> {
+class Registration : public RefCounted<Registration>
+    , public Weakable<Registration> {
 public:
     static void forget_registrations_of_this_agent();
 
@@ -56,6 +58,7 @@ public:
     void set_active_worker(RefPtr<ServiceWorkerRecord> worker) { m_active_worker = move(worker); }
 
     bool is_stale() const;
+    bool has_clients(HTML::EventLoop&) const;
 
 private:
     Registration(StorageAPI::StorageKey, URL::URL, ServiceWorkerUpdateViaCache);

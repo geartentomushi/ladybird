@@ -99,4 +99,7 @@ void update_worker_state(HTML::EventLoop&, ServiceWorkerRecord&, ServiceWorkerSt
 void fire_update_found(HTML::EventLoop&, Registration&);
 WEB_API void unregister_for_site_data_clear(HTML::EventLoop&, URL::Origin const&);
 
+void try_activate(HTML::EventLoop&, Registration&);
+void client_stopped_using_registration(HTML::EventLoop&, Registration&);
+
 }
