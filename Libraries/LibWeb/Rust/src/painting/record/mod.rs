@@ -29,6 +29,7 @@ pub(crate) mod window;
 
 use crate::css::css_enums;
 use crate::css::css_pixels::CssPixelRect;
+use crate::fast_hash::FastMap;
 use crate::layout::node_data::{NodeFlag, NodeSlotId};
 use crate::painting::border_radii::BorderRadii;
 use crate::painting::display_list::builder::{PendingInlineClip, RecordedDisplayList};
@@ -134,7 +135,8 @@ pub struct PaintRecorder<'a, O: Observer> {
     pub(crate) recorder: DisplayListRecorder,
     pub(crate) converter: DevicePixelConverter,
     pub(crate) svg_resource_walk: Option<SvgResourceWalk>,
-    nested_layered_mask_recordings_remaining: Option<usize>,
+    svg_mask_recording_costs: FastMap<NodeSlotId, usize>,
+    record_first_local_masks_only: bool,
     pub(crate) viewport: NodeSlotId,
     ink_bounds_audit: ink_bounds::InkBoundsAudit,
     // The published recording whose clean output this recording reuses, when its inputs match.

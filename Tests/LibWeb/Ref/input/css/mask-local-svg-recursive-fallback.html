@@ -1,0 +1,17 @@
+<!DOCTYPE html>
+<title>An over-limit SVG mask stack uses only the first mask recursively</title>
+<link rel="match" href="../../expected/css/mask-local-svg-repeated-intersect-ref.html">
+<style>body { margin: 0; }</style>
+<svg width="80" height="40">
+    <defs>
+        <mask id="right"><rect x="40" width="40" height="40" fill="white"/></mask>
+        <mask id="left"><rect width="40" height="40" fill="white"/></mask>
+        <mask id="outer">
+            <rect width="80" height="40" fill="white" style="mask-image: url(#right), url(#left)"/>
+        </mask>
+    </defs>
+    <rect id="target" width="80" height="40" fill="green"/>
+</svg>
+<script>
+    document.getElementById("target").style.maskImage = Array(126).fill("url(#outer)").join(", ");
+</script>

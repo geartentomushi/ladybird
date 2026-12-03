@@ -21,6 +21,8 @@ use libgfx_rust::path::Path;
 use libgfx_rust::{AffineTransform, CompositingAndBlendingOperator, FloatPoint, FloatRect, MaskKind, multiply_affine};
 use smallvec::SmallVec;
 
+const MAX_LAYERED_MASK_RECORDINGS: usize = 128;
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum MaskLayerSet {
     CssAndSvg,
@@ -224,6 +226,44 @@ impl<O: Observer> PaintRecorder<'_, O> {
         );
     }
 
+    fn svg_mask_needs_recording(&self, target: NodeSlotId, resource: NodeSlotId) -> bool {
+        crate::painting::svg_masking::mask_resource_area(self.source, target, resource)
+            .is_some_and(|area| !self.converter.enclosing_device_rect(area).is_empty())
+    }
+
+    fn svg_mask_recording_cost(&mut self, resource: NodeSlotId) -> usize {
+        if let Some(&cost) = self.svg_mask_recording_costs.get(&resource) {
+            return cost;
+        }
+        let cost = (1 + self.descendant_svg_mask_recording_cost(resource, true)).min(MAX_LAYERED_MASK_RECORDINGS + 1);
+        self.svg_mask_recording_costs.insert(resource, cost);
+        cost
+    }
+
+    fn descendant_svg_mask_recording_cost(&mut self, target: NodeSlotId, includes_layered_masks: bool) -> usize {
+        let source = self.source;
+        let mut cost = 0usize;
+        for child in source.children(target) {
+            let child_cost = match source.node_kind_if_live(child) {
+                Some(NodeKind::SVGMaskBox) => {
+                    let indices = crate::painting::svg_masking::mask_layer_indices(source, child);
+                    if (!includes_layered_masks && !indices.is_empty()) || !self.svg_mask_needs_recording(target, child)
+                    {
+                        continue;
+                    }
+                    self.svg_mask_recording_cost(child).saturating_mul(indices.len().max(1))
+                }
+                Some(NodeKind::SVGClipBox) => self.descendant_svg_mask_recording_cost(child, false),
+                _ => self.descendant_svg_mask_recording_cost(child, includes_layered_masks),
+            };
+            cost = cost.saturating_add(child_cost);
+            if cost > MAX_LAYERED_MASK_RECORDINGS {
+                return MAX_LAYERED_MASK_RECORDINGS + 1;
+            }
+        }
+        cost
+    }
+
     fn record_first_local_svg_mask(
         &mut self,
         target: NodeSlotId,
@@ -355,32 +395,26 @@ impl<O: Observer> PaintRecorder<'_, O> {
             );
             return;
         }
-        const MAX_LAYERED_MASK_RECORDINGS_PER_BRANCH: usize = 128;
-        let previous_budget = self.nested_layered_mask_recordings_remaining;
         let mut resources = resolved.layers.iter().filter_map(|layer| layer.mask_resource);
-        let starts_mask_branch = previous_budget.is_none();
         if let Some(first_mask) = resources.next() {
-            let remaining = previous_budget.unwrap_or(MAX_LAYERED_MASK_RECORDINGS_PER_BRANCH);
-            let needs_recording = |resource| {
-                crate::painting::svg_masking::mask_resource_area(self.source, paintable, resource)
-                    .is_some_and(|area| !self.converter.enclosing_device_rect(area).is_empty())
-            };
-            let needed = std::iter::once(first_mask)
-                .chain(resources)
-                .filter(|&resource| needs_recording(resource))
-                .take(remaining + 1)
-                .count();
-            if needed > remaining {
-                // An omitted intersect layer would erase the entire mask. Fall back before emitting any layers.
-                self.nested_layered_mask_recordings_remaining = Some(remaining.saturating_sub(1));
+            let fallback = self.record_first_local_masks_only
+                || std::iter::once(first_mask)
+                    .chain(resources)
+                    .try_fold(0, |cost, resource| {
+                        let cost = if self.svg_mask_needs_recording(paintable, resource) {
+                            cost + self.svg_mask_recording_cost(resource)
+                        } else {
+                            cost
+                        };
+                        (cost <= MAX_LAYERED_MASK_RECORDINGS).then_some(cost)
+                    })
+                    .is_none();
+            if fallback {
+                let previous = std::mem::replace(&mut self.record_first_local_masks_only, true);
                 self.record_first_local_svg_mask(paintable, first_mask, effect_rect);
-                if starts_mask_branch {
-                    self.nested_layered_mask_recordings_remaining = None;
-                }
+                self.record_first_local_masks_only = previous;
                 return;
             }
-            // Reserve the whole stack before recording any nested stacks.
-            self.nested_layered_mask_recordings_remaining = Some(remaining - needed);
         }
         // A mask's output is coverage rather than color anyone sees, and a luminance mask's lightness is its alpha,
         // so force-dark stays out of it.
@@ -401,9 +435,6 @@ impl<O: Observer> PaintRecorder<'_, O> {
             self.paint_mask_border(paintable, style);
         }
         self.recorder.restore_force_dark(suspended_force_dark);
-        if starts_mask_branch {
-            self.nested_layered_mask_recordings_remaining = None;
-        }
     }
 
     // https://drafts.csswg.org/css-masking-1/#masking-with-the-mask-border-image
