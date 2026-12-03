@@ -1615,7 +1615,7 @@ impl LineLimit {
         }
     }
 
-    fn clamp_probe_would_add_line(&self, context: &InlineFormattingContext<'_>) -> bool {
+    fn clamp_probe_is_past_budget(&self, context: &InlineFormattingContext<'_>) -> bool {
         matches!(self, Self::ClampProbe(limit) if context.line_data().line_boxes.len() > *limit)
     }
 }
@@ -2668,7 +2668,7 @@ impl<'context> InlineFormattingContext<'context> {
             }
             if line_limit
                 .as_deref()
-                .is_some_and(|limit| limit.clamp_probe_would_add_line(self))
+                .is_some_and(|limit| limit.clamp_probe_is_past_budget(self))
             {
                 return true;
             }
@@ -2798,7 +2798,7 @@ impl<'context> InlineFormattingContext<'context> {
             };
             if line_limit
                 .as_deref()
-                .is_some_and(|limit| limit.clamp_probe_would_add_line(self))
+                .is_some_and(|limit| limit.clamp_probe_is_past_budget(self))
             {
                 return true;
             }
@@ -3367,10 +3367,9 @@ impl<'context> InlineFormattingContext<'context> {
             let Some(mut item) = iterator.next() else {
                 break;
             };
-            if item.type_ == inline_level_iterator::ItemType::ForcedBreak
-                && line_limit
-                    .as_ref()
-                    .is_some_and(|limit| limit.clamp_probe_would_add_line(self))
+            if line_limit
+                .as_ref()
+                .is_some_and(|limit| limit.clamp_probe_is_past_budget(self))
             {
                 stopped_at_line_limit = true;
                 break;
@@ -3902,22 +3901,30 @@ impl<'context> InlineFormattingContext<'context> {
             }
         }
         if iterator.items().is_empty() {
-            for empty_box in iterator.empty_inline_boxes_after_last_item() {
-                line_builder.add_strut_of_empty_inline_box(
-                    empty_box.node,
-                    item_state.leading_margin
-                        + item_state.leading_border
-                        + item_state.leading_padding
-                        + empty_box.leading_edges,
+            if line_limit
+                .as_ref()
+                .is_some_and(|limit| limit.clamp_probe_is_past_budget(self))
+            {
+                // A terminal forced break leaves an unused line unless empty inline boxes follow it.
+                stopped_at_line_limit |= iterator.empty_inline_boxes_after_last_item().next().is_some();
+            } else {
+                for empty_box in iterator.empty_inline_boxes_after_last_item() {
+                    line_builder.add_strut_of_empty_inline_box(
+                        empty_box.node,
+                        item_state.leading_margin
+                            + item_state.leading_border
+                            + item_state.leading_padding
+                            + empty_box.leading_edges,
+                    );
+                }
+                line_builder.append_start_edges_of_collapsed_whitespace(
+                    item_state.collapsed_whitespace_node,
+                    item_state.leading_margin,
+                    item_state.leading_border,
+                    item_state.leading_padding,
                 );
+                line_builder.keep_line_of_collapsed_whitespace_edges();
             }
-            line_builder.append_start_edges_of_collapsed_whitespace(
-                item_state.collapsed_whitespace_node,
-                item_state.leading_margin,
-                item_state.leading_border,
-                item_state.leading_padding,
-            );
-            line_builder.keep_line_of_collapsed_whitespace_edges();
         }
         BrokenLines {
             absolute_boxes,

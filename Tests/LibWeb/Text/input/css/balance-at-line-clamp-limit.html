@@ -32,6 +32,8 @@
 <div class="box two-lines balance"><span id="terminal-break">1 2 3 4 5 6 7 8 9 0 1 2</span><br></div>
 <div class="box three-lines balance"><span id="terminal-empty-line">1 2 3 4 5 6 7 8 9 0 1 2</span><br><br></div>
 <div class="box two-lines balance"><span id="before-hidden-break" data-first-line>1 2 3 4 5 6 7 8 9 0 1 2</span><br><span style="vertical-align: top">Hidden</span><span style="vertical-align: top"> line</span><br></div>
+<div class="box two-lines balance"><span id="before-hidden-empty-spans" data-first-line>1 2 3 4 5 6 7 8 9 0 1 2</span><br><span></span><span></span>Hidden</div>
+<div class="box two-lines balance"><span id="before-trailing-empty-spans" data-first-line>1 2 3 4 5 6 7 8 9 0 1 2</span><br><span></span><span></span></div>
 <script>
     asyncTest(async done => {
         await document.fonts.ready;
