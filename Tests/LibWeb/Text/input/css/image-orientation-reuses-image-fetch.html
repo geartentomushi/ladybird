@@ -106,6 +106,27 @@
         await waitForImages();
         println(`Failed image requests: ${await requestCount(failedImage)}`);
 
+        const failureToken = uniqueID();
+        const pendingFailure = new URL(await server.createEcho("GET", "/pending-failure.jxl", {
+            ...imageOptions,
+            status: 404,
+            wait_for_unblock: failureToken,
+        }));
+        pendingFailure.hostname = uniqueLocalhostHostname("image");
+        try {
+            opaque.style.imageOrientation = "from-image";
+            opaque.style.setProperty("--image", `url("${pendingFailure}")`);
+            opaque.offsetWidth;
+            await server.waitForRequest(pendingFailure);
+            opaque.style.imageOrientation = "none";
+            opaque.offsetWidth;
+            println(`Failing image pending: ${internals.hasPendingImageLoads}, requests=${await requestCount(pendingFailure)}`);
+        } finally {
+            await fetch(`${server.baseURL}/unblock/${failureToken}`);
+        }
+        await waitForImages();
+        println(`Retried opaque image: ${size(opaque)}, requests=${await requestCount(pendingFailure)}`);
+
         const policyImage = await server.createEcho("GET", "/policy-image.jxl", imageOptions);
         same.style.imageOrientation = "from-image";
         same.style.setProperty("--image", `url("${policyImage}")`);
