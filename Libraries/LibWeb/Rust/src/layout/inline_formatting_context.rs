@@ -1864,32 +1864,35 @@ impl<'context> InlineFormattingContext<'context> {
             line,
             has_immediate_continuation,
             line_block_end_in_bfc_root,
-        ) {
-            let ellipsis_text = match self.style(self.containing_block).block_ellipsis() {
-                crate::css::style_value::StyleValueData::Keyword { keyword: code } if *code == keyword::NO_ELLIPSIS => {
-                    None
-                }
-                crate::css::style_value::StyleValueData::Keyword { keyword: code } if *code == keyword::AUTO => {
-                    Some(vec![ELLIPSIS_CODE_POINT as u16])
-                }
-                crate::css::style_value::StyleValueData::String { string, .. } => Some(
-                    crate::css::serialize::with_fly_string_units(string, |units| match units {
-                        crate::css::serialize::StringUnits::Ascii(bytes) => {
-                            bytes.iter().map(|byte| u16::from(*byte)).collect()
-                        }
-                        crate::css::serialize::StringUnits::Utf16(code_units) => code_units.to_vec(),
-                    }),
-                ),
-                _ => unreachable!("computed block-ellipsis is no-ellipsis, auto, or a string"),
-            };
-            if let Some(ellipsis_text) = ellipsis_text.filter(|text| !text.is_empty()) {
-                line.trim_trailing_whitespace();
-                if self.text_overflow_applies() {
-                    apply_text_overflow_to_line(line, self);
-                }
-                apply_block_ellipsis(line, self, &ellipsis_text);
+        ) && let Some(ellipsis_text) = self.block_ellipsis_text()
+        {
+            line.trim_trailing_whitespace();
+            if self.text_overflow_applies() {
+                apply_text_overflow_to_line(line, self);
             }
+            apply_block_ellipsis(line, self, &ellipsis_text);
         }
+    }
+
+    fn block_ellipsis_text(&self) -> Option<Vec<u16>> {
+        let text = match self.style(self.containing_block).block_ellipsis() {
+            crate::css::style_value::StyleValueData::Keyword { keyword: code } if *code == keyword::NO_ELLIPSIS => {
+                return None;
+            }
+            crate::css::style_value::StyleValueData::Keyword { keyword: code } if *code == keyword::AUTO => {
+                vec![ELLIPSIS_CODE_POINT as u16]
+            }
+            crate::css::style_value::StyleValueData::String { string, .. } => {
+                crate::css::serialize::with_fly_string_units(string, |units| match units {
+                    crate::css::serialize::StringUnits::Ascii(bytes) => {
+                        bytes.iter().map(|byte| u16::from(*byte)).collect()
+                    }
+                    crate::css::serialize::StringUnits::Utf16(code_units) => code_units.to_vec(),
+                })
+            }
+            _ => unreachable!("computed block-ellipsis is no-ellipsis, auto, or a string"),
+        };
+        (!text.is_empty()).then_some(text)
     }
 
     #[inline]
@@ -2856,7 +2859,9 @@ impl<'context> InlineFormattingContext<'context> {
                     .next_back()
                     .map_or(self.containing_block, |fragment| fragment.layout_node);
                 line_count < remaining_lines
-                    || (line_count == remaining_lines && self.parent.line_clamp_has_future_content(anchor).is_none())
+                    || (line_count == remaining_lines
+                        && (self.parent.line_clamp_has_future_content(anchor) != Some(true)
+                            || self.block_ellipsis_text().is_none()))
             });
         data.line_boxes.clear();
         drop(data);
