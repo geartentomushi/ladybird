@@ -1,0 +1,15 @@
+<!doctype html>
+<script src="../include.js"></script>
+<style>
+    #scroller { font: 20px/20px Ahem; width: 120px; overflow: auto; white-space: pre-wrap; }
+</style>
+<div id="host"><div id="scroller">XXXX<span>    </span>YY</div></div>
+<script>
+    test(() => {
+        println(`before: ${scroller.scrollWidth}`);
+        host.contentEditable = "true";
+        println(`editable: ${scroller.scrollWidth}`);
+        host.contentEditable = "false";
+        println(`after: ${scroller.scrollWidth}`);
+    });
+</script>

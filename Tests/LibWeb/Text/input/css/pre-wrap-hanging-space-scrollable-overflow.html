@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<style>
+    div, textarea { font: 20px/20px Ahem; width: 120px; overflow: auto; white-space: pre-wrap; }
+    textarea { height: 60px; padding: 0; border: 0; }
+    span { background: yellow; }
+    #visible { overflow: visible; }
+    #vertical { width: auto; height: 120px; writing-mode: vertical-rl; }
+</style>
+<div id="soft">XXXX<span>    </span>YY</div>
+<div id="forced">XXXX<span>    </span><br>YY</div>
+<div id="visible">XXXX<span>    </span>YY</div>
+<div id="vertical">XXXX<span>    </span>YY</div>
+<div id="word">XXXXXXXX<span>    </span><br>YY</div>
+<div id="editable" contenteditable>XXXX<span>    </span>YY</div>
+<div contenteditable style="width: auto; overflow: visible">
+    <div id="not-editable" contenteditable="false">XXXX<span>    </span>YY</div>
+</div>
+<textarea id="textarea">XXXX&#32;&#32;&#32;&#32;
+YY</textarea>
+<script>
+    test(() => {
+        for (const id of ["soft", "forced", "visible", "vertical", "word", "editable", "not-editable"]) {
+            const element = document.getElementById(id);
+            const vertical = id === "vertical";
+            const client = vertical ? element.clientHeight : element.clientWidth;
+            const scroll = vertical ? element.scrollHeight : element.scrollWidth;
+            println(`${id}: ${scroll - client}px scrollable overflow`);
+        }
+        const visible = document.getElementById("visible");
+        println(`hanging space retains geometry: ${visible.querySelector("span").getBoundingClientRect().right > visible.getBoundingClientRect().right}`);
+
+        const textarea = document.getElementById("textarea");
+        textarea.focus();
+        textarea.setSelectionRange(0, 0);
+        internals.sendKey(textarea, "End");
+        println(`textarea trailing caret: offset ${textarea.selectionStart}, scrollLeft ${textarea.scrollLeft}px`);
+    });
+</script>

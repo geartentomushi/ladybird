@@ -5,6 +5,8 @@
  */
 
 use super::*;
+use crate::layout::node_data::DomPaintFact;
+use crate::painting::paint_read::{GeometryRead, PaintRead};
 
 // NB: Keep the addition order shared with intrinsic sizing: CssPixels arithmetic saturates.
 pub(crate) fn inline_advance(
@@ -871,6 +873,79 @@ impl LineBoxData {
             }
         }
         self.hanging_space_fragments.sort_unstable();
+    }
+
+    pub(crate) fn ink_only_hanging_space(
+        &self,
+        arena: &LayoutNodeArena,
+    ) -> Option<inline_content::InkOnlyHangingSpace> {
+        let AvailableSize::Definite(available) = self.original_available_inline_size else {
+            return None;
+        };
+        let zero = CssPixels::default();
+        let ends_on_left = self.direction == direction::RTL;
+        let outward = |offset: CssPixels| if ends_on_left { -offset } else { offset };
+        let limit = outward(self.placed_inline_start + if ends_on_left { zero } else { available });
+        let fragment_outer_edge = |fragment: &line_box_fragment::LineBoxFragmentData| {
+            outward(fragment.inline_offset + if ends_on_left { zero } else { fragment.inline_length })
+        };
+        let preserves_wrapping_spaces = |fragment: &line_box_fragment::LineBoxFragmentData| {
+            fragment.white_space_collapse == white_space_collapse::PRESERVE
+                && arena
+                    .node_style_if_live(fragment.style_source)
+                    .is_some_and(|style| style.text_wrap_mode() == text_wrap_mode::WRAP)
+        };
+        if !self.visible_fragments().any(|fragment| {
+            fragment.trailing_whitespace.inline_size > zero
+                && fragment_outer_edge(fragment) > limit
+                && preserves_wrapping_spaces(fragment)
+        }) {
+            return None;
+        }
+        let mut indices = self.fragment_indices_in_visual_order();
+        if !ends_on_left || !self.bidi_reordered {
+            indices.reverse();
+        }
+        let mut outer = None;
+        let mut inner = None;
+        for index in indices {
+            let fragment = &self.fragments[index];
+            if fragment.inline_length <= zero {
+                continue;
+            }
+            let edge = fragment_outer_edge(fragment);
+            if edge <= limit
+                || inner.is_some_and(|expected_edge| edge != expected_edge)
+                || fragment.is_atomic_inline
+                || !preserves_wrapping_spaces(fragment)
+            {
+                break;
+            }
+            let whitespace = fragment.trailing_whitespace;
+            let all_whitespace = whitespace.length_in_code_units == fragment.length_in_code_units;
+            if whitespace.inline_size <= zero || !all_whitespace && fragment.current_insert_direction != self.direction
+            {
+                break;
+            }
+
+            // Editable content keeps its trailing insertion positions reachable by scrolling.
+            if arena.node_has_dom_paint_fact(fragment.layout_node, DomPaintFact::EditableOrEditingHost)
+                || arena.node_flags_if_live(fragment.layout_node) & NodeFlag::IsInUserAgentShadowTree as u32 != 0
+            {
+                return None;
+            }
+            outer.get_or_insert(edge);
+            inner = Some((edge - whitespace.inline_size.min(fragment.inline_length)).max(limit));
+            if !all_whitespace {
+                break;
+            }
+        }
+        inner
+            .zip(outer)
+            .map(|(inner, outer)| inline_content::InkOnlyHangingSpace {
+                inner: outward(inner),
+                outer: outward(outer),
+            })
     }
 
     pub(crate) fn trim_trailing_whitespace_before_block_ellipsis(&mut self) {

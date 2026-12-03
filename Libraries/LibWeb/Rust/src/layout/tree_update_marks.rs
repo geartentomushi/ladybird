@@ -10,7 +10,7 @@
 //! arena for each job of the render owner, and to the frame in flight.
 
 use super::LayoutNodeArena;
-use super::node_data::{GENERATED_FOR_BACKDROP, NodeFlag, NodeKind, NodeSlotId};
+use super::node_data::{DomPaintFact, GENERATED_FOR_BACKDROP, NodeFlag, NodeKind, NodeSlotId};
 use crate::css::computed_value_types::ComputedSize;
 use crate::css::computed_value_views::ComputedValuesView;
 use crate::css::style::bridge::element_adjustment_fact;
@@ -746,7 +746,14 @@ impl FfiBoxMarks {
             arena.set_needs_layout_update(row, true);
         }
         if self.has_dom_paint_facts {
+            let editable = DomPaintFact::EditableOrEditingHost;
+            let editability_changed = self.has_editing_facts
+                && is_text
+                && arena.node_has_dom_paint_fact(row, editable) != (self.dom_paint_facts & editable as u8 != 0);
             arena.set_node_dom_paint_facts(row, self.dom_paint_facts);
+            if editability_changed {
+                arena.set_needs_layout_update(row, true);
+            }
         }
         if self.propagated_text_decorations && arena.paintable_row_is_populated(row) {
             arena.push_propagated_text_decoration_damage(row);

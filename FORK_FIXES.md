@@ -148,6 +148,11 @@ Status tags:
 - **Why it existed**: Run fitting and emergency wrapping measured it as ordinary text, and line alignment only hung it in collapsing whitespace modes.
 - **Fix**: Leave trailing U+3000 on the line without counting its hanging advance for fitting and alignment, including when emergency wrapping is enabled.
 
+### Keep overflowing hanging spaces out of scrollable overflow *(Active; PR pending)*
+- **Issue**: Trailing spaces in `white-space: pre-wrap` could create a scrollbar even when all the text fit.
+- **Why it existed**: Overflow measurement included the full advance of the hanging spaces through line, text, and inline-box rectangles.
+- **Fix**: Treat the overflowing portion of hanging spaces as ink overflow without changing painting, line breaks, or text geometry. Keep editable content scrollable so caret positions remain reachable.
+
 ### Justify preserved spaces and no-break spaces consistently *(Active; PR pending)*
 - **Issue**: Justified `white-space: pre-wrap` text did not match equivalent text with no-break spaces.
 - **Why it existed**: Trailing preserved ASCII spaces consumed justification space, and no-break spaces inside shaped runs were not justification opportunities.

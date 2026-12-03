@@ -27,7 +27,8 @@ pub struct InlineContent {
     /// Inline border boxes on suppressed lines, retained for geometry queries without adding paintable content.
     pub(crate) inline_box_rects_after_clamp: Option<Box<[ClampedInlineBoxRect]>>,
     /// Where the content that text-overflow elided from the end of a line would be, by line index.
-    pub elided_content_rects: Vec<(u32, used_values::FfiCssPixelRect)>,
+    pub elided_content_rects: Box<[(u32, used_values::FfiCssPixelRect)]>,
+    pub(crate) hanging_space_overflow: Option<Box<HangingSpaceOverflow>>,
     /// The writing mode whose frame the lines were laid out in.
     pub writing_mode: u8,
     /// The pieces of each inline box, by box.
@@ -218,6 +219,45 @@ pub struct LineRecord {
     pub forced_break: Option<ForcedBreakPosition>,
     pub has_block_level_box: bool,
     pub box_fragment: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct InkOnlyHangingSpace {
+    pub(crate) inner: CssPixels,
+    pub(crate) outer: CssPixels,
+}
+
+#[derive(Clone, Default, PartialEq)]
+pub(crate) struct HangingSpaceOverflow {
+    lines: Vec<(u32, InkOnlyHangingSpace)>,
+    fragments: Vec<(u32, CssPixels)>,
+    pieces: Vec<(u32, CssPixels)>,
+}
+
+fn indexed_value<T: Copy>(entries: &[(u32, T)], index: u32) -> Option<T> {
+    entries
+        .binary_search_by_key(&index, |&(index, _)| index)
+        .ok()
+        .map(|position| entries[position].1)
+}
+
+impl HangingSpaceOverflow {
+    pub(crate) fn heap_bytes(&self) -> usize {
+        use crate::heap_size::vec_bytes;
+        size_of_val(self) + vec_bytes(&self.lines) + vec_bytes(&self.fragments) + vec_bytes(&self.pieces)
+    }
+}
+
+impl InkOnlyHangingSpace {
+    fn trim_inline_rect(self, rect: &mut used_values::FfiCssPixelRect) {
+        let end = rect.x + rect.width;
+        if self.inner < self.outer && end > self.inner && end <= self.outer {
+            rect.width = (self.inner - rect.x).max(CssPixels::default());
+        } else if self.outer < self.inner && rect.x < self.inner && rect.x >= self.outer {
+            rect.width = (end - self.inner).max(CssPixels::default());
+            rect.x = self.inner.min(end);
+        }
+    }
 }
 
 impl LineRecord {
@@ -608,9 +648,13 @@ impl InlineContent {
         let mut lines = Vec::with_capacity(data.line_boxes.len());
         let mut fragment_count = 0usize;
         let mut elided_content_rects = Vec::new();
+        let mut hanging_space_overflow = HangingSpaceOverflow::default();
         for (line_index, line) in data.line_boxes.iter().enumerate() {
             if let Some(rect) = inline_formatting_context::elided_content_rect(line) {
                 elided_content_rects.push((line_index as u32, rect));
+            }
+            if let Some(space) = line.ink_only_hanging_space(arena) {
+                hanging_space_overflow.lines.push((line_index as u32, space));
             }
             let visible_fragment_count = line.visible_fragments().count();
             fragment_count = fragment_count
@@ -633,9 +677,25 @@ impl InlineContent {
         }
         let mut fragments = Vec::with_capacity(fragment_count);
         for (line_index, line) in data.line_boxes.into_iter().enumerate() {
+            let hanging_space = indexed_value(&hanging_space_overflow.lines, line_index as u32);
             for mut fragment in line.fragments {
                 if fragment.is_fully_truncated {
                     continue;
+                }
+                if let Some(space) = hanging_space
+                    && fragment.white_space_collapse == crate::css::css_enums::white_space_collapse::PRESERVE
+                    && fragment.trailing_whitespace.inline_size > CssPixels::default()
+                {
+                    let mut rect = used_values::FfiCssPixelRect {
+                        x: fragment.inline_offset,
+                        width: fragment.inline_length,
+                        ..Default::default()
+                    };
+                    space.trim_inline_rect(&mut rect);
+                    let trim = (fragment.inline_length - rect.width).min(fragment.trailing_whitespace.inline_size);
+                    if trim > CssPixels::default() {
+                        hanging_space_overflow.fragments.push((fragments.len() as u32, trim));
+                    }
                 }
                 fragment.record.glyph_run = fragment.glyphs.take().map(|mut glyph_data| {
                     // OPTIMIZATION: A run merged from several keeps room for more, which the content holds for as
@@ -660,8 +720,20 @@ impl InlineContent {
             }
         }
         let mut pieces = data.inline_box_pieces;
-        for piece in &mut pieces {
+        for (piece_index, piece) in pieces.iter_mut().enumerate() {
             assert!((piece.first_fragment_index + piece.fragment_count) as usize <= fragments.len());
+            if let Some(space) = indexed_value(&hanging_space_overflow.lines, piece.line_index)
+                && piece
+                    .fragment_indices()
+                    .any(|index| indexed_value(&hanging_space_overflow.fragments, index).is_some())
+            {
+                let mut rect = piece.border_box_rect;
+                space.trim_inline_rect(&mut rect);
+                let trim = piece.border_box_rect.width - rect.width;
+                if trim > CssPixels::default() {
+                    hanging_space_overflow.pieces.push((piece_index as u32, trim));
+                }
+            }
             piece.border_box_rect.x += piece.relpos_delta.x;
             piece.border_box_rect.y += piece.relpos_delta.y;
             piece.baseline += piece.relpos_delta.y;
@@ -676,7 +748,9 @@ impl InlineContent {
             items: Vec::new(),
             lines_after_clamp_point_rect: data.lines_after_clamp_point_rect,
             inline_box_rects_after_clamp: data.inline_box_rects_after_clamp,
-            elided_content_rects,
+            elided_content_rects: elided_content_rects.into_boxed_slice(),
+            hanging_space_overflow: (!hanging_space_overflow.lines.is_empty())
+                .then(|| Box::new(hanging_space_overflow)),
             writing_mode,
             glyph_ink_of_lines: GlyphInkOfLines::default(),
         };
@@ -741,9 +815,11 @@ impl InlineContent {
             writing_mode: contents.first().map_or(0, |(content, ..)| content.writing_mode),
             ..InlineContent::default()
         };
+        let mut elided_content_rects = Vec::new();
         for (content, box_fragment, offset) in contents {
-            combined.append_translated(content, interleaves, *box_fragment, *offset);
+            combined.append_translated(content, interleaves, *box_fragment, *offset, &mut elided_content_rects);
         }
+        combined.elided_content_rects = elided_content_rects.into_boxed_slice();
         combined.drop_repeated_placeholder_pieces();
         combined.index_inline_boxes();
         let translated_glyph_ink_of_lines = contents
@@ -853,6 +929,16 @@ impl InlineContent {
             kept_count += u32::from(keep);
             keep
         });
+        if let Some(overflow) = &mut self.hanging_space_overflow {
+            overflow.pieces.retain_mut(|(index, _)| {
+                if let Some(new_index) = new_indices[*index as usize] {
+                    *index = new_index;
+                    true
+                } else {
+                    false
+                }
+            });
+        }
         // NB: A dropped piece that isn't a geometry-only placeholder is painted, so its item goes too.
         self.items.retain_mut(|item| match item {
             InlineItem::BoxPiece(index) => match new_indices[*index as usize] {
@@ -872,6 +958,7 @@ impl InlineContent {
         interleaves: bool,
         box_fragment: u32,
         offset: used_values::FfiCssPixelPoint,
+        elided_content_rects: &mut Vec<(u32, used_values::FfiCssPixelRect)>,
     ) {
         let line_offset = self.lines.len() as u32;
         let fragment_offset = self.fragments.len() as u32;
@@ -889,12 +976,32 @@ impl InlineContent {
             line.next_line_block_offset += offset.y;
             line
         }));
-        self.elided_content_rects
-            .extend(content.elided_content_rects.iter().map(|&(line_index, mut rect)| {
-                rect.x += offset.x;
-                rect.y += offset.y;
-                (line_index + line_offset, rect)
+        if let Some(source) = &content.hanging_space_overflow {
+            let target = self.hanging_space_overflow.get_or_insert_with(Default::default);
+            target.lines.extend(source.lines.iter().map(|&(index, space)| {
+                (
+                    index + line_offset,
+                    InkOnlyHangingSpace {
+                        inner: space.inner + offset.x,
+                        outer: space.outer + offset.x,
+                    },
+                )
             }));
+            target.fragments.extend(
+                source
+                    .fragments
+                    .iter()
+                    .map(|&(index, trim)| (index + fragment_offset, trim)),
+            );
+            target
+                .pieces
+                .extend(source.pieces.iter().map(|&(index, trim)| (index + piece_offset, trim)));
+        }
+        elided_content_rects.extend(content.elided_content_rects.iter().map(|&(line_index, mut rect)| {
+            rect.x += offset.x;
+            rect.y += offset.y;
+            (line_index + line_offset, rect)
+        }));
         if let Some(rect) = content.lines_after_clamp_point_rect.as_deref() {
             let mut united = crate::css::css_pixels::CssPixelRect::from(*rect).translated(offset.x, offset.y);
             if let Some(existing) = self.lines_after_clamp_point_rect.as_deref() {
@@ -1211,6 +1318,55 @@ impl<'content> PhysicalPlane<'content> {
         let mut rect = piece.border_box_rect;
         rect.y = self.block_offset_in_line(piece.line_index, rect.y, rect.height);
         self.rect(rect)
+    }
+
+    pub(crate) fn scrollable_line_rect(&self, index: u32, line: &LineRecord) -> CssPixelRect {
+        let mut rect = line.rect;
+        if let Some(space) = self
+            .content
+            .hanging_space_overflow
+            .as_ref()
+            .and_then(|overflow| indexed_value(&overflow.lines, index))
+        {
+            space.trim_inline_rect(&mut rect);
+        }
+        self.rect(rect)
+    }
+
+    pub(crate) fn scrollable_fragment_rect(&self, index: u32, fragment: &FragmentRecord) -> CssPixelRect {
+        let Some(trim) = self
+            .content
+            .hanging_space_overflow
+            .as_ref()
+            .and_then(|overflow| indexed_value(&overflow.fragments, index))
+        else {
+            return self.fragment_rect(fragment);
+        };
+        let mut fragment = fragment.clone();
+        let line = &self.content.lines[fragment.line_index as usize];
+        if line.direction == crate::css::css_enums::direction::RTL {
+            fragment.inline_offset += trim;
+        }
+        fragment.inline_length -= trim;
+        self.fragment_rect(&fragment)
+    }
+
+    pub(crate) fn scrollable_piece_border_box_rect(&self, index: u32, piece: &InlineBoxPieceRecord) -> CssPixelRect {
+        let Some(trim) = self
+            .content
+            .hanging_space_overflow
+            .as_ref()
+            .and_then(|overflow| indexed_value(&overflow.pieces, index))
+        else {
+            return self.piece_border_box_rect(piece);
+        };
+        let mut piece = piece.clone();
+        let line = &self.content.lines[piece.line_index as usize];
+        if line.direction == crate::css::css_enums::direction::RTL {
+            piece.border_box_rect.x += trim;
+        }
+        piece.border_box_rect.width -= trim;
+        self.piece_border_box_rect(&piece)
     }
 }
 
