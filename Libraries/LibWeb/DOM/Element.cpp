@@ -1762,9 +1762,10 @@ void Element::clear_computed_style_below_display_none(Layout::BegunRead const& r
     // retaining the record as the descendant's current computed style.
     if (auto* layout_node = unsafe_layout_node(read))
         layout_node->pin_style_record_for_detachment();
-    auto const had_css_box_clip_path = !is<SVG::SVGElement>(*this) && Layout::clip_path_is_url(m_installed_style);
+    auto const had_css_box_svg_references = !is<SVG::SVGElement>(*this)
+        && (Layout::clip_path_is_url(m_installed_style) || Layout::has_local_mask_layers(*this, m_installed_style));
     m_installed_style = {};
-    if (had_css_box_clip_path)
+    if (had_css_box_svg_references)
         Layout::publish_svg_style_references(*this);
 
     // NB: SVG resources can still affect rendering when a DOM ancestor has display:none.
