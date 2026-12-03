@@ -465,7 +465,6 @@ struct FloatAvoidanceProbe {
 }
 
 /// The sides whose floats the `clear` of a box names, or on which a scan of boxes found floats.
-// FIXME: Honor writing-mode, direction and text-orientation.
 #[derive(Clone, Copy, Default)]
 struct FloatSides {
     left: bool,
@@ -473,18 +472,17 @@ struct FloatSides {
 }
 
 impl FloatSides {
-    fn cleared_by(style: &StyleValues<'_>) -> Self {
+    fn cleared_by(side: u8) -> Self {
         Self {
-            left: matches!(style.clear(), clear::LEFT | clear::BOTH | clear::INLINE_START),
-            right: matches!(style.clear(), clear::RIGHT | clear::BOTH | clear::INLINE_END),
+            left: matches!(side, clear::LEFT | clear::BOTH),
+            right: matches!(side, clear::RIGHT | clear::BOTH),
         }
     }
 
-    fn of_float(style: &StyleValues<'_>) -> Self {
-        let is_left = matches!(style.float_(), float::LEFT | float::INLINE_START);
+    fn of_float(side: Option<FloatSide>) -> Self {
         Self {
-            left: is_left,
-            right: !is_left,
+            left: side == Some(FloatSide::Left),
+            right: side == Some(FloatSide::Right),
         }
     }
 
@@ -3886,7 +3884,9 @@ impl<'pass> BlockFormattingContext<'pass> {
             }
             for child in self.children(node) {
                 if self.facts(child).is_floating() {
-                    contents.passed_floats = contents.passed_floats.with(FloatSides::of_float(&self.style(child)));
+                    contents.passed_floats = contents
+                        .passed_floats
+                        .with(FloatSides::of_float(self.float_side(child, node)));
                 }
             }
         } else {
@@ -3910,12 +3910,15 @@ impl<'pass> BlockFormattingContext<'pass> {
                 let child_facts = self.facts(child);
                 let child_style = self.style(child);
                 if child_facts.is_floating() {
-                    contents.passed_floats = contents.passed_floats.with(FloatSides::of_float(&child_style));
+                    contents.passed_floats = contents
+                        .passed_floats
+                        .with(FloatSides::of_float(self.float_side(child, node)));
                 }
                 if child_facts.is_floating_or_absolutely_positioned() || child_facts.is_list_item_marker_box() {
                     continue;
                 }
-                let sides_child_clears = FloatSides::cleared_by(&child_style);
+                let sides_child_clears =
+                    FloatSides::cleared_by(self.style(node).resolve_clear_side(child_style.clear()));
                 // NB: A float the scan went through goes wherever these boxes go, so no margin takes the child past
                 //     it, and the clearance that gets the child keeps its margins apart from these.
                 if sides_child_clears.any_of(contents.passed_floats) {
@@ -3978,7 +3981,13 @@ impl<'pass> BlockFormattingContext<'pass> {
         // if the element's clear property had been none.
         // If this hypothetical position of the element's top border edge is not past the relevant floats, then
         // clearance is introduced, and margins collapse according to the rules in 8.3.1.
-        let cleared_sides = FloatSides::cleared_by(&self.style(node));
+        let clear = self.style(node).clear();
+        let clear = if matches!(clear, clear::INLINE_START | clear::INLINE_END) {
+            self.style(self.containing_block(node)).resolve_clear_side(clear)
+        } else {
+            clear
+        };
+        let cleared_sides = FloatSides::cleared_by(clear);
         let deferred_float_sides = if self.run.fragmentainer.is_some() {
             self.deferred_float_sides.get()
         } else {
@@ -8425,7 +8434,7 @@ impl<'pass> BlockFormattingContext<'pass> {
         Option<FfiCssPixelPoint>,
     ) {
         let node = laid_out_float.node;
-        let Some(side) = Self::float_side(self.style(node)) else {
+        let Some(side) = self.float_side(node, block_container.node) else {
             formatting_context::leave_child_unplaced(
                 run,
                 laid_out_float.placed_float.with_fragment_facts(fragment_facts),
@@ -8557,7 +8566,9 @@ impl<'pass> BlockFormattingContext<'pass> {
         line_builder: &mut line_builder::LineBuilder<'_, '_>,
     ) -> (PositionedFloat, bool) {
         let node = laid_out_float.node;
-        let side = Self::float_side(self.style(node)).expect("an inline float has a floating side");
+        let side = self
+            .float_side(node, block_container.node)
+            .expect("an inline float has a floating side");
         let (floating_box, content_block_offset) = self.add_float_beside_lines(
             node,
             side,
@@ -8628,7 +8639,7 @@ impl<'pass> BlockFormattingContext<'pass> {
         line_builder: &mut line_builder::LineBuilder<'_, '_>,
         fragments_lines: bool,
     ) {
-        let Some(side) = Self::float_side(self.style(node)) else {
+        let Some(side) = self.float_side(node, block_container.node) else {
             return;
         };
         let (floating_box, _) = self.add_float_beside_lines(
@@ -8675,14 +8686,14 @@ impl<'pass> BlockFormattingContext<'pass> {
         self.lowest_right_margin_edge.set(state.lowest_right_margin_edge);
     }
 
-    fn float_side(style: StyleValues<'_>) -> Option<FloatSide> {
-        // FIXME: Honor writing-mode, direction and text-orientation.
-        if matches!(style.float_(), float::LEFT | float::INLINE_START) {
-            Some(FloatSide::Left)
-        } else if matches!(style.float_(), float::RIGHT | float::INLINE_END) {
-            Some(FloatSide::Right)
-        } else {
-            None
+    fn float_side(&self, node: Node, containing_block: Node) -> Option<FloatSide> {
+        match self
+            .style(containing_block)
+            .resolve_float_side(self.style(node).float_())
+        {
+            float::LEFT => Some(FloatSide::Left),
+            float::RIGHT => Some(FloatSide::Right),
+            _ => None,
         }
     }
 
@@ -8709,12 +8720,13 @@ impl<'pass> BlockFormattingContext<'pass> {
         let mut minimum_ceiling_in_root = CssPixels::from_raw(i32::MIN);
         // https://www.w3.org/TR/CSS2/visuren.html#flow-control
         // A float clears the floats of the sides its 'clear' names, whichever side it floats to itself.
-        if matches!(style.clear(), clear::LEFT | clear::BOTH | clear::INLINE_START)
+        let cleared_sides = FloatSides::cleared_by(self.style(block_container.node).resolve_clear_side(style.clear()));
+        if cleared_sides.left
             && let Some(lowest_left_margin_edge) = self.lowest_left_margin_edge.get()
         {
             minimum_ceiling_in_root = minimum_ceiling_in_root.max(lowest_left_margin_edge);
         }
-        if matches!(style.clear(), clear::RIGHT | clear::BOTH | clear::INLINE_END)
+        if cleared_sides.right
             && let Some(lowest_right_margin_edge) = self.lowest_right_margin_edge.get()
         {
             minimum_ceiling_in_root = minimum_ceiling_in_root.max(lowest_right_margin_edge);

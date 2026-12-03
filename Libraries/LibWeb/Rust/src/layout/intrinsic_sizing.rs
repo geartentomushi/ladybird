@@ -155,16 +155,12 @@ fn multicol_content_sizes(
     }
 }
 
-pub(super) fn floats_to_the_left(style: StyleValues<'_>) -> bool {
-    matches!(style.float_(), float::LEFT | float::INLINE_START)
-}
-
 pub(super) fn clears_left_floats(clear: u8) -> bool {
-    matches!(clear, clear::LEFT | clear::BOTH | clear::INLINE_START)
+    matches!(clear, clear::LEFT | clear::BOTH)
 }
 
 pub(super) fn clears_right_floats(clear: u8) -> bool {
-    matches!(clear, clear::RIGHT | clear::BOTH | clear::INLINE_END)
+    matches!(clear, clear::RIGHT | clear::BOTH)
 }
 
 #[derive(Clone, Copy, Default)]
@@ -239,10 +235,17 @@ impl BlockLevelContributions {
         self.floats_beside_next_box.clear(clear);
     }
 
-    fn place_float(&mut self, float_style: StyleValues<'_>, margin_box_contributions: sizing_context::ContentSizes) {
-        self.clear_floats(float_style.clear());
-        self.floats_beside_next_box
-            .add(floats_to_the_left(float_style), margin_box_contributions.max);
+    fn place_float(
+        &mut self,
+        float_style: StyleValues<'_>,
+        containing_style: StyleValues<'_>,
+        margin_box_contributions: sizing_context::ContentSizes,
+    ) {
+        self.clear_floats(containing_style.resolve_clear_side(float_style.clear()));
+        self.floats_beside_next_box.add(
+            containing_style.resolve_float_side(float_style.float_()) == float::LEFT,
+            margin_box_contributions.max,
+        );
         self.largest = self.largest.largest_of(sizing_context::ContentSizes {
             min: margin_box_contributions.min,
             max: self.floats_beside_next_box.inline_size(),
@@ -257,6 +260,7 @@ impl BlockLevelContributions {
         available_block_size: AvailableSize,
         constraints: ContainingBlockConstraints,
     ) {
+        let containing_style = StyleValues::for_node(pass, container);
         for float in pass
             .children(container)
             .filter(|&child| NodeFacts::new(pass, child).is_floating())
@@ -264,7 +268,11 @@ impl BlockLevelContributions {
             let margin_box_contributions = sizing
                 .outer_inline_contributions(float, available_block_size, constraints)
                 .margin_box_contributions();
-            self.place_float(StyleValues::for_node(pass, float), margin_box_contributions);
+            self.place_float(
+                StyleValues::for_node(pass, float),
+                containing_style,
+                margin_box_contributions,
+            );
         }
     }
 
@@ -386,11 +394,11 @@ pub(super) fn content_sizes_of_block_container(
             }
             let child_style = StyleValues::for_node(&pass, child);
             if child_facts.is_floating() {
-                contributions_of_children.place_float(child_style, margin_box_contributions);
+                contributions_of_children.place_float(child_style, style, margin_box_contributions);
                 continue;
             }
             if child_avoids_floats {
-                contributions_of_children.clear_floats(child_style.clear());
+                contributions_of_children.clear_floats(style.resolve_clear_side(child_style.clear()));
             }
             let floats = contributions_of_children.floats_beside_next_box;
             let max_content_contribution = if child_avoids_floats {
