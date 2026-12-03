@@ -3,13 +3,15 @@
 <style>
     div { font: 20px/1 Ahem; width: 180px; text-align: justify; text-align-last: justify; }
     #preserved { white-space: pre-wrap; }
+    #narrow { width: 100px; }
 </style>
 <div id="nonbreaking">XX&nbsp;XX XX</div>
 <div id="ordinary">XX XX XX</div>
 <div id="preserved">XX  XX   XX</div>
+<div id="narrow">XX&nbsp;XX XX</div>
 <script>
     test(() => {
-        for (const id of ["nonbreaking", "ordinary", "preserved"]) {
+        for (const id of ["nonbreaking", "ordinary", "preserved", "narrow"]) {
             const box = document.getElementById(id);
             const text = box.firstChild;
             const range = document.createRange();
