@@ -767,7 +767,7 @@ void register_layout_host(NodeArena& arena, DOM::Document& document)
                     RustFFI::render_state_begin_svg_shape_batch(source);
                     last_source = source;
                 }
-                if (RustFFI::render_state_publish_svg_shape_index(arena.host(), source, request, nullptr))
+                if (RustFFI::render_state_publish_svg_shape_index(arena.host(), source, request, nullptr, budget))
                     continue;
                 bool same_raster = last_content_identity == request.content_identity && last_size == size && last_color_scheme == color_scheme;
                 if (!same_raster) {
@@ -788,7 +788,7 @@ void register_layout_host(NodeArena& arena, DOM::Document& document)
                     frame = svg->rasterize_shape_frame(size, color_scheme);
                 }
                 if (frame.has_value()) {
-                    RustFFI::render_state_publish_svg_shape_index(arena.host(), source, request, &frame.value());
+                    RustFFI::render_state_publish_svg_shape_index(arena.host(), source, request, &frame.value(), budget);
                 }
             } },
     };

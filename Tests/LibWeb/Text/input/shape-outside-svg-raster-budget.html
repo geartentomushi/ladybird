@@ -19,12 +19,16 @@
             float.style.shapeImageThreshold = threshold;
             document.body.append(section);
             return {
+                section,
                 float,
                 offset: () => section.lastElementChild.getBoundingClientRect().left - section.getBoundingClientRect().left,
             };
         };
         const offsets = Array.from({length: 40}, (_, i) => makeFloat(1024 + i, 256));
         const oversized = makeFloat(2048, 2048);
+        await waitForCondition(() => offsets.some(({offset}) => offset() === 16));
+        for (const {section} of offsets)
+            section.style.width = "3001px";
         await waitForCondition(() => offsets.every(({offset}) => offset() === 16));
         println(`Distinct sizes using their SVG contour: ${offsets.filter(({offset}) => offset() === 16).length}`);
         println(`Over-budget raster uses the margin box: ${oversized.offset()}`);

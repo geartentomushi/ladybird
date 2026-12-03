@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<script src="include.js"></script>
+<style>
+    section { display: flow-root; width: 1050px; font: 0/0 sans-serif; }
+    i { float: left; width: 1024px; height: 1024px; }
+    b { display: inline-block; width: 1px; height: 1px; vertical-align: top; }
+</style>
+<script>
+    promiseTest(async () => {
+        const strips = Array.from({length: 31}, (_, i) =>
+            `<rect x="${i}" width="1" height="100%" opacity="${(31 - i) / 255}"/>`).join("");
+        const svg = `<svg xmlns="http://www.w3.org/2000/svg">${strips}</svg>`;
+        const image = `url("data:image/svg+xml,${encodeURIComponent(svg)}")`;
+        const makeFloat = cutoff => {
+            const section = document.createElement("section");
+            section.innerHTML = "<i></i><b></b>";
+            const float = section.firstElementChild;
+            float.style.shapeOutside = image;
+            float.style.shapeImageThreshold = .5 / 255;
+            document.body.append(section);
+            const offset = () => section.lastElementChild.getBoundingClientRect().left - section.getBoundingClientRect().left;
+            return {section, float, offset, cutoff, extent: 32 - cutoff};
+        };
+        const primer = makeFloat(1);
+        const floats = Array.from({length: 30}, (_, i) => makeFloat(i + 2));
+        await waitForCondition(() => [primer, ...floats].every(({offset}) => offset() === primer.extent));
+        const before = internals.svgShapeImageCounters(primer.float).rasterizations;
+        for (const {float, cutoff} of floats)
+            float.style.shapeImageThreshold = (cutoff - .5) / 255;
+        const offsets = floats.map(({offset}) => offset());
+        const fallback = floats.filter((_, i) => offsets[i] === 1024);
+        println(`New rasterizations: ${internals.svgShapeImageCounters(primer.float).rasterizations - before}`);
+        println(`First layout: ${floats.filter(({extent}, i) => offsets[i] === extent).length} contours, ${fallback.length} margin boxes`);
+
+        for (const {section} of fallback)
+            section.style.width = "1051px";
+        println(`Later layout recovered every skipped contour: ${fallback.every(({offset, extent}) => offset() === extent)}`);
+    });
+</script>

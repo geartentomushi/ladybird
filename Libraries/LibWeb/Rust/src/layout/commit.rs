@@ -156,6 +156,14 @@ impl FfiSvgShapeRasterBudget {
         remaining_frames: 0,
         remaining_pixels: 0,
     };
+
+    pub(crate) fn charge_pixels(&mut self, pixels: u64) -> bool {
+        let Some(remaining) = self.remaining_pixels.checked_sub(pixels) else {
+            return false;
+        };
+        self.remaining_pixels = remaining;
+        true
+    }
 }
 
 #[unsafe(no_mangle)]

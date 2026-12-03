@@ -373,6 +373,7 @@ pub unsafe extern "C" fn render_state_publish_svg_shape_index(
     source: &DocumentHost,
     request: crate::layout::commit::FfiSvgShapeRequest,
     frame: *const std::ffi::c_void,
+    budget: &mut crate::layout::commit::FfiSvgShapeRasterBudget,
 ) -> bool {
     let (index, levels) = {
         let threshold = f64::from_bits(request.threshold_bits);
@@ -415,13 +416,23 @@ pub unsafe extern "C" fn render_state_publish_svg_shape_index(
             let Some(frame) = frame else {
                 return false;
             };
-            let levels = levels.unwrap_or_else(|| {
-                indexes.alpha_scans += 1;
-                let levels = frame.alpha_levels();
-                indexes.levels.insert(raster_key, levels);
-                levels
-            });
+            let pixels = frame.width() as u64 * frame.height() as u64;
+            let levels = match levels {
+                Some(levels) => levels,
+                None => {
+                    if !budget.charge_pixels(pixels) {
+                        return true;
+                    }
+                    indexes.alpha_scans += 1;
+                    let levels = frame.alpha_levels();
+                    indexes.levels.insert(raster_key, levels);
+                    levels
+                }
+            };
             let key = lookup(levels);
+            if !budget.charge_pixels(pixels) {
+                return true;
+            }
             let index = frame.alpha_row_index_for_svg(threshold, request.transpose, remaining, levels);
             if let Some(index) = &index {
                 indexes.rejected.remove(&key);
