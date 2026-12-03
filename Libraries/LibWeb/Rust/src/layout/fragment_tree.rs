@@ -240,6 +240,7 @@ impl PartialEq for FcPayload {
             (Self::Math(left), Self::Math(right)) => left == right,
             (Self::Svg(left), Self::Svg(right)) => {
                 left.facts == right.facts
+                    && left.mask_layer_indices == right.mask_layer_indices
                     && left.geometry == right.geometry
                     && same_allocation(left.path.as_ref(), right.path.as_ref())
                     && same_allocation(left.text_segments.as_ref(), right.text_segments.as_ref())
@@ -267,6 +268,7 @@ impl FcPayload {
             (Self::Math(left), Self::Math(right)) => left == right,
             (Self::Svg(left), Self::Svg(right)) => {
                 left.facts == right.facts
+                    && left.mask_layer_indices == right.mask_layer_indices
                     && left.geometry == right.geometry
                     && left.path == right.path
                     && left.text_segments == right.text_segments
