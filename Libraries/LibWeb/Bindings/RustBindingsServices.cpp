@@ -192,6 +192,7 @@ void web_bindings_environment_settings_object_api_base_url(HTML::EnvironmentSett
 double web_bindings_environment_settings_object_current_wall_time(HTML::EnvironmentSettingsObject*);
 void web_bindings_environment_settings_object_encoding_parse_url(HTML::EnvironmentSettingsObject*, FlatPtr url, void* parsed_url, void (*on_url)(void*, URL::FFI::RustUrl const*));
 void web_bindings_with_temporary_execution_context(void* realm, bool callbacks_enabled, void* context, void (*steps)(void*));
+void web_dom_run_abort_algorithms_in_realm(JS::Realm*, void*, void (*)(void*));
 bool web_bindings_object_implements_interface(JSObject* object, u16 interface_name);
 GC::Cell* web_bindings_cell_of_wrapper(JSObject* wrapper);
 bool web_bindings_object_is_window_proxy(JSObject* object);
@@ -610,6 +611,14 @@ void web_bindings_with_temporary_execution_context(void* realm, bool callbacks_e
 {
     HTML::TemporaryExecutionContext execution_context { *static_cast<JS::Realm*>(realm), callbacks_enabled ? HTML::TemporaryExecutionContext::CallbacksEnabled::Yes : HTML::TemporaryExecutionContext::CallbacksEnabled::No };
     steps(context);
+}
+
+void web_dom_run_abort_algorithms_in_realm(JS::Realm* realm, void* context, void (*run)(void*))
+{
+    HTML::prepare_to_run_script(HTML::principal_realm_settings_object(*realm));
+    run(context);
+    // Leave the checkpoint to event dispatch or the event loop, not between the abort algorithms and event.
+    realm->vm().pop_execution_context();
 }
 
 bool web_bindings_object_implements_interface(JSObject* object, u16 interface_name)

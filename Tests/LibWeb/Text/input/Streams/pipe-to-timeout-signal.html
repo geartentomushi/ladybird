@@ -1,0 +1,14 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<script>
+    asyncTest(async done => {
+        const signal = AbortSignal.timeout(0);
+        const source = new ReadableStream();
+        const destination = new WritableStream();
+        await source.pipeTo(destination, { signal }).catch(reason => {
+            println(`pipeTo rejected with signal reason: ${reason === signal.reason && reason.name === "TimeoutError"}`);
+        });
+        println(`pipe locks released: ${!source.locked && !destination.locked}`);
+        done();
+    });
+</script>

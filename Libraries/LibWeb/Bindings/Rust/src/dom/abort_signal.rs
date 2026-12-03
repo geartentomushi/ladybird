@@ -12,21 +12,24 @@ use core::ops::Deref;
 use core::ptr::NonNull;
 
 use ak::Utf16String;
-use libjs_rust::api::{Gc, GcRefCell, MarkedVec, NativeFunction, Realm, Throw, Trace, Value, Vm, call};
+use libjs_rust::api::{DeferGc, Gc, GcRefCell, MarkedVec, NativeFunction, Realm, Throw, Trace, Value, Vm, call};
 
 use crate::bindings::conversions::ToJs;
 use crate::bindings::cpp_cell::{CppCell, LentCppCell, cpp_class};
 use crate::bindings::event_target::{CppEvent, CppEventTarget, GetTheParent};
 use crate::bindings::global_object::window_or_worker_global_scope_from_global_object;
-use crate::bindings::interface::{
-    Inherits, InterfaceCell, Ref, Wrappable, allocate, cell_into_abi, with_temporary_execution_context_and_callbacks,
-};
+use crate::bindings::interface::{Inherits, InterfaceCell, Ref, Wrappable, allocate, cell_into_abi};
 use crate::bindings::promise::{TaskSource, exception_value, queue_a_global_task};
 use crate::bindings::{CallContext, Exception, WebIdlResult};
 use crate::scheduling::task_signal::TaskSignal;
 
 unsafe extern "C" {
     fn web_dom_run_abort_algorithm(algorithm: *mut c_void);
+    fn web_dom_run_abort_algorithms_in_realm(
+        realm: *mut c_void,
+        context: *mut c_void,
+        run: unsafe extern "C" fn(*mut c_void),
+    );
 }
 
 /// An abort algorithm of LibWeb's C++ code, a GC::Function<void()>.
@@ -48,24 +51,16 @@ impl CppAbortAlgorithm {
 pub(crate) enum AbortAlgorithm {
     Cpp(CppAbortAlgorithm),
     Rust(Gc<NativeFunction>),
-    RustWithScriptContext(Gc<NativeFunction>),
 }
 
 impl AbortAlgorithm {
     fn run(&self, vm: &Vm) {
         match self {
             Self::Cpp(algorithm) => algorithm.run(),
-            Self::Rust(algorithm) | Self::RustWithScriptContext(algorithm) => {
-                let invoke = || {
-                    // NB: The algorithm cannot fail, but it can run into the abort of the script that it calls.
-                    let result = call(vm, Value::from_object(*algorithm), Value::UNDEFINED, &[]);
-                    assert!(result.is_ok() || vm.interrupt_requested());
-                };
-                if matches!(self, Self::RustWithScriptContext(_)) {
-                    with_temporary_execution_context_and_callbacks(algorithm.realm(), invoke);
-                } else {
-                    invoke();
-                }
+            Self::Rust(algorithm) => {
+                // NB: The algorithm cannot fail, but it can run into the abort of the script that it calls.
+                let result = call(vm, Value::from_object(*algorithm), Value::UNDEFINED, &[]);
+                assert!(result.is_ok() || vm.interrupt_requested());
             }
         }
     }
@@ -118,7 +113,7 @@ impl GetTheParent for AbortSignal {
 }
 
 impl AbortSignal {
-    pub(crate) fn new() -> Self {
+    pub(crate) fn new(_: &DeferGc<'_>) -> Self {
         Self {
             event_target: CppEventTarget::new(),
             abort_reason: Cell::new(Value::UNDEFINED),
@@ -135,7 +130,7 @@ impl AbortSignal {
     }
 
     pub(crate) fn create(vm: &Vm) -> Ref<Self> {
-        let signal = allocate(vm, |_| Self::new());
+        let signal = allocate(vm, Self::new);
         signal.event_target.set_owner(signal);
         signal
     }
@@ -215,6 +210,25 @@ impl AbortSignal {
 
     // https://dom.spec.whatwg.org/#run-the-abort-steps
     fn run_the_abort_steps(&self, vm: &Vm, realm: Gc<Realm>) {
+        if vm.running_execution_context().is_some() {
+            self.run_abort_algorithms(vm);
+        } else {
+            unsafe extern "C" fn run(context: *mut c_void) {
+                // SAFETY: The pair is live for the duration of the synchronous bridge call.
+                let (signal, vm) = unsafe { *context.cast::<(&AbortSignal, &Vm)>() };
+                signal.run_abort_algorithms(vm);
+            }
+            let mut context = (self, vm);
+            // SAFETY: The realm and the pair are live while the bridge runs the algorithms synchronously.
+            unsafe { web_dom_run_abort_algorithms_in_realm(realm.as_ptr().cast(), (&raw mut context).cast(), run) };
+        }
+
+        // 3. Fire an event named abort at signal.
+        self.event_target
+            .dispatch_event(&CppEvent::create(realm, "abort", false, false, false));
+    }
+
+    fn run_abort_algorithms(&self, vm: &Vm) {
         // 1. For each algorithm of signal’s abort algorithms: run algorithm.
         // NB: An algorithm can remove algorithms, including itself, so this looks up the next one after each runs.
         let mut previous = None;
@@ -233,10 +247,6 @@ impl AbortSignal {
 
         // 2. Empty signal’s abort algorithms.
         self.abort_algorithms.borrow_mut(vm).clear();
-
-        // 3. Fire an event named abort at signal.
-        self.event_target
-            .dispatch_event(&CppEvent::create(realm, "abort", false, false, false));
     }
 
     // https://dom.spec.whatwg.org/#dom-abortsignal-throwifaborted

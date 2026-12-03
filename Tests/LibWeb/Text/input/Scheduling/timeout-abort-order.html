@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<script>
+    asyncTest(async done => {
+        const timeout = AbortSignal.timeout(0);
+        const dependent = AbortSignal.any([timeout]);
+        const target = new EventTarget();
+        const order = [];
+        const posted = scheduler.postTask(() => order.push("task ran"), { signal: timeout, delay: 60000 });
+        target.addEventListener("probe", () => order.push("source listener ran"), { signal: timeout });
+        target.addEventListener("probe", () => order.push("dependent listener ran"), { signal: dependent });
+
+        timeout.addEventListener("abort", () => {
+            order.push("source abort");
+            queueMicrotask(() => order.push("source microtask"));
+            target.dispatchEvent(new Event("probe"));
+        });
+        timeout.addEventListener("abort", () => order.push("second source listener"));
+        dependent.addEventListener("abort", () => order.push("dependent abort"));
+
+        await posted.catch(reason => {
+            order.push(`postTask rejected: ${reason.name}`);
+            target.dispatchEvent(new Event("probe"));
+        });
+        await timeoutTask();
+        println(order.join(", "));
+        done();
+    });
+
+    function timeoutTask() {
+        return new Promise(resolve => setTimeout(resolve, 0));
+    }
+</script>

@@ -98,8 +98,8 @@ impl EventListenerListChanged for TaskSignal {
 
 impl TaskSignal {
     fn new(vm: &Vm, realm: Gc<Realm>, priority: TaskPriority, dependent: bool, source: Option<Ref<Self>>) -> Ref<Self> {
-        let signal = allocate(vm, |_| Self {
-            abort_signal: AbortSignal::new(),
+        let signal = allocate(vm, |defer_gc| Self {
+            abort_signal: AbortSignal::new(defer_gc),
             realm,
             priority: Cell::new(priority),
             priority_changing: Cell::new(false),

@@ -262,7 +262,7 @@ impl Scheduler {
                 None,
                 None,
             );
-            let id = signal.add_abort_algorithm(vm, AbortAlgorithm::RustWithScriptContext(algorithm));
+            let id = signal.add_abort_algorithm(vm, AbortAlgorithm::Rust(algorithm));
             if let Some(steps) = task.steps.borrow().as_ref() {
                 steps.abort_algorithm_id.set(id);
             }
