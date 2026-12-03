@@ -302,6 +302,11 @@ Status tags:
 
 ## CSSOM & Style Performance
 
+### Exclude SVG `foreignObject` from container size queries *(Active; PR pending)*
+- **Issue**: A size query could match the SVG dimensions of a `foreignObject`.
+- **Why it existed**: The container eligibility check treated the SVG box as a CSS layout containment box.
+- **Fix**: Make size features unavailable on `foreignObject` while preserving style queries.
+
 ### [PR #91](https://github.com/geartentomushi/ladybird/pull/91) — Preserve number spelling and spacing in unregistered style queries *(Active)*
 - **Issue**: Style queries could match distinct unregistered custom-property values such as `100.00` and `100` or `a   b` and `a b`.
 - **Why it existed**: The equality check normalized numeric tokens and collapsed whitespace.

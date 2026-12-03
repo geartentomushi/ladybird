@@ -1,0 +1,25 @@
+<!doctype html>
+<script src="../include.js"></script>
+<style>
+    foreignObject {
+        display: block;
+        width: 100px;
+        height: 100px;
+        container: foreign / size;
+        --marker: yes;
+    }
+    @container foreign (width = 100px) {
+        #target { color: red; }
+    }
+    @container foreign style(--marker: yes) {
+        #target { --style-matched: yes; }
+    }
+</style>
+<svg><foreignObject><div id="target">Test</div></foreignObject></svg>
+<script>
+    test(() => {
+        const style = getComputedStyle(document.getElementById("target"));
+        println(`Size query color: ${style.color}`);
+        println(`Style query match: ${style.getPropertyValue("--style-matched")}`);
+    });
+</script>
