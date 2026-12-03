@@ -1036,8 +1036,10 @@ pub(super) fn mask_layer_presence(layout_arena: &impl PaintRead, slot: NodeSlotI
     if let Some(style) = layout_arena.node_style_if_live(slot)
         && (style_queries::has_css_mask_image(style.mask())
             || has_local_mask_resources
-            || kind.is_some_and(|kind| {
-                !style_queries::kind_is_svg_element_box(kind)
+            || layout_arena.node(slot).is_some_and(|row| {
+                let kind = row.kind();
+                row.generated_for() == 0
+                    && !style_queries::kind_is_svg_element_box(kind)
                     && !node_facts::kind_is_replaced_box(kind)
                     && !style.display().is_table_inside()
                     && !style.display().is_internal_table()
