@@ -116,7 +116,43 @@ impl Coverage {
                 }
             }
         }
-        Self::summarize(result)
+        Self::compact_union(result, columns)
+    }
+
+    fn compact_union(bits: Vec<CoverageWord>, columns: u32) -> Self {
+        let mut carry = 0;
+        let run_count = bits
+            .iter()
+            .map(|word| {
+                let preceding_bits = (word.bits << 1) | carry;
+                carry = word.bits >> 63;
+                (word.bits & !preceding_bits).count_ones() as usize
+            })
+            .sum::<usize>();
+        if run_count * size_of::<[u32; 2]>() > size_of_val(bits.as_slice()) {
+            return Self::summarize(bits);
+        }
+
+        let mut runs = Vec::with_capacity(run_count);
+        let mut start = None;
+        carry = 0;
+        for (index, word) in bits.iter().enumerate() {
+            let mut transitions = word.bits ^ ((word.bits << 1) | carry);
+            carry = word.bits >> 63;
+            while transitions != 0 {
+                let column = index as u32 * 64 + transitions.trailing_zeros();
+                if let Some(start) = start.take() {
+                    runs.push([start, column]);
+                } else {
+                    start = Some(column);
+                }
+                transitions &= transitions - 1;
+            }
+        }
+        if let Some(start) = start {
+            runs.push([start, columns]);
+        }
+        Self::Runs(runs.into_boxed_slice())
     }
 
     fn heap_size(&self) -> usize {
@@ -448,6 +484,21 @@ mod tests {
         let bytes = index.heap_size();
         assert!(bytes < SIZE * SIZE, "{bytes} index bytes");
         println!("{SIZE}² stripe image: {bytes} index bytes");
+
+        let alternating = AlphaRowIndex::new(SIZE, SIZE as u32, |visit| {
+            for row in 0..SIZE {
+                for column in (row % 2..SIZE).step_by(2) {
+                    visit(row, column..column + 1);
+                }
+            }
+        });
+        assert!(matches!(alternating.coverage[SIZE], Coverage::Bits(_)));
+        for coverage in &alternating.coverage[1..SIZE] {
+            assert!(matches!(coverage, Coverage::Runs(runs) if runs.as_ref() == [[0, SIZE as u32]]));
+        }
+        let bytes = alternating.heap_size();
+        assert!(bytes < SIZE * SIZE / 3, "{bytes} index bytes");
+        println!("{SIZE}² alternating stripe image: {bytes} index bytes");
     }
 
     #[test]
