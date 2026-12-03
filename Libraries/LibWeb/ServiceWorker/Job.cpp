@@ -1181,13 +1181,13 @@ static void resolve_job_promise(GC::Ref<Job> job, Optional<Registration const&> 
 {
     // 1. If job’s client is not null, queue a task, on job’s client's responsible event loop using the DOM
     //    manipulation task source, to resolve job’s job promise.
-    if (job->client)
+    if (job->job_promise)
         resolve_job_promise_of(job, registration, value);
 
     // 2. For each equivalentJob in job’s list of equivalent jobs:
     for (auto& equivalent_job : job->list_of_equivalent_jobs) {
         // 1. If equivalentJob’s client is null, continue.
-        if (!equivalent_job->client)
+        if (!equivalent_job->job_promise)
             continue;
 
         // 2. Queue a task, on equivalentJob’s client's responsible event loop using the DOM manipulation task source,
@@ -1202,7 +1202,7 @@ static void reject_job_promise(GC::Ref<Job> job, Utf16String message)
 {
     // 1. If job’s client is not null, queue a task, on job’s client's responsible event loop using the DOM manipulation task source,
     //    to reject job’s job promise with a new exception with errorData and a user agent-defined message, in job’s client's Realm.
-    if (job->client) {
+    if (job->job_promise) {
         auto& realm = job->client->realm();
         HTML::queue_a_task(HTML::Task::Source::DOMManipulation, job->client->responsible_event_loop(), nullptr, GC::create_function(GC::Heap::the(), GC::captures(realm, job, message), [](auto& realm, auto& job, auto& message) {
             HTML::TemporaryExecutionContext const context(realm, HTML::TemporaryExecutionContext::CallbacksEnabled::Yes);
@@ -1213,7 +1213,7 @@ static void reject_job_promise(GC::Ref<Job> job, Utf16String message)
     // 2. For each equivalentJob in job’s list of equivalent jobs:
     for (auto& equivalent_job : job->list_of_equivalent_jobs) {
         // 1. If equivalentJob’s client is null, continue.
-        if (!equivalent_job->client)
+        if (!equivalent_job->job_promise)
             continue;
 
         // 2. Queue a task, on equivalentJob’s client's responsible event loop using the DOM manipulation task source,
@@ -1257,7 +1257,7 @@ void schedule_job(JS::VM& vm, GC::Ref<Job> job)
 
         // 2. If job is equivalent to lastJob and lastJob’s job promise has not settled, append job to lastJob’s list of equivalent jobs.
         // FIXME: There's no WebIDL AO that corresponds to checking if an ECMAScript promise has settled
-        if (job == last_job && !as<JS::Promise>(*job->job_promise->promise()).is_handled()) {
+        if (job == last_job && (!last_job->job_promise || !as<JS::Promise>(*last_job->job_promise->promise()).is_handled())) {
             last_job->list_of_equivalent_jobs.append(job);
         }
         // 3. Else, set job’s containing job queue to jobQueue, and enqueue job to jobQueue.
@@ -1266,6 +1266,19 @@ void schedule_job(JS::VM& vm, GC::Ref<Job> job)
             job_queue.append(job);
         }
     }
+}
+
+// https://w3c.github.io/ServiceWorker/#soft-update-algorithm
+void schedule_soft_update(Registration const& registration, HTML::EnvironmentSettingsObject& client)
+{
+    auto* newest_worker = registration.newest_worker();
+    if (!newest_worker)
+        return;
+
+    auto job = Job::create(Job::Type::Update, registration.storage_key(), registration.scope_url(), newest_worker->script_url, nullptr, client);
+    job->worker_type = newest_worker->worker_type;
+    job->update_via_cache = registration.update_via_cache();
+    schedule_job(client.realm().vm(), job);
 }
 
 }

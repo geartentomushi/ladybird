@@ -127,8 +127,10 @@ void EnvironmentSettingsObject::initialize_service_worker_controller()
     if (!registration.has_value())
         return;
     auto* worker = registration->active_worker();
-    if (worker && first_is_one_of(worker->state, ServiceWorker::ServiceWorkerState::Activating, ServiceWorker::ServiceWorkerState::Activated))
+    if (worker && first_is_one_of(worker->state, ServiceWorker::ServiceWorkerState::Activating, ServiceWorker::ServiceWorkerState::Activated)) {
         set_active_service_worker(registration.value(), *worker);
+        ServiceWorker::schedule_soft_update(registration.value(), *this);
+    }
 }
 
 void EnvironmentSettingsObject::set_active_service_worker(ServiceWorker::Registration& registration, ServiceWorker::ServiceWorkerRecord& worker)
