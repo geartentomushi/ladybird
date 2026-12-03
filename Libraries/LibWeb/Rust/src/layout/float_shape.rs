@@ -220,8 +220,15 @@ mod tests {
         let unit = CssPixels::from_raw(1);
         assert_eq!(
             raster_retry_boundaries(unit.to_double() / 2.0, unit.to_double()),
-            [CssPixels::default(), CssPixels::default(), CssPixels::from_raw(2)]
+            [CssPixels::default(), unit, CssPixels::from_raw(2)]
         );
+    }
+
+    #[test]
+    fn raster_retry_boundaries_do_not_probe_before_the_edge() {
+        let unit = CssPixels::from_raw(1).to_double();
+        let boundaries = raster_retry_boundaries(5.25 * unit, 2.0 * unit);
+        assert_eq!(boundaries.map(CssPixels::raw_value), [4, 6, 8]);
     }
 
     #[test]
@@ -410,7 +417,9 @@ pub(super) fn resolve_raster_shape(
 }
 
 fn raster_retry_boundaries(position: f64, margin: f64) -> [CssPixels; 3] {
-    [position - margin, position, position + margin].map(CssPixels::nearest_value_for)
+    let unit = CssPixels::from_raw(1).to_double();
+    [position - margin, position, position + margin]
+        .map(|edge| CssPixels::nearest_value_for((edge / unit).ceil() * unit))
 }
 
 pub(super) fn resolve_gradient_shape(
