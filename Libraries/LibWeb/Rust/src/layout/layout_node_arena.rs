@@ -6427,17 +6427,17 @@ impl LayoutNodeArena {
         }
     }
 
-    pub(crate) fn remember_auto_svg_group_bounds(
+    pub(crate) fn update_auto_svg_group_bounds(
         &mut self,
         node: NodeSlotId,
         geometry: super::svg_formatting_context::SvgGeometry,
-    ) {
+        update: Option<super::svg_formatting_context::SvgGroupBoundsUpdate>,
+    ) -> Option<StyleNodeID> {
+        use super::svg_formatting_context::SvgGroupBoundsUpdate;
         if self.data(node).kind.get() != NodeKind::SVGGraphicsBox {
-            return;
+            return None;
         }
-        let Some(element) = self.dom_node_style_node(node) else {
-            return;
-        };
+        let element = self.dom_node_style_node(node)?;
         if self.bound_row(element) == node
             && self.with_style_store(|engine| {
                 engine.element_construction_facts(element)
@@ -6445,21 +6445,30 @@ impl LayoutNodeArena {
                     != 0
             })
         {
-            if self
-                .style_view(node)
-                .is_some_and(|style| style.content_visibility() == crate::css::css_enums::content_visibility::AUTO)
-            {
-                self.style_node_tables.auto_svg_group_bounds.insert(
-                    element,
-                    super::svg_formatting_context::SvgGroupBounds {
-                        object_bounding_box: geometry.object_bounding_box,
-                        stroke_bounding_box: geometry.stroke_bounding_box,
-                    },
-                );
-            } else {
-                self.style_node_tables.auto_svg_group_bounds.remove(&element);
+            match update {
+                Some(SvgGroupBoundsUpdate::Measure(basis)) => {
+                    self.style_node_tables.auto_svg_group_bounds.insert(
+                        element,
+                        super::svg_formatting_context::SvgGroupBounds {
+                            object_bounding_box: geometry.object_bounding_box,
+                            stroke_bounding_box: geometry.stroke_bounding_box,
+                            basis,
+                        },
+                    );
+                }
+                Some(SvgGroupBoundsUpdate::Remeasure) => {
+                    return self
+                        .style_node_tables
+                        .auto_svg_group_bounds
+                        .remove(&element)
+                        .map(|_| element);
+                }
+                None => {
+                    self.style_node_tables.auto_svg_group_bounds.remove(&element);
+                }
             }
         }
+        None
     }
 
     pub(crate) fn node_skips_its_contents(&self, node: NodeSlotId, style: ComputedValuesView<'_>) -> bool {

@@ -461,10 +461,24 @@ pub struct SvgGeometry {
     pub established_viewport_user_rect: FloatRect,
 }
 
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) struct SvgGroupBoundsBasis {
+    viewport_size: FfiCssPixelSize,
+    viewport_user_rect: FloatRect,
+    initial_containing_block_size: FfiCssPixelSize,
+}
+
 #[derive(Clone, Copy)]
 pub(crate) struct SvgGroupBounds {
     pub(crate) object_bounding_box: FloatRect,
     pub(crate) stroke_bounding_box: FloatRect,
+    pub(crate) basis: SvgGroupBoundsBasis,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum SvgGroupBoundsUpdate {
+    Measure(SvgGroupBoundsBasis),
+    Remeasure,
 }
 
 impl SvgGeometry {
@@ -1110,6 +1124,7 @@ pub(super) struct SvgFormattingContext<'pass> {
     viewport_width: CssPixels,
     viewport_height: CssPixels,
     viewport_user_rect: FloatRect,
+    viewport_size: FfiCssPixelSize,
     /// Whether this context's box is an <svg> viewport whose view box and size are the ones it was
     /// last committed with, so that a shape below it resolves against the viewport it did then.
     viewport_is_committed_viewport: bool,
@@ -1171,6 +1186,7 @@ impl<'pass> SvgFormattingContext<'pass> {
             viewport_width: CssPixels::default(),
             viewport_height: CssPixels::default(),
             viewport_user_rect: FloatRect::default(),
+            viewport_size: FfiCssPixelSize::default(),
             viewport_is_committed_viewport: false,
             percentage_block_insets_of_run_root_children_have_definite_basis,
             current_text_position: FfiFloatPoint::default(),
@@ -3554,6 +3570,10 @@ impl<'pass> SvgFormattingContext<'pass> {
             self.viewport_height.to_float(),
         );
         self.viewport_user_rect = viewport_user_rect;
+        self.viewport_size = FfiCssPixelSize {
+            width: cells.content_inline_size(),
+            height: cells.content_block_size(),
+        };
         self.viewport_is_committed_viewport = kind == NodeKind::SVGSVGBox
             && self.run.fragments.is_some()
             && crate::painting::paint_read::GeometryRead::with_committed_fragment_link(
@@ -4071,19 +4091,35 @@ impl<'pass> SvgFormattingContext<'pass> {
         }
         let arena = self.run.pass.arena();
         let style = self.style(container);
-        if object_bounding_box.is_none()
-            && style.content_visibility() == crate::css::css_enums::content_visibility::AUTO
-            && arena.node_skips_its_contents(container, *style)
+        use crate::css::style::bridge::element_construction_fact as construction;
+        if style.content_visibility() == crate::css::css_enums::content_visibility::AUTO
             && let Some(element) = arena.dom_node_style_node(container)
-            && let Some(bounds) = arena.auto_svg_group_bounds(element)
-            && arena.with_style_store(|engine| {
-                engine.element_construction_facts(element)
-                    & crate::css::style::bridge::element_construction_fact::CONTENT_VISIBILITY_FORCE_LAYOUT
-                    == 0
-            })
         {
-            object_bounding_box = Some(bounds.object_bounding_box);
-            stroke_bounding_box = Some(bounds.stroke_bounding_box);
+            let facts = arena.with_style_store(|engine| engine.element_construction_facts(element));
+            if facts & construction::IS_SVG_GROUP_ELEMENT != 0 {
+                let basis = SvgGroupBoundsBasis {
+                    viewport_size: self.viewport_size,
+                    viewport_user_rect: self.viewport_user_rect,
+                    initial_containing_block_size: FfiCssPixelSize {
+                        width: self.run.pass.initial_containing_block_inline_size,
+                        height: self.run.pass.initial_containing_block_block_size,
+                    },
+                };
+                let mut update = SvgGroupBoundsUpdate::Measure(basis);
+                if object_bounding_box.is_none()
+                    && arena.node_skips_its_contents(container, *style)
+                    && facts & construction::CONTENT_VISIBILITY_FORCE_LAYOUT == 0
+                    && let Some(bounds) = arena.auto_svg_group_bounds(element)
+                {
+                    if bounds.basis == basis {
+                        object_bounding_box = Some(bounds.object_bounding_box);
+                        stroke_bounding_box = Some(bounds.stroke_bounding_box);
+                    } else {
+                        update = SvgGroupBoundsUpdate::Remeasure;
+                    }
+                }
+                self.update_svg_payload_of(container, |svg| svg.group_bounds_update = Some(update));
+            }
         }
         self.set_content_rect(
             container,

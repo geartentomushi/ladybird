@@ -69,6 +69,7 @@ impl FfiCommitMessage {
 pub(crate) struct CommitNotifications {
     row_resets: Vec<PaintableRowReset>,
     messages: Vec<FfiCommitMessage>,
+    pub(super) svg_groups_needing_remeasurement: Vec<StyleNodeID>,
 }
 
 impl CommitNotifications {
@@ -249,6 +250,7 @@ struct RecommittedBox {
 struct Commit<'arena, 'tree> {
     arena: &'arena mut LayoutNodeArena,
     messages: Vec<FfiCommitMessage>,
+    svg_groups_needing_remeasurement: Vec<StyleNodeID>,
     row_reset_notifications: Vec<PaintableRowReset>,
     committed_navigable_container_viewports: Vec<Node>,
     /// The number of this commit, which tells the links it met from those it did not.
@@ -787,8 +789,12 @@ impl<'tree> Commit<'_, 'tree> {
             );
         }
         self.arena_mut().note_scroll_offset_may_leave_range(node);
-        if let Some(svg) = fragment.svg() {
-            self.arena_mut().remember_auto_svg_group_bounds(node, svg.geometry);
+        if let Some(svg) = fragment.svg()
+            && let Some(element) =
+                self.arena_mut()
+                    .update_auto_svg_group_bounds(node, svg.geometry, svg.group_bounds_update)
+        {
+            self.svg_groups_needing_remeasurement.push(element);
         }
         // A layout pass bumps no epoch, so its geometry is laid out against the epoch the node has now.
         let epoch_of_laid_out_geometry = self.arena().data(node).fragment_cache_epoch;
@@ -1280,6 +1286,7 @@ impl<'tree> Commit<'_, 'tree> {
         CommitNotifications {
             row_resets: self.row_reset_notifications,
             messages: self.messages,
+            svg_groups_needing_remeasurement: self.svg_groups_needing_remeasurement,
         }
     }
 }
@@ -1316,6 +1323,7 @@ pub(crate) fn commit_replacing(
     Commit {
         arena,
         messages: Vec::new(),
+        svg_groups_needing_remeasurement: Vec::new(),
         row_reset_notifications: Vec::new(),
         committed_navigable_container_viewports: Vec::new(),
         number,

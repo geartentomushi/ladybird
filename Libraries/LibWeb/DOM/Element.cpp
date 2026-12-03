@@ -2116,7 +2116,8 @@ void Element::did_update_inline_style()
 {
     VERIFY(can_defer_inline_style_attribute_update());
     VERIFY(m_inline_style);
-    invalidate_skipped_svg_group_bounds();
+    if (attribute_change_may_affect_svg_geometry(*this, HTML::AttributeNames::style, {}))
+        invalidate_skipped_svg_group_bounds();
 
     bool had_style_attribute = m_element_core.style_attribute_is_dirty;
     Optional<Utf16String> old_value;

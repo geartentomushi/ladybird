@@ -1,0 +1,4 @@
+Table cell initially skipped: true
+Table cell skipped: false; hit: cell-rect
+Ancestor selector initially skipped: true
+Ancestor selector skipped: false; hit: selector-rect
