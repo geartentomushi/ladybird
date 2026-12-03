@@ -1,0 +1,10 @@
+<!DOCTYPE html>
+<title>Separate layered SVG masks can use the same nested resource</title>
+<svg width="80" height="40">
+    <defs>
+        <mask id="shared"><rect width="80" height="40" fill="white"/></mask>
+        <mask id="left"><rect width="40" height="40" fill="white" mask="url(#shared)"/></mask>
+        <mask id="right"><rect x="40" width="40" height="40" fill="white" mask="url(#shared)"/></mask>
+    </defs>
+    <rect width="80" height="40" fill="green" style="mask-image: url(#left), url(#right)"/>
+</svg>

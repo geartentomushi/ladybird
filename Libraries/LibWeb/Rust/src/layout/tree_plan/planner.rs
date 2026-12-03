@@ -929,6 +929,7 @@ pub(crate) struct Planner<'a> {
     layout_svg_mask_or_clip_path: bool,
     /// Whether the next element the walk plans is the root of a pattern resource.
     layout_svg_pattern: bool,
+    nested_mask_resource_budget: Option<usize>,
     /// The latest box planned for each SVG resource element, which its element is bound to once committed.
     latest_resource_boxes: crate::css::style::fast_hash::FastMap<StyleNodeID, NodeSlotId>,
     /// The rows the build is building the children of, above the plan's root, which is the last of them.
@@ -1069,6 +1070,7 @@ impl<'a> Planner<'a> {
             has_svg_root: false,
             layout_svg_mask_or_clip_path: false,
             layout_svg_pattern: false,
+            nested_mask_resource_budget: None,
             latest_resource_boxes: Default::default(),
             enclosing_ancestor_rows: &[],
             root_row: NodeSlotId::INVALID,
@@ -3007,6 +3009,7 @@ impl<'a> Planner<'a> {
     }
 
     fn plan_local_mask_layers(&mut self, referrer: StyleNodeID, node: NodeSlotId) {
+        const MAX_MASK_RESOURCE_EXPANSIONS_PER_BRANCH: usize = 128;
         let mut resources = crate::css::style::fast_hash::FastSet::default();
         for &atom in self.arena.local_mask_layers(referrer) {
             let Some(resource) = self.arena.element_by_svg_reference(referrer, atom).filter(|&id| {
@@ -3015,7 +3018,14 @@ impl<'a> Planner<'a> {
                 continue;
             };
             if resources.insert(resource) {
+                let starts_mask_branch = self.nested_mask_resource_budget.is_none();
+                if starts_mask_branch {
+                    self.nested_mask_resource_budget = Some(MAX_MASK_RESOURCE_EXPANSIONS_PER_BRANCH);
+                }
                 self.plan_svg_mask_or_clip_path(referrer, node, resource);
+                if starts_mask_branch {
+                    self.nested_mask_resource_budget = None;
+                }
             }
         }
     }
@@ -3028,7 +3038,10 @@ impl<'a> Planner<'a> {
         self.layout_svg_mask_or_clip_path = true;
         self.has_svg_root = true;
         self.tree.open_parent(node);
-        if !self.resource_box_is_being_built(resource) {
+        if !self.resource_box_is_being_built(resource) && self.nested_mask_resource_budget != Some(0) {
+            if let Some(remaining) = &mut self.nested_mask_resource_budget {
+                *remaining -= 1;
+            }
             self.plan_svg_resource_content(resource);
             self.report_svg_resource_reference(resource, referrer);
         }
