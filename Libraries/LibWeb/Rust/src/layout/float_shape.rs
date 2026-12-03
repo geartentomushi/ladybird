@@ -192,6 +192,18 @@ mod tests {
     use crate::layout::writing_mode;
 
     #[test]
+    fn sub_layout_unit_source_rows_are_pooled_into_each_row_they_touch() {
+        let mut pool = RasterRowPool::new(5, 2);
+        let clip = [0.0, 10.0];
+        pool.include(0, [1.0, 2.0], clip, 0.0);
+        pool.include(2, [4.0, 5.0], clip, 0.0);
+        pool.include(4, [7.0, 8.0], clip, 0.0);
+        assert_eq!(pool.rows.len(), 2);
+        assert_eq!(pool.rows[0].inside, Some([1.0, 5.0]));
+        assert_eq!(pool.rows[1].inside, Some([4.0, 8.0]));
+    }
+
+    #[test]
     fn identical_raster_shapes_resolve_once_per_layout_pass() {
         let mut cache = RasterShapeCache::default();
         let inputs = RasterShapeInputs {
@@ -207,9 +219,9 @@ mod tests {
             shape_margin: CssPixels::default(),
             frame: geometry::Frame::PHYSICAL,
         };
-        let mut resolutions = 0;
-        let mut resolve = |_| {
-            resolutions += 1;
+        let resolutions = std::cell::Cell::new(0);
+        let resolve = |_| {
+            resolutions.set(resolutions.get() + 1);
             Shape {
                 bounds: CssPixelRect::default(),
                 contour: Some(Arc::new(Contour::Rounded {
@@ -218,14 +230,15 @@ mod tests {
                 })),
             }
         };
-        let first = cache.resolve_with(inputs, &mut resolve);
+        let first = cache.resolve_with(inputs, resolve);
         for _ in 1..1000 {
-            let shared = cache.resolve_with(inputs, &mut resolve);
+            let shared = cache.resolve_with(inputs, resolve);
             assert!(Arc::ptr_eq(
                 first.contour.as_ref().unwrap(),
                 shared.contour.as_ref().unwrap()
             ));
         }
+        assert_eq!(resolutions.get(), 1);
         for distinct in [
             RasterShapeInputs { image_id: 2, ..inputs },
             RasterShapeInputs {
@@ -251,19 +264,19 @@ mod tests {
                 ..inputs
             },
         ] {
-            let other = cache.resolve_with(distinct, &mut resolve);
+            let other = cache.resolve_with(distinct, resolve);
             assert!(!Arc::ptr_eq(
                 first.contour.as_ref().unwrap(),
                 other.contour.as_ref().unwrap()
             ));
         }
         cache.clear();
-        let next_pass = cache.resolve_with(inputs, &mut resolve);
+        let next_pass = cache.resolve_with(inputs, resolve);
         assert!(!Arc::ptr_eq(
             first.contour.as_ref().unwrap(),
             next_pass.contour.as_ref().unwrap()
         ));
-        assert_eq!(resolutions, 8);
+        assert_eq!(resolutions.get(), 8);
     }
 
     #[test]
@@ -446,6 +459,38 @@ impl RasterRow {
         for x in [self.before, self.after].into_iter().flatten() {
             path.move_to(path_point([x, top]));
             path.line_to(path_point([x, bottom]));
+        }
+    }
+}
+
+struct RasterRowPool {
+    rows: Vec<RasterRow>,
+    source_rows: u64,
+    source_row: usize,
+    target_rows: std::ops::Range<usize>,
+}
+
+impl RasterRowPool {
+    fn new(source_rows: usize, used_rows: usize) -> Self {
+        debug_assert!(used_rows > 0 && used_rows < source_rows);
+        Self {
+            rows: vec![RasterRow::default(); used_rows],
+            source_rows: source_rows as u64,
+            source_row: usize::MAX,
+            target_rows: 0..0,
+        }
+    }
+
+    fn include(&mut self, source_row: usize, run: [f64; 2], clip: [f64; 2], margin: f64) {
+        if self.source_row != source_row {
+            let used_rows = self.rows.len() as u64;
+            let top = source_row as u64 * used_rows / self.source_rows;
+            let bottom = ((source_row as u64 + 1) * used_rows).div_ceil(self.source_rows);
+            self.target_rows = top as usize..bottom as usize;
+            self.source_row = source_row;
+        }
+        for row in &mut self.rows[self.target_rows.clone()] {
+            row.include(run, clip, margin);
         }
     }
 }
@@ -669,53 +714,104 @@ fn resolve_raster_shape(image: &ImageFrameHandle, inputs: RasterShapeInputs) -> 
                 frame.horizontal_axis_is_reversed(),
             )
         };
+        let source_rows = rows as usize;
+        let used_rows = (content_size[1].raw_value() as usize).min(source_rows);
+        let pool_rows = used_rows < source_rows;
+        let source_block_position =
+            |y| axis_position(y, block / f64::from(rows), block, frame.vertical_axis_is_reversed());
+        let block_position = |y| {
+            if pool_rows {
+                let position = CssPixels::from_raw(y as i32).to_double();
+                if transpose && frame.vertical_axis_is_reversed() {
+                    block - position
+                } else {
+                    position
+                }
+            } else {
+                source_block_position(y)
+            }
+        };
         let mut append_rows = |row: RasterRow, from: usize, to: usize| {
-            let [a, b] =
-                [from, to].map(|y| axis_position(y, block / f64::from(rows), block, frame.vertical_axis_is_reversed()));
+            let [a, b] = [from, to].map(block_position);
             row.append(&mut path, [a.min(b), a.max(b)]);
         };
         let clip = [margin_box.x.to_double(), margin_box.right().to_double()];
-        let mut current = RasterRow::default();
-        let mut previous = RasterRow::default();
+        let margin = shape_margin.to_double();
+        let run_in_inline_space = |run: &std::ops::Range<usize>| {
+            let [a, b] = [inline_position(run.start), inline_position(run.end)];
+            [a.min(b), a.max(b)]
+        };
         let mut current_runs = Vec::new();
         let mut previous_runs = Vec::new();
-        let (mut start, mut y) = (0, 0);
-        let block_position = |y| axis_position(y, block / f64::from(rows), block, frame.vertical_axis_is_reversed());
+        let mut y = 0;
+        let mut add_boundary = |row| {
+            let position = source_block_position(row);
+            let position = if pool_rows {
+                CssPixels::nearest_value_for(position).to_double()
+            } else {
+                position
+            };
+            if retry_boundaries.last() != Some(&position) {
+                retry_boundaries.push(position);
+            }
+        };
         let mut finish_runs = |current: &mut Vec<_>, y, next| {
             if *current != previous_runs {
-                retry_boundaries.push(block_position(y));
+                add_boundary(y);
                 std::mem::swap(current, &mut previous_runs);
             }
             if next != y + 1 {
-                retry_boundaries.push(block_position(y + 1));
+                add_boundary(y + 1);
                 previous_runs.clear();
             }
             current.clear();
         };
-        let mut finish = |current: RasterRow, y, next| {
-            if current != previous {
-                append_rows(previous, start, y);
-                previous = current;
-                start = y;
+        if pool_rows {
+            // A sub-layout-unit source row contributes to each used row it touches.
+            let mut pool = RasterRowPool::new(source_rows, used_rows);
+            image.for_each_alpha_run(threshold, transpose, |next, run| {
+                if next != y {
+                    finish_runs(&mut current_runs, y, next);
+                    y = next;
+                }
+                pool.include(y, run_in_inline_space(&run), clip, margin);
+                current_runs.push(run);
+            });
+            let mut from = 0;
+            while from < used_rows {
+                let row = pool.rows[from];
+                let length = pool.rows[from..].iter().take_while(|&&other| other == row).count();
+                append_rows(row, from, from + length);
+                from += length;
             }
-            if next != y + 1 {
-                append_rows(previous, start, y + 1);
-                previous = RasterRow::default();
-                start = next;
-            }
-        };
-        image.for_each_alpha_run(threshold, transpose, |next, run| {
-            if next != y {
-                finish(std::mem::take(&mut current), y, next);
-                finish_runs(&mut current_runs, y, next);
-                y = next;
-            }
-            // In a row, wrapping only needs the extrema inside the clip and the nearest edge outside each side.
-            let [a, b] = [inline_position(run.start), inline_position(run.end)];
-            current.include([a.min(b), a.max(b)], clip, shape_margin.to_double());
-            current_runs.push(run);
-        });
-        finish(current, y, y + 2);
+        } else {
+            let mut current = RasterRow::default();
+            let mut previous = RasterRow::default();
+            let mut start = 0;
+            let mut finish = |current: RasterRow, y, next| {
+                if current != previous {
+                    append_rows(previous, start, y);
+                    previous = current;
+                    start = y;
+                }
+                if next != y + 1 {
+                    append_rows(previous, start, y + 1);
+                    previous = RasterRow::default();
+                    start = next;
+                }
+            };
+            image.for_each_alpha_run(threshold, transpose, |next, run| {
+                if next != y {
+                    finish(std::mem::take(&mut current), y, next);
+                    finish_runs(&mut current_runs, y, next);
+                    y = next;
+                }
+                // In a row, wrapping only needs the extrema inside the clip and the nearest edge outside each side.
+                current.include(run_in_inline_space(&run), clip, margin);
+                current_runs.push(run);
+            });
+            finish(current, y, y + 2);
+        }
         finish_runs(&mut current_runs, y, y + 2);
     }
     resolve_path_contour_with_retry_boundaries(
