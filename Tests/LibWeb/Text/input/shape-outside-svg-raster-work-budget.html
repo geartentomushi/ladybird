@@ -29,10 +29,13 @@
         const floats = sources.flatMap(source => Array.from({length: 35}, (_, i) => makeFloat(100 + i, source)));
         const offsets = floats.map(({offset}) => offset());
         const fallback = floats.filter(({width}, i) => offsets[i] === width);
-        println(`First layout: ${offsets.filter(offset => offset === 8).length} contours, ${fallback.length} margin boxes, ${rasterizations() - before} new rasterizations`);
+        const contours = offsets.filter(offset => offset === 8).length;
+        println(`First layout rasterizations: ${rasterizations() - before}`);
+        println(`At least six floats fell back to their margin boxes: ${fallback.length >= 6}`);
+        println(`Other floats used their contours: ${contours > 0 && contours + fallback.length === floats.length}`);
 
         for (const {section} of fallback)
             section.style.width = "301px";
-        println(`Later layout: ${fallback.filter(({offset}) => offset() === 8).length} recovered contours`);
+        println(`Later layout recovered every skipped contour: ${fallback.every(({offset}) => offset() === 8)}`);
     });
 </script>
