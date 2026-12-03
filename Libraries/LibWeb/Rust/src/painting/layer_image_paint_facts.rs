@@ -12,6 +12,7 @@ use libgfx_rust::Color;
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct LayerImagePaintFacts {
     pub is_paintable: bool,
+    pub is_external_svg_mask: bool,
     pub natural: SizeWithAspectRatio,
     pub image_set_selected_option_index: Option<u32>,
     pub content: ImageContent,
@@ -25,6 +26,7 @@ impl LayerImagePaintFacts {
     pub(crate) unsafe fn from_ffi(facts: &FfiLayerImagePaintFacts) -> Self {
         Self {
             is_paintable: facts.is_paintable,
+            is_external_svg_mask: facts.is_external_svg_mask,
             natural: SizeWithAspectRatio::from_ffi(&facts.natural),
             image_set_selected_option_index: facts
                 .has_image_set_selected_option

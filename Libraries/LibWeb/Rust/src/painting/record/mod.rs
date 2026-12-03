@@ -280,6 +280,28 @@ impl<O: Observer> PaintRecorder<'_, O> {
         accumulated_scale: libgfx_rust::FloatSize,
         compositing_and_blending_operator: libgfx_rust::CompositingAndBlendingOperator,
     ) {
+        self.paint_vector_image_with_mode(
+            source,
+            content_identity,
+            has_active_view_box,
+            dest_rect,
+            accumulated_scale,
+            compositing_and_blending_operator,
+            crate::painting::host::FfiSvgMaskImageMode::None,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn paint_vector_image_with_mode(
+        &mut self,
+        source: vector_images::VectorImageSource,
+        content_identity: u64,
+        has_active_view_box: bool,
+        dest_rect: libgfx_rust::FloatRect,
+        accumulated_scale: libgfx_rust::FloatSize,
+        compositing_and_blending_operator: libgfx_rust::CompositingAndBlendingOperator,
+        svg_mask_mode: crate::painting::host::FfiSvgMaskImageMode,
+    ) {
         use libgfx_rust::CompositingAndBlendingOperator;
         // NB: The destination is in device pixels, and the accumulated scale doesn't include the device pixel ratio.
         let device_scale = self.inputs.device_pixels_per_css_pixel as f32;
@@ -297,7 +319,7 @@ impl<O: Observer> PaintRecorder<'_, O> {
             has_active_view_box,
             device_scale,
         );
-        let display_list_id = self.vector_image_placeholder(vector_images::VectorImageRenderRequest::new(
+        let request = vector_images::VectorImageRenderRequest::new(
             source,
             geometry.css_width,
             geometry.css_height,
@@ -305,7 +327,9 @@ impl<O: Observer> PaintRecorder<'_, O> {
             content_identity,
             self.vector_image_color_scheme(source.owner()),
             self.vector_image_force_dark(),
-        ));
+        )
+        .with_svg_mask_image_mode(svg_mask_mode);
+        let display_list_id = self.vector_image_placeholder(request);
         if compositing_and_blending_operator != CompositingAndBlendingOperator::Normal {
             let dest_device_rect = libgfx_rust::enclosing_int_rect(dest_rect);
             if dest_device_rect.is_empty() {

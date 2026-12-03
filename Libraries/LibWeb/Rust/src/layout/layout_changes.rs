@@ -126,6 +126,7 @@ pub(crate) enum LayoutChange {
     },
     /// Whether the document is an SVG file decoded as an image, which the layout of its SVG roots reads.
     SetDocumentIsDecodedSvg(bool),
+    SetDecodedSvgMask(StyleNodeID),
     /// A fact of the node's DOM node the host stamps into its row.
     SetNodeFlag {
         node: NodeSlotId,
@@ -231,6 +232,7 @@ impl LayoutChange {
             | Self::LocalMaskLayers { .. }
             | Self::PseudoElementClipPathReferences { .. }
             | Self::SetDocumentIsDecodedSvg(_)
+            | Self::SetDecodedSvgMask(_)
             | Self::SetNodeFlag { .. }
             | Self::HandOverOwnedProvider { .. }
             | Self::SetOwnedImageNaturalSize { .. }
@@ -349,6 +351,7 @@ impl LayoutChange {
                 arena.set_style_node_pseudo_element_clip_path_references(element, references);
             }
             Self::SetDocumentIsDecodedSvg(is_decoded_svg) => arena.set_document_is_decoded_svg(is_decoded_svg),
+            Self::SetDecodedSvgMask(mask) => arena.set_decoded_svg_mask(mask),
             Self::SetNodeFlag { node, flag, value } => {
                 if arena.slot_is_live(node) {
                     arena.set_node_flag(node, flag, value);
@@ -861,6 +864,13 @@ pub extern "C" fn render_state_set_math_attribute_facts(
 #[unsafe(no_mangle)]
 pub extern "C" fn render_state_set_document_is_decoded_svg(host: &DocumentHost, is_decoded_svg: bool) {
     queue(host, LayoutChange::SetDocumentIsDecodedSvg(is_decoded_svg));
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn render_state_set_decoded_svg_mask(host: &DocumentHost, mask: u32) {
+    if let Some(mask) = StyleNodeID::from_raw(mask) {
+        queue(host, LayoutChange::SetDecodedSvgMask(mask));
+    }
 }
 
 #[unsafe(no_mangle)]

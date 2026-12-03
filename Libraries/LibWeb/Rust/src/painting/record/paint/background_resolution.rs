@@ -72,6 +72,7 @@ struct ComputedLayer<'a> {
 pub(crate) struct ResolvedBackgroundLayer<'a> {
     pub image: Option<LayerImageSource<'a>>,
     pub mask_resource: Option<NodeSlotId>,
+    pub external_svg_mask: Option<u64>,
     pub attachment: u8,
     pub clip: u8,
     pub clip_follows_corners: bool,
@@ -624,6 +625,7 @@ fn resolve_layers<'a, O: Observer>(
             resolved_layers.push(ResolvedBackgroundLayer {
                 image: None,
                 mask_resource: None,
+                external_svg_mask: None,
                 attachment: 0,
                 clip: layer.clip,
                 clip_follows_corners: layer.clip_follows_corners,
@@ -646,6 +648,35 @@ fn resolve_layers<'a, O: Observer>(
             transparent_mask_layer(&mut resolved_layers, false);
             continue;
         };
+        if is_mask
+            && let facts = committed_layer_image_paint_facts(recorder, &image)
+            && facts.is_external_svg_mask
+            && let crate::painting::image_content::ImageContent::Vector { content_identity, .. } = facts.content
+        {
+            let mask_target = crate::painting::paintable_geometry::committed_svg_geometry(recorder.source, paintable)
+                .map_or(border_rect, |geometry| css_pixel_rect_of(geometry.object_bounding_box));
+            resolved_layers.push(ResolvedBackgroundLayer {
+                image: Some(image),
+                mask_resource: None,
+                external_svg_mask: Some(content_identity),
+                attachment: layer.attachment,
+                clip: css_enums::background_box::BORDER_BOX,
+                clip_follows_corners: false,
+                no_clip: false,
+                clip_rect: Some(mask_target),
+                position_x: CssPixels::default(),
+                position_y: CssPixels::default(),
+                background_positioning_area: mask_target,
+                image_rect: mask_target,
+                repeat_x: repetition::NO_REPEAT,
+                repeat_y: repetition::NO_REPEAT,
+                compositing_and_blending_operator: blend_mode,
+                mask_composite,
+                mask_mode_override: layer.mask_mode_override,
+                image_is_unavailable: false,
+            });
+            continue;
+        }
         let mut intrinsics = layer_image_intrinsics(recorder, &image);
         // https://drafts.csswg.org/css-viewport/#zoom-property
         // It also multiplies the natural size of [...] background images [...] by the used value of 'zoom'.
@@ -830,6 +861,7 @@ fn resolve_layers<'a, O: Observer>(
         resolved_layers.push(ResolvedBackgroundLayer {
             image: Some(image),
             mask_resource: None,
+            external_svg_mask: None,
             attachment: layer.attachment,
             clip: layer.clip,
             clip_follows_corners: layer.clip_follows_corners,
@@ -1022,6 +1054,9 @@ pub(crate) fn resolve_mask_layers<'a, O: Observer>(
                 layer.mask_resource = Some(resource);
             }
         }
+    }
+    if resolved.layers.iter().any(|layer| layer.external_svg_mask.is_some()) {
+        resolved.layered_mask_bounds = Some(effect_rect);
     }
     resolved
 }

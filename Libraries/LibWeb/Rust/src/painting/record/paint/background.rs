@@ -458,6 +458,44 @@ fn paint_background_layers<O: Observer>(
             continue;
         }
 
+        if let (Some(identity), Some(image)) = (layer.external_svg_mask, layer.image) {
+            use crate::painting::host::FfiSvgMaskImageMode;
+            let mode = match layer.mask_mode_override {
+                Some(MaskKind::Alpha) => FfiSvgMaskImageMode::Alpha,
+                Some(MaskKind::Luminance) => FfiSvgMaskImageMode::Luminance,
+                None => FfiSvgMaskImageMode::MatchSource,
+            };
+            let bounds = resolved.layered_mask_bounds.unwrap_or(unshrunken_clip_rect);
+            let group = recorder.recorder.begin_isolated_group();
+            let rect = unrounded_device_rect(converter, layer.image_rect);
+            if !rect.is_empty() {
+                recorder.paint_vector_image_with_mode(
+                    crate::painting::record::vector_images::VectorImageSource::Layer {
+                        owner: image.facts_owner,
+                        list: image.list,
+                        computed_index: image.computed_index,
+                    },
+                    identity,
+                    false,
+                    rect,
+                    libgfx_rust::FloatSize {
+                        width: 1.0,
+                        height: 1.0,
+                    },
+                    CompositingAndBlendingOperator::Normal,
+                    mode,
+                );
+            }
+            let transform = layered_mask_transform.unwrap_or_else(AffineTransform::identity);
+            recorder.recorder.finish_isolated_group(
+                group,
+                transform.map_rect(bounds.to_float()),
+                compositing_and_blending_operator,
+                MaskKind::Alpha,
+            );
+            continue;
+        }
+
         let mut layer_inline_clips = Vec::new();
         if !is_root_element && !layer.no_clip {
             if layer.clip_follows_corners {

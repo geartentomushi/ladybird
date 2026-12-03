@@ -220,6 +220,11 @@ static Array<CSS::StyleAtomID, 4> svg_style_reference_atoms(DOM::Element& elemen
     if (!is<SVG::SVGGraphicsElement>(element))
         return {};
     auto urls = svg_style_reference_urls(element.style_record_groups());
+    if (auto const& mask = urls[0]; mask.has_value() && !mask->url().starts_with('#')) {
+        auto resolved = element.document().encoding_parse_url(mask->url());
+        if (!resolved.has_value() || !resolved->equals(element.document().url(), URL::ExcludeFragment::Yes))
+            urls[0].clear();
+    }
     return {
         svg_style_reference_fragment_atom(element, urls[0]),
         svg_style_reference_fragment_atom(element, urls[1]),

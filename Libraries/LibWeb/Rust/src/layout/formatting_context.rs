@@ -4348,6 +4348,16 @@ fn compute_root_layout(input: LayoutStageInput<'_>, should_collect_devtools_layo
                 None,
                 root_layout.into_fragment_arrival(&entry_run),
             );
+            if pass.arena().decoded_svg_mask().is_some() {
+                svg_formatting_context::lay_out_svg_resources_of_css_box(
+                    &entry_run,
+                    root,
+                    used_values::FfiCssPixelSize {
+                        width: viewport_inline_size,
+                        height: viewport_block_size,
+                    },
+                );
+            }
             finish_entry_pass(
                 entry_run_state,
                 entry_fragments,

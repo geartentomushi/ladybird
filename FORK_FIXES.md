@@ -128,6 +128,11 @@ Status tags:
 - **Why it existed**: CSS mask effects skipped these inlines, and mask image positioning used the union of the boxes rather than the individual line pieces.
 - **Fix**: Record the mask for each inline piece. Slice the mask from a continuous strip for `box-decoration-break: slice`, or position it independently for `clone`.
 
+### Resolve external SVG mask fragments *(Active; PR pending)*
+- **Issue**: A CSS mask URL naming a `<mask>` in an external SVG painted the SVG as an ordinary image.
+- **Why it existed**: The image loader decoded the SVG document but mask painting did not distinguish the referenced resource from the image.
+- **Fix**: Record the referenced mask in the decoded SVG document and composite its coverage as a mask layer. Other SVG fragments still use ordinary image rendering.
+
 ### Trim trailing spaces across inline borders *(Active; PR pending)*
 - **Issue**: A collapsible space before an inline border could remain at the end of a line.
 - **Why it existed**: Edge-only fragments without a bidi position stopped the trailing-whitespace scan.

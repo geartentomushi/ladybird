@@ -1,0 +1,20 @@
+<!doctype html>
+<link rel="match" href="../../expected/css/mask-image-external-svg-fragment-ref.html">
+<style>
+    body { margin: 0 }
+    div { width: 40px; height: 30px; background: green }
+    .alpha {
+        mask-image: url("../../data/external-svg-mask.svg#alpha");
+        mask-position: 20px;
+        mask-size: 10px;
+        mask-repeat: no-repeat;
+    }
+    .luminance { mask-image: url("../../data/external-svg-mask.svg#luminance") }
+    .override {
+        mask-image: url("../../data/external-svg-mask.svg#alpha");
+        mask-mode: luminance;
+    }
+</style>
+<div class="alpha"></div>
+<div class="luminance"></div>
+<div class="override"></div>

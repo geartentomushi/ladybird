@@ -16,6 +16,13 @@ namespace Web::HTML {
 inline constexpr i32 default_force_dark_foreground_threshold = 150;
 inline constexpr i32 default_force_dark_background_threshold = 205;
 
+enum class SVGMaskImageMode : u8 {
+    None,
+    MatchSource,
+    Alpha,
+    Luminance,
+};
+
 struct PaintConfig {
     bool paint_overlay { false };
     // Cuts what a recording keeps for the next one to copy from as finely as it goes. Tests of what a change records
@@ -30,6 +37,7 @@ struct PaintConfig {
     bool should_show_line_box_borders { false };
     bool should_show_caret_hit_test_debug_overlay { false };
     bool force_dark_enabled { false };
+    SVGMaskImageMode svg_mask_image_mode { SVGMaskImageMode::None };
     i32 force_dark_foreground_threshold { default_force_dark_foreground_threshold };
     i32 force_dark_background_threshold { default_force_dark_background_threshold };
     Optional<Gfx::IntRect> canvas_fill_rect {};

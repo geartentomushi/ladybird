@@ -146,7 +146,8 @@ fn record_display_list_impl<O: Observer>(
     if inputs.notes_record_origins {
         recorder.recorder.note_record_origins();
     }
-    let root_group_color = match inputs.isolated_subtree {
+    let paints_svg_mask_image = inputs.svg_mask_image_mode != crate::painting::host::FfiSvgMaskImageMode::None;
+    let root_group_color = match inputs.isolated_subtree.or(paints_svg_mask_image.then_some(viewport)) {
         Some(_) => libgfx_rust::Color::TRANSPARENT,
         None => recorder.record_canvas(),
     };
@@ -172,6 +173,9 @@ fn record_display_list_impl<O: Observer>(
         .as_ref()
         .zip(published_root.as_ref())
         .filter(|(frame, root)| {
+            if paints_svg_mask_image {
+                return false;
+            }
             let anything_changed = source
                 .paint_change_stamps(viewport)
                 .row_or_anything_below_it_changed_since(frame.recorded_as_of);
@@ -203,9 +207,13 @@ fn record_display_list_impl<O: Observer>(
                 .observe(|log| log.leaf(Operation::Scope(root_scope), Action::Copy, false));
             (chunks, display_list, Some(root))
         }
-        None if inputs.records_without_visual_contexts => {
+        None if paints_svg_mask_image || inputs.records_without_visual_contexts => {
             recorder.trace_paint(Operation::Named(None, "svg-image-document"), |recorder| {
-                recorder.record_svg_image_document(viewport);
+                if paints_svg_mask_image {
+                    recorder.record_svg_mask_image(viewport);
+                } else {
+                    recorder.record_svg_image_document(viewport);
+                }
             });
             let chunks: Arc<[Arc<RecordedChunk>]> = prologue.into_iter().chain(recorder.take_run_chunk()).collect();
             let display_list = tape_of(&chunks);
