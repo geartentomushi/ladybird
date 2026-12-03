@@ -695,9 +695,9 @@ CSSPixelRect content_visibility_proximity_rect(Layout::Node const& node, Layout:
     return rect;
 }
 
-bool clip_to_ancestor_overflow(Layout::Node const& node, Layout::RustFFI::FfiViewportMapping const& viewport_mapping, CSSPixelRect& visible_rect)
+bool clip_to_ancestor_overflow(Layout::Node const& node, Layout::Node const& ancestor, Layout::RustFFI::FfiViewportMapping const& viewport_mapping, CSSPixelRect& visible_rect)
 {
-    return Layout::RustFFI::layout_script_clip_to_ancestor_overflow(node.document_host(), committed_row_slot(node), viewport_mapping, &visible_rect);
+    return Layout::RustFFI::layout_script_clip_to_ancestor_overflow(node.document_host(), committed_row_slot(node), committed_row_slot(ancestor), viewport_mapping, &visible_rect);
 }
 
 CSSPixelPoint offset_to_viewport_ignoring_transforms(Layout::Node const& node)

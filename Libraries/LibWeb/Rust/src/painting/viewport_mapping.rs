@@ -157,6 +157,28 @@ impl<'a> ViewportMapping<'a> {
         }
     }
 
+    pub(crate) fn inherits_overflow_clip(
+        &self,
+        arena: &impl PaintRead,
+        node: NodeSlotId,
+        ancestor: NodeSlotId,
+    ) -> bool {
+        let Some(transforms) = &self.transforms else {
+            return false;
+        };
+        let node = arena.paintable_data(node);
+        let ancestor = arena.paintable_data(ancestor);
+        if !node.has_accumulated_visual_context || !ancestor.has_accumulated_visual_context {
+            return false;
+        }
+        let overflow_clip = ancestor.accumulated_visual_context_for_descendants.clip;
+        overflow_clip != ancestor.accumulated_visual_context.clip
+            && transforms
+                .tree
+                .clip_chain_from(node.accumulated_visual_context.clip)
+                .any(|clip| clip == overflow_clip)
+    }
+
     pub(crate) fn intersect_with_overflow_clip(
         &self,
         arena: &impl PaintRead,

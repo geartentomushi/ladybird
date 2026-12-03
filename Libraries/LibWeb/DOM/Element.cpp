@@ -5482,7 +5482,7 @@ void Element::determine_proximity_to_the_viewport(Layout::BegunRead const& read)
     for (auto* ancestor = flat_tree_parent_element(); ancestor; ancestor = ancestor->flat_tree_parent_element()) {
         bool const is_top_layer_boundary = ancestor->rendered_in_top_layer();
         auto const* ancestor_layout = ancestor->unsafe_layout_node(read);
-        if (ancestor_layout && !Painting::clip_to_ancestor_overflow(*ancestor_layout, mapping, visible_rect)) {
+        if (ancestor_layout && !Painting::clip_to_ancestor_overflow(*layout_node, *ancestor_layout, mapping, visible_rect)) {
             clipped_out = true;
             break;
         }
