@@ -1784,6 +1784,7 @@ impl<'pass> InlineContentPreparer<'pass> {
                 || next.font_index != chunk.font_index
                 || next.bidi_level != chunk.bidi_level
                 || next.start != chunk.start + chunk.length
+                || text_context.text[next.start() - 1] == text_chunker::ZERO_WIDTH_SPACE
                 || text_is_set_upright(
                     text_context.writing_mode,
                     text_context.text_orientation,
@@ -3642,4 +3643,4 @@ fn inline_extent_without_removed_whitespace<'item>(
 static OBJECT_REPLACEMENT_CHARACTER: [u16; 1] = [0xFFFC];
 
 /// What a `<wbr>` stands for in the text before the text after it when looking for soft wrap opportunities.
-static ZERO_WIDTH_SPACE: [u16; 1] = [0x200B];
+static ZERO_WIDTH_SPACE: [u16; 1] = [text_chunker::ZERO_WIDTH_SPACE];
