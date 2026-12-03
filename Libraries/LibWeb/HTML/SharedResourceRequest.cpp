@@ -440,7 +440,7 @@ void SharedResourceRequest::handle_successful_fetch(URL::URL const& url_string, 
             data = compact_data.release_value();
     }
     auto encoded_data = adopt_ref(*new EncodedImageData(move(data)));
-    if (can_be_shared() && !image_data_is_cors_cross_origin)
+    if (m_stylesheet_fetch_context.has_value() && !image_data_is_cors_cross_origin)
         m_encoded_response = encoded_data;
     decode_bitmap(move(encoded_data), image_data_is_cors_cross_origin);
 }
