@@ -27,6 +27,7 @@
 #include <LibWeb/Platform/ImageCodecPlugin.h>
 #include <LibWeb/SVG/SVGDecodedImageData.h>
 #include <LibWebCommon/Fetch/Infrastructure/HTTP/Statuses.h>
+#include <LibWebCommon/HTML/PolicyContainers.h>
 #include <LibWebCommon/MimeSniff/Resource.h>
 
 namespace Web::HTML {
@@ -166,6 +167,22 @@ void SharedResourceRequest::set_fetch_controller(GC::Ptr<Fetch::Infrastructure::
 
 void SharedResourceRequest::fetch_resource(NonnullRefPtr<Fetch::Infrastructure::Request> request)
 {
+    fetch_resource(move(request), {});
+}
+
+void SharedResourceRequest::fetch_stylesheet_image(NonnullRefPtr<Fetch::Infrastructure::Request> request)
+{
+    auto context = StylesheetFetchContext {
+        request->referrer(),
+        request->initiator_type(),
+        m_document->url(),
+        m_document->policy_container()->referrer_policy,
+    };
+    fetch_resource(move(request), move(context));
+}
+
+void SharedResourceRequest::fetch_resource(NonnullRefPtr<Fetch::Infrastructure::Request> request, Optional<StylesheetFetchContext> stylesheet_fetch_context)
+{
     auto& realm = HTML::relevant_realm(*m_document);
     VERIFY(needs_fetching());
 
@@ -182,6 +199,7 @@ void SharedResourceRequest::fetch_resource(NonnullRefPtr<Fetch::Infrastructure::
     if (m_fetch_has_user_without_callbacks || some_waiter_delays)
         m_load_event_delayer.emplace(*m_document);
 
+    m_stylesheet_fetch_context = move(stylesheet_fetch_context);
     if (auto other = other_orientation_request(); other && !other->needs_fetching()) {
         reuse_fetch_from(*other);
         return;
@@ -255,11 +273,14 @@ void SharedResourceRequest::fetch_resource(NonnullRefPtr<Fetch::Infrastructure::
 
 GC::Ptr<SharedResourceRequest> SharedResourceRequest::other_orientation_request() const
 {
-    if (!can_be_shared())
+    if (!m_stylesheet_fetch_context.has_value())
         return {};
     auto key = m_key;
     key.apply_image_orientation = !key.apply_image_orientation;
-    return m_document->shared_resource_requests().get(key).value_or(nullptr);
+    auto other = m_document->shared_resource_requests().get(key).value_or(nullptr);
+    if (other && other->m_stylesheet_fetch_context == m_stylesheet_fetch_context)
+        return other;
+    return {};
 }
 
 void SharedResourceRequest::reuse_fetch_from(SharedResourceRequest& other)

@@ -69,6 +69,7 @@ public:
     void set_fetch_controller(GC::Ptr<Fetch::Infrastructure::FetchController>);
 
     void fetch_resource(NonnullRefPtr<Fetch::Infrastructure::Request>);
+    void fetch_stylesheet_image(NonnullRefPtr<Fetch::Infrastructure::Request>);
 
     // Records a user that waits for the fetch without callbacks, so that the fetch delays the load event for it.
     void wait_without_callbacks();
@@ -102,6 +103,15 @@ private:
 
     void handle_successful_fetch(URL::URL const&, IsSVGImage, ByteBuffer data, bool image_data_is_cors_cross_origin);
     void decode_bitmap(NonnullRefPtr<EncodedImageData>, bool image_data_is_cors_cross_origin);
+    struct StylesheetFetchContext {
+        Fetch::Infrastructure::Request::ReferrerType referrer;
+        Optional<Fetch::Infrastructure::Request::InitiatorType> initiator_type;
+        URL::URL document_url;
+        ReferrerPolicy::ReferrerPolicy document_referrer_policy;
+
+        bool operator==(StylesheetFetchContext const&) const = default;
+    };
+    void fetch_resource(NonnullRefPtr<Fetch::Infrastructure::Request>, Optional<StylesheetFetchContext>);
     [[nodiscard]] GC::Ptr<SharedResourceRequest> other_orientation_request() const;
     void reuse_fetch_from(SharedResourceRequest&);
     void finish_reusing_fetch_from(SharedResourceRequest&);
@@ -139,6 +149,7 @@ private:
     u64 m_next_callbacks_id { 1 };
 
     Key m_key;
+    Optional<StylesheetFetchContext> m_stylesheet_fetch_context;
     bool m_can_be_shared { true };
     GC::Ptr<DecodedImageData> m_image_data;
     RefPtr<EncodedImageData> m_encoded_response;
