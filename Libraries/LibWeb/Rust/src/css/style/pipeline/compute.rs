@@ -867,6 +867,7 @@ impl RetainedState {
                                 important,
                                 source,
                                 index,
+                                ..
                             },
                             substituted,
                         )| {
@@ -1262,6 +1263,11 @@ impl RetainedState {
             }
         }
         let style_bits = values.style_bits();
+        let position_try_scope = if flags.is_inherited(prop::POSITION_TRY_FALLBACKS) {
+            parent_view.and_then(super::super::position_try::position_try_declaration_scope)
+        } else {
+            winners.iter().find_map(|winner| winner.position_try_scope)
+        };
         let value_facts = values.into_facts();
         Some(ComputedElement {
             flags,
@@ -1292,6 +1298,7 @@ impl RetainedState {
                 ..length
             },
             substitution_reads,
+            position_try_scope,
         })
     }
 
@@ -1492,6 +1499,7 @@ impl RetainedState {
                     important,
                     source,
                     index,
+                    ..
                 } = winner;
                 let mut classified = self.classify_winner(
                     element_declarations,
@@ -2383,6 +2391,7 @@ pub(in crate::css::style) struct ComputedElement {
     /// What the winners' substitutions read beyond the element's custom properties, as
     /// `FfiNodeRecordReads` bits.
     pub(in crate::css::style) substitution_reads: u8,
+    pub(in crate::css::style) position_try_scope: Option<super::super::TreeScopeID>,
 }
 
 /// A winner with its value resolved, how that computes and what it reads.

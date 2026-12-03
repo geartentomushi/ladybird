@@ -3724,6 +3724,7 @@ impl<'a> Follower<'a> {
             | ReachCombinator::ShadowDescendant
             | ReachCombinator::AssignedElements
             | ReachCombinator::PartsOfHost
+            | ReachCombinator::BackingElementOfHost
             | ReachCombinator::HostOfBackingElement => return self.jump(node, link),
         };
         links.push(link);
@@ -3781,6 +3782,20 @@ impl<'a> Follower<'a> {
                 }
             }
             ReachCombinator::HostOfBackingElement => reached.extend(tree.shadow_host_of(node)),
+            ReachCombinator::BackingElementOfHost => {
+                use super::super::selector_evaluation::SelectorTree;
+                let (_, selector) = self.map.resolve(link, self.index);
+                let kind = super::super::component_matching::backed_pseudo_element_kind(&selector.first_compound())
+                    .expect("the step reaches a backed pseudo-element");
+                if let Some(backing) = tree
+                    .selector_tree(TransactionFactSide::After)
+                    .backing_element_of(node, kind)
+                    && self.matches(backing, link)
+                {
+                    self.add(backing, RESTYLE_SELF);
+                }
+                return;
+            }
             ReachCombinator::Child
             | ReachCombinator::Descendant
             | ReachCombinator::NextSibling
@@ -4172,6 +4187,7 @@ impl<'a> Follower<'a> {
                     .collect();
                 any(self, &mut backing.into_iter())
             }
+            ReachCombinator::BackingElementOfHost => any(self, &mut projection.shadow_host_of(element).into_iter()),
             ReachCombinator::Subtree | ReachCombinator::ParentSubtree => {
                 unreachable!("the end of a chain has nothing left of it")
             }
@@ -4430,11 +4446,19 @@ impl StyleEngine {
             crate::css::computed_value_views::ComputedValuesView::of(payloads).display()
         };
         let font_size_animated = HeldComposition::animates_font_size(&view);
-        let impact =
-            match custom_properties == held.custom_properties && display(view.payloads) == display(&held.payloads) {
-                true => ChildImpact::of_groups(view.payloads, &held.payloads),
-                false => ChildImpact::All,
-            };
+        let impact = match custom_properties == held.custom_properties
+            && display(view.payloads) == display(&held.payloads)
+        {
+            true => match ChildImpact::of_groups(view.payloads, &held.payloads) {
+                ChildImpact::None
+                    if super::super::position_try::position_try_declaration_scope(view) != held.position_try_scope =>
+                {
+                    ChildImpact::ResetReaders
+                }
+                impact => impact,
+            },
+            false => ChildImpact::All,
+        };
         // What resolved root-relative lengths against the font of the document element resolves them again, which the
         // next pass tells as it restyles the element.
         let root_font = super::compute::RootFontInputs::from_payloads(view.payloads, view.dependency_flags);
@@ -4691,6 +4715,7 @@ pub(in super::super) struct SettlingComposition {
 pub(in super::super) struct HeldComposition {
     payloads: crate::css::computed_values::StyleGroups,
     custom_properties: Option<u64>,
+    position_try_scope: Option<TreeScopeID>,
     /// Whether its animations gave it a font size.
     font_size_animated: bool,
 }
@@ -4700,6 +4725,7 @@ impl HeldComposition {
         Self {
             payloads: view.payloads.clone(),
             custom_properties,
+            position_try_scope: super::super::position_try::position_try_declaration_scope(*view),
             font_size_animated: Self::animates_font_size(view),
         }
     }

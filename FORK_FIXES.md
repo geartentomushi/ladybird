@@ -248,6 +248,11 @@ Status tags:
 - **Why it existed**: Top-layer planning only checked `display: none` on flat-tree ancestors, not `content-visibility` skipping, and ancestor style/slot/move changes did not trigger a top-layer viewport replan.
 - **Fix**: Extended `has_unrendered_flat_tree_ancestor()` in the Rust layout planner to skip top-layer elements under `content-visibility: hidden` or irrelevant `content-visibility: auto` ancestors, updated flat-tree top-layer relevancy and viewport proximity checks in `Element`, and re-evaluated open top-layer elements in `Document::process_pending_top_layer_layout_changes()`.
 
+### [PR #83](https://github.com/geartentomushi/ladybird/pull/83) — Match container queries for pseudo-elements of slotted elements *(Active)*
+- **Issue**: Rules such as `@container (...) { ::slotted(span)::before { ... } }` did not apply in shadow trees.
+- **Why it existed**: The selector parser rejected pseudo-element chains that started with `::slotted()`.
+- **Fix**: Accept supported tree-abiding pseudo-elements after `::slotted()`, so the existing selector matcher and container lookup can use the assigned element as the pseudo-element's originating element. Resolve named `@position-try` fallbacks from the winning declaration's tree scope.
+
 ### [PR #85](https://github.com/geartentomushi/ladybird/pull/85) — Force layout for `checkVisibility()` inside skipped `content-visibility: auto` subtrees *(Active)*
 - **Issue**: `Element.checkVisibility()` returned `false` by default for elements inside offscreen or nested `content-visibility: auto` containers, even when `{ contentVisibilityAuto: true }` was not requested.
 - **Why it existed**: `Element::check_visibility()` checked for an associated layout box before forcing layout through skipped `content-visibility: auto` ancestors, so skipped descendants had no layout node and failed step 1.

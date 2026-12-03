@@ -98,6 +98,7 @@ pub(super) enum ReachCombinator {
     /// `host::file-selector-button:hover`: the shadow host of the element backing its
     /// pseudo-element.
     HostOfBackingElement,
+    BackingElementOfHost,
     /// The end of a chain that reaches no one compound: the element left of it and its descendants,
     /// as an `@scope` bound does the elements it holds.
     Subtree,
@@ -566,7 +567,13 @@ pub(super) fn combinator_left_of(compound: Selector<'_>) -> Option<(ReachCombina
                 {
                     ReachCombinator::PartsOfHost
                 }
-                _ if backed_pseudo_element_kind(&first).is_some() => ReachCombinator::HostOfBackingElement,
+                _ if backed_pseudo_element_kind(&first).is_some() => {
+                    if matches!(compound_target(&left.first_compound()), CompoundTarget::Slotted { .. }) {
+                        ReachCombinator::BackingElementOfHost
+                    } else {
+                        ReachCombinator::HostOfBackingElement
+                    }
+                }
                 _ => return None,
             }
         }

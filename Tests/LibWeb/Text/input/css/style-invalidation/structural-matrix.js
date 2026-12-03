@@ -178,7 +178,7 @@ function buildFixture(scope, selector, pseudoElement, options = {}) {
         host.appendChild(subject);
         const shadowRoot = host.attachShadow({ mode: "open" });
         shadowRoot.appendChild(document.createElement("slot"));
-        addProbeStyle(shadowRoot, `::slotted(.subject${selector})`, duplicateRuleCount);
+        addProbeStyle(shadowRoot, `::slotted(.subject${selector})${pseudoElement}`, duplicateRuleCount);
     } else if (scope === "slotted-named") {
         const host = makeElement("div");
         fixture.appendChild(host);
@@ -187,7 +187,7 @@ function buildFixture(scope, selector, pseudoElement, options = {}) {
         const shadowRoot = host.attachShadow({ mode: "open" });
         const slot = makeElement("slot", { attributes: { name: "named" } });
         shadowRoot.appendChild(slot);
-        addProbeStyle(shadowRoot, `::slotted(.subject${selector})`, duplicateRuleCount);
+        addProbeStyle(shadowRoot, `::slotted(.subject${selector})${pseudoElement}`, duplicateRuleCount);
     } else if (scope === "slotted-shadow-host-default") {
         subject = makeSubject({ shadowHost: true });
         target = subject;
@@ -196,7 +196,7 @@ function buildFixture(scope, selector, pseudoElement, options = {}) {
         host.appendChild(subject);
         const shadowRoot = host.attachShadow({ mode: "open" });
         shadowRoot.appendChild(document.createElement("slot"));
-        addProbeStyle(shadowRoot, `::slotted(.subject${selector})`, duplicateRuleCount);
+        addProbeStyle(shadowRoot, `::slotted(.subject${selector})${pseudoElement}`, duplicateRuleCount);
     } else if (scope === "slotted-shadow-host-named") {
         subject = makeSubject({ shadowHost: true });
         target = subject;
@@ -207,7 +207,7 @@ function buildFixture(scope, selector, pseudoElement, options = {}) {
         const shadowRoot = host.attachShadow({ mode: "open" });
         const slot = makeElement("slot", { attributes: { name: "named" } });
         shadowRoot.appendChild(slot);
-        addProbeStyle(shadowRoot, `::slotted(.subject${selector})`, duplicateRuleCount);
+        addProbeStyle(shadowRoot, `::slotted(.subject${selector})${pseudoElement}`, duplicateRuleCount);
     } else if (scope === "part-document") {
         const partFixture = appendShadowPartHost(fixture, options);
         subject = partFixture.subject;
@@ -273,15 +273,7 @@ function readProbe(target, pseudoElement) {
     );
 }
 
-function isSlottedScope(scope) {
-    return scope.startsWith("slotted-");
-}
-
 function caseSupportedInScope(scope, selectorCase, pseudoElement = "") {
-    // Bare ::slotted() rules style the assigned element itself, not a pseudo-element of the assigned element.
-    // These cases can be enabled once ::slotted(...)::before selector chaining is supported.
-    if (pseudoElement && isSlottedScope(scope)) return false;
-
     if (selectorCase.requiresSvgSubject) {
         if (pseudoElement) return false;
         return ![

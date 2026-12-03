@@ -11,11 +11,17 @@ PASS: detached pseudo-element child mutation: shadow-internal: :has(.hit ~ .afte
 PASS: detached child mutation: shadow-internal: :has(.hit, .fallback) after first-list child append
 PASS: detached pseudo-element child mutation: shadow-internal: :has(.hit, .fallback) after first-list child append
 PASS: detached child mutation: slotted-default: :has(.hit) after direct child append
+PASS: detached pseudo-element child mutation: slotted-default: :has(.hit) after direct child append
 PASS: detached child mutation: slotted-default: :has(.hit ~ .after) after indirect sibling append
+PASS: detached pseudo-element child mutation: slotted-default: :has(.hit ~ .after) after indirect sibling append
 PASS: detached child mutation: slotted-default: :has(.hit, .fallback) after first-list child append
+PASS: detached pseudo-element child mutation: slotted-default: :has(.hit, .fallback) after first-list child append
 PASS: detached child mutation: slotted-shadow-host-default: :has(.hit) after direct child append
+PASS: detached pseudo-element child mutation: slotted-shadow-host-default: :has(.hit) after direct child append
 PASS: detached child mutation: slotted-shadow-host-default: :has(.hit ~ .after) after indirect sibling append
+PASS: detached pseudo-element child mutation: slotted-shadow-host-default: :has(.hit ~ .after) after indirect sibling append
 PASS: detached child mutation: slotted-shadow-host-default: :has(.hit, .fallback) after first-list child append
+PASS: detached pseudo-element child mutation: slotted-shadow-host-default: :has(.hit, .fallback) after first-list child append
 PASS: detached child mutation: part-document: :has(.hit) after direct child append
 PASS: detached pseudo-element child mutation: part-document: :has(.hit) after direct child append
 PASS: detached child mutation: part-document: :has(.hit ~ .after) after indirect sibling append

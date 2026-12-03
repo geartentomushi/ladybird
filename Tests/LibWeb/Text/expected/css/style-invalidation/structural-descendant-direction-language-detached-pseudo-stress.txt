@@ -82,6 +82,118 @@ PASS: inherited language stress detached-pseudo: shadow-host: :has(:is(:lang(he)
 PASS: inherited language stress detached-pseudo-cold: shadow-host: :has(:is(:lang(he), .fallback)) after ancestor lang change
 PASS: inherited language stress detached-pseudo: shadow-host: :has(:where(:lang(he), .fallback)) after ancestor lang change
 PASS: inherited language stress detached-pseudo-cold: shadow-host: :has(:where(:lang(he), .fallback)) after ancestor lang change
+PASS: descendant direction stress detached-pseudo: slotted-default: :has(:dir(rtl)) after descendant dir=auto text mutation
+PASS: descendant direction stress detached-pseudo-cold: slotted-default: :has(:dir(rtl)) after descendant dir=auto text mutation
+PASS: descendant direction stress detached-pseudo: slotted-default: :has(:dir(ltr)) becomes false after descendant dir=auto text mutation
+PASS: descendant direction stress detached-pseudo-cold: slotted-default: :has(:dir(ltr)) becomes false after descendant dir=auto text mutation
+PASS: descendant direction stress detached-pseudo: slotted-default: :has(:dir(rtl):first-child) after first descendant dir=auto text mutation
+PASS: descendant direction stress detached-pseudo-cold: slotted-default: :has(:dir(rtl):first-child) after first descendant dir=auto text mutation
+PASS: descendant direction stress detached-pseudo: slotted-default: :not(:has(:dir(rtl))) becomes false after descendant dir=auto text mutation
+PASS: descendant direction stress detached-pseudo-cold: slotted-default: :not(:has(:dir(rtl))) becomes false after descendant dir=auto text mutation
+PASS: descendant language stress detached-pseudo: slotted-default: :has(:lang(he)) after descendant lang attribute change
+PASS: descendant language stress detached-pseudo-cold: slotted-default: :has(:lang(he)) after descendant lang attribute change
+PASS: descendant language stress detached-pseudo: slotted-default: :has(:lang(en)) becomes false after descendant lang attribute change
+PASS: descendant language stress detached-pseudo-cold: slotted-default: :has(:lang(en)) becomes false after descendant lang attribute change
+PASS: descendant language stress detached-pseudo: slotted-default: :has(:lang(he):first-child) after first descendant lang attribute change
+PASS: descendant language stress detached-pseudo-cold: slotted-default: :has(:lang(he):first-child) after first descendant lang attribute change
+PASS: descendant language stress detached-pseudo: slotted-default: :not(:has(:lang(he))) becomes false after descendant lang attribute change
+PASS: descendant language stress detached-pseudo-cold: slotted-default: :not(:has(:lang(he))) becomes false after descendant lang attribute change
+PASS: inherited language stress detached-pseudo: slotted-default: :has(:lang(he)) after ancestor lang change
+PASS: inherited language stress detached-pseudo-cold: slotted-default: :has(:lang(he)) after ancestor lang change
+PASS: inherited language stress detached-pseudo: slotted-default: :has(:lang(en)) becomes false after ancestor lang change
+PASS: inherited language stress detached-pseudo-cold: slotted-default: :has(:lang(en)) becomes false after ancestor lang change
+PASS: inherited language stress detached-pseudo: slotted-default: :not(:has(:lang(he))) becomes false after ancestor lang change
+PASS: inherited language stress detached-pseudo-cold: slotted-default: :not(:has(:lang(he))) becomes false after ancestor lang change
+PASS: inherited language stress detached-pseudo: slotted-default: :has(:lang(he):first-child) after ancestor lang change
+PASS: inherited language stress detached-pseudo-cold: slotted-default: :has(:lang(he):first-child) after ancestor lang change
+PASS: inherited language stress detached-pseudo: slotted-default: :has(:is(:lang(he), .fallback)) after ancestor lang change
+PASS: inherited language stress detached-pseudo-cold: slotted-default: :has(:is(:lang(he), .fallback)) after ancestor lang change
+PASS: inherited language stress detached-pseudo: slotted-default: :has(:where(:lang(he), .fallback)) after ancestor lang change
+PASS: inherited language stress detached-pseudo-cold: slotted-default: :has(:where(:lang(he), .fallback)) after ancestor lang change
+PASS: descendant direction stress detached-pseudo: slotted-named: :has(:dir(rtl)) after descendant dir=auto text mutation
+PASS: descendant direction stress detached-pseudo-cold: slotted-named: :has(:dir(rtl)) after descendant dir=auto text mutation
+PASS: descendant direction stress detached-pseudo: slotted-named: :has(:dir(ltr)) becomes false after descendant dir=auto text mutation
+PASS: descendant direction stress detached-pseudo-cold: slotted-named: :has(:dir(ltr)) becomes false after descendant dir=auto text mutation
+PASS: descendant direction stress detached-pseudo: slotted-named: :has(:dir(rtl):first-child) after first descendant dir=auto text mutation
+PASS: descendant direction stress detached-pseudo-cold: slotted-named: :has(:dir(rtl):first-child) after first descendant dir=auto text mutation
+PASS: descendant direction stress detached-pseudo: slotted-named: :not(:has(:dir(rtl))) becomes false after descendant dir=auto text mutation
+PASS: descendant direction stress detached-pseudo-cold: slotted-named: :not(:has(:dir(rtl))) becomes false after descendant dir=auto text mutation
+PASS: descendant language stress detached-pseudo: slotted-named: :has(:lang(he)) after descendant lang attribute change
+PASS: descendant language stress detached-pseudo-cold: slotted-named: :has(:lang(he)) after descendant lang attribute change
+PASS: descendant language stress detached-pseudo: slotted-named: :has(:lang(en)) becomes false after descendant lang attribute change
+PASS: descendant language stress detached-pseudo-cold: slotted-named: :has(:lang(en)) becomes false after descendant lang attribute change
+PASS: descendant language stress detached-pseudo: slotted-named: :has(:lang(he):first-child) after first descendant lang attribute change
+PASS: descendant language stress detached-pseudo-cold: slotted-named: :has(:lang(he):first-child) after first descendant lang attribute change
+PASS: descendant language stress detached-pseudo: slotted-named: :not(:has(:lang(he))) becomes false after descendant lang attribute change
+PASS: descendant language stress detached-pseudo-cold: slotted-named: :not(:has(:lang(he))) becomes false after descendant lang attribute change
+PASS: inherited language stress detached-pseudo: slotted-named: :has(:lang(he)) after ancestor lang change
+PASS: inherited language stress detached-pseudo-cold: slotted-named: :has(:lang(he)) after ancestor lang change
+PASS: inherited language stress detached-pseudo: slotted-named: :has(:lang(en)) becomes false after ancestor lang change
+PASS: inherited language stress detached-pseudo-cold: slotted-named: :has(:lang(en)) becomes false after ancestor lang change
+PASS: inherited language stress detached-pseudo: slotted-named: :not(:has(:lang(he))) becomes false after ancestor lang change
+PASS: inherited language stress detached-pseudo-cold: slotted-named: :not(:has(:lang(he))) becomes false after ancestor lang change
+PASS: inherited language stress detached-pseudo: slotted-named: :has(:lang(he):first-child) after ancestor lang change
+PASS: inherited language stress detached-pseudo-cold: slotted-named: :has(:lang(he):first-child) after ancestor lang change
+PASS: inherited language stress detached-pseudo: slotted-named: :has(:is(:lang(he), .fallback)) after ancestor lang change
+PASS: inherited language stress detached-pseudo-cold: slotted-named: :has(:is(:lang(he), .fallback)) after ancestor lang change
+PASS: inherited language stress detached-pseudo: slotted-named: :has(:where(:lang(he), .fallback)) after ancestor lang change
+PASS: inherited language stress detached-pseudo-cold: slotted-named: :has(:where(:lang(he), .fallback)) after ancestor lang change
+PASS: descendant direction stress detached-pseudo: slotted-shadow-host-default: :has(:dir(rtl)) after descendant dir=auto text mutation
+PASS: descendant direction stress detached-pseudo-cold: slotted-shadow-host-default: :has(:dir(rtl)) after descendant dir=auto text mutation
+PASS: descendant direction stress detached-pseudo: slotted-shadow-host-default: :has(:dir(ltr)) becomes false after descendant dir=auto text mutation
+PASS: descendant direction stress detached-pseudo-cold: slotted-shadow-host-default: :has(:dir(ltr)) becomes false after descendant dir=auto text mutation
+PASS: descendant direction stress detached-pseudo: slotted-shadow-host-default: :has(:dir(rtl):first-child) after first descendant dir=auto text mutation
+PASS: descendant direction stress detached-pseudo-cold: slotted-shadow-host-default: :has(:dir(rtl):first-child) after first descendant dir=auto text mutation
+PASS: descendant direction stress detached-pseudo: slotted-shadow-host-default: :not(:has(:dir(rtl))) becomes false after descendant dir=auto text mutation
+PASS: descendant direction stress detached-pseudo-cold: slotted-shadow-host-default: :not(:has(:dir(rtl))) becomes false after descendant dir=auto text mutation
+PASS: descendant language stress detached-pseudo: slotted-shadow-host-default: :has(:lang(he)) after descendant lang attribute change
+PASS: descendant language stress detached-pseudo-cold: slotted-shadow-host-default: :has(:lang(he)) after descendant lang attribute change
+PASS: descendant language stress detached-pseudo: slotted-shadow-host-default: :has(:lang(en)) becomes false after descendant lang attribute change
+PASS: descendant language stress detached-pseudo-cold: slotted-shadow-host-default: :has(:lang(en)) becomes false after descendant lang attribute change
+PASS: descendant language stress detached-pseudo: slotted-shadow-host-default: :has(:lang(he):first-child) after first descendant lang attribute change
+PASS: descendant language stress detached-pseudo-cold: slotted-shadow-host-default: :has(:lang(he):first-child) after first descendant lang attribute change
+PASS: descendant language stress detached-pseudo: slotted-shadow-host-default: :not(:has(:lang(he))) becomes false after descendant lang attribute change
+PASS: descendant language stress detached-pseudo-cold: slotted-shadow-host-default: :not(:has(:lang(he))) becomes false after descendant lang attribute change
+PASS: inherited language stress detached-pseudo: slotted-shadow-host-default: :has(:lang(he)) after ancestor lang change
+PASS: inherited language stress detached-pseudo-cold: slotted-shadow-host-default: :has(:lang(he)) after ancestor lang change
+PASS: inherited language stress detached-pseudo: slotted-shadow-host-default: :has(:lang(en)) becomes false after ancestor lang change
+PASS: inherited language stress detached-pseudo-cold: slotted-shadow-host-default: :has(:lang(en)) becomes false after ancestor lang change
+PASS: inherited language stress detached-pseudo: slotted-shadow-host-default: :not(:has(:lang(he))) becomes false after ancestor lang change
+PASS: inherited language stress detached-pseudo-cold: slotted-shadow-host-default: :not(:has(:lang(he))) becomes false after ancestor lang change
+PASS: inherited language stress detached-pseudo: slotted-shadow-host-default: :has(:lang(he):first-child) after ancestor lang change
+PASS: inherited language stress detached-pseudo-cold: slotted-shadow-host-default: :has(:lang(he):first-child) after ancestor lang change
+PASS: inherited language stress detached-pseudo: slotted-shadow-host-default: :has(:is(:lang(he), .fallback)) after ancestor lang change
+PASS: inherited language stress detached-pseudo-cold: slotted-shadow-host-default: :has(:is(:lang(he), .fallback)) after ancestor lang change
+PASS: inherited language stress detached-pseudo: slotted-shadow-host-default: :has(:where(:lang(he), .fallback)) after ancestor lang change
+PASS: inherited language stress detached-pseudo-cold: slotted-shadow-host-default: :has(:where(:lang(he), .fallback)) after ancestor lang change
+PASS: descendant direction stress detached-pseudo: slotted-shadow-host-named: :has(:dir(rtl)) after descendant dir=auto text mutation
+PASS: descendant direction stress detached-pseudo-cold: slotted-shadow-host-named: :has(:dir(rtl)) after descendant dir=auto text mutation
+PASS: descendant direction stress detached-pseudo: slotted-shadow-host-named: :has(:dir(ltr)) becomes false after descendant dir=auto text mutation
+PASS: descendant direction stress detached-pseudo-cold: slotted-shadow-host-named: :has(:dir(ltr)) becomes false after descendant dir=auto text mutation
+PASS: descendant direction stress detached-pseudo: slotted-shadow-host-named: :has(:dir(rtl):first-child) after first descendant dir=auto text mutation
+PASS: descendant direction stress detached-pseudo-cold: slotted-shadow-host-named: :has(:dir(rtl):first-child) after first descendant dir=auto text mutation
+PASS: descendant direction stress detached-pseudo: slotted-shadow-host-named: :not(:has(:dir(rtl))) becomes false after descendant dir=auto text mutation
+PASS: descendant direction stress detached-pseudo-cold: slotted-shadow-host-named: :not(:has(:dir(rtl))) becomes false after descendant dir=auto text mutation
+PASS: descendant language stress detached-pseudo: slotted-shadow-host-named: :has(:lang(he)) after descendant lang attribute change
+PASS: descendant language stress detached-pseudo-cold: slotted-shadow-host-named: :has(:lang(he)) after descendant lang attribute change
+PASS: descendant language stress detached-pseudo: slotted-shadow-host-named: :has(:lang(en)) becomes false after descendant lang attribute change
+PASS: descendant language stress detached-pseudo-cold: slotted-shadow-host-named: :has(:lang(en)) becomes false after descendant lang attribute change
+PASS: descendant language stress detached-pseudo: slotted-shadow-host-named: :has(:lang(he):first-child) after first descendant lang attribute change
+PASS: descendant language stress detached-pseudo-cold: slotted-shadow-host-named: :has(:lang(he):first-child) after first descendant lang attribute change
+PASS: descendant language stress detached-pseudo: slotted-shadow-host-named: :not(:has(:lang(he))) becomes false after descendant lang attribute change
+PASS: descendant language stress detached-pseudo-cold: slotted-shadow-host-named: :not(:has(:lang(he))) becomes false after descendant lang attribute change
+PASS: inherited language stress detached-pseudo: slotted-shadow-host-named: :has(:lang(he)) after ancestor lang change
+PASS: inherited language stress detached-pseudo-cold: slotted-shadow-host-named: :has(:lang(he)) after ancestor lang change
+PASS: inherited language stress detached-pseudo: slotted-shadow-host-named: :has(:lang(en)) becomes false after ancestor lang change
+PASS: inherited language stress detached-pseudo-cold: slotted-shadow-host-named: :has(:lang(en)) becomes false after ancestor lang change
+PASS: inherited language stress detached-pseudo: slotted-shadow-host-named: :not(:has(:lang(he))) becomes false after ancestor lang change
+PASS: inherited language stress detached-pseudo-cold: slotted-shadow-host-named: :not(:has(:lang(he))) becomes false after ancestor lang change
+PASS: inherited language stress detached-pseudo: slotted-shadow-host-named: :has(:lang(he):first-child) after ancestor lang change
+PASS: inherited language stress detached-pseudo-cold: slotted-shadow-host-named: :has(:lang(he):first-child) after ancestor lang change
+PASS: inherited language stress detached-pseudo: slotted-shadow-host-named: :has(:is(:lang(he), .fallback)) after ancestor lang change
+PASS: inherited language stress detached-pseudo-cold: slotted-shadow-host-named: :has(:is(:lang(he), .fallback)) after ancestor lang change
+PASS: inherited language stress detached-pseudo: slotted-shadow-host-named: :has(:where(:lang(he), .fallback)) after ancestor lang change
+PASS: inherited language stress detached-pseudo-cold: slotted-shadow-host-named: :has(:where(:lang(he), .fallback)) after ancestor lang change
 PASS: descendant direction stress detached-pseudo: part-document: :has(:dir(rtl)) after descendant dir=auto text mutation
 PASS: descendant direction stress detached-pseudo-cold: part-document: :has(:dir(rtl)) after descendant dir=auto text mutation
 PASS: descendant direction stress detached-pseudo: part-document: :has(:dir(ltr)) becomes false after descendant dir=auto text mutation

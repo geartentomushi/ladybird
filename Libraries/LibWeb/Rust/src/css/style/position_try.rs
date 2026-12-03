@@ -681,6 +681,24 @@ pub(crate) enum PositionOptionStyle {
     Applied(Box<LayoutStyle>),
 }
 
+pub(super) fn position_try_declaration_scope(view: super::computed::StyleRecordView<'_>) -> Option<TreeScopeID> {
+    cascaded_position_try_scope(view, view.animated_overlay)
+}
+
+pub(super) fn cascaded_position_try_scope(
+    view: super::computed::StyleRecordView<'_>,
+    overlay: Option<&AnimatedOverlay>,
+) -> Option<TreeScopeID> {
+    if view
+        .longhands()
+        .overlay_value(overlay, property_id::POSITION_TRY_FALLBACKS)
+        .is_some()
+    {
+        return None;
+    }
+    view.record.rare().position_try_scope()
+}
+
 impl RetainedState {
     /// https://drafts.csswg.org/css-anchor-position-1/#position-options-list
     /// The first `limit` entries of the `position-try-fallbacks` of the box of `node`, whose record is `record`, that
@@ -697,6 +715,7 @@ impl RetainedState {
         };
         // SAFETY: A live record's payloads are live payloads of their groups.
         let anchor = unsafe { view.payloads[group_index::ANCHOR].cast::<AnchorValues>().deref() };
+        let scope = position_try_declaration_scope(view);
         anchor
             .position_try_fallbacks
             .as_slice()
@@ -709,7 +728,7 @@ impl RetainedState {
                 }
                 // <dashed-ident>: If there is a @position-try rule with the given name, its associated position
                 // option is added to the position options list. Otherwise, this value has no effect.
-                let rule = self.resolve_position_try_rule(node, &name)?;
+                let rule = self.resolve_position_try_rule(node, scope, &name)?;
                 Some((index, rule.id))
             })
             .take(limit)
@@ -761,14 +780,12 @@ impl RetainedState {
         let declarations = if name.is_empty() {
             None
         } else {
-            Some(self.resolve_position_try_rule(node, &name)?.declarations)
+            Some(
+                self.resolve_position_try_rule(node, position_try_declaration_scope(view), &name)?
+                    .declarations,
+            )
         };
         // NB: The Animation Origin lies above the Position Fallback Origin.
-        let animated_overlay = self
-            .computed_group_sets
-            .style_record_view(record)?
-            .animated_overlay
-            .cloned();
         let mut style = LayoutStyle::from_record(self, record);
         // The option's values are the base styles' values with the option's declarations and
         // tactics written over them, written over the default groups.
@@ -790,7 +807,7 @@ impl RetainedState {
                 let before = writer.clone();
                 context.execute(&before, &mut writer);
             }
-            for entry in animated_overlay.as_ref().map_or(&[][..], AnimatedOverlay::entries) {
+            for entry in view.animated_overlay.map_or(&[][..], AnimatedOverlay::entries) {
                 if overlay_wins(entry, base.is_important(entry.property)) {
                     writer.set(entry.property, entry.clone_value());
                 }
@@ -821,10 +838,14 @@ impl RetainedState {
     }
 
     /// https://drafts.csswg.org/css-shadow-1/#tree-scoped-name
-    /// The declarations of the `@position-try` rule of this name that the element of `node` refers to: the one of the
-    /// closest tree scope around the element that defines one.
-    fn resolve_position_try_rule(&self, node: StyleNodeID, name: &[u16]) -> Option<PositionTryRule> {
-        let mut scope = self.projection.tree_scope(node);
+    /// Look for the named rule in the declaring scope, then in its outer scopes.
+    fn resolve_position_try_rule(
+        &self,
+        node: StyleNodeID,
+        declaration_scope: Option<TreeScopeID>,
+        name: &[u16],
+    ) -> Option<PositionTryRule> {
+        let mut scope = declaration_scope.unwrap_or_else(|| self.projection.tree_scope(node));
         loop {
             if let Some(rule) = self.position_try_rules.in_scope(scope, name) {
                 return Some(rule.clone());

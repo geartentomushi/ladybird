@@ -503,11 +503,21 @@ impl<'a> SelectorParser<'a> {
                 pseudo_element_count += 1;
             }
         }
-        if pseudo_element_count > 1
-            && !(pseudo_element_count == 2
-                && pseudo_elements[0] == PseudoElementType::Part
-                && pseudo_elements[1] != PseudoElementType::Part)
-        {
+        let valid_chain = pseudo_element_count == 2
+            && match pseudo_elements {
+                [PseudoElementType::Part, target] => target != PseudoElementType::Part,
+                [PseudoElementType::Slotted, target] => matches!(
+                    target,
+                    PseudoElementType::Before
+                        | PseudoElementType::After
+                        | PseudoElementType::DetailsContent
+                        | PseudoElementType::Marker
+                        | PseudoElementType::Placeholder
+                        | PseudoElementType::FileSelectorButton
+                ),
+                _ => false,
+            };
+        if pseudo_element_count > 1 && !valid_chain {
             return Err(());
         }
         for compound in &compounds {

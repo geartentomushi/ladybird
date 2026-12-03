@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<div id="host">
+    <template shadowrootmode="open">
+        <style>
+            slot { display: block; width: 200px; container-type: inline-size; --mode: slot; }
+            @container (width = 200px) {
+                ::slotted(span) { color: blue; }
+            }
+            @container (width = 400px) {
+                ::slotted(span)::before { content: ""; display: block; height: 23px; }
+            }
+        </style>
+        <slot></slot>
+    </template>
+    <span id="assigned" style="display: block; width: 400px; container-type: inline-size; --mode: assigned"></span>
+</div>
+<script>
+    test(() => {
+        function check() {
+            println(getComputedStyle(assigned).color);
+                println(assigned.offsetHeight);
+        }
+        check();
+        assigned.style.width = "300px";
+        check();
+    });
+</script>

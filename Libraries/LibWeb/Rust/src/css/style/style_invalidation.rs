@@ -6,6 +6,7 @@
 
 use super::bridge::{ElementBoxKind, FfiAnimationInvalidation, FfiStyleInvalidationField, element_adjustment_fact};
 use super::computed::{StyleRecordView, ViewLonghands};
+use super::position_try::{cascaded_position_try_scope, position_try_declaration_scope};
 use super::{RetainedState, StyleNodeID};
 use crate::css::animated_overlay::{AnimatedOverlay, overlay_wins};
 use crate::css::computed_value_types::{ComputedFilter, SVG_PAINT_NONE};
@@ -881,8 +882,8 @@ fn animation_value_changed(
     old.map(std::ptr::from_ref) != new.map(std::ptr::from_ref) && old != new
 }
 
-/// Whether replacing the record's `old_overlay` with `new_overlay` changes effective CSS values or the additional
-/// properties to treat as included in will-change.
+/// Whether replacing the record's `old_overlay` with `new_overlay` changes effective CSS values, the
+/// origin of position fallback names, or the additional properties to treat as included in will-change.
 pub(crate) fn animation_overlay_changed(
     longhands: ViewLonghands<'_>,
     old_overlay: Option<&AnimatedOverlay>,
@@ -902,8 +903,14 @@ pub(crate) fn animation_overlay_changed(
         return true;
     }
 
-    animation_overlay_properties(old_overlay, new_overlay)
-        .any(|property| animation_value_changed(longhands, old_overlay, new_overlay, property))
+    let animates_position_try = |overlay| {
+        longhands
+            .overlay_value(overlay, property_id::POSITION_TRY_FALLBACKS)
+            .is_some()
+    };
+    animates_position_try(old_overlay) != animates_position_try(new_overlay)
+        || animation_overlay_properties(old_overlay, new_overlay)
+            .any(|property| animation_value_changed(longhands, old_overlay, new_overlay, property))
 }
 
 impl RetainedState {
@@ -923,6 +930,13 @@ impl RetainedState {
         let mut ffi_result = FfiAnimationInvalidation::default();
         let mut invalidation = StyleInvalidation::default();
         let mut text_decoration_line_animated = false;
+
+        if new_values.is_absolutely_positioned()
+            && !new_values.anchor().position_try_fallbacks.as_slice().is_empty()
+            && position_try_declaration_scope(old_record) != cascaded_position_try_scope(old_record, new_overlay)
+        {
+            invalidation.ensure_level(INVALIDATION_RELAYOUT);
+        }
 
         if old_values.misc_interaction().implicit_will_change != new_values.misc_interaction().implicit_will_change {
             invalidation.merge(property_invalidation(property_id::WILL_CHANGE, old_values, new_values));
@@ -1475,6 +1489,12 @@ pub(crate) fn element_record_damage_of_views(facts: ElementDamageFacts, record_m
         facts.verifies_reads,
     );
     let mut damage = StyleInvalidation::unpack(packed);
+    if new_values.is_absolutely_positioned()
+        && !new_values.anchor().position_try_fallbacks.as_slice().is_empty()
+        && position_try_declaration_scope(record_move.old) != position_try_declaration_scope(record_move.new)
+    {
+        damage.ensure_level(INVALIDATION_RELAYOUT);
+    }
     // Fieldsets with a rendered legend or flex or grid contents transfer overflow, and their flex or grid container
     // properties, to an anonymous content box during tree construction. Rebuild to refresh both boxes' overrides.
     let fieldset_content_box_properties_changed = facts.is_field_set
