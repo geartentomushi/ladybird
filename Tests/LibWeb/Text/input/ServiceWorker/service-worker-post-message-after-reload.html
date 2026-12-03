@@ -1,0 +1,69 @@
+<!doctype html>
+<script src="../include.js"></script>
+<script>
+    promiseTest(async () => {
+        const server = httpTestServer();
+        const scope = `/service-worker-reload-${uniqueID()}/`;
+        const script = await server.createEcho("GET", `${scope}worker.js`, {
+            status: 200,
+            headers: { "Content-Type": "text/javascript" },
+            body: `
+                let messages = 0;
+                self.addEventListener("activate", event => event.waitUntil(clients.claim()));
+                self.addEventListener("message", event => event.waitUntil((async () => {
+                    const client = await clients.get(event.source.id);
+                    const controlled = await clients.matchAll();
+                    client.postMessage({
+                        controlled: controlled.some(item => item.id === client.id),
+                        messages: ++messages,
+                    });
+                })()));
+            `,
+        });
+        const page = await server.createEcho("GET", `${scope}page.html`, {
+            status: 200,
+            headers: { "Content-Type": "text/html" },
+            body: `<!doctype html><script>
+                (async () => {
+                    const container = navigator.serviceWorker;
+                    const reloaded = sessionStorage.getItem(location.pathname) === "reload";
+                    if (!reloaded) {
+                        const claimed = new Promise(resolve =>
+                            container.addEventListener("controllerchange", resolve, { once: true }));
+                        await container.register(${JSON.stringify(script)});
+                        await claimed;
+                        const controller = container.controller;
+                        if (controller.state !== "activated")
+                            await new Promise(resolve => controller.addEventListener("statechange", resolve, { once: true }));
+                    }
+                    const response = new Promise(resolve => container.onmessage = event => resolve(event.data));
+                    parent.postMessage({ reloaded, controller: container.controller?.state }, location.origin);
+                    container.controller.postMessage("ping");
+                    parent.postMessage({ reloaded, reply: await response }, location.origin);
+                    if (!reloaded) {
+                        sessionStorage.setItem(location.pathname, "reload");
+                        location.reload();
+                    }
+                })();
+            <\/script>`,
+        });
+        const frame = document.createElement("iframe");
+        const replies = new Promise(resolve => addEventListener("message", function onMessage(event) {
+            if (event.source !== frame.contentWindow)
+                return;
+            if ("controller" in event.data) {
+                println(`controller after reload=${event.data.reloaded}: ${event.data.controller}`);
+                return;
+            }
+            const { controlled, messages } = event.data.reply;
+            println(`client replied after reload=${event.data.reloaded}: controlled=${controlled}, message #${messages}`);
+            if (event.data.reloaded) {
+                removeEventListener("message", onMessage);
+                resolve();
+            }
+        }));
+        frame.src = page;
+        document.body.append(frame);
+        await Promise.race([replies, timeout(5000).then(() => println("reply timed out"))]);
+    });
+</script>

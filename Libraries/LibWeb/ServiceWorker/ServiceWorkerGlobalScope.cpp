@@ -180,6 +180,10 @@ void ServiceWorkerGlobalScope::set_up_service_worker(HTML::ServiceWorkerRegistra
     m_service_worker = adopt_ref(*new ServiceWorkerRecord);
     m_service_worker->script_url = url();
     m_service_worker->worker_type = type();
+    if (registration.initially_active) {
+        m_service_worker->state = ServiceWorkerState::Activated;
+        m_registration->set_active_worker(m_service_worker);
+    }
 }
 
 // https://w3c.github.io/ServiceWorker/#installation-algorithm

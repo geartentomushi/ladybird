@@ -15,6 +15,7 @@ ErrorOr<void> encode(Encoder& encoder, Web::HTML::ServiceWorkerRegistrationSnaps
 {
     TRY(encoder.encode(registration.scope_url));
     TRY(encoder.encode(registration.update_via_cache));
+    TRY(encoder.encode(registration.initially_active));
     return {};
 }
 
@@ -24,6 +25,7 @@ ErrorOr<Web::HTML::ServiceWorkerRegistrationSnapshot> decode(Decoder& decoder)
     return Web::HTML::ServiceWorkerRegistrationSnapshot {
         .scope_url = TRY(decoder.decode<URL::URL>()),
         .update_via_cache = TRY(decoder.decode<Web::Bindings::ServiceWorkerUpdateViaCache>()),
+        .initially_active = TRY(decoder.decode<bool>()),
     };
 }
 

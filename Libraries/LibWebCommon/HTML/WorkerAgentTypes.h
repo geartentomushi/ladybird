@@ -28,6 +28,7 @@ static constexpr size_t maximum_worker_count = 64;
 struct ServiceWorkerRegistrationSnapshot {
     URL::URL scope_url;
     Bindings::ServiceWorkerUpdateViaCache update_via_cache { Bindings::ServiceWorkerUpdateViaCache::Imports };
+    bool initially_active { false };
 };
 
 struct WEBCOMMON_API WorkerAgentStartRequest {

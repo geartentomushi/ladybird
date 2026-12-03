@@ -52,13 +52,14 @@ WebIDL::ExceptionOr<void> ServiceWorker::post_message(JS::Realm& realm, JS::Valu
     //         ...
     //         7. Dispatch e at destination.
     auto serialized = TRY(HTML::structured_serialize_with_transfer(realm, message, transfer.span()));
-    // FIXME: Run the service worker again if it is not running.
-    if (m_state != ServiceWorkerState::Redundant && m_service_worker_record && m_service_worker_record->agent) {
-        if (auto* link = m_service_worker_record->agent->dedicated_worker_thread_link()) {
+    if (m_state != ServiceWorkerState::Redundant && m_service_worker_record) {
+        if (m_service_worker_record->state == ServiceWorkerState::Activated)
+            m_service_worker_record->run_if_needed(*m_relevant_settings_object);
+        if (auto& agent = m_service_worker_record->agent; agent && agent->dedicated_worker_thread_link()) {
             // The spec uses the incumbent settings object, but Chrome and Firefox use the receiver's
             // relevant settings object (WPT: service-workers/service-worker/navigate-window.https.html).
             auto& source = *m_relevant_settings_object;
-            link->post_message_to_service_worker(ClientSnapshot::from_environment(source), source.origin(), move(serialized));
+            agent->dedicated_worker_thread_link()->post_message_to_service_worker(ClientSnapshot::from_environment(source), source.origin(), move(serialized));
         }
     }
     return {};

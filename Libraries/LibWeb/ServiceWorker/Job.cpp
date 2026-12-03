@@ -22,7 +22,6 @@
 #include <LibWeb/Fetch/Response.h>
 #include <LibWeb/HTML/EventLoop/EventLoop.h>
 #include <LibWeb/HTML/EventNames.h>
-#include <LibWeb/HTML/MessagePort.h>
 #include <LibWeb/HTML/Scripting/ClassicScript.h>
 #include <LibWeb/HTML/Scripting/Environments.h>
 #include <LibWeb/HTML/Scripting/Fetching.h>
@@ -372,24 +371,6 @@ static void terminate_service_worker(ServiceWorkerRecord& worker)
 {
     if (auto agent = exchange(worker.agent, {}))
         agent->terminate();
-}
-
-// https://w3c.github.io/ServiceWorker/#run-service-worker-algorithm
-static void run_service_worker(HTML::EnvironmentSettingsObject& client, Registration const& registration, ServiceWorkerRecord& worker)
-{
-    // NB: The worker's agent creates its ServiceWorkerGlobalScope, and fetches and evaluates its script, on its own
-    //     thread. A RunScript step waits for the evaluation to complete.
-    // FIXME: Run the script resource that the Update algorithm fetched instead of fetching it again.
-    // FIXME: Run the service worker in an agent owned by the user agent rather than by the client.
-    HTML::WorkerOptions options {};
-    options.type = worker.worker_type;
-    auto worker_object = client.get_service_worker_object(&worker);
-    auto outside_port = HTML::MessagePort::create(client.realm());
-    HTML::ServiceWorkerRegistrationSnapshot registration_snapshot {
-        .scope_url = registration.scope_url(),
-        .update_via_cache = registration.update_via_cache(),
-    };
-    worker.agent = HTML::WorkerAgentParent::create(worker.script_url, options, false, outside_port, client, worker_object, HTML::AgentType::ServiceWorker, move(registration_snapshot));
 }
 
 static void try_activate(GC::Ref<UpdateAlgorithmState>);
@@ -880,8 +861,12 @@ static void update(JS::VM& vm, GC::Ref<Job> job)
         state->set_new_worker(worker, job->client->responsible_event_loop());
 
         // 15. Let runResult be the result of running the Run Service Worker algorithm with worker and forceBypassCache.
-        run_service_worker(*job->client, registration, worker);
-        worker->agent->run_service_worker_lifecycle_step(HTML::ServiceWorkerLifecycleStep::RunScript, GC::create_function(GC::Heap::the(), GC::captures(job, state), [](auto& job, auto& state, bool run_succeeded) {
+        worker->registration_snapshot = HTML::ServiceWorkerRegistrationSnapshot {
+            .scope_url = registration.scope_url(),
+            .update_via_cache = registration.update_via_cache(),
+        };
+        worker->run_if_needed(*job->client);
+        auto on_run = GC::create_function(GC::Heap::the(), GC::captures(job, state), [](auto& job, auto& state, bool run_succeeded) {
             auto& vm = JS::VM::the();
             auto& registration = state->registration();
 
@@ -903,7 +888,11 @@ static void update(JS::VM& vm, GC::Ref<Job> job)
 
             // 17. Else, invoke Install algorithm with job, worker, and registration as its arguments.
             install(job, state);
-        }));
+        });
+        if (worker->agent)
+            worker->agent->run_service_worker_lifecycle_step(HTML::ServiceWorkerLifecycleStep::RunScript, on_run);
+        else
+            on_run->function()(false);
     });
 
     // 7. Switching on job’s worker type, run these substeps with the following options:
