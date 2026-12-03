@@ -1,3 +1,5 @@
 Default sizes: same-origin=2×3, opaque=2×3
 With image-orientation: none: same-origin=3×2, opaque=2×3
 Requests: same-origin=1, opaque=1
+Before image policy: 2×3
+After image policy: 0×0

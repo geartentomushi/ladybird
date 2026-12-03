@@ -172,11 +172,19 @@ void SharedResourceRequest::fetch_resource(NonnullRefPtr<Fetch::Infrastructure::
 
 void SharedResourceRequest::fetch_stylesheet_image(NonnullRefPtr<Fetch::Infrastructure::Request> request)
 {
+    auto policy_container = m_document->policy_container();
+    if (!policy_container->csp_list.policies().is_empty()
+        || !policy_container->integrity_policy.is_empty()
+        || !policy_container->report_only_integrity_policy.is_empty()) {
+        fetch_resource(move(request));
+        return;
+    }
+
     auto context = StylesheetFetchContext {
         request->referrer(),
         request->initiator_type(),
         m_document->url(),
-        m_document->policy_container()->referrer_policy,
+        policy_container->referrer_policy,
     };
     fetch_resource(move(request), move(context));
 }

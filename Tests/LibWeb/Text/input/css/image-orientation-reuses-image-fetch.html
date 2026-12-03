@@ -44,5 +44,19 @@
 
         const requestCount = async url => (await fetch(server.recordedRequestCountURL(url))).json();
         println(`Requests: same-origin=${await requestCount(sameOriginImage)}, opaque=${await requestCount(opaqueImage)}`);
+
+        const policyImage = await server.createEcho("GET", "/policy-image.jxl", imageOptions);
+        same.style.imageOrientation = "from-image";
+        same.style.setProperty("--image", `url("${policyImage}")`);
+        await waitForImages();
+        println(`Before image policy: ${size(same)}`);
+
+        const policy = document.createElement("meta");
+        policy.httpEquiv = "Content-Security-Policy";
+        policy.content = "img-src 'none'";
+        document.head.append(policy);
+        same.style.imageOrientation = "none";
+        await waitForImages();
+        println(`After image policy: ${size(same)}`);
     });
 </script>
