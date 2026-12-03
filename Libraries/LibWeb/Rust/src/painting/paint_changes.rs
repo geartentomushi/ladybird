@@ -430,7 +430,7 @@ pub unsafe extern "C" fn render_state_publish_svg_shape_index(
                 }
             };
             let key = lookup(levels);
-            if !budget.charge_pixels(pixels) {
+            if key.2.is_some_and(|cutoff| cutoff != 0) && !budget.charge_pixels(pixels) {
                 return true;
             }
             let index = frame.alpha_row_index_for_svg(threshold, request.transpose, remaining, levels);
