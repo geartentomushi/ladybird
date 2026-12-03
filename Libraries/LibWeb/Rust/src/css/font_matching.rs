@@ -167,18 +167,15 @@ mod tests {
 
     #[test]
     fn style_then_weight_break_ties_between_overlapping_width_ranges() {
-        let faces = [
-            (80.0, 110.0, 0, 400),
-            (90.0, 120.0, 1, 700),
-            (95.0, 125.0, 1, 500),
-        ]
-        .map(|(width_min, width_max, slope, weight)| FfiFontMatchingCandidate {
-            weight_min: weight,
-            weight_max: weight,
-            slope,
-            width_min,
-            width_max,
-        });
+        let faces = [(80.0, 110.0, 0, 400), (90.0, 120.0, 1, 700), (95.0, 125.0, 1, 500)].map(
+            |(width_min, width_max, slope, weight)| FfiFontMatchingCandidate {
+                weight_min: weight,
+                weight_max: weight,
+                slope,
+                width_min,
+                width_max,
+            },
+        );
         let mut order = [0; 3];
         font_matching_order(&faces, 400, 100.0, 1, &mut order);
         assert_eq!(order[0], 2);
