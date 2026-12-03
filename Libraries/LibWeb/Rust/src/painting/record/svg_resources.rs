@@ -396,8 +396,8 @@ impl<O: Observer> PaintRecorder<'_, O> {
             return;
         }
         let mut resources = resolved.layers.iter().filter_map(|layer| layer.mask_resource);
-        if let Some(first_mask) = resources.next() {
-            let fallback = self.record_first_local_masks_only
+        let fallback_mask = resources.next().filter(|&first_mask| {
+            self.record_first_local_masks_only
                 || std::iter::once(first_mask)
                     .chain(resources)
                     .try_fold(0, |cost, resource| {
@@ -408,29 +408,29 @@ impl<O: Observer> PaintRecorder<'_, O> {
                         };
                         (cost <= MAX_LAYERED_MASK_RECORDINGS).then_some(cost)
                     })
-                    .is_none();
-            if fallback {
-                let previous = std::mem::replace(&mut self.record_first_local_masks_only, true);
-                self.record_first_local_svg_mask(paintable, first_mask, effect_rect);
-                self.record_first_local_masks_only = previous;
-                return;
-            }
-        }
+                    .is_none()
+        });
         // A mask's output is coverage rather than color anyone sees, and a luminance mask's lightness is its alpha,
         // so force-dark stays out of it.
         let suspended_force_dark = self.recorder.suspend_force_dark();
-        // FIXME: Respect `image-rendering` here.
-        let inputs = crate::painting::record::paint::background_resolution::BackgroundPaintInputs {
-            resolved,
-            // https://drafts.csswg.org/css-backgrounds-3/#corner-clipping
-            // Although border images are not affected by border-radius, other effects that clip painting or event
-            // handling to the border, padding, or content edge must clip to their respective curves.
-            border_radii: border_radii_data(style, layout_arena, paintable),
-            image_rendering: crate::css::css_enums::image_rendering::AUTO,
-            is_root_element,
-            visible_device_rect: None,
-        };
-        crate::painting::record::paint::background::paint_resolved_background(self, paintable, &inputs);
+        if let Some(first_mask) = fallback_mask {
+            let previous = std::mem::replace(&mut self.record_first_local_masks_only, true);
+            self.record_first_local_svg_mask(paintable, first_mask, effect_rect);
+            self.record_first_local_masks_only = previous;
+        } else {
+            // FIXME: Respect `image-rendering` here.
+            let inputs = crate::painting::record::paint::background_resolution::BackgroundPaintInputs {
+                resolved,
+                // https://drafts.csswg.org/css-backgrounds-3/#corner-clipping
+                // Although border images are not affected by border-radius, other effects that clip painting or event
+                // handling to the border, padding, or content edge must clip to their respective curves.
+                border_radii: border_radii_data(style, layout_arena, paintable),
+                image_rendering: crate::css::css_enums::image_rendering::AUTO,
+                is_root_element,
+                visible_device_rect: None,
+            };
+            crate::painting::record::paint::background::paint_resolved_background(self, paintable, &inputs);
+        }
         if !is_svg && crate::painting::style_queries::mask_border_has_image(style.mask()) {
             self.paint_mask_border(paintable, style);
         }
