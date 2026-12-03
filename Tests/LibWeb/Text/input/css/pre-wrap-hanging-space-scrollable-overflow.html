@@ -32,8 +32,8 @@ YY</textarea>
 
         const textarea = document.getElementById("textarea");
         textarea.focus();
-        textarea.setSelectionRange(8, 8);
-        textarea.scrollLeft = textarea.scrollWidth;
+        textarea.setSelectionRange(0, 0);
+        internals.sendKey(textarea, "End");
         println(`textarea trailing caret: offset ${textarea.selectionStart}, scrollLeft ${textarea.scrollLeft}px`);
     });
 </script>
