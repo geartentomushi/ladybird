@@ -815,19 +815,19 @@ static Optional<double> resolve_metric_override(StyleValue const& value, Computa
     return {};
 }
 
-bool FontFaceState::metric_overrides_depend_on_viewport() const
+bool FontFaceState::has_calculated_metric_overrides() const
 {
-    return m_ascent_override.viewport_dependent_value || m_descent_override.viewport_dependent_value || m_line_gap_override.viewport_dependent_value;
+    return m_ascent_override.calculation || m_descent_override.calculation || m_line_gap_override.calculation;
 }
 
 FontFaceState::ResolvedMetricOverrides FontFaceState::metric_overrides(DOM::Document const* document) const
 {
-    if (!document || !metric_overrides_depend_on_viewport())
+    if (!document || !has_calculated_metric_overrides())
         return { m_ascent_override.fraction, m_descent_override.fraction, m_line_gap_override.fraction };
 
     ComputationContext context { .length_resolution_context = Length::ResolutionContext::for_document(*document) };
     auto resolve = [&](MetricOverride const& metric) {
-        return metric.viewport_dependent_value ? resolve_metric_override(*metric.viewport_dependent_value, context) : metric.fraction;
+        return metric.calculation ? resolve_metric_override(*metric.calculation, context) : metric.fraction;
     };
     return { resolve(m_ascent_override), resolve(m_descent_override), resolve(m_line_gap_override) };
 }
@@ -843,10 +843,7 @@ void FontFaceState::apply_descriptor(DescriptorID descriptor, StyleValue const& 
     };
     auto metric_override = [&]() -> MetricOverride {
         text = serialize_style_value_to_utf16(value);
-        auto context = computation_context();
-        context.reset_viewport_metric_dependency_tracking();
-        auto fraction = resolve_metric_override(value, context);
-        return { fraction, context.depends_on_viewport_metrics() ? &value : nullptr };
+        return { resolve_metric_override(value, computation_context()), value.is_calculated() ? &value : nullptr };
     };
 
     switch (descriptor) {

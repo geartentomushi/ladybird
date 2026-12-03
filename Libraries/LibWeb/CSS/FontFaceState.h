@@ -87,7 +87,7 @@ public:
         Optional<double> descent;
         Optional<double> line_gap;
     };
-    [[nodiscard]] bool metric_overrides_depend_on_viewport() const;
+    [[nodiscard]] bool has_calculated_metric_overrides() const;
     [[nodiscard]] ResolvedMetricOverrides metric_overrides(DOM::Document const*) const;
 
     // Whether the font-weight descriptor is auto, which takes the weight range of the font file in place of the
@@ -160,7 +160,7 @@ private:
     double m_size_adjust { 1 };
     struct MetricOverride {
         Optional<double> fraction;
-        RefPtr<StyleValue const> viewport_dependent_value;
+        RefPtr<StyleValue const> calculation;
     };
     MetricOverride m_ascent_override;
     MetricOverride m_descent_override;
