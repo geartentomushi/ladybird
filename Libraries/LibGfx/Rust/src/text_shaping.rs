@@ -245,9 +245,7 @@ fn is_word_separator(code_point: u32) -> bool {
 
 // https://drafts.csswg.org/css-text-3/#cursive-script
 fn is_cursive_script(code_point: u32) -> bool {
-    // SAFETY: The default Unicode functions are HarfBuzz's immutable built-in ones, which any thread may use.
-    let script = unsafe { harfbuzz::hb_unicode_script(harfbuzz::hb_unicode_funcs_get_default(), code_point) };
-    match script {
+    match unicode_script(code_point) {
         harfbuzz::SCRIPT_ARABIC
         | harfbuzz::SCRIPT_HANIFI_ROHINGYA
         | harfbuzz::SCRIPT_MANDAIC
@@ -265,6 +263,19 @@ fn is_cursive_script(code_point: u32) -> bool {
             ladybird_gfx_code_point_has_cursive_script_extension(code_point)
         },
         _ => false,
+    }
+}
+
+fn unicode_script(code_point: u32) -> u32 {
+    // SAFETY: The default Unicode functions are HarfBuzz's immutable built-in ones, which any thread may use.
+    unsafe { harfbuzz::hb_unicode_script(harfbuzz::hb_unicode_funcs_get_default(), code_point) }
+}
+
+pub fn specific_unicode_script(code_point: u32) -> Option<u32> {
+    const SCRIPT_UNKNOWN: u32 = u32::from_be_bytes(*b"Zzzz");
+    match unicode_script(code_point) {
+        harfbuzz::SCRIPT_COMMON | harfbuzz::SCRIPT_INHERITED | SCRIPT_UNKNOWN => None,
+        script => Some(script),
     }
 }
 

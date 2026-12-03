@@ -353,6 +353,24 @@ pub(crate) fn joining_context(text: &[u16], range: std::ops::Range<usize>) -> li
     }
 }
 
+pub(super) fn changes_script_after_zero_width_space(text: &[u16], start: usize, boundary: usize) -> bool {
+    use libgfx_rust::text_layout::specific_unicode_script;
+
+    if boundary <= start || text[boundary - 1] != ZERO_WIDTH_SPACE {
+        return false;
+    }
+    let Some(following_script) = specific_unicode_script(code_point_at(text, boundary)) else {
+        return false;
+    };
+    let mut index = boundary - 1;
+    while index > start {
+        if let Some(script) = specific_unicode_script(previous_code_point_at(text, &mut index)) {
+            return script != following_script;
+        }
+    }
+    false
+}
+
 // Stand-ins for the Unicode library's segmenters and the host's code point facts, which a unit test links through a
 // document's render state but never reaches.
 #[cfg(test)]
@@ -1578,6 +1596,12 @@ impl<'text> TextChunker<'text> {
                     && (self.line_breaker.line_break == line_break::ANYWHERE && self.breaks_after_each_preserved_space
                         || self.breaks_after_space_separator());
 
+                if changes_script_after_zero_width_space(self.text, pending.start, self.current_index)
+                    && let Some(chunk) = self.try_commit_chunk_at_cursor(&pending, can_break_at_current_position)
+                {
+                    return Some(chunk);
+                }
+
                 if code_point == '\t' as u32 {
                     if let Some(chunk) = self.try_commit_chunk_at_cursor(&pending, can_break_before_preserved_space) {
                         return Some(chunk);
@@ -1699,11 +1723,6 @@ impl<'text> TextChunker<'text> {
 
                 self.advance_to_next_chunk_boundary();
                 can_break_at_current_position = self.is_at_line_break_opportunity();
-                if code_point == u32::from(ZERO_WIDTH_SPACE)
-                    && let Some(chunk) = self.try_commit_chunk_at_cursor(&pending, can_break_at_current_position)
-                {
-                    return Some(chunk);
-                }
             }
 
             if pending.start != self.text.len() {

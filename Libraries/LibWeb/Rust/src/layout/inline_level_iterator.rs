@@ -1784,7 +1784,11 @@ impl<'pass> InlineContentPreparer<'pass> {
                 || next.font_index != chunk.font_index
                 || next.bidi_level != chunk.bidi_level
                 || next.start != chunk.start + chunk.length
-                || text_context.text[next.start() - 1] == text_chunker::ZERO_WIDTH_SPACE
+                || text_chunker::changes_script_after_zero_width_space(
+                    text_context.text,
+                    first_chunk.start(),
+                    next.start(),
+                )
                 || text_is_set_upright(
                     text_context.writing_mode,
                     text_context.text_orientation,

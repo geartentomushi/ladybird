@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<style>
+    @font-face {
+        font-family: Ahem;
+        src: url(../../../Ref/data/fonts/Ahem.ttf);
+    }
+    div { font: 20px/20px Ahem; width: 60px; tab-size: 2; white-space: break-spaces; }
+</style>
+<div>XX&#x200B;&#9;<span>Y</span></div>
+<div>XX&#9;<span>Y</span></div>
+<script>
+    asyncTest(async done => {
+        await document.fonts.load("20px Ahem", "XXY");
+        for (const div of document.querySelectorAll("div")) {
+            const line = div.getBoundingClientRect();
+            const letter = div.firstElementChild.getBoundingClientRect();
+            println(`Y position: ${letter.x - line.x}, ${letter.y - line.y}`);
+        }
+        done();
+    });
+</script>
