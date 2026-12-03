@@ -21,13 +21,17 @@
 <script>
     asyncTest(async done => {
         await document.fonts.load("20px AhemLetters", "XX");
-        await document.fonts.load("20px TallZeroWidthSpace", "\u200B");
+        const controlsElement = document.getElementById("controls");
+        controlsElement.getBoundingClientRect();
+        await document.fonts.ready;
         const plain = document.getElementById("plain").getBoundingClientRect();
-        const controls = document.getElementById("controls").getBoundingClientRect();
+        const controls = controlsElement.getBoundingClientRect();
         const wrapped = document.getElementById("wrapped").getBoundingClientRect();
         println(`controls and collapsed spaces add no width: ${controls.width === plain.width}`);
         println(`controls add no height: ${controls.height === plain.height}`);
         println(`zero-width space still wraps: ${wrapped.height === 2 * plain.height}`);
+        const fallback = [...document.fonts].find(face => face.family === "TallZeroWidthSpace");
+        println(`normal font matching still loads the fallback: ${fallback.status === "loaded"}`);
         done();
     });
 </script>

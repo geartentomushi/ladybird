@@ -156,7 +156,7 @@ Status tags:
 ### Keep zero-width spaces from increasing line height *(Active; PR pending)*
 - **Issue**: Adding a zero-width space could make a line taller even though the character draws nothing.
 - **Why it existed**: Font matching could select a fallback font for U+200B, and its metrics then contributed to the line's normal height.
-- **Fix**: Use the first available font for zero-width spaces without changing their soft wrap opportunities.
+- **Fix**: Use the style's line metrics for text runs consisting only of zero-width spaces with zero advance. Font selection, shaping, and soft wrap opportunities are unchanged.
 
 ### Justify preserved spaces and no-break spaces consistently *(Active; PR pending)*
 - **Issue**: Justified `white-space: pre-wrap` text did not match equivalent text with no-break spaces.

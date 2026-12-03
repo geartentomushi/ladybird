@@ -245,6 +245,7 @@ impl LineBoxData {
         if can_merge {
             let last = self.fragments.last_mut().unwrap();
             last.length_in_code_units += length;
+            last.block_length = last.block_length.max(content_block_size);
             last.append_glyph_run(&glyphs.unwrap(), content_inline_size, start - last.start);
             last.bidi_edges.1 += trailing_size + trailing_margin;
             last.bidi_edges_on_left += bidi_edges_on_left;

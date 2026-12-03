@@ -930,7 +930,11 @@ impl<'builder, 'context> LineBuilder<'builder, 'context> {
     ) {
         let glyphs = item.take_glyph_run(prepared);
         let text_type = glyphs.text_type;
-        let content_block_size = TextLayoutBounds::new(style, Some(glyphs.font)).block_size();
+        let content_block_size = TextLayoutBounds::for_text_run(style, glyphs.font, glyphs.width, || {
+            let text = &self.context().pass.text_content(item.node).text;
+            &text[item.offset_in_node..item.offset_in_node + item.length_in_node]
+        })
+        .block_size();
         self.append_text_chunk(
             item.node,
             item.offset_in_node,
@@ -1379,7 +1383,11 @@ impl<'builder, 'context> LineBuilder<'builder, 'context> {
         style: StyleValues,
     ) -> TextLayoutBounds {
         let fragment = &self.line(line_index).fragments[fragment_index];
-        TextLayoutBounds::new(style, fragment.glyphs.as_ref().map(|glyphs| &glyphs.font))
+        if let Some(glyphs) = &fragment.glyphs {
+            TextLayoutBounds::for_text_run(style, &glyphs.font, glyphs.width, || fragment.text())
+        } else {
+            TextLayoutBounds::new(style, None)
+        }
     }
 
     /// How far the box that `metrics` describe reaches above the baseline of the line box, where `style` aligns it
@@ -2669,6 +2677,22 @@ pub(crate) struct TextLayoutBounds {
 }
 
 impl TextLayoutBounds {
+    fn for_text_run<'text>(
+        style: StyleValues,
+        font: &libgfx_rust::font::FontHandle,
+        width: f32,
+        text: impl FnOnce() -> &'text [u16],
+    ) -> Self {
+        if style.line_height_is_normal() && width == 0.0 {
+            let text = text();
+            if !text.is_empty() && text.iter().all(|&unit| unit == 0x200b) {
+                // A zero-width space contributes the style's strut, not the fallback font's metrics.
+                return Self::new(style, None);
+            }
+        }
+        Self::new(style, Some(font))
+    }
+
     /// The bounds of text in a font with `ascent` and `descent`, with half the line height's leading on each side.
     /// A font's ascent and descent count in whole pixels, as they do for 'line-height: normal'.
     fn with_leading(ascent: f32, descent: f32, line_height: CssPixels) -> Self {

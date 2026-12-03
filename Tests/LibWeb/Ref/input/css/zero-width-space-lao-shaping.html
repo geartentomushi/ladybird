@@ -1,0 +1,13 @@
+<!DOCTYPE html>
+<link rel="match" href="../../expected/css/zero-width-space-lao-shaping-ref.html">
+<style>
+    @font-face {
+        font-family: Lao;
+        src: url("../../../Assets/NotoSansLao-sara-am-subset.ttf");
+    }
+    div { font: 64px/1.5 Lao, sans-serif; }
+    .nowrap { white-space: nowrap; }
+</style>
+<div>abc&#x200B;&#x0E81;&#x0EC8;&#x0EB3;</div>
+<div class="nowrap">abc&#x200B;&#x0E81;&#x0EC8;&#x0EB3;</div>
+<div>abc&#x0E81;&#x200B;&#x0E81;&#x0EC8;&#x0EB3;</div>
