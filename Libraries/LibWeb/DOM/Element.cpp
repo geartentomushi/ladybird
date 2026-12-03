@@ -1091,8 +1091,10 @@ void Element::run_attribute_change_steps(Utf16FlyString const& local_name, Optio
     // the names whose change steps are specified elsewhere - and one of them is `style`, whose
     // early return is taken by exactly the CSSOM writes that change it. An attribute a selector
     // tests has to be heard about however it was written.
-    if (value_changed == AttributeValueChanged::Yes)
+    if (value_changed == AttributeValueChanged::Yes) {
+        invalidate_skipped_svg_group_bounds();
         CSS::record_element_attribute_changed(*this, local_name, namespace_, old_value, value);
+    }
 
     if (value_changed == AttributeValueChanged::Yes
         && local_name.is_one_of(HTML::AttributeNames::spellcheck, HTML::AttributeNames::readonly, HTML::AttributeNames::disabled, HTML::AttributeNames::type, HTML::AttributeNames::contenteditable)) {
@@ -1142,6 +1144,7 @@ void Element::run_attribute_change_steps(Utf16FlyString const& local_name, Optio
 //     steps act on, which libweb_rust has the hook that handles attribute changes run alone.
 void Element::tell_style_engine_of_attribute_change(Utf16FlyString const& local_name, Optional<Utf16String> const& old_value, Optional<Utf16String> const& value, Optional<Utf16FlyString> const& namespace_)
 {
+    invalidate_skipped_svg_group_bounds();
     CSS::record_element_attribute_changed(*this, local_name, namespace_, old_value, value);
     if (!document().suppresses_attribute_style_invalidation())
         CSS::Invalidation::invalidate_style_after_attribute_change(*this, local_name, old_value, value);
@@ -2096,6 +2099,7 @@ void Element::did_update_inline_style()
 {
     VERIFY(can_defer_inline_style_attribute_update());
     VERIFY(m_inline_style);
+    invalidate_skipped_svg_group_bounds();
 
     bool had_style_attribute = m_element_core.style_attribute_is_dirty;
     Optional<Utf16String> old_value;

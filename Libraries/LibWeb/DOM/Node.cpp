@@ -139,6 +139,7 @@
 #include <LibWeb/Painting/BoxViews.h>
 #include <LibWeb/SVG/SVGElement.h>
 #include <LibWeb/SVG/SVGTitleElement.h>
+#include <LibWeb/SVG/TagNames.h>
 #include <LibWeb/Selection/Selection.h>
 #include <LibWeb/Translation/DocumentTranslator.h>
 #include <LibWeb/TrustedTypes/RequireTrustedTypesForDirective.h>
@@ -855,6 +856,7 @@ void Node::begin_move(MoveScope& scope, Node& old_parent, Node& old_parent_root,
     // NOTE: If we did not contribute to the layout tree before, rebuilding it will not create a box after we have been
     //       removed from the DOM.
     // NB: Called during DOM node move, layout is not up to date.
+    invalidate_skipped_svg_group_bounds();
     if (old_parent.is_connected() && node_contributes_to_layout_tree(*this))
         old_parent.set_needs_layout_tree_update(true, SetNeedsLayoutTreeUpdateReason::NodeRemove);
 
@@ -890,6 +892,7 @@ void Node::after_move_link(MoveScope& scope, Node& old_parent, Node& old_parent_
         }
     }
     if (is_connected()) {
+        invalidate_skipped_svg_group_bounds();
         set_needs_layout_tree_update(true, SetNeedsLayoutTreeUpdateReason::NodeInsertBefore);
         new_parent.set_needs_layout_tree_update(true, SetNeedsLayoutTreeUpdateReason::NodeInsertBefore);
     }
@@ -2212,6 +2215,25 @@ void Node::set_needs_layout_update(SetNeedsLayoutReason reason)
     mark_box(marks);
 }
 
+void Node::invalidate_skipped_svg_group_bounds()
+{
+    auto* arena = document().layout_node_arena_if_created();
+    if (!arena || !is_connected() || document().is_decoded_svg())
+        return;
+
+    auto* element = as_if<Element>(this);
+    if (!element)
+        element = flat_tree_parent_element();
+    for (; element; element = element->flat_tree_parent_element()) {
+        if (element->namespace_uri() != Namespace::SVG || element->local_name() != SVG::TagNames::g
+            || !element->has_style() || element->content_visibility_auto_is_relevant()
+            || static_cast<CSS::ContentVisibility>(element->style_group<CSS::ComputedValues::MiscLayoutValues>()->content_visibility) != CSS::ContentVisibility::Auto)
+            continue;
+        Layout::RustFFI::render_state_forget_auto_svg_group_bounds(arena->host(), element->style_node_id().value());
+        element->set_needs_layout_tree_update(true, SetNeedsLayoutTreeUpdateReason::StyleChange);
+    }
+}
+
 void Node::append_child_impl(GC::Ref<Node> node)
 {
     VERIFY(!node->parent());
@@ -2995,6 +3017,7 @@ public:
         // 9. Run the children changed steps for parent.
         Node::ChildrenChangedMetadata metadata { Node::ChildrenChangedMetadata::Type::Inserted, *node };
         parent->children_changed(metadata);
+        parent->invalidate_skipped_svg_group_bounds();
 
         // NB: The parser inserts into a tree the layout tree does not hold yet, see RustFFI::InsertionKind::Parser.
         if constexpr (kind == RustFFI::InsertionKind::Parser)
@@ -3082,6 +3105,7 @@ public:
         // 17. Run the children changed steps for parent.
         Node::ChildrenChangedMetadata metadata { Node::ChildrenChangedMetadata::Type::AllChildrenRemoved, *parent };
         parent->children_changed(metadata);
+        parent->invalidate_skipped_svg_group_bounds();
     }
 
     // https://dom.spec.whatwg.org/#concept-node-remove
@@ -3146,6 +3170,7 @@ public:
         // 17. Run the children changed steps for parent.
         Node::ChildrenChangedMetadata metadata { Node::ChildrenChangedMetadata::Type::Removal, *node, old_previous_sibling };
         parent->children_changed(metadata);
+        parent->invalidate_skipped_svg_group_bounds();
     }
 
     static void run_removing_steps(Node* node, Node::IsSubtreeRoot is_subtree_root, Node* parent, Node* parent_root, bool was_tracked_by_style_engine, bool is_parent_connected)

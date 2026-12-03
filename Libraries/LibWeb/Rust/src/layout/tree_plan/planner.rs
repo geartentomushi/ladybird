@@ -2536,9 +2536,13 @@ impl<'a> Planner<'a> {
         let content_visibility_force_layout = construction_facts
             & crate::css::style::bridge::element_construction_fact::CONTENT_VISIBILITY_FORCE_LAYOUT
             != 0;
+        // A group has no independent size to use for its first proximity determination.
+        let svg_group_needs_initial_bounds = construction_facts & element_construction_fact::IS_SVG_GROUP_ELEMENT != 0
+            && self.arena.auto_svg_group_bounds(element).is_none();
         let content_visibility_skips_contents = !content_visibility_force_layout
             && (content_visibility == crate::css::css_enums::content_visibility::HIDDEN
                 || (content_visibility == crate::css::css_enums::content_visibility::AUTO
+                    && !svg_group_needs_initial_bounds
                     && construction_facts
                         & crate::css::style::bridge::element_construction_fact::CONTENT_VISIBILITY_AUTO_IS_RELEVANT
                         == 0));
@@ -3902,9 +3906,13 @@ impl<'a> Planner<'a> {
                 let content_visibility = inputs.record.map_or(0, |record| record.summary().content_visibility);
                 let content_visibility_force_layout =
                     inputs.construction_facts & element_construction_fact::CONTENT_VISIBILITY_FORCE_LAYOUT != 0;
+                let svg_group_needs_initial_bounds =
+                    inputs.construction_facts & element_construction_fact::IS_SVG_GROUP_ELEMENT != 0
+                        && self.arena.auto_svg_group_bounds(current).is_none();
                 let content_visibility_skips_contents = content_visibility
                     == crate::css::css_enums::content_visibility::HIDDEN
                     || (!content_visibility_force_layout
+                        && !svg_group_needs_initial_bounds
                         && content_visibility == crate::css::css_enums::content_visibility::AUTO
                         && inputs.construction_facts & element_construction_fact::CONTENT_VISIBILITY_AUTO_IS_RELEVANT
                             == 0);

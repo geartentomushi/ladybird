@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<svg width="100" height="6000">
+    <g id="group" transform="translate(0 2500)" style="display: block; content-visibility: auto">
+        <rect y="2500" width="50" height="50" fill="green"/>
+    </g>
+</svg>
+<script>
+    function nextTask() {
+        const { promise, resolve } = Promise.withResolvers();
+        const channel = new MessageChannel();
+        channel.port1.onmessage = resolve;
+        channel.port2.postMessage(null);
+        return promise;
+    }
+
+    asyncTest(async done => {
+        const { promise, resolve } = Promise.withResolvers();
+        document.getElementById("group").addEventListener(
+            "contentvisibilityautostatechange", event => resolve(event.skipped), { once: true });
+        const skipped = await promise;
+
+        internals.setManualRenderingOpportunities(true);
+        try {
+            const frame = animationFrame();
+            internals.injectRenderingOpportunity(performance.now());
+            await frame;
+            await nextTask();
+            internals.beginRenderingTrace();
+            internals.injectRenderingOpportunity(performance.now());
+            await nextTask();
+            const renderedAgain = internals.takeRenderingTrace().split("\n").includes("update");
+            println(`Offscreen SVG group skipped: ${skipped}`);
+            println(`Skipped child layout: ${internals.dumpLayoutTree(document.querySelector("rect")).trim()}`);
+            println(`Rendering continued while idle: ${renderedAgain}`);
+        } finally {
+            internals.setManualRenderingOpportunities(false);
+        }
+        done();
+    });
+</script>

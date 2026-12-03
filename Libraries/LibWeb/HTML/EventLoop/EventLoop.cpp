@@ -47,6 +47,7 @@
 #include <LibWeb/Layout/Node.h>
 #include <LibWeb/Layout/NodeArena.h>
 #include <LibWeb/Layout/TreeBuilderRustFFI.h>
+#include <LibWeb/Namespace.h>
 #include <LibWeb/Page/EventHandler.h>
 #include <LibWeb/Page/Page.h>
 #include <LibWeb/Page/RenderingStats.h>
@@ -55,6 +56,7 @@
 #include <LibWeb/Painting/DocumentPaintState.h>
 #include <LibWeb/Platform/EventLoopPlugin.h>
 #include <LibWeb/Platform/Timer.h>
+#include <LibWeb/SVG/TagNames.h>
 #include <LibWebCommon/Page/QueuedInputEvent.h>
 
 namespace Web::HTML {
@@ -1269,6 +1271,20 @@ static void update_style_and_layout_for_rendering(DOM::Document& document, u64 u
 
                 bool is_relevant = element->is_relevant_to_the_user();
                 bool relevancy_changed = element->set_content_visibility_auto_is_relevant(is_relevant);
+
+                if (!relevancy_changed && !is_relevant && !document.is_decoded_svg()
+                    && !element->content_visibility_force_layout()
+                    && content_visibility_auto_iterations < max_content_visibility_auto_iterations
+                    && element->namespace_uri() == Namespace::SVG && element->local_name() == SVG::TagNames::g) {
+                    for (auto const* child = layout_node->first_child(); child; child = child->next_sibling()) {
+                        auto kind = child->kind();
+                        if (!child->is_box() || kind == Layout::RustFFI::NodeKind::SVGMaskBox || kind == Layout::RustFFI::NodeKind::SVGClipBox || kind == Layout::RustFFI::NodeKind::SVGPatternBox)
+                            continue;
+                        element->set_needs_layout_tree_update(true, DOM::SetNeedsLayoutTreeUpdateReason::StyleChange);
+                        had_initial_visible_content_visibility_determination = true;
+                        break;
+                    }
+                }
 
                 // 3. If checkForInitialDetermination is true and element is now relevant to the user, then set hadInitialVisibleContentVisibilityDetermination to true.
                 if ((check_for_initial_determination && is_relevant)

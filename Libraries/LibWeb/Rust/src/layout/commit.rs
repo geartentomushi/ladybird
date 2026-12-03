@@ -787,6 +787,9 @@ impl<'tree> Commit<'_, 'tree> {
             );
         }
         self.arena_mut().note_scroll_offset_may_leave_range(node);
+        if let Some(svg) = fragment.svg() {
+            self.arena_mut().remember_auto_svg_group_bounds(node, svg.geometry);
+        }
         // A layout pass bumps no epoch, so its geometry is laid out against the epoch the node has now.
         let epoch_of_laid_out_geometry = self.arena().data(node).fragment_cache_epoch;
         self.arena_mut()

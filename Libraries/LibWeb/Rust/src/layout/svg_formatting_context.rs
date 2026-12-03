@@ -461,6 +461,12 @@ pub struct SvgGeometry {
     pub established_viewport_user_rect: FloatRect,
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct SvgGroupBounds {
+    pub(crate) object_bounding_box: FloatRect,
+    pub(crate) stroke_bounding_box: FloatRect,
+}
+
 impl SvgGeometry {
     /// What the element's stroke percentages resolve against.
     pub(crate) fn percentage_basis(&self) -> CssPixels {
@@ -4062,6 +4068,22 @@ impl<'pass> SvgFormattingContext<'pass> {
                         .to_float_rect(),
                 ));
             }
+        }
+        let arena = self.run.pass.arena();
+        let style = self.style(container);
+        if object_bounding_box.is_none()
+            && style.content_visibility() == crate::css::css_enums::content_visibility::AUTO
+            && arena.node_skips_its_contents(container, *style)
+            && let Some(element) = arena.dom_node_style_node(container)
+            && let Some(bounds) = arena.auto_svg_group_bounds(element)
+            && arena.with_style_store(|engine| {
+                engine.element_construction_facts(element)
+                    & crate::css::style::bridge::element_construction_fact::CONTENT_VISIBILITY_FORCE_LAYOUT
+                    == 0
+            })
+        {
+            object_bounding_box = Some(bounds.object_bounding_box);
+            stroke_bounding_box = Some(bounds.stroke_bounding_box);
         }
         self.set_content_rect(
             container,
