@@ -355,7 +355,11 @@ pub(super) fn resolve_raster_shape(
         bounds: CssPixelRect::default(),
         contour: None,
     };
-    if size.iter().any(|&extent| extent <= 0.0) || margin_box.width < CssPixels::default() {
+    if size.iter().any(|&extent| extent <= 0.0)
+        || margin_box.width < CssPixels::default()
+        || image.width() <= 0
+        || image.height() <= 0
+    {
         return empty();
     }
     let transpose = frame.is_transposed();
@@ -386,8 +390,11 @@ pub(super) fn resolve_raster_shape(
             } else {
                 [top, bottom]
             };
-            let top = CssPixels::nearest_value_for(top - shape_margin.to_double()).max(margin_box.y);
-            let bottom = CssPixels::nearest_value_for(bottom + shape_margin.to_double()).min(margin_box.bottom());
+            let unit = CssPixels::from_raw(1).to_double();
+            let top = ((top - shape_margin.to_double()) / unit).floor() * unit;
+            let bottom = ((bottom + shape_margin.to_double()) / unit).ceil() * unit;
+            let top = CssPixels::nearest_value_for(top).max(margin_box.y);
+            let bottom = CssPixels::nearest_value_for(bottom).min(margin_box.bottom());
             if top >= bottom {
                 return None;
             }
