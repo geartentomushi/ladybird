@@ -2697,14 +2697,30 @@ fn evaluate_style_feature(
     )
 }
 
-fn style_query_reads_literal_value(store: Option<&CustomPropertyStore>, name: &Utf16FlyString) -> bool {
-    let Some((entry, _)) = store.and_then(|store| store.get_by_name_with_owner(name)) else {
+fn style_query_reads_literal_value(
+    store: Option<&CustomPropertyStore>,
+    inheritance_store: Option<&CustomPropertyStore>,
+    name: &Utf16FlyString,
+) -> bool {
+    let facts_in = |store: Option<&CustomPropertyStore>| {
+        let (entry, _) = store?.get_by_name_with_owner(name)?;
+        if let StyleValueData::Unresolved(value) = entry.value.data() {
+            Some(value.facts())
+        } else {
+            None
+        }
+    };
+    let Some(facts) = facts_in(store) else {
         return false;
     };
-    let StyleValueData::Unresolved(value) = entry.value.data() else {
-        return false;
+    let facts = if facts.is_lone_css_wide_keyword() && !facts.presence().has_any() {
+        let Some(inherited) = facts_in(inheritance_store) else {
+            return false;
+        };
+        inherited
+    } else {
+        facts
     };
-    let facts = value.facts();
     facts.is_authored() && !facts.presence().has_any() && !facts.is_lone_css_wide_keyword()
 }
 
@@ -2834,7 +2850,10 @@ fn evaluate_named_style_feature(
         .iter()
         .any(|scope| scope.values.contains_key(name) || scope.registrations.contains_key(name));
     ConditionEvaluation::Match(
-        if !query_was_substituted && !reads_local_value && style_query_reads_literal_value(store, name) {
+        if !query_was_substituted
+            && !reads_local_value
+            && style_query_reads_literal_value(store, context.inheritance_store, name)
+        {
             literal_style_query_values_equal(computed, query)
         } else {
             normalized_component_values_equal(computed, query)
@@ -4192,6 +4211,45 @@ mod tests {
 
     fn utf16(value: &str) -> Vec<u16> {
         value.encode_utf16().collect()
+    }
+
+    #[test]
+    fn style_queries_distinguish_inherited_literal_number_spelling() {
+        let name = Utf16FlyString::from_utf16(&utf16("--number"));
+        let store_with_value = |source: &str| {
+            let tokens = parse_substitution_values(source.as_bytes()).unwrap();
+            let value = crate::css::parser::value_parser::unresolved_value(
+                &utf16(source),
+                &tokens,
+                SubstitutionFunctionsPresence::default(),
+            );
+            CustomPropertyStore::child(
+                None,
+                vec![(
+                    name.raw_identity(),
+                    CustomPropertyEntry {
+                        name: name.clone(),
+                        value: RetainedStyleValueData::from_owned(value),
+                        important: false,
+                        declared: None,
+                    },
+                )],
+            )
+        };
+        let child = store_with_value("inherit");
+        let parent = store_with_value("1.0");
+        let mut context = ASFResolutionContext {
+            inheritance_store: Some(&parent),
+            ..Default::default()
+        };
+        for (source, matches) in [("style(--number: 1)", false), ("style(--number: 1.0)", true)] {
+            let condition = parse_substitution_values(source.as_bytes()).unwrap();
+            assert_eq!(
+                evaluate_if_condition(Some(&child), None, &condition, None, &mut context, 0),
+                ConditionEvaluation::Match(matches),
+                "{source}",
+            );
+        }
     }
 
     fn substitute_without_custom_properties(source: &str) -> TokenResolution {

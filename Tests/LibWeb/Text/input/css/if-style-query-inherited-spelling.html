@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<style>
+    #parent { --number: 1.0; --source: 1.0; --copied: var(--source); }
+    #target {
+        --number: inherit;
+        --copied: inherit;
+        width: if(style(--number: 1): 10px; else: 20px);
+        height: if(style(--number: 1.0): 10px; else: 20px);
+        min-width: if(style(--copied: 1): 1px; else: 2px);
+    }
+</style>
+<div id="parent"><div id="target"></div></div>
+<script>
+    test(() => {
+        const style = getComputedStyle(document.getElementById("target"));
+        println(`inherited short spelling: ${style.width}`);
+        println(`inherited exact spelling: ${style.height}`);
+        println(`inherited substituted spelling: ${style.minWidth}`);
+    });
+</script>

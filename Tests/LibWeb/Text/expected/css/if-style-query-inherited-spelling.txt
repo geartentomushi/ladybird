@@ -1,0 +1,3 @@
+inherited short spelling: 20px
+inherited exact spelling: 10px
+inherited substituted spelling: 1px
