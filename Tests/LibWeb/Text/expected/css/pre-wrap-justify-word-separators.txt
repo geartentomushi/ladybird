@@ -1,0 +1,3 @@
+nonbreaking: 0,0 70,0 140,0
+ordinary: 0,0 70,0 140,0
+preserved: 0,0 140,0 0,20

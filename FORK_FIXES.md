@@ -138,6 +138,11 @@ Status tags:
 - **Why it existed**: Run fitting and emergency wrapping measured it as ordinary text, and line alignment only hung it in collapsing whitespace modes.
 - **Fix**: Leave trailing U+3000 on the line without counting its hanging advance for fitting and alignment, including when emergency wrapping is enabled.
 
+### Justify preserved spaces and no-break spaces consistently *(Active; PR pending)*
+- **Issue**: Justified `white-space: pre-wrap` text did not match equivalent text with no-break spaces.
+- **Why it existed**: Trailing preserved ASCII spaces consumed justification space, and no-break spaces inside shaped runs were not justification opportunities.
+- **Fix**: Exclude hanging ASCII advances from the soft-wrapped line's justification budget, justify no-break spaces without adding wrap opportunities, and distribute fractional spacing across the line.
+
 ### [PR #70](https://github.com/geartentomushi/ladybird/pull/70) — Avoid zero-width ellipse corner division *(Active)*
 - **Issue**: A `clip-path` ellipse centered on a reference-box edge could crash WebContent.
 - **Why it existed**: Corner radius resolution divided by a zero aspect ratio.

@@ -739,17 +739,24 @@ pub(crate) fn apply_to_fragments(
     }
     let mut excess_inline_space_including_whitespace = excess_inline_space;
     let mut whitespace_count = 0usize;
-    for fragment in &line.fragments {
-        if !fragment.is_fully_truncated && fragment.is_justifiable_whitespace() {
-            whitespace_count += 1;
-            excess_inline_space_including_whitespace += fragment.inline_length;
+    for (index, fragment) in line.fragments.iter().enumerate() {
+        if !fragment.is_fully_truncated && line.hanging_space_fragments.binary_search(&index).is_err() {
+            let (count, advance) = fragment.justification_opportunities();
+            whitespace_count += count;
+            excess_inline_space_including_whitespace += advance;
         }
     }
-    let justified_space_inline_size = if whitespace_count > 0 {
-        excess_inline_space_including_whitespace / whitespace_count
-    } else {
-        CssPixels::default()
-    };
+    if whitespace_count == 0 {
+        return;
+    }
+    let mut previous_target = 0;
+    let mut space_sizes = (1..=whitespace_count).map(|index| {
+        let target = (i128::from(excess_inline_space_including_whitespace.raw_value()) * index as i128
+            / whitespace_count as i128) as i32;
+        let size = CssPixels::from_raw(target - previous_target);
+        previous_target = target;
+        size
+    });
 
     let mut running_diff = CssPixels::default();
     let fragment_count = line.fragments.len();
@@ -772,8 +779,11 @@ pub(crate) fn apply_to_fragments(
             continue;
         }
         fragment.inline_offset += running_diff;
-        if fragment.is_justifiable_whitespace() && fragment.inline_length != justified_space_inline_size {
-            let diff = justified_space_inline_size - fragment.inline_length;
+        if line.hanging_space_fragments.binary_search(&index).is_err() {
+            let diff = fragment.justify_spaces(&mut space_sizes);
+            if diff == CssPixels::default() {
+                continue;
+            }
             running_diff += diff;
             for marker in &mut line.static_position_markers {
                 // This intentionally compares against the fragment's already
@@ -787,7 +797,6 @@ pub(crate) fn apply_to_fragments(
                     strut.inline_offset += diff;
                 }
             }
-            fragment.inline_length = justified_space_inline_size;
         }
     }
 }
@@ -2342,6 +2351,7 @@ impl<'context> InlineFormattingContext<'context> {
                 uses_last_line_alignment: None,
                 placed_inline_start: CssPixels::default(),
                 hanging_space_inline_size: CssPixels::default(),
+                hanging_space_fragments: Vec::new(),
                 bidi_reordered: false,
             };
             fragment_start = fragment_end;

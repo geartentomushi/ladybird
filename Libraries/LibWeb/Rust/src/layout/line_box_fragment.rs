@@ -327,6 +327,66 @@ impl LineBoxFragmentData {
         self.text() == [b' ' as u16]
     }
 
+    pub(super) fn justification_opportunities(&self) -> (usize, CssPixels) {
+        if self.is_justifiable_whitespace() {
+            return (1, self.inline_length);
+        }
+        let text = self.text();
+        let Some(glyphs) = self.glyphs.as_ref().filter(|_| text.contains(&0x00a0)) else {
+            return (0, CssPixels::default());
+        };
+        glyphs
+            .glyphs
+            .placed()
+            .filter(|placed| Self::is_no_break_space_glyph(text, placed))
+            .fold((0, CssPixels::default()), |(count, advance), placed| {
+                (
+                    count + 1,
+                    advance + CssPixels::nearest_value_for_f32(placed.glyph.advance),
+                )
+            })
+    }
+
+    fn is_no_break_space_glyph(text: &[u16], placed: &libgfx_rust::text_layout::PlacedGlyph) -> bool {
+        placed.glyph.length_in_code_units() == 1 && text.get(placed.cluster_start as usize) == Some(&0x00a0)
+    }
+
+    pub(super) fn justify_spaces(&mut self, space_sizes: &mut impl Iterator<Item = CssPixels>) -> CssPixels {
+        if self.is_justifiable_whitespace() {
+            let space_inline_size = space_sizes.next().unwrap();
+            let diff = space_inline_size - self.inline_length;
+            self.inline_length = space_inline_size;
+            return diff;
+        }
+        let text = self.text();
+        if !text.contains(&0x00a0) {
+            return CssPixels::default();
+        }
+        let Some(glyphs) = &self.glyphs else {
+            return CssPixels::default();
+        };
+        let mut adjusted = libgfx_rust::text_layout::GlyphBuffer::default();
+        let mut diff = CssPixels::default();
+        let mut changed = false;
+        for mut placed in glyphs.glyphs.placed() {
+            placed.x += diff.to_double() as f32;
+            if Self::is_no_break_space_glyph(text, &placed) {
+                let space_diff = space_sizes.next().unwrap() - CssPixels::nearest_value_for_f32(placed.glyph.advance);
+                diff += space_diff;
+                changed |= space_diff != CssPixels::default();
+                placed.glyph.advance += space_diff.to_double() as f32;
+            }
+            adjusted.push_placed(placed);
+        }
+        if changed {
+            let glyphs = self.glyphs.as_mut().unwrap();
+            glyphs.glyphs = adjusted;
+            glyphs.width += diff.to_double() as f32;
+            self.inline_length += diff;
+        }
+        diff
+    }
+
     /// L1 can give a fragment of trailing whitespace the opposite direction from its shaping run.
     pub(super) fn set_bidi_whitespace_direction(&mut self, direction: u8) {
         let width = self.inline_length.to_double() as f32;
