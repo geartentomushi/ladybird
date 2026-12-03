@@ -105,6 +105,9 @@ fn ak_pow_f32(x: f32, y: f32) -> f32 {
     }
     let y_as_int = y as i32;
     if y == y_as_int as f32 {
+        if y.abs() > 64.0 {
+            return f64::from(x).powf(f64::from(y)) as f32;
+        }
         let mut result = x;
         let mut i = 0;
         while (i as f32) < y.abs() - 1.0 {
@@ -1168,5 +1171,17 @@ pub(crate) fn record_resolved_gradient_fill(
                 force_dark_role,
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn gradient_hint_power_handles_large_integer_exponents() {
+        let just_below_one = f32::from_bits(1.0_f32.to_bits() - 1);
+        assert!((ak_pow_f32(just_below_one, 16_777_216.0) - 0.36787942).abs() < 1e-6);
+        assert_eq!(ak_pow_f32(just_below_one, 2_147_483_648.0), 0.0);
     }
 }
