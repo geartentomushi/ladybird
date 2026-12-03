@@ -127,7 +127,8 @@ WebIDL::ExceptionOr<void> FetchEvent::respond_with(GC::Ref<WebIDL::Promise> resp
         //    3. If response's body is non-null, run these substeps: [enqueue its chunks into a new body]
         // AD-HOC: The response crosses over to the agent that started the fetch, so its body is read fully into
         //         bytes instead of streamed.
-        auto body = response_view->body();
+        // NB: An opaque response hides its body, which the client still needs.
+        auto body = response_view->unsafe_response()->body();
         if (!body) {
             //    4. Set event's potential response to potentialResponse.
             // 3. Unset event's wait to respond flag.
@@ -135,11 +136,15 @@ WebIDL::ExceptionOr<void> FetchEvent::respond_with(GC::Ref<WebIDL::Promise> resp
             return JS::js_undefined();
         }
 
-        auto process_body = GC::create_function(GC::Heap::the(), GC::captures(self, potential_response), [](FetchEvent& self, NonnullRefPtr<Fetch::Infrastructure::Response>& potential_response, ByteBuffer bytes) {
+        // NB: Only the event holds potentialResponse, so that nothing on this thread keeps it once it is handed over.
+        self.m_response_awaiting_body = move(potential_response);
+        auto process_body = GC::create_function(GC::Heap::the(), GC::captures(self), [](FetchEvent& self, ByteBuffer bytes) {
+            auto potential_response = self.m_response_awaiting_body.release_nonnull();
             potential_response->set_body(Fetch::Infrastructure::ResponseBody::from_bytes(Core::ImmutableBytes::adopt(move(bytes))));
-            self.set_potential_response(potential_response);
+            self.set_potential_response(move(potential_response));
         });
         auto process_body_error = GC::create_function(GC::Heap::the(), GC::captures(self), [](FetchEvent& self, JS::Value) {
+            self.m_response_awaiting_body = nullptr;
             self.m_respond_with_error = true;
             self.set_potential_response(nullptr);
         });
@@ -167,6 +172,12 @@ void FetchEvent::wait_for_response(OnResponse on_response)
     if (!m_respond_with_entered) {
         HTML::TemporaryExecutionContext context { *m_realm, HTML::TemporaryExecutionContext::CallbacksEnabled::Yes };
         WebIDL::reject_promise(*m_realm, m_handled, WebIDL::NetworkError::create("The service worker did not respond"_utf16));
+
+        // If eventCanceled is true, return a network error.
+        if (cancelled()) {
+            on_response->function()(Fetch::Infrastructure::Response::network_error("The service worker canceled the fetch event"_string));
+            return;
+        }
         on_response->function()(nullptr);
         return;
     }
@@ -190,8 +201,9 @@ void FetchEvent::respond(OnResponse on_response)
     }
 
     // Return response, resolving eventHandled once it is used.
+    // NB: The response is reference counted without atomics, so this thread lets go of it as it hands it over.
     WebIDL::resolve_promise(*m_realm, m_handled, JS::js_undefined());
-    on_response->function()(m_potential_response);
+    on_response->function()(exchange(m_potential_response, nullptr));
 }
 
 }

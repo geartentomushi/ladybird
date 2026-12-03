@@ -7,4 +7,6 @@ respondWith() twice: "first, then respondWith() throws InvalidStateError"
 rejected: TypeError
 not-a-response: TypeError
 used-body: TypeError
+canceled: TypeError
+respondWith(fetch()): 200 "from the network"
 no respondWith(): 200 "from the network"

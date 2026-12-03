@@ -66,6 +66,7 @@ private:
 
     // https://w3c.github.io/ServiceWorker/#fetchevent-potential-response
     RefPtr<Fetch::Infrastructure::Response> m_potential_response;
+    RefPtr<Fetch::Infrastructure::Response> m_response_awaiting_body;
 
     // https://w3c.github.io/ServiceWorker/#fetchevent-respond-with-entered-flag
     bool m_respond_with_entered { false };

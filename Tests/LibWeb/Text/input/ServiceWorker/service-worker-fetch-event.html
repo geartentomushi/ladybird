@@ -37,6 +37,10 @@
                     event.respondWith(Promise.reject(new Error("rejected")));
                 if (url.pathname.endsWith("/not-a-response"))
                     event.respondWith(Promise.resolve("not a Response"));
+                if (url.pathname.endsWith("/canceled"))
+                    event.preventDefault();
+                if (url.pathname.endsWith("/forwarded"))
+                    event.respondWith(fetch(new URL("passthrough", url)));
                 if (url.pathname.endsWith("/used-body")) {
                     const response = new Response("used");
                     event.respondWith(response.text().then(() => response));
@@ -59,7 +63,7 @@
                 results.push(\`respondWith() a promise: "\${await delayed.text()}"\`);
                 const twice = await fetch("${sibling("twice")}");
                 results.push(\`respondWith() twice: "\${await twice.text()}"\`);
-                for (const name of ["rejected", "not-a-response", "used-body"]) {
+                for (const name of ["rejected", "not-a-response", "used-body", "canceled"]) {
                     try {
                         const r = await fetch("${scope}" + name);
                         results.push(\`\${name}: resolved \${r.status} \${r.type}\`);
@@ -67,6 +71,8 @@
                         results.push(\`\${name}: \${error.name}\`);
                     }
                 }
+                const forwarded = await fetch("${sibling("forwarded")}");
+                results.push(\`respondWith(fetch()): \${forwarded.status} "\${await forwarded.text()}"\`);
                 const passthrough = await fetch("${passthroughURL}");
                 results.push(\`no respondWith(): \${passthrough.status} "\${await passthrough.text()}"\`);
                 parent.postMessage(results, "*");
