@@ -95,25 +95,30 @@ pub extern "C" fn layout_script_content_visibility_proximity_rect(
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn layout_script_overflow_clip_rect_in_viewport(
+pub extern "C" fn layout_script_clip_to_ancestor_overflow(
     host: &DocumentHost,
     layout_node: NodeSlotId,
     viewport_mapping: FfiViewportMapping<'_>,
-    out: &mut FfiCssPixelRect,
+    visible_rect: &mut FfiCssPixelRect,
 ) -> bool {
     let viewport_mapping = viewport_mapping.resolve();
     read_rows(host, |arena| {
         if !arena.paintable_row_is_populated(layout_node) {
-            return false;
+            return true;
         }
         let Some(clip_rect) = crate::painting::visual_context::node_values::overflow_clip_rect(arena, layout_node)
         else {
+            return true;
+        };
+        let Some(intersection) = viewport_mapping.mapping().intersect_with_overflow_clip(
+            arena,
+            layout_node,
+            clip_rect,
+            (*visible_rect).into(),
+        ) else {
             return false;
         };
-        *out = viewport_mapping
-            .mapping()
-            .rect_to_viewport(arena, layout_node, clip_rect, ViewportSpace::LayoutViewport)
-            .into();
+        *visible_rect = intersection.into();
         true
     })
 }
