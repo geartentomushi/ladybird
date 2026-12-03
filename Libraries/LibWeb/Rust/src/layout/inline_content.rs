@@ -697,7 +697,9 @@ impl InlineContent {
         let mut pieces = data.inline_box_pieces;
         for piece in &mut pieces {
             assert!((piece.first_fragment_index + piece.fragment_count) as usize <= fragments.len());
-            if let Some(space) = lines[piece.line_index as usize].ink_only_hanging_space
+            if let Some(space) = lines
+                .get(piece.line_index as usize)
+                .and_then(|line| line.ink_only_hanging_space)
                 && piece
                     .fragment_indices()
                     .any(|index| fragments[index as usize].ink_only_hanging_space > CssPixels::default())
