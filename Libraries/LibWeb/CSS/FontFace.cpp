@@ -797,7 +797,7 @@ WebIDL::ExceptionOr<void> FontFaceState::set_descriptor(DescriptorID descriptor,
     if (auto font_computer = registered_font_computer(); font_computer.has_value()) {
         if (changes_matching_key)
             font_computer->register_font_face(*this);
-        else if (first_is_one_of(descriptor, DescriptorID::UnicodeRange, DescriptorID::SizeAdjust))
+        else if (first_is_one_of(descriptor, DescriptorID::UnicodeRange, DescriptorID::SizeAdjust, DescriptorID::AscentOverride, DescriptorID::DescentOverride, DescriptorID::LineGapOverride))
             font_computer->did_load_font(m_family);
     }
     return {};
@@ -811,6 +811,17 @@ void FontFaceState::apply_descriptor(DescriptorID descriptor, StyleValue const& 
         auto absolutized_value = value.absolutized(context);
         text = serialize_style_value_to_utf16(*absolutized_value);
         return absolutized_value;
+    };
+    auto metric_override = [&]() -> Optional<double> {
+        text = serialize_style_value_to_utf16(value);
+        auto computed_value = value.absolutized(computation_context());
+        if (computed_value->to_keyword() == Keyword::Normal)
+            return {};
+        if (computed_value->is_percentage())
+            return computed_value->as_percentage().percentage().as_fraction();
+        if (auto percentage = computed_value->as_calculated().resolve_percentage({}); percentage.has_value())
+            return percentage->as_fraction();
+        return {};
     };
 
     switch (descriptor) {
@@ -838,6 +849,15 @@ void FontFaceState::apply_descriptor(DescriptorID descriptor, StyleValue const& 
             m_unicode_ranges.unchecked_append(range->as_unicode_range().unicode_range());
         break;
     }
+    case DescriptorID::AscentOverride:
+        m_ascent_override = metric_override();
+        break;
+    case DescriptorID::DescentOverride:
+        m_descent_override = metric_override();
+        break;
+    case DescriptorID::LineGapOverride:
+        m_line_gap_override = metric_override();
+        break;
     case DescriptorID::SizeAdjust: {
         auto computed_value = absolutized();
         m_size_adjust = computed_value->is_percentage()

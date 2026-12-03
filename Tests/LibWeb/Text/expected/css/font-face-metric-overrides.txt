@@ -1,0 +1,10 @@
+Baseline: normal box 20px, 1lh 20px
+Ascent: normal box 28px, 1lh 28px
+Descent: normal box 28px, 1lh 28px
+Gap: normal box 28px, 1lh 28px
+Combined: normal box 80px, 1lh 80px
+Adjusted: normal box 35px, 1lh 35px
+Missing, Combined: normal box 80px, 1lh 80px
+SpaceOnly, Combined: normal box 80px, 1lh 20px
+1rlh: 80px
+1lh style query: match

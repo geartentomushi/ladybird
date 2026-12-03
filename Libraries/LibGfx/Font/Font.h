@@ -64,7 +64,7 @@ constexpr float text_shaping_resolution = 64;
 
 class Font : public AtomicRefCounted<Font> {
 public:
-    Font(NonnullRefPtr<Typeface const>, float point_width, float point_height, FontVariationSettings const variations, ShapeFeatures const& features, FontSynthesis synthesis = {});
+    Font(NonnullRefPtr<Typeface const>, float point_width, float point_height, FontVariationSettings const variations, ShapeFeatures const& features, FontSynthesis synthesis = {}, FontMetricOverrides = {});
     ~Font();
 
     u64 id() const { return m_id; }
@@ -126,6 +126,7 @@ private:
     FontVariationSettings const m_font_variation_settings;
     ShapeFeatures m_shape_features;
     FontSynthesis m_synthesis;
+    FontMetricOverrides m_metric_overrides;
     FontPixelMetrics m_pixel_metrics;
     FaceStyle m_style;
 

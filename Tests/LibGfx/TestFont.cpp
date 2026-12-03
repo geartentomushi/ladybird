@@ -98,6 +98,23 @@ static NonnullRefPtr<Gfx::Font> load_text_font(float point_size)
     return adopt_ref(*new Gfx::Font(typeface, point_size, point_size, {}, {}));
 }
 
+TEST_CASE(typeface_keeps_font_metric_overrides_per_font)
+{
+    auto typeface = MUST(Gfx::Typeface::try_load_from_mapped_file(MUST(Core::MappedFile::map(TEST_INPUT("fonts/text.ttf"sv))), 0));
+    auto normal = typeface->font(12);
+    Gfx::FontMetricOverrides overrides { .ascent = 24.0f, .descent = 0.0f };
+    auto overridden = typeface->font(12, {}, {}, {}, overrides);
+    EXPECT_NE(overridden->id(), normal->id());
+    EXPECT_EQ(typeface->font(12, {}, {}, {}, overrides)->id(), overridden->id());
+    EXPECT_EQ(overridden->pixel_metrics().ascent, 24.0f);
+    EXPECT_EQ(overridden->pixel_metrics().descent, 0.0f);
+    EXPECT_EQ(overridden->pixel_metrics().line_gap, normal->pixel_metrics().line_gap);
+
+    auto invisible = overridden->invisible_variant();
+    EXPECT_EQ(invisible->pixel_metrics().ascent, 24.0f);
+    EXPECT_EQ(invisible->pixel_metrics().descent, 0.0f);
+}
+
 // The pending faces of the tests, by number: the period each is in, and how many times each was resolved.
 static HashMap<u64, Gfx::PendingFontState> s_face_states;
 static HashMap<u64, u32> s_face_resolves;
