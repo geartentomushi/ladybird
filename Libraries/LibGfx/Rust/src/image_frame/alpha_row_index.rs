@@ -18,9 +18,42 @@ pub struct AlphaRowIndex {
     bands: Vec<RowBand>,
     runs: Vec<[u32; 2]>,
     extrema: Vec<[u32; 2]>,
+    unions: Vec<Box<[[u32; 2]]>>,
 }
 
 const EMPTY: [u32; 2] = [u32::MAX, 0];
+
+fn merge_runs(left: &[[u32; 2]], right: &[[u32; 2]]) -> Box<[[u32; 2]]> {
+    let mut left = left.iter().copied().peekable();
+    let mut right = right.iter().copied().peekable();
+    let mut merged = Vec::<[u32; 2]>::new();
+    loop {
+        let next = match (left.peek(), right.peek()) {
+            (None, None) => break,
+            (Some(_), None) => left.next(),
+            (None, Some(_)) => right.next(),
+            (Some(a), Some(b)) if a[0] <= b[0] => left.next(),
+            (Some(_), Some(_)) => right.next(),
+        };
+        let [start, end] = next.unwrap();
+        if let Some(last) = merged.last_mut()
+            && start <= last[1]
+        {
+            last[1] = last[1].max(end);
+        } else {
+            merged.push([start, end]);
+        }
+    }
+    merged.into_boxed_slice()
+}
+
+fn row_runs<'a>(bands: &[RowBand], runs: &'a [[u32; 2]], row: usize) -> &'a [[u32; 2]] {
+    let Some(band) = bands.get(row) else {
+        return &[];
+    };
+    let start = row.checked_sub(1).map_or(0, |previous| bands[previous].run_end);
+    &runs[start..band.run_end]
+}
 
 impl AlphaRowIndex {
     pub(crate) fn new(rows: usize, columns: u32, scan: impl FnOnce(&mut dyn FnMut(usize, Range<usize>))) -> Self {
@@ -74,16 +107,26 @@ impl AlphaRowIndex {
             }
             start = band.run_end;
         }
+        let mut unions = vec![Box::<[[u32; 2]]>::default(); leaves];
         for node in (1..leaves).rev() {
             let [a, b] = extrema[node * 2];
             let [c, d] = extrema[node * 2 + 1];
             extrema[node] = [a.min(c), b.max(d)];
+            let child_runs = |child: usize| {
+                if child < leaves {
+                    unions[child].as_ref()
+                } else {
+                    row_runs(&bands, &runs, child - leaves)
+                }
+            };
+            unions[node] = merge_runs(child_runs(node * 2), child_runs(node * 2 + 1));
         }
         Self {
             dimensions: [columns as usize, rows],
             bands,
             runs,
             extrema,
+            unions,
         }
     }
 
@@ -91,6 +134,8 @@ impl AlphaRowIndex {
         self.bands.capacity() * size_of::<RowBand>()
             + self.runs.capacity() * size_of::<[u32; 2]>()
             + self.extrema.capacity() * size_of::<[u32; 2]>()
+            + self.unions.capacity() * size_of::<Box<[[u32; 2]]>>()
+            + self.unions.iter().map(|runs| size_of_val(runs.as_ref())).sum::<usize>()
     }
 
     pub fn dimensions(&self) -> [usize; 2] {
@@ -172,22 +217,26 @@ impl AlphaRowIndex {
         if lo > hi || (lo >= edges[0] && hi <= edges[1]) {
             return;
         }
-        if start <= top
-            && bottom <= end
-            && ((clip_left <= left && right <= clip_right) || right <= clip_left || left >= clip_right)
-        {
+        let runs = if rows.len() == 1 {
+            row_runs(&self.bands, &self.runs, rows.start)
+        } else {
+            &self.unions[node]
+        };
+        let first = runs.partition_point(|run| scale(run[1]) + reach < clip_left);
+        let last = runs.partition_point(|run| scale(run[0]) - reach <= clip_right);
+        if first >= last {
+            return;
+        }
+        let lo = (scale(runs[first][0]) - reach).max(clip_left);
+        let hi = (scale(runs[last - 1][1]) + reach).min(clip_right);
+        if lo >= edges[0] && hi <= edges[1] {
+            return;
+        }
+        if (start <= top && bottom <= end) || rows.len() == 1 {
             edges[0] = edges[0].min(lo);
             edges[1] = edges[1].max(hi);
-        } else if rows.len() == 1 {
-            let first = rows.start.checked_sub(1).map_or(0, |row| self.bands[row].run_end);
-            let runs = &self.runs[first..self.bands[rows.start].run_end];
-            let first = runs.partition_point(|run| scale(run[1]) + reach < clip_left);
-            let last = runs.partition_point(|run| scale(run[0]) - reach <= clip_right);
-            if first < last {
-                edges[0] = edges[0].min((scale(runs[first][0]) - reach).max(clip_left));
-                edges[1] = edges[1].max((scale(runs[last - 1][1]) + reach).min(clip_right));
-            }
         } else {
+            // Rounded shoulders can visit every row within the margin band because reach varies by row.
             let mid = rows.start + rows.len() / 2;
             let boundary = self.block_start(mid.min(self.bands.len())) as f64 * query.scale[1];
             let children = [(node * 2, rows.start..mid), (node * 2 + 1, mid..rows.end)];
@@ -237,6 +286,30 @@ mod tests {
                 assert!(query.visited.get() <= 4 * rows.ilog2() as usize + 1);
                 println!("{rows} rows, band {band:?}: {} nodes visited", query.visited.get());
             }
+        }
+    }
+
+    #[test]
+    fn clipped_transparent_gap_skips_all_rows() {
+        for rows in [2048, 16384] {
+            let index = AlphaRowIndex::new(rows, 8, |visit| {
+                for row in 0..rows {
+                    visit(row, row % 2..2);
+                    visit(row, 6..8);
+                }
+            });
+            let query = Query {
+                scale: [1.0; 2],
+                clip: [3.0, 5.0],
+                band: [0.0, rows as f64],
+                margin: 0.0,
+                reversed: false,
+                visited: std::cell::Cell::new(0),
+            };
+            let mut edges = [f64::INFINITY, f64::NEG_INFINITY];
+            index.query(1, 0..rows, &query, &mut edges);
+            assert_eq!(edges, [f64::INFINITY, f64::NEG_INFINITY]);
+            assert_eq!(query.visited.get(), 1);
         }
     }
 
