@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<script src="include.js"></script>
+<style>
+    section {
+        display: flow-root;
+        width: 1000px;
+        font: 16px/20px monospace;
+    }
+    i {
+        float: left;
+        width: 1000px;
+        shape-outside: repeating-linear-gradient(to right, black 0 1px, transparent calc(0.5px + 0.5px) 2px);
+    }
+    b { display: inline-block; width: 1px; height: 20px; vertical-align: top; }
+</style>
+<script>
+    test(() => {
+        const cases = document.createDocumentFragment();
+        for (let n = 0; n < 2000; ++n) {
+            const root = document.createElement("section");
+            root.innerHTML = "<i></i><b></b>";
+            root.firstChild.style.height = `${20 + n / 64}px`;
+            cases.append(root);
+        }
+        document.body.append(cases);
+        const wrapped = Array.from(document.querySelectorAll("section")).filter(root => {
+            const box = root.getBoundingClientRect();
+            const line = root.lastChild.getBoundingClientRect();
+            return line.left - box.left === 999 && line.top === box.top;
+        }).length;
+        println(`Independent gradient floats wrapped: ${wrapped}`);
+    });
+</script>

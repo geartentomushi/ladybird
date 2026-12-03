@@ -8,10 +8,7 @@ use super::{
     CssPixelRect, CssPixels, FfiCssPixelSize, LengthPercentageRef, geometry, keyword, used_values::BoxMetricCells,
 };
 use crate::css::computed_value_types::BorderValues;
-use crate::css::style_value::{
-    BasicShapeData, RetainedStyleValueData, StyleValueData, style_value_content_hash, value_depends_on_color_scheme,
-    value_depends_on_current_color,
-};
+use crate::css::style_value::{BasicShapeData, RetainedStyleValueData, StyleValueData};
 use crate::painting::border_radii::{BorderRadii, normalize_border_radii_data};
 use crate::painting::display_list::recorder::ColorStops;
 use crate::painting::record::paint::gradient_resolution::{ResolvedGradientPaint, resolve_gradient_shape_stops};
@@ -24,8 +21,7 @@ use libgfx_rust::WindingRule;
 use libgfx_rust::image_frame::{AlphaRowIndex, ImageFrameHandle};
 use libgfx_rust::path::{Path, PathProjection};
 use std::collections::HashMap;
-use std::hash::{Hash, Hasher};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, Weak};
 
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Shape {
@@ -42,6 +38,7 @@ enum Contour {
     },
     Path {
         projection: Arc<PathProjection>,
+        is_repeating_gradient: bool,
         inline_clip_from_origin: [CssPixels; 2],
         inline_origin_from_bounds: CssPixels,
         block_origin_from_bounds: CssPixels,
@@ -89,6 +86,16 @@ impl Shape {
 
     pub(super) fn has_contour(&self) -> bool {
         self.contour.is_some()
+    }
+
+    pub(super) fn has_gradient_projection(&self) -> bool {
+        matches!(
+            self.contour.as_deref(),
+            Some(Contour::Path {
+                is_repeating_gradient: true,
+                ..
+            })
+        )
     }
 
     pub(super) fn heap_size(&self, sizer: &mut crate::heap_size::HeapSizer) -> usize {
@@ -239,33 +246,19 @@ fn arc_inset(horizontal: CssPixels, vertical: CssPixels, distance: CssPixels) ->
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::css::css_tokenizer::tokenize_for_parser;
-    use crate::css::parser::component_value::consume_a_list_of_component_values;
-    use crate::css::parser::images_gradients_parser::parse_image_property;
-    use crate::css::parser::value_parser::{ParseContext, ParseOutcome};
-    use crate::css::property_metadata::property_id;
     use crate::heap_size::HeapSizer;
 
     #[test]
     fn identical_gradient_contents_share_projection_only_within_the_same_memo_scope() {
-        let key = || {
-            let source = b"repeating-linear-gradient(to right, black 0 5px, transparent 5px 10px)";
-            let values = consume_a_list_of_component_values(tokenize_for_parser(source)).unwrap();
-            let ParseOutcome::Parsed(value) =
-                parse_image_property(&ParseContext::default(), property_id::LIST_STYLE_IMAGE, &values)
-            else {
-                panic!("expected a parsed gradient");
-            };
-            GradientContourKey {
-                gradient: ContourStyleValue(RetainedStyleValueData::from_arc(value)),
-                size: [6400, 6400],
-                threshold: 0.0_f64.to_bits(),
-                margin: 0,
-                writing_mode: 0,
-                is_left_float: true,
-                color_scheme: None,
-                current_color: None,
-            }
+        let key = || GradientContourKey {
+            geometry: GradientGeometryKey::Linear([90.0_f32, 0.0, 0.1].map(f32::to_bits)),
+            repeating: true,
+            stops: Box::new([(0.0_f32.to_bits(), 255), (1.0_f32.to_bits(), 0)]),
+            size: [6400, 6400],
+            threshold: 0.0_f64.to_bits(),
+            margin: 0,
+            writing_mode: 0,
+            is_left_float: true,
         };
         let build = || {
             let mut path = Path::default();
@@ -310,6 +303,10 @@ mod tests {
                 .unwrap();
             assert!(!Arc::ptr_eq(&first, &cold));
         });
+        let weak = Arc::downgrade(&first);
+        drop(first);
+        drop(identical);
+        assert!(weak.upgrade().is_none());
     }
     #[test]
     fn raster_retry_boundaries_apply_margin_before_rounding() {
@@ -358,6 +355,7 @@ mod tests {
             bounds: CssPixelRect::default(),
             contour: Some(Arc::new(Contour::Path {
                 projection,
+                is_repeating_gradient: false,
                 inline_clip_from_origin: [CssPixels::default(), CssPixels::from_integer(10)],
                 inline_origin_from_bounds: CssPixels::default(),
                 block_origin_from_bounds: CssPixels::default(),
@@ -521,61 +519,80 @@ fn raster_retry_boundaries(position: f64, margin: f64) -> [CssPixels; 3] {
         .map(|edge| CssPixels::nearest_value_for((edge / unit).ceil() * unit))
 }
 
-#[derive(Clone)]
-struct ContourStyleValue(RetainedStyleValueData);
-
-impl PartialEq for ContourStyleValue {
-    fn eq(&self, other: &Self) -> bool {
-        self.0 == other.0
-    }
-}
-
-impl Eq for ContourStyleValue {}
-
-impl Hash for ContourStyleValue {
-    fn hash<H: Hasher>(&self, state: &mut H) {
-        state.write_u64(style_value_content_hash(self.0.optional_data()));
-    }
-}
-
-#[derive(Clone, Eq, Hash, PartialEq)]
+#[derive(Eq, Hash, PartialEq)]
 struct GradientContourKey {
-    gradient: ContourStyleValue,
+    geometry: GradientGeometryKey,
+    repeating: bool,
+    stops: Box<[(u32, u8)]>,
     size: [i32; 2],
     threshold: u64,
     margin: i32,
     writing_mode: u8,
     is_left_float: bool,
-    color_scheme: Option<u8>,
-    current_color: Option<(u32, ContourStyleValue)>,
+}
+
+#[derive(Eq, Hash, PartialEq)]
+enum GradientGeometryKey {
+    Linear([u32; 3]),
+    Conic([u32; 3], [i32; 2]),
+    Radial([i32; 4]),
+}
+
+fn gradient_parameters(gradient: &ResolvedGradientPaint) -> (GradientGeometryKey, &ColorStops) {
+    match gradient {
+        ResolvedGradientPaint::Linear(data) => (
+            GradientGeometryKey::Linear(
+                [data.gradient_angle, data.first_stop_position, data.repeat_length].map(f32::to_bits),
+            ),
+            &data.color_stops,
+        ),
+        ResolvedGradientPaint::Conic { data, position } => (
+            GradientGeometryKey::Conic(
+                [data.start_angle, data.first_stop_position, data.repeat_length].map(f32::to_bits),
+                [position.x.raw_value(), position.y.raw_value()],
+            ),
+            &data.color_stops,
+        ),
+        ResolvedGradientPaint::Radial { data, center, size } => (
+            GradientGeometryKey::Radial([
+                center.x.raw_value(),
+                center.y.raw_value(),
+                size.width.raw_value(),
+                size.height.raw_value(),
+            ]),
+            &data.color_stops,
+        ),
+    }
 }
 
 type GradientProjection = Result<Option<Arc<PathProjection>>, OverBudget>;
-type GradientContour = Arc<OnceLock<GradientProjection>>;
-
-fn retain_value(handle: &super::ComputedStyleValueHandle) -> ContourStyleValue {
-    // SAFETY: The handle owns a live reference (or is null). Transfer a new reference to the key.
-    unsafe {
-        ContourStyleValue(RetainedStyleValueData::from_retained_optional_pointer(
-            crate::css::style_value::retain_style_value(handle.pointer.cast()),
-        ))
-    }
-}
+type GradientContour = Arc<Mutex<Weak<PathProjection>>>;
 
 #[derive(Default)]
 pub(super) struct GradientContours(Mutex<HashMap<GradientContourKey, GradientContour>>);
 
 impl GradientContours {
     fn projection(&self, key: GradientContourKey, build: impl FnOnce() -> GradientProjection) -> GradientProjection {
-        let entry = self.0.lock().unwrap().entry(key.clone()).or_default().clone();
-        let result = entry.get_or_init(build);
-        if result.is_err() {
+        let entry = {
             let mut entries = self.0.lock().unwrap();
-            if entries.get(&key).is_some_and(|cached| Arc::ptr_eq(cached, &entry)) {
-                entries.remove(&key);
+            if entries.len() == entries.capacity() {
+                entries.retain(|_, entry| Arc::strong_count(entry) > 1 || entry.lock().unwrap().strong_count() > 0);
+                if entries.len() > entries.capacity() / 2 {
+                    let additional = entries.len();
+                    entries.reserve(additional);
+                }
             }
+            entries.entry(key).or_default().clone()
+        };
+        let mut cached = entry.lock().unwrap();
+        if let Some(projection) = cached.upgrade() {
+            return Ok(Some(projection));
         }
-        result.clone()
+        let result = build()?;
+        if let Some(projection) = &result {
+            *cached = Arc::downgrade(projection);
+        }
+        Ok(result)
     }
 
     pub(super) fn clear(&mut self) {
@@ -598,6 +615,9 @@ pub(super) fn resolve_gradient_shape(
     let frame = pass.frame;
     let inline = metrics.content_inline_size();
     let block = metrics.content_block_size();
+    if inline <= CssPixels::default() || block <= CssPixels::default() {
+        return Some(Shape::empty());
+    }
     let size = frame.size_to_physical(inline, block);
     let reference = CssPixelRect::new(CssPixels::default(), CssPixels::default(), inline, block);
     let repeating_stops = match image {
@@ -606,10 +626,18 @@ pub(super) fn resolve_gradient_shape(
         StyleValueData::ConicGradient(data) if data.repeating => data.color_stop_list.as_slice(),
         _ => &[],
     };
-    let remaining_work =
-        MAX_GRADIENT_WORK.checked_sub((repeating_stops.len() as u64).saturating_mul(GRADIENT_STOP_WORK))?;
+    MAX_GRADIENT_WORK.checked_sub((repeating_stops.len() as u64).saturating_mul(GRADIENT_STOP_WORK))?;
+    let threshold = style.misc_layout().shape_image_threshold;
+    let gradient = resolve_gradient_shape_stops(*style, image, size.into());
+    let (geometry, stops) = gradient_parameters(&gradient);
+    let stop_work = if repeating_stops.is_empty() {
+        0
+    } else {
+        (stops.positions.len() as u64).saturating_mul(GRADIENT_STOP_WORK)
+    };
+    let remaining_work = MAX_GRADIENT_WORK.checked_sub(stop_work)?;
     let build_path = || {
-        gradient_path(image, style, shape_margin, size, remaining_work)
+        gradient_path(&gradient, threshold, shape_margin, size, remaining_work)
             .map(|path| path_in_frame(path, reference, frame))
     };
     if repeating_stops.is_empty() {
@@ -621,27 +649,20 @@ pub(super) fn resolve_gradient_shape(
             shape_margin,
         ));
     }
-    let uses_current_color = repeating_stops
-        .iter()
-        .map(|stop| stop.color_value())
-        .any(value_depends_on_current_color);
-    let uses_color_scheme = uses_current_color
-        || repeating_stops
-            .iter()
-            .map(|stop| stop.color_value())
-            .any(value_depends_on_color_scheme);
     let key = GradientContourKey {
-        gradient: retain_value(&style.misc_layout().shape_outside),
+        geometry,
+        repeating: stops.repeating,
+        stops: stops
+            .positions
+            .iter()
+            .zip(&stops.colors)
+            .map(|(position, color)| (position.to_bits(), color.alpha()))
+            .collect(),
         size: [inline.raw_value(), block.raw_value()],
-        threshold: style.misc_layout().shape_image_threshold.to_bits(),
+        threshold: threshold.to_bits(),
         margin: shape_margin.raw_value(),
         writing_mode: frame.writing_mode(),
         is_left_float,
-        color_scheme: uses_color_scheme.then(|| style.inherited_ui().color_scheme),
-        current_color: uses_current_color.then(|| {
-            let inherited_text = style.inherited_text();
-            (inherited_text.color, retain_value(&inherited_text.color_style_value))
-        }),
     };
     let projection = pass.gradient_contours().projection(key, || {
         let path = build_path().ok_or(OverBudget)?;
@@ -658,12 +679,13 @@ pub(super) fn resolve_gradient_shape(
         projection.ok()?,
         CssPixelRect::default(),
         margin_box,
+        true,
     ))
 }
 
 fn gradient_path(
-    image: &StyleValueData,
-    style: super::StyleValues<'_>,
+    gradient: &ResolvedGradientPaint,
+    threshold: f64,
     shape_margin: CssPixels,
     size: FfiCssPixelSize,
     remaining_work: u64,
@@ -672,9 +694,8 @@ fn gradient_path(
     let mut path = Path::default();
     if width > 0.0 && height > 0.0 {
         let corners = [[0.0, 0.0], [width, 0.0], [width, height], [0.0, height]];
-        let threshold = style.misc_layout().shape_image_threshold;
         let margin = shape_margin.to_double();
-        match resolve_gradient_shape_stops(*style, image, size.into()) {
+        match gradient {
             ResolvedGradientPaint::Linear(gradient) => {
                 let (sin, cos) = ak::math::sincos(f64::from(gradient.gradient_angle).to_radians());
                 let length = width * sin.abs() + height * cos.abs();
@@ -1285,13 +1306,14 @@ fn resolve_path_contour(
         shape_margin.to_double(),
     )
     .map(Arc::new);
-    shape_from_projection(projection, reference_rect, margin_box)
+    shape_from_projection(projection, reference_rect, margin_box, false)
 }
 
 fn shape_from_projection(
     projection: Option<Arc<PathProjection>>,
     reference_rect: CssPixelRect,
     margin_box: CssPixelRect,
+    is_repeating_gradient: bool,
 ) -> Shape {
     let Some(projection) = projection else {
         return Shape::empty();
@@ -1311,6 +1333,7 @@ fn shape_from_projection(
         bounds,
         contour: Some(Arc::new(Contour::Path {
             projection,
+            is_repeating_gradient,
             inline_clip_from_origin: [margin_box.x - reference_rect.x, margin_box.right() - reference_rect.x],
             inline_origin_from_bounds,
             block_origin_from_bounds,
