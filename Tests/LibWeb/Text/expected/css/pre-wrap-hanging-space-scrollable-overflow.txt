@@ -6,3 +6,4 @@ word: 40px scrollable overflow
 editable: 20px scrollable overflow
 not-editable: 0px scrollable overflow
 hanging space retains geometry: true
+textarea trailing caret: offset 8, scrollLeft 41px
