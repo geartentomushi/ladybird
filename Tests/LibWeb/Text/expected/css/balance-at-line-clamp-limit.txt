@@ -7,3 +7,4 @@ empty-ellipsis: 1 2 3 4 5 6 / 7 8 9 0 1 2
 intervening-block: 1 2 3 4 5 6 / 7 8 9 0 1 2
 before-break: 1 2 3 4 5 6 / 7 8 9 0 1 2
 after-break: 1 2 3 4 5 6 / 7 8 9 0 1 2
+bordered empty span: width = 4, last line before break = true
