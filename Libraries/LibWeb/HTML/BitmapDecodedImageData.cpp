@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
+#include <LibCore/EventLoop.h>
 #include <LibCore/Timer.h>
 #include <LibGC/Heap.h>
 #include <LibGC/Weak.h>
@@ -89,11 +90,26 @@ void BitmapDecodedImageData::leave_discardable_frames() const
 
 void BitmapDecodedImageData::did_decode_frame() const
 {
+    [[maybe_unused]] static bool const observing_alpha_row_indexes = [] {
+        static auto& loop = Core::EventLoop::current_weak().leak_ref();
+        Gfx::DecodedImageFrame::set_alpha_row_index_creation_observer([] {
+            static Atomic<bool> pending { false };
+            if (pending.exchange(true))
+                return;
+            if (!loop.deferred_invoke([] {
+                    pending.store(false);
+                    if (!discardable_frames().is_empty())
+                        schedule_discard_of_idle_frames(frame_idle_time_before_discard);
+                }))
+                pending.store(false);
+        });
+        return true;
+    }();
     VERIFY(m_frame.has_value());
     VERIFY(!m_discardable_frame_list_node.is_in_list());
     discardable_frames().append(const_cast<BitmapDecodedImageData&>(*this));
     s_discardable_frame_bytes += m_frame->size_in_bytes();
-    if (s_discardable_frame_bytes > discardable_frame_check_threshold)
+    if (s_discardable_frame_bytes > discardable_frame_check_threshold || m_frame->alpha_row_index_size_in_bytes() != 0)
         schedule_discard_of_idle_frames(frame_idle_time_before_discard);
 }
 
@@ -119,9 +135,6 @@ void BitmapDecodedImageData::schedule_discard_of_idle_frames(AK::Duration delay)
 
 void BitmapDecodedImageData::discard_idle_frames()
 {
-    if (s_discardable_frame_bytes <= discardable_frame_check_threshold)
-        return;
-
     // Alpha planes and row indexes can be created during layout, after the decoded frame joined the list.
     auto frame_bytes = s_discardable_frame_bytes;
     Vector<size_t> alpha_sizes;
@@ -153,11 +166,11 @@ void BitmapDecodedImageData::discard_idle_frames()
         frame_bytes -= image_data.m_frame->size_in_bytes() + alpha_sizes[index];
         image_data.discard_frame();
     }
-    if (s_discardable_frame_bytes <= discardable_frame_check_threshold)
+    if (frame_bytes <= discardable_frame_budget)
         return;
     if (has_frames_that_become_idle_later)
         schedule_discard_of_idle_frames(frame_idle_time_before_discard);
-    else if (has_held_frames || frame_bytes <= discardable_frame_budget)
+    else if (has_held_frames)
         schedule_discard_of_idle_frames(held_frame_recheck_delay);
 }
 

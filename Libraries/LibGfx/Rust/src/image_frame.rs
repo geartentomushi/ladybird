@@ -33,6 +33,7 @@ unsafe extern "C" {
     ) -> *mut c_void;
     fn ladybird_gfx_decoded_image_frame_release(frame: *mut c_void);
     fn ladybird_gfx_decoded_image_frame_transposed_alpha(frame: *const c_void) -> *const u8;
+    fn ladybird_gfx_decoded_image_frame_did_create_alpha_row_index();
     fn ladybird_gfx_decoded_image_frame_alpha_row_index_cache(
         frame: *const c_void,
         create: extern "C" fn() -> *mut c_void,
@@ -303,6 +304,9 @@ impl ImageFrameHandle {
         }));
         cache.retain(|_, index| index.strong_count() != 0);
         cache.insert((cutoff, transpose), Arc::downgrade(&index));
+        drop(cache);
+        // SAFETY: The host notification has no arguments and does not retain Rust storage.
+        unsafe { ladybird_gfx_decoded_image_frame_did_create_alpha_row_index() };
         index
     }
 
