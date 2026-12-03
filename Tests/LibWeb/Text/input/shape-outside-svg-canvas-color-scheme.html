@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<script src="include.js"></script>
+<style>
+    html { color-scheme: light; }
+    section { display: flow-root; width: 160px; font: 0/0 sans-serif; }
+    i { float: left; width: 80px; height: 40px; color-scheme: dark; }
+    b { display: inline-block; width: 1px; height: 1px; vertical-align: top; }
+</style>
+<section><i></i><b></b></section>
+<script>
+    promiseTest(async () => {
+        const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="80" height="40">
+            <style>@media (prefers-color-scheme: dark) { rect { width: 60px; fill: blue; } }</style>
+            <rect width="20" height="40" fill="red"/>
+        </svg>`;
+        const url = `data:image/svg+xml,${encodeURIComponent(svg)}`;
+        const image = new Image();
+        image.crossOrigin = "anonymous";
+        image.src = url;
+        await image.decode();
+
+        const canvas = document.createElement("canvas");
+        const context = canvas.getContext("2d");
+        const pixel = () => {
+            context.clearRect(0, 0, canvas.width, canvas.height);
+            context.drawImage(image, 0, 0);
+            return context.getImageData(0, 0, 1, 1).data.join(",");
+        };
+        println(`Canvas before: ${pixel()}`);
+
+        const section = document.querySelector("section");
+        section.firstElementChild.style.shapeOutside = `url("${url}")`;
+        const offset = () => section.lastElementChild.getBoundingClientRect().left - section.getBoundingClientRect().left;
+        await waitForCondition(() => offset() === 60, 50);
+        println(`Dark float: ${offset()}`);
+        println(`Canvas after: ${pixel()}`);
+    });
+</script>

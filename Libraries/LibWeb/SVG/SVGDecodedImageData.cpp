@@ -247,6 +247,11 @@ size_t SVGDecodedImageData::external_memory_size() const
 
 Layout::RustFFI::DocumentHost const* SVGDecodedImageData::render_at_scale(Painting::VectorImageKey const& key) const
 {
+    return render_at_scale(key, ColorSchemeLifetime::Persistent);
+}
+
+Layout::RustFFI::DocumentHost const* SVGDecodedImageData::render_at_scale(Painting::VectorImageKey const& key, ColorSchemeLifetime scheme_lifetime) const
+{
     ScopedSVGImageDocument scoped_document { *m_document, ScopedSVGImageDocument::FrameRequests::RouteToCurrentImage };
     auto& navigable = *m_document->navigable();
     auto ffi_key = Painting::vector_image_key_to_ffi(key);
@@ -271,12 +276,30 @@ Layout::RustFFI::DocumentHost const* SVGDecodedImageData::render_at_scale(Painti
 
     // `prefers-color-scheme` inside the image answers with the embedding element's used scheme, so
     // the media query has to be evaluated again whenever that differs from the last recording.
-    if (m_color_scheme != key.color_scheme) {
-        m_color_scheme = key.color_scheme;
-        m_natural_size.clear();
-        m_document->set_svg_image_color_scheme(key.color_scheme);
+    auto set_document_color_scheme = [&](Optional<CSS::PreferredColorScheme> scheme) {
+        m_document->set_svg_image_color_scheme(scheme);
         m_document->style_scope().invalidate_style_cache();
         m_document->record_style_environment_change(DOM::StyleEnvironmentChange::ColorScheme | DOM::StyleEnvironmentChange::MediaFeatures);
+    };
+    auto previous_scheme = m_document->svg_image_color_scheme();
+    Optional<CSS::PreferredColorScheme> scheme;
+    if (key.color_scheme != CSS::PreferredColorScheme::Auto)
+        scheme = key.color_scheme;
+    bool restore_scheme = scheme_lifetime == ColorSchemeLifetime::Temporary && previous_scheme != scheme;
+    Optional<CSS::SizeWithAspectRatio> previous_natural_size;
+    ScopeGuard restore_document_color_scheme = [&] {
+        if (restore_scheme) {
+            set_document_color_scheme(previous_scheme);
+            m_natural_size = move(previous_natural_size);
+        }
+    };
+    if (scheme_lifetime == ColorSchemeLifetime::Persistent)
+        m_color_scheme = key.color_scheme;
+    if (previous_scheme != scheme) {
+        if (restore_scheme)
+            previous_natural_size = move(m_natural_size);
+        m_natural_size.clear();
+        set_document_color_scheme(scheme);
     }
 
     navigable.set_viewport_size(key.css_size);
@@ -337,7 +360,7 @@ RefPtr<Gfx::Bitmap> SVGDecodedImageData::render_frame(CSSPixelSize css_size, CSS
         return nullptr;
 
     Painting::VectorImageKey key { css_size, 1, color_scheme, {} };
-    auto const* host = render_at_scale(key);
+    auto const* host = render_at_scale(key, ColorSchemeLifetime::Temporary);
     if (!host)
         return nullptr;
 

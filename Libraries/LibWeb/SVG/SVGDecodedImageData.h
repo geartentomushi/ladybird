@@ -65,6 +65,11 @@ private:
 
     CSS::SizeWithAspectRatio const& natural_size() const;
     Compositor::CompositorHost* host_compositor() const;
+    enum class ColorSchemeLifetime {
+        Persistent,
+        Temporary,
+    };
+    Layout::RustFFI::DocumentHost const* render_at_scale(Painting::VectorImageKey const&, ColorSchemeLifetime) const;
     RefPtr<Gfx::Bitmap> render_frame(CSSPixelSize, CSS::PreferredColorScheme) const;
     void did_request_frame();
     void invalidate_cached_rendering();

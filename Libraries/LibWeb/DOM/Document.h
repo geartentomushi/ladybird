@@ -811,7 +811,7 @@ public:
     // with the page's preference, and the same image can be referenced twice with different
     // answers.
     Optional<CSS::PreferredColorScheme> svg_image_color_scheme() const { return m_svg_image_color_scheme; }
-    void set_svg_image_color_scheme(CSS::PreferredColorScheme color_scheme) { m_svg_image_color_scheme = color_scheme; }
+    void set_svg_image_color_scheme(Optional<CSS::PreferredColorScheme> color_scheme) { m_svg_image_color_scheme = color_scheme; }
 
     // Whether this document of an SVG image holds content that is not SVG, which only paints in full through the
     // document's visual contexts. Such an image is drawn from a raster of the document instead of from its records.
