@@ -25,6 +25,9 @@ WPT_RERUN_ATTEMPTS = 3
 WPT_RERUN_LIMIT = 50
 WPT_RERUN_TIMEOUT = 120
 WPT_RERUN_BUDGET = 25 * 60
+WPT_KNOWN_FLAKY_FILE_TIMEOUTS = {
+    "/webrtc/RTCPeerConnection-explicit-rollback-iceGatheringState.html",
+}
 WptRerun = Callable[[str, str, float], dict[str, str]]
 SITE_BASELINE_STATUSES = {
     "success": "PASS",
@@ -223,14 +226,23 @@ def confirm_wpt_regressions(
 
 
 def classify_wpt_reruns(entry: dict, attempts: dict, baseline: Optional[bool], reason: Optional[str]) -> dict:
-    if not safe_wpt_test_id(json.loads(entry["test"])[1]):
+    subsuite, test_id, *subtests = json.loads(entry["test"])
+    if not safe_wpt_test_id(test_id):
         return unsafe_wpt_finding(entry)
     passing = PASS_STATUSES["wpt"]
     after, before = attempts["candidate"], attempts["baseline"]
     finding = {**entry, "reruns": attempts}
     if entry.get("carried") and baseline is False:
         finding["baseline_unavailable"] = True
-    if any(status in passing for status in after):
+    if (
+        not subsuite
+        and not subtests
+        and entry["after"] == "TIMEOUT"
+        and test_id in WPT_KNOWN_FLAKY_FILE_TIMEOUTS
+        and all(status in ("OK", "TIMEOUT") for status in after)
+    ):
+        finding.update(confirmation="flaky", reason="known intermittent file timeout")
+    elif any(status in passing for status in after):
         finding["confirmation"] = "flaky"
     elif any(wpt_failed(status) for status in before):
         finding["confirmation"] = "baseline-also-fails"
