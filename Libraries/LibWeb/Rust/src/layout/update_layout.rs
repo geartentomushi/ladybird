@@ -1102,6 +1102,10 @@ fn take_flown_layout_in(main_thread: &MainThread, document_host: &DocumentHost, 
     };
     // Paying the round drains its commits.
     let resized_size_container = answer.resized_size_containers().next().is_some();
+    let requested_svg_shape = answer
+        .commits
+        .iter()
+        .any(|commit| !commit.svg_shape_requests.is_empty());
     answer.pay(main_thread, document_host, read);
     if rebuilds_tree && host.reconcile_stale_list_item_counters_after_tree_build(main_thread, &answer.rebuilt_roots) {
         return false;
@@ -1116,7 +1120,7 @@ fn take_flown_layout_in(main_thread: &MainThread, document_host: &DocumentHost, 
     }
     // The style written since the round flew is the next layout update's; only container queries the layout decides
     // restyle what the round laid out.
-    !resized_size_container && !host.container_query_evaluation_is_pending(main_thread, read)
+    !requested_svg_shape && !resized_size_container && !host.container_query_evaluation_is_pending(main_thread, read)
 }
 
 fn update_layout(

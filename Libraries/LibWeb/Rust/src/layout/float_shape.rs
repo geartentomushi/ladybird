@@ -66,6 +66,13 @@ impl Contour {
 }
 
 impl Shape {
+    pub(super) fn empty() -> Self {
+        Self {
+            bounds: CssPixelRect::default(),
+            contour: None,
+        }
+    }
+
     pub(super) fn translated(&self, x: CssPixels, y: CssPixels) -> Self {
         Self {
             bounds: self.bounds.translated(x, y),
@@ -359,16 +366,12 @@ pub(super) fn resolve_raster_shape(
     frame: geometry::Frame,
 ) -> Option<Shape> {
     let size = [metrics.content_inline_size(), metrics.content_block_size()].map(CssPixels::to_double);
-    let empty = || Shape {
-        bounds: CssPixelRect::default(),
-        contour: None,
-    };
     if size.iter().any(|&extent| extent <= 0.0)
         || margin_box.width < CssPixels::default()
         || image.width() <= 0
         || image.height() <= 0
     {
-        return Some(empty());
+        return Some(Shape::empty());
     }
     let transpose = frame.is_transposed();
     // When the shared index budget is full, wrap around the float's box as for an unavailable image.

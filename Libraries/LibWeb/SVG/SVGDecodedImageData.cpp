@@ -236,8 +236,11 @@ size_t SVGDecodedImageData::external_memory_size() const
 {
     size_t size = Base::external_memory_size();
     size = JS::saturating_add_external_memory_size(size, JS::hash_map_external_memory_size(m_cached_rendered_frames));
-    for (auto const& cached_frame : m_cached_rendered_frames)
+    for (auto const& cached_frame : m_cached_rendered_frames) {
         size = JS::saturating_add_external_memory_size(size, cached_frame.value.size_in_bytes());
+        size = JS::saturating_add_external_memory_size(size, cached_frame.value.alpha_row_index_size_in_bytes());
+        size = JS::saturating_add_external_memory_size(size, cached_frame.value.transposed_alpha_size_in_bytes());
+    }
 
     return size;
 }
@@ -320,17 +323,21 @@ Compositor::CompositorHost* SVGDecodedImageData::host_compositor() const
     return page->client().compositor_host();
 }
 
-RefPtr<Gfx::Bitmap> SVGDecodedImageData::render_frame(Gfx::IntSize size) const
+RefPtr<Gfx::Bitmap> SVGDecodedImageData::render_frame(CSSPixelSize css_size) const
 {
     auto* compositor_host = host_compositor();
     if (!compositor_host)
         return nullptr;
 
+    Gfx::IntSize size {
+        static_cast<int>(ceil(css_size.width().to_double())),
+        static_cast<int>(ceil(css_size.height().to_double())),
+    };
     auto bitmap = Gfx::Bitmap::create_shareable(Gfx::BitmapFormat::BGRA8888, Gfx::AlphaType::Premultiplied, size);
     if (bitmap.is_error())
         return nullptr;
 
-    Painting::VectorImageKey key { size.to_type<CSSPixels>(), 1, m_color_scheme, {} };
+    Painting::VectorImageKey key { css_size, 1, m_color_scheme, {} };
     auto const* host = render_at_scale(key);
     if (!host)
         return nullptr;
@@ -350,6 +357,11 @@ RefPtr<Gfx::Bitmap> SVGDecodedImageData::render_frame(Gfx::IntSize size) const
 }
 
 Optional<Gfx::DecodedImageFrame> SVGDecodedImageData::current_frame(Gfx::IntSize size) const
+{
+    return rasterized_frame_at_css_size(size.to_type<CSSPixels>());
+}
+
+Optional<Gfx::DecodedImageFrame> SVGDecodedImageData::rasterized_frame_at_css_size(CSSPixelSize size) const
 {
     if (size.is_empty())
         return {};

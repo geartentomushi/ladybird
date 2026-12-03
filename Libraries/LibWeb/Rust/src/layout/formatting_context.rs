@@ -1658,6 +1658,8 @@ pub struct FfiLayoutHostCallbacks {
     /// scroll snap container.
     take_built_scroll_containers:
         extern "C" fn(*mut c_void, &crate::render_state::BegunRead, *const FfiBuiltScrollContainer, usize),
+    rasterize_svg_shapes:
+        extern "C" fn(*mut c_void, &crate::render_state::BegunRead, *const commit::FfiSvgShapeRequest, usize),
 }
 
 /// A scroll container a layout tree build gave a style, with whether it was a scroll snap
@@ -1670,6 +1672,19 @@ pub struct FfiBuiltScrollContainer {
 }
 
 impl FfiLayoutHostCallbacks {
+    pub(super) fn rasterize_svg_shapes(
+        &self,
+        _: &crate::stage::MainThread,
+        read: &crate::render_state::BegunRead,
+        requests: super::run_state::SvgShapeRequests,
+    ) {
+        if !requests.is_empty() {
+            let mut requests: Vec<_> = requests.into_values().collect();
+            requests.sort_unstable_by_key(|request| (request.content_identity, request.width_raw, request.height_raw));
+            (self.rasterize_svg_shapes)(self.context, read, requests.as_ptr(), requests.len());
+        }
+    }
+
     /// The layout host the document the entry was called for registered.
     pub(crate) fn of(main_thread: &crate::stage::MainThread) -> Self {
         main_thread
@@ -4174,6 +4189,7 @@ impl LayoutStageJob {
             messages,
             document_svg_root_natural_size,
             container_length_reads,
+            svg_shape_requests,
         } = output.host_findings;
         if let Some((root_box, natural_size)) = document_svg_root_natural_size {
             state
@@ -4184,6 +4200,7 @@ impl LayoutStageJob {
             .arena_mut()
             .note_container_bases_read_by_committed_layout(container_length_reads);
         notifications.prepend_layout_messages(messages);
+        notifications.svg_shape_requests = svg_shape_requests;
         let (arena, scratch) = state.arena_mut_and_layout_scratch();
         scratch.layout_trace.hand_back_to(&mut arena.layout_trace);
         scratch.end_layout_pass(arena);

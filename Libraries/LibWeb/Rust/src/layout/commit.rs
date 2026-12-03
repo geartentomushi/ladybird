@@ -64,11 +64,21 @@ impl FfiCommitMessage {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(C)]
+pub struct FfiSvgShapeRequest {
+    pub node: NodeSlotId,
+    pub content_identity: u64,
+    pub width_raw: i32,
+    pub height_raw: i32,
+}
+
 /// Host notifications contain no arena borrows. Dispatch them only after the
 /// mutation phase returns, since C++ can reenter Rust to read or update paint state.
 pub(crate) struct CommitNotifications {
     row_resets: Vec<PaintableRowReset>,
     messages: Vec<FfiCommitMessage>,
+    pub(super) svg_shape_requests: super::run_state::SvgShapeRequests,
     pub(super) svg_groups_needing_remeasurement: Vec<StyleNodeID>,
 }
 
@@ -109,6 +119,7 @@ impl CommitNotifications {
             reset.tell(main_thread);
         }
         host.deliver_commit_messages(main_thread, read, &self.messages);
+        host.rasterize_svg_shapes(main_thread, read, self.svg_shape_requests);
     }
 }
 
@@ -1286,6 +1297,7 @@ impl<'tree> Commit<'_, 'tree> {
         CommitNotifications {
             row_resets: self.row_reset_notifications,
             messages: self.messages,
+            svg_shape_requests: Default::default(),
             svg_groups_needing_remeasurement: self.svg_groups_needing_remeasurement,
         }
     }

@@ -33,6 +33,7 @@ public:
 
     virtual Optional<Gfx::DecodedImageFrame> default_frame(Gfx::IntSize = {}) const override;
     virtual Optional<Gfx::DecodedImageFrame> current_frame(Gfx::IntSize = {}) const override;
+    Optional<Gfx::DecodedImageFrame> rasterized_frame_at_css_size(CSSPixelSize) const;
 
     virtual Optional<CSSPixels> intrinsic_width() const override;
     virtual Optional<CSSPixels> intrinsic_height() const override;
@@ -64,12 +65,12 @@ private:
 
     CSS::SizeWithAspectRatio const& natural_size() const;
     Compositor::CompositorHost* host_compositor() const;
-    RefPtr<Gfx::Bitmap> render_frame(Gfx::IntSize) const;
+    RefPtr<Gfx::Bitmap> render_frame(CSSPixelSize) const;
     void did_request_frame();
     void invalidate_cached_rendering();
     static u64 next_vector_content_identity();
 
-    mutable HashMap<Gfx::IntSize, Gfx::DecodedImageFrame> m_cached_rendered_frames;
+    mutable HashMap<CSSPixelSize, Gfx::DecodedImageFrame> m_cached_rendered_frames;
 
     mutable CSS::PreferredColorScheme m_color_scheme { CSS::PreferredColorScheme::Auto };
 

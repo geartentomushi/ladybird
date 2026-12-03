@@ -68,7 +68,10 @@ pub(crate) struct HostFindings {
     pub(crate) messages: Vec<super::commit::FfiCommitMessage>,
     pub(crate) document_svg_root_natural_size: Option<(NodeSlotId, crate::css::style::NaturalSize)>,
     pub(crate) container_length_reads: Vec<ContainerLengthRead>,
+    pub(crate) svg_shape_requests: SvgShapeRequests,
 }
+
+pub(super) type SvgShapeRequests = crate::css::style::fast_hash::FastMap<NodeSlotId, super::commit::FfiSvgShapeRequest>;
 
 /// What a run found out besides its result, which the run that takes in its result receives with it.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -117,6 +120,7 @@ impl HostFindings {
         self.messages.is_empty()
             && self.document_svg_root_natural_size.is_none()
             && self.container_length_reads.is_empty()
+            && self.svg_shape_requests.is_empty()
     }
 
     pub(crate) fn note_container_length_dependencies(
@@ -168,6 +172,7 @@ impl HostFindings {
     }
 
     pub(crate) fn receive(&mut self, other: HostFindings) {
+        self.svg_shape_requests.extend(other.svg_shape_requests);
         for message in other.messages {
             self.note_message(message);
         }

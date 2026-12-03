@@ -1303,6 +1303,13 @@ pub(crate) struct LayoutNodeArena {
     math_layout_kinds: CowMap<NodeSlotId, super::math_formatting_context::MathLayoutKind>,
     replaced_paint_facts: Arc<crate::painting::replaced_paint_facts::ReplacedPaintFactsTable>,
     layer_image_paint_facts: Arc<crate::painting::layer_image_paint_facts::LayerImagePaintFactsTable>,
+    svg_shape_frames: HashMap<
+        NodeSlotId,
+        (
+            super::commit::FfiSvgShapeRequest,
+            Option<libgfx_rust::image_frame::ImageFrameHandle>,
+        ),
+    >,
     svg_paint_resources: crate::painting::svg_paint_resources::SvgPaintResources,
     /// The writes to `replaced_paint_facts` and `layer_image_paint_facts`.
     paint_fact_writes: u64,
@@ -1504,6 +1511,7 @@ impl LayoutNodeArena {
             math_layout_kinds: Default::default(),
             replaced_paint_facts: Default::default(),
             layer_image_paint_facts: Default::default(),
+            svg_shape_frames: Default::default(),
             svg_paint_resources: crate::painting::svg_paint_resources::SvgPaintResources::default(),
             paint_fact_writes: 0,
             next_rows_built_for_same_node: ForkVec::default(),
@@ -2010,6 +2018,7 @@ impl LayoutNodeArena {
             Arc::make_mut(&mut self.replaced_paint_facts).remove(&id);
             self.paint_fact_writes += 1;
         }
+        self.svg_shape_frames.remove(&id);
         if self.layer_image_paint_facts.contains_key(&id) {
             Arc::make_mut(&mut self.layer_image_paint_facts).remove(&id);
             self.paint_fact_writes += 1;
@@ -4977,9 +4986,37 @@ impl LayoutNodeArena {
             self.note_paint_change_for_repaint(id, RowPaintChange::DRAWING);
         }
         if shape_changed {
+            self.svg_shape_frames.remove(&id);
             self.set_needs_layout_update(id, true);
         }
         changed
+    }
+
+    pub(crate) fn svg_shape_frame(
+        &self,
+        request: super::commit::FfiSvgShapeRequest,
+    ) -> Option<Option<&libgfx_rust::image_frame::ImageFrameHandle>> {
+        let (completed, frame) = self.svg_shape_frames.get(&request.node)?;
+        (*completed == request).then_some(frame.as_ref())
+    }
+
+    pub(crate) fn set_svg_shape_frame(
+        &mut self,
+        request: super::commit::FfiSvgShapeRequest,
+        frame: Option<libgfx_rust::image_frame::ImageFrameHandle>,
+    ) {
+        use crate::painting::{host::FfiLayerImageList, image_content::ImageContent};
+        if !matches!(
+            self.layer_image_paint_facts(request.node, FfiLayerImageList::ShapeOutside, 0).map(|facts| facts.content),
+            Some(ImageContent::Vector { content_identity, .. }) if content_identity == request.content_identity
+        ) {
+            return;
+        }
+        let has_frame = frame.is_some();
+        self.svg_shape_frames.insert(request.node, (request, frame));
+        if has_frame {
+            self.set_needs_layout_update(request.node, true);
+        }
     }
 
     /// Writes `facts` onto the box `target` names, and every row sharing its DOM node, where the box paints facts of

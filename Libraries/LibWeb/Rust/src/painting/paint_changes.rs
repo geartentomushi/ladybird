@@ -96,6 +96,10 @@ pub(crate) enum PaintChange {
         entries: Vec<LayerImagePaintFactsEntry>,
         may_change_shape: bool,
     },
+    SetSvgShapeFrame {
+        request: crate::layout::commit::FfiSvgShapeRequest,
+        frame: Option<libgfx_rust::image_frame::ImageFrameHandle>,
+    },
     /// What the replaced content of the box `target` names, and of the rows sharing its DOM node, paints. A row whose
     /// facts changed paints again.
     SetReplacedPaintFacts {
@@ -136,7 +140,7 @@ impl PaintChange {
             Self::SetLayerImagePaintFacts {
                 may_change_shape: true,
                 ..
-            }
+            } | Self::SetSvgShapeFrame { .. }
         )
     }
 
@@ -236,6 +240,7 @@ impl PaintChange {
             Self::SetLayerImagePaintFacts { node, entries, .. } => {
                 arena.set_layer_image_paint_facts(node, entries);
             }
+            Self::SetSvgShapeFrame { request, frame } => arena.set_svg_shape_frame(request, frame),
             Self::SetReplacedPaintFacts { target, facts } => arena.set_replaced_paint_facts(target, facts),
             Self::SupersededReplacedPaintFacts => {}
             Self::PublishImageMapAreas { node, areas } => arena.image_map_areas_mut().publish(node, areas),
@@ -265,6 +270,19 @@ impl PaintChange {
 /// Queues `change` for the render state of `host`'s document.
 pub(crate) fn queue(host: &DocumentHost, change: PaintChange) {
     host.queue_change(ArenaChange::Paint(change));
+}
+
+/// # Safety
+///
+/// A non-null frame must point to a live decoded image frame.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn render_state_set_svg_shape_frame(
+    host: &DocumentHost,
+    request: crate::layout::commit::FfiSvgShapeRequest,
+    frame: *const std::ffi::c_void,
+) {
+    let frame = (!frame.is_null()).then(|| unsafe { libgfx_rust::image_frame::ImageFrameHandle::retain(frame) });
+    queue(host, PaintChange::SetSvgShapeFrame { request, frame });
 }
 
 #[unsafe(no_mangle)]

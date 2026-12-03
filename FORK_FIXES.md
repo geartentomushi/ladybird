@@ -148,6 +148,11 @@ Status tags:
 - **Why it existed**: Chunking relied on the default Unicode boundaries, which can keep consecutive separators together.
 - **Fix**: Add soft wrap opportunities after breakable Unicode space separators, including across inline boundaries. Keep their advances and preserve the rules for non-breaking separators.
 
+### Wrap text around SVG image alpha contours *(Active; PR pending)*
+- **Issue**: SVG `url()` images did not shape text around floats.
+- **Why it existed**: The shape code expected a decoded raster frame before layout knew the SVG viewport size.
+- **Fix**: Rasterize the SVG at the float's used image reference-box size and use the shared alpha-row index, including its memory budget. Float placement and clearance still use the margin box.
+
 ### [PR #93](https://github.com/geartentomushi/ladybird/pull/93) — Wrap text around image alpha contours *(Active)*
 - **Issue**: Image-valued `shape-outside` did not contribute a contour to float line wrapping.
 - **Why it existed**: Float layout used only shape boxes and basic shapes; decoded image alpha was not passed to layout.
