@@ -1595,6 +1595,20 @@ pub(crate) fn accumulated_relative_insets_from_inline_ancestor_chain(
     result
 }
 
+enum LineLimit {
+    Fragmentainer(FragmentainerLineLimit),
+    ClampProbe(usize),
+}
+
+impl LineLimit {
+    fn is_reached(&mut self, context: &InlineFormattingContext<'_>) -> bool {
+        match self {
+            Self::Fragmentainer(limit) => limit.is_reached(context),
+            Self::ClampProbe(limit) => context.line_data().line_boxes.len().saturating_sub(1) > *limit,
+        }
+    }
+}
+
 struct FragmentainerLineLimit {
     block_size: CssPixels,
     widows: usize,
@@ -2523,7 +2537,7 @@ impl<'context> InlineFormattingContext<'context> {
         item: &mut inline_level_iterator::Item,
         item_index: usize,
         can_break_before: bool,
-        mut line_limit: Option<&mut FragmentainerLineLimit>,
+        mut line_limit: Option<&mut LineLimit>,
         state_at_clamp_point: &mut Option<LineBuildingState<'builder, 'context>>,
     ) -> bool {
         let prepared = iterator.prepared_content();
@@ -2652,7 +2666,7 @@ impl<'context> InlineFormattingContext<'context> {
         item: &mut inline_level_iterator::Item,
         item_index: usize,
         can_break_before: bool,
-        mut line_limit: Option<&mut FragmentainerLineLimit>,
+        mut line_limit: Option<&mut LineLimit>,
         state_at_clamp_point: &mut Option<LineBuildingState<'builder, 'context>>,
     ) -> bool {
         let prepared = iterator.prepared_content();
@@ -2769,8 +2783,7 @@ impl<'context> InlineFormattingContext<'context> {
     }
 
     /// Whether text-wrap-style: balance balances the lines of this context. Lines are only balanced while finding where
-    /// they break leaves the rest of the layout alone, so not with block-level boxes among them, and not when they are
-    /// clamped or fragmented.
+    /// they break leaves the rest of the layout alone, so not with block-level boxes among them or when fragmented.
     fn can_optimize_line_breaks(
         &self,
         iterator: &inline_level_iterator::InlineLevelIterator,
@@ -2783,16 +2796,21 @@ impl<'context> InlineFormattingContext<'context> {
         {
             return false;
         }
-        if self.parent.has_line_clamp()
-            || self.run.fragmentainer.is_some()
-            || iterator.shares_items()
-            || fragmentation.is_some()
-        {
+        if self.run.fragmentainer.is_some() || iterator.shares_items() || fragmentation.is_some() {
             return false;
         }
         if !matches!(self.input.available_space.inline_size, AvailableSize::Definite(available) if available > CssPixels::default())
         {
             return false;
+        }
+        if self.parent.has_line_clamp() {
+            return wrap_style == text_wrap_style::BALANCE
+                && self.parent.floating_box_count() == 0
+                && self
+                    .parent
+                    .remaining_explicit_clamp_lines()
+                    .is_some_and(|lines| lines >= 2)
+                && iterator.items().iter().all(|item| item.type_.stays_on_lines());
         }
         // NB: Floats are laid out ahead of the lines, before the floats ahead of them are placed, so not the ones whose
         //     stretch inline size avoids those floats.
@@ -2805,6 +2823,45 @@ impl<'context> InlineFormattingContext<'context> {
                     && item.type_ == inline_level_iterator::ItemType::FloatingElement
                     && !self.style(item.node).width().is_stretch())
         })
+    }
+
+    /// Whether the unbalanced paragraph ends without losing content or showing a block ellipsis.
+    fn paragraph_fits_before_clamp(&self, iterator: &inline_level_iterator::InlineLevelIterator) -> bool {
+        let Some(remaining_lines) = self.parent.remaining_explicit_clamp_lines() else {
+            return false;
+        };
+        let state = self.state_before_finding_line_breaks();
+        let mut line_builder = line_builder::LineBuilder::new_for_finding_line_breaks(self);
+        let item_count = iterator.items().len();
+        let mut items = iterator.duplicate(0..item_count, item_count);
+        let broken = self.break_items_into_lines(
+            &mut items,
+            &mut line_builder,
+            item_count,
+            None,
+            Some(LineLimit::ClampProbe(remaining_lines)),
+            None,
+        );
+        let mut data = self.line_data_mut();
+        let mut lines = data
+            .line_boxes
+            .iter()
+            .filter(|line| line.counts_toward_widows_and_orphans())
+            .rev();
+        let fits = !broken.stopped_at_line_limit
+            && lines.next().is_some_and(|last| {
+                let line_count = lines.count() + 1;
+                let anchor = last
+                    .visible_fragments()
+                    .next_back()
+                    .map_or(self.containing_block, |fragment| fragment.layout_node);
+                line_count < remaining_lines
+                    || (line_count == remaining_lines && self.parent.line_clamp_has_future_content(anchor).is_none())
+            });
+        data.line_boxes.clear();
+        drop(data);
+        self.restore_state_after_finding_line_breaks(state);
+        fits
     }
 
     /// Lays out the floats among the items of `iterator` ahead of the lines, so that finding where the lines break
@@ -3206,7 +3263,7 @@ impl<'context> InlineFormattingContext<'context> {
         line_builder: &mut line_builder::LineBuilder<'builder, 'context>,
         item_count: usize,
         pending_resume_offset: Option<usize>,
-        line_limit: Option<FragmentainerLineLimit>,
+        line_limit: Option<LineLimit>,
         consumed_item_nodes: Option<Vec<(usize, Node)>>,
     ) -> BrokenLines<'builder, 'context> {
         self.break_items_into_lines_with_float_fitting(
@@ -3231,7 +3288,7 @@ impl<'context> InlineFormattingContext<'context> {
         line_builder: &mut line_builder::LineBuilder<'builder, 'context>,
         item_count: usize,
         mut pending_resume_offset: Option<usize>,
-        mut line_limit: Option<FragmentainerLineLimit>,
+        mut line_limit: Option<LineLimit>,
         mut consumed_item_nodes: Option<Vec<(usize, Node)>>,
         mut item_state: InlineItemRunState,
         float_fit_trial: bool,
@@ -4000,7 +4057,9 @@ impl<'context> InlineFormattingContext<'context> {
         let preceding_break = resumes_after_forced_break.then(|| iterator.items()[start_item_index - 1].node);
         iterator.skip_items(start_item_index);
         // NB: Trials to balance the lines move the start of the current line, so balance before the lines start.
-        let wrap_reductions = if optimizes_line_breaks {
+        let wrap_reductions = if optimizes_line_breaks
+            && (!self.parent.has_line_clamp() || self.paragraph_fits_before_clamp(&iterator))
+        {
             let pretty = self.style(self.containing_block).text_wrap_style() == text_wrap_style::PRETTY;
             if !pretty {
                 self.lay_out_floats_ahead_of_lines(&iterator);
@@ -4030,12 +4089,14 @@ impl<'context> InlineFormattingContext<'context> {
             .filter(|_| !self.parent.has_line_clamp())
             .and_then(|fragmentation| fragmentation.block_size)
             .filter(|_| self.fragments_lines.get())
-            .map(|block_size| FragmentainerLineLimit {
-                block_size,
-                widows: self.style(self.containing_block).widows().max(1) as usize,
-                checked_line_count: 0,
-                lines_past_end: 0,
-                minimum_line_block_size: None,
+            .map(|block_size| {
+                LineLimit::Fragmentainer(FragmentainerLineLimit {
+                    block_size,
+                    widows: self.style(self.containing_block).widows().max(1) as usize,
+                    checked_line_count: 0,
+                    lines_past_end: 0,
+                    minimum_line_block_size: None,
+                })
             });
         for (index, item) in resumed_floats {
             self.lay_out_float_on_line(

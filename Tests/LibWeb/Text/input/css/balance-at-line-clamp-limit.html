@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<meta charset="utf-8">
+<script src="../include.js"></script>
+<style>
+    @font-face {
+        font-family: Ahem;
+        src: url("../../../Ref/data/fonts/Ahem.ttf");
+    }
+    .box {
+        width: 241px;
+        font: 64px/16px Ahem;
+        overflow: hidden;
+    }
+    .two-lines { line-clamp: 2; }
+    .three-lines { line-clamp: 3; }
+    .balance { text-wrap: balance; }
+    span { font-size: 16px; }
+</style>
+<div class="box two-lines balance"><span id="exact">1 2 3 4 5 6 7 8 9 0 1 2</span></div>
+<div class="box three-lines"><div><span>First line</span></div><div class="balance"><span id="nested">1 2 3 4 5 6 7 8 9 0 1 2</span></div></div>
+<div class="box two-lines balance"><span id="truncated" data-first-line>1 2 3 4 5 6 7 8 9 0 1 2 3 4 5 6 7 8</span></div>
+<div class="box two-lines"><div class="balance"><span id="next-block" data-first-line>1 2 3 4 5 6 7 8 9 0 1 2</span></div><div><span>Clamped</span></div></div>
+<script>
+    asyncTest(async done => {
+        await document.fonts.ready;
+        for (const span of document.querySelectorAll("span[id]")) {
+            const text = span.firstChild;
+            const range = new Range();
+            const lines = new Map();
+            for (let i = 0; i < text.length; i += 2) {
+                range.setStart(text, i);
+                range.setEnd(text, i + 1);
+                const rect = range.getBoundingClientRect();
+                if (!rect.width)
+                    continue;
+                if (!lines.has(rect.top))
+                    lines.set(rect.top, []);
+                lines.get(rect.top).push(text.data[i]);
+            }
+            const visibleLines = [...lines.values()];
+            const checkedLines = span.hasAttribute("data-first-line") ? visibleLines.slice(0, 1) : visibleLines;
+            println(`${span.id}: ${checkedLines.map(line => line.join(" ")).join(" / ")}`);
+        }
+        done();
+    });
+</script>
