@@ -192,6 +192,15 @@ mod tests {
     use crate::layout::writing_mode;
 
     #[test]
+    fn raster_retry_boundaries_apply_margin_before_rounding() {
+        let unit = CssPixels::from_raw(1);
+        assert_eq!(
+            raster_retry_boundaries(unit.to_double() / 2.0, unit.to_double()),
+            [CssPixels::default(), CssPixels::default(), CssPixels::from_raw(2)]
+        );
+    }
+
+    #[test]
     fn sub_layout_unit_source_rows_are_pooled_into_each_row_they_touch() {
         let mut pool = RasterRowPool::new(5, 2);
         let clip = [0.0, 10.0];
@@ -744,15 +753,16 @@ fn resolve_raster_shape(image: &ImageFrameHandle, inputs: RasterShapeInputs) -> 
         let mut current_runs = Vec::new();
         let mut previous_runs = Vec::new();
         let mut y = 0;
+        let mut previous_boundaries = [None; 3];
         let mut add_boundary = |row| {
-            let position = source_block_position(row);
-            let position = if pool_rows {
-                CssPixels::nearest_value_for(position).to_double()
-            } else {
-                position
-            };
-            if retry_boundaries.last() != Some(&position) {
-                retry_boundaries.push(position);
+            for (previous, boundary) in previous_boundaries
+                .iter_mut()
+                .zip(raster_retry_boundaries(source_block_position(row), margin))
+            {
+                if *previous != Some(boundary) {
+                    retry_boundaries.push(boundary);
+                    *previous = Some(boundary);
+                }
             }
         };
         let mut finish_runs = |current: &mut Vec<_>, y, next| {
@@ -822,6 +832,10 @@ fn resolve_raster_shape(image: &ImageFrameHandle, inputs: RasterShapeInputs) -> 
         shape_margin,
         retry_boundaries,
     )
+}
+
+fn raster_retry_boundaries(position: f64, margin: f64) -> [CssPixels; 3] {
+    [position - margin, position, position + margin].map(CssPixels::nearest_value_for)
 }
 
 pub(super) fn resolve_gradient_shape(
@@ -1339,7 +1353,7 @@ fn resolve_path_contour_with_retry_boundaries(
     reference_rect: CssPixelRect,
     margin_box: CssPixelRect,
     shape_margin: CssPixels,
-    retry_boundaries: Vec<f64>,
+    retry_boundaries: Vec<CssPixels>,
 ) -> Shape {
     let Some(projection) = PathProjection::with_margin(
         &path,
@@ -1371,12 +1385,10 @@ fn resolve_path_contour_with_retry_boundaries(
         (offset > CssPixels::default() && offset < bounds.height).then_some(offset)
     }));
     if !retry_boundaries.is_empty() {
-        let margin = shape_margin.to_double();
         retry_boundaries_from_bounds.extend(
             retry_boundaries
                 .into_iter()
-                .flat_map(|boundary| [boundary - margin, boundary, boundary + margin])
-                .map(|boundary| CssPixels::nearest_value_for(boundary) + block_origin_from_bounds)
+                .map(|boundary| boundary + block_origin_from_bounds)
                 .filter(|offset| *offset > CssPixels::default() && *offset < bounds.height),
         );
         retry_boundaries_from_bounds.sort_unstable();
