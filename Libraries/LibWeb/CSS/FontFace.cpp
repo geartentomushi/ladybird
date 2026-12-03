@@ -803,6 +803,35 @@ WebIDL::ExceptionOr<void> FontFaceState::set_descriptor(DescriptorID descriptor,
     return {};
 }
 
+static Optional<double> resolve_metric_override(StyleValue const& value, ComputationContext const& context)
+{
+    auto computed_value = value.absolutized(context);
+    if (computed_value->to_keyword() == Keyword::Normal)
+        return {};
+    if (computed_value->is_percentage())
+        return computed_value->as_percentage().percentage().as_fraction();
+    if (auto percentage = computed_value->as_calculated().resolve_percentage({}); percentage.has_value())
+        return percentage->as_fraction();
+    return {};
+}
+
+bool FontFaceState::metric_overrides_depend_on_viewport() const
+{
+    return m_ascent_override.viewport_dependent_value || m_descent_override.viewport_dependent_value || m_line_gap_override.viewport_dependent_value;
+}
+
+FontFaceState::ResolvedMetricOverrides FontFaceState::metric_overrides(DOM::Document const* document) const
+{
+    if (!document || !metric_overrides_depend_on_viewport())
+        return { m_ascent_override.fraction, m_descent_override.fraction, m_line_gap_override.fraction };
+
+    ComputationContext context { .length_resolution_context = Length::ResolutionContext::for_document(*document) };
+    auto resolve = [&](MetricOverride const& metric) {
+        return metric.viewport_dependent_value ? resolve_metric_override(*metric.viewport_dependent_value, context) : metric.fraction;
+    };
+    return { resolve(m_ascent_override), resolve(m_descent_override), resolve(m_line_gap_override) };
+}
+
 void FontFaceState::apply_descriptor(DescriptorID descriptor, StyleValue const& value)
 {
     auto& text = m_descriptor_texts[attribute_index(descriptor)];
@@ -812,16 +841,12 @@ void FontFaceState::apply_descriptor(DescriptorID descriptor, StyleValue const& 
         text = serialize_style_value_to_utf16(*absolutized_value);
         return absolutized_value;
     };
-    auto metric_override = [&]() -> Optional<double> {
+    auto metric_override = [&]() -> MetricOverride {
         text = serialize_style_value_to_utf16(value);
-        auto computed_value = value.absolutized(computation_context());
-        if (computed_value->to_keyword() == Keyword::Normal)
-            return {};
-        if (computed_value->is_percentage())
-            return computed_value->as_percentage().percentage().as_fraction();
-        if (auto percentage = computed_value->as_calculated().resolve_percentage({}); percentage.has_value())
-            return percentage->as_fraction();
-        return {};
+        auto context = computation_context();
+        context.reset_viewport_metric_dependency_tracking();
+        auto fraction = resolve_metric_override(value, context);
+        return { fraction, context.depends_on_viewport_metrics() ? &value : nullptr };
     };
 
     switch (descriptor) {

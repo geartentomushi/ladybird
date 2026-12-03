@@ -1,0 +1,33 @@
+<!doctype html>
+<script src="../include.js"></script>
+<iframe id="frame" style="width: 400px"></iframe>
+<script>
+    promiseTest(async () => {
+        const loaded = new Promise(resolve => frame.addEventListener("load", resolve, { once: true }));
+        frame.srcdoc = `
+            <!doctype html>
+            <style>
+                @font-face {
+                    font-family: ViewportMetrics;
+                    src: url("../wpt-import/fonts/Ahem.ttf");
+                    ascent-override: calc(10vw / 100px * 100%);
+                    descent-override: 20%;
+                    line-gap-override: 0%;
+                }
+                body { font: 20px ViewportMetrics; }
+                #unit { height: 1lh; }
+            </style>
+            <div id="line">X</div>
+            <div id="unit"></div>`;
+        await loaded;
+        const document = frame.contentDocument;
+        await document.fonts.load("20px ViewportMetrics");
+        const line = document.getElementById("line");
+        const unit = document.getElementById("unit");
+        const report = () => println(`${frame.contentWindow.innerWidth}px: normal box ${line.offsetHeight}px, 1lh ${unit.offsetHeight}px`);
+        report();
+        frame.style.width = "800px";
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        report();
+    });
+</script>
