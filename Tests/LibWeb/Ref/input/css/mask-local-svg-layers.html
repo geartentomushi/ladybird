@@ -31,3 +31,13 @@
 <div class="target same-source"></div>
 <svg width="100" height="40"><rect class="target"/></svg>
 <table class="target two-sources"><tr><td></td></tr></table>
+<svg width="100" height="40">
+    <defs>
+        <mask id="full"><rect width="100" height="40" fill="white"/></mask>
+        <clipPath id="layered-clip">
+            <rect width="75" height="40" style="mask-image: url(#full), url(#left); mask-composite: intersect"/>
+            <rect x="90" width="10" height="40"/>
+        </clipPath>
+    </defs>
+    <rect width="100" height="40" fill="green" clip-path="url(#layered-clip)"/>
+</svg>

@@ -470,7 +470,9 @@ impl<O: Observer> PaintRecorder<'_, O> {
             .next()
             .is_some();
         for mask in &facts.mask_layers {
-            if mask.origin == MaskLayerOrigin::CssMaskLayers && !has_layered_svg_masks {
+            if mask.origin == MaskLayerOrigin::CssMaskLayers
+                && (walk.draws_clip_path_geometry || !has_layered_svg_masks)
+            {
                 continue;
             }
             let clip_depth = self.recorder.ambient_inline_clip_depth();
