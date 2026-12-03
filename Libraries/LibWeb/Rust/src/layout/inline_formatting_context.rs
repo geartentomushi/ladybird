@@ -3364,16 +3364,23 @@ impl<'context> InlineFormattingContext<'context> {
                     });
                 }
             }
-            let Some(mut item) = iterator.next() else {
-                break;
-            };
             if line_limit
                 .as_ref()
                 .is_some_and(|limit| limit.clamp_probe_is_past_budget(self))
             {
-                stopped_at_line_limit = true;
+                // A terminal forced break can leave an unused line. Empty-inline struts alone do not keep it;
+                // nonzero inline edges are represented in the items.
+                stopped_at_line_limit = iterator.items().iter().any(|item| {
+                    !(item.is_collapsible_whitespace
+                        || item.type_ == inline_level_iterator::ItemType::AbsolutelyPositionedElement)
+                        || item.carries_inline_box_edges()
+                        || item.bidi_inline_box_edges.is_some()
+                });
                 break;
             }
+            let Some(mut item) = iterator.next() else {
+                break;
+            };
             let item_index = item_count - iterator.items().len() - 1;
             if let Some(consumed_item_nodes) = consumed_item_nodes.as_mut() {
                 consumed_item_nodes.push((item_index, item.node));
@@ -3900,31 +3907,27 @@ impl<'context> InlineFormattingContext<'context> {
                 }
             }
         }
-        if iterator.items().is_empty() {
-            if line_limit
+        if iterator.items().is_empty()
+            && !line_limit
                 .as_ref()
                 .is_some_and(|limit| limit.clamp_probe_is_past_budget(self))
-            {
-                // A terminal forced break leaves an unused line unless empty inline boxes follow it.
-                stopped_at_line_limit |= iterator.empty_inline_boxes_after_last_item().next().is_some();
-            } else {
-                for empty_box in iterator.empty_inline_boxes_after_last_item() {
-                    line_builder.add_strut_of_empty_inline_box(
-                        empty_box.node,
-                        item_state.leading_margin
-                            + item_state.leading_border
-                            + item_state.leading_padding
-                            + empty_box.leading_edges,
-                    );
-                }
-                line_builder.append_start_edges_of_collapsed_whitespace(
-                    item_state.collapsed_whitespace_node,
-                    item_state.leading_margin,
-                    item_state.leading_border,
-                    item_state.leading_padding,
+        {
+            for empty_box in iterator.empty_inline_boxes_after_last_item() {
+                line_builder.add_strut_of_empty_inline_box(
+                    empty_box.node,
+                    item_state.leading_margin
+                        + item_state.leading_border
+                        + item_state.leading_padding
+                        + empty_box.leading_edges,
                 );
-                line_builder.keep_line_of_collapsed_whitespace_edges();
             }
+            line_builder.append_start_edges_of_collapsed_whitespace(
+                item_state.collapsed_whitespace_node,
+                item_state.leading_margin,
+                item_state.leading_border,
+                item_state.leading_padding,
+            );
+            line_builder.keep_line_of_collapsed_whitespace_edges();
         }
         BrokenLines {
             absolute_boxes,
