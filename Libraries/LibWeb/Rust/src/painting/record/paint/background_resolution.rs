@@ -654,7 +654,7 @@ fn resolve_layers<'a, O: Observer>(
             && let crate::painting::image_content::ImageContent::Vector { content_identity, .. } = facts.content
         {
             let mask_target = crate::painting::paintable_geometry::committed_svg_geometry(recorder.source, paintable)
-                .map_or(border_rect, |geometry| css_pixel_rect_of(geometry.object_bounding_box));
+                .map_or(border_rect, |geometry| css_pixel_rect_of(geometry.stroke_bounding_box));
             resolved_layers.push(ResolvedBackgroundLayer {
                 image: Some(image),
                 mask_resource: None,

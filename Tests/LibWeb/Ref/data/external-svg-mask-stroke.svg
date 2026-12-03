@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg">
+    <mask id="stroke" x="-50%" y="-100%" width="200%" height="300%" maskContentUnits="objectBoundingBox">
+        <rect x="-.5" y="-1" width="2" height="3" fill="white"/>
+    </mask>
+</svg>
