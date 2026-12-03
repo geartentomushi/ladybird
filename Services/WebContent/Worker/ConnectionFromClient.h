@@ -61,6 +61,7 @@ public:
     ErrorOr<NonnullOwnPtr<IPC::Transport>> request_image_decoder_transport();
 
     void run_service_worker_lifecycle_step(Web::HTML::ServiceWorkerLifecycleStep, u64 request_id);
+    void dispatch_service_worker_fetch_event(NonnullRefPtr<Web::Fetch::Infrastructure::Request>, String client_id, u64 request_id);
 
     void rtc_transform_init(u64 transform_id, Web::HTML::SerializedTransferRecord options_record);
     void rtc_transform_teardown(u64 transform_id);
@@ -104,6 +105,7 @@ private:
     HashMap<u64, Web::HTML::SerializedTransferRecord> m_pending_transform_inits;
     Vector<Web::HTML::ServiceWorkerLifecycleStep> m_pending_service_worker_lifecycle_steps;
     Vector<u64> m_pending_service_worker_lifecycle_step_ids;
+    Vector<Function<void()>> m_pending_service_worker_fetch_events;
 
     void run_transform_init(u64 transform_id, Web::HTML::SerializedTransferRecord options_record);
     void begin_closing();

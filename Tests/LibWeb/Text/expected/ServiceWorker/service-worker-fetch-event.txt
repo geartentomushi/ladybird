@@ -1,0 +1,13 @@
+FetchEvent outside a service worker: ReferenceError
+uncontrolled page's fetch intercepted: false
+controller: ServiceWorker activated
+intercepted: 201 Made Up worker "GET ?q=1 from a client"
+respondWith() a promise: "after a timeout"
+respondWith() twice: "first, then respondWith() throws InvalidStateError"
+rejected: TypeError
+not-a-response: TypeError
+used-body: TypeError
+canceled: TypeError
+respondWith(fetch()): 200 "from the network"
+opaque image from respondWith(): 7x3
+no respondWith(): 200 "from the network"

@@ -20,6 +20,7 @@
 #include <LibWeb/HTML/StructuredSerialize.h>
 #include <LibWeb/Page/Page.h>
 #include <LibWeb/Page/RenderingStats.h>
+#include <LibWeb/ServiceWorker/ServiceWorkerRecord.h>
 #include <LibWeb/WebDriver/BiDi/Network.h>
 #include <LibWeb/WebIDL/DOMException.h>
 
@@ -158,6 +159,13 @@ void FetchController::resolve_redirect(Engine::Command::ResolveRedirect::Resolut
         .resolution = move(resolution),
     };
     m_started_fetch->fetch_executor->post(move(resolve));
+}
+
+void FetchController::resolve_service_worker_fetch(RefPtr<Fetch::Infrastructure::Response> response)
+{
+    if (!m_started_fetch.has_value())
+        return;
+    m_started_fetch->fetch_executor->post(Engine::Command::ServiceWorkerFetchResolved { .fetch_id = m_started_fetch->fetch_id, .response = move(response) });
 }
 
 void FetchController::resolve_network_interception(Engine::ContinuationId continuation_id, Engine::NetworkDecision decision)

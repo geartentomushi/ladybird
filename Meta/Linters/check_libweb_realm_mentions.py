@@ -112,10 +112,10 @@ ALLOWED_REALM_MENTIONS = {
         "Rust TimeEvent creates it in a given realm",
     ),
     "ServiceWorker": (
-        14,
-        55,
+        16,
+        64,
         "service worker jobs, caches, and container promises still materialize results in selected realms; "
-        "ExtendableEvent and ExtendableMessageEvent operate in the service worker's realm; "
+        "ExtendableEvent, ExtendableMessageEvent and FetchEvent operate in the service worker's realm; "
         "ServiceWorker::post_message and ServiceWorkerRegistration::unregister use the caller's realm",
     ),
     "StorageAPI": (2, 3, "the C++ glue of the Rust StorageManager creates one in a realm"),

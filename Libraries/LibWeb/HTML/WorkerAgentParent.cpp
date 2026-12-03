@@ -234,6 +234,36 @@ void WorkerAgentParent::fail_pending_service_worker_lifecycle_steps()
         entry.value->function()(false);
 }
 
+void WorkerAgentParent::did_finish_service_worker_fetch_event(WorkerAgentOwnerToken owner_token, u64 request_id, RefPtr<Fetch::Infrastructure::Response> response)
+{
+    auto parent = worker_agent_parents().find(owner_token);
+    if (parent == worker_agent_parents().end())
+        return;
+    auto on_response = parent->value->m_pending_service_worker_fetch_events.take(request_id);
+    if (on_response.has_value())
+        on_response.value()->function()(move(response));
+}
+
+void WorkerAgentParent::dispatch_service_worker_fetch_event(NonnullRefPtr<Fetch::Infrastructure::Request> request, String client_id, GC::Ref<GC::Function<void(RefPtr<Fetch::Infrastructure::Response>)>> on_response)
+{
+    VERIFY(m_agent_type == AgentType::ServiceWorker);
+    if (!m_dedicated_worker_thread_link) {
+        on_response->function()(nullptr);
+        return;
+    }
+    auto request_id = m_next_service_worker_fetch_event_id++;
+    m_pending_service_worker_fetch_events.set(request_id, on_response);
+    m_dedicated_worker_thread_link->dispatch_service_worker_fetch_event(move(request), move(client_id), request_id);
+}
+
+// NB: Fetches the service worker can no longer answer go on to the network.
+void WorkerAgentParent::fall_back_pending_service_worker_fetch_events()
+{
+    auto pending_events = move(m_pending_service_worker_fetch_events);
+    for (auto& entry : pending_events)
+        entry.value->function()(nullptr);
+}
+
 void WorkerAgentParent::terminate()
 {
     if (auto dedicated_worker_thread_link = m_dedicated_worker_thread_link) {
@@ -258,6 +288,7 @@ void WorkerAgentParent::forget_agent()
     worker_agent_parents().remove(m_owner_token);
     m_outside_settings->remove_owned_worker_agent(*this);
     fail_pending_service_worker_lifecycle_steps();
+    fall_back_pending_service_worker_fetch_events();
 }
 
 void WorkerAgentParent::dispatch_error_event()
@@ -339,6 +370,8 @@ void WorkerAgentParent::visit_edges(Cell::Visitor& visitor)
     visitor.visit(m_outside_settings);
     visitor.visit(m_worker_event_target);
     for (auto& entry : m_pending_service_worker_lifecycle_steps)
+        visitor.visit(entry.value);
+    for (auto& entry : m_pending_service_worker_fetch_events)
         visitor.visit(entry.value);
 }
 

@@ -17,6 +17,7 @@
 #include <LibWeb/HTML/Scripting/Environments.h>
 #include <LibWeb/HTML/Scripting/TemporaryExecutionContext.h>
 #include <LibWeb/Page/Page.h>
+#include <LibWeb/ServiceWorker/HandleFetch.h>
 #include <LibWeb/WebDriver/BiDi/Network.h>
 #include <LibWeb/WebIDL/DOMException.h>
 
@@ -184,6 +185,9 @@ void FetchEventSink::handle_event(Engine::EngineEvent event)
             if (!activity.cors_preflight_id.has_value())
                 controller->set_observed_request(activity.request);
             WebDriver::BiDi::receive_network_activity(controller, activity);
+        },
+        [&](Engine::Event::HandleFetch& handle_fetch) {
+            ServiceWorker::handle_fetch(controller, move(handle_fetch.request));
         },
         [&](Engine::Event::ViolationReport const& report) {
             ContentSecurityPolicy::report_a_violation_of_a_request(controller->realm(), report.violation);

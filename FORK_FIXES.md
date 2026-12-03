@@ -89,6 +89,11 @@ Status tags:
 - **Why it existed**: The `Clients` interface and `claim()` algorithm were missing from `LibWeb/ServiceWorker`.
 - **Fix**: Added `Clients` on `ServiceWorkerGlobalScope` and implemented `clients.claim()`.
 
+### [PR #116](https://github.com/geartentomushi/ladybird/pull/116) — Intercept fetches of controlled pages with `FetchEvent` *(Active)*
+- **Issue**: A service worker could not answer a page's requests (offline pages, cached assets), and `navigator.serviceWorker.controller` was always `null` even on pages the worker controls.
+- **Why it existed**: Fetches never went to the service worker; `FetchEvent` and the "handle fetch" step were missing, and pages were never linked to their active worker.
+- **Fix**: Pages in a registration's scope now get its active worker as `controller`, and their subresource fetches are sent to the worker as a `FetchEvent`; a `respondWith()` answer is used, otherwise the request goes to the network as before.
+
 ---
 
 ## Layout & Rendering

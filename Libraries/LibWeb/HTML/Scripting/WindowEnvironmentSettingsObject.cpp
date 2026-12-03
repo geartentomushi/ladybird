@@ -14,6 +14,8 @@
 #include <LibWeb/HTML/Scripting/Environments.h>
 #include <LibWeb/HTML/Scripting/WindowEnvironmentSettingsObject.h>
 #include <LibWeb/HTML/Window.h>
+#include <LibWeb/ServiceWorker/Registration.h>
+#include <LibWeb/StorageAPI/StorageKey.h>
 #include <LibWebCommon/HTML/CrossOrigin/OpenerPolicy.h>
 
 namespace Web::HTML {
@@ -54,11 +56,11 @@ void WindowEnvironmentSettingsObject::setup(Page& page, URL::URL const& creation
 
     // 4. If reservedEnvironment is non-null, then:
     if (reserved_environment) {
-        // FIXME:    1. Set settings object's id to reservedEnvironment's id,
-        //              target browsing context to reservedEnvironment's target browsing context,
-        //              and active service worker to reservedEnvironment's active service worker.
+        // 1. Set settings object's id to reservedEnvironment's id, target browsing context to reservedEnvironment's
+        //    target browsing context, and active service worker to reservedEnvironment's active service worker.
         settings_object->id = reserved_environment->id;
         settings_object->target_browsing_context = reserved_environment->target_browsing_context;
+        settings_object->active_service_worker = reserved_environment->active_service_worker;
 
         // 2. Set reservedEnvironment's id to the empty string.
         reserved_environment->id = {};
@@ -70,7 +72,7 @@ void WindowEnvironmentSettingsObject::setup(Page& page, URL::URL const& creation
         // AD-HOC: An id the UI process already learned stands in for the new unique opaque string.
         settings_object->id = environment_id.has_value() ? environment_id.release_value() : EnvironmentId::generate();
         settings_object->target_browsing_context = nullptr;
-        // FIXME: Set settings object's active service worker to null.
+        settings_object->active_service_worker = nullptr;
     }
 
     // 6. Set settings object's creation URL to creationURL,
@@ -79,6 +81,19 @@ void WindowEnvironmentSettingsObject::setup(Page& page, URL::URL const& creation
     settings_object->creation_url = creation_url;
     settings_object->top_level_creation_url = move(top_level_creation_url);
     settings_object->top_level_origin = move(top_level_origin);
+
+    // AD-HOC: Navigations do not run handle fetch yet, which is where a client normally gets its active service worker.
+    //         Until they do, a new environment whose creation URL matches a registration with an active worker is
+    //         controlled by that worker, as the navigation's reserved client would have been.
+    if (!settings_object->active_service_worker) {
+        if (auto storage_key = StorageAPI::obtain_a_storage_key(creation_url.origin()); storage_key.has_value()) {
+            if (auto registration = ServiceWorker::Registration::match(*storage_key, creation_url); registration.has_value()) {
+                auto* active_worker = registration->active_worker();
+                if (active_worker && (active_worker->state == ServiceWorker::ServiceWorkerState::Activating || active_worker->state == ServiceWorker::ServiceWorkerState::Activated))
+                    settings_object->active_service_worker = active_worker;
+            }
+        }
+    }
 
     // 7. Set realm's [[HostDefined]] field to settings object.
     // Non-Standard: We store the ESO next to the web intrinsics in a custom HostDefined object

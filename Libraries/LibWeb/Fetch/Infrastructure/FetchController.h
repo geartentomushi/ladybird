@@ -28,6 +28,7 @@
 #include <LibWeb/Forward.h>
 #include <LibWeb/HTML/EventLoop/Task.h>
 #include <LibWeb/HTML/StructuredSerializeTypes.h>
+#include <LibWeb/ServiceWorker/ServiceWorkerRecord.h>
 
 namespace Web::Fetch::Infrastructure {
 
@@ -92,6 +93,18 @@ public:
     // AD-HOC: Whether the preload whose response the fetch consumes reports its own timing to Resource Timing.
     [[nodiscard]] bool preload_reports_timing() const { return m_preload_reports_timing; }
     void set_preload_reports_timing(bool preload_reports_timing) { m_preload_reports_timing = preload_reports_timing; }
+
+    // The active service worker of the request's client, which runs handle fetch for the fetch's request.
+    [[nodiscard]] RefPtr<ServiceWorker::ServiceWorkerRecord> const& service_worker_to_handle_fetch() const { return m_service_worker_to_handle_fetch; }
+    [[nodiscard]] String const& service_worker_client_id() const { return m_service_worker_client_id; }
+    void set_service_worker_to_handle_fetch(RefPtr<ServiceWorker::ServiceWorkerRecord> worker, String client_id)
+    {
+        m_service_worker_to_handle_fetch = move(worker);
+        m_service_worker_client_id = move(client_id);
+    }
+    // Resumes HTTP fetch with the response of the service worker that handled the fetch, or null to fetch from the
+    // network.
+    void resolve_service_worker_fetch(RefPtr<Fetch::Infrastructure::Response>);
 
     // The network observation of the request the controller's fetch params were created with.
     [[nodiscard]] RefPtr<NetworkObservation> const& network_observation() const { return m_network_observation; }
@@ -200,6 +213,8 @@ private:
 
     bool m_is_keepalive { false };
     bool m_preload_reports_timing { false };
+    RefPtr<ServiceWorker::ServiceWorkerRecord> m_service_worker_to_handle_fetch;
+    String m_service_worker_client_id;
 
     struct StartedFetch {
         Engine::FetchId fetch_id;

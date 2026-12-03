@@ -1032,6 +1032,9 @@ class Selection;
 
 namespace Web::ServiceWorker {
 
+using ServiceWorkerState = Bindings::ServiceWorkerState;
+using ServiceWorkerUpdateViaCache = Bindings::ServiceWorkerUpdateViaCache;
+using WorkerType = Bindings::WorkerType;
 class Cache;
 class CacheStorage;
 class Clients;
@@ -1040,11 +1043,8 @@ class ExtendableMessageEvent;
 class ServiceWorker;
 class ServiceWorkerContainer;
 class ServiceWorkerGlobalScope;
+struct ServiceWorkerRecord;
 class ServiceWorkerRegistration;
-
-using ServiceWorkerState = Bindings::ServiceWorkerState;
-using ServiceWorkerUpdateViaCache = Bindings::ServiceWorkerUpdateViaCache;
-using WorkerType = Bindings::WorkerType;
 
 }
 

@@ -19,6 +19,7 @@
 #include <LibFetch/Fetch/Infrastructure/HTTP/Responses.h>
 #include <LibGC/HoldsNoCellEdges.h>
 #include <LibWebCommon/FileAPI/SerializedBlobURLEntry.h>
+#include <LibWebCommon/HighResolutionTime/DOMHighResTimeStamp.h>
 #include <LibWebCommon/Loader/LoaderConfigSnapshot.h>
 #include <LibWebCommon/Page/PageId.h>
 
@@ -61,6 +62,21 @@ public:
     [[nodiscard]] PreloadedResponseCandidate& preloaded_response_candidate() { return m_preloaded_response_candidate; }
     [[nodiscard]] PreloadedResponseCandidate const& preloaded_response_candidate() const { return m_preloaded_response_candidate; }
     void set_preloaded_response_candidate(PreloadedResponseCandidate preloaded_response_candidate) const { m_preloaded_response_candidate = move(preloaded_response_candidate); }
+
+    // AD-HOC: Whether HTTP fetch runs handle fetch for the request, which the agent that started the fetch decides as
+    //         it starts, since only that agent knows the active service worker of the request's client.
+    [[nodiscard]] bool has_service_worker_to_handle_fetch() const { return m_has_service_worker_to_handle_fetch; }
+    void set_has_service_worker_to_handle_fetch(bool value) const { m_has_service_worker_to_handle_fetch = value; }
+
+    // AD-HOC: The response of the service worker that handled the request, which HTTP fetch takes once it has waited
+    //         for the service worker, and the time it started that wait.
+    [[nodiscard]] RefPtr<Response> take_service_worker_response() const { return move(m_service_worker_response); }
+    [[nodiscard]] HighResolutionTime::DOMHighResTimeStamp service_worker_start_time() const { return m_service_worker_start_time; }
+    void set_service_worker_response(NonnullRefPtr<Response> response, HighResolutionTime::DOMHighResTimeStamp start_time) const
+    {
+        m_service_worker_response = move(response);
+        m_service_worker_start_time = start_time;
+    }
 
     [[nodiscard]] bool is_aborted() const;
     [[nodiscard]] bool is_canceled() const;
@@ -128,6 +144,10 @@ private:
 
     // Non-spec process integration: a navigation response is retained while the UI process selects its document host.
     bool m_has_response_body_transfer_lease { false };
+
+    mutable bool m_has_service_worker_to_handle_fetch { false };
+    mutable RefPtr<Response> m_service_worker_response;
+    mutable HighResolutionTime::DOMHighResTimeStamp m_service_worker_start_time { 0 };
 
     // The blob URL entry of the request's URL, when that is a blob: URL, as it was when the fetch started.
     Optional<FileAPI::SerializedBlobURLEntry> m_blob_url_entry;
