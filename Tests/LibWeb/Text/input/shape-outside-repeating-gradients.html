@@ -44,7 +44,9 @@
             const line = corner.section.lastChild.cloneNode();
             corner.section.lastChild.before(line, document.createElement("br"));
         }
-        println(`Corner-crossing radial ring: ${offset(corner)}`);
+        const cornerLeft = corner.section.getBoundingClientRect().left;
+        const cornerLines = [...corner.section.querySelectorAll("b")];
+        println(`Corner-crossing radial ring: ${cornerLines[0].getBoundingClientRect().left - cornerLeft}, ${offset(corner)}`);
         const conic = shape("repeating-conic-gradient(at top center, black 0deg 90deg, transparent 90deg 180deg)");
         println(`Conic repeated sector: ${offset(conic)}`);
 

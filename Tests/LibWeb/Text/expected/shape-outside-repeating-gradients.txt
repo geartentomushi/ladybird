@@ -3,7 +3,7 @@ Linear with margin: 73.25
 Linear threshold: 90
 Radial beyond 100%: 45
 Clipped radial ring: 0, 100
-Corner-crossing radial ring: 20
+Corner-crossing radial ring: 20, 0
 Conic repeated sector: 50
 Conic top center, left: 50, 50
 Conic top center, right: 50, 50
