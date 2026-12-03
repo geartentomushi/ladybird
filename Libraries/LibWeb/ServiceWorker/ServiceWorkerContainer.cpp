@@ -445,7 +445,7 @@ void ServiceWorkerContainer::start_messages()
     if (m_message_queue_enabled)
         return;
     m_message_queue_enabled = true;
-    auto pending_messages = exchange(m_pending_messages, {});
+    GC::RootVector pending_messages { exchange(m_pending_messages, {}) };
     for (auto& task : pending_messages)
         HTML::queue_global_task(HTML::Task::Source::PostedMessage, m_service_worker_client->global_object(), task);
 }
