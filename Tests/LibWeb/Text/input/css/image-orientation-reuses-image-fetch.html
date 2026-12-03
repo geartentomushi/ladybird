@@ -65,6 +65,41 @@
         await waitForImages();
         println(`In-flight opaque image: ${size(opaque)}, requests=${await requestCount(pendingImage)}`);
 
+        const referrerImage = await server.createEcho("GET", "/referrer-image.jxl", imageOptions);
+        async function loadStylesheet(path, orientation) {
+            const url = await server.createEcho("GET", path, {
+                status: 200,
+                headers: { "Content-Type": "text/css" },
+                body: `#stylesheet { content: url("${referrerImage}" cross-origin(anonymous)); image-orientation: ${orientation}; }`,
+            });
+            const link = document.createElement("link");
+            link.rel = "stylesheet";
+            link.href = url;
+            const loaded = new Promise(resolve => link.onload = resolve);
+            document.head.append(link);
+            await loaded;
+            await waitForImages();
+            return { link, url };
+        }
+
+        const stylesheetImage = document.createElement("div");
+        stylesheetImage.id = "stylesheet";
+        stylesheetImage.style.display = "inline-block";
+        document.body.append(stylesheetImage);
+        const firstSheet = await loadStylesheet("/first.css", "from-image");
+        firstSheet.link.remove();
+        const secondSheet = await loadStylesheet("/second.css", "none");
+        const headers = await (await fetch(server.recordedRequestHeadersURL(referrerImage))).json();
+        println(`Different stylesheet referrer: ${headers["Referer"]?.[0] === secondSheet.url}`);
+
+        const failedImage = await server.createEcho("GET", "/failed-image.jxl", { ...imageOptions, status: 404 });
+        same.style.imageOrientation = "from-image";
+        same.style.setProperty("--image", `url("${failedImage}")`);
+        await waitForImages();
+        same.style.imageOrientation = "none";
+        await waitForImages();
+        println(`Failed image requests: ${await requestCount(failedImage)}`);
+
         const policyImage = await server.createEcho("GET", "/policy-image.jxl", imageOptions);
         same.style.imageOrientation = "from-image";
         same.style.setProperty("--image", `url("${policyImage}")`);
