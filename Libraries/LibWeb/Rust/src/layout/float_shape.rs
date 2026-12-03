@@ -284,7 +284,6 @@ mod tests {
 struct RasterContour {
     index: Arc<AlphaRowIndex>,
     size: [f64; 2],
-    scale: [f64; 2],
     reversed: [bool; 2],
     clip: [f64; 2],
     margin: CssPixels,
@@ -295,7 +294,6 @@ impl PartialEq for RasterContour {
     fn eq(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.index, &other.index)
             && self.size == other.size
-            && self.scale == other.scale
             && self.reversed == other.reversed
             && self.clip == other.clip
             && self.margin == other.margin
@@ -315,7 +313,7 @@ impl RasterContour {
         let band = if self.reversed[1] { reverse(band, 1) } else { band };
         let edges = self
             .index
-            .inline_edges(self.scale, clip, band, self.margin.to_double(), self.reversed[1])?;
+            .inline_edges(self.size, clip, band, self.margin.to_double(), self.reversed[1])?;
         let edges = if self.reversed[0] { reverse(edges, 0) } else { edges };
         Some(edges.map(|edge| CssPixels::nearest_value_for(edge) + self.origin_from_bounds[0]))
     }
@@ -324,12 +322,7 @@ impl RasterContour {
         let count = self.index.boundary_count();
         let boundary_at = |index, shift| {
             let source = if self.reversed[1] { count - 1 - index } else { index };
-            let position = self.index.boundary(source) as f64 * self.scale[1];
-            let position = if self.reversed[1] {
-                self.size[1] - position
-            } else {
-                position
-            };
+            let position = self.block_edge(self.index.boundary(source));
             raster_retry_boundaries(position, self.margin.to_double())[shift] + self.origin_from_bounds[1]
         };
         (0..3)
@@ -346,6 +339,15 @@ impl RasterContour {
                 (first < count).then(|| boundary_at(first, shift))
             })
             .min()
+    }
+
+    fn block_edge(&self, source: usize) -> f64 {
+        let row = if self.reversed[1] {
+            self.index.dimensions()[1] - source
+        } else {
+            source
+        };
+        self.index.block_edge(row, self.size[1])
     }
 }
 
@@ -371,8 +373,6 @@ pub(super) fn resolve_raster_shape(
     }
     let transpose = frame.is_transposed();
     let index = image.alpha_row_index(threshold, transpose);
-    let dimensions = index.dimensions();
-    let scale = std::array::from_fn(|axis| size[axis] / dimensions[axis] as f64);
     let reversed = [
         transpose && frame.horizontal_axis_is_reversed(),
         transpose && frame.vertical_axis_is_reversed(),
@@ -381,7 +381,6 @@ pub(super) fn resolve_raster_shape(
     let mut raster = RasterContour {
         index,
         size,
-        scale,
         reversed,
         clip,
         margin: shape_margin,
@@ -391,12 +390,8 @@ pub(super) fn resolve_raster_shape(
         .index
         .bounds()
         .and_then(|(_, block)| {
-            let [top, bottom] = block.map(|row| row as f64 * scale[1]);
-            let [top, bottom] = if reversed[1] {
-                [size[1] - bottom, size[1] - top]
-            } else {
-                [top, bottom]
-            };
+            let [top, bottom] = if reversed[1] { [block[1], block[0]] } else { block };
+            let [top, bottom] = [top, bottom].map(|row| raster.block_edge(row));
             let unit = CssPixels::from_raw(1).to_double();
             let top = ((top - shape_margin.to_double()) / unit).floor() * unit;
             let bottom = ((bottom + shape_margin.to_double()) / unit).ceil() * unit;

@@ -168,9 +168,13 @@ impl AlphaRowIndex {
         band.checked_sub(1).map_or(0, |previous| self.bands[previous].end)
     }
 
+    pub fn block_edge(&self, row: usize, block_extent: f64) -> f64 {
+        row as f64 * block_extent / self.dimensions[1] as f64
+    }
+
     pub fn inline_edges(
         &self,
-        scale: [f64; 2],
+        size: [f64; 2],
         clip: [f64; 2],
         band: [f64; 2],
         margin: f64,
@@ -181,7 +185,8 @@ impl AlphaRowIndex {
             1,
             0..self.extrema.len() / 2,
             &Query {
-                scale,
+                inline_scale: size[0] / self.dimensions[0] as f64,
+                block_extent: size[1],
                 clip,
                 band,
                 margin,
@@ -201,8 +206,8 @@ impl AlphaRowIndex {
         if left > right {
             return;
         }
-        let top = self.block_start(rows.start) as f64 * query.scale[1];
-        let bottom = self.block_start(rows.end.min(self.bands.len())) as f64 * query.scale[1];
+        let top = self.block_edge(self.block_start(rows.start), query.block_extent);
+        let bottom = self.block_edge(self.block_start(rows.end.min(self.bands.len())), query.block_extent);
         let [start, end] = query.band;
         let distance = (start - bottom).max(top - end).max(0.0);
         let point = start == end;
@@ -214,7 +219,7 @@ impl AlphaRowIndex {
         }
         let reach = ((query.margin - distance) * (query.margin + distance)).sqrt();
         let [clip_left, clip_right] = query.clip;
-        let scale = |x| f64::from(x) * query.scale[0];
+        let scale = |x| f64::from(x) * query.inline_scale;
         let [left, right] = [scale(left), scale(right)];
         let lo = (left - reach).max(clip_left);
         let hi = (right + reach).min(clip_right);
@@ -242,7 +247,7 @@ impl AlphaRowIndex {
         } else {
             // Rounded shoulders can visit every row within the margin band because reach varies by row.
             let mid = rows.start + rows.len() / 2;
-            let boundary = self.block_start(mid.min(self.bands.len())) as f64 * query.scale[1];
+            let boundary = self.block_edge(self.block_start(mid.min(self.bands.len())), query.block_extent);
             let children = [(node * 2, rows.start..mid), (node * 2 + 1, mid..rows.end)];
             let order = usize::from(start.midpoint(end) >= boundary);
             for index in [order, 1 - order] {
@@ -254,7 +259,8 @@ impl AlphaRowIndex {
 }
 
 struct Query {
-    scale: [f64; 2],
+    inline_scale: f64,
+    block_extent: f64,
     clip: [f64; 2],
     band: [f64; 2],
     margin: f64,
@@ -277,7 +283,8 @@ mod tests {
             });
             for band in [[127.25, (rows - 131) as f64 + 0.5], [127.25, 128.5]] {
                 let query = Query {
-                    scale: [1.0; 2],
+                    inline_scale: 1.0,
+                    block_extent: rows as f64,
                     clip: [0.0, 2048.0],
                     band,
                     margin: 0.0,
@@ -303,7 +310,8 @@ mod tests {
                 }
             });
             let query = Query {
-                scale: [1.0; 2],
+                inline_scale: 1.0,
+                block_extent: rows as f64,
                 clip: [3.0, 5.0],
                 band: [0.0, rows as f64],
                 margin: 0.0,
@@ -315,6 +323,23 @@ mod tests {
             assert_eq!(edges, [f64::INFINITY, f64::NEG_INFINITY]);
             assert_eq!(query.visited.get(), 1);
         }
+    }
+
+    #[test]
+    fn touching_a_scaled_band_does_not_overlap_it() {
+        let index = AlphaRowIndex::new(14, 1, |visit| visit(6, 0..1));
+        let size = [1.0, 58.0 / 64.0];
+        let start = 29.0 / 64.0;
+        assert!((size[1] / 14.0) * 7.0 > start);
+        assert_eq!(
+            index.inline_edges(size, [0.0, 1.0], [start, start + 1.0], 0.0, false),
+            None
+        );
+        assert!(
+            index
+                .inline_edges(size, [0.0, 1.0], [start - 1.0 / 64.0, start], 0.0, false)
+                .is_some()
+        );
     }
 
     #[test]
@@ -359,7 +384,7 @@ mod tests {
                             expected[1] = expected[1].max(right);
                         }
                     }
-                    let actual = index.inline_edges([1.0, 1.0 / 17.0], clip, [start, end], margin, false);
+                    let actual = index.inline_edges([8.0, 9.0 / 17.0], clip, [start, end], margin, false);
                     if expected[0] <= expected[1] {
                         let actual = actual.unwrap();
                         assert!((actual[0] - expected[0]).abs() < 1e-10 && (actual[1] - expected[1]).abs() < 1e-10);
