@@ -380,6 +380,15 @@ impl<O: Observer> PaintRecorder<'_, O> {
         let is_svg = layout_arena
             .node_kind_if_live(paintable)
             .is_some_and(crate::painting::node_painting::is_svg);
+        if layout_arena.node_kind_if_live(paintable) == Some(NodeKind::InlineNode)
+            && !crate::painting::style_queries::has_unclipped_mask_layer(style.mask())
+            && !crate::painting::style_queries::mask_border_has_image(style.mask())
+        {
+            let suspended_force_dark = self.recorder.suspend_force_dark();
+            crate::painting::record::paint::inline_box::paint_mask_layers(self, paintable);
+            self.recorder.restore_force_dark(suspended_force_dark);
+            return;
+        }
         let resolved = crate::painting::record::paint::background_resolution::resolve_mask_layers(
             self,
             paintable,

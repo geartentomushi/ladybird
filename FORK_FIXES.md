@@ -123,6 +123,11 @@ Status tags:
 - **Why it existed**: SVG mask recording did not use the referencing layer's computed `mask-mode`.
 - **Fix**: Apply explicit alpha or luminance per layer on CSS boxes and SVG graphics. Match-source still uses the resource's mask type.
 
+### Paint CSS image masks on inline line fragments *(Active; PR pending)*
+- **Issue**: Ordinary clipped CSS mask images were ignored on non-atomic inline boxes.
+- **Why it existed**: CSS mask effects skipped these inlines, and mask image positioning used the union of the boxes rather than the individual line pieces.
+- **Fix**: Record the mask for each inline piece. Slice the mask from a continuous strip for `box-decoration-break: slice`, or position it independently for `clone`.
+
 ### Trim trailing spaces across inline borders *(Active; PR pending)*
 - **Issue**: A collapsible space before an inline border could remain at the end of a line.
 - **Why it existed**: Edge-only fragments without a bidi position stopped the trailing-whitespace scan.

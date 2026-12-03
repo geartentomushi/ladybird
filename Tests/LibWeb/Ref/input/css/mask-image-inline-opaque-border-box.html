@@ -1,0 +1,15 @@
+<!doctype html>
+<link rel="match" href="../../expected/css/mask-image-inline-opaque-border-box-ref.html">
+<style>
+    body { margin: 20px }
+    span, .block {
+        border: 5px solid blue;
+        padding: 0 10px;
+        background: lime;
+        mask-image: linear-gradient(black, black);
+        mask-size: 5px 5px;
+    }
+    .block { width: max-content; margin-top: 20px }
+</style>
+<span>Visible</span>
+<div class="block">Visible</div>

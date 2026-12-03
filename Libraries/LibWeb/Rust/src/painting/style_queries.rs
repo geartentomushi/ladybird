@@ -139,6 +139,15 @@ pub(crate) fn mask_references_url(mask: &MaskValues) -> bool {
     for_each_comma_item(value, |item| matches!(item, StyleValueData::Url { .. }))
 }
 
+pub(crate) fn mask_references_fragment_url(mask: &MaskValues) -> bool {
+    handle_value(&mask.mask_image).is_some_and(|value| {
+        for_each_comma_item(
+            value,
+            |item| matches!(item, StyleValueData::Url(url) if url.url.is_fragment()),
+        )
+    })
+}
+
 pub(crate) fn has_single_fragment_mask_url(mask: &MaskValues) -> bool {
     let Some(value) = handle_value(&mask.mask_image) else {
         return false;

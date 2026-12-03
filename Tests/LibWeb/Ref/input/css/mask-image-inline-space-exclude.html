@@ -1,0 +1,21 @@
+<!doctype html>
+<link rel="match" href="../../expected/css/mask-image-inline-space-exclude-ref.html">
+<style>
+    @font-face {
+        font-family: Ahem;
+        src: url("../../data/fonts/Ahem.ttf");
+    }
+    body { margin: 0; font: 40px/1 Ahem; color: transparent }
+    .wrap { margin-left: .25px; width: 40px }
+    .mask {
+        background: green;
+        mask-image: url("../../data/2x2checkerboard.png"), linear-gradient(black, black);
+        mask-size: 30px 40px, auto;
+        mask-position: -.25px 0, 0 0;
+        mask-repeat: space no-repeat, no-repeat;
+        mask-composite: exclude;
+    }
+    .block { margin-left: .25px; width: 80px; height: 40px }
+</style>
+<div class="wrap"><span class="mask">A A</span></div>
+<div class="mask block"></div>

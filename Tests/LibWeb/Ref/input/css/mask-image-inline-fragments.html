@@ -1,0 +1,14 @@
+<!doctype html>
+<link rel="match" href="../../expected/css/mask-image-inline-fragments-ref.html">
+<style>
+    @font-face {
+        font-family: Ahem;
+        src: url("../../data/fonts/Ahem.ttf");
+    }
+    body { margin: 0; font: 40px/1 Ahem; color: green }
+    div { width: 40px }
+    span { mask-image: linear-gradient(to right, black 50%, transparent 50%) }
+    .clone { box-decoration-break: clone }
+</style>
+<div><span>A A</span></div>
+<div><span class="clone">A A</span></div>

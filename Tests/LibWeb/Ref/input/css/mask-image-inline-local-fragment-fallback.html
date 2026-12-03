@@ -1,0 +1,16 @@
+<!doctype html>
+<link rel="match" href="../../expected/css/mask-image-inline-local-fragment-fallback-ref.html">
+<style>
+    body { margin: 0 }
+    span {
+        color: green;
+        mask-image: linear-gradient(black, black), url(#opaque);
+        mask-composite: intersect;
+    }
+</style>
+<svg width="0" height="0" style="position:absolute">
+    <mask id="opaque" maskContentUnits="objectBoundingBox">
+        <rect width="1" height="1" fill="white"/>
+    </mask>
+</svg>
+<span>Visible</span>
