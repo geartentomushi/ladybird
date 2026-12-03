@@ -150,7 +150,7 @@ fn minimum_alpha(threshold: f64, has_alpha: bool) -> Option<u8> {
 fn present_alpha_values(pixels: &[u8], width: usize, pitch: usize) -> [u64; 4] {
     let mut present = [0; 4];
     for row in pixels.chunks_exact(pitch) {
-        for pixel in row[..width * BYTES_PER_PIXEL].chunks_exact(BYTES_PER_PIXEL) {
+        for pixel in row[..width * BYTES_PER_PIXEL].as_chunks::<BYTES_PER_PIXEL>().0 {
             let alpha = usize::from(pixel[3]);
             present[alpha / 64] |= 1 << (alpha % 64);
         }
