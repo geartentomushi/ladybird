@@ -23,7 +23,9 @@ void ServiceWorkerRecord::run_if_needed(HTML::EnvironmentSettingsObject& client)
         || state == ServiceWorkerState::Redundant || client.discarded())
         return;
 
-    // FIXME: Run the script resource fetched by Update rather than fetching it again.
+    if (!registration_snapshot->script_resources.contains([&](auto const& resource) { return resource.request_url == script_url; }))
+        return;
+
     // FIXME: Run in an agent owned by the user agent rather than by the client.
     HTML::WorkerOptions options {};
     options.type = worker_type;

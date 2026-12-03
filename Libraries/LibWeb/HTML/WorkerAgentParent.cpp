@@ -345,6 +345,16 @@ void WorkerAgentParent::request_service_worker_skip_waiting(WorkerAgentOwnerToke
         ServiceWorker::try_activate(agent.m_outside_settings->responsible_event_loop(), *registration);
 }
 
+void WorkerAgentParent::store_service_worker_script_resource(WorkerAgentOwnerToken owner_token, ServiceWorkerScriptResource resource)
+{
+    auto parent = worker_agent_parents().find(owner_token);
+    if (parent == worker_agent_parents().end() || parent->value->m_agent_type != AgentType::ServiceWorker)
+        return;
+    auto* worker = static_cast<ServiceWorker::ServiceWorker&>(*parent->value->m_worker_event_target).service_worker_record();
+    if (worker && worker->registration_snapshot.has_value())
+        worker->registration_snapshot->script_resources.append(move(resource));
+}
+
 bool WorkerAgentParent::keeps_service_worker_alive_after_owner_discard() const
 {
     if (m_agent_type != AgentType::ServiceWorker)

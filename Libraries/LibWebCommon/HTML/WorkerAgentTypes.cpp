@@ -11,12 +11,34 @@
 namespace IPC {
 
 template<>
+ErrorOr<void> encode(Encoder& encoder, Web::HTML::ServiceWorkerScriptResource const& resource)
+{
+    TRY(encoder.encode(resource.request_url));
+    TRY(encoder.encode(resource.response_urls));
+    TRY(encoder.encode(resource.headers));
+    TRY(encoder.encode(resource.body));
+    return encoder.encode(resource.opaque);
+}
+
+template<>
+ErrorOr<Web::HTML::ServiceWorkerScriptResource> decode(Decoder& decoder)
+{
+    return Web::HTML::ServiceWorkerScriptResource {
+        .request_url = TRY(decoder.decode<URL::URL>()),
+        .response_urls = TRY(decoder.decode<Vector<URL::URL>>()),
+        .headers = TRY(decoder.decode<Vector<HTTP::Header>>()),
+        .body = TRY(decoder.decode<ByteBuffer>()),
+        .opaque = TRY(decoder.decode<bool>()),
+    };
+}
+
+template<>
 ErrorOr<void> encode(Encoder& encoder, Web::HTML::ServiceWorkerRegistrationSnapshot const& registration)
 {
     TRY(encoder.encode(registration.scope_url));
     TRY(encoder.encode(registration.update_via_cache));
     TRY(encoder.encode(registration.initially_active));
-    return {};
+    return encoder.encode(registration.script_resources);
 }
 
 template<>
@@ -26,6 +48,7 @@ ErrorOr<Web::HTML::ServiceWorkerRegistrationSnapshot> decode(Decoder& decoder)
         .scope_url = TRY(decoder.decode<URL::URL>()),
         .update_via_cache = TRY(decoder.decode<Web::Bindings::ServiceWorkerUpdateViaCache>()),
         .initially_active = TRY(decoder.decode<bool>()),
+        .script_resources = TRY(decoder.decode<Vector<Web::HTML::ServiceWorkerScriptResource>>()),
     };
 }
 

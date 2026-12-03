@@ -240,16 +240,15 @@ void WorkerHost::run(GC::Ref<Web::Page> page, Web::HTML::TransferDataEncoder mes
     Web::HTML::PerformTheFetchHook perform_fetch = GC::create_function(inside_settings->heap(), GC::captures(inside_settings, outside_settings, worker_global_scope, is_shared, is_service_worker, has_process_to_itself), [](auto& inside_settings, auto& outside_settings, auto& worker_global_scope, auto& is_shared, auto& is_service_worker, auto& has_process_to_itself, NonnullRefPtr<Web::Fetch::Infrastructure::Request> request, Web::HTML::TopLevelModule is_top_level, Web::HTML::ProcessCustomFetchResponse process_custom_fetch_response) -> Web::WebIDL::ExceptionOr<void> {
         auto& realm = inside_settings->realm();
 
-        // https://w3c.github.io/ServiceWorker/#update-algorithm (perform the fetch hook, step 1)
-        // NB: The agent fetches the main script again, so it sends the header the Update algorithm sent.
-        if (is_service_worker && is_top_level == Web::HTML::TopLevelModule::Yes)
-            request->header_list()->append(HTTP::Header::isomorphic_encode("Service-Worker"sv, "script"sv));
-
         Web::Fetch::Infrastructure::FetchAlgorithms::Input fetch_algorithms_input { Web::Fetch::Engine::BodyIntent::ConsumeForCallback };
 
         // 1. If isTopLevel is false, fetch request with processResponseConsumeBody set to processCustomFetchResponse,
         //    and abort these steps.
         if (is_top_level == Web::HTML::TopLevelModule::No) {
+            if (is_service_worker) {
+                static_cast<Web::ServiceWorker::ServiceWorkerGlobalScope&>(*worker_global_scope).fetch_script(move(request), process_custom_fetch_response, true);
+                return {};
+            }
             fetch_algorithms_input.process_response_consume_body = process_custom_fetch_response;
             Web::Fetch::Fetching::fetch(realm, request, Web::Fetch::Infrastructure::FetchAlgorithms::create(move(fetch_algorithms_input)));
             return {};
@@ -313,6 +312,10 @@ void WorkerHost::run(GC::Ref<Web::Page> page, Web::HTML::TransferDataEncoder mes
             // 10. Run processCustomFetchResponse with response and bodyBytes.
             process_custom_fetch_response->function()(response, body_bytes);
         });
+        if (is_service_worker) {
+            static_cast<Web::ServiceWorker::ServiceWorkerGlobalScope&>(*worker_global_scope).fetch_script(move(request), *fetch_algorithms_input.process_response_consume_body);
+            return {};
+        }
         Web::Fetch::Fetching::fetch(realm, request, Web::Fetch::Infrastructure::FetchAlgorithms::create(move(fetch_algorithms_input)));
         return {};
     });

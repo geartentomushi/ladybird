@@ -4,11 +4,16 @@
     promiseTest(async () => {
         const server = httpTestServer();
         const scope = `/service-worker-reload-${uniqueID()}/`;
+        const importedScript = await server.createEcho("GET", `${scope}imported.js`, {
+            status: 200,
+            headers: { "Content-Type": "text/javascript", "Cache-Control": "no-store" },
+            body: "let messages = 0;",
+        });
         const script = await server.createEcho("GET", `${scope}worker.js`, {
             status: 200,
-            headers: { "Content-Type": "text/javascript" },
+            headers: { "Content-Type": "text/javascript", "Cache-Control": "no-store" },
             body: `
-                let messages = 0;
+                importScripts("./imported.js");
                 self.addEventListener("activate", event => event.waitUntil(clients.claim()));
                 self.addEventListener("message", event => event.waitUntil((async () => {
                     const client = await clients.get(event.source.id);
@@ -65,5 +70,10 @@
         frame.src = page;
         document.body.append(frame);
         await Promise.race([replies, timeout(5000).then(() => println("reply timed out"))]);
+        for (const url of [script, importedScript]) {
+            const response = await fetch(server.recordedRequestCountURL(url));
+            const count = await response.json();
+            println(`network requests for ${new URL(url).pathname.split("/").at(-1)}: ${count}`);
+        }
     });
 </script>

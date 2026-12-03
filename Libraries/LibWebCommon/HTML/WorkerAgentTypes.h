@@ -6,7 +6,9 @@
 
 #pragma once
 
+#include <AK/ByteBuffer.h>
 #include <AK/Utf16String.h>
+#include <LibHTTP/Header.h>
 #include <LibIPC/Forward.h>
 #include <LibURL/URL.h>
 #include <LibWebCommon/Bindings/ServiceWorkerRegistration.h>
@@ -24,11 +26,20 @@ namespace Web::HTML {
 // The Browser allows this many per top-level site, and a WebContent process this many on its threads.
 static constexpr size_t maximum_worker_count = 64;
 
+struct ServiceWorkerScriptResource {
+    URL::URL request_url;
+    Vector<URL::URL> response_urls;
+    Vector<HTTP::Header> headers;
+    ByteBuffer body;
+    bool opaque { false };
+};
+
 // The service worker registration that a service worker agent runs for.
 struct ServiceWorkerRegistrationSnapshot {
     URL::URL scope_url;
     Bindings::ServiceWorkerUpdateViaCache update_via_cache { Bindings::ServiceWorkerUpdateViaCache::Imports };
     bool initially_active { false };
+    Vector<ServiceWorkerScriptResource> script_resources;
 };
 
 struct WEBCOMMON_API WorkerAgentStartRequest {
@@ -51,6 +62,12 @@ struct WEBCOMMON_API WorkerAgentStartRequest {
 }
 
 namespace IPC {
+
+template<>
+WEBCOMMON_API ErrorOr<void> encode(Encoder&, Web::HTML::ServiceWorkerScriptResource const&);
+
+template<>
+WEBCOMMON_API ErrorOr<Web::HTML::ServiceWorkerScriptResource> decode(Decoder&);
 
 template<>
 WEBCOMMON_API ErrorOr<void> encode(Encoder&, Web::HTML::ServiceWorkerRegistrationSnapshot const&);

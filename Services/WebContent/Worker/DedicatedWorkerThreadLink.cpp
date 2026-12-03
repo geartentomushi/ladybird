@@ -198,6 +198,16 @@ void DedicatedWorkerThreadLink::request_service_worker_skip_waiting(u64 request_
     });
 }
 
+void DedicatedWorkerThreadLink::store_service_worker_script_resource(Web::HTML::ServiceWorkerScriptResource resource)
+{
+    resource.request_url.set_blob_url_entry({});
+    for (auto& url : resource.response_urls)
+        url.set_blob_url_entry({});
+    post_to_owner([owner_token = m_owner_token, resource = move(resource)] mutable {
+        Web::HTML::WorkerAgentParent::store_service_worker_script_resource(owner_token, move(resource));
+    });
+}
+
 void DedicatedWorkerThreadLink::post_message_to_service_worker_client(Web::HTML::EnvironmentId id, Web::HTML::SerializedTransferRecord message)
 {
     message.serialized.same_agent_side_table = nullptr;

@@ -7,6 +7,7 @@
 #pragma once
 
 #include <LibWeb/HTML/DedicatedWorkerThreadLink.h>
+#include <LibWeb/HTML/Scripting/Fetching.h>
 #include <LibWeb/HTML/WorkerGlobalScope.h>
 #include <LibWeb/ServiceWorker/Client.h>
 #include <LibWeb/ServiceWorker/Registration.h>
@@ -46,6 +47,7 @@ public:
     GC::Ref<ServiceWorker> service_worker();
 
     void set_up_service_worker(HTML::ServiceWorkerRegistrationSnapshot const&, RefPtr<HTML::DedicatedWorkerThreadLink>);
+    WEB_API void fetch_script(NonnullRefPtr<Fetch::Infrastructure::Request>, HTML::ProcessCustomFetchResponse, bool allow_install_time_fetch = false);
 
     void query_clients(Optional<Utf16String> id, Bindings::ClientType, bool include_uncontrolled, GC::Ref<WebIDL::Promise>);
     GC::Ref<WebIDL::Promise> claim_clients();
@@ -75,6 +77,8 @@ private:
     GC::Ptr<CookieStore::CookieStore> m_cookie_store;
     GC::Ptr<Clients> m_clients;
     RefPtr<HTML::DedicatedWorkerThreadLink> m_thread_link;
+    Vector<HTML::ServiceWorkerScriptResource> m_script_resources;
+    bool m_restarting { false };
     enum class ClientRequest { Get,
         MatchAll,
         Void };

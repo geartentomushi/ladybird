@@ -39,6 +39,7 @@ public:
     static WEB_API Vector<ServiceWorker::ClientSnapshot> query_service_worker_clients(WorkerAgentOwnerToken, Optional<Utf16String> const&, Bindings::ClientType, bool include_uncontrolled, bool& insecure_client);
     static WEB_API void claim_service_worker_clients(WorkerAgentOwnerToken);
     static WEB_API void request_service_worker_skip_waiting(WorkerAgentOwnerToken);
+    static WEB_API void store_service_worker_script_resource(WorkerAgentOwnerToken, ServiceWorkerScriptResource);
     static WEB_API void post_message_to_service_worker_client(WorkerAgentOwnerToken, EnvironmentId const&, SerializedTransferRecord);
     static WEB_API void did_write_rtc_transform_encoded_frame(WorkerAgentOwnerToken, u64 transform_id, WebRTC::EncodedFrame);
 

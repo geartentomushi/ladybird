@@ -181,7 +181,7 @@ public:
     Registration& registration() const { return *m_registration; }
     ServiceWorkerRecord* newest_worker() const { return m_newest_worker; }
 
-    OrderedHashMap<URL::URL, GC::Ref<Fetch::Infrastructure::ResponseView>>& updated_resource_map() { return m_map; }
+    Vector<HTML::ServiceWorkerScriptResource>& updated_resource_map() { return m_map; }
     bool has_updated_resources() const { return m_has_updated_resources; }
     void set_has_updated_resources(bool b) { m_has_updated_resources = b; }
 
@@ -203,7 +203,6 @@ private:
     virtual void visit_edges(JS::Cell::Visitor& visitor) override
     {
         Base::visit_edges(visitor);
-        visitor.visit(m_map);
         visitor.visit(m_event_loop);
     }
 
@@ -211,7 +210,7 @@ private:
     //     reach them through this state.
     NonnullRefPtr<Registration> m_registration;
     ServiceWorkerRecord* m_newest_worker { nullptr };
-    OrderedHashMap<URL::URL, GC::Ref<Fetch::Infrastructure::ResponseView>> m_map;
+    Vector<HTML::ServiceWorkerScriptResource> m_map;
     bool m_has_updated_resources { false };
 
     // NB: The service worker the Update algorithm creates, and the event loop of the client that runs it.
@@ -652,7 +651,19 @@ static void update(JS::VM& vm, GC::Ref<Job> job)
         request->set_service_workers_mode(Fetch::Infrastructure::Request::ServiceWorkersMode::None);
 
         Web::Fetch::Infrastructure::FetchAlgorithms::Input fetch_algorithms_input { Web::Fetch::Engine::BodyIntent::ConsumeForCallback };
-        auto consume_body = ScriptFetchConsumeBody::create(process_custom_fetch_response);
+        auto consume_body = ScriptFetchConsumeBody::create(GC::create_function(GC::Heap::the(), GC::captures(state, request->url(), process_custom_fetch_response), [](auto& state, auto& url, auto& process_custom_fetch_response, GC::Ref<Fetch::Infrastructure::ResponseView> response, Fetch::Infrastructure::FetchAlgorithms::BodyBytes body) {
+            auto unfiltered = response->unsafe_response();
+            if (auto* bytes = body.template get_pointer<Core::ImmutableBytes>(); bytes && Fetch::Infrastructure::is_ok_status(unfiltered->status())) {
+                state->updated_resource_map().append({
+                    .request_url = url,
+                    .response_urls = unfiltered->url_list(),
+                    .headers = unfiltered->header_list()->headers(),
+                    .body = MUST(ByteBuffer::copy(bytes->bytes())),
+                    .opaque = response->is_cors_cross_origin(),
+                });
+            }
+            process_custom_fetch_response->function()(response, move(body));
+        }));
 
         // 4. If the isTopLevel flag is unset, then return the result of fetching request.
         // FIXME: Needs spec issue, this wording is confusing and contradicts the way perform the fetch hook is used in `run a worker`
@@ -758,8 +769,7 @@ static void update(JS::VM& vm, GC::Ref<Job> job)
             // 17. Let url be request’s url.
             auto& url = request->url();
 
-            // 18. Set updatedResourceMap[url] to response.
-            state->updated_resource_map().set(url, response);
+            // 18. Set updatedResourceMap[url] to response when its body is available.
 
             // 19. If response’s cache state is not "local", set registration’s last update check time to the current time.
             if (response->cache_state() != Fetch::Infrastructure::Response::CacheState::Local)
@@ -888,6 +898,7 @@ static void update(JS::VM& vm, GC::Ref<Job> job)
         worker->registration_snapshot = HTML::ServiceWorkerRegistrationSnapshot {
             .scope_url = registration.scope_url(),
             .update_via_cache = registration.update_via_cache(),
+            .script_resources = move(state->updated_resource_map()),
         };
         worker->registration = registration.make_weak_ptr();
         worker->run_if_needed(*job->client);

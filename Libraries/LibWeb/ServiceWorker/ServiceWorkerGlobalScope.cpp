@@ -10,7 +10,10 @@
 #include <LibWeb/CookieStore/CookieStore.h>
 #include <LibWeb/DOM/AbortSignal.h>
 #include <LibWeb/DOM/EventTarget.h>
+#include <LibWeb/Fetch/Fetching/Fetching.h>
 #include <LibWeb/Fetch/Headers.h>
+#include <LibWeb/Fetch/Infrastructure/FetchAlgorithms.h>
+#include <LibWeb/Fetch/Infrastructure/HTTP/ResponseView.h>
 #include <LibWeb/Fetch/Request.h>
 #include <LibWeb/HTML/EventLoop/EventLoop.h>
 #include <LibWeb/HTML/EventNames.h>
@@ -178,6 +181,8 @@ GC::Ref<ServiceWorker> ServiceWorkerGlobalScope::service_worker()
 void ServiceWorkerGlobalScope::set_up_service_worker(HTML::ServiceWorkerRegistrationSnapshot const& registration, RefPtr<HTML::DedicatedWorkerThreadLink> thread_link)
 {
     m_thread_link = move(thread_link);
+    m_script_resources = registration.script_resources;
+    m_restarting = registration.initially_active;
     auto storage_key = StorageAPI::obtain_a_storage_key(HTML::relevant_settings_object(*this));
     VERIFY(storage_key.has_value());
     m_registration = Registration::set(storage_key.release_value(), registration.scope_url, registration.update_via_cache);
@@ -189,6 +194,47 @@ void ServiceWorkerGlobalScope::set_up_service_worker(HTML::ServiceWorkerRegistra
         m_service_worker->state = ServiceWorkerState::Activated;
         m_registration->set_active_worker(m_service_worker);
     }
+}
+
+void ServiceWorkerGlobalScope::fetch_script(NonnullRefPtr<Fetch::Infrastructure::Request> request, HTML::ProcessCustomFetchResponse on_response, bool allow_install_time_fetch)
+{
+    auto& realm = this->realm();
+    for (auto const& resource : m_script_resources) {
+        if (resource.request_url != request->url())
+            continue;
+        auto response = Fetch::Infrastructure::Response::create();
+        response->set_url_list(resource.response_urls);
+        response->set_header_list(HTTP::HeaderList::create(resource.headers));
+        if (resource.opaque)
+            response = Fetch::Infrastructure::OpaqueFilteredResponse::create(move(response));
+        on_response->function()(Fetch::Infrastructure::ResponseView::create(response, nullptr),
+            Core::ImmutableBytes::adopt(resource.body));
+        return;
+    }
+    if (m_restarting || !allow_install_time_fetch) {
+        on_response->function()(Fetch::Infrastructure::ResponseView::network_error("Installed service worker script resource is missing"_string), Empty {});
+        return;
+    }
+
+    request->set_service_workers_mode(Fetch::Infrastructure::Request::ServiceWorkersMode::None);
+    Fetch::Infrastructure::FetchAlgorithms::Input algorithms { Fetch::Engine::BodyIntent::ConsumeForCallback };
+    algorithms.process_response_consume_body = GC::create_function(heap(), GC::captures(*this, request->url(), on_response), [](auto& scope, auto& request_url, auto& on_response, GC::Ref<Fetch::Infrastructure::ResponseView> response, Fetch::Infrastructure::FetchAlgorithms::BodyBytes body) {
+        auto unfiltered = response->unsafe_response();
+        if (auto* bytes = body.template get_pointer<Core::ImmutableBytes>(); bytes && Fetch::Infrastructure::is_ok_status(unfiltered->status())) {
+            HTML::ServiceWorkerScriptResource resource {
+                .request_url = request_url,
+                .response_urls = unfiltered->url_list(),
+                .headers = unfiltered->header_list()->headers(),
+                .body = MUST(ByteBuffer::copy(bytes->bytes())),
+                .opaque = response->is_cors_cross_origin(),
+            };
+            scope.m_script_resources.append(resource);
+            if (scope.m_thread_link)
+                scope.m_thread_link->store_service_worker_script_resource(move(resource));
+        }
+        on_response->function()(response, move(body));
+    });
+    Fetch::Fetching::fetch(realm, request, Fetch::Infrastructure::FetchAlgorithms::create(move(algorithms)));
 }
 
 // https://w3c.github.io/ServiceWorker/#installation-algorithm

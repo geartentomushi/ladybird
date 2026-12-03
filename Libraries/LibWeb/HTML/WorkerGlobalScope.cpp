@@ -141,6 +141,13 @@ WebIDL::ExceptionOr<void> WorkerGlobalScope::import_scripts(Vector<Utf16String> 
     if (m_type == WorkerType::Module)
         return WebIDL::SimpleException { WebIDL::SimpleExceptionType::TypeError, "importScripts() is not allowed in module workers"_utf16 };
 
+    if (!perform_fetch && is<ServiceWorker::ServiceWorkerGlobalScope>(*this)) {
+        perform_fetch = GC::create_function(heap(), GC::captures(static_cast<ServiceWorker::ServiceWorkerGlobalScope&>(*this)), [](auto& scope, NonnullRefPtr<Fetch::Infrastructure::Request> request, TopLevelModule, ProcessCustomFetchResponse on_response) -> WebIDL::ExceptionOr<void> {
+            scope.fetch_script(move(request), on_response, true);
+            return {};
+        });
+    }
+
     // 2. Let settings object be the current settings object.
     auto& settings_object = HTML::current_settings_object();
 

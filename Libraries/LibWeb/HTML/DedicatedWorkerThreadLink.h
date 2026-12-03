@@ -25,6 +25,8 @@ class FetchEventAbortSignal;
 
 namespace Web::HTML {
 
+struct ServiceWorkerScriptResource;
+
 enum class ServiceWorkerLifecycleStep : u8 {
     RunScript,
     Install,
@@ -44,6 +46,7 @@ public:
     virtual void query_service_worker_clients(u64 request_id, Optional<Utf16String> id, Bindings::ClientType, bool include_uncontrolled) = 0;
     virtual void claim_service_worker_clients(u64 request_id) = 0;
     virtual void request_service_worker_skip_waiting(u64 request_id) = 0;
+    virtual void store_service_worker_script_resource(ServiceWorkerScriptResource) = 0;
     virtual void post_message_to_service_worker_client(EnvironmentId, SerializedTransferRecord) = 0;
     virtual void post_message_to_service_worker(Optional<ServiceWorker::ClientSnapshot>, URL::Origin, SerializedTransferRecord) = 0;
 
