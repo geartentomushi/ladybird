@@ -1,0 +1,7 @@
+default: none / none
+normal: none / none
+none: none / none
+text: "generated" / "generated"
+boxless: "boxless" / "boxless"
+marker: normal
+element: normal

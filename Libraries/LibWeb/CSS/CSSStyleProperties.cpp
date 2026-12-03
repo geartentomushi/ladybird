@@ -790,6 +790,12 @@ Optional<StyleProperty> CSSStyleProperties::get_direct_property(PropertyNameAndI
             auto const* computed_values = style_record ? &*style_record : transient_style.ptr();
             VERIFY(computed_values);
 
+            // https://drafts.csswg.org/css-content-3/#valdef-content-normal
+            auto pseudo_element = abstract_element.pseudo_element();
+            if (property_id == PropertyID::Content && pseudo_element.has_value()
+                && first_is_one_of(*pseudo_element, PseudoElement::Before, PseudoElement::After) && computed_values->content_is_normal())
+                return StyleProperty { .property_id = property_id, .value = KeywordStyleValue::create(Keyword::None) };
+
             Array<void const*, to_underlying(StyleGroupIndex::Count)> style_groups;
             for (size_t group = 0; group < style_groups.size(); ++group)
                 style_groups[group] = computed_values->style_group_payload(static_cast<StyleGroupIndex>(group));

@@ -307,6 +307,11 @@ Status tags:
 
 ## CSSOM & Style Performance
 
+### Report `none` for default generated content *(Active; PR pending)*
+- **Issue**: Computed-style reads returned `normal` for `::before` and `::after` when no content was generated, including when a container query stopped matching.
+- **Why it existed**: The CSSOM path for pseudo-elements without boxes returned the stored keyword without applying the pseudo-element-specific computed value.
+- **Fix**: Expose `none` for `normal` content on `::before` and `::after`; leave authored content and other targets unchanged.
+
 ### Reevaluate style queries that read container-relative lengths *(Active; PR pending)*
 - **Issue**: A style query such as `style(--length: 50cqi)` could miss a match on first layout or keep a stale match after a resize.
 - **Why it existed**: The evaluator resolved the length against a size container but did not mark the element being styled as a size-dependent reader.
