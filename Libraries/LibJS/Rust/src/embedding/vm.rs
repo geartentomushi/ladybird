@@ -326,7 +326,7 @@ pub unsafe extern "C" fn js_vm_default_host_enqueue_promise_job(
             optional_cell_from_abi(realm),
         )
     };
-    default_host_enqueue_promise_job(vm, job, realm);
+    default_host_enqueue_promise_job(vm, job, realm, false);
 }
 
 /// The runtime's own counterpart of a promise_job_queue_is_empty hook: whether the VM's own queue of promise jobs is

@@ -1,0 +1,14 @@
+Harness status: OK
+
+Found 9 tests
+
+9 Pass
+Pass	yield() inherits priority with no intervening promise
+Pass	yield() inherits priority across a pending promise
+Pass	yield() inherits priority across an await of a settled promise
+Pass	yield() inherits priority across an await of a non-promise
+Pass	yield() inherits priority in then() on a settled promise
+Pass	yield() inherits priority in a chained then() on a settled promise
+Pass	yield() inherits priority across an await of a thenable
+Pass	yield() inherits priority in a thenable then()
+Pass	yield() inherits priority across a promise resolved with a thenable

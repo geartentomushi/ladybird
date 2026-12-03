@@ -1,0 +1,13 @@
+Harness status: OK
+
+Found 8 tests
+
+8 Pass
+Pass	yield() inherits abort with no intervening promise
+Pass	yield() inherits abort across a pending promise
+Pass	yield() inherits abort across an await of a settled promise
+Pass	yield() inherits abort across an await of a non-promise
+Pass	yield() inherits abort in then() on a settled promise
+Pass	yield() inherits abort in a chained then() on a settled promise
+Pass	yield() inherits abort across an await of a thenable
+Pass	yield() inherits abort in a thenable then()

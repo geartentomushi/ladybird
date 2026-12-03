@@ -216,7 +216,7 @@ pub fn safe_promise_resolve(
         .downcast::<PromiseResolvingFunction>()
         .expect("the capability has the resolve function of a Promise");
     if resolve_function.mark_already_resolved() {
-        vm.host_enqueue_promise_job()(vm, deferred_steps, Some(promise.shape().realm()));
+        vm.enqueue_job_with_continuation_state(deferred_steps, Some(promise.shape().realm()));
     }
     Ok(Value::UNDEFINED)
 }

@@ -158,7 +158,7 @@ pub type HostPromiseRejectionTracker = fn(&Vm, Gc<Promise>, RejectionOperation);
 pub type HostCallJobCallback = fn(&Vm, Gc<JobCallback>, Value, &[Value]) -> ThrowCompletionOr<Value>;
 
 /// HostEnqueuePromiseJob ( job, realm ), which hosts may override.
-pub type HostEnqueuePromiseJob = fn(&Vm, Gc<HeapFunction>, Option<Gc<Realm>>);
+pub type HostEnqueuePromiseJob = fn(&Vm, Gc<HeapFunction>, Option<Gc<Realm>>, bool);
 
 /// HostMakeJobCallback ( callback ), which hosts may override.
 pub type HostMakeJobCallback = fn(&Vm, Gc<FunctionObject>) -> Gc<JobCallback>;
@@ -256,7 +256,7 @@ pub(crate) fn default_host_promise_rejection_tracker(vm: &Vm, promise: Gc<Promis
     vm.promise_rejection_tracker(promise, operation);
 }
 
-pub(crate) fn default_host_enqueue_promise_job(vm: &Vm, job: Gc<HeapFunction>, realm: Option<Gc<Realm>>) {
+pub(crate) fn default_host_enqueue_promise_job(vm: &Vm, job: Gc<HeapFunction>, realm: Option<Gc<Realm>>, _: bool) {
     vm.enqueue_promise_job(job, realm);
 }
 
@@ -1946,8 +1946,13 @@ impl Vm {
         self.host_enqueue_finalization_registry_cleanup_job.set(hook);
     }
 
-    pub fn host_enqueue_promise_job(&self) -> HostEnqueuePromiseJob {
-        self.host_enqueue_promise_job.get()
+    pub fn host_enqueue_promise_job(&self) -> impl Fn(&Vm, Gc<HeapFunction>, Option<Gc<Realm>>) {
+        let hook = self.host_enqueue_promise_job.get();
+        move |vm, job, realm| hook(vm, job, realm, false)
+    }
+
+    pub(crate) fn enqueue_job_with_continuation_state(&self, job: Gc<HeapFunction>, realm: Option<Gc<Realm>>) {
+        self.host_enqueue_promise_job.get()(self, job, realm, true);
     }
 
     pub fn set_host_enqueue_promise_job(&self, hook: HostEnqueuePromiseJob) {

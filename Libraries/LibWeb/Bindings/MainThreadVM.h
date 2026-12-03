@@ -33,12 +33,14 @@ public:
     // itself is only made when the callback is called, since most of these callbacks outlive it by far.
     GC::Ptr<JS::Realm> active_script_realm;
     JS::ScriptOrModule active_script_or_module;
+    GC::Ptr<GC::Cell> scheduling_state;
 
 private:
-    WebEngineCustomJobCallbackData(HTML::EnvironmentSettingsObject& incumbent_settings, GC::Ptr<JS::Realm> active_script_realm, JS::ScriptOrModule active_script_or_module)
+    WebEngineCustomJobCallbackData(HTML::EnvironmentSettingsObject& incumbent_settings, GC::Ptr<JS::Realm> active_script_realm, JS::ScriptOrModule active_script_or_module, GC::Ptr<GC::Cell> scheduling_state)
         : incumbent_settings(incumbent_settings)
         , active_script_realm(active_script_realm)
         , active_script_or_module(active_script_or_module)
+        , scheduling_state(scheduling_state)
     {
     }
 

@@ -8,24 +8,29 @@ use core::cell::Cell;
 use core::ffi::c_void;
 use core::ptr::NonNull;
 
+use ak::Utf16String;
 use libjs_rust::api::{
     EmbedderCell, EmbedderClass, EmbedderValue, Gc, GcRefCell, NativeFunction, PropertyKey, Realm, Root, Trace, Value,
     Vm,
 };
 
 use crate::bindings::callback::CallbackFunction;
+use crate::bindings::global_object::window_from_global_object;
 use crate::bindings::interface::{
     Ref, Wrappable, allocate, cell_into_abi, with_temporary_execution_context_and_callbacks,
 };
 use crate::bindings::promise::{
-    TaskId, TaskSource, WebIdlPromise, create_promise, promise_realm, reject_promise, remove_tasks, resolve_promise,
+    TaskId, TaskSource, WebIdlPromise, create_promise, create_rejected_promise_from_exception, promise_realm,
+    reject_promise, remove_tasks, resolve_promise,
 };
-use crate::bindings::{CallContext, WebIdlResult};
+use crate::bindings::{CallContext, Exception, WebIdlResult};
 use crate::dom::abort_signal::{AbortAlgorithm, AnyAbortSignal};
 
 use super::task_signal::TaskSignal;
 
 unsafe extern "C" {
+    fn web_bindings_current_scheduling_state() -> *mut c_void;
+    fn web_bindings_set_current_scheduling_state(state: *mut c_void) -> *mut c_void;
     fn web_bindings_delay_scheduler_task(
         global: *mut c_void,
         milliseconds: u64,
@@ -46,9 +51,9 @@ unsafe extern "C" {
 #[derive(Clone, Copy, PartialEq, Eq, Trace)]
 #[repr(u8)]
 pub(crate) enum TaskPriority {
-    UserBlocking = u8::MAX,
+    UserBlocking = 4,
     UserVisible = 2,
-    Background = 1,
+    Background = 0,
 }
 
 pub(crate) struct SchedulerPostTaskOptions {
@@ -76,16 +81,64 @@ impl Wrappable for Scheduler {
 
 #[derive(Trace)]
 struct TaskSteps {
-    callback: CallbackFunction,
+    callback: Option<CallbackFunction>,
     result: WebIdlPromise,
+    state: SchedulingState,
+    abort_algorithm_id: Cell<Option<u64>>,
+}
+
+#[derive(Clone, Copy, Trace)]
+struct SchedulingState {
+    realm: Gc<Realm>,
     signal: Option<AnyAbortSignal>,
     priority: PrioritySource,
-    abort_algorithm_id: Cell<Option<u64>>,
+}
+
+impl EmbedderValue for SchedulingState {
+    const CLASS: &'static EmbedderClass<Self> = &SCHEDULING_STATE_CLASS;
+}
+
+static SCHEDULING_STATE_CLASS: EmbedderClass<SchedulingState> = EmbedderClass::new("SchedulingState");
+
+impl SchedulingState {
+    fn default_for(realm: Gc<Realm>) -> Self {
+        Self {
+            realm,
+            signal: None,
+            priority: PrioritySource::Fixed(TaskPriority::UserVisible),
+        }
+    }
+
+    fn current(realm: Gc<Realm>) -> Option<Self> {
+        // SAFETY: The event loop traces the live SchedulingState cell while it is current.
+        let cell = NonNull::new(unsafe { web_bindings_current_scheduling_state() }.cast::<EmbedderCell<Self>>())?;
+        let state = unsafe { Gc::from_non_null(cell) };
+        (state.realm == realm).then_some(**state)
+    }
+
+    fn with_current<R>(self, vm: &Vm, steps: impl FnOnce() -> R) -> R {
+        let state = Self::CLASS.allocate(vm, |_| self);
+        // SAFETY: The new cell is live, and we root the previous state until it is restored.
+        let previous = unsafe { web_bindings_set_current_scheduling_state(state.as_ptr().cast()) };
+        let previous = Root::new(
+            vm,
+            NonNull::new(previous.cast::<EmbedderCell<Self>>()).map(|cell| unsafe { Gc::from_non_null(cell) }),
+        );
+        let result = steps();
+        unsafe {
+            web_bindings_set_current_scheduling_state(
+                previous
+                    .get()
+                    .map_or(core::ptr::null_mut(), |cell| cell.as_ptr().cast()),
+            )
+        };
+        result
+    }
 }
 
 impl TaskSteps {
     fn remove_abort_algorithm(&self, vm: &Vm) {
-        if let Some((signal, algorithm)) = self.signal.zip(self.abort_algorithm_id.take()) {
+        if let Some((signal, algorithm)) = self.state.signal.zip(self.abort_algorithm_id.take()) {
             signal.remove_abort_algorithm(vm, algorithm);
         }
     }
@@ -156,7 +209,7 @@ impl ScheduledTask {
         if let Some(id) = task.id.take() {
             remove_tasks(task.realm, &[id]);
         }
-        let signal = steps.signal.expect("an abort algorithm belongs to a signal");
+        let signal = steps.state.signal.expect("an abort algorithm belongs to a signal");
         reject_promise(vm, steps.result, signal.reason());
     }
 
@@ -169,18 +222,22 @@ impl ScheduledTask {
         // SAFETY: HTML passes the current VM and the live cell that enqueue() supplied.
         let (vm, task) = unsafe { (&*vm.cast::<Vm>(), Self::from_abi(cell)) };
         task.id.set(None);
-        let callback_and_result = {
+        let pending = {
             let steps = task.steps.borrow();
             let steps = steps.as_ref().expect("only pending tasks can run");
-            Root::new(vm, (steps.callback.clone(), steps.result))
+            Root::new(vm, (steps.callback.clone(), steps.result, steps.state))
         };
-        let (callback, result) = callback_and_result.get();
+        let (callback, result, state) = pending.get();
 
         // Invoke callback with « » and "rethrow". Resolve the promise with its result, or reject it with the exception.
         with_temporary_execution_context_and_callbacks(promise_realm(*result), || {
-            match callback.invoke(None, &[]) {
-                Ok(value) => resolve_promise(vm, *result, value),
-                Err(error) => reject_promise(vm, *result, error.value()),
+            if let Some(callback) = callback {
+                state.with_current(vm, || match callback.invoke(None, &[]) {
+                    Ok(value) => resolve_promise(vm, *result, value),
+                    Err(error) => reject_promise(vm, *result, error.value()),
+                });
+            } else {
+                resolve_promise(vm, *result, Value::UNDEFINED);
             }
             if let Some(steps) = task.steps.replace(None) {
                 steps.remove_abort_algorithm(vm);
@@ -201,10 +258,11 @@ impl ScheduledTask {
         let task = unsafe { Self::from_abi(cell) };
         let steps = task.steps.borrow();
         let steps = steps.as_ref().expect("only pending tasks have a priority");
-        match steps.priority {
+        let priority = match steps.state.priority {
             PrioritySource::Fixed(priority) => priority as u8,
             PrioritySource::Signal(signal) => signal.current_priority() as u8,
-        }
+        };
+        priority + u8::from(steps.callback.is_none())
     }
 }
 
@@ -216,32 +274,64 @@ impl Scheduler {
         callback: CallbackFunction,
         options: SchedulerPostTaskOptions,
     ) -> WebIdlResult<WebIdlPromise> {
-        let vm = cx.vm();
-
-        // 1. Let result be a new promise.
-        let result = create_promise(vm, cx.realm());
-        // 2. Let signal be options["signal"] if it exists, or otherwise null.
         let signal = options.signal;
-        // 3. If signal is not null and it is aborted, reject result and return it.
-        if let Some(signal) = signal.filter(|signal| signal.aborted()) {
-            reject_promise(vm, result, signal.reason());
-            return Ok(result);
-        }
-
         // 4–8. Choose the explicit priority, TaskSignal’s dynamic priority, or "user-visible".
         let priority = match (options.priority, signal) {
             (Some(priority), _) => PrioritySource::Fixed(priority),
             (None, Some(AnyAbortSignal::TaskSignal(signal))) => PrioritySource::Signal(signal),
             _ => PrioritySource::Fixed(TaskPriority::UserVisible),
         };
-        // 9. Create a task handle given result and signal.
+        Ok(self.schedule(
+            cx,
+            Some(callback),
+            SchedulingState {
+                realm: self.realm,
+                signal,
+                priority,
+            },
+            options.delay,
+        ))
+    }
+
+    // https://wicg.github.io/scheduling-apis/#schedule-a-yield-continuation
+    pub(crate) fn r#yield(&self, cx: &mut CallContext) -> WebIdlResult<WebIdlPromise> {
+        if let Some(window) = window_from_global_object(self.realm.global_object())
+            && !window.associated_document().is_fully_active()
+        {
+            return Ok(create_rejected_promise_from_exception(
+                cx.vm(),
+                cx.realm(),
+                Exception::Dom(
+                    "NotSupportedError",
+                    Utf16String::from_utf8("Cannot yield in a detached document"),
+                ),
+            ));
+        }
+        let state = SchedulingState::current(self.realm).unwrap_or_else(|| SchedulingState::default_for(self.realm));
+        Ok(self.schedule(cx, None, state, 0))
+    }
+
+    fn schedule(
+        &self,
+        cx: &CallContext,
+        callback: Option<CallbackFunction>,
+        state: SchedulingState,
+        delay: u64,
+    ) -> WebIdlPromise {
+        let vm = cx.vm();
+        let result = create_promise(vm, cx.realm());
+        let signal = state.signal;
+        if let Some(signal) = signal.filter(|signal| signal.aborted()) {
+            reject_promise(vm, result, signal.reason());
+            return result;
+        }
+
         let task = ScheduledTask::CLASS.allocate(vm, |_| ScheduledTask {
             realm: self.realm,
             steps: GcRefCell::new(Some(TaskSteps {
                 callback,
                 result,
-                signal,
-                priority,
+                state,
                 abort_algorithm_id: Cell::new(None),
             })),
             id: Cell::new(None),
@@ -269,15 +359,27 @@ impl Scheduler {
         }
 
         // 11–13. Enqueue the task after the requested delay, or immediately if there is none.
-        if options.delay > 0 {
-            ScheduledTask::delay(task, options.delay);
+        if delay > 0 {
+            ScheduledTask::delay(task, delay);
         } else {
             ScheduledTask::enqueue(vm, task);
         }
 
         // 14. Return result.
-        Ok(result)
+        result
     }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn web_rust_scheduler_background_state(vm: &Vm, realm: Gc<Realm>) -> *mut c_void {
+    SchedulingState::CLASS
+        .allocate(vm, |_| SchedulingState {
+            realm,
+            signal: None,
+            priority: PrioritySource::Fixed(TaskPriority::Background),
+        })
+        .as_ptr()
+        .cast()
 }
 
 #[unsafe(no_mangle)]

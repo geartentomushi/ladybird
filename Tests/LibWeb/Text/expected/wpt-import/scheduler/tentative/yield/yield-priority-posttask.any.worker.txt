@@ -1,0 +1,8 @@
+Harness status: OK
+
+Found 3 tests
+
+3 Pass
+Pass	yield() with postTask tasks (priority)
+Pass	yield() with postTask tasks (signal)
+Pass	yield() with TaskSignal has dynamic priority

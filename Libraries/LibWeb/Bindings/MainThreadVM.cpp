@@ -98,6 +98,7 @@ void WebEngineCustomJobCallbackData::visit_edges(Cell::Visitor& visitor)
     visitor.visit(incumbent_settings);
     visitor.visit(active_script_realm);
     active_script_or_module.visit_edges(visitor);
+    visitor.visit(scheduling_state);
 }
 
 // The VM of the window agent. A process that hosts only workers has none.
@@ -398,6 +399,7 @@ void initialize_agent(HTML::AgentType type)
             vm.push_execution_context(*script_execution_context);
 
         // 5. Let result be Call(callback.[[Callback]], V, argumentsList).
+        HTML::EventLoop::SchedulingStateScope scheduling_state_scope { HTML::current_event_loop(), callback_host_defined.scheduling_state };
         auto result = JS::call(vm, callback.callback(), this_value, arguments_list);
 
         // 6. If script execution context is not null, then pop script execution context from the JavaScript execution context stack.
@@ -447,7 +449,7 @@ void initialize_agent(HTML::AgentType type)
     };
 
     // 8.1.5.4.3 HostEnqueuePromiseJob(job, realm), https://html.spec.whatwg.org/multipage/webappapis.html#hostenqueuepromisejob
-    vm.host_enqueue_promise_job = [](JS::PromiseJob job, GC::Ptr<JS::Realm> realm) {
+    vm.host_enqueue_promise_job = [](JS::PromiseJob job, GC::Ptr<JS::Realm> realm, bool inherit_scheduling_state) {
         auto& vm = JS::VM::the();
 
         // IMPLEMENTATION DEFINED: The JS spec says we must take implementation defined steps to make the currently active script or module at the time of HostEnqueuePromiseJob being invoked
@@ -512,7 +514,8 @@ void initialize_agent(HTML::AgentType type)
             // 4. If result is an abrupt completion, then report the exception given by result.[[Value]].
             if (result.is_error())
                 HTML::report_exception(result, job_settings->realm());
-        }));
+        }),
+            inherit_scheduling_state ? HTML::InheritSchedulingState::Yes : HTML::InheritSchedulingState::No);
     };
 
     vm.host_promise_job_queue_is_empty = []() -> bool {
@@ -549,7 +552,7 @@ void initialize_agent(HTML::AgentType type)
 
         // 5. Return the JobCallback Record { [[Callback]]: callable, [[HostDefined]]: { [[IncumbentSettings]]: incumbent settings, [[ActiveScriptContext]]: script execution context } }.
         auto& vm = JS::VM::the();
-        auto host_defined = vm.heap().allocate<WebEngineCustomJobCallbackData>(incumbent_settings, script_realm, script_or_module);
+        auto host_defined = vm.heap().allocate<WebEngineCustomJobCallbackData>(incumbent_settings, script_realm, script_or_module, HTML::current_event_loop().current_scheduling_state());
         return JS::JobCallback::create(vm, callable, host_defined);
     };
 
