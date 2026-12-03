@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<title>Single local SVG mask sources on CSS boxes</title>
+<link rel="match" href="../../expected/css/mask-local-svg-single-source-ref.html">
+<style>
+    body { margin: 0; }
+    .target { width: 80px; height: 40px; background: green; }
+    .valid { mask-image: url(#left); }
+    .wrong-type { mask-image: url(#clip); background: red; }
+    .missing { mask-image: url(#missing); background: red; }
+</style>
+<svg width="0" height="0" style="position: absolute">
+    <mask id="left" x="0" y="0" width="1" height="1" maskContentUnits="objectBoundingBox">
+        <rect width=".5" height="1" fill="white"/>
+    </mask>
+    <clipPath id="clip"><rect width="80" height="40"/></clipPath>
+</svg>
+<div class="target valid"></div>
+<div class="target wrong-type"></div>
+<div class="target missing"></div>

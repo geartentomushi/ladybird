@@ -113,6 +113,11 @@ Status tags:
 - **Why it existed**: Layout only resolved the first SVG mask URL on SVG graphics, and painting applied that resource separately from CSS image layers.
 - **Fix**: Resolve local SVG references by mask layer on CSS and SVG targets, then composite their coverage with the other layers in list order.
 
+### Resolve single same-document SVG masks on CSS boxes *(Active; PR pending)*
+- **Issue**: A lone `mask-image: url(#id)` on a CSS block box was ignored, even when it named an SVG `<mask>`.
+- **Why it existed**: CSS boxes only published local mask references from lists of two or more layers.
+- **Fix**: Resolve a single local reference through the CSS mask layer path. A missing target or a target that is not an SVG `<mask>` contributes transparent black.
+
 ### Trim trailing spaces across inline borders *(Active; PR pending)*
 - **Issue**: A collapsible space before an inline border could remain at the end of a line.
 - **Why it existed**: Edge-only fragments without a bidi position stopped the trailing-whitespace scan.
