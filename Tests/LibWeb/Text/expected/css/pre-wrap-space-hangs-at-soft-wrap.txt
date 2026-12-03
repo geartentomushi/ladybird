@@ -3,3 +3,7 @@ pre-wrap-two-spaces: empty span at 80,0, height 40
 break-spaces: empty span at 60,0, height 40
 pre-line: empty span at 40,0, height 40
 pre-wrap-rtl: empty span at 0,0, height 40
+first-line: span at 60,0, width 20
+last-line: span at 20,20, width 60
+space-fits: span at 0,0, width 100
+space-only: height 20

@@ -128,6 +128,11 @@ Status tags:
 - **Why it existed**: Masks used the same unrestricted image requests and resource cache entries as CSS backgrounds.
 - **Fix**: Use anonymous CORS for mask images, with the containing document as the origin. Keep those requests separate from ordinary image loads.
 
+### Collapse fully overflowing pre-wrap spaces consistently *(Active; PR pending)*
+- **Issue**: Only some overflowing trailing spaces painted in wrapped `white-space: pre-wrap` text, even when the lines broke at the right places.
+- **Why it existed**: The soft-wrap path dropped the overflowing space it broke at, but the final line kept that advance even when none of the trailing space fit.
+- **Fix**: Also collapse the advance of wholly overflowing trailing ASCII spaces on the final line, without moving a line break or collapsing a space that fits.
+
 ### Hang trailing ideographic spaces *(Active; PR pending)*
 - **Issue**: A trailing U+3000 could cause premature wrapping or count toward alignment with `white-space: pre-wrap`.
 - **Why it existed**: Run fitting and emergency wrapping measured it as ordinary text, and line alignment only hung it in collapsing whitespace modes.

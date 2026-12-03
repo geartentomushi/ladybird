@@ -1,0 +1,1 @@
+ellipsized span: x=0, width=80
