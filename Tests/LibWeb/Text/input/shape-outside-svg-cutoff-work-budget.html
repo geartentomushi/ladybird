@@ -4,21 +4,25 @@
     section { display: flow-root; width: 1050px; font: 0/0 sans-serif; }
     i { float: left; width: 1024px; height: 1024px; }
     b { display: inline-block; width: 1px; height: 1px; vertical-align: top; }
+    .vertical { writing-mode: vertical-lr; width: 1024px; height: 1050px; }
 </style>
 <script>
     promiseTest(async () => {
         const strips = Array.from({length: 31}, (_, i) =>
             `<rect x="${i}" width="1" height="100%" opacity="${(31 - i) / 255}"/>`).join("");
         const svg = `<svg xmlns="http://www.w3.org/2000/svg">${strips}</svg>`;
-        const image = `url("data:image/svg+xml,${encodeURIComponent(svg)}")`;
-        const makeFloat = cutoff => {
+        const image = svg => `url("data:image/svg+xml,${encodeURIComponent(svg)}")`;
+        const makeFloat = (cutoff, source = image(svg), vertical = false) => {
             const section = document.createElement("section");
+            if (vertical)
+                section.className = "vertical";
             section.innerHTML = "<i></i><b></b>";
             const float = section.firstElementChild;
-            float.style.shapeOutside = image;
+            float.style.shapeOutside = source;
             float.style.shapeImageThreshold = .5 / 255;
             document.body.append(section);
-            const offset = () => section.lastElementChild.getBoundingClientRect().left - section.getBoundingClientRect().left;
+            const edge = vertical ? "top" : "left";
+            const offset = () => section.lastElementChild.getBoundingClientRect()[edge] - section.getBoundingClientRect()[edge];
             return {section, float, offset, cutoff, extent: 32 - cutoff};
         };
         const primer = makeFloat(1);
@@ -37,5 +41,19 @@
         for (const {section} of fallback)
             section.style.width = "1051px";
         println(`Later layout recovered every skipped contour: ${fallback.every(({offset, extent}) => offset() === extent)}`);
+
+        const verticalImage = image(svg.replace(strips,
+            `<g transform="matrix(0 1 1 0 0 0)">${strips.replaceAll('height="100%"', 'height="64"')}</g>`));
+        const verticalPrimer = makeFloat(1, verticalImage);
+        await waitForCondition(() => verticalPrimer.offset() === 64);
+        const vertical = Array.from({length: 16}, (_, i) => makeFloat(i + 1, verticalImage, true));
+        for (const {float, cutoff} of vertical)
+            float.style.shapeImageThreshold = (cutoff - .5) / 255;
+        const verticalOffsets = vertical.map(({offset}) => offset());
+        const verticalFallback = vertical.filter((_, i) => verticalOffsets[i] === 1024);
+        println(`Vertical first layout: ${vertical.filter(({extent}, i) => verticalOffsets[i] === extent).length} contours, ${verticalFallback.length} margin boxes`);
+        for (const {section} of verticalFallback)
+            section.style.height = "1051px";
+        println(`Vertical later layout recovered every skipped contour: ${verticalFallback.every(({offset, extent}) => offset() === extent)}`);
     });
 </script>

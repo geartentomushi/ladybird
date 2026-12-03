@@ -87,6 +87,7 @@ unsafe extern "C" {
     ) -> *mut c_void;
     fn ladybird_gfx_decoded_image_frame_release(frame: *mut c_void);
     fn ladybird_gfx_decoded_image_frame_transposed_alpha(frame: *const c_void) -> *const u8;
+    fn ladybird_gfx_decoded_image_frame_has_transposed_alpha(frame: *const c_void) -> bool;
     fn ladybird_gfx_decoded_image_frame_did_create_alpha_storage();
     fn ladybird_gfx_decoded_image_frame_alpha_row_index_cache(
         frame: *const c_void,
@@ -385,6 +386,11 @@ impl ImageFrameHandle {
         // SAFETY: The frame retains this immutable pixel storage for the duration of the scan.
         let pixels = unsafe { ak::slice_from_raw_parts(self.pixels().as_ptr(), self.size_in_bytes()) };
         ImageAlphaLevels(present_alpha_values(pixels, self.width() as usize, self.pitch()))
+    }
+
+    pub fn has_transposed_alpha(&self) -> bool {
+        // SAFETY: The handle retains the decoded frame.
+        unsafe { ladybird_gfx_decoded_image_frame_has_transposed_alpha(self.as_raw()) }
     }
 
     fn alpha_row_index_with_limits(

@@ -17,6 +17,7 @@ extern "C" {
 void* ladybird_gfx_decoded_image_frame_retain(void const*, Gfx::FFI::FfiImageFrameSnapshot*);
 void ladybird_gfx_decoded_image_frame_release(void*);
 u8 const* ladybird_gfx_decoded_image_frame_transposed_alpha(void const*);
+bool ladybird_gfx_decoded_image_frame_has_transposed_alpha(void const*);
 void* ladybird_gfx_decoded_image_frame_alpha_row_index_cache(void const*, void* (*)(), void (*)(void*), size_t (*)(void const*));
 void ladybird_gfx_decoded_image_frame_did_create_alpha_storage();
 }
@@ -52,6 +53,11 @@ extern "C" void ladybird_gfx_decoded_image_frame_release(void* frame)
 extern "C" u8 const* ladybird_gfx_decoded_image_frame_transposed_alpha(void const* frame)
 {
     return static_cast<Gfx::DecodedImageFrame const*>(frame)->transposed_alpha().data();
+}
+
+extern "C" bool ladybird_gfx_decoded_image_frame_has_transposed_alpha(void const* frame)
+{
+    return static_cast<Gfx::DecodedImageFrame const*>(frame)->transposed_alpha_size_in_bytes() != 0;
 }
 
 namespace Gfx {

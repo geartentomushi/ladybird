@@ -186,6 +186,10 @@ extern "C" fn ladybird_gfx_decoded_image_frame_transposed_alpha(_frame: *const s
     std::ptr::null()
 }
 #[unsafe(no_mangle)]
+extern "C" fn ladybird_gfx_decoded_image_frame_has_transposed_alpha(_frame: *const std::ffi::c_void) -> bool {
+    false
+}
+#[unsafe(no_mangle)]
 extern "C" fn ladybird_gfx_decoded_image_frame_did_create_alpha_storage() {}
 #[unsafe(no_mangle)]
 extern "C" fn ladybird_gfx_decoded_image_frame_alpha_row_index_cache(
