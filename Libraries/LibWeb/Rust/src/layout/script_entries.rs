@@ -70,6 +70,30 @@ pub extern "C" fn layout_script_bounding_client_rect(
     });
 }
 
+#[unsafe(no_mangle)]
+pub extern "C" fn layout_script_content_visibility_proximity_rect(
+    host: &DocumentHost,
+    layout_node: NodeSlotId,
+    viewport_mapping: FfiViewportMapping<'_>,
+    out: &mut FfiCssPixelRect,
+) {
+    let viewport_mapping = viewport_mapping.resolve();
+    *out = read_rows(host, |arena| {
+        let mapping = viewport_mapping.mapping();
+        if let Some(style) = arena.node_style_if_live(layout_node)
+            && arena.paintable_row_is_populated(layout_node)
+            && crate::painting::style_queries::has_paint_containment(arena, layout_node, style)
+            && let Some(clip_rect) =
+                crate::painting::visual_context::node_values::overflow_clip_rect(arena, layout_node)
+        {
+            return mapping
+                .rect_to_viewport(arena, layout_node, clip_rect, ViewportSpace::LayoutViewport)
+                .into();
+        }
+        crate::painting::client_rects::bounding_client_rect(arena, layout_node, &mapping).into()
+    });
+}
+
 /// # Safety
 ///
 /// A supplied callback must be sound to call with `context`.

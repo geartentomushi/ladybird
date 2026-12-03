@@ -1,0 +1,1 @@
+Offscreen SVG group skipped: true

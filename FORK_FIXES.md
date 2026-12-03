@@ -253,6 +253,11 @@ Status tags:
 - **Why it existed**: Ladybird only skipped contents for `content-visibility: hidden` and had no relevancy tracking (viewport proximity, focus, selection, top layer, view transitions, anchors), no `ContentVisibilityAutoStateChangeEvent` interface, and no forced-layout path for geometry queries.
 - **Fix**: Added `ContentVisibilityAutoStateChangeEvent` and `oncontentvisibilityautostatechange`, tracked live relevancy on `DOM::Element` and published it into Rust layout planning so irrelevant `auto` boxes skip descendants with dynamic size containment, wired `scrollIntoView()` and text-fragment navigation to reveal skipped `auto` ancestors, and added forced-layout support for DOM geometry queries under skipped subtrees.
 
+### [PR #89](https://github.com/geartentomushi/ladybird/pull/89) — Keep overflow visible from offscreen `content-visibility: auto` boxes *(Active)*
+- **Issue**: Visible content disappeared when its container scrolled offscreen, even though `overflow-clip-margin` let the content extend into view.
+- **Why it existed**: The viewport proximity check used the size of the container's box and ignored how far it allowed its contents to paint.
+- **Fix**: Check the same overflow clip edge that painting uses, including the margin, when deciding whether to skip a paint-contained box's contents.
+
 ### [PR #73](https://github.com/geartentomushi/ladybird/pull/73) — Force layout for CSSOM/scroll/`<img>` APIs and preserve scroll offsets in skipped `content-visibility` subtrees *(Active)*
 - **Issue**: `clientWidth`/`clientHeight`, `scrollLeft`/`scrollTop`/`scrollWidth`/`scrollHeight`/`scroll()`, `getComputedStyle()` for layout-dependent properties, and `<img>` `x`/`y`/`width`/`height` returned `0` or unresolved values inside skipped `content-visibility` subtrees, and hiding a scroll container with `content-visibility: hidden` reset its scroll offset to `0` when shown again.
 - **Why it existed**: Those geometry/CSSOM entry points did not force layout through skipped `content-visibility` ancestors or self, and `update_scrollable_overflow()` clamped stored scroll offsets to `0` while descendants were skipped.
