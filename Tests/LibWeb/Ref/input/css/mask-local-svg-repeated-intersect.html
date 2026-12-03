@@ -1,0 +1,17 @@
+<!DOCTYPE html>
+<title>Repeated local SVG mask intersections retain coverage</title>
+<link rel="match" href="../../expected/css/mask-local-svg-repeated-intersect-ref.html">
+<style>body { margin: 0; }</style>
+<svg width="80" height="40">
+    <defs>
+        <mask id="right"><rect x="40" width="40" height="40" fill="white"/></mask>
+        <mask id="outer"><rect id="nested" width="80" height="40" fill="white"/></mask>
+        <mask id="empty"><rect width="80" height="40" fill="black"/></mask>
+    </defs>
+    <rect width="80" height="40" fill="green" style="mask-image: url(#outer), url(#empty)"/>
+</svg>
+<script>
+    const target = document.getElementById("nested");
+    target.style.maskImage = Array(129).fill("url(#right)").join(", ");
+    target.style.maskComposite = "intersect";
+</script>

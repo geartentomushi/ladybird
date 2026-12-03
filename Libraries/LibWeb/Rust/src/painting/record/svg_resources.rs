@@ -212,15 +212,6 @@ impl<O: Observer> PaintRecorder<'_, O> {
         resource_box: NodeSlotId,
         clip_rect: FloatRect,
     ) {
-        const MAX_LAYERED_MASK_RECORDINGS_PER_BRANCH: usize = 128;
-        let starts_mask_branch = self.nested_layered_mask_recordings_remaining.is_none();
-        let remaining = self
-            .nested_layered_mask_recordings_remaining
-            .get_or_insert(MAX_LAYERED_MASK_RECORDINGS_PER_BRANCH);
-        if *remaining == 0 {
-            return;
-        }
-        *remaining -= 1;
         self.record_svg_mask_or_clip_box(
             target,
             resource_box,
@@ -231,9 +222,49 @@ impl<O: Observer> PaintRecorder<'_, O> {
             false,
             "svg-mask",
         );
-        if starts_mask_branch {
-            self.nested_layered_mask_recordings_remaining = None;
+    }
+
+    fn record_first_local_svg_mask(
+        &mut self,
+        target: NodeSlotId,
+        resource: NodeSlotId,
+        effect_rect: libgfx_rust::IntRect,
+    ) {
+        let area = crate::painting::svg_masking::mask_resource_area(self.source, target, resource).unwrap_or_default();
+        let rect = self.converter.enclosing_device_rect(area);
+        let transform = self
+            .recorder
+            .ambient_inline_transform()
+            .unwrap_or_else(AffineTransform::identity);
+        if rect.is_empty() {
+            self.recorder.fill_rect(
+                effect_rect,
+                libgfx_rust::Color(0),
+                crate::painting::force_dark::ForceDarkRole::None,
+            );
+            return;
         }
+        self.record_with_inline_clips(&[transformed_int_rect_clip(transform, rect)], |this| {
+            let mut group = this.recorder.begin_isolated_group();
+            this.recorder.fill_rect(
+                rect,
+                libgfx_rust::Color(0xffffffff),
+                crate::painting::force_dark::ForceDarkRole::None,
+            );
+            this.recorder.begin_group_mask(&mut group);
+            this.recorder.fill_rect(
+                rect,
+                libgfx_rust::Color(0),
+                crate::painting::force_dark::ForceDarkRole::None,
+            );
+            this.record_layered_svg_mask(target, resource, transform.map_rect(rect.to_float()));
+            this.recorder.finish_isolated_group(
+                group,
+                transform.map_rect(rect.to_float()),
+                CompositingAndBlendingOperator::Normal,
+                crate::painting::svg_masking::mask_resource_kind(this.source, resource),
+            );
+        });
     }
 
     fn record_svg_mask_or_clip_box(
@@ -322,6 +353,33 @@ impl<O: Observer> PaintRecorder<'_, O> {
             );
             return;
         }
+        const MAX_LAYERED_MASK_RECORDINGS_PER_BRANCH: usize = 128;
+        let previous_budget = self.nested_layered_mask_recordings_remaining;
+        let mut resources = resolved.layers.iter().filter_map(|layer| layer.mask_resource);
+        let starts_mask_branch = previous_budget.is_none();
+        if let Some(first_mask) = resources.next() {
+            let remaining = previous_budget.unwrap_or(MAX_LAYERED_MASK_RECORDINGS_PER_BRANCH);
+            let needs_recording = |resource| {
+                crate::painting::svg_masking::mask_resource_area(self.source, paintable, resource)
+                    .is_some_and(|area| !self.converter.enclosing_device_rect(area).is_empty())
+            };
+            let needed = std::iter::once(first_mask)
+                .chain(resources)
+                .filter(|&resource| needs_recording(resource))
+                .take(remaining + 1)
+                .count();
+            if needed > remaining {
+                // An omitted intersect layer would erase the entire mask. Fall back before emitting any layers.
+                self.nested_layered_mask_recordings_remaining = Some(remaining.saturating_sub(1));
+                self.record_first_local_svg_mask(paintable, first_mask, effect_rect);
+                if starts_mask_branch {
+                    self.nested_layered_mask_recordings_remaining = None;
+                }
+                return;
+            }
+            // Reserve the whole stack before recording any nested stacks.
+            self.nested_layered_mask_recordings_remaining = Some(remaining - needed);
+        }
         // A mask's output is coverage rather than color anyone sees, and a luminance mask's lightness is its alpha,
         // so force-dark stays out of it.
         let suspended_force_dark = self.recorder.suspend_force_dark();
@@ -341,6 +399,9 @@ impl<O: Observer> PaintRecorder<'_, O> {
             self.paint_mask_border(paintable, style);
         }
         self.recorder.restore_force_dark(suspended_force_dark);
+        if starts_mask_branch {
+            self.nested_layered_mask_recordings_remaining = None;
+        }
     }
 
     // https://drafts.csswg.org/css-masking-1/#masking-with-the-mask-border-image
