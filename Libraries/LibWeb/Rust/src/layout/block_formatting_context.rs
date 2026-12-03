@@ -8884,8 +8884,8 @@ impl<'pass> BlockFormattingContext<'pass> {
                         | crate::css::style_value::StyleValueData::ConicGradient(..)
                 ) {
                     float_shape::resolve_gradient_shape(
-                        node,
                         shape_outside,
+                        side == FloatSide::Left,
                         style,
                         shape_margin,
                         float_box,

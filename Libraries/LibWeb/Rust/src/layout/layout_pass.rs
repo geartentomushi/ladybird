@@ -105,7 +105,10 @@ enum MemoScope<'arena> {
     Kept,
     /// None from before a run whose result is discarded, which keeps none after it either. It measures intrinsic sizes
     /// into caches of its own.
-    Discarded(&'arena super::layout_node_arena::IntrinsicSizeCaches),
+    Discarded {
+        intrinsic_size_caches: &'arena super::layout_node_arena::IntrinsicSizeCaches,
+        gradient_contours: &'arena super::float_shape::GradientContours,
+    },
 }
 
 /// The style a box is laid out with in place of the style of its row: that of one of its position options. It links to
@@ -235,9 +238,13 @@ impl<'arena> LayoutPass<'arena> {
     pub(crate) fn lay_out_discarded_run<R>(self, run: impl for<'discarded> FnOnce(LayoutPass<'discarded>) -> R) -> R {
         let mut intrinsic_size_caches = super::layout_node_arena::IntrinsicSizeCaches::default();
         intrinsic_size_caches.cover_slots(self.arena.slot_capacity());
+        let gradient_contours = super::float_shape::GradientContours::default();
         let pass: LayoutPass<'_> = self;
         run(LayoutPass {
-            memos: MemoScope::Discarded(&intrinsic_size_caches),
+            memos: MemoScope::Discarded {
+                intrinsic_size_caches: &intrinsic_size_caches,
+                gradient_contours: &gradient_contours,
+            },
             ..pass
         })
     }
@@ -296,7 +303,10 @@ impl<'arena> LayoutPass<'arena> {
     }
 
     pub(super) fn gradient_contours(&self) -> &'arena super::float_shape::GradientContours {
-        &self.scratch.gradient_contours
+        match self.memos {
+            MemoScope::Kept => &self.scratch.gradient_contours,
+            MemoScope::Discarded { gradient_contours, .. } => gradient_contours,
+        }
     }
 
     pub(crate) fn fragment_builder_scratch(&self) -> &'arena super::fragment_tree::FragmentBuilderScratch {
@@ -314,7 +324,7 @@ impl<'arena> LayoutPass<'arena> {
     /// Whether this pass view is inside a run whose result is discarded, which reads no memoized layout from before it
     /// and keeps none.
     pub(crate) fn is_discarded_run(&self) -> bool {
-        matches!(self.memos, MemoScope::Discarded(_))
+        matches!(self.memos, MemoScope::Discarded { .. })
     }
 
     fn kept_memos(&self) -> bool {
@@ -350,7 +360,9 @@ impl<'arena> LayoutPass<'arena> {
     pub(crate) fn intrinsic_size_caches(&self) -> &'arena super::layout_node_arena::IntrinsicSizeCaches {
         match self.memos {
             MemoScope::Kept => &self.scratch.intrinsic_size_caches,
-            MemoScope::Discarded(intrinsic_size_caches) => intrinsic_size_caches,
+            MemoScope::Discarded {
+                intrinsic_size_caches, ..
+            } => intrinsic_size_caches,
         }
     }
 
