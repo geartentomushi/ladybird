@@ -42,32 +42,27 @@ static BitmapDecodedImageData::DiscardableFrameList& discardable_frames()
     return *list;
 }
 
-ErrorOr<GC::Ref<BitmapDecodedImageData>> BitmapDecodedImageData::create(Vector<Frame>&& frames, size_t loop_count, bool animated, ByteBuffer encoded_data, bool apply_exif_orientation)
+ErrorOr<GC::Ref<BitmapDecodedImageData>> BitmapDecodedImageData::create(Vector<Frame>&& frames, size_t loop_count, bool animated, NonnullRefPtr<EncodedImageData> encoded_data, bool apply_exif_orientation)
 {
     (void)loop_count;
     (void)animated;
     if (frames.is_empty())
         return Error::from_string_literal("Bitmap image has no frames");
     // NB: Only the first frame is kept, so only an image that has just the one can be decoded again.
-    if (frames.size() != 1 || frames[0].frame.size_in_bytes() < minimum_discardable_frame_size) {
-        encoded_data.clear();
-    } else if (encoded_data.capacity() > encoded_data.size()) {
-        // NB: The encoded data is kept for as long as the image, so it should not keep the room it was received into.
-        //     Keeping that room is better than failing to create the image, though.
-        if (auto copy = ByteBuffer::copy(encoded_data.bytes()); !copy.is_error())
-            encoded_data = copy.release_value();
-    }
-    return GC::Heap::the().allocate<BitmapDecodedImageData>(move(frames[0].frame), move(encoded_data), apply_exif_orientation);
+    RefPtr<EncodedImageData> data_for_redecoding;
+    if (frames.size() == 1 && frames[0].frame.size_in_bytes() >= minimum_discardable_frame_size)
+        data_for_redecoding = move(encoded_data);
+    return GC::Heap::the().allocate<BitmapDecodedImageData>(move(frames[0].frame), move(data_for_redecoding), apply_exif_orientation);
 }
 
-BitmapDecodedImageData::BitmapDecodedImageData(Gfx::DecodedImageFrame&& frame, ByteBuffer encoded_data, bool apply_exif_orientation)
+BitmapDecodedImageData::BitmapDecodedImageData(Gfx::DecodedImageFrame&& frame, RefPtr<EncodedImageData> encoded_data, bool apply_exif_orientation)
     : m_frame(move(frame))
     , m_size(m_frame->size())
     , m_encoded_data(move(encoded_data))
     , m_frame_id(m_frame->id())
     , m_apply_exif_orientation(apply_exif_orientation)
 {
-    if (!m_encoded_data.is_empty())
+    if (m_encoded_data)
         did_decode_frame();
 }
 
@@ -163,7 +158,7 @@ size_t BitmapDecodedImageData::discard_all_discardable_frames()
 
 Optional<Gfx::DecodedImageFrame> BitmapDecodedImageData::ensure_frame() const
 {
-    if (m_encoded_data.is_empty())
+    if (!m_encoded_data)
         return m_frame;
 
     auto now = MonotonicTime::now_coarse();
@@ -182,7 +177,7 @@ Optional<Gfx::DecodedImageFrame> BitmapDecodedImageData::ensure_frame() const
     if (m_retry_decoding_again_timer && m_retry_decoding_again_timer->is_active())
         return {};
 
-    auto decoded_or_error = Platform::ImageCodecPlugin::the().decode_first_frame_synchronously(m_encoded_data, m_apply_exif_orientation);
+    auto decoded_or_error = Platform::ImageCodecPlugin::the().decode_first_frame_synchronously(m_encoded_data->data.bytes(), m_apply_exif_orientation);
     if (decoded_or_error.is_error()) {
         dbgln("BitmapDecodedImageData: Could not decode discarded frame again: {}", decoded_or_error.error());
         did_fail_to_decode_again();
@@ -232,14 +227,14 @@ void BitmapDecodedImageData::give_up_decoding_again() const
 {
     // NB: Without its encoded data, the image is one whose frame cannot be decoded again, and it no longer keeps data it
     //     cannot use.
-    m_encoded_data.clear();
+    m_encoded_data = nullptr;
     if (m_retry_decoding_again_timer)
         m_retry_decoding_again_timer->stop();
 }
 
 size_t BitmapDecodedImageData::external_memory_size() const
 {
-    size_t size = m_encoded_data.capacity();
+    size_t size = m_encoded_data ? m_encoded_data->data.capacity() : 0;
     if (m_frame.has_value())
         size = JS::saturating_add_external_memory_size(size, m_frame->size_in_bytes());
     return size;

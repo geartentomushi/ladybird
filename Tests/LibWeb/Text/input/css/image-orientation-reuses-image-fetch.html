@@ -1,0 +1,48 @@
+<!doctype html>
+<meta charset="utf-8">
+<script src="../include.js"></script>
+<style>
+    .image { display: inline-block; }
+    .image::before { content: var(--image); display: block; }
+</style>
+<div class="image" id="same"></div>
+<div class="image" id="opaque"></div>
+<script>
+    async function waitForImages() {
+        document.body.offsetWidth;
+        while (internals.hasPendingImageLoads)
+            await new Promise(resolve => requestAnimationFrame(resolve));
+    }
+
+    promiseTest(async () => {
+        const server = httpTestServer();
+        const imageOptions = {
+            status: 200,
+            headers: { "Cache-Control": "no-store", "Content-Type": "image/jxl" },
+            // Lossless 3×2 JPEG XL with a clockwise quarter-turn in the metadata.
+            body: "/woIQAvEBAgEAQBYAEsYixVSXAg2DiAAQACYu0AAAImELAc=",
+            body_encoding: "base64",
+        };
+        const sameOriginImage = await server.createEcho("GET", "/same-origin.jxl", imageOptions);
+        const opaqueImage = new URL(await server.createEcho("GET", "/opaque.jxl", imageOptions));
+        opaqueImage.hostname = uniqueLocalhostHostname("image");
+
+        const same = document.getElementById("same");
+        const opaque = document.getElementById("opaque");
+        same.style.setProperty("--image", `url("${sameOriginImage}")`);
+        opaque.style.setProperty("--image", `url("${opaqueImage}")`);
+        await waitForImages();
+
+        const size = element => `${element.offsetWidth}×${element.offsetHeight}`;
+        const sizes = () => `same-origin=${size(same)}, opaque=${size(opaque)}`;
+        println(`Default sizes: ${sizes()}`);
+
+        same.style.imageOrientation = "none";
+        opaque.style.imageOrientation = "none";
+        await waitForImages();
+        println(`With image-orientation: none: ${sizes()}`);
+
+        const requestCount = async url => (await fetch(server.recordedRequestCountURL(url))).json();
+        println(`Requests: same-origin=${await requestCount(sameOriginImage)}, opaque=${await requestCount(opaqueImage)}`);
+    });
+</script>
