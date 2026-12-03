@@ -133,7 +133,7 @@ Status tags:
 - **Issue**: Service workers could not find clients by ID or reply to them with the correct sender.
 - **Why it existed**: Client lookup had no implementation, and the worker's message port always sent replies to the page that registered it.
 - **Fix**: Expose client IDs and details, look up same-origin clients, and route each reply to the selected client's service worker container with the sending worker and its origin. In-scope navigations get a controller; claims and worker replacement notify existing clients when their controller changes.
-- **Limits**: Lookup, replies, and `clients.claim()` only reach clients on the registering client's event loop, and results don't track focus recency. This change does not intercept fetches.
+- **Limits**: Lookup, replies, and `clients.claim()` only reach clients on the registering client's event loop, and results do not track focus recency. This change does not intercept fetches.
 
 ---
 
