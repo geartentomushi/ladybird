@@ -390,7 +390,7 @@ pub(super) fn resolve_gradient_shape(
         let threshold = style.misc_layout().shape_image_threshold;
         match resolve_gradient_paint(*style, image, size.into()) {
             ResolvedGradientPaint::Linear(gradient) => {
-                let (sin, cos) = f64::from(gradient.gradient_angle).to_radians().sin_cos();
+                let (sin, cos) = ak::math::sincos(f64::from(gradient.gradient_angle).to_radians());
                 let length = width * sin.abs() + height * cos.abs();
                 let coordinate =
                     |[x, y]: [f64; 2]| (x * sin - y * cos + height * cos.max(0.0) - width * sin.min(0.0)) / length;
@@ -410,7 +410,7 @@ pub(super) fn resolve_gradient_shape(
                 let [cx, cy] = [position.x.to_double(), position.y.to_double()];
                 let angle = f64::from(data.start_angle).to_radians();
                 let half_plane = |turn: f64| {
-                    let (sin, cos) = (angle + turn * std::f64::consts::TAU).sin_cos();
+                    let (sin, cos) = ak::math::sincos(angle + turn * std::f64::consts::TAU);
                     move |[x, y]: [f64; 2]| cos * (x - cx) + sin * (y - cy)
                 };
                 for [from, to] in opaque_gradient_bands(
@@ -436,7 +436,7 @@ pub(super) fn resolve_gradient_shape(
                 }
                 let extent = corners
                     .iter()
-                    .map(|&[x, y]| ((x - cx) / rx).hypot((y - cy) / ry))
+                    .map(|&[x, y]| ak::math::hypot((x - cx) / rx, (y - cy) / ry))
                     .fold(0.0, f64::max);
                 for [from, to] in opaque_gradient_bands(&data.color_stops, threshold, 0.0, 1.0, extent) {
                     append_radial_band(&mut path, [cx, cy], [rx, ry], &corners, from, to);
@@ -541,10 +541,10 @@ fn append_clipped_ellipse(
 ) {
     let [width, height] = corners[2];
     let inside_box = |[x, y]: [f64; 2]| x >= 0.0 && x <= width && y >= 0.0 && y <= height;
-    let angle = |[x, y]: [f64; 2]| ((y - cy) / ry).atan2((x - cx) / rx);
+    let angle = |[x, y]: [f64; 2]| ak::math::atan2((y - cy) / ry, (x - cx) / rx);
     let mut vertices = Vec::new();
     for &point @ [x, y] in corners {
-        if ((x - cx) / rx).hypot((y - cy) / ry) <= 1.0 {
+        if ak::math::hypot((x - cx) / rx, (y - cy) / ry) <= 1.0 {
             vertices.push((angle(point), point, false));
         }
     }
@@ -577,7 +577,7 @@ fn append_clipped_ellipse(
     }
     let midpoint: [f64; 2] =
         std::array::from_fn(|i| vertices.iter().map(|(_, point, _)| point[i]).sum::<f64>() / vertices.len() as f64);
-    let around_midpoint = |[x, y]: [f64; 2]| (y - midpoint[1]).atan2(x - midpoint[0]);
+    let around_midpoint = |[x, y]: [f64; 2]| ak::math::atan2(y - midpoint[1], x - midpoint[0]);
     vertices.sort_by(|a, b| {
         around_midpoint(a.1)
             .total_cmp(&around_midpoint(b.1))
@@ -600,7 +600,7 @@ fn append_clipped_ellipse(
         } else {
             (b - a).rem_euclid(std::f64::consts::TAU)
         };
-        let (sin, cos) = (a + delta * 0.5).sin_cos();
+        let (sin, cos) = ak::math::sincos(a + delta * 0.5);
         if arc_start && arc_end && inside_box([cx + rx * cos, cy + ry * sin]) {
             path.elliptical_arc_to(
                 path_point(end),
