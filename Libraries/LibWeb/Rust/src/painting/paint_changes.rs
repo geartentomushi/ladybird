@@ -43,30 +43,44 @@ const SVG_SHAPE_INDEX_ENTRY_BYTES: usize = size_of::<(SvgShapeIndexKey, Weak<Alp
 #[derive(Default)]
 pub(crate) struct SvgShapeIndexes {
     indexes: FastMap<SvgShapeIndexKey, Weak<AlphaRowIndex>>,
+    identities: FastSet<usize>,
+    live_bytes: usize,
     rejected: FastMap<SvgShapeIndexKey, usize>,
 }
 
 impl SvgShapeIndexes {
-    fn prune(&mut self) {
-        self.indexes.retain(|_, index| index.strong_count() != 0);
+    fn begin_batch(&mut self) {
+        self.rejected.clear();
+        self.identities.clear();
+        self.live_bytes = 0;
+        self.indexes.retain(|_, index| {
+            let Some(index) = index.upgrade() else { return false };
+            if self.identities.insert(Arc::as_ptr(&index) as usize) {
+                self.live_bytes += Self::allocation_bytes(&index);
+            }
+            true
+        });
+    }
+
+    fn allocation_bytes(index: &AlphaRowIndex) -> usize {
+        size_of::<AlphaRowIndex>() + 2 * size_of::<usize>() + index.heap_size()
+    }
+
+    fn insert(&mut self, key: SvgShapeIndexKey, index: &Arc<AlphaRowIndex>) {
+        if self.identities.insert(Arc::as_ptr(index) as usize) {
+            self.live_bytes += Self::allocation_bytes(index);
+        }
+        self.indexes.insert(key, Arc::downgrade(index));
     }
 
     fn bytes(&self) -> usize {
-        let mut seen = FastSet::default();
-        let live_bytes: usize = self
-            .indexes
-            .values()
-            .filter(|index| index.strong_count() != 0 && seen.insert(index.as_ptr()))
-            .filter_map(Weak::upgrade)
-            .map(|index| size_of::<AlphaRowIndex>() + 2 * size_of::<usize>() + index.heap_size())
-            .sum();
-        live_bytes
+        self.live_bytes
             + self.indexes.capacity() * SVG_SHAPE_INDEX_ENTRY_BYTES
+            + self.identities.capacity() * (size_of::<usize>() + 1)
             + self.rejected.capacity() * (size_of::<(SvgShapeIndexKey, usize)>() + 1)
     }
 
-    fn remaining(&mut self, raster_bytes: usize) -> usize {
-        self.prune();
+    fn remaining(&self, raster_bytes: usize) -> usize {
         SVG_SHAPE_BUDGET
             .saturating_sub(self.bytes())
             // Including page alignment and scratch space for a possible transposed alpha plane.
@@ -362,7 +376,7 @@ pub unsafe extern "C" fn render_state_publish_svg_shape_index(
             let index = frame.alpha_row_index_with_budget(threshold, request.transpose, remaining);
             if let Some(index) = &index {
                 indexes.rejected.remove(&key);
-                indexes.indexes.insert(key, Arc::downgrade(index));
+                indexes.insert(key, index);
             } else {
                 if indexes.rejected.len() >= 512 {
                     indexes.rejected.clear();
@@ -381,7 +395,7 @@ pub unsafe extern "C" fn render_state_publish_svg_shape_index(
 
 #[unsafe(no_mangle)]
 pub extern "C" fn render_state_begin_svg_shape_batch(host: &DocumentHost) {
-    host.svg_shape_indexes.borrow_mut().rejected.clear();
+    host.svg_shape_indexes.borrow_mut().begin_batch();
 }
 
 #[unsafe(no_mangle)]
@@ -404,7 +418,7 @@ pub extern "C" fn render_state_svg_shape_live_index_count(host: &DocumentHost) -
 #[unsafe(no_mangle)]
 pub extern "C" fn render_state_svg_shape_raster_fits(host: &DocumentHost, width: usize, height: usize) -> bool {
     let raster = width.saturating_mul(height).saturating_mul(4);
-    host.svg_shape_indexes.borrow_mut().remaining(raster) != 0
+    host.svg_shape_indexes.borrow().remaining(raster) != 0
 }
 
 #[unsafe(no_mangle)]
