@@ -5,6 +5,7 @@
  */
 
 use super::*;
+use crate::layout::node_data::DomPaintFact;
 use crate::painting::paint_read::{GeometryRead, PaintRead};
 
 // NB: Keep the addition order shared with intrinsic sizing: CssPixels arithmetic saturates.
@@ -928,13 +929,10 @@ impl LineBoxData {
             }
 
             // Editable content keeps its trailing insertion positions reachable by scrolling.
-            let flags = NodeFlag::IsEditingHost as u32 | NodeFlag::IsInUserAgentShadowTree as u32;
-            let mut ancestor = Some(fragment.layout_node);
-            while let Some(node) = ancestor {
-                if arena.node_flags_if_live(node) & flags != 0 {
-                    return None;
-                }
-                ancestor = arena.node_parent_if_live(node);
+            if arena.node_has_dom_paint_fact(fragment.layout_node, DomPaintFact::EditableOrEditingHost)
+                || arena.node_flags_if_live(fragment.layout_node) & NodeFlag::IsInUserAgentShadowTree as u32 != 0
+            {
+                return None;
             }
             outer.get_or_insert(edge);
             inner = Some((edge - whitespace.inline_size.min(fragment.inline_length)).max(limit));

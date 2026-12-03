@@ -12,9 +12,12 @@
 <div id="vertical">XXXX<span>    </span>YY</div>
 <div id="word">XXXXXXXX<span>    </span><br>YY</div>
 <div id="editable" contenteditable>XXXX<span>    </span>YY</div>
+<div contenteditable style="width: auto; overflow: visible">
+    <div id="not-editable" contenteditable="false">XXXX<span>    </span>YY</div>
+</div>
 <script>
     test(() => {
-        for (const id of ["soft", "forced", "visible", "vertical", "word", "editable"]) {
+        for (const id of ["soft", "forced", "visible", "vertical", "word", "editable", "not-editable"]) {
             const element = document.getElementById(id);
             const vertical = id === "vertical";
             const client = vertical ? element.clientHeight : element.clientWidth;
