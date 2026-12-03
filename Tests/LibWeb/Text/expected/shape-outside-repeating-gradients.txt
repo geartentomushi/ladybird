@@ -14,5 +14,6 @@ Zero period below threshold: 0
 Zero period above threshold: 100
 Descending stops below threshold: 0
 Over-budget period: 100
-Cumulative budget: true
-Retry after removing other floats: 99
+Independent budgets: true
+Contour after shrinking: 9.984375
+Fallback after growing: 100

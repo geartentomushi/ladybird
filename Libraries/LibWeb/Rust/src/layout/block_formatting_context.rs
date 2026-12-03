@@ -6517,9 +6517,7 @@ impl<'pass> BlockFormattingContext<'pass> {
                 NodeFacts::new(pass, self.run.box_).ignores_quirky_margins_at_its_edges(),
             );
             let validity = fc_run_cache::run_root_validity(pass, child);
-            if self.stored_in_flow_layout_of(child, validity, &key).is_some()
-                || pass.subtree_may_charge_gradient_shape_work(child)
-            {
+            if self.stored_in_flow_layout_of(child, validity, &key).is_some() {
                 return None;
             }
             return Some(ChildJobAhead::InFlow(Box::new(InFlowChildJob {
@@ -6533,12 +6531,9 @@ impl<'pass> BlockFormattingContext<'pass> {
                 validity,
             })));
         }
-        let shape = pass.speculate_shape_budget(|| {
-            self.run_shape_of_child_ahead(child, block_container, child_input, containing_block_position_in_root)
-        })?;
-        (!formatting_context::shape_would_reuse_stored_run(pass, &shape)
-            && !pass.subtree_may_charge_gradient_shape_work(child))
-        .then_some(ChildJobAhead::Run(shape))
+        let shape =
+            self.run_shape_of_child_ahead(child, block_container, child_input, containing_block_position_in_root)?;
+        (!formatting_context::shape_would_reuse_stored_run(pass, &shape)).then_some(ChildJobAhead::Run(shape))
     }
 
     /// Lays out `first_child` and the siblings after it that a block container can lay out on other threads, which the
@@ -7824,18 +7819,13 @@ impl<'pass> BlockFormattingContext<'pass> {
                 mut outcome,
                 contents,
                 root_line_data,
-            } = self.run.pass.try_layout_with_shape_budget(|| {
-                let result = formatting_context::run_fragmentainer(
-                    &self.run,
-                    column_root_cells,
-                    builds_fragments,
-                    input.clone(),
-                    &fragmentainer,
-                );
-                let keep = column_layout_use == ColumnLayoutUse::ContainerContent
-                    && result.outcome.needs_early_break_before.is_none();
-                (result, keep)
-            });
+            } = formatting_context::run_fragmentainer(
+                &self.run,
+                column_root_cells,
+                builds_fragments,
+                input.clone(),
+                &fragmentainer,
+            );
             if layout.outcome.depends_on_percentage_block_size {
                 self.run
                     .state
@@ -8660,18 +8650,16 @@ impl<'pass> BlockFormattingContext<'pass> {
         let Some(side) = self.float_side(node, block_container.node) else {
             return;
         };
-        let (floating_box, _) = self.run.pass.probe_shape_budget(|| {
-            self.add_float_beside_lines(
-                node,
-                side,
-                float_box,
-                block_container,
-                input,
-                containing_block_position_in_root,
-                CssPixels::default(),
-                Some(&mut *line_builder),
-            )
-        });
+        let (floating_box, _) = self.add_float_beside_lines(
+            node,
+            side,
+            float_box,
+            block_container,
+            input,
+            containing_block_position_in_root,
+            CssPixels::default(),
+            Some(&mut *line_builder),
+        );
         if fragments_lines {
             self.defer_float_past_column(&floating_box, false);
         }
@@ -8896,6 +8884,7 @@ impl<'pass> BlockFormattingContext<'pass> {
                         | crate::css::style_value::StyleValueData::ConicGradient(..)
                 ) {
                     float_shape::resolve_gradient_shape(
+                        node,
                         shape_outside,
                         style,
                         shape_margin,

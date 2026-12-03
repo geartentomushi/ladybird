@@ -1079,13 +1079,6 @@ impl FcRunCacheAttempt {
         key: &LayoutRequest,
         result: formatting_context::LayoutResult,
     ) -> formatting_context::LayoutResultHandle {
-        if result
-            .residue
-            .as_ref()
-            .is_some_and(|residue| residue.host_findings.used_gradient_shape_budget)
-        {
-            return formatting_context::LayoutResultHandle::Owned(result);
-        }
         if !matches!(self, Self::Bypass) && (cfg!(debug_assertions) || run_repeatability::verification_is_enabled()) {
             assert_eq!(
                 cells_at_probe(&result, key),

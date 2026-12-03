@@ -82,16 +82,12 @@
 
         const dense = shape("repeating-linear-gradient(to right, black 0px .01px, transparent .01px .02px)");
         println(`Over-budget period: ${offset(dense)}`);
-        const shared = Array.from({ length: 50 }, () =>
+        const independent = Array.from({ length: 50 }, () =>
             shape("repeating-linear-gradient(to right, black 0px 1px, transparent 1px 2px)"));
-        const wraps = shared.map(offset);
-        const fallback = wraps.indexOf(100);
-        println(`Cumulative budget: ${wraps.includes(99) && fallback !== -1}`);
-        shared.forEach(({ section }, index) => {
-            if (index !== fallback)
-                section.remove();
-        });
-        if (fallback !== -1)
-            println(`Retry after removing other floats: ${offset(shared[fallback])}`);
+        println(`Independent budgets: ${independent.every(float => offset(float) === 99)}`);
+        dense.float.style.width = "10px";
+        println(`Contour after shrinking: ${offset(dense)}`);
+        dense.float.style.width = "100px";
+        println(`Fallback after growing: ${offset(dense)}`);
     });
 </script>

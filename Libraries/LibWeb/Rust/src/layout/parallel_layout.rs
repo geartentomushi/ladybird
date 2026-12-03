@@ -111,81 +111,6 @@ pub(crate) fn lay_out_shapes_ahead(pass: &LayoutPass<'_>, shapes: Vec<formatting
     );
 }
 
-#[derive(Default)]
-pub(super) struct GradientShapeSubtrees {
-    entries: Vec<Option<GradientShapeSubtreeEntry>>,
-}
-
-#[derive(Clone, Copy)]
-struct GradientShapeSubtreeEntry {
-    epoch: u32,
-    generation: u8,
-    may_charge: bool,
-}
-
-impl GradientShapeSubtrees {
-    fn get(&self, arena: &LayoutNodeArena, node: Node) -> Option<bool> {
-        let entry = self.entries.get(node.slot_index() as usize).copied().flatten()?;
-        let data = arena.data(node);
-        (entry.generation == data.slot_generation.get() && entry.epoch == data.fragment_cache_epoch)
-            .then_some(entry.may_charge)
-    }
-
-    pub(super) fn may_charge(&self, arena: &LayoutNodeArena, node: Node) -> bool {
-        self.get(arena, node).unwrap_or(true)
-    }
-
-    pub(super) fn update(&mut self, arena: &LayoutNodeArena, root: Node) {
-        if self.get(arena, root).is_some() {
-            return;
-        }
-        self.entries.resize(arena.slot_capacity(), None);
-        let mut pending = vec![(root, arena.data(root).first_child.get(), false)];
-        while let Some((_, child, may_charge)) = pending.last_mut() {
-            if !child.is_invalid() {
-                let next = *child;
-                let next_data = arena.data(next);
-                *child = next_data.next_sibling.get();
-                if let Some(child_may_charge) = self.get(arena, next) {
-                    *may_charge |= child_may_charge;
-                } else {
-                    pending.push((next, next_data.first_child.get(), false));
-                }
-                continue;
-            }
-            let (node, _, child_may_charge) = pending.pop().unwrap();
-            let data = arena.data(node);
-            let may_charge = child_may_charge || may_charge_gradient_shape_work(arena, node);
-            self.entries[node.slot_index() as usize] = Some(GradientShapeSubtreeEntry {
-                generation: data.slot_generation.get(),
-                epoch: data.fragment_cache_epoch,
-                may_charge,
-            });
-            if let Some((_, _, parent_may_charge)) = pending.last_mut() {
-                *parent_may_charge |= may_charge;
-            }
-        }
-    }
-
-    pub(super) fn heap_size(&self) -> usize {
-        self.entries.capacity() * size_of::<Option<GradientShapeSubtreeEntry>>()
-    }
-}
-
-fn may_charge_gradient_shape_work(arena: &LayoutNodeArena, node: Node) -> bool {
-    use crate::css::style_value::StyleValueData;
-
-    arena.style_view(node).is_some_and(|style| {
-        style.is_floating()
-            && match style.misc_layout().shape_outside.data() {
-                Some(StyleValueData::LinearGradient(gradient)) => gradient.repeating,
-                Some(StyleValueData::RadialGradient(gradient)) => gradient.repeating,
-                Some(StyleValueData::ConicGradient(gradient)) => gradient.repeating,
-                _ => false,
-            }
-    })
-}
-
 pub(crate) struct ForkedTask<R> {
     pub(crate) result: R,
     pub(crate) host_findings: run_state::HostFindings,
@@ -206,24 +131,16 @@ pub(crate) fn lay_out_in_parallel<J: Send, R: Send>(
         return Err(jobs);
     }
     let pass = *pass;
-    let shape_budget = pass.shape_budget_snapshot();
     let run_task = |job: J| {
-        let root = root_of(&job);
-        if pass.subtree_may_charge_gradient_shape_work(root) {
-            return None;
-        }
         let host_findings = run_state::HostFindingsSink::default();
-        let lease = SubtreeLease::of(pass.arena(), root);
-        let (result, touched_shape_budget) = shape_budget.speculate(|| {
-            lease.while_held(settings.verifies_subtree_leases, || {
-                run(pass.on_this_thread().noting_host_findings_in(&host_findings), job)
-            })
+        let lease = SubtreeLease::of(pass.arena(), root_of(&job));
+        let result = lease.while_held(settings.verifies_subtree_leases, || {
+            run(pass.on_this_thread().noting_host_findings_in(&host_findings), job)
         });
-        // A contour (including a budget fallback) can change before the walk reaches this child.
-        (!touched_shape_budget).then(|| ForkedTask {
+        ForkedTask {
             result,
             host_findings: host_findings.take(),
-        })
+        }
     };
     match settings.mode {
         ForkMode::Sequential => Err(jobs),
@@ -232,18 +149,18 @@ pub(crate) fn lay_out_in_parallel<J: Send, R: Send>(
                 if !stack_has_room_for_forked_jobs(pass.arena()) {
                     return Err(jobs);
                 }
-                return Ok(jobs.into_par_iter().filter_map(run_task).collect());
+                return Ok(jobs.into_par_iter().map(run_task).collect());
             }
             let Some(pool) = style_layout_pool(&pass) else {
                 return Err(jobs);
             };
-            Ok(pool.install(|| jobs.into_par_iter().filter_map(run_task).collect()))
+            Ok(pool.install(|| jobs.into_par_iter().map(run_task).collect()))
         }
         ForkMode::ReversedOnCallingThread => {
             if !stack_has_room_for_forked_jobs(pass.arena()) {
                 return Err(jobs);
             }
-            let mut tasks: Vec<_> = jobs.into_iter().rev().filter_map(run_task).collect();
+            let mut tasks: Vec<_> = jobs.into_iter().rev().map(run_task).collect();
             tasks.reverse();
             Ok(tasks)
         }

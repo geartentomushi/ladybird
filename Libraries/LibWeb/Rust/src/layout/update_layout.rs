@@ -33,16 +33,11 @@ pub(crate) use main_thread_entries::MainThreadFfiEntry;
 
 /// Runs `job`, a layout round of `host`'s document, on the document's render state, and answers what the round owes the
 /// host, in `read`.
-fn run_layout_round_job(
-    host: &DocumentHost,
-    read: &BegunRead,
-    job: LayoutRoundJob,
-    remaining_shape_work: u64,
-) -> LayoutRoundAnswer {
+fn run_layout_round_job(host: &DocumentHost, read: &BegunRead, job: LayoutRoundJob) -> LayoutRoundAnswer {
     host.let_go_of_rows();
     // The host keeps what the job's inputs name until it has the answer.
     let (answer, rows) = host.run(read, true, move |state| {
-        let mut answer = job.run_with_shape_budget(state.arena_handle_mut(), remaining_shape_work);
+        let mut answer = job.run(state.arena_handle_mut());
         answer.prepare_committed_layout_for_rendering(state.arena_mut());
         // The host reads what each box owed an image is from rows published with the answer.
         let rows = (!answer.owed_images.is_empty()).then(|| {
@@ -535,7 +530,6 @@ enum LayoutRoundEnd {
 
 /// What a layout round owes the host, which it pays in the order of the fields.
 pub(crate) struct LayoutRoundAnswer {
-    gradient_shape_work: u64,
     /// The viewport before the round's build, and what the build owes, where the round built the
     /// tree.
     build: Option<(NodeSlotId, TreeBuildAnswer)>,
@@ -737,7 +731,6 @@ impl ClockRound {
         // The round cannot call the host, which hears of the boxes nodes gain and lose once it is over.
         state.arena_mut().queue_box_presence();
         let mut answer = LayoutRoundAnswer {
-            gradient_shape_work: 0,
             build: None,
             work: HostWorkDue::default(),
             commits: Vec::new(),
@@ -796,18 +789,8 @@ fn seal_clock_round(main_thread: &MainThread, document_host: &DocumentHost, read
 impl LayoutRoundJob {
     /// Runs the round over `state`, and resolves what it owes the host as it ends.
     pub(crate) fn run(self, state: &mut ArenaHandle) -> LayoutRoundAnswer {
-        self.run_with_shape_budget(state, FfiSvgShapeRasterBudget::default().remaining_pixels)
-    }
-
-    fn run_with_shape_budget(self, state: &mut ArenaHandle, remaining_shape_work: u64) -> LayoutRoundAnswer {
-        use std::sync::atomic::Ordering::Relaxed;
-        state
-            .layout_scratch()
-            .remaining_shape_work
-            .store(remaining_shape_work, Relaxed);
         let work = OwedHostWork::default();
         let mut answer = self.run_with(state, &work);
-        answer.gradient_shape_work = remaining_shape_work - state.layout_scratch().remaining_shape_work.load(Relaxed);
         answer.work = work.resolve(state.arena_mut());
         answer.owed_images = OwedImage::take_from(state.arena_mut());
         state.arena_mut().note_layout_round_ended();
@@ -824,7 +807,6 @@ impl LayoutRoundJob {
             self.build = Some(TreeBuildJob::new(document, None));
         }
         let mut answer = LayoutRoundAnswer {
-            gradient_shape_work: 0,
             build: None,
             work: HostWorkDue::default(),
             commits: Vec::new(),
@@ -1010,9 +992,6 @@ impl LayoutRoundAnswer {
     ) {
         let host = layout_update_host(document_host);
         let layout_host = FfiLayoutHostCallbacks::of(main_thread);
-        svg_shape_raster_budget.remaining_pixels = svg_shape_raster_budget
-            .remaining_pixels
-            .saturating_sub(self.gradient_shape_work);
         document_host
             .host_tables()
             .owed_images
@@ -1225,9 +1204,7 @@ fn update_layout(
         let end = loop {
             let mut answer = match next {
                 NextRound::Flown(answer) => answer,
-                NextRound::Job(job) => {
-                    run_layout_round_job(document_host, read, job, svg_shape_raster_budget.remaining_pixels)
-                }
+                NextRound::Job(job) => run_layout_round_job(document_host, read, job),
             };
             trace.note_build_reports(&answer);
             rebuilds_tree |= answer.build.is_some();
@@ -1416,7 +1393,6 @@ mod tests {
     fn a_round_that_commits_a_layout_prepares_it_for_rendering_and_a_built_round_does_not() {
         use crate::painting::paint_passes::rendering_preparation_pending;
         let answer_ending = |end| LayoutRoundAnswer {
-            gradient_shape_work: 0,
             build: None,
             work: HostWorkDue::default(),
             commits: Vec::new(),

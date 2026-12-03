@@ -2717,8 +2717,7 @@ fn layout_after_probe(
         .run(box_, key.fc_type, || cache_attempt.trace_action());
     let previous_line_data = cache_attempt.previous_line_data();
     let subgrid_parent = side.subgrid_parent;
-    let shape_budget = pass.shape_budget_snapshot();
-    let discarded_outputs = run_repeatability::lay_out_discarded_run(&pass, shape_budget, |pass| {
+    let discarded_outputs = run_repeatability::lay_out_discarded_run(&pass, |pass| {
         execute_formatting_context_run(pass, request, side.clone(), None)
     });
     let outputs = execute_formatting_context_run(pass, request, side, previous_line_data);
@@ -2728,7 +2727,6 @@ fn layout_after_probe(
     if cache_attempt.stores_outputs() {
         run_repeatability::verify_run_ignores_its_unobserved_own_block_size_and_block_margins(
             &pass,
-            shape_budget,
             box_,
             key.root_cells,
             &key.input,
@@ -3802,8 +3800,6 @@ impl ChildRunsLaidOutAhead {
         percentage_block_insets_have_definite_basis: bool,
     ) -> Self {
         let mut laid_out = Self(Vec::new());
-        let first_index = first_miss.0;
-        let first_request = first_miss.1.request.clone();
         let mut jobs = vec![first_miss];
         for (index, child, cells, input) in later {
             match plan_child_run(run, child, input, cells, percentage_block_insets_have_definite_basis) {
@@ -3828,21 +3824,11 @@ impl ChildRunsLaidOutAhead {
                 {
                     laid_out.keep(index, LaidOutChildRun { layout, host_findings });
                 }
-                if laid_out.0.get(first_index).is_none_or(Option::is_none) {
-                    let attempt = first_request.probe(&run.pass, &RunSideInputs::default());
-                    let job = ChildRunJob {
-                        request: first_request,
-                        attempt,
-                    };
-                    laid_out.keep(
-                        first_index,
-                        lay_out_child_run_job_noting_its_host_findings(run.pass, job),
-                    );
-                }
             }
             Err(jobs) => {
-                let (index, job) = jobs.into_iter().next().expect("the first layout miss");
-                laid_out.keep(index, lay_out_child_run_job_noting_its_host_findings(run.pass, job));
+                for (index, job) in jobs {
+                    laid_out.keep(index, lay_out_child_run_job_noting_its_host_findings(run.pass, job));
+                }
             }
         }
         laid_out
@@ -4198,7 +4184,7 @@ impl LayoutStageJob {
     /// committing them owes the host.
     fn run(self, state: &mut super::ArenaHandle) -> commit::CommitNotifications {
         let Self { kind, root, stage } = self;
-        prepare_layout_stage(state, kind, root);
+        prepare_layout_stage(state, kind);
         let input = LayoutStageInput {
             arena: state.arena(),
             scratch: state.layout_scratch(),
@@ -4217,7 +4203,6 @@ impl LayoutStageJob {
             document_svg_root_natural_size,
             container_length_reads,
             svg_shape_requests,
-            used_gradient_shape_budget: _,
         } = output.host_findings;
         if let Some((root_box, natural_size)) = document_svg_root_natural_size {
             state
@@ -4376,14 +4361,13 @@ fn compute_root_layout(input: LayoutStageInput<'_>, should_collect_devtools_layo
 
 /// Brings the arena up to date for a stage before the stage borrows it: a root stage covers whatever kept pending
 /// updates from a partial relayout, and the stage's memos take the arena's memo invalidations.
-fn prepare_layout_stage(state: &mut super::ArenaHandle, kind: LayoutStageKind, root: Node) {
+fn prepare_layout_stage(state: &mut super::ArenaHandle, kind: LayoutStageKind) {
     let (arena, scratch) = state.arena_mut_and_layout_scratch();
     if matches!(kind, LayoutStageKind::Root { .. }) {
         arena.clear_partial_relayout_escape();
     }
     arena.mark_container_length_readers_whose_bases_moved_for_layout();
     scratch.apply_memo_invalidations(arena);
-    scratch.gradient_shape_subtrees.update(arena, root);
     scratch.layout_trace.take_over_from(&mut arena.layout_trace);
     arena.begin_active_layout_pass();
 }

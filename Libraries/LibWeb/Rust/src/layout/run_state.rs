@@ -11,8 +11,7 @@ use super::*;
 /// keeps for later passes.
 #[derive(Default)]
 pub(crate) struct LayoutScratch {
-    pub(super) remaining_shape_work: std::sync::atomic::AtomicU64,
-    pub(super) gradient_shape_subtrees: super::parallel_layout::GradientShapeSubtrees,
+    pub(super) gradient_contours: super::float_shape::GradientContours,
     /// The intrinsic sizes passes measured, kept for the passes after them.
     pub(super) intrinsic_size_caches: super::layout_node_arena::IntrinsicSizeCaches,
     /// The results of formatting context runs, kept for the runs after them in this pass and the passes after it.
@@ -54,7 +53,6 @@ impl LayoutScratch {
             + self.in_flow_block_cache_store.heap_size(&mut report.sizer);
         bytes += self.text_memos.heap_size(&mut report.sizer);
         bytes += self.prepared_inline_content_memos.heap_size(&mut report.sizer);
-        bytes += self.gradient_shape_subtrees.heap_size();
         report.add(LayoutMemoryOwner::Memos, bytes);
         // NB: The committed fragments were counted before these, so only what the memos alone hold is counted here.
         for fragment in &cached_fragments {
@@ -72,7 +70,6 @@ pub(crate) struct HostFindings {
     pub(crate) document_svg_root_natural_size: Option<(NodeSlotId, crate::css::style::NaturalSize)>,
     pub(crate) container_length_reads: Vec<ContainerLengthRead>,
     pub(crate) svg_shape_requests: SvgShapeRequests,
-    pub(crate) used_gradient_shape_budget: bool,
 }
 
 pub(super) type SvgShapeRequests = crate::css::style::fast_hash::FastMap<NodeSlotId, super::commit::FfiSvgShapeRequest>;
@@ -125,7 +122,6 @@ impl HostFindings {
             && self.document_svg_root_natural_size.is_none()
             && self.container_length_reads.is_empty()
             && self.svg_shape_requests.is_empty()
-            && !self.used_gradient_shape_budget
     }
 
     pub(crate) fn note_container_length_dependencies(
@@ -178,7 +174,6 @@ impl HostFindings {
 
     pub(crate) fn receive(&mut self, other: HostFindings) {
         self.svg_shape_requests.extend(other.svg_shape_requests);
-        self.used_gradient_shape_budget |= other.used_gradient_shape_budget;
         for message in other.messages {
             self.note_message(message);
         }
@@ -250,6 +245,7 @@ impl LayoutScratch {
 
     /// Brings the run memos up to date with what the commit into `arena` did to their boxes, and sweeps the run cache.
     pub(crate) fn end_layout_pass(&mut self, arena: &mut LayoutNodeArena) {
+        self.gradient_contours.clear();
         self.apply_memo_invalidations(arena);
         arena.sweep_stale_fc_run_cache_entries(&mut self.fc_run_cache_store);
     }
@@ -586,48 +582,6 @@ impl RunState {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn discarded_layout_has_its_own_remaining_shape_budget() {
-        let arena = LayoutNodeArena::new();
-        let scratch = LayoutScratch::default();
-        let findings = HostFindingsSink::default();
-        scratch
-            .remaining_shape_work
-            .store(10, std::sync::atomic::Ordering::Relaxed);
-        let pass = LayoutPass::for_test(&arena, &scratch, &findings);
-
-        assert_eq!(pass.charge_gradient_shape_work(3), Some(()));
-        let shape_budget = pass.shape_budget_snapshot();
-        let check_probe = || {
-            pass.lay_out_discarded_run(shape_budget, |probe| {
-                assert_eq!(probe.charge_gradient_shape_work(6), Some(()));
-                assert_eq!(probe.charge_gradient_shape_work(2), None);
-            });
-        };
-        check_probe();
-        assert_eq!(pass.charge_gradient_shape_work(7), Some(()));
-        check_probe();
-        assert_eq!(pass.charge_gradient_shape_work(1), None);
-    }
-
-    #[test]
-    fn speculative_layout_drops_results_even_when_a_charge_failed() {
-        let arena = LayoutNodeArena::new();
-        let scratch = LayoutScratch::default();
-        let findings = HostFindingsSink::default();
-        scratch
-            .remaining_shape_work
-            .store(2, std::sync::atomic::Ordering::Relaxed);
-        let pass = LayoutPass::for_test(&arena, &scratch, &findings);
-
-        let result = pass.speculate_shape_budget(|| {
-            assert_eq!(pass.charge_gradient_shape_work(3), None);
-            Some(42)
-        });
-        assert_eq!(result, None);
-        assert_eq!(pass.charge_gradient_shape_work(2), Some(()));
-    }
 
     #[test]
     fn a_nested_run_keeps_its_own_root_and_host_findings() {
