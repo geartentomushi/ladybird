@@ -528,6 +528,42 @@ mod tests {
     }
 
     #[test]
+    fn compacted_union_preserves_transparent_gaps() {
+        const WIDTH: u32 = 259;
+        let ranges = [0..70, 129..201, 252..WIDTH];
+        let stripes = |parity| {
+            ranges
+                .iter()
+                .flat_map(|range| range.clone())
+                .filter(|column| column % 2 == parity)
+                .map(|column| [column, column + 1])
+                .collect::<Vec<_>>()
+        };
+        let [even, odd] = [0, 1].map(stripes);
+        let left = Coverage::from_runs(&even, WIDTH);
+        let right = Coverage::from_runs(&odd, WIDTH);
+        assert!(matches!((&left, &right), (Coverage::Bits(_), Coverage::Bits(_))));
+        let compacted = left.union(&right, WIDTH);
+        assert!(matches!(&compacted, Coverage::Runs(runs) if runs.as_ref() == [[0, 70], [129, 201], [252, WIDTH]]));
+
+        let mut words = vec![CoverageWord::default(); (WIDTH as usize).div_ceil(64)];
+        Coverage::add_runs(&mut words, &even);
+        Coverage::add_runs(&mut words, &odd);
+        let packed = Coverage::summarize(words);
+        for clip in [[75.0, 120.0], [205.0, 250.0], [64.25, 132.5], [133.0, 258.75]] {
+            for reach in [0.0, 2.0, 10.0] {
+                let query = |coverage: &Coverage| {
+                    coverage
+                        .clipped(WIDTH, f64::from, clip, reach)
+                        .map(|[lo, hi]| [(f64::from(lo) - reach).max(clip[0]), (f64::from(hi) + reach).min(clip[1])])
+                };
+                assert_eq!(query(&compacted), query(&packed), "{clip:?} + {reach}");
+            }
+        }
+        assert_eq!(compacted.clipped(WIDTH, f64::from, [75.0, 120.0], 0.0), None);
+    }
+
+    #[test]
     fn touching_a_scaled_band_does_not_overlap_it() {
         let index = AlphaRowIndex::new(14, 1, |visit| visit(6, 0..1));
         let size = [1.0, 58.0 / 64.0];
