@@ -5386,9 +5386,10 @@ impl ContentSizingLines {
             return;
         }
         let style = context.style(item.node);
+        let containing_style = context.style(context.containing_block);
         self.lines.place_float_beside_line(
-            intrinsic_sizing::floats_to_the_left(style),
-            style.clear(),
+            containing_style.resolve_float_side(style.float_()) == float::LEFT,
+            containing_style.resolve_clear_side(style.clear()),
             margin_box_inline_size(item.inline_size),
         );
     }

@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<meta charset="utf-8">
+<script src="../include.js"></script>
+<style>
+    @font-face {
+        font-family: Ahem;
+        src: url("../../../Ref/data/fonts/Ahem.ttf");
+    }
+    .row {
+        display: flow-root;
+        width: 400px;
+        font: 20px/1 Ahem;
+        direction: rtl;
+        white-space: pre;
+        tab-size: 4;
+    }
+    .float { width: 40px; height: 20px; direction: ltr; }
+    .start { float: inline-start; }
+    .end { float: inline-end; }
+    .right { float: right; }
+    .clear { clear: inline-start; }
+</style>
+<div class="row" id="logical-start"><span class="float start"></span>a&#9;b</div>
+<div class="row" id="logical-end"><span class="float end"></span>a&#9;b</div>
+<div class="row" id="physical-right"><span class="float right"></span>a&#9;b</div>
+<div class="row" id="logical-clear"><span class="float start"></span><span class="float start clear"></span>a&#9;b</div>
+<script>
+    asyncTest(async done => {
+        await document.fonts.ready;
+        for (const row of document.querySelectorAll(".row")) {
+            const origin = row.getBoundingClientRect();
+            const floats = [...row.querySelectorAll(".float")].map(element => {
+                const rect = element.getBoundingClientRect();
+                return `(${rect.left - origin.left}, ${rect.top - origin.top})`;
+            });
+            const text = row.lastChild;
+            const positions = [];
+            for (let i = 0; i < text.length; ++i) {
+                const range = new Range();
+                range.setStart(text, i);
+                range.setEnd(text, i + 1);
+                const rect = range.getBoundingClientRect();
+                positions.push(`${rect.left - origin.left}+${rect.width}`);
+            }
+            println(`${row.id}: floats at ${floats.join(", ")}; text at ${positions.join(", ")}`);
+        }
+        done();
+    });
+</script>

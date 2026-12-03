@@ -267,6 +267,30 @@ impl<'a> StyleValues<'a> {
         self.style.used_direction()
     }
 
+    fn inline_start_is_right_for_floats(self) -> bool {
+        self.writing_mode() == writing_mode::HORIZONTAL_TB && self.direction() == direction::RTL
+    }
+
+    pub(super) fn resolve_float_side(self, value: u8) -> u8 {
+        match value {
+            float::INLINE_START if self.inline_start_is_right_for_floats() => float::RIGHT,
+            float::INLINE_END if self.inline_start_is_right_for_floats() => float::LEFT,
+            float::INLINE_START => float::LEFT,
+            float::INLINE_END => float::RIGHT,
+            _ => value,
+        }
+    }
+
+    pub(super) fn resolve_clear_side(self, value: u8) -> u8 {
+        match value {
+            clear::INLINE_START if self.inline_start_is_right_for_floats() => clear::RIGHT,
+            clear::INLINE_END if self.inline_start_is_right_for_floats() => clear::LEFT,
+            clear::INLINE_START => clear::LEFT,
+            clear::INLINE_END => clear::RIGHT,
+            _ => value,
+        }
+    }
+
     /// Whether the block-start side is the frame's bottom side rather than its top side.
     #[inline]
     pub(crate) fn block_axis_is_reverse(self) -> bool {

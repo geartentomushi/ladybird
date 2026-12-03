@@ -93,6 +93,11 @@ Status tags:
 
 ## Layout & Rendering
 
+### Put logical floats on the correct side of horizontal RTL lines *(Active; PR pending)*
+- **Issue**: In an RTL block, a preformatted tab beside a logical start-side float did not match the same tab beside a right float.
+- **Why it existed**: Float placement treated `inline-start` as left and `inline-end` as right regardless of the containing block's direction.
+- **Fix**: Resolve logical float and clear sides using the horizontal containing block's direction in placement and intrinsic sizing. Tab measurement then uses the correct start-side intrusion without any change to tab stops.
+
 ### Keep preformatted lines beside floats *(Active; PR pending)*
 - **Issue**: A forced break could move the next preformatted line below a float when preserved spaces overflowed the available width.
 - **Why it existed**: Float fitting after a forced break required the entire next line to fit, even when its text did not wrap.
