@@ -478,6 +478,7 @@ fn accumulated_visual_context_property_always_requires_repaint(property: u16) ->
             | property_id::MASK_BORDER_OUTSET
             | property_id::MASK_BORDER_SOURCE
             | property_id::MASK_IMAGE
+            | property_id::MASK_MODE
             | property_id::MASK_TYPE
             | property_id::MIX_BLEND_MODE
             | property_id::PERSPECTIVE

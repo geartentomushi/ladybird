@@ -447,7 +447,9 @@ fn paint_background_layers<O: Observer>(
                 group,
                 transform.map_rect(bounds.to_float()),
                 compositing_and_blending_operator,
-                crate::painting::svg_masking::mask_resource_kind(recorder.source, resource),
+                layer
+                    .mask_mode_override
+                    .unwrap_or_else(|| crate::painting::svg_masking::mask_resource_kind(recorder.source, resource)),
             );
             continue;
         }
@@ -474,7 +476,8 @@ fn paint_background_layers<O: Observer>(
 
         let layer_erases_uncovered_destination =
             operator_erases_destination_outside_the_drawn_geometry(compositing_and_blending_operator);
-        if layer_erases_uncovered_destination || layer.mask_uses_luminance {
+        let mask_uses_luminance = layer.image.is_some() && layer.mask_mode_override == Some(MaskKind::Luminance);
+        if layer_erases_uncovered_destination || mask_uses_luminance {
             // https://drafts.fxtf.org/css-masking-1/#the-mask-composite
             // The composite must erase the accumulated mask outside the drawn geometry, but only
             // within the layer's clip: the layer plays as an isolated group composited with the
@@ -497,7 +500,7 @@ fn paint_background_layers<O: Observer>(
             };
             recorder.record_with_inline_clips(group_clips, |recorder| {
                 let mut group = recorder.recorder.begin_isolated_group();
-                let mask_kind = if layer.mask_uses_luminance {
+                let mask_kind = if mask_uses_luminance {
                     // Convert this layer to coverage before compositing it with the other mask layers.
                     recorder.record_with_inline_clips(source_clips, |recorder| {
                         recorder.recorder.fill_rect(
