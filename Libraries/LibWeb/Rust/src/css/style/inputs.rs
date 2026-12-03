@@ -1494,7 +1494,7 @@ impl RetainedState {
         // If the query container does not have a principal box, or the principal box is not a layout containment box,
         // or the query container does not support container size queries on the relevant axes,
         // then the result of evaluating the size feature is unknown.
-        let size_queries_available = box_kind != ElementBoxKind::NoBox
+        let size_queries_available = !matches!(box_kind, ElementBoxKind::NoBox | ElementBoxKind::SvgForeignObject)
             && !display.is_none()
             && !display.is_contents()
             && !display.is_table_inside()

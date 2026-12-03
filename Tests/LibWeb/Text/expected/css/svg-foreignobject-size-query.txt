@@ -1,0 +1,2 @@
+Size query color: rgb(0, 0, 0)
+Style query match: yes
