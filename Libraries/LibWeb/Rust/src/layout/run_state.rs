@@ -586,6 +586,25 @@ mod tests {
     use super::*;
 
     #[test]
+    fn discarded_layout_has_its_own_remaining_shape_budget() {
+        let arena = LayoutNodeArena::new();
+        let scratch = LayoutScratch::default();
+        let findings = HostFindingsSink::default();
+        scratch
+            .remaining_shape_work
+            .store(10, std::sync::atomic::Ordering::Relaxed);
+        let pass = LayoutPass::for_test(&arena, &scratch, &findings);
+
+        assert_eq!(pass.charge_gradient_shape_work(3), Some(()));
+        pass.lay_out_discarded_run(|probe| {
+            assert_eq!(probe.charge_gradient_shape_work(6), Some(()));
+            assert_eq!(probe.charge_gradient_shape_work(2), None);
+        });
+        assert_eq!(pass.charge_gradient_shape_work(7), Some(()));
+        assert_eq!(pass.charge_gradient_shape_work(1), None);
+    }
+
+    #[test]
     fn a_nested_run_keeps_its_own_root_and_host_findings() {
         let mut arena = LayoutNodeArena::new();
         let scratch = LayoutScratch::default();

@@ -6,6 +6,7 @@
 
 use super::node_facts::ReplacedContentFacts;
 use super::*;
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
 /// Arena inputs borrowed while computing a layout result. The pass ends before commit takes a
 /// mutable arena borrow, so its text and style views cannot survive commit.
@@ -24,6 +25,7 @@ use super::*;
 pub(crate) struct LayoutPass<'arena> {
     arena: &'arena LayoutNodeArena,
     scratch: &'arena super::run_state::LayoutScratch,
+    remaining_shape_work: &'arena AtomicU64,
     pub(crate) initial_containing_block_inline_size: CssPixels,
     pub(crate) initial_containing_block_block_size: CssPixels,
     pub(crate) document_in_quirks_mode: bool,
@@ -129,6 +131,7 @@ impl<'arena> LayoutPass<'arena> {
         Self {
             arena,
             scratch,
+            remaining_shape_work: &scratch.remaining_shape_work,
             initial_containing_block_inline_size: stage.viewport_inline_size,
             initial_containing_block_block_size: stage.viewport_block_size,
             document_in_quirks_mode: stage.document_in_quirks_mode,
@@ -235,9 +238,11 @@ impl<'arena> LayoutPass<'arena> {
     pub(crate) fn lay_out_discarded_run<R>(self, run: impl for<'discarded> FnOnce(LayoutPass<'discarded>) -> R) -> R {
         let mut intrinsic_size_caches = super::layout_node_arena::IntrinsicSizeCaches::default();
         intrinsic_size_caches.cover_slots(self.arena.slot_capacity());
+        let remaining_shape_work = AtomicU64::new(self.remaining_shape_work.load(Relaxed));
         let pass: LayoutPass<'_> = self;
         run(LayoutPass {
             memos: MemoScope::Discarded(&intrinsic_size_caches),
+            remaining_shape_work: &remaining_shape_work,
             ..pass
         })
     }
@@ -323,9 +328,7 @@ impl<'arena> LayoutPass<'arena> {
     }
 
     pub(super) fn charge_gradient_shape_work(&self, work: u64) -> Option<()> {
-        use std::sync::atomic::Ordering::Relaxed;
         if self
-            .scratch
             .remaining_shape_work
             .fetch_update(Relaxed, Relaxed, |remaining| remaining.checked_sub(work))
             .is_err()
