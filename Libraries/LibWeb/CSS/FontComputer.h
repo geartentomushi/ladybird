@@ -52,9 +52,12 @@ struct FontWidthRange {
     double max { 100 };
     [[nodiscard]] u32 hash() const
     {
-        // Keep single-width faces in the same hash iteration order for tied matches.
-        if (min == max && min >= 0 && min <= NumericLimits<int>::max())
-            return static_cast<u32>(min);
+        // Keep integral single-width faces in the same hash iteration order for tied matches.
+        if (min == max && min >= 0 && min <= NumericLimits<int>::max()) {
+            auto integral_width = static_cast<u32>(min);
+            if (integral_width == min)
+                return integral_width;
+        }
         return pair_int_hash(Traits<double>::hash(min == 0 ? 0.0 : min), Traits<double>::hash(max == 0 ? 0.0 : max));
     }
     [[nodiscard]] bool operator==(FontWidthRange const&) const = default;
