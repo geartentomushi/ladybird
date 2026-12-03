@@ -12,10 +12,18 @@
 #include <LibJS/Runtime/Realm.h>
 #include <LibWeb/Bindings/Wrappable.h>
 #include <LibWeb/Bindings/WrapperWorld.h>
+#include <LibWeb/DOM/Event.h>
 #include <LibWeb/DOMURL/DOMURL.h>
 #include <LibWeb/HTML/EventLoop/EventLoop.h>
 #include <LibWeb/HTML/EventNames.h>
+#include <LibWeb/HTML/MessageEvent.h>
+#include <LibWeb/HTML/MessagePort.h>
+#include <LibWeb/HTML/Navigator.h>
 #include <LibWeb/HTML/Scripting/TemporaryExecutionContext.h>
+#include <LibWeb/HTML/StructuredSerialize.h>
+#include <LibWeb/HTML/Window.h>
+#include <LibWeb/HTML/WorkerGlobalScope.h>
+#include <LibWeb/HTML/WorkerNavigator.h>
 #include <LibWeb/Platform/EventLoopPlugin.h>
 #include <LibWeb/ServiceWorker/Job.h>
 #include <LibWeb/ServiceWorker/Registration.h>
@@ -96,6 +104,7 @@ void ServiceWorkerContainer::visit_edges(Cell::Visitor& visitor)
 {
     Base::visit_edges(visitor);
     visitor.visit(m_service_worker_client);
+    visitor.visit(m_pending_messages);
 }
 
 GC::Ref<ServiceWorkerContainer> ServiceWorkerContainer::create(HTML::EnvironmentSettingsObject& service_worker_client)
@@ -106,21 +115,9 @@ GC::Ref<ServiceWorkerContainer> ServiceWorkerContainer::create(HTML::Environment
 // https://w3c.github.io/ServiceWorker/#navigator-service-worker-controller
 GC::Ptr<ServiceWorker> ServiceWorkerContainer::controller() const
 {
-    // 1. Let client be this's service worker client.
-    auto& client = *m_service_worker_client;
-
-    // 2. If client's active service worker is null, then return null.
-    if (!client.active_service_worker)
-        return nullptr;
-
-    // AD-HOC: A client gets its active service worker from its creation URL before its origin is known, so a client
-    //         with another origin, such as a sandboxed iframe, is not controlled.
-    if (!client.origin().is_same_origin(client.active_service_worker->script_url.origin()))
-        return nullptr;
-
-    // 3. Return the result of getting the service worker object that represents client's active service worker in
-    //    this's relevant settings object.
-    return client.get_service_worker_object(client.active_service_worker.ptr());
+    if (auto* worker = m_service_worker_client->active_service_worker(); worker && m_service_worker_client->origin().is_same_origin(worker->script_url.origin()))
+        return m_service_worker_client->get_service_worker_object(worker);
+    return nullptr;
 }
 
 // https://w3c.github.io/ServiceWorker/#navigator-service-worker-ready
@@ -417,6 +414,83 @@ void ServiceWorkerContainer::resolve_ready_promises_after_activation()
             container->start_ready_promise_steps(ready_promise);
         });
     }
+}
+
+// https://w3c.github.io/ServiceWorker/#notify-controller-change
+void ServiceWorkerContainer::change_controller(HTML::EnvironmentSettingsObject& client, ServiceWorkerRecord& worker)
+{
+    if (client.active_service_worker() == &worker)
+        return;
+    client.set_active_service_worker(worker);
+    client.get_service_worker_object(&worker);
+    HTML::queue_global_task(HTML::Task::Source::DOMManipulation, client.global_object(), GC::create_function(GC::Heap::the(), GC::captures(client), [](auto& client) {
+        if (client.discarded())
+            return;
+        GC::Ptr<ServiceWorkerContainer> container;
+        if (auto* window = HTML::window_from_global_object(client.global_object()))
+            container = window->navigator()->service_worker();
+        else if (auto* worker = Bindings::worker_global_scope_from_global_object(client.global_object()))
+            container = worker->navigator()->service_worker();
+        if (container) {
+            auto event = DOM::Event::create(client.global_object(), HTML::EventNames::controllerchange);
+            event->set_is_trusted(true);
+            container->dispatch_event(event);
+        }
+    }));
+}
+
+// https://w3c.github.io/ServiceWorker/#dom-serviceworkercontainer-startmessages
+void ServiceWorkerContainer::start_messages()
+{
+    if (m_message_queue_enabled)
+        return;
+    m_message_queue_enabled = true;
+    auto pending_messages = exchange(m_pending_messages, {});
+    for (auto& task : pending_messages)
+        HTML::queue_global_task(HTML::Task::Source::PostedMessage, m_service_worker_client->global_object(), task);
+}
+
+void ServiceWorkerContainer::set_onmessage(WebIDL::CallbackType* value)
+{
+    set_event_handler_attribute(HTML::EventNames::message, value);
+    start_messages();
+}
+
+WebIDL::CallbackType* ServiceWorkerContainer::onmessage()
+{
+    return event_handler_attribute(HTML::EventNames::message);
+}
+
+// https://w3c.github.io/ServiceWorker/#dom-client-postmessage-message-options
+void ServiceWorkerContainer::enqueue_message(ServiceWorkerRecord& worker, URL::Origin const& origin, HTML::SerializedTransferRecord message)
+{
+    auto& realm = m_service_worker_client->realm();
+    HTML::TemporaryExecutionContext context { realm };
+    HTML::MessageEventInit init;
+    init.service_worker_source = m_service_worker_client->get_service_worker_object(&worker);
+
+    auto deserialized = HTML::structured_deserialize_with_transfer(message, realm);
+    auto const& type = deserialized.is_exception() ? HTML::EventNames::messageerror : HTML::EventNames::message;
+    if (!deserialized.is_exception()) {
+        auto result = deserialized.release_value();
+        init.data = result.deserialized;
+        for (auto const& item : result.transferred_values) {
+            if (auto* port = Bindings::impl_from<HTML::MessagePort>(item.ptr()))
+                init.ports.append(*port);
+        }
+    }
+
+    GC::RootVector<JS::Value> data;
+    data.append(init.data);
+    auto event = HTML::create_message_event(realm, type, init, origin);
+    auto task = GC::create_function(heap(), GC::captures(*this, event), [](ServiceWorkerContainer& container, GC::Ref<DOM::Event>& event) {
+        if (!container.m_service_worker_client->discarded())
+            container.dispatch_event(event);
+    });
+    if (m_message_queue_enabled)
+        HTML::queue_global_task(HTML::Task::Source::PostedMessage, m_service_worker_client->global_object(), task);
+    else
+        m_pending_messages.append(task);
 }
 
 #undef __ENUMERATE

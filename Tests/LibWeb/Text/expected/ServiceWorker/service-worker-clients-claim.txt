@@ -2,4 +2,6 @@ clients is the same object: true
 claim() before activation rejects with InvalidStateError
 claim() during install rejects with InvalidStateError
 claim() during activate resolves with undefined
+claim() controls the existing page: true
+controllerchange is trusted: true
 unregister() resolves with: true

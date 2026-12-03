@@ -23,7 +23,6 @@
 #include <LibWeb/HTML/EventLoop/EventLoop.h>
 #include <LibWeb/HTML/EventNames.h>
 #include <LibWeb/HTML/MessagePort.h>
-#include <LibWeb/HTML/Navigator.h>
 #include <LibWeb/HTML/Scripting/ClassicScript.h>
 #include <LibWeb/HTML/Scripting/Environments.h>
 #include <LibWeb/HTML/Scripting/Fetching.h>
@@ -31,7 +30,6 @@
 #include <LibWeb/HTML/Scripting/ModuleScript.h>
 #include <LibWeb/HTML/Scripting/Script.h>
 #include <LibWeb/HTML/Scripting/TemporaryExecutionContext.h>
-#include <LibWeb/HTML/Window.h>
 #include <LibWeb/HTML/WorkerAgentParent.h>
 #include <LibWeb/HighResolutionTime/TimeOrigin.h>
 #include <LibWeb/ServiceWorker/EventNames.h>
@@ -387,11 +385,6 @@ static void run_service_worker(HTML::EnvironmentSettingsObject& client, Registra
     options.type = worker.worker_type;
     auto worker_object = client.get_service_worker_object(&worker);
     auto outside_port = HTML::MessagePort::create(client.realm());
-    // NB: The service worker replies to the messages it receives through its port, so those replies arrive as message
-    //     events at the ServiceWorkerContainer of the client that runs it.
-    // FIXME: Implement the client message queue, and deliver messages to every client through its own Client object.
-    if (auto* window = HTML::window_from_global_object(client.global_object()))
-        outside_port->set_message_event_target(window->navigator()->service_worker());
     HTML::ServiceWorkerRegistrationSnapshot registration_snapshot {
         .scope_url = registration.scope_url(),
         .update_via_cache = registration.update_via_cache(),
@@ -414,12 +407,13 @@ static void activate(GC::Ref<UpdateAlgorithmState> state)
         return;
 
     // 2. If registration's active worker is not null, then:
-    if (RefPtr active_worker = registration.active_worker()) {
+    RefPtr previous_worker = registration.active_worker();
+    if (previous_worker) {
         // 1. Terminate registration's active worker.
-        terminate_service_worker(*active_worker);
+        terminate_service_worker(*previous_worker);
 
         // 2. Run the Update Worker State algorithm passing registration's active worker and "redundant" as the arguments.
-        update_worker_state(event_loop, *active_worker, ServiceWorkerState::Redundant);
+        update_worker_state(event_loop, *previous_worker, ServiceWorkerState::Redundant);
     }
 
     // 3. Run the Update Registration State algorithm passing registration, "active" and registration's waiting worker as the arguments.
@@ -434,7 +428,13 @@ static void activate(GC::Ref<UpdateAlgorithmState> state)
     // 6-7. Resolve the ready promises of the service worker clients whose creation URL matches registration.
     ServiceWorkerContainer::resolve_ready_promises_after_activation();
 
-    // FIXME: 8-9. Update the service worker clients that use registration.
+    // 8-9. Update the service worker clients that use registration.
+    if (previous_worker) {
+        event_loop.for_each_related_environment_settings_object([&](auto& client) {
+            if (!client.discarded() && client.active_service_worker() == previous_worker.ptr())
+                ServiceWorkerContainer::change_controller(client, *waiting_worker);
+        });
+    }
 
     // 10. Let activeWorker be registration's active worker.
     // 11. If the result of running the Should Skip Event algorithm with activeWorker and "activate" is false, then

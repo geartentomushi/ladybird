@@ -518,9 +518,10 @@ WebIDL::ExceptionOr<GC::Ref<Document>> Document::create_and_initialize(Type type
     if (browsing_context->active_document()->is_initial_about_blank()
         && browsing_context->active_document()->origin().is_same_origin_domain(navigation_params.origin)) {
         window = browsing_context->active_window();
-        // INTEROP: Use the loaded document's creation URL for service worker scope matching.
-        if (creation_url->scheme().is_one_of("http"sv, "https"sv))
-            HTML::relevant_settings_object(*window).creation_url = *creation_url;
+        auto& settings = HTML::relevant_settings_object(*window);
+        if (creation_url.has_value())
+            settings.creation_url = *creation_url;
+        settings.execution_ready = false;
     }
     // 7. Otherwise:
     else {
@@ -7532,7 +7533,10 @@ void Document::make_active()
     }
 
     // 4. Set window's relevant settings object's execution ready flag.
-    HTML::relevant_settings_object(window).execution_ready = true;
+    auto& settings = HTML::relevant_settings_object(window);
+    if (!settings.execution_ready)
+        settings.initialize_service_worker_controller();
+    settings.execution_ready = true;
 
     if (m_needs_to_call_page_did_load) {
         navigable()->page().client().page_did_finish_loading(navigable()->id(), id());

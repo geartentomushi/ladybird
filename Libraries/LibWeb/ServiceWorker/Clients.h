@@ -6,6 +6,7 @@
 
 #pragma once
 
+#include <LibWeb/Bindings/Clients.h>
 #include <LibWeb/Bindings/Wrappable.h>
 #include <LibWeb/Forward.h>
 #include <LibWeb/WebIDL/Promise.h>
@@ -23,6 +24,8 @@ public:
     virtual ~Clients() override;
 
     GC::Ref<WebIDL::Promise> claim();
+    void get(Utf16String const& id, GC::Ref<WebIDL::Promise>);
+    void match_all(Bindings::ClientQueryOptions const&, GC::Ref<WebIDL::Promise>);
 
 private:
     explicit Clients(ServiceWorkerGlobalScope&);

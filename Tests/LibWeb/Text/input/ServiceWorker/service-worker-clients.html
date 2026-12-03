@@ -1,0 +1,83 @@
+<!doctype html>
+<script src="../include.js"></script>
+<script>
+    promiseTest(async () => {
+        async function serve(path, contentType, body) {
+            const response = await fetch("/echo", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                    method: "GET",
+                    path,
+                    status: 200,
+                    headers: { "Content-Type": contentType, "Service-Worker-Allowed": "/" },
+                    body,
+                }),
+            });
+            if (!response.ok)
+                throw new Error(`Could not serve ${path}: ${response.status}`);
+            return new URL(path, location).href;
+        }
+
+        const scope = `/echo/service-worker-clients-${uniqueID()}/`;
+        const script = `
+            self.addEventListener("message", event => {
+                event.waitUntil((async () => {
+                    const windows = await clients.matchAll({ includeUncontrolled: true });
+                    const parent = windows.find(client => client.id === event.source.id);
+                    const child = windows.find(client => client.url === event.data.childURL);
+                    const lookup = await clients.get(event.source.id);
+                    const workers = await clients.matchAll({ type: "worker", includeUncontrolled: true });
+                    const controlled = await clients.matchAll();
+                    const missing = await clients.get("missing-client-id");
+                    lookup.postMessage({
+                        source: event.source instanceof WindowClient && event.source instanceof Client,
+                        origin: event.origin === self.location.origin,
+                        frozen: Object.isFrozen(windows),
+                        parent: parent.url === event.data.parentURL && parent.type === "window" && parent.frameType === "top-level",
+                        child: child instanceof WindowClient && child.frameType === "nested",
+                        lookup: lookup !== parent && lookup.id === parent.id && lookup.id.length > 0,
+                        workers: !workers.some(client => client.id === parent.id),
+                        controlled: controlled.some(client => client.id === child.id) && !controlled.some(client => client.id === parent.id),
+                        missing: missing === undefined,
+                    });
+                    child.postMessage("nested reply");
+                })());
+            });
+        `;
+        const url = await serve(`${scope}worker.js`, "text/javascript", script);
+        const registration = await navigator.serviceWorker.register(url, { scope });
+        const worker = registration.installing || registration.waiting || registration.active;
+        await new Promise((resolve, reject) => {
+            const stateChanged = () => {
+                if (worker.state === "activated") {
+                    worker.removeEventListener("statechange", stateChanged);
+                    resolve();
+                } else if (worker.state === "redundant") {
+                    reject(new Error("Service worker became redundant"));
+                }
+            };
+            worker.addEventListener("statechange", stateChanged);
+            stateChanged();
+        });
+        const childURL = await serve(`${scope}frame.html`, "text/html", "<!doctype html><title>Controlled nested client</title>");
+        const frame = document.createElement("iframe");
+        const navigated = new Promise(resolve => frame.onload = resolve);
+        frame.src = childURL;
+        document.body.append(frame);
+        await navigated;
+        println(`nested controller: ${frame.contentWindow.navigator.serviceWorker.controller?.scriptURL === worker.scriptURL}`);
+        const reply = new Promise(resolve => navigator.serviceWorker.onmessage = resolve);
+        const nestedReply = new Promise(resolve => frame.contentWindow.navigator.serviceWorker.onmessage = resolve);
+        worker.postMessage({ parentURL: location.href, childURL });
+        const event = await reply;
+        for (const [name, value] of Object.entries(event.data))
+            println(`${name}: ${value}`);
+        println(`reply source: ${event.source === worker}`);
+        println(`reply origin: ${event.origin === location.origin}`);
+        const nestedEvent = await nestedReply;
+        println(`nested destination: ${nestedEvent.data}`);
+        println(`nested source: ${nestedEvent.source instanceof frame.contentWindow.ServiceWorker}`);
+        await registration.unregister();
+    });
+</script>

@@ -36,6 +36,10 @@ public:
     static WEB_API void did_worker_agent_die(WorkerAgentOwnerToken);
     static WEB_API void did_finish_service_worker_lifecycle_step(WorkerAgentOwnerToken, u64 request_id, bool succeeded);
     static WEB_API void did_finish_service_worker_fetch_event(WorkerAgentOwnerToken, u64 request_id, RefPtr<Fetch::Infrastructure::Response>);
+    static WEB_API Vector<ServiceWorker::ClientSnapshot> query_service_worker_clients(WorkerAgentOwnerToken, Optional<Utf16String> const&, Bindings::ClientType, bool include_uncontrolled, bool& insecure_client);
+    static WEB_API void claim_service_worker_clients(WorkerAgentOwnerToken);
+    static WEB_API void post_message_to_service_worker_client(WorkerAgentOwnerToken, EnvironmentId const&, SerializedTransferRecord);
+    static WEB_API void did_write_rtc_transform_encoded_frame(WorkerAgentOwnerToken, u64 transform_id, WebRTC::EncodedFrame);
 
     // Replies with whether a service worker controls the dedicated worker, and with that service worker's response or
     // null for the fetch to go on to the network.
@@ -56,6 +60,7 @@ protected:
 
 public:
     GC::Ptr<MessagePort> outside_port() const { return m_outside_port; }
+    DedicatedWorkerThreadLink* dedicated_worker_thread_link() const { return m_dedicated_worker_thread_link.ptr(); }
 
     void rtc_transform_init(u64 transform_id, SerializedTransferRecord options_record);
     void rtc_transform_teardown(u64 transform_id);

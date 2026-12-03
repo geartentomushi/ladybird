@@ -36,10 +36,16 @@
             };
         });
 
-        const registration = await navigator.serviceWorker.register(scriptURL, { scope: "/" });
+        const container = navigator.serviceWorker;
+        const controllerChanged = new Promise(resolve =>
+            container.addEventListener("controllerchange", resolve, { once: true }));
+        const registration = await container.register(scriptURL, { scope: "/" });
         await allReported;
         for (const report of reports)
             println(report);
+        const event = await controllerChanged;
+        println("claim() controls the existing page: " + (container.controller === registration.active));
+        println("controllerchange is trusted: " + event.isTrusted);
         channel.close();
         println(`unregister() resolves with: ${await registration.unregister()}`);
     });

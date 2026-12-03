@@ -8,6 +8,7 @@
 
 #include <LibWeb/HTML/DedicatedWorkerThreadLink.h>
 #include <LibWeb/HTML/WorkerGlobalScope.h>
+#include <LibWeb/ServiceWorker/Client.h>
 #include <LibWeb/ServiceWorker/Registration.h>
 #include <LibWebCommon/HTML/WorkerAgentTypes.h>
 
@@ -44,11 +45,13 @@ public:
     GC::Ref<ServiceWorkerRegistration> registration();
     GC::Ref<ServiceWorker> service_worker();
 
-    void set_up_service_worker(HTML::ServiceWorkerRegistrationSnapshot const&);
+    void set_up_service_worker(HTML::ServiceWorkerRegistrationSnapshot const&, RefPtr<HTML::DedicatedWorkerThreadLink>);
 
-    // The message event target of the service worker's inside port. It fires the messages that arrive there at this
-    // global as ExtendableMessageEvents.
-    GC::Ref<DOM::EventTarget> message_event_relay();
+    void query_clients(Optional<Utf16String> id, Bindings::ClientType, bool include_uncontrolled, GC::Ref<WebIDL::Promise>);
+    GC::Ref<WebIDL::Promise> claim_clients();
+    WEB_API void did_query_clients(u64 request_id, Vector<ClientSnapshot>, bool insecure_client);
+    void post_message_to_client(HTML::EnvironmentId const&, HTML::SerializedTransferRecord);
+    WEB_API void receive_client_message(Optional<ClientSnapshot>, URL::Origin, HTML::SerializedTransferRecord);
 
     // https://w3c.github.io/ServiceWorker/#dfn-active-worker
     bool is_active_worker() const;
@@ -70,8 +73,17 @@ private:
     void did_finish_install(bool succeeded);
 
     GC::Ptr<CookieStore::CookieStore> m_cookie_store;
-    GC::Ptr<DOM::EventTarget> m_message_event_relay;
     GC::Ptr<Clients> m_clients;
+    RefPtr<HTML::DedicatedWorkerThreadLink> m_thread_link;
+    enum class ClientRequest { Get,
+        MatchAll,
+        Claim };
+    struct PendingClientQuery {
+        GC::Ref<WebIDL::Promise> promise;
+        ClientRequest request;
+    };
+    HashMap<u64, PendingClientQuery> m_pending_client_queries;
+    u64 m_next_client_query_id { 1 };
 
     // NB: The service worker registration and the service worker live in the agent of the client that registered the
     //     service worker. This agent keeps its own copy of both, which follows the lifecycle steps run on it.

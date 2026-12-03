@@ -1,0 +1,14 @@
+nested controller: true
+source: true
+origin: true
+frozen: true
+parent: true
+child: true
+lookup: true
+workers: true
+controlled: true
+missing: true
+reply source: true
+reply origin: true
+nested destination: nested reply
+nested source: true

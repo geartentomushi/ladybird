@@ -323,12 +323,12 @@ GC::Ref<Infrastructure::FetchController> fetch(JS::Realm& realm, Infrastructure:
     //         the worker yet.
     // AD-HOC: A client gets its active service worker from its creation URL before its origin is known, so a client
     //         with another origin, such as a sandboxed iframe, is checked for here.
-    if (local_client && local_client->active_service_worker
-        && local_client->origin().is_same_origin(local_client->active_service_worker->script_url.origin())
+    if (local_client && local_client->active_service_worker()
+        && local_client->origin().is_same_origin(local_client->active_service_worker()->script_url.origin())
         && request.service_workers_mode() == Infrastructure::Request::ServiceWorkersMode::All
         && request.is_subresource_request()
         && request.body().has<Empty>()) {
-        controller->set_service_worker_to_handle_fetch(local_client->active_service_worker, local_client->id.to_string());
+        controller->set_service_worker_to_handle_fetch(local_client->active_service_worker(), local_client->id.to_string());
         fetch_params->set_has_service_worker_to_handle_fetch(true);
     }
     // AD-HOC: A dedicated worker runs on a thread of its owner's agent, which alone knows the service worker

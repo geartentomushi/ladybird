@@ -129,6 +129,12 @@ Status tags:
 - **Why it existed**: The "handle fetch" step was only run for subresource requests. Also, the browser process refused any navigation response that the page's own process produced, because only the network was allowed to produce one.
 - **Fix**: Navigations in a registration's scope now go to the active worker, and `resultingClientId` is set. A redirect the worker answers with, including an opaque redirect it fetched, is followed, and the new document has the URL that was navigated to. An opaque redirect without a Location loads only when it is from the navigated URL's origin, so a document never gets one origin's URL and another's origin. A response the worker makes is accepted only when the reporting process has only hosted that response's site, has already hosted a page of the response's exact origin, and goes on to host the document, so no process can pass off made-up content as another site's. A worker response the browser process refuses loads from the network instead, except a form POST, which is canceled so the form is not sent twice. A sandboxed iframe without `allow-same-origin` and a Ctrl+Shift+R reload skip the worker. A redirected navigation reaches the worker as a request for the URL it ended at; the sites it passed through still count for SameSite cookies and `Sec-Fetch-Site`. A worker only gets navigations to its own origin (an HSTS upgrade after it was picked sends the navigation to the network).
 
+### Find and message service worker clients *(Active; PR pending)*
+- **Issue**: Service workers could not find clients by ID or reply to them with the correct sender.
+- **Why it existed**: Client lookup had no implementation, and the worker's message port always sent replies to the page that registered it.
+- **Fix**: Expose client IDs and details, look up same-origin clients, and route each reply to the selected client's service worker container with the sending worker and its origin. In-scope navigations get a controller; claims and worker replacement notify existing clients when their controller changes.
+- **Limits**: Lookup, replies, and `clients.claim()` only reach clients on the registering client's event loop, and results don't track focus recency. This change does not intercept fetches.
+
 ---
 
 ## Layout & Rendering

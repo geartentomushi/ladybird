@@ -37,6 +37,7 @@
 #include <LibWeb/Page/Page.h>
 #include <LibWeb/ServiceWorker/ServiceWorker.h>
 #include <LibWeb/ServiceWorker/ServiceWorkerRegistration.h>
+#include <LibWeb/StorageAPI/StorageKey.h>
 #include <LibWeb/StorageAPI/StorageManager.h>
 #include <LibWeb/WebLocks/LockManager.h>
 #include <LibWebCommon/HTML/PolicyContainers.h>
@@ -80,6 +81,8 @@ EnvironmentSettingsObject::EnvironmentSettingsObject(NonnullOwnPtr<JS::Execution
     responsible_event_loop().register_environment_settings_object({}, *this);
 }
 
+EnvironmentSettingsObject::~EnvironmentSettingsObject() = default;
+
 void EnvironmentSettingsObject::finalize()
 {
     responsible_event_loop().unregister_environment_settings_object({}, *this);
@@ -109,6 +112,27 @@ void EnvironmentSettingsObject::visit_edges(Cell::Visitor& visitor)
             continue;
         visitor.visit(fetch_record);
     }
+}
+
+void EnvironmentSettingsObject::initialize_service_worker_controller()
+{
+    if (!creation_url.scheme().is_one_of("http"sv, "https"sv) || !is_secure_context(*this))
+        return;
+
+    auto storage_key = StorageAPI::obtain_a_storage_key(*this);
+    if (!storage_key.has_value())
+        return;
+    auto registration = ServiceWorker::Registration::match(*storage_key, creation_url);
+    if (!registration.has_value())
+        return;
+    auto* worker = registration->active_worker();
+    if (worker && worker->state == ServiceWorker::ServiceWorkerState::Activated)
+        m_active_service_worker = worker;
+}
+
+void EnvironmentSettingsObject::set_active_service_worker(ServiceWorker::ServiceWorkerRecord& worker)
+{
+    m_active_service_worker = &worker;
 }
 
 void EnvironmentSettingsObject::discard_environment()
