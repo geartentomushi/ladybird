@@ -1361,7 +1361,7 @@ impl PreparedInlineContent {
         .resolve();
         let item_count = items.len();
         InlineLevelIterator {
-            entered_box_model_nodes,
+            entered_box_model_nodes: entered_box_model_nodes.into(),
             empty_inline_boxes: empty_inline_boxes
                 .into_iter()
                 .map(|empty_box| EmptyInlineBox {
@@ -2847,7 +2847,7 @@ impl ItemQueue {
 }
 
 pub(crate) struct InlineLevelIterator {
-    entered_box_model_nodes: Vec<Node>,
+    entered_box_model_nodes: std::rc::Rc<[Node]>,
     /// The inline boxes that hold no in-flow item, in item order.
     empty_inline_boxes: std::rc::Rc<[EmptyInlineBox]>,
     items: ItemQueue,
@@ -2890,7 +2890,7 @@ impl InlineLevelIterator {
                 lay_out_entered_inline_box(context, *node);
             }
             return Self {
-                entered_box_model_nodes: entered_box_model_nodes.to_vec(),
+                entered_box_model_nodes,
                 empty_inline_boxes,
                 items: ItemQueue::Shared { items, next: 0 },
                 items_kept_for_looking_ahead: 0,
@@ -2908,7 +2908,7 @@ impl InlineLevelIterator {
             SharedInlineItems {
                 inline_basis,
                 items: shared_items.clone(),
-                entered_box_model_nodes: iterator.entered_box_model_nodes.as_slice().into(),
+                entered_box_model_nodes: iterator.entered_box_model_nodes.clone(),
                 empty_inline_boxes: iterator.empty_inline_boxes.clone(),
                 prepared: iterator.prepared.clone(),
             },
