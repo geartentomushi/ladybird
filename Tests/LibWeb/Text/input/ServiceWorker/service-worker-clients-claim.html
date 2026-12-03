@@ -21,6 +21,7 @@
                 event.waitUntil(self.clients.claim().then(
                     value => report("claim() during activate resolves with " + value),
                     error => report("claim() during activate rejects with " + error.name)));
+                event.waitUntil(new Promise(resolve => channel.onmessage = resolve));
             });
         `;
         const javascript = { "Content-Type": "text/javascript", "Cache-Control": "no-store", "Service-Worker-Allowed": "/" };
@@ -46,6 +47,23 @@
         const event = await controllerChanged;
         println("claim() controls the existing page: " + (container.controller === registration.active));
         println("controllerchange is trusted: " + event.isTrusted);
+        const childURL = await server.createEcho("GET", `/service-worker-activating-${runId}.html`, {
+            status: 200,
+            headers: { "Content-Type": "text/html" },
+            body: "<!doctype html><title>Client created during activation</title>",
+        });
+        const frame = document.createElement("iframe");
+        const loaded = new Promise(resolve => frame.onload = resolve);
+        frame.src = childURL;
+        document.body.append(frame);
+        await loaded;
+        const childController = frame.contentWindow.navigator.serviceWorker.controller;
+        println("new client during activation has controller in state: " + childController?.state);
+        const activated = new Promise(resolve => registration.active.addEventListener("statechange", resolve, { once: true }));
+        channel.postMessage("finish activation");
+        await activated;
+        println("new client after activation keeps controller: " +
+            (childController !== null && childController === frame.contentWindow.navigator.serviceWorker.controller));
         channel.close();
         println(`unregister() resolves with: ${await registration.unregister()}`);
     });

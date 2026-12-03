@@ -126,7 +126,7 @@ void EnvironmentSettingsObject::initialize_service_worker_controller()
     if (!registration.has_value())
         return;
     auto* worker = registration->active_worker();
-    if (worker && worker->state == ServiceWorker::ServiceWorkerState::Activated)
+    if (worker && first_is_one_of(worker->state, ServiceWorker::ServiceWorkerState::Activating, ServiceWorker::ServiceWorkerState::Activated))
         m_active_service_worker = worker;
 }
 

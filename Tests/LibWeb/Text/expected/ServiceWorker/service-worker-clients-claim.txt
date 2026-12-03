@@ -4,4 +4,6 @@ claim() during install rejects with InvalidStateError
 claim() during activate resolves with undefined
 claim() controls the existing page: true
 controllerchange is trusted: true
+new client during activation has controller in state: activating
+new client after activation keeps controller: true
 unregister() resolves with: true
