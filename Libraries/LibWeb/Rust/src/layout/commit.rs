@@ -64,11 +64,33 @@ impl FfiCommitMessage {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(C)]
+pub struct FfiSvgShapeRequest {
+    pub node: NodeSlotId,
+    pub content_identity: u64,
+    pub width_raw: i32,
+    pub height_raw: i32,
+    pub color_scheme: u8,
+    pub transpose: bool,
+    pub threshold_bits: u64,
+}
+
+impl FfiSvgShapeRequest {
+    pub(crate) fn same_raster_and_axis(self, other: Self) -> bool {
+        Self {
+            threshold_bits: other.threshold_bits,
+            ..self
+        } == other
+    }
+}
+
 /// Host notifications contain no arena borrows. Dispatch them only after the
 /// mutation phase returns, since C++ can reenter Rust to read or update paint state.
 pub(crate) struct CommitNotifications {
     row_resets: Vec<PaintableRowReset>,
     messages: Vec<FfiCommitMessage>,
+    pub(super) svg_shape_requests: super::run_state::SvgShapeRequests,
     pub(super) svg_groups_needing_remeasurement: Vec<StyleNodeID>,
 }
 
@@ -104,12 +126,49 @@ impl CommitNotifications {
         main_thread: &crate::stage::MainThread,
         read: &crate::render_state::BegunRead,
         host: &FfiLayoutHostCallbacks,
+        svg_shape_raster_budget: &mut FfiSvgShapeRasterBudget,
     ) {
         for reset in self.row_resets {
             reset.tell(main_thread);
         }
         host.deliver_commit_messages(main_thread, read, &self.messages);
+        host.rasterize_svg_shapes(main_thread, read, self.svg_shape_requests, svg_shape_raster_budget);
     }
+}
+
+#[repr(C)]
+pub struct FfiSvgShapeRasterBudget {
+    pub remaining_frames: usize,
+    pub remaining_pixels: u64,
+}
+
+impl Default for FfiSvgShapeRasterBudget {
+    fn default() -> Self {
+        Self {
+            remaining_frames: 64,
+            remaining_pixels: 16 * 1024 * 1024,
+        }
+    }
+}
+
+impl FfiSvgShapeRasterBudget {
+    pub(super) const EXHAUSTED: Self = Self {
+        remaining_frames: 0,
+        remaining_pixels: 0,
+    };
+
+    pub(crate) fn charge_pixels(&mut self, pixels: u64) -> bool {
+        let Some(remaining) = self.remaining_pixels.checked_sub(pixels) else {
+            return false;
+        };
+        self.remaining_pixels = remaining;
+        true
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn render_state_svg_shape_raster_budget() -> FfiSvgShapeRasterBudget {
+    FfiSvgShapeRasterBudget::default()
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1286,6 +1345,7 @@ impl<'tree> Commit<'_, 'tree> {
         CommitNotifications {
             row_resets: self.row_reset_notifications,
             messages: self.messages,
+            svg_shape_requests: Default::default(),
             svg_groups_needing_remeasurement: self.svg_groups_needing_remeasurement,
         }
     }

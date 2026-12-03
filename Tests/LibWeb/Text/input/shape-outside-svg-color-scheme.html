@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<script src="include.js"></script>
+<style>
+    html { color-scheme: light; }
+    section { display: flow-root; width: 160px; font: 0/0 sans-serif; }
+    i { float: left; width: 80px; height: 40px; }
+    b { display: inline-block; width: 1px; height: 1px; vertical-align: top; }
+    .dark { color-scheme: dark; }
+</style>
+<section><i></i><b></b></section>
+<section class="dark"><i></i><b></b></section>
+<script>
+    promiseTest(async () => {
+        const [light, dark] = document.querySelectorAll("section");
+        const svg = `<svg xmlns="http://www.w3.org/2000/svg">
+            <style>@media (prefers-color-scheme: dark) { rect { width: 60px; } }</style>
+            <rect width="20" height="100%"/>
+        </svg>`;
+        const image = `url("data:image/svg+xml,${encodeURIComponent(svg)}")`;
+        for (const section of [light, dark])
+            section.firstElementChild.style.shapeOutside = image;
+        const offset = section => section.lastElementChild.getBoundingClientRect().left - section.getBoundingClientRect().left;
+        await waitForCondition(() => offset(light) === 20 && offset(dark) === 60, 50);
+        println(`Light and dark: ${offset(light)}, ${offset(dark)}`);
+
+        dark.classList.remove("dark");
+        println(`Both light: ${offset(light)}, ${offset(dark)}`);
+        dark.classList.add("dark");
+        println(`Dark restored: ${offset(light)}, ${offset(dark)}`);
+    });
+</script>

@@ -1303,6 +1303,14 @@ pub(crate) struct LayoutNodeArena {
     math_layout_kinds: CowMap<NodeSlotId, super::math_formatting_context::MathLayoutKind>,
     replaced_paint_facts: Arc<crate::painting::replaced_paint_facts::ReplacedPaintFactsTable>,
     layer_image_paint_facts: Arc<crate::painting::layer_image_paint_facts::LayerImagePaintFactsTable>,
+    svg_shape_indexes: HashMap<
+        NodeSlotId,
+        (
+            super::commit::FfiSvgShapeRequest,
+            libgfx_rust::image_frame::ImageAlphaLevels,
+            Arc<libgfx_rust::image_frame::AlphaRowIndex>,
+        ),
+    >,
     svg_paint_resources: crate::painting::svg_paint_resources::SvgPaintResources,
     /// The writes to `replaced_paint_facts` and `layer_image_paint_facts`.
     paint_fact_writes: u64,
@@ -1504,6 +1512,7 @@ impl LayoutNodeArena {
             math_layout_kinds: Default::default(),
             replaced_paint_facts: Default::default(),
             layer_image_paint_facts: Default::default(),
+            svg_shape_indexes: Default::default(),
             svg_paint_resources: crate::painting::svg_paint_resources::SvgPaintResources::default(),
             paint_fact_writes: 0,
             next_rows_built_for_same_node: ForkVec::default(),
@@ -2010,6 +2019,7 @@ impl LayoutNodeArena {
             Arc::make_mut(&mut self.replaced_paint_facts).remove(&id);
             self.paint_fact_writes += 1;
         }
+        self.svg_shape_indexes.remove(&id);
         if self.layer_image_paint_facts.contains_key(&id) {
             Arc::make_mut(&mut self.layer_image_paint_facts).remove(&id);
             self.paint_fact_writes += 1;
@@ -4977,9 +4987,44 @@ impl LayoutNodeArena {
             self.note_paint_change_for_repaint(id, RowPaintChange::DRAWING);
         }
         if shape_changed {
+            self.svg_shape_indexes.remove(&id);
             self.set_needs_layout_update(id, true);
         }
         changed
+    }
+
+    pub(crate) fn svg_shape_index(
+        &self,
+        request: super::commit::FfiSvgShapeRequest,
+    ) -> Option<&Arc<libgfx_rust::image_frame::AlphaRowIndex>> {
+        let (completed, levels, index) = self.svg_shape_indexes.get(&request.node)?;
+        (completed.same_raster_and_axis(request)
+            && levels.canonical_cutoff(f64::from_bits(completed.threshold_bits))
+                == levels.canonical_cutoff(f64::from_bits(request.threshold_bits)))
+        .then_some(index)
+    }
+
+    pub(crate) fn release_replaced_svg_shape_index(&mut self, request: super::commit::FfiSvgShapeRequest) {
+        if self.svg_shape_index(request).is_none() {
+            self.svg_shape_indexes.remove(&request.node);
+        }
+    }
+
+    pub(crate) fn set_svg_shape_index(
+        &mut self,
+        request: super::commit::FfiSvgShapeRequest,
+        levels: libgfx_rust::image_frame::ImageAlphaLevels,
+        index: Arc<libgfx_rust::image_frame::AlphaRowIndex>,
+    ) {
+        use crate::painting::{host::FfiLayerImageList, image_content::ImageContent};
+        if !matches!(
+            self.layer_image_paint_facts(request.node, FfiLayerImageList::ShapeOutside, 0).map(|facts| facts.content),
+            Some(ImageContent::Vector { content_identity, .. }) if content_identity == request.content_identity
+        ) {
+            return;
+        }
+        self.svg_shape_indexes.insert(request.node, (request, levels, index));
+        self.set_needs_layout_update(request.node, true);
     }
 
     /// Writes `facts` onto the box `target` names, and every row sharing its DOM node, where the box paints facts of

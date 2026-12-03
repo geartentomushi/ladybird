@@ -493,6 +493,7 @@ interface Internals {
     // layout node arena has room for), `liveRows` (those of them that hold a box or a text node) and `layoutNodes`
     // (the rows a C++ layout node was made for).
     object layoutMemoryReport();
+    object svgShapeImageCounters(Element floatElement);
     // What the style engines of the document and the documents in its frames hold on the heap, each allocation counted
     // once however many of them share it.
     unsigned long long styleMemoryOfFrames();

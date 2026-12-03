@@ -694,7 +694,7 @@ public:
     };
     void update_layout(UpdateLayoutReason);
     void update_layout(UpdateLayoutReason, ThrottledAnimationSamplingScope);
-    void update_style_and_layout_once(Layout::BegunRead const&, UpdateLayoutReason, ThrottledAnimationSamplingScope);
+    void update_style_and_layout_once(Layout::BegunRead const&, UpdateLayoutReason, ThrottledAnimationSamplingScope, Layout::RustFFI::FfiSvgShapeRasterBudget&);
     void update_layout_if_needed_for_node(Node const&, UpdateLayoutReason);
     [[nodiscard]] bool layout_is_up_to_date() const;
     // Whether anything the document's style depends on may have moved since its last style update.
@@ -811,7 +811,7 @@ public:
     // with the page's preference, and the same image can be referenced twice with different
     // answers.
     Optional<CSS::PreferredColorScheme> svg_image_color_scheme() const { return m_svg_image_color_scheme; }
-    void set_svg_image_color_scheme(CSS::PreferredColorScheme color_scheme) { m_svg_image_color_scheme = color_scheme; }
+    void set_svg_image_color_scheme(Optional<CSS::PreferredColorScheme> color_scheme) { m_svg_image_color_scheme = color_scheme; }
 
     // Whether this document of an SVG image holds content that is not SVG, which only paints in full through the
     // document's visual contexts. Such an image is drawn from a raster of the document instead of from its records.

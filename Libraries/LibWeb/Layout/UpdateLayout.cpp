@@ -145,10 +145,11 @@ void Document::update_layout(UpdateLayoutReason reason, ThrottledAnimationSampli
     // the read goes on. Likewise, a web face a layout reached is requested once the update is over, and the update
     // runs again in case the face is already there. Only an update that builds another such box or reaches a face no
     // update reached before can leave one behind again, so this settles.
+    auto svg_shape_raster_budget = Layout::RustFFI::render_state_svg_shape_raster_budget();
     auto update_style_and_layout = [&] {
-        update_style_and_layout_once(read, reason, animation_sampling_scope);
+        update_style_and_layout_once(read, reason, animation_sampling_scope, svg_shape_raster_budget);
         while (exchange(m_owed_image_provider_arrived_with_image, false) || exchange(m_requested_wanted_font_faces, false))
-            update_style_and_layout_once(read, reason, animation_sampling_scope);
+            update_style_and_layout_once(read, reason, animation_sampling_scope, svg_shape_raster_budget);
     };
 
     update_style_and_layout();
@@ -234,7 +235,7 @@ Document::LayoutAsItFlew::~LayoutAsItFlew()
         m_document->set_needs_repaint(InvalidateDisplayList::PaintCommandsAndHitTestList);
 }
 
-void Document::update_style_and_layout_once(Layout::BegunRead const& read, UpdateLayoutReason reason, ThrottledAnimationSamplingScope animation_sampling_scope)
+void Document::update_style_and_layout_once(Layout::BegunRead const& read, UpdateLayoutReason reason, ThrottledAnimationSamplingScope animation_sampling_scope, Layout::RustFFI::FfiSvgShapeRasterBudget& svg_shape_raster_budget)
 {
     auto navigable = this->navigable();
     if (!navigable || navigable->active_document().ptr() != this)
@@ -278,7 +279,7 @@ void Document::update_style_and_layout_once(Layout::BegunRead const& read, Updat
         .reason_is_inspect_devtools_layout_data = reason == UpdateLayoutReason::InspectDevToolsLayoutData,
         .is_template_contents_document = m_created_for_appropriate_template_contents,
     };
-    Layout::RustFFI::render_state_update_layout(arena.host(), &read, &inputs);
+    Layout::RustFFI::render_state_update_layout(arena.host(), &read, &inputs, &svg_shape_raster_budget);
 
     // A pass that reached a web face still waiting on its load cannot start the fetch itself: the fetch, the
     // font-display timer and the load-event delayer are all document state. It leaves the face's number behind

@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<script src="include.js"></script>
+<style>
+    section { display: flow-root; width: 3000px; font: 0/0 sans-serif; }
+    i { float: left; width: 2040px; height: 2040px; }
+    b { display: inline-block; width: 1px; height: 1px; vertical-align: top; }
+</style>
+<script>
+    promiseTest(async () => {
+        const svg = `<svg xmlns="http://www.w3.org/2000/svg">
+            <defs><pattern id="stripe" width="32" height="2" patternUnits="userSpaceOnUse">
+                <rect width="8" height="1"/>
+                <rect x="8" width="8" height="1" opacity=".5"/>
+            </pattern></defs>
+            <rect width="4" height="100%"/>
+            <rect width="16" height="100%" fill="url(#stripe)"/>
+        </svg>`;
+        const image = `url("data:image/svg+xml,${encodeURIComponent(svg)}")`;
+        const makeFloat = threshold => {
+            const section = document.createElement("section");
+            section.innerHTML = "<i></i><b></b>";
+            const float = section.firstElementChild;
+            float.style.shapeOutside = image;
+            float.style.shapeImageThreshold = threshold;
+            document.body.append(section);
+            const offset = () => section.lastElementChild.getBoundingClientRect().left - section.getBoundingClientRect().left;
+            return { section, float, offset };
+        };
+        const blocker = makeFloat(.75);
+        await waitForCondition(() => blocker.offset() === 8);
+        const rejected = makeFloat(.25);
+        await waitForCondition(() => {
+            rejected.offset();
+            return internals.svgShapeImageCounters(rejected.float).rasterizations >= 2;
+        });
+        println(`While both indexes would exceed the budget: ${blocker.offset()}, ${rejected.offset()}`);
+
+        const rasterizations = internals.svgShapeImageCounters(rejected.float).rasterizations;
+        const unchanged = makeFloat(.25);
+        const unchangedOffset = unchanged.offset();
+        const additionalRasterizations = internals.svgShapeImageCounters(unchanged.float).rasterizations - rasterizations;
+        println(`Same contour at unchanged budget: ${unchangedOffset}, ${additionalRasterizations} new rasterizations`);
+
+        const equivalent = Array.from({length: 16}, (_, i) => makeFloat(.10 + i / 100));
+        const allFellBack = equivalent.every(({offset}) => offset() === 2040);
+        const {alphaScans, failedBuilds} = internals.svgShapeImageCounters(rejected.float);
+        println(`Equivalent thresholds: ${alphaScans} alpha scans, ${failedBuilds} failed index builds; all fell back: ${allFellBack}`);
+
+        blocker.section.remove();
+        rejected.section.remove();
+        unchanged.section.remove();
+        for (const {section} of equivalent)
+            section.remove();
+        const retried = makeFloat(.25);
+        await waitForCondition(() => retried.offset() === 16);
+        println(`Same contour after the blocker is removed: ${retried.offset()}`);
+    });
+</script>

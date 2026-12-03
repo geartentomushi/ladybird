@@ -8843,6 +8843,38 @@ impl<'pass> BlockFormattingContext<'pass> {
                                     self.run.pass.frame,
                                 )
                             }
+                            crate::painting::image_content::ImageContent::Vector { content_identity, .. } => {
+                                let pass = self.run.pass;
+                                let size = pass
+                                    .frame
+                                    .size_to_physical(float_box.content_inline_size(), float_box.content_block_size());
+                                let request = super::commit::FfiSvgShapeRequest {
+                                    node,
+                                    content_identity,
+                                    width_raw: size.width.raw_value(),
+                                    height_raw: size.height.raw_value(),
+                                    color_scheme: style.inherited_ui().color_scheme,
+                                    transpose: pass.frame.is_transposed(),
+                                    threshold_bits: style.misc_layout().shape_image_threshold.to_bits(),
+                                };
+                                if request.width_raw <= 0 || request.height_raw <= 0 {
+                                    return Some(float_shape::Shape::empty());
+                                }
+                                if let Some(index) = pass.arena().svg_shape_index(request) {
+                                    Some(float_shape::resolve_indexed_shape(
+                                        index.clone(),
+                                        shape_margin,
+                                        float_box,
+                                        margin_box,
+                                        pass.frame,
+                                    ))
+                                } else {
+                                    pass.note_host_findings(|findings| {
+                                        findings.svg_shape_requests.insert(node, request);
+                                    });
+                                    None
+                                }
+                            }
                             _ => None,
                         })
                 } else if matches!(

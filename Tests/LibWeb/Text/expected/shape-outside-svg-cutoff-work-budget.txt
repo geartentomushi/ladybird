@@ -1,0 +1,6 @@
+New rasterizations: 1
+First layout: 15 contours, 15 margin boxes
+Empty contours let text through: true
+Later layout recovered every skipped contour: true
+Vertical first layout: 14 contours, 2 margin boxes
+Vertical later layout recovered every skipped contour: true

@@ -8,7 +8,7 @@
 //! answer geometry queries or paint. The steps that touch the DOM stay on the C++ host and
 //! answer through a callback table registered once per arena.
 
-use super::commit::{CommitNotifications, FfiCommitMessageKind};
+use super::commit::{CommitNotifications, FfiCommitMessageKind, FfiSvgShapeRasterBudget};
 use super::formatting_context::{FfiLayoutHostCallbacks, LayoutStageFacts, lay_out_boundary, lay_out_root};
 use super::layout_changes::LayoutChange;
 use super::layout_node_arena::{OwedImageResources, sync_enrolled_content_for_layout};
@@ -632,6 +632,13 @@ pub(crate) struct FlownRound {
 }
 
 impl FlownRound {
+    pub(crate) fn requests_svg_shapes(&self) -> bool {
+        self.answer
+            .commits
+            .iter()
+            .any(|commit| !commit.svg_shape_requests.is_empty())
+    }
+
     /// Takes what the round owes layout nodes of their rows' styles, which the host pays as the frame lands: a layout
     /// node hears of its row's style with the row, not once the host comes to take the round in.
     pub(crate) fn take_shell_style_changes(&mut self) -> HostWorkDue {
@@ -640,7 +647,8 @@ impl FlownRound {
 
     /// Pays what the round owes `host` in `read`, where no layout update goes on from it.
     pub(crate) fn pay(mut self, main_thread: &MainThread, host: &DocumentHost, read: &BegunRead) {
-        self.answer.pay(main_thread, host, read);
+        let mut budget = FfiSvgShapeRasterBudget::EXHAUSTED;
+        self.answer.pay(main_thread, host, read, &mut budget);
     }
 }
 
@@ -975,7 +983,13 @@ impl LayoutRoundAnswer {
     /// gained and lost and the host calls the round owes come first, then a build's commit messages
     /// and styled scroll containers, after which the document retires the tree the build replaced;
     /// then what the layout stages owe, and the scroll offsets the round's preparation clamped.
-    pub(crate) fn pay(&mut self, main_thread: &MainThread, document_host: &DocumentHost, read: &BegunRead) {
+    pub(crate) fn pay(
+        &mut self,
+        main_thread: &MainThread,
+        document_host: &DocumentHost,
+        read: &BegunRead,
+        svg_shape_raster_budget: &mut FfiSvgShapeRasterBudget,
+    ) {
         let host = layout_update_host(document_host);
         let layout_host = FfiLayoutHostCallbacks::of(main_thread);
         document_host
@@ -994,7 +1008,7 @@ impl LayoutRoundAnswer {
             return;
         }
         for commit in self.commits.drain(..) {
-            commit.notify_host(main_thread, read, &layout_host);
+            commit.notify_host(main_thread, read, &layout_host, svg_shape_raster_budget);
         }
         super::trace::name_layout_trace_owners(main_thread, read);
         if let Some(geometry_host) = document_host.host_tables().geometry_host.get() {
@@ -1093,6 +1107,9 @@ fn fly_first_round(
 fn take_flown_layout_in(main_thread: &MainThread, document_host: &DocumentHost, read: &BegunRead) -> bool {
     let host = layout_update_host(document_host);
     document_host.take_frame_in_with(read);
+    if document_host.flown_round_requests_svg_shapes() {
+        return false;
+    }
     let Some(FlownRound {
         mut answer,
         rebuilds_tree,
@@ -1102,7 +1119,8 @@ fn take_flown_layout_in(main_thread: &MainThread, document_host: &DocumentHost, 
     };
     // Paying the round drains its commits.
     let resized_size_container = answer.resized_size_containers().next().is_some();
-    answer.pay(main_thread, document_host, read);
+    let mut budget = FfiSvgShapeRasterBudget::EXHAUSTED;
+    answer.pay(main_thread, document_host, read, &mut budget);
     if rebuilds_tree && host.reconcile_stale_list_item_counters_after_tree_build(main_thread, &answer.rebuilt_roots) {
         return false;
     }
@@ -1124,6 +1142,7 @@ fn update_layout(
     document_host: &DocumentHost,
     read: &BegunRead,
     inputs: &FfiLayoutUpdateInputs,
+    svg_shape_raster_budget: &mut FfiSvgShapeRasterBudget,
 ) {
     let host = layout_update_host(document_host);
     assert!(
@@ -1189,7 +1208,7 @@ fn update_layout(
             };
             trace.note_build_reports(&answer);
             rebuilds_tree |= answer.build.is_some();
-            answer.pay(main_thread, document_host, read);
+            answer.pay(main_thread, document_host, read, svg_shape_raster_budget);
             if matches!(answer.end, LayoutRoundEnd::NeedsDocumentStyle) {
                 let facts = host.document_facts(main_thread, read);
                 next = NextRound::Job(next_round(main_thread, document_host, read, &host, facts, true).job);

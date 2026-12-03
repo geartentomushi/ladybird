@@ -23,14 +23,105 @@ use super::record::change_ticks::RowPaintChange;
 use super::replaced_paint_facts::{ImagePaintFacts, ReplacedPaintFacts, VideoPaintFacts};
 use super::selection::HighlightStyleRecords;
 use super::visual_context::dirty::VisualContextBoxDirtyKind;
-use crate::css::css_pixels::{CssPixelPoint, FfiCssPixelPoint};
+use crate::css::css_pixels::{CssPixelPoint, CssPixels, FfiCssPixelPoint};
+use crate::css::style::fast_hash::{FastMap, FastSet};
 use crate::css::style::index::StyleAtomID;
 use crate::css::style::tree::StyleNodeID;
 use crate::layout::LayoutNodeArena;
 use crate::layout::node_data::NodeSlotId;
 use crate::layout::tree_update_marks::MarkedBox;
 use crate::render_state::{ArenaChange, DocumentHost};
-use std::sync::Arc;
+use libgfx_rust::image_frame::{AlphaRowIndex, ImageAlphaLevels, ImageFrameHandle};
+use std::hash::{Hash, Hasher};
+use std::sync::{Arc, Weak};
+
+const SVG_SHAPE_BUDGET: usize = 32 * 1024 * 1024;
+const SVG_SHAPE_SCRATCH_PADDING: usize = 32 * 1024;
+
+type SvgShapeRasterKey = (u64, i32, i32, u8);
+type SvgShapeIndexKey = (SvgShapeRasterKey, bool, Option<u8>);
+const SVG_SHAPE_INDEX_ENTRY_BYTES: usize = size_of::<(SvgShapeIndexKey, Weak<AlphaRowIndex>)>() + 1;
+const SVG_SHAPE_LEVELS_ENTRY_BYTES: usize = size_of::<(SvgShapeRasterKey, ImageAlphaLevels)>() + 1;
+
+struct SvgShapeIndexIdentity(Weak<AlphaRowIndex>);
+
+impl PartialEq for SvgShapeIndexIdentity {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.ptr_eq(&other.0)
+    }
+}
+
+impl Eq for SvgShapeIndexIdentity {}
+
+impl Hash for SvgShapeIndexIdentity {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.0.as_ptr().hash(state);
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct SvgShapeIndexes {
+    indexes: FastMap<SvgShapeIndexKey, Weak<AlphaRowIndex>>,
+    levels: FastMap<SvgShapeRasterKey, ImageAlphaLevels>,
+    identities: FastSet<SvgShapeIndexIdentity>,
+    live_bytes: usize,
+    rejected: FastMap<SvgShapeIndexKey, usize>,
+    alpha_scans: usize,
+    failed_builds: usize,
+}
+
+impl SvgShapeIndexes {
+    fn begin_batch(&mut self) {
+        self.identities.clear();
+        self.live_bytes = 0;
+        self.indexes.retain(|_, weak| {
+            let Some(index) = weak.upgrade() else { return false };
+            if self.identities.insert(SvgShapeIndexIdentity(weak.clone())) {
+                self.live_bytes += Self::allocation_bytes(&index);
+            }
+            true
+        });
+        let retained: FastSet<_> = self
+            .indexes
+            .keys()
+            .chain(self.rejected.keys())
+            .map(|&(key, _, _)| key)
+            .collect();
+        self.levels.retain(|key, _| retained.contains(key));
+    }
+
+    pub(super) fn forget_rejections(&mut self) {
+        self.rejected.clear();
+        self.levels.clear();
+    }
+
+    fn allocation_bytes(index: &AlphaRowIndex) -> usize {
+        size_of::<AlphaRowIndex>() + 2 * size_of::<usize>() + index.heap_size()
+    }
+
+    fn insert(&mut self, key: SvgShapeIndexKey, index: &Arc<AlphaRowIndex>) {
+        let weak = Arc::downgrade(index);
+        if self.identities.insert(SvgShapeIndexIdentity(weak.clone())) {
+            self.live_bytes += Self::allocation_bytes(index);
+        }
+        self.indexes.insert(key, weak);
+    }
+
+    fn bytes(&self) -> usize {
+        self.live_bytes
+            + self.indexes.capacity() * SVG_SHAPE_INDEX_ENTRY_BYTES
+            + self.levels.capacity() * SVG_SHAPE_LEVELS_ENTRY_BYTES
+            + self.identities.capacity() * (size_of::<SvgShapeIndexIdentity>() + 1)
+            + self.rejected.capacity() * (size_of::<(SvgShapeIndexKey, usize)>() + 1)
+    }
+
+    fn remaining(&self, raster_bytes: usize) -> usize {
+        SVG_SHAPE_BUDGET
+            .saturating_sub(self.bytes())
+            // Including page alignment and scratch space for a possible transposed alpha plane.
+            .saturating_sub(raster_bytes.saturating_mul(2).saturating_add(SVG_SHAPE_SCRATCH_PADDING))
+    }
+}
 
 /// One write of the host to a document's paint state.
 pub(crate) enum PaintChange {
@@ -96,6 +187,11 @@ pub(crate) enum PaintChange {
         entries: Vec<LayerImagePaintFactsEntry>,
         may_change_shape: bool,
     },
+    SetSvgShapeIndex {
+        request: crate::layout::commit::FfiSvgShapeRequest,
+        levels: Box<ImageAlphaLevels>,
+        index: Arc<AlphaRowIndex>,
+    },
     /// What the replaced content of the box `target` names, and of the rows sharing its DOM node, paints. A row whose
     /// facts changed paints again.
     SetReplacedPaintFacts {
@@ -136,7 +232,7 @@ impl PaintChange {
             Self::SetLayerImagePaintFacts {
                 may_change_shape: true,
                 ..
-            }
+            } | Self::SetSvgShapeIndex { .. }
         )
     }
 
@@ -236,6 +332,7 @@ impl PaintChange {
             Self::SetLayerImagePaintFacts { node, entries, .. } => {
                 arena.set_layer_image_paint_facts(node, entries);
             }
+            Self::SetSvgShapeIndex { request, levels, index } => arena.set_svg_shape_index(request, *levels, index),
             Self::SetReplacedPaintFacts { target, facts } => arena.set_replaced_paint_facts(target, facts),
             Self::SupersededReplacedPaintFacts => {}
             Self::PublishImageMapAreas { node, areas } => arena.image_map_areas_mut().publish(node, areas),
@@ -265,6 +362,149 @@ impl PaintChange {
 /// Queues `change` for the render state of `host`'s document.
 pub(crate) fn queue(host: &DocumentHost, change: PaintChange) {
     host.queue_change(ArenaChange::Paint(change));
+}
+
+/// # Safety
+///
+/// A non-null frame must point to a live decoded image frame.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn render_state_publish_svg_shape_index(
+    host: &DocumentHost,
+    source: &DocumentHost,
+    request: crate::layout::commit::FfiSvgShapeRequest,
+    frame: *const std::ffi::c_void,
+    budget: &mut crate::layout::commit::FfiSvgShapeRasterBudget,
+) -> bool {
+    let (index, levels) = {
+        let threshold = f64::from_bits(request.threshold_bits);
+        let raster_key = (
+            request.content_identity,
+            request.width_raw,
+            request.height_raw,
+            request.color_scheme,
+        );
+        let mut indexes = source.svg_shape_indexes.borrow_mut();
+        let frame = (!frame.is_null()).then(|| unsafe { ImageFrameHandle::retain(frame) });
+        let levels = indexes.levels.get(&raster_key).copied();
+        let lookup = |levels: ImageAlphaLevels| (raster_key, request.transpose, levels.canonical_cutoff(threshold));
+        if let Some((index, levels)) = levels.and_then(|levels| {
+            indexes
+                .indexes
+                .get(&lookup(levels))
+                .and_then(Weak::upgrade)
+                .map(|index| (index, levels))
+        }) {
+            (Some(index), levels)
+        } else {
+            let raster_bytes = (CssPixels::from_raw(request.width_raw).to_double().ceil() as usize)
+                .saturating_mul(CssPixels::from_raw(request.height_raw).to_double().ceil() as usize)
+                .saturating_mul(4);
+            let remaining = indexes
+                .remaining(raster_bytes)
+                .saturating_sub(SVG_SHAPE_INDEX_ENTRY_BYTES + SVG_SHAPE_LEVELS_ENTRY_BYTES);
+            if remaining == 0 {
+                return true;
+            }
+            if levels.is_some_and(|levels| {
+                indexes
+                    .rejected
+                    .get(&lookup(levels))
+                    .is_some_and(|&previous| remaining <= previous)
+            }) {
+                return true;
+            }
+            let Some(frame) = frame else {
+                return false;
+            };
+            let pixels = frame.width() as u64 * frame.height() as u64;
+            let levels = match levels {
+                Some(levels) => levels,
+                None => {
+                    if !budget.charge_pixels(pixels) {
+                        return true;
+                    }
+                    indexes.alpha_scans += 1;
+                    let levels = frame.alpha_levels();
+                    indexes.levels.insert(raster_key, levels);
+                    levels
+                }
+            };
+            let key = lookup(levels);
+            if key.2.is_some_and(|cutoff| cutoff != 0) {
+                let pixel_passes = if request.transpose && !frame.has_transposed_alpha() {
+                    2
+                } else {
+                    1
+                };
+                if !budget.charge_pixels(pixels * pixel_passes) {
+                    return true;
+                }
+            }
+            let index = frame.alpha_row_index_for_svg(threshold, request.transpose, remaining, levels);
+            if let Some(index) = &index {
+                indexes.rejected.remove(&key);
+                indexes.insert(key, index);
+            } else {
+                indexes.failed_builds += 1;
+                if indexes.rejected.len() >= 512 {
+                    indexes.rejected.clear();
+                }
+                indexes.rejected.insert(key, remaining);
+            }
+            (index, levels)
+        }
+    };
+    // Budget failures leave margin-box wrapping in place without completing the request.
+    if let Some(index) = index {
+        queue(
+            host,
+            PaintChange::SetSvgShapeIndex {
+                request,
+                levels: Box::new(levels),
+                index,
+            },
+        );
+    }
+    true
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn render_state_begin_svg_shape_batch(host: &DocumentHost) {
+    host.svg_shape_indexes.borrow_mut().begin_batch();
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn render_state_svg_shape_index_bytes(host: &DocumentHost) -> usize {
+    host.svg_shape_indexes.borrow().bytes()
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn render_state_svg_shape_index_work_counts(
+    host: &DocumentHost,
+    alpha_scans: &mut usize,
+    failed_builds: &mut usize,
+) {
+    let indexes = host.svg_shape_indexes.borrow();
+    *alpha_scans = indexes.alpha_scans;
+    *failed_builds = indexes.failed_builds;
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn render_state_svg_shape_live_index_count(host: &DocumentHost) -> usize {
+    host.svg_shape_indexes
+        .borrow()
+        .indexes
+        .values()
+        .filter(|index| index.strong_count() != 0)
+        .map(Weak::as_ptr)
+        .collect::<FastSet<_>>()
+        .len()
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn render_state_svg_shape_raster_fits(host: &DocumentHost, width: usize, height: usize) -> bool {
+    let raster = width.saturating_mul(height).saturating_mul(4);
+    host.svg_shape_indexes.borrow().remaining(raster) != 0
 }
 
 #[unsafe(no_mangle)]

@@ -163,4 +163,5 @@ pub unsafe extern "C" fn render_state_keep_image_frame_as_vector_image(
 #[unsafe(no_mangle)]
 pub extern "C" fn render_state_forget_vector_images(host: &DocumentHost) {
     host.vector_images().clear();
+    host.svg_shape_indexes.borrow_mut().forget_rejections();
 }

@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<script src="include.js"></script>
+<style>
+    section { display: flow-root; width: 160px; font: 0/0 sans-serif; }
+    i { float: left; width: 80px; height: 40px; }
+    b { display: inline-block; width: 1px; height: 1px; vertical-align: top; }
+</style>
+<section><i></i><b></b></section>
+<script>
+    promiseTest(async () => {
+        const section = document.querySelector("section");
+        const float = section.firstElementChild;
+        const svg = '<svg xmlns="http://www.w3.org/2000/svg"><rect x="25%" width="20" height="100%"/></svg>';
+        float.style.shapeOutside = `url("data:image/svg+xml,${encodeURIComponent(svg)}")`;
+        const offset = () => section.lastElementChild.getBoundingClientRect().left - section.getBoundingClientRect().left;
+        await waitForCondition(() => offset() === 40);
+        println(`80 px reference box: ${offset()} px`);
+        float.style.width = "120px";
+        await waitForCondition(() => offset() === 50);
+        println(`120 px reference box: ${offset()} px`);
+    });
+</script>

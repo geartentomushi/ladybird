@@ -88,6 +88,7 @@ pub struct DocumentHost {
     viewport_mapping_trees: RefCell<crate::painting::viewport_mapping::ViewportMappingTrees>,
     /// The display lists the document was rendered as where it is an SVG image's.
     vector_images: RefCell<crate::painting::vector_image_cache::VectorImageCache>,
+    pub(crate) svg_shape_indexes: RefCell<crate::painting::paint_changes::SvgShapeIndexes>,
     /// What the host's scopes of a read lend the entries they call.
     begun_read: BegunRead,
     /// The writes the host queued that the render state has not applied yet, in the order the host made them.
@@ -214,6 +215,7 @@ impl DocumentHost {
             scroll_state: RefCell::default(),
             viewport_mapping_trees: RefCell::default(),
             vector_images: RefCell::default(),
+            svg_shape_indexes: RefCell::default(),
             begun_read: BegunRead::of_host(),
             changes: ChangeQueue::default(),
             flown_style: RefCell::default(),
@@ -716,6 +718,13 @@ impl DocumentHost {
     /// Whether a layout round that flew waits for the host to take it in.
     pub(crate) fn has_flown_round(&self) -> bool {
         self.flown_round.borrow().is_some()
+    }
+
+    pub(crate) fn flown_round_requests_svg_shapes(&self) -> bool {
+        self.flown_round
+            .borrow()
+            .as_ref()
+            .is_some_and(FlownRound::requests_svg_shapes)
     }
 
     /// Takes what the layout round that flew owes the host, for the layout update that pays it.

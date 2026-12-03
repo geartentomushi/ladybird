@@ -48,6 +48,7 @@
 #include <LibWeb/SVG/FragmentIdentifier.h>
 #include <LibWeb/SVG/SVGCircleElement.h>
 #include <LibWeb/SVG/SVGClipPathElement.h>
+#include <LibWeb/SVG/SVGDecodedImageData.h>
 #include <LibWeb/SVG/SVGEllipseElement.h>
 #include <LibWeb/SVG/SVGImageElement.h>
 #include <LibWeb/SVG/SVGLineElement.h>
@@ -746,6 +747,55 @@ void register_layout_host(NodeArena& arena, DOM::Document& document)
             auto& document = *static_cast<DOM::Document*>(context);
             for (auto const& scroll_container : ReadonlySpan<RustFFI::FfiBuiltScrollContainer> { built, count })
                 Painting::take_built_scroll_container(*read, document, scroll_container.slot, scroll_container.is_scroll_snap_container); },
+        .rasterize_svg_shapes = [](void* context, BegunRead const* read, RustFFI::FfiSvgShapeRequest const* requests, size_t count, RustFFI::FfiSvgShapeRasterBudget* budget) {
+            auto& arena = static_cast<DOM::Document*>(context)->layout_node_arena();
+            Optional<Gfx::DecodedImageFrame> frame;
+            Optional<u64> last_content_identity;
+            CSSPixelSize last_size;
+            Optional<CSS::PreferredColorScheme> last_color_scheme;
+            RustFFI::DocumentHost const* last_source = nullptr;
+            for (auto const& request : ReadonlySpan<RustFFI::FfiSvgShapeRequest> { requests, count }) {
+                auto const* node = arena.node_if_live(*read, request.node);
+                if (!node || !node->is_node_with_style())
+                    continue;
+                auto const* observers = static_cast<NodeWithStyle const&>(*node).image_observers();
+                if (!observers || !observers->shape_outside_image)
+                    continue;
+                auto image = observers->shape_outside_image->decoded_image_data();
+                auto const* svg = as_if<SVG::SVGDecodedImageData>(image.ptr());
+                if (!svg || svg->is_cors_cross_origin() || svg->vector_content_identity() != request.content_identity)
+                    continue;
+                CSSPixelSize size { CSSPixels::from_raw(request.width_raw), CSSPixels::from_raw(request.height_raw) };
+                auto color_scheme = static_cast<CSS::PreferredColorScheme>(request.color_scheme);
+                auto const* source = svg->shape_index_host();
+                if (source != last_source) {
+                    RustFFI::render_state_begin_svg_shape_batch(source);
+                    last_source = source;
+                }
+                if (RustFFI::render_state_publish_svg_shape_index(arena.host(), source, request, nullptr, budget))
+                    continue;
+                bool same_raster = last_content_identity == request.content_identity && last_size == size && last_color_scheme == color_scheme;
+                if (!same_raster) {
+                    // The requests are sorted by image, size and scheme. Keep only the current
+                    // raster, including across threshold and writing-mode changes in this group.
+                    frame.clear();
+                    last_content_identity = request.content_identity;
+                    last_size = size;
+                    last_color_scheme = color_scheme;
+                    auto width = static_cast<size_t>(ceil(size.width().to_double()));
+                    auto height = static_cast<size_t>(ceil(size.height().to_double()));
+                    auto pixels = static_cast<u64>(width) * height;
+                    if (budget->remaining_frames == 0 || pixels > budget->remaining_pixels
+                        || !RustFFI::render_state_svg_shape_raster_fits(source, width, height))
+                        continue;
+                    --budget->remaining_frames;
+                    budget->remaining_pixels -= pixels;
+                    frame = svg->rasterize_shape_frame(size, color_scheme);
+                }
+                if (frame.has_value()) {
+                    RustFFI::render_state_publish_svg_shape_index(arena.host(), source, request, &frame.value(), budget);
+                }
+            } },
     };
     RustFFI::document_host_set_layout_host_callbacks(arena.host(), callbacks);
     RustFFI::render_state_set_document_is_decoded_svg(arena.host(), document.is_decoded_svg());

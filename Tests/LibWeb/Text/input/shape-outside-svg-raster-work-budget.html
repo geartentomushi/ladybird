@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<script src="include.js"></script>
+<style>
+    section { display: flow-root; width: 300px; font: 0/0 sans-serif; }
+    i { float: left; height: 16px; }
+    b { display: inline-block; width: 1px; height: 1px; vertical-align: top; }
+    .generated { display: inline-block; line-height: 0; }
+    .generated::before { content: url(../../Assets/120.png); vertical-align: top; }
+</style>
+<script>
+    promiseTest(async () => {
+        const image = color => {
+            const svg = `<svg xmlns="http://www.w3.org/2000/svg"><rect width="8" height="100%" fill="${color}"/></svg>`;
+            return `url("data:image/svg+xml,${encodeURIComponent(svg)}")`;
+        };
+        const makeFloat = (width, source) => {
+            const section = document.createElement("section");
+            section.innerHTML = "<i></i><b></b>";
+            const float = section.firstElementChild;
+            float.style.width = `${width}px`;
+            float.style.shapeOutside = source;
+            document.body.append(section);
+            const offset = () => section.lastElementChild.getBoundingClientRect().left - section.getBoundingClientRect().left;
+            return { section, float, offset, width };
+        };
+        const sources = [image("black"), image("red")];
+        const floats = sources.flatMap(source => Array.from({length: 35}, (_, i) => ({
+            ...makeFloat(96, source),
+            width: 100 + i,
+        })));
+        await waitForCondition(() => floats.every(({offset}) => offset() === 8));
+        const imagePrimer = new Image();
+        imagePrimer.src = "../../Assets/120.png";
+        await imagePrimer.decode();
+        const rasterizations = () => [floats[0], floats[35]].reduce((total, {float}) => total + internals.svgShapeImageCounters(float).rasterizations, 0);
+        const before = rasterizations();
+        for (const {float, width} of floats)
+            float.style.width = `${width}px`;
+        const generated = document.createElement("span");
+        generated.className = "generated";
+        document.body.append(generated);
+        const {width: generatedWidth, height: generatedHeight} = generated.getBoundingClientRect();
+        const offsets = floats.map(({offset}) => offset());
+        const fallback = floats.filter(({width}, i) => offsets[i] === width);
+        const contours = offsets.filter(offset => offset === 8).length;
+        const firstRasterizations = rasterizations() - before;
+        println(`Generated image size on first read: ${generatedWidth}x${generatedHeight}`);
+        println(`First layout rasterizations: ${firstRasterizations}`);
+        println(`First layout: ${contours} contours, ${fallback.length} margin boxes`);
+
+        for (const {section} of fallback)
+            section.style.width = "301px";
+        println(`Later layout recovered every skipped contour: ${fallback.every(({offset}) => offset() === 8)}`);
+    });
+</script>

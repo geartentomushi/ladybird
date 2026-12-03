@@ -1,0 +1,7 @@
+Distinct sizes using their SVG contour: 40
+Over-budget raster uses the margin box: 2048
+After resizing into budget: 16
+Same-sized contours at three thresholds: 32, 32, 16
+Threshold batch: 1 rasterization, 2 live indexes
+Equivalent threshold edit: 16, 1 rasterization
+Resizing an indexed float replaces its contour: 8

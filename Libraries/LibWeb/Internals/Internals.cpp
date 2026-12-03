@@ -136,6 +136,7 @@
 #include <LibWeb/PermissionsAPI/PermissionStore.h>
 #include <LibWeb/PermissionsAPI/Permissions.h>
 #include <LibWeb/PictureInPicture/PictureInPictureController.h>
+#include <LibWeb/SVG/SVGDecodedImageData.h>
 #include <LibWeb/Streams/ReadableStream.h>
 #include <LibWeb/StyleValueRustFFI.h>
 #include <LibWeb/WebDriver/Actions.h>
@@ -3528,6 +3529,26 @@ static u64 animation_record_bytes(DOM::Document& document)
         return TraversalDecision::Continue;
     });
     return bytes;
+}
+
+GC::Ref<JS::Object> Internals::svg_shape_image_counters(DOM::Element& float_element)
+{
+    auto result = JS::Object::create(HTML::relevant_realm(window()), nullptr);
+    Layout::ForcedReadScope read { float_element.document() };
+    auto const* node = float_element.layout_node(read);
+    auto const* observers = node ? node->image_observers() : nullptr;
+    auto data = observers && observers->shape_outside_image ? observers->shape_outside_image->decoded_image_data() : nullptr;
+    if (auto const* svg = as_if<SVG::SVGDecodedImageData>(data.ptr())) {
+        auto const* host = svg->shape_index_host();
+        result->define_direct_property("rasterizations"_utf16_fly_string, JS::Value(static_cast<double>(svg->shape_rasterization_count())), JS::default_attributes);
+        result->define_direct_property("liveIndexes"_utf16_fly_string, JS::Value(static_cast<double>(Layout::RustFFI::render_state_svg_shape_live_index_count(host))), JS::default_attributes);
+        size_t alpha_scans = 0;
+        size_t failed_builds = 0;
+        Layout::RustFFI::render_state_svg_shape_index_work_counts(host, &alpha_scans, &failed_builds);
+        result->define_direct_property("alphaScans"_utf16_fly_string, JS::Value(static_cast<double>(alpha_scans)), JS::default_attributes);
+        result->define_direct_property("failedBuilds"_utf16_fly_string, JS::Value(static_cast<double>(failed_builds)), JS::default_attributes);
+    }
+    return result;
 }
 
 GC::Ref<JS::Object> Internals::layout_memory_report()

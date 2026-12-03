@@ -1,0 +1,3 @@
+Light and dark: 20, 60
+Both light: 20, 20
+Dark restored: 20, 60

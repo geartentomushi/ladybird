@@ -1,0 +1,2 @@
+80 px reference box: 40 px
+120 px reference box: 50 px

@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<script src="include.js"></script>
+<style>
+    section { display: flow-root; width: 300px; font: 0/0 sans-serif; color-scheme: light; }
+    i { float: left; width: 128px; height: 64px; }
+    b { display: inline-block; width: 1px; height: 1px; vertical-align: top; }
+</style>
+<script>
+    promiseTest(async () => {
+        const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="128" height="64"><rect width="24" height="64"/><rect x="24" width="12" height="64" opacity=".5"/></svg>';
+        const url = `data:image/svg+xml,${encodeURIComponent(svg)}`;
+        const image = new Image();
+        image.crossOrigin = "anonymous";
+        image.style.colorScheme = "light";
+        image.src = url;
+        await image.decode();
+        document.body.append(image);
+        internals.recordDisplayListForTesting();
+        document.createElement("canvas").getContext("2d").drawImage(image, 0, 0, 128, 64);
+
+        const makeFloat = threshold => {
+            const section = document.createElement("section");
+            section.innerHTML = "<i></i><b></b>";
+            const float = section.firstElementChild;
+            float.style.shapeOutside = `url("${url}")`;
+            float.style.shapeImageThreshold = threshold;
+            document.body.append(section);
+            const offset = () => section.lastElementChild.getBoundingClientRect().left - section.getBoundingClientRect().left;
+            return { float, offset };
+        };
+        const first = makeFloat(.25);
+        await waitForCondition(() => first.offset() === 36);
+        const second = makeFloat(.75);
+        await waitForCondition(() => second.offset() === 24);
+        println(`Contours in separate batches: ${first.offset()}, ${second.offset()}`);
+        const {rasterizations, liveIndexes} = internals.svgShapeImageCounters(second.float);
+        println(`Cached raster: ${rasterizations} shape rasterizations, ${liveIndexes} live indexes`);
+    });
+</script>

@@ -816,10 +816,8 @@ fn filter_colors_differ(old: &ComputedFilter, new: &ComputedFilter) -> bool {
             .any(|(old, new)| old.shadow_color != new.shadow_color)
 }
 
-/// What a move from `old` to `new` damages through the filters that bake the element's color: a filter stays the same
-/// value as that color moves, so no comparison of values finds it, and the visual context holding it would keep painting
-/// the old color.
-fn baked_filter_color_damage(old: ComputedValuesView<'_>, new: ComputedValuesView<'_>) -> StyleInvalidation {
+/// Damage from colors and color schemes that change without changing the dependent property's value.
+fn dependent_color_damage(old: ComputedValuesView<'_>, new: ComputedValuesView<'_>) -> StyleInvalidation {
     let (old_effects, new_effects) = (old.effects(), new.effects());
     let mut damage = StyleInvalidation::default();
     if filter_colors_differ(&old_effects.filter, &new_effects.filter) {
@@ -827,6 +825,15 @@ fn baked_filter_color_damage(old: ComputedValuesView<'_>, new: ComputedValuesVie
     }
     if filter_colors_differ(&old_effects.backdrop_filter, &new_effects.backdrop_filter) {
         damage.merge(property_invalidation(property_id::BACKDROP_FILTER, old, new));
+    }
+    if old.inherited_ui().color_scheme != new.inherited_ui().color_scheme
+        && new.is_floating()
+        && matches!(
+            new.misc_layout().shape_outside.data(),
+            Some(StyleValueData::Image { .. })
+        )
+    {
+        damage.ensure_level(INVALIDATION_RELAYOUT);
     }
     damage
 }
@@ -1016,7 +1023,7 @@ impl RetainedState {
             }
             invalidation.merge(property_damage);
         }
-        invalidation.merge(baked_filter_color_damage(old_values, new_values));
+        invalidation.merge(dependent_color_damage(old_values, new_values));
 
         // Animated properties other than text-decoration-line cannot make an undecorated box decorated.
         if invalidation.repaint_text_decorations
@@ -1111,7 +1118,7 @@ impl RetainedState {
         for &property in properties {
             result.merge(property_invalidation(property, old_values, new_values));
         }
-        result.merge(baked_filter_color_damage(old_values, new_values));
+        result.merge(dependent_color_damage(old_values, new_values));
         result.pack()
     }
 
@@ -1448,7 +1455,7 @@ fn record_move_damage(
             }
             result.merge(invalidation);
         }
-        result.merge(baked_filter_color_damage(old_values, new_values));
+        result.merge(dependent_color_damage(old_values, new_values));
         if old_overlay.is_some() || new_overlay.is_some() {
             for index in longhand_indices(animated) {
                 if effective_changed[index] {
