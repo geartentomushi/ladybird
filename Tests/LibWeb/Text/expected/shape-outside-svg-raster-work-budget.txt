@@ -1,3 +1,4 @@
+Generated image size on first read: 120x120
 First layout rasterizations: 64
 First layout: 64 contours, 6 margin boxes
 Later layout recovered every skipped contour: true

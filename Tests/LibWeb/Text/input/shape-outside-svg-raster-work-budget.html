@@ -4,6 +4,8 @@
     section { display: flow-root; width: 300px; font: 0/0 sans-serif; }
     i { float: left; height: 16px; }
     b { display: inline-block; width: 1px; height: 1px; vertical-align: top; }
+    .generated { display: inline-block; line-height: 0; }
+    .generated::before { content: url(../../Assets/120.png); vertical-align: top; }
 </style>
 <script>
     promiseTest(async () => {
@@ -27,14 +29,23 @@
             width: 100 + i,
         })));
         await waitForCondition(() => floats.every(({offset}) => offset() === 8));
+        const imagePrimer = new Image();
+        imagePrimer.src = "../../Assets/120.png";
+        await imagePrimer.decode();
         const rasterizations = () => [floats[0], floats[35]].reduce((total, {float}) => total + internals.svgShapeImageCounters(float).rasterizations, 0);
         const before = rasterizations();
         for (const {float, width} of floats)
             float.style.width = `${width}px`;
+        const generated = document.createElement("span");
+        generated.className = "generated";
+        document.body.append(generated);
+        const {width: generatedWidth, height: generatedHeight} = generated.getBoundingClientRect();
         const offsets = floats.map(({offset}) => offset());
         const fallback = floats.filter(({width}, i) => offsets[i] === width);
         const contours = offsets.filter(offset => offset === 8).length;
-        println(`First layout rasterizations: ${rasterizations() - before}`);
+        const firstRasterizations = rasterizations() - before;
+        println(`Generated image size on first read: ${generatedWidth}x${generatedHeight}`);
+        println(`First layout rasterizations: ${firstRasterizations}`);
         println(`First layout: ${contours} contours, ${fallback.length} margin boxes`);
 
         for (const {section} of fallback)
