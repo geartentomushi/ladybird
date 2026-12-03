@@ -4185,6 +4185,12 @@ impl LayoutStageJob {
         scratch.end_layout_pass(arena);
         arena.reset_layout_update_flags_in_subtree(root);
         arena.leave_active_layout_pass();
+        for element in notifications.svg_groups_needing_remeasurement.drain(..) {
+            arena.mark_layout_tree_update(
+                Some(element),
+                super::tree_update_marks::FfiLayoutTreeUpdateMark::style_change(0),
+            );
+        }
         arena.mark_container_length_readers_whose_bases_moved_for_layout();
         match kind {
             // NB: The full pass covered every subtree the last build rebuilt.

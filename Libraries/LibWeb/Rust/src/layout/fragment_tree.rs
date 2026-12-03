@@ -156,6 +156,7 @@ pub(crate) struct SvgColorGlyph {
 pub(crate) struct SvgPayload {
     pub(crate) facts: CommittedSvgFacts,
     pub(crate) geometry: svg_formatting_context::SvgGeometry,
+    pub(crate) group_bounds_update: Option<svg_formatting_context::SvgGroupBoundsUpdate>,
     pub(crate) path: Option<std::sync::Arc<CommittedSvgPath>>,
     /// The path of a text content element, in the parts that paint apart: Text that follows a child element paints
     /// after that child. None where all of the element's text comes before its child elements.

@@ -273,6 +273,11 @@ Status tags:
 - **Why it existed**: The visibility check treated the ancestor's own bounds as its clip and ignored the extra space where it let content paint.
 - **Fix**: Check the ancestor's actual overflow clip, including its margin, before skipping the box's contents.
 
+### [SVG group reveal](https://github.com/geartentomushi/ladybird/compare/master...devin/task-39-svg-content-visibility-reveal) — Reveal SVG groups when their children scroll into view *(Active)*
+- **Issue**: A skipped SVG group with `content-visibility: auto` stayed blank when an offset child scrolled into view but the group origin did not.
+- **Why it existed**: An SVG group's bounds come from its children, so skipping them erased the bounds used to decide when to reveal the group.
+- **Fix**: Retain the group's child-derived bounds while its children are skipped. If its subtree changes, discard the saved bounds and measure the group again once.
+
 ### [PR #73](https://github.com/geartentomushi/ladybird/pull/73) — Force layout for CSSOM/scroll/`<img>` APIs and preserve scroll offsets in skipped `content-visibility` subtrees *(Active)*
 - **Issue**: `clientWidth`/`clientHeight`, `scrollLeft`/`scrollTop`/`scrollWidth`/`scrollHeight`/`scroll()`, `getComputedStyle()` for layout-dependent properties, and `<img>` `x`/`y`/`width`/`height` returned `0` or unresolved values inside skipped `content-visibility` subtrees, and hiding a scroll container with `content-visibility: hidden` reset its scroll offset to `0` when shown again.
 - **Why it existed**: Those geometry/CSSOM entry points did not force layout through skipped `content-visibility` ancestors or self, and `update_scrollable_overflow()` clamped stored scroll offsets to `0` while descendants were skipped.

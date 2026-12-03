@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<style>
+    body { margin: 0; }
+    #hidden-group, #path-group { content-visibility: auto; }
+    iframe { position: absolute; top: 40px; left: 0; border: 0; }
+</style>
+<svg width="200" height="4000">
+    <g id="wrapper">
+        <g id="hidden-group"><rect y="3000" width="30" height="30"/></g>
+    </g>
+    <defs><path id="path" d="M 60 3000 H 180"/></defs>
+    <g id="path-group"><text font-size="20"><textPath href="#path">Text</textPath></text></g>
+</svg>
+<script>
+    function recordSkippedState(group) {
+        let skipped;
+        group.addEventListener("contentvisibilityautostatechange", event => skipped = event.skipped);
+        return () => skipped;
+    }
+
+    async function settleRendering() {
+        for (let i = 0; i < 4; ++i)
+            await animationFrame();
+    }
+
+    asyncTest(async done => {
+        const hiddenGroup = document.getElementById("hidden-group");
+        const pathGroup = document.getElementById("path-group");
+        const hiddenSkipped = recordSkippedState(hiddenGroup);
+        const pathSkipped = recordSkippedState(pathGroup);
+
+        const frame = document.createElement("iframe");
+        frame.width = 600;
+        frame.height = 330;
+        frame.srcdoc = `<!DOCTYPE html>
+            <style>html, body { margin: 0; height: 100%; }</style>
+            <svg style="display: block; height: 1000vw; overflow: visible" width="100%">
+                <g style="content-visibility: auto" id="resize-group">
+                    <rect id="resized" y="80%" width="20" height="30"/>
+                </g>
+            </svg>`;
+        const frameLoaded = new Promise(resolve => frame.addEventListener("load", resolve, { once: true }));
+        document.body.appendChild(frame);
+        await frameLoaded;
+
+        const frameDocument = frame.contentDocument;
+        const resizeGroup = frameDocument.getElementById("resize-group");
+        const resized = frameDocument.getElementById("resized");
+        const resizeSkipped = recordSkippedState(resizeGroup);
+        await settleRendering();
+        println(`Resize initially skipped: ${frame.contentWindow.internals.dumpLayoutTree(resized).trim() === "(no layout node)"}`);
+
+        frame.width = 20;
+        await settleRendering();
+        println(`Resize skipped: ${resizeSkipped()}; hit: ${frameDocument.elementFromPoint(10, 170)?.id}`);
+        frame.remove();
+
+        println(`Replacement initially skipped: ${hiddenSkipped()}`);
+        const wrapper = document.getElementById("wrapper");
+        wrapper.style.display = "none";
+        await settleRendering();
+        const replacement = document.createElementNS("http://www.w3.org/2000/svg", "rect");
+        replacement.id = "replacement";
+        replacement.setAttribute("width", "30");
+        replacement.setAttribute("height", "30");
+        hiddenGroup.replaceChildren(replacement);
+        wrapper.style.display = "";
+        await settleRendering();
+        println(`Replacement skipped: ${hiddenSkipped()}; hit: ${document.elementFromPoint(10, 10)?.id}`);
+
+        println(`Referenced path initially skipped: ${pathSkipped()}`);
+        document.getElementById("path").setAttribute("d", "M 60 30 H 180");
+        await settleRendering();
+        const bounds = pathGroup.querySelector("textPath").getBoundingClientRect();
+        println(`Referenced path skipped: ${pathSkipped()}; text in view: ${bounds.height > 0 && bounds.top >= 0 && bounds.bottom <= innerHeight}`);
+        done();
+    });
+</script>

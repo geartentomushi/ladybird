@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<style>
+    body { margin: 0; }
+    g { content-visibility: auto; }
+    table { width: 4000px; table-layout: fixed; border-spacing: 0; }
+    td { padding: 0; }
+    td svg { display: block; width: 100%; overflow: visible; }
+    #selector-wrapper { position: absolute; top: 50px; left: 0; }
+    #selector-wrapper[data-reveal] rect { x: 0px; }
+</style>
+<table>
+    <col style="width: 150px"><col>
+    <tr><td id="cell" colspan="2"><svg height="30">
+        <g id="cell-group"><rect id="cell-rect" x="80%" width="20" height="30"/></g>
+    </svg></td></tr>
+</table>
+<div id="selector-wrapper">
+    <svg width="4000" height="30">
+        <g id="selector-group"><rect id="selector-rect" x="3000" width="30" height="30"/></g>
+    </svg>
+</div>
+<script>
+    function recordSkippedState(group) {
+        let skipped;
+        group.addEventListener("contentvisibilityautostatechange", event => skipped = event.skipped);
+        return () => skipped;
+    }
+
+    async function settleRendering() {
+        for (let i = 0; i < 4; ++i)
+            await animationFrame();
+    }
+
+    asyncTest(async done => {
+        const cellSkipped = recordSkippedState(document.getElementById("cell-group"));
+        const selectorSkipped = recordSkippedState(document.getElementById("selector-group"));
+        await settleRendering();
+
+        const cellInitiallySkipped = cellSkipped();
+        document.getElementById("cell").colSpan = 1;
+        await settleRendering();
+        const cellResult = `Table cell skipped: ${cellSkipped()}; hit: ${document.elementFromPoint(125, 10)?.id}`;
+
+        const selectorInitiallySkipped = selectorSkipped();
+        document.getElementById("selector-wrapper").setAttribute("data-reveal", "");
+        await settleRendering();
+        const selectorResult = `Ancestor selector skipped: ${selectorSkipped()}; hit: ${document.elementFromPoint(10, 60)?.id}`;
+
+        println(`Table cell initially skipped: ${cellInitiallySkipped}`);
+        println(cellResult);
+        println(`Ancestor selector initially skipped: ${selectorInitiallySkipped}`);
+        println(selectorResult);
+        done();
+    });
+</script>

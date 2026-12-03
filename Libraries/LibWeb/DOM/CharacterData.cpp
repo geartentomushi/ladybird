@@ -145,6 +145,7 @@ void RustCharacterDataHooks::character_data_replaced(Node* node, size_t old_raw_
         character_data.document().editing_history_if_exists()->notify_dom_mutation();
 
     // NB: libweb_rust queues the mutation record of step 4 before this, see Rust/src/dom/character_data.rs.
+    character_data.invalidate_skipped_svg_group_bounds();
 
     // 12. If node’s parent is non-null, then run the children changed steps for node’s parent.
     if (steps & RustFFI::CHARACTER_DATA_RUN_CHILDREN_CHANGED_STEPS) {

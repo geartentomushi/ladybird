@@ -297,6 +297,16 @@ impl DocumentHost {
         self.stream_writes_if_due();
     }
 
+    pub(crate) fn invalidate_auto_svg_group_bounds(&self) -> bool {
+        if self.changes.invalidates_auto_svg_group_bounds.get() {
+            return false;
+        }
+        self.queue_change(ArenaChange::Layout(
+            crate::layout::layout_changes::LayoutChange::InvalidateAutoSvgGroupBounds,
+        ));
+        true
+    }
+
     /// Publishes what the host wrote of its elements since its last barrier, where it wrote anything: the barrier the
     /// render state takes the host's projection rows at, behind the writes the host queued before. Each queued write the
     /// render state applies reads the rows as of the barrier before it.

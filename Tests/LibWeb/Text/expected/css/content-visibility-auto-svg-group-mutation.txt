@@ -1,0 +1,8 @@
+Initially skipped: true
+Initially skipped: true
+Initially skipped: true
+Initially skipped: true
+attribute-group skipped: false; hit: by-attribute
+inline-group skipped: false; hit: by-inline
+sheet-group skipped: false; hit: by-sheet
+insertion-group skipped: false; hit: by-insertion

@@ -1,0 +1,4 @@
+Offscreen SVG group skipped: true
+Skipped child layout: (no layout node)
+Rendering continued while idle: false
+Skipped child after unrelated HTML attribute change: (no layout node)

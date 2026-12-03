@@ -376,6 +376,9 @@ void StyleEngineFFI::web_css_install_styles(StyleReactionApplication* applicatio
             continue;
         element->note_subtree_style_moved();
         auto invalidation = decode_style_invalidation(element_effects.damage);
+        if (old_style && element->is_svg_element()
+            && (invalidation.needs_relayout() || invalidation.affects_hit_testing || invalidation.accumulated_visual_contexts() != AccumulatedVisualContextInvalidation::None))
+            element->invalidate_skipped_svg_group_bounds();
         // A change of the element's display applies once the record holds the element's animations and its transition
         // step has run.
         Optional<DOM::Element::DisplayNoneState> display_none_before;

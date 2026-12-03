@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<style>
+    body { margin: 0; }
+    g { display: block; content-visibility: auto; }
+</style>
+<style id="sheet">#by-sheet { y: 3000px; }</style>
+<svg width="200" height="4000">
+    <g id="attribute-group"><rect id="by-attribute" y="3000" width="30" height="30"/></g>
+    <g id="inline-group"><rect id="by-inline" x="40" y="3000" width="30" height="30"/></g>
+    <g id="sheet-group"><rect id="by-sheet" x="80" width="30" height="30"/></g>
+    <g id="insertion-group"><rect y="3000" width="30" height="30"/></g>
+</svg>
+<script>
+    function nextSkippedState(group) {
+        const { promise, resolve } = Promise.withResolvers();
+        group.addEventListener("contentvisibilityautostatechange", event => resolve(event.skipped), { once: true });
+        return promise;
+    }
+
+    asyncTest(async done => {
+        const ids = ["attribute-group", "inline-group", "sheet-group", "insertion-group"];
+        const groups = ids.map(id => document.getElementById(id));
+        for (const skipped of await Promise.all(groups.map(nextSkippedState)))
+            println(`Initially skipped: ${skipped}`);
+
+        const updatedStates = groups.map(nextSkippedState);
+        document.getElementById("by-attribute").setAttribute("y", "0");
+        document.getElementById("by-inline").style.setProperty("y", "0px");
+        document.getElementById("sheet").sheet.cssRules[0].style.setProperty("y", "0px");
+        const inserted = document.createElementNS("http://www.w3.org/2000/svg", "rect");
+        inserted.id = "by-insertion";
+        inserted.setAttribute("x", "120");
+        inserted.setAttribute("width", "30");
+        inserted.setAttribute("height", "30");
+        groups[3].appendChild(inserted);
+
+        for (const [index, skipped] of (await Promise.all(updatedStates)).entries())
+            println(`${ids[index]} skipped: ${skipped}; hit: ${document.elementFromPoint(10 + index * 40, 10)?.id}`);
+        done();
+    });
+</script>

@@ -1096,6 +1096,8 @@ struct StyleNodeTables {
     /// Each element's last remembered inline and block sizes (in unzoomed CSS pixels), held against
     /// its style node identity so they survive box destruction (e.g. `display: none`).
     element_last_remembered_sizes: CowMap<StyleNodeID, LastRememberedSize>,
+    /// An auto-skipped SVG group's own geometry depends on its descendants, whose boxes are dropped when it skips.
+    auto_svg_group_bounds: CowMap<StyleNodeID, super::svg_formatting_context::SvgGroupBounds>,
     /// The writing suggestion showing after the caret, if any: at most one per document, held
     /// against the identity of the text node the caret is in.
     writing_suggestion: Option<PublishedWritingSuggestion>,
@@ -2669,6 +2671,7 @@ impl LayoutNodeArena {
             element_scroll_offsets,
             pseudo_element_scroll_offsets,
             element_last_remembered_sizes,
+            auto_svg_group_bounds,
             writing_suggestion,
         } = &mut self.style_node_tables;
         counters_sets.forget(style_node);
@@ -2683,6 +2686,7 @@ impl LayoutNodeArena {
         element_scroll_offsets.remove(&style_node);
         pseudo_element_scroll_offsets.remove(&style_node);
         element_last_remembered_sizes.remove(&style_node);
+        auto_svg_group_bounds.remove(&style_node);
         if writing_suggestion
             .as_ref()
             .is_some_and(|suggestion| suggestion.text == style_node)
@@ -6402,6 +6406,69 @@ impl LayoutNodeArena {
                 self.invalidate_fragments_and_intrinsic_sizes_of_self_and_ancestors(row);
             }
         }
+    }
+
+    pub(crate) fn auto_svg_group_bounds(
+        &self,
+        element: StyleNodeID,
+    ) -> Option<super::svg_formatting_context::SvgGroupBounds> {
+        self.style_node_tables.auto_svg_group_bounds.get(&element).copied()
+    }
+
+    pub(crate) fn invalidate_auto_svg_group_bounds(&mut self) {
+        let bounds = std::mem::take(&mut self.style_node_tables.auto_svg_group_bounds);
+        for &element in bounds.keys() {
+            if !self.bound_row(element).is_invalid() {
+                self.mark_layout_tree_update(
+                    Some(element),
+                    super::tree_update_marks::FfiLayoutTreeUpdateMark::style_change(0),
+                );
+            }
+        }
+    }
+
+    pub(crate) fn update_auto_svg_group_bounds(
+        &mut self,
+        node: NodeSlotId,
+        geometry: super::svg_formatting_context::SvgGeometry,
+        update: Option<super::svg_formatting_context::SvgGroupBoundsUpdate>,
+    ) -> Option<StyleNodeID> {
+        use super::svg_formatting_context::SvgGroupBoundsUpdate;
+        if self.data(node).kind.get() != NodeKind::SVGGraphicsBox {
+            return None;
+        }
+        let element = self.dom_node_style_node(node)?;
+        if self.bound_row(element) == node
+            && self.with_style_store(|engine| {
+                engine.element_construction_facts(element)
+                    & crate::css::style::bridge::element_construction_fact::IS_SVG_GROUP_ELEMENT
+                    != 0
+            })
+        {
+            match update {
+                Some(SvgGroupBoundsUpdate::Measure(basis)) => {
+                    self.style_node_tables.auto_svg_group_bounds.insert(
+                        element,
+                        super::svg_formatting_context::SvgGroupBounds {
+                            object_bounding_box: geometry.object_bounding_box,
+                            stroke_bounding_box: geometry.stroke_bounding_box,
+                            basis,
+                        },
+                    );
+                }
+                Some(SvgGroupBoundsUpdate::Remeasure) => {
+                    return self
+                        .style_node_tables
+                        .auto_svg_group_bounds
+                        .remove(&element)
+                        .map(|_| element);
+                }
+                None => {
+                    self.style_node_tables.auto_svg_group_bounds.remove(&element);
+                }
+            }
+        }
+        None
     }
 
     pub(crate) fn node_skips_its_contents(&self, node: NodeSlotId, style: ComputedValuesView<'_>) -> bool {

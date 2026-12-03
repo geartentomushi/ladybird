@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html class="reftest-wait">
+<title>Scrolling to an offset SVG child reveals its content-visibility auto group</title>
+<link rel="match" href="../../expected/svg/content-visibility-auto-reveal-group-ref.html">
+<style>
+    body { margin: 0; }
+    svg { display: block; height: 600vh; }
+    g { display: block; content-visibility: auto; }
+</style>
+<svg width="100" viewBox="0 0 100 600" preserveAspectRatio="none">
+    <g transform="translate(0 200)">
+        <rect y="200" width="100" height="100" fill="green"/>
+    </g>
+</svg>
+<script>
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+        scrollTo(0, 4 * innerHeight);
+        requestAnimationFrame(() => requestAnimationFrame(() => {
+            document.documentElement.classList.remove("reftest-wait");
+        }));
+    }));
+</script>

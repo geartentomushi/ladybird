@@ -1,0 +1,3 @@
+Initially skipped: true
+Skipped after root font change: false
+Text in view: true

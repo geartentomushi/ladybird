@@ -30,6 +30,7 @@ pub(crate) enum LayoutChange {
         element: StyleNodeID,
         rebuilds_layout_tree: bool,
     },
+    InvalidateAutoSvgGroupBounds,
     /// The whole layout tree is built again.
     SetNeedsFullLayoutTreeUpdate,
     /// See [`LayoutNodeArena::forces_parallel_layout`].
@@ -206,6 +207,7 @@ impl LayoutChange {
             Self::SetNodeStyle { .. } => RowWrite::NamedStyles,
             Self::SetNeedsLayoutUpdate { .. }
             | Self::RelayoutElementAfterStyleChange { .. }
+            | Self::InvalidateAutoSvgGroupBounds
             | Self::SetNeedsFullLayoutTreeUpdate
             | Self::RelayoutUsersOfFontLists { .. }
             | Self::MarkBox { .. }
@@ -280,6 +282,7 @@ impl LayoutChange {
                 element,
                 rebuilds_layout_tree,
             } => arena.mark_element_for_relayout_after_style_change(element, rebuilds_layout_tree),
+            Self::InvalidateAutoSvgGroupBounds => arena.invalidate_auto_svg_group_bounds(),
             Self::SetNeedsFullLayoutTreeUpdate => arena.set_needs_full_layout_tree_update(true),
             Self::ForceParallelLayout => arena.force_parallel_layout(),
             Self::RelayoutUsersOfFontLists { font_lists } => arena.relayout_users_of_font_lists(&font_lists),
@@ -504,6 +507,11 @@ pub(crate) fn queue(host: &DocumentHost, change: LayoutChange) {
 #[unsafe(no_mangle)]
 pub extern "C" fn render_state_set_needs_layout_update(host: &DocumentHost, node: NodeSlotId) {
     queue(host, LayoutChange::SetNeedsLayoutUpdate { node });
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn render_state_invalidate_auto_svg_group_bounds(host: &DocumentHost) -> bool {
+    host.invalidate_auto_svg_group_bounds()
 }
 
 #[unsafe(no_mangle)]
