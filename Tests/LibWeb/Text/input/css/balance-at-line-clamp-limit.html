@@ -15,6 +15,7 @@
     .no-ellipsis { line-clamp: 2 no-ellipsis; }
     .empty-ellipsis { line-clamp: 2 ""; }
     .three-lines { line-clamp: 3; }
+    .five-lines { line-clamp: 5; }
     .balance { text-wrap: balance; }
     span { font-size: 16px; }
 </style>
@@ -25,6 +26,7 @@
 <div class="box no-ellipsis"><div class="balance"><span id="no-ellipsis">1 2 3 4 5 6 7 8 9 0 1 2</span></div><div><span>Clamped</span></div></div>
 <div class="box empty-ellipsis"><div class="balance"><span id="empty-ellipsis">1 2 3 4 5 6 7 8 9 0 1 2</span></div><div><span>Clamped</span></div></div>
 <div class="box two-lines"><div class="balance"><span id="intervening-block">1 2 3 4 5 6 7 8 9 0 1 2</span></div><div style="height: 5px"></div>Clamped</div>
+<div class="box five-lines balance"><span></span><span id="before-break">1 2 3 4 5 6 7 8 9 0 1 2</span><span></span><span></span><br><span></span><span></span><span id="after-break">1 2 3 4 5 6 7 8 9 0 1 2</span><span></span></div>
 <script>
     asyncTest(async done => {
         await document.fonts.ready;

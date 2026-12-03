@@ -3028,9 +3028,14 @@ impl InlineLevelIterator {
         } else {
             // NB: The copy ends at `look_ahead_end`, so each box counts the items left from there.
             let items_after_copy = self.items().len() - look_ahead_end;
-            self.empty_inline_boxes
+            let first = self
+                .empty_inline_boxes
+                .partition_point(|empty_box| empty_box.position > items_after_copy + items.len());
+            let end = self
+                .empty_inline_boxes
+                .partition_point(|empty_box| empty_box.position >= items_after_copy);
+            self.empty_inline_boxes[first..end]
                 .iter()
-                .filter(|empty_box| (items_after_copy..=items_after_copy + items.len()).contains(&empty_box.position))
                 .map(|empty_box| EmptyInlineBox {
                     position: empty_box.position - items_after_copy,
                     ..*empty_box
