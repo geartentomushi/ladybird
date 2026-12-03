@@ -19,6 +19,7 @@ type AlphaRowIndexCache = Mutex<AlphaRowIndexes>;
 struct AlphaRowIndexes {
     present_alpha: Option<[u64; 4]>,
     indexes: HashMap<AlphaRowIndexKey, Weak<AlphaRowIndex>>,
+    rejected: HashMap<AlphaRowIndexKey, usize>,
 }
 
 const INDEX_ALLOCATION_SIZE: usize = size_of::<AlphaRowIndex>() + 2 * size_of::<usize>();
@@ -45,7 +46,14 @@ impl AlphaRowIndexes {
         if remaining < INDEX_ALLOCATION_SIZE {
             return None;
         }
-        let index = build(remaining - INDEX_ALLOCATION_SIZE)?;
+        if self.rejected.get(&key).is_some_and(|&previous| remaining <= previous) {
+            return None;
+        }
+        let Some(index) = build(remaining - INDEX_ALLOCATION_SIZE) else {
+            self.rejected.insert(key, remaining);
+            return None;
+        };
+        self.rejected.remove(&key);
         let index = Arc::new(index);
         self.indexes.insert(key, Arc::downgrade(&index));
         Some((index, true))
@@ -56,6 +64,7 @@ unsafe extern "C" fn alpha_row_index_cache_size(cache: *const c_void) -> usize {
     // SAFETY: The decoded frame identity keeps the allocation alive during the callback.
     let cache = unsafe { &*cache.cast::<AlphaRowIndexCache>() }.lock().unwrap();
     let map_storage = cache.indexes.capacity() * (size_of::<(AlphaRowIndexKey, Weak<AlphaRowIndex>)>() + 1);
+    let rejected_storage = cache.rejected.capacity() * (size_of::<(AlphaRowIndexKey, usize)>() + 1);
     let index_storage = cache.indexes.len() * INDEX_ALLOCATION_SIZE;
     let buffers = cache
         .indexes
@@ -63,7 +72,7 @@ unsafe extern "C" fn alpha_row_index_cache_size(cache: *const c_void) -> usize {
         .filter_map(Weak::upgrade)
         .map(|index| index.heap_size());
     buffers.fold(
-        size_of::<AlphaRowIndexCache>() + map_storage + index_storage,
+        size_of::<AlphaRowIndexCache>() + map_storage + rejected_storage + index_storage,
         usize::saturating_add,
     )
 }
@@ -124,19 +133,23 @@ fn alpha_runs(
     row_stride: usize,
     column_stride: usize,
     minimum_alpha: u8,
-    mut visit: impl FnMut(usize, std::ops::Range<usize>),
+    mut visit: impl FnMut(usize, std::ops::Range<usize>) -> bool,
 ) {
     for y in 0..rows {
         let mut start = None;
         for x in 0..columns {
             if pixels[y * row_stride + x * column_stride] >= minimum_alpha {
                 start.get_or_insert(x);
-            } else if let Some(start) = start.take() {
-                visit(y, start..x);
+            } else if let Some(start) = start.take()
+                && !visit(y, start..x)
+            {
+                return;
             }
         }
-        if let Some(start) = start {
-            visit(y, start..columns);
+        if let Some(start) = start
+            && !visit(y, start..columns)
+        {
+            return;
         }
     }
 }
@@ -271,7 +284,10 @@ impl ImageFrameHandle {
         transpose: bool,
         mut visit: impl FnMut(usize, std::ops::Range<usize>),
     ) {
-        self.for_each_alpha_run_with_cutoff(self.alpha_cutoff(threshold), transpose, &mut visit);
+        self.for_each_alpha_run_with_cutoff(self.alpha_cutoff(threshold), transpose, |row, run| {
+            visit(row, run);
+            true
+        });
     }
 
     fn alpha_cutoff(&self, threshold: f64) -> Option<u8> {
@@ -287,7 +303,7 @@ impl ImageFrameHandle {
         &self,
         minimum_alpha: Option<u8>,
         transpose: bool,
-        mut visit: impl FnMut(usize, std::ops::Range<usize>),
+        mut visit: impl FnMut(usize, std::ops::Range<usize>) -> bool,
     ) {
         let width = usize::try_from(self.width()).expect("a frame has a width");
         let height = usize::try_from(self.height()).expect("a frame has a height");
@@ -300,7 +316,9 @@ impl ImageFrameHandle {
         if minimum_alpha == 0 {
             let (rows, columns) = if transpose { (width, height) } else { (height, width) };
             for row in 0..rows {
-                visit(row, 0..columns);
+                if !visit(row, 0..columns) {
+                    return;
+                }
             }
             return;
         }
@@ -456,7 +474,9 @@ mod tests {
         assert_eq!(key(201), (None, false));
         let (first, _) = indexes
             .get_or_build(key(101), 4096, |remaining| {
-                AlphaRowIndex::new_bounded(2, 2, remaining, |visit| visit(0, 1..2))
+                AlphaRowIndex::new_bounded(2, 2, remaining, |visit| {
+                    visit(0, 1..2);
+                })
             })
             .unwrap();
         let (second, created) = indexes.get_or_build(key(200), 4096, |_| unreachable!()).unwrap();
@@ -467,7 +487,11 @@ mod tests {
     #[test]
     fn alpha_row_index_budget_rejects_a_second_live_index_across_axes() {
         let mut indexes = AlphaRowIndexes::default();
-        let build = |remaining| AlphaRowIndex::new_bounded(2, 4, remaining, |visit| visit(0, 0..2));
+        let build = |remaining| {
+            AlphaRowIndex::new_bounded(2, 4, remaining, |visit| {
+                visit(0, 0..2);
+            })
+        };
         let bytes = build(usize::MAX).unwrap().heap_size() + INDEX_ALLOCATION_SIZE;
         let (first, _) = indexes.get_or_build((Some(1), false), bytes, build).unwrap();
         assert!(
@@ -478,6 +502,31 @@ mod tests {
         drop(first);
         assert!(indexes.get_or_build((Some(2), true), bytes, build).is_some());
         assert_eq!(indexes.indexes.len(), 1);
+    }
+
+    #[test]
+    fn over_budget_alpha_scan_stops_and_is_not_retried_at_the_same_budget() {
+        let mut indexes = AlphaRowIndexes::default();
+        let mut builds = 0;
+        let mut runs_visited = 0;
+        let mut build = |remaining| {
+            builds += 1;
+            AlphaRowIndex::new_bounded(64, 8, remaining, |visit| {
+                alpha_runs(&[255; 512], 64, 8, 8, 1, 1, |row, run| {
+                    runs_visited += 1;
+                    visit(row, run)
+                });
+            })
+        };
+        for _ in 0..1000 {
+            assert!(
+                indexes
+                    .get_or_build((Some(1), true), INDEX_ALLOCATION_SIZE + 1, &mut build)
+                    .is_none()
+            );
+        }
+        assert_eq!(builds, 1);
+        assert_eq!(runs_visited, 2);
     }
 
     #[test]
@@ -492,11 +541,17 @@ mod tests {
         let mut runs = Vec::new();
         let minimum = minimum_alpha(128.0 / 255.0, true).unwrap();
         assert_eq!(minimum, 129);
-        alpha_runs(&pixels[3..], 2, 4, 24, 4, minimum, |row, run| runs.push((row, run)));
+        alpha_runs(&pixels[3..], 2, 4, 24, 4, minimum, |row, run| {
+            runs.push((row, run));
+            true
+        });
         assert_eq!(runs, [(0, 2..4), (1, 0..1), (1, 2..3)]);
         runs.clear();
         let alpha = [127, 255, 128, 0, 129, 255, 255, 0];
-        alpha_runs(&alpha, 4, 2, 2, 1, minimum, |column, run| runs.push((column, run)));
+        alpha_runs(&alpha, 4, 2, 2, 1, minimum, |column, run| {
+            runs.push((column, run));
+            true
+        });
         assert_eq!(runs, [(0, 1..2), (2, 0..2), (3, 0..1)]);
     }
 

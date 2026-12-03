@@ -229,14 +229,17 @@ fn tree_storage_bytes(bands_capacity: usize, leaves: usize) -> usize {
 impl AlphaRowIndex {
     #[cfg(test)]
     pub(crate) fn new(rows: usize, columns: u32, scan: impl FnOnce(&mut dyn FnMut(usize, Range<usize>))) -> Self {
-        Self::new_bounded(rows, columns, usize::MAX, scan).unwrap()
+        Self::new_bounded(rows, columns, usize::MAX, |visit| {
+            scan(&mut |row, run| assert!(visit(row, run)));
+        })
+        .unwrap()
     }
 
     pub(crate) fn new_bounded(
         rows: usize,
         columns: u32,
         budget: usize,
-        scan: impl FnOnce(&mut dyn FnMut(usize, Range<usize>)),
+        scan: impl FnOnce(&mut dyn FnMut(usize, Range<usize>) -> bool),
     ) -> Option<Self> {
         let mut bands = Vec::new();
         let mut row_coverage = Vec::new();
@@ -265,14 +268,17 @@ impl AlphaRowIndex {
         let mut y = 0;
         scan(&mut |row, run| {
             if row != y {
-                let fits = append(y + 1, &pending);
+                if !append(y + 1, &pending) {
+                    return false;
+                }
                 pending.clear();
-                if fits && row > y + 1 {
-                    append(row, &[]);
+                if row > y + 1 && !append(row, &[]) {
+                    return false;
                 }
                 y = row;
             }
             pending.push([run.start as u32, run.end as u32]);
+            true
         });
         if rows > 0 {
             let fits = append(y + 1, &pending);
