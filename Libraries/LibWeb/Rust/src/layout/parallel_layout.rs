@@ -116,16 +116,22 @@ pub(crate) fn lay_out_shapes_ahead(pass: &LayoutPass<'_>, mut shapes: Vec<format
 
 #[derive(Default)]
 pub(super) struct GradientShapeSubtrees {
-    entries: Vec<Option<(fc_run_cache::FcRunCacheValidity, bool)>>,
+    entries: Vec<Option<GradientShapeSubtreeEntry>>,
+}
+
+#[derive(Clone, Copy)]
+struct GradientShapeSubtreeEntry {
+    epoch: u32,
+    generation: u8,
+    may_charge: bool,
 }
 
 impl GradientShapeSubtrees {
     fn get(&self, arena: &LayoutNodeArena, node: Node) -> Option<bool> {
-        let (validity, may_charge) = self.entries.get(node.slot_index() as usize).copied().flatten()?;
+        let entry = self.entries.get(node.slot_index() as usize).copied().flatten()?;
         let data = arena.data(node);
-        (validity.slot_generation == data.slot_generation.get()
-            && validity.fragment_cache_epoch == data.fragment_cache_epoch)
-            .then_some(may_charge)
+        (entry.generation == data.slot_generation.get() && entry.epoch == data.fragment_cache_epoch)
+            .then_some(entry.may_charge)
     }
 
     pub(super) fn may_charge(&self, arena: &LayoutNodeArena, node: Node) -> bool {
@@ -153,13 +159,11 @@ impl GradientShapeSubtrees {
             let (node, _, child_may_charge) = pending.pop().unwrap();
             let data = arena.data(node);
             let may_charge = child_may_charge || may_charge_gradient_shape_work(arena, node);
-            self.entries[node.slot_index() as usize] = Some((
-                fc_run_cache::FcRunCacheValidity {
-                    slot_generation: data.slot_generation.get(),
-                    fragment_cache_epoch: data.fragment_cache_epoch,
-                },
+            self.entries[node.slot_index() as usize] = Some(GradientShapeSubtreeEntry {
+                generation: data.slot_generation.get(),
+                epoch: data.fragment_cache_epoch,
                 may_charge,
-            ));
+            });
             if let Some((_, _, parent_may_charge)) = pending.last_mut() {
                 *parent_may_charge |= may_charge;
             }
@@ -167,7 +171,7 @@ impl GradientShapeSubtrees {
     }
 
     pub(super) fn heap_size(&self) -> usize {
-        self.entries.capacity() * size_of::<Option<(fc_run_cache::FcRunCacheValidity, bool)>>()
+        self.entries.capacity() * size_of::<Option<GradientShapeSubtreeEntry>>()
     }
 }
 
