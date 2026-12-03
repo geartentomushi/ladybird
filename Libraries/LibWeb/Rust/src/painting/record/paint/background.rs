@@ -378,6 +378,9 @@ fn paint_background_layers<O: Observer>(
     };
 
     let mut painted_mask_layer = false;
+    let layered_mask_transform = resolved
+        .layered_mask_bounds
+        .and_then(|_| recorder.recorder.ambient_inline_transform());
 
     // Background layers are ordered front-to-back, so we paint them in reverse.
     for layer in layers.iter().rev() {
@@ -418,6 +421,7 @@ fn paint_background_layers<O: Observer>(
             let area = crate::painting::svg_masking::mask_resource_area(recorder.source, paintable, resource)
                 .unwrap_or_default();
             let source_rect = converter.enclosing_device_rect(area);
+            let transform = layered_mask_transform.unwrap_or_else(AffineTransform::identity);
             if !source_rect.is_empty() {
                 recorder
                     .recorder
@@ -431,14 +435,17 @@ fn paint_background_layers<O: Observer>(
                 ForceDarkRole::None,
             );
             if !source_rect.is_empty() {
-                let clip = PendingInlineClip::intersecting_float_rect(unrounded_device_rect(converter, area));
+                let clip = super::super::svg_resources::transformed_float_rect_clip(
+                    transform,
+                    unrounded_device_rect(converter, area),
+                );
                 recorder.record_with_inline_clips(&[clip], |recorder| {
-                    recorder.record_layered_svg_mask(paintable, resource, source_rect.to_float());
+                    recorder.record_layered_svg_mask(paintable, resource, transform.map_rect(source_rect.to_float()));
                 });
             }
             recorder.recorder.finish_isolated_group(
                 group,
-                bounds.to_float(),
+                transform.map_rect(bounds.to_float()),
                 compositing_and_blending_operator,
                 crate::painting::svg_masking::mask_resource_kind(recorder.source, resource),
             );
@@ -458,7 +465,11 @@ fn paint_background_layers<O: Observer>(
                     ));
                 }
             }
-            layer_inline_clips.push(PendingInlineClip::intersecting_float_rect(unshrunken_clip_float_rect));
+            layer_inline_clips.push(if let Some(transform) = layered_mask_transform {
+                super::super::svg_resources::transformed_float_rect_clip(transform, unshrunken_clip_float_rect)
+            } else {
+                PendingInlineClip::intersecting_float_rect(unshrunken_clip_float_rect)
+            });
         }
 
         let layer_erases_uncovered_destination =
@@ -478,7 +489,7 @@ fn paint_background_layers<O: Observer>(
                 (layer_inline_clips.as_slice(), &[][..])
             };
             let composite_rect = if let Some(bounds) = resolved.layered_mask_bounds {
-                bounds.to_float()
+                layered_mask_transform.map_or(bounds.to_float(), |transform| transform.map_rect(bounds.to_float()))
             } else if clips_source_only {
                 unrounded_device_rect(converter, background_rect)
             } else {

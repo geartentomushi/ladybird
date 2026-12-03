@@ -96,7 +96,10 @@ fn transformed_rect_path(transform: AffineTransform, rect: FloatRect) -> Path {
 }
 
 fn transformed_int_rect_clip(transform: AffineTransform, rect: libgfx_rust::IntRect) -> PendingInlineClip {
-    let rect = rect.to_float();
+    transformed_float_rect_clip(transform, rect.to_float())
+}
+
+pub(super) fn transformed_float_rect_clip(transform: AffineTransform, rect: FloatRect) -> PendingInlineClip {
     if transform.b() == 0.0 && transform.c() == 0.0 {
         return PendingInlineClip::intersecting_float_rect(transform.map_rect(rect));
     }
@@ -212,7 +215,9 @@ impl<O: Observer> PaintRecorder<'_, O> {
         self.record_svg_mask_or_clip_box(
             target,
             resource_box,
-            AffineTransform::identity(),
+            self.recorder
+                .ambient_inline_transform()
+                .unwrap_or_else(AffineTransform::identity),
             clip_rect,
             false,
             "svg-mask",
@@ -461,11 +466,13 @@ impl<O: Observer> PaintRecorder<'_, O> {
             .map(|effects| (self.recorder.begin_isolated_group(), effects));
 
         let mut mask_groups: Vec<(OpenRecorderGroup, MaskData, usize)> = Vec::new();
-        for mask in facts
-            .mask_layers
-            .iter()
-            .filter(|layer| layer.origin != MaskLayerOrigin::CssMaskLayers)
-        {
+        let has_layered_svg_masks = crate::painting::svg_masking::layered_mask_resources(self.source, svg_box)
+            .next()
+            .is_some();
+        for mask in &facts.mask_layers {
+            if mask.origin == MaskLayerOrigin::CssMaskLayers && !has_layered_svg_masks {
+                continue;
+            }
             let clip_depth = self.recorder.ambient_inline_clip_depth();
             self.recorder
                 .push_ambient_inline_clips(&[transformed_int_rect_clip(to_enclosing_space, mask.rect)]);
@@ -525,12 +532,18 @@ impl<O: Observer> PaintRecorder<'_, O> {
 
         for (mut group, mask, clip_depth) in mask_groups.into_iter().rev() {
             self.recorder.begin_group_mask(&mut group);
-            self.record_referenced_svg_mask_or_clip_content(
-                svg_box,
-                mask.origin,
-                to_enclosing_space,
-                walk.consumer_clip_rect,
-            );
+            if mask.origin == MaskLayerOrigin::CssMaskLayers {
+                let transform = self.recorder.set_ambient_inline_transform(Some(to_enclosing_space));
+                self.paint_css_mask_layers(svg_box, mask.rect);
+                self.recorder.set_ambient_inline_transform(transform);
+            } else {
+                self.record_referenced_svg_mask_or_clip_content(
+                    svg_box,
+                    mask.origin,
+                    to_enclosing_space,
+                    walk.consumer_clip_rect,
+                );
+            }
             self.recorder.finish_group_with_effects(
                 group,
                 IsolatedGroupEffects {
