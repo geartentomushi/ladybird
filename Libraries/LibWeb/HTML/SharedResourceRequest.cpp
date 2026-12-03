@@ -167,7 +167,7 @@ void SharedResourceRequest::set_fetch_controller(GC::Ptr<Fetch::Infrastructure::
 
 void SharedResourceRequest::fetch_resource(NonnullRefPtr<Fetch::Infrastructure::Request> request)
 {
-    fetch_resource(move(request), {});
+    fetch_resource(move(request), ShareAcrossOrientations::No);
 }
 
 void SharedResourceRequest::fetch_stylesheet_image(NonnullRefPtr<Fetch::Infrastructure::Request> request)
@@ -180,16 +180,10 @@ void SharedResourceRequest::fetch_stylesheet_image(NonnullRefPtr<Fetch::Infrastr
         return;
     }
 
-    auto context = StylesheetFetchContext {
-        request->referrer(),
-        request->initiator_type(),
-        m_document->url(),
-        policy_container->referrer_policy,
-    };
-    fetch_resource(move(request), move(context));
+    fetch_resource(move(request), ShareAcrossOrientations::Yes);
 }
 
-void SharedResourceRequest::fetch_resource(NonnullRefPtr<Fetch::Infrastructure::Request> request, Optional<StylesheetFetchContext> stylesheet_fetch_context)
+void SharedResourceRequest::fetch_resource(NonnullRefPtr<Fetch::Infrastructure::Request> request, ShareAcrossOrientations share_across_orientations)
 {
     auto& realm = HTML::relevant_realm(*m_document);
     VERIFY(needs_fetching());
@@ -207,7 +201,7 @@ void SharedResourceRequest::fetch_resource(NonnullRefPtr<Fetch::Infrastructure::
     if (!m_load_event_delayer.has_value() && (m_fetch_has_user_without_callbacks || some_waiter_delays))
         m_load_event_delayer.emplace(*m_document);
 
-    m_stylesheet_fetch_context = move(stylesheet_fetch_context);
+    m_share_across_orientations = share_across_orientations;
     if (auto other = other_orientation_request(); other && (other->m_state == State::Fetching || other->m_state == State::Finished)) {
         reuse_fetch_from(*other, move(request));
         return;
@@ -281,12 +275,12 @@ void SharedResourceRequest::fetch_resource(NonnullRefPtr<Fetch::Infrastructure::
 
 GC::Ptr<SharedResourceRequest> SharedResourceRequest::other_orientation_request() const
 {
-    if (!m_stylesheet_fetch_context.has_value())
+    if (m_share_across_orientations == ShareAcrossOrientations::No)
         return {};
     auto key = m_key;
     key.apply_image_orientation = !key.apply_image_orientation;
     auto other = m_document->shared_resource_requests().get(key).value_or(nullptr);
-    if (other && other->m_stylesheet_fetch_context == m_stylesheet_fetch_context)
+    if (other && other->m_share_across_orientations == ShareAcrossOrientations::Yes)
         return other;
     return {};
 }
@@ -440,7 +434,7 @@ void SharedResourceRequest::handle_successful_fetch(URL::URL const& url_string, 
             data = compact_data.release_value();
     }
     auto encoded_data = adopt_ref(*new EncodedImageData(move(data)));
-    if (m_stylesheet_fetch_context.has_value() && !image_data_is_cors_cross_origin)
+    if (m_share_across_orientations == ShareAcrossOrientations::Yes && !image_data_is_cors_cross_origin)
         m_encoded_response = encoded_data;
     decode_bitmap(move(encoded_data), image_data_is_cors_cross_origin);
 }

@@ -103,15 +103,11 @@ private:
 
     void handle_successful_fetch(URL::URL const&, IsSVGImage, ByteBuffer data, bool image_data_is_cors_cross_origin);
     void decode_bitmap(NonnullRefPtr<EncodedImageData>, bool image_data_is_cors_cross_origin);
-    struct StylesheetFetchContext {
-        Fetch::Infrastructure::Request::ReferrerType referrer;
-        Optional<Fetch::Infrastructure::Request::InitiatorType> initiator_type;
-        URL::URL document_url;
-        ReferrerPolicy::ReferrerPolicy document_referrer_policy;
-
-        bool operator==(StylesheetFetchContext const&) const = default;
+    enum class ShareAcrossOrientations : u8 {
+        No,
+        Yes,
     };
-    void fetch_resource(NonnullRefPtr<Fetch::Infrastructure::Request>, Optional<StylesheetFetchContext>);
+    void fetch_resource(NonnullRefPtr<Fetch::Infrastructure::Request>, ShareAcrossOrientations);
     [[nodiscard]] GC::Ptr<SharedResourceRequest> other_orientation_request() const;
     void reuse_fetch_from(SharedResourceRequest&, NonnullRefPtr<Fetch::Infrastructure::Request>);
     void finish_reusing_fetch_from(SharedResourceRequest&);
@@ -149,7 +145,7 @@ private:
     u64 m_next_callbacks_id { 1 };
 
     Key m_key;
-    Optional<StylesheetFetchContext> m_stylesheet_fetch_context;
+    ShareAcrossOrientations m_share_across_orientations { ShareAcrossOrientations::No };
     bool m_can_be_shared { true };
     GC::Ptr<DecodedImageData> m_image_data;
     RefPtr<EncodedImageData> m_encoded_response;

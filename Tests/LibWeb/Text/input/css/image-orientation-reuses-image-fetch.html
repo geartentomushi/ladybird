@@ -66,11 +66,16 @@
         println(`In-flight opaque image: ${size(opaque)}, requests=${await requestCount(pendingImage)}`);
 
         const referrerImage = await server.createEcho("GET", "/referrer-image.jxl", imageOptions);
-        async function loadStylesheet(path, orientation) {
+        async function loadStylesheet(path, orientation, imageURL) {
             const url = await server.createEcho("GET", path, {
                 status: 200,
                 headers: { "Content-Type": "text/css" },
-                body: `#stylesheet { content: url("${referrerImage}" cross-origin(anonymous)); image-orientation: ${orientation}; }`,
+                body: `#stylesheet {
+                    width: 3px;
+                    height: 3px;
+                    mask-image: url("${imageURL}");
+                    image-orientation: ${orientation};
+                }`,
             });
             const link = document.createElement("link");
             link.rel = "stylesheet";
@@ -86,11 +91,12 @@
         stylesheetImage.id = "stylesheet";
         stylesheetImage.style.display = "inline-block";
         document.body.append(stylesheetImage);
-        const firstSheet = await loadStylesheet("/first.css", "from-image");
+        const firstSheet = await loadStylesheet("/first.css", "from-image", new URL(referrerImage).pathname);
         firstSheet.link.remove();
-        const secondSheet = await loadStylesheet("/second.css", "none");
+        stylesheetImage.offsetWidth;
+        await loadStylesheet("/second.css", "none", referrerImage);
         const headers = await (await fetch(server.recordedRequestHeadersURL(referrerImage))).json();
-        println(`Different stylesheet referrer: ${headers["Referer"]?.[0] === secondSheet.url}`);
+        println(`Stylesheet image requests: ${await requestCount(referrerImage)}, first sheet referrer: ${headers["Referer"]?.[0] === firstSheet.url}`);
 
         const failedImage = await server.createEcho("GET", "/failed-image.jxl", { ...imageOptions, status: 404 });
         same.style.imageOrientation = "from-image";
