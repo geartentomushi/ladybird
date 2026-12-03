@@ -336,15 +336,12 @@ impl<'arena> LayoutPass<'arena> {
     }
 
     pub(super) fn charge_gradient_shape_work(&self, work: u64) -> Option<()> {
-        if self
+        let charged = self
             .remaining_shape_work
             .fetch_update(Relaxed, Relaxed, |remaining| remaining.checked_sub(work))
-            .is_err()
-        {
-            self.note_host_findings(|findings| findings.shape_work_exhausted = true);
-            return None;
-        }
-        Some(())
+            .is_ok();
+        self.note_host_findings(|findings| findings.used_gradient_shape_budget = true);
+        charged.then_some(())
     }
 
     pub(crate) fn host_findings_noted_so_far(&self) -> u64 {

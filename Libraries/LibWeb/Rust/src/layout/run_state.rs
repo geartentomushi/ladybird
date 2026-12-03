@@ -70,7 +70,7 @@ pub(crate) struct HostFindings {
     pub(crate) document_svg_root_natural_size: Option<(NodeSlotId, crate::css::style::NaturalSize)>,
     pub(crate) container_length_reads: Vec<ContainerLengthRead>,
     pub(crate) svg_shape_requests: SvgShapeRequests,
-    pub(crate) shape_work_exhausted: bool,
+    pub(crate) used_gradient_shape_budget: bool,
 }
 
 pub(super) type SvgShapeRequests = crate::css::style::fast_hash::FastMap<NodeSlotId, super::commit::FfiSvgShapeRequest>;
@@ -123,7 +123,7 @@ impl HostFindings {
             && self.document_svg_root_natural_size.is_none()
             && self.container_length_reads.is_empty()
             && self.svg_shape_requests.is_empty()
-            && !self.shape_work_exhausted
+            && !self.used_gradient_shape_budget
     }
 
     pub(crate) fn note_container_length_dependencies(
@@ -176,7 +176,7 @@ impl HostFindings {
 
     pub(crate) fn receive(&mut self, other: HostFindings) {
         self.svg_shape_requests.extend(other.svg_shape_requests);
-        self.shape_work_exhausted |= other.shape_work_exhausted;
+        self.used_gradient_shape_budget |= other.used_gradient_shape_budget;
         for message in other.messages {
             self.note_message(message);
         }

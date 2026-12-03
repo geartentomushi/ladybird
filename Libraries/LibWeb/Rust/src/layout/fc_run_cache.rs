@@ -1082,7 +1082,7 @@ impl FcRunCacheAttempt {
         if result
             .residue
             .as_ref()
-            .is_some_and(|residue| residue.host_findings.shape_work_exhausted)
+            .is_some_and(|residue| residue.host_findings.used_gradient_shape_budget)
         {
             return formatting_context::LayoutResultHandle::Owned(result);
         }
