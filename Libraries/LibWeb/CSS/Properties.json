@@ -5787,6 +5787,7 @@
   },
   "shape-margin": {
     "style-group": "MiscLayoutValues",
+    "affects-layout": true,
     "animation-type": "by-computed-value",
     "inherited": false,
     "initial": "0",

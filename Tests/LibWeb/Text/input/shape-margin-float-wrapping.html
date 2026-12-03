@@ -1,0 +1,48 @@
+<!doctype html>
+<script src="include.js"></script>
+<style>
+    section { display: flow-root; width: 200px; font: 10px/10px sans-serif; }
+    i { float: left; width: 100px; height: 100px; }
+    b { display: inline-block; width: 10px; height: 10px; vertical-align: top; }
+</style>
+<script>
+    test(() => {
+        function fixture(shape, margin) {
+            const section = document.body.appendChild(document.createElement("section"));
+            section.innerHTML = "<i></i>" + "<b></b><br>".repeat(11);
+            section.firstChild.style.shapeOutside = shape;
+            section.firstChild.style.shapeMargin = margin;
+            return section;
+        }
+        function offset(section, line) {
+            return section.querySelectorAll("b")[line].getBoundingClientRect().left - section.getBoundingClientRect().left;
+        }
+        const inset = fixture("inset(20px)", "5%");
+        println("Inset and percentage: " + [0, 1, 2, 8, 9].map(line => offset(inset, line)));
+        inset.firstChild.style.shapeMargin = "0px";
+        println("After mutation: " + offset(inset, 2));
+        const circle = fixture("circle(20px)", "10px");
+        const largerCircle = fixture("circle(30px)", "0px");
+        println("Exact circle expansion: " + Array.from({ length: 11 }, (_, line) => offset(circle, line))
+            .every((x, line) => x === offset(largerCircle, line)));
+        println("Ellipse offset: " + offset(fixture("ellipse(30px 20px)", "10px"), 2));
+        const roundedInset = fixture("inset(20px round 30px / 20px)", "10px");
+        const topCorner = fixture("ellipse(30px 20px at 50px 40px)", "10px");
+        println("Elliptical inset corner: " + (offset(roundedInset, 1) === offset(topCorner, 1)));
+        const polygon = fixture("polygon(20px 20px, 70px 70px, 20px 70px)", "10px");
+        const path = fixture('path("M 20 20 L 70 70 H 20")', "10px");
+        println("Sloped edge and open path: " + [offset(polygon, 2), offset(path, 2)]);
+        const cubic = fixture("shape(from 20px 20px, line to 60px 20px, curve to 60px 80px with 92px 20px / 92px 80px, line to 20px 80px, close)", "10px");
+        println("Cubic shape: " + offset(cubic, 4));
+        const clipped = fixture("inset(20px)", "200px");
+        println("Clipped to margin box: " + [offset(clipped, 0), offset(clipped, 9), offset(clipped, 10)]);
+        println("Very large circle margin: " + offset(fixture("circle(20px)", "99999999px"), 0));
+        println("No shape: " + offset(fixture("none", "10px"), 2));
+        const placed = fixture("inset(20px)", "10px");
+        placed.innerHTML = "<i></i><i></i><div style='clear: both'></div>";
+        placed.firstChild.style.cssText = "shape-outside: inset(20px); shape-margin: 10px";
+        const rect = placed.getBoundingClientRect();
+        println("Float placement and clearance: " +
+            [placed.children[1].getBoundingClientRect().left - rect.left, placed.lastChild.getBoundingClientRect().top - rect.top]);
+    });
+</script>

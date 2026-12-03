@@ -1,0 +1,17 @@
+<!doctype html>
+<script src="include.js"></script>
+<style>
+    section { display: flow-root; width: 200px; font: 10px/10px sans-serif; }
+    i { float: left; width: 100px; height: 100px; shape-margin: 10px; }
+    b { display: inline-block; width: 10px; height: 10px; vertical-align: top; }
+    #vertical i { shape-outside: path("M 75 0 V 80"); }
+    #duplicates i { shape-outside: path(evenodd, "M 0 0 H 75 V 80 H 0 Z M 0 0 H 75 V 80 H 0 Z"); }
+</style>
+<section id="vertical"><i></i><b></b></section>
+<section id="duplicates"><i></i><b></b></section>
+<script>
+    test(() => {
+        for (const section of document.querySelectorAll("section"))
+            println(section.id + ": " + (section.querySelector("b").getBoundingClientRect().left - section.getBoundingClientRect().left));
+    });
+</script>

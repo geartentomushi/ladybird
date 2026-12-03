@@ -8799,8 +8799,16 @@ impl<'pass> BlockFormattingContext<'pass> {
         margin_box_rect.x = floating_box.margin_box_left_in_root_coordinate_space();
         floating_box.margin_box_rect_in_root_coordinate_space = margin_box_rect;
         if let Some(shape_outside) = style.misc_layout().shape_outside.data() {
+            let shape_margin = style
+                .misc_layout()
+                .shape_margin
+                .length_percentage()
+                .map_or_else(CssPixels::default, |margin| {
+                    margin.to_px(containing_block_rect.width).max(CssPixels::default())
+                });
             floating_box.line_wrap_shape_in_root_coordinate_space = float_shape::resolve_shape(
                 shape_outside,
+                shape_margin,
                 style.border(),
                 crate::painting::border_shape::has_border_shape(*style),
                 float_box,
