@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
+#include <AK/NumericLimits.h>
 #include <AK/ScopeGuard.h>
 #include <LibCore/ThreadEventQueue.h>
 #include <LibGC/RootVector.h>
@@ -108,12 +109,14 @@ GC::Ptr<Task> TaskQueue::take_first_runnable()
                 // Choose the highest priority runnable scheduler task, keeping the oldest on ties.
                 auto priority = task.scheduler_priority();
                 auto next = it;
-                for (++next; next != m_tasks.end(); ++next) {
+                for (++next; priority != NumericLimits<u8>::max() && next != m_tasks.end(); ++next) {
                     auto& candidate = *next;
                     if (candidate.source() == Task::Source::Rendering && !m_event_loop->running_rendering_task() && m_event_loop->holds_rendering_opportunity())
                         break;
-                    if (candidate.source() != Task::Source::PostedTask || !is_runnable_now(candidate))
+                    if (!is_runnable_now(candidate))
                         continue;
+                    if (candidate.source() != Task::Source::PostedTask)
+                        break;
                     auto candidate_priority = candidate.scheduler_priority();
                     if (candidate_priority > priority) {
                         selected = &candidate;

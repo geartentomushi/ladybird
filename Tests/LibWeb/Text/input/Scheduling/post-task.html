@@ -40,6 +40,16 @@
         await scheduler.postTask(() => {}, { delay: 50 });
         println(`timed out task ran: ${ran}`);
         println(`timeout listeners: ${listenerOrder.join(", ")}`);
+
+        const taskOrder = [];
+        const older = scheduler.postTask(() => taskOrder.push("older postTask"), { priority: "background" });
+        const timer = new Promise(resolve => setTimeout(() => {
+            taskOrder.push("timer");
+            resolve();
+        }, 0));
+        const newer = scheduler.postTask(() => taskOrder.push("newer postTask"), { priority: "user-blocking" });
+        await Promise.all([older, timer, newer]);
+        println(taskOrder.join(", "));
         done();
     });
 </script>

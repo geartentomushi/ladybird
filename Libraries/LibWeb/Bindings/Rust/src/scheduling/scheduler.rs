@@ -46,7 +46,7 @@ unsafe extern "C" {
 #[derive(Clone, Copy, PartialEq, Eq, Trace)]
 #[repr(u8)]
 pub(crate) enum TaskPriority {
-    UserBlocking = 3,
+    UserBlocking = u8::MAX,
     UserVisible = 2,
     Background = 1,
 }
