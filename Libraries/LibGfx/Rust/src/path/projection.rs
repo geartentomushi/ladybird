@@ -624,6 +624,49 @@ mod tests {
     }
 
     #[test]
+    fn inline_projection_matches_exhaustive_scan_of_curved_subpaths() {
+        let point = |x, y| FloatPoint { x, y };
+        let mut path = Path::new();
+        for (x, y) in [(100.0, 0.0), (30.0, 40.0), (65.0, 44.0), (190.0, 80.0)] {
+            path.move_to(point(x, y));
+            path.cubic_bezier_curve_to(point(x + 24.0, y - 4.0), point(x + 38.0, y + 22.0), point(x, y + 20.0));
+            path.quadratic_bezier_curve_to(point(x - 25.0, y + 8.0), point(x, y));
+            path.close();
+        }
+        let projection = PathProjection::new(&path, WindingRule::Nonzero, -10.0, 110.0).unwrap();
+        let check_slice = |start, end| {
+            let mut edges = (f64::INFINITY, f64::NEG_INFINITY);
+            for piece in &projection.pieces {
+                let (low, high) = piece.y_range();
+                if low == high || high <= start || low > end || (low == end && start < end) {
+                    continue;
+                }
+                for x in [piece.x_at(low.max(start)), piece.x_at(high.min(end))] {
+                    edges = (edges.0.min(x), edges.1.max(x));
+                }
+            }
+            let expected = (edges.0 <= edges.1).then_some(edges);
+            assert_eq!(
+                projection.inline_edges(0.0, 240.0, start, end),
+                expected,
+                "slice {start}..{end}"
+            );
+        };
+        // Both global inline extremes lie outside this slice.
+        check_slice(5.0, 15.0);
+        let mut seed = 1_u32;
+        let mut sample = || {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            f64::from(seed >> 8) / f64::from(1 << 24)
+        };
+        for _ in 0..1024 {
+            let start = sample() * 125.0 - 12.0;
+            check_slice(start, start + sample() * 25.0);
+            check_slice(start, start);
+        }
+    }
+
+    #[test]
     fn margin_reaches_the_clip_from_pieces_whose_centers_are_outside_it() {
         let mut path = Path::new();
         path.move_to(FloatPoint { x: 20.0, y: -8.0 });
