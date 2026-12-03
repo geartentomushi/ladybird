@@ -1,0 +1,13 @@
+Harness status: OK
+
+Found 8 tests
+
+8 Pass
+Pass	yield() inherits priority (string) across promises (user-blocking)
+Pass	yield() inherits priority (signal) across promises (user-blocking)
+Pass	yield() inherits priority (string) across promises (background)
+Pass	yield() inherits priority (signal) across promises (background)
+Pass	yield() inherits abort across promises
+Pass	yield() inherits .then() context, not resolve context
+Pass	yield() inherits priority in queueMicrotask()
+Pass	yield() inherits priority while dealing with thenable

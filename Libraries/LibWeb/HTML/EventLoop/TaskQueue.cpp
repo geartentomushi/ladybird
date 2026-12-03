@@ -4,7 +4,6 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
-#include <AK/NumericLimits.h>
 #include <AK/ScopeGuard.h>
 #include <LibCore/ThreadEventQueue.h>
 #include <LibGC/RootVector.h>
@@ -15,6 +14,9 @@
 namespace Web::HTML {
 
 GC_DEFINE_ALLOCATOR(TaskQueue);
+
+static constexpr u8 user_visible_continuation_priority = 3;
+static constexpr u8 user_blocking_continuation_priority = 5;
 
 TaskQueue::TaskQueue(HTML::EventLoop& event_loop)
     : m_event_loop(event_loop)
@@ -104,25 +106,35 @@ GC::Ptr<Task> TaskQueue::take_first_runnable()
 
         if (is_runnable_now(task)) {
             auto* selected = &task;
-            if (task.source() == Task::Source::PostedTask) {
+            bool behind_other_source = task.source() != Task::Source::PostedTask;
+            if (!behind_other_source || task.source() == Task::Source::TimerTask) {
                 // https://wicg.github.io/scheduling-apis/#select-the-next-scheduler-task-queue-from-all-schedulers
                 // Choose the highest priority runnable scheduler task, keeping the oldest on ties.
-                auto priority = task.scheduler_priority();
+                auto priority = behind_other_source ? 0 : task.scheduler_priority();
+                u8 highest_blocked_priority = 0;
                 auto next = it;
-                for (++next; priority != NumericLimits<u8>::max() && next != m_tasks.end(); ++next) {
+                for (++next; priority != user_blocking_continuation_priority && next != m_tasks.end(); ++next) {
                     auto& candidate = *next;
                     if (candidate.source() == Task::Source::Rendering && !m_event_loop->running_rendering_task() && m_event_loop->holds_rendering_opportunity())
                         break;
                     if (!is_runnable_now(candidate))
                         continue;
-                    if (candidate.source() != Task::Source::PostedTask)
-                        break;
+                    if (candidate.source() != Task::Source::PostedTask) {
+                        behind_other_source = true;
+                        continue;
+                    }
                     auto candidate_priority = candidate.scheduler_priority();
+                    if (behind_other_source && candidate_priority != user_visible_continuation_priority && candidate_priority != user_blocking_continuation_priority) {
+                        highest_blocked_priority = max(highest_blocked_priority, candidate_priority);
+                        continue;
+                    }
                     if (candidate_priority > priority) {
                         selected = &candidate;
                         priority = candidate_priority;
                     }
                 }
+                if (highest_blocked_priority > priority)
+                    selected = &task;
             }
             if (m_last_added_task.ptr() == selected)
                 m_last_added_task = {};

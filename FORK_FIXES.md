@@ -443,6 +443,11 @@ Status tags:
 - **Why it existed**: LibWeb did not expose the Prioritized Task Scheduling API.
 - **Fix**: Added delayed, prioritized, and abortable tasks in windows and workers, including priority changes through `TaskController`.
 
+### PR #TBD — Implement `scheduler.yield()` *(Active)*
+- **Issue**: Scripts could schedule tasks but could not yield back to the event loop without losing their scheduling priority or abort signal.
+- **Why it existed**: LibWeb did not expose the continuation part of the Prioritized Task Scheduling API.
+- **Fix**: Added prioritized, abortable continuations and propagated scheduling state through promise callbacks and microtasks.
+
 ### Skip speculative fetches for lazy images *(Active)*
 - **Issue**: Berkeley's homepage fetched an offscreen 43 MiB image before it was needed, delaying other resources.
 - **Why it existed**: The speculative HTML parser fetched image URLs even when the element used `loading="lazy"`.

@@ -118,6 +118,7 @@ void EventLoop::visit_edges(Visitor& visitor)
     visitor.visit(m_reached_step_1_tasks);
     visitor.visit(m_task_queue);
     m_microtask_queue.for_each([&](auto& task) { visitor.visit(task); });
+    visitor.visit(m_current_scheduling_state);
     visitor.visit(m_currently_running_task);
     visitor.visit(m_backup_incumbent_realm_stack);
     visitor.visit(m_rendering_task_function);
@@ -184,6 +185,7 @@ void EventLoop::spin_until(GC::Ref<GC::Function<bool()>> goal_condition)
     auto& vm = this->vm();
     vm.save_execution_context_stack();
     vm.clear_execution_context_stack();
+    SchedulingStateScope scheduling_state_scope { *this, nullptr };
 
     // AD-HOC: A rendering update whose style update flies finishes first, as a pause that updates the rendering
     //         finishes it: the tasks the nested event loop runs come after the whole of it.
@@ -1894,7 +1896,7 @@ TaskID queue_global_task(HTML::Task::Source source, JS::Object& global_object, G
 }
 
 // https://html.spec.whatwg.org/multipage/webappapis.html#queue-a-microtask
-void queue_a_microtask(GC::Ptr<DOM::Document const> document, GC::Ref<GC::Function<void()>> steps)
+void queue_a_microtask(GC::Ptr<DOM::Document const> document, GC::Ref<GC::Function<void()>> steps, InheritSchedulingState inherit)
 {
     // 1. If event loop was not given, set event loop to the implied event loop.
     auto& event_loop = HTML::current_event_loop();
@@ -1905,6 +1907,13 @@ void queue_a_microtask(GC::Ptr<DOM::Document const> document, GC::Ref<GC::Functi
     // 4. Set microtask's steps to steps.
     // 5. Set microtask's source to the microtask task source.
     // 6. Set microtask's document to document.
+    auto state = inherit == InheritSchedulingState::Yes ? event_loop.current_scheduling_state() : nullptr;
+    if (state) {
+        steps = GC::create_function(GC::Heap::the(), GC::captures(state, steps), [](auto& state, auto& steps) {
+            EventLoop::SchedulingStateScope scope { current_event_loop(), state };
+            steps->function()();
+        });
+    }
     auto microtask = HTML::Task::create(HTML::Task::Source::Microtask, document, steps);
 
     // FIXME: 7. Set microtask's script evaluation environment settings object set to an empty set.
@@ -1937,6 +1946,8 @@ void EventLoop::perform_a_microtask_checkpoint()
     // > At some future point in time, when there is no running context in the agent for which the job is scheduled and that agent's execution context stack is empty...
     VERIFY(vm().execution_context_stack().is_empty());
     VERIFY(!vm().has_running_execution_context());
+
+    SchedulingStateScope scheduling_state_scope { *this, nullptr };
 
     // 2. Set the event loop's performing a microtask checkpoint to true.
     m_performing_a_microtask_checkpoint = true;

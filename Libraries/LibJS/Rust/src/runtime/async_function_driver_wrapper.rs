@@ -255,7 +255,7 @@ impl AsyncFunctionDriverWrapper {
                 Ok(Value::UNDEFINED)
             },
         );
-        vm.host_enqueue_promise_job()(vm, job, vm.current_realm());
+        vm.enqueue_job_with_continuation_state(job, vm.current_realm());
     }
 
     fn continue_async_execution(this: Gc<AsyncFunctionDriverWrapper>, vm: &Vm, value: Value, is_successful: bool) {

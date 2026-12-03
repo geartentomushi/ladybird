@@ -193,6 +193,8 @@ double web_bindings_environment_settings_object_current_wall_time(HTML::Environm
 void web_bindings_environment_settings_object_encoding_parse_url(HTML::EnvironmentSettingsObject*, FlatPtr url, void* parsed_url, void (*on_url)(void*, URL::FFI::RustUrl const*));
 void web_bindings_with_temporary_execution_context(void* realm, bool callbacks_enabled, void* context, void (*steps)(void*));
 void web_dom_run_abort_algorithms_in_realm(JS::Realm*, void*, void (*)(void*));
+GC::Cell* web_bindings_current_scheduling_state();
+GC::Cell* web_bindings_set_current_scheduling_state(GC::Cell*);
 bool web_bindings_object_implements_interface(JSObject* object, u16 interface_name);
 GC::Cell* web_bindings_cell_of_wrapper(JSObject* wrapper);
 bool web_bindings_object_is_window_proxy(JSObject* object);
@@ -619,6 +621,16 @@ void web_dom_run_abort_algorithms_in_realm(JS::Realm* realm, void* context, void
     run(context);
     // Leave the checkpoint to event dispatch or the event loop, not between the abort algorithms and event.
     realm->vm().pop_execution_context();
+}
+
+GC::Cell* web_bindings_current_scheduling_state()
+{
+    return HTML::current_event_loop().current_scheduling_state().ptr();
+}
+
+GC::Cell* web_bindings_set_current_scheduling_state(GC::Cell* state)
+{
+    return HTML::current_event_loop().set_current_scheduling_state(state).ptr();
 }
 
 bool web_bindings_object_implements_interface(JSObject* object, u16 interface_name)

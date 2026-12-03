@@ -201,8 +201,15 @@ pub struct JSVmHostHooks {
     /// HostEnqueuePromiseJob ( job, realm ), where the realm may be null. The embedder runs the job later with
     /// js_promise_job_run(), and keeps it alive until then. js_vm_default_host_enqueue_promise_job() is the runtime's
     /// own.
-    pub enqueue_promise_job:
-        Option<unsafe extern "C" fn(data: *mut c_void, vm: *mut JSVM, job: *mut JSPromiseJob, realm: *mut JSRealm)>,
+    pub enqueue_promise_job: Option<
+        unsafe extern "C" fn(
+            data: *mut c_void,
+            vm: *mut JSVM,
+            job: *mut JSPromiseJob,
+            realm: *mut JSRealm,
+            inherit_scheduling_state: bool,
+        ),
+    >,
     /// Whether the queue that enqueue_promise_job fills is empty, which an async function asks before it resumes
     /// right after an await. js_vm_default_host_promise_job_queue_is_empty() is the runtime's own.
     pub promise_job_queue_is_empty: Option<unsafe extern "C" fn(data: *mut c_void, vm: *mut JSVM) -> bool>,
@@ -589,12 +596,13 @@ fn enqueue_finalization_registry_cleanup_job(vm: &Vm, finalization_registry: Gc<
     );
 }
 
-fn enqueue_promise_job(vm: &Vm, job: Gc<HeapFunction>, realm: Option<Gc<Realm>>) {
+fn enqueue_promise_job(vm: &Vm, job: Gc<HeapFunction>, realm: Option<Gc<Realm>>, inherit_scheduling_state: bool) {
     call_embedder_hook!(
         vm,
         enqueue_promise_job,
         job.as_ptr().cast(),
-        optional_cell_into_abi::<JSRealm>(realm)
+        optional_cell_into_abi::<JSRealm>(realm),
+        inherit_scheduling_state
     );
 }
 

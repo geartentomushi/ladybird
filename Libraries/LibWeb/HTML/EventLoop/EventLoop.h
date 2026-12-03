@@ -16,6 +16,7 @@
 #include <LibCore/Forward.h>
 #include <LibFetch/HTML/Scripting/EnvironmentSettingsObjectAddress.h>
 #include <LibGC/Ptr.h>
+#include <LibGC/Root.h>
 #include <LibGC/RootVector.h>
 #include <LibGC/Weak.h>
 #include <LibJS/Forward.h>
@@ -115,6 +116,24 @@ public:
 
     bool microtask_queue_empty() const { return m_microtask_queue.is_empty(); }
     void enqueue_microtask(GC::Ref<HTML::Task> task) { m_microtask_queue.enqueue(task); }
+    GC::Ptr<GC::Cell> current_scheduling_state() const { return m_current_scheduling_state; }
+    GC::Ptr<GC::Cell> set_current_scheduling_state(GC::Ptr<GC::Cell> state) { return exchange(m_current_scheduling_state, state); }
+
+    class SchedulingStateScope {
+        AK_MAKE_NONCOPYABLE(SchedulingStateScope);
+
+    public:
+        SchedulingStateScope(EventLoop& loop, GC::Ptr<GC::Cell> state)
+            : m_loop(loop)
+            , m_previous(GC::make_root(loop.set_current_scheduling_state(state)))
+        {
+        }
+        ~SchedulingStateScope() { m_loop.set_current_scheduling_state(m_previous.ptr()); }
+
+    private:
+        EventLoop& m_loop;
+        GC::Root<GC::Cell> m_previous;
+    };
 
     void spin_until(GC::Ref<GC::Function<bool()>> goal_condition);
     void process();
@@ -296,6 +315,7 @@ private:
 
     GC::Ptr<TaskQueue> m_task_queue;
     Queue<GC::Ref<HTML::Task>> m_microtask_queue;
+    GC::Ptr<GC::Cell> m_current_scheduling_state;
 
     // https://html.spec.whatwg.org/multipage/webappapis.html#currently-running-task
     GC::Ptr<Task> m_currently_running_task { nullptr };
@@ -398,7 +418,9 @@ void note_rendering_trace_event(StringView);
 WEB_API void run_when_event_loop_reaches_step_1(GC::Ref<GC::Function<void()>> steps);
 WEB_API TaskID queue_a_task(HTML::Task::Source, GC::Ptr<EventLoop>, GC::Ptr<DOM::Document>, GC::Ref<GC::Function<void()>> steps, Task::Priority = Task::Priority::Normal, GC::Ptr<GC::Function<void()>> discard_steps = {}, GC::Ptr<GC::Function<u8()>> scheduler_priority = {});
 WEB_API TaskID queue_global_task(HTML::Task::Source, JS::Object&, GC::Ref<GC::Function<void()>> steps, Task::Priority = Task::Priority::Normal, GC::Ptr<GC::Function<void()>> discard_steps = {}, GC::Ptr<GC::Function<u8()>> scheduler_priority = {});
-WEB_API void queue_a_microtask(GC::Ptr<DOM::Document const>, GC::Ref<GC::Function<void()>> steps);
+enum class InheritSchedulingState : u8 { No,
+    Yes };
+WEB_API void queue_a_microtask(GC::Ptr<DOM::Document const>, GC::Ref<GC::Function<void()>> steps, InheritSchedulingState = InheritSchedulingState::Yes);
 void perform_a_microtask_checkpoint();
 
 }

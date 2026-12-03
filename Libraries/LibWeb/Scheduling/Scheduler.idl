@@ -16,6 +16,7 @@ callback SchedulerPostTaskCallback = any ();
 [Exposed=(Window,Worker), ImplementedIn=Rust]
 interface Scheduler {
     Promise<any> postTask(SchedulerPostTaskCallback callback, optional SchedulerPostTaskOptions options = {});
+    Promise<undefined> yield();
 };
 
 partial interface mixin WindowOrWorkerGlobalScope {
