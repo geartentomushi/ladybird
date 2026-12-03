@@ -399,7 +399,11 @@ fn paint_background_layers<O: Observer>(
             (rect, rect.to_float())
         };
         let mut clip_rect = unshrunken_clip_rect;
-        if !is_root_element && layer.clip_rect.is_none() && layer.clip == css_enums::background_box::BORDER_BOX {
+        if !is_root_element
+            && layer.mask_composite.is_none()
+            && layer.clip_rect.is_none()
+            && layer.clip == css_enums::background_box::BORDER_BOX
+        {
             clip_rect = clip_rect.shrunken(clip_shrink.0, clip_shrink.1, clip_shrink.2, clip_shrink.3);
         }
 
