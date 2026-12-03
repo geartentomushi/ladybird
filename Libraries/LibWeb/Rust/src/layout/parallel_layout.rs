@@ -100,7 +100,10 @@ pub(crate) fn fork_candidates<T: Copy>(
     candidates
 }
 
-pub(crate) fn lay_out_shapes_ahead(pass: &LayoutPass<'_>, shapes: Vec<formatting_context::ChildRunShape>) {
+pub(crate) fn lay_out_shapes_ahead(pass: &LayoutPass<'_>, mut shapes: Vec<formatting_context::ChildRunShape>) {
+    // Runs that spend the gradient budget cannot be memoized. Leave those
+    // subtrees to the sizing pass instead of doing the same work twice.
+    shapes.retain(|shape| !subtree_may_charge_gradient_shape_work(pass, shape.node));
     let _ = lay_out_in_parallel(
         pass,
         shapes,
@@ -109,6 +112,28 @@ pub(crate) fn lay_out_shapes_ahead(pass: &LayoutPass<'_>, shapes: Vec<formatting
             formatting_context::lay_out_shape_for_its_result(pass, shape);
         },
     );
+}
+
+pub(super) fn subtree_may_charge_gradient_shape_work(pass: &LayoutPass<'_>, root: Node) -> bool {
+    use crate::css::style_value::StyleValueData;
+
+    let arena = pass.arena();
+    let mut current = Some(root);
+    while let Some(node) = current {
+        let (data, style) = pass.row_and_style(node);
+        if node_facts::node_is_floating(data, style)
+            && style.is_some_and(|style| match style.misc_layout().shape_outside.data() {
+                Some(StyleValueData::LinearGradient(gradient)) => gradient.repeating,
+                Some(StyleValueData::RadialGradient(gradient)) => gradient.repeating,
+                Some(StyleValueData::ConicGradient(gradient)) => gradient.repeating,
+                _ => false,
+            })
+        {
+            return true;
+        }
+        current = arena.next_node_in_layout_subtree_in_pre_order(root, node);
+    }
+    false
 }
 
 pub(crate) struct ForkedTask<R> {

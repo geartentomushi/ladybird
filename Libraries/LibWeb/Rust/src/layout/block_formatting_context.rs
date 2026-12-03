@@ -6560,6 +6560,7 @@ impl<'pass> BlockFormattingContext<'pass> {
         let jobs =
             parallel_layout::fork_candidates(&pass, pass.siblings_from(first_child, Node::INVALID), |child| child)
                 .into_iter()
+                .filter(|&child| !parallel_layout::subtree_may_charge_gradient_shape_work(&pass, child))
                 .filter_map(|child| {
                     self.job_of_child_ahead(child, block_container, child_input, containing_block_position_in_root)
                 })
