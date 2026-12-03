@@ -357,6 +357,7 @@ public:
     GC::Ref<JS::Object> style_engine_counters();
     GC::Ref<JS::Object> style_memory_report();
     GC::Ref<JS::Object> layout_memory_report();
+    GC::Ref<JS::Object> svg_shape_image_counters(DOM::Element&);
     u64 style_memory_of_frames();
     void panic_render_state_for_testing();
     Vector<String> style_self_check();

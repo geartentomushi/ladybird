@@ -4209,6 +4209,9 @@ impl LayoutStageJob {
         notifications.prepend_layout_messages(messages);
         notifications.svg_shape_requests = svg_shape_requests;
         let (arena, scratch) = state.arena_mut_and_layout_scratch();
+        for &request in notifications.svg_shape_requests.values() {
+            arena.release_replaced_svg_shape_index(request);
+        }
         scratch.layout_trace.hand_back_to(&mut arena.layout_trace);
         scratch.end_layout_pass(arena);
         arena.reset_layout_update_flags_in_subtree(root);

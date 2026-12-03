@@ -8861,15 +8861,13 @@ impl<'pass> BlockFormattingContext<'pass> {
                                     return Some(float_shape::Shape::empty());
                                 }
                                 if let Some(index) = pass.arena().svg_shape_index(request) {
-                                    index.map(|index| {
-                                        float_shape::resolve_indexed_shape(
-                                            index.clone(),
-                                            shape_margin,
-                                            float_box,
-                                            margin_box,
-                                            pass.frame,
-                                        )
-                                    })
+                                    Some(float_shape::resolve_indexed_shape(
+                                        index.clone(),
+                                        shape_margin,
+                                        float_box,
+                                        margin_box,
+                                        pass.frame,
+                                    ))
                                 } else {
                                     pass.note_host_findings(|findings| {
                                         findings.svg_shape_requests.insert(node, request);

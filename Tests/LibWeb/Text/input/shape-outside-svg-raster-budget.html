@@ -9,20 +9,52 @@
     promiseTest(async () => {
         const svg = '<svg xmlns="http://www.w3.org/2000/svg"><rect width="16" height="100%"/></svg>';
         const image = `url("data:image/svg+xml,${encodeURIComponent(svg)}")`;
-        const makeFloat = (width, height) => {
+        const makeFloat = (width, height, threshold = 0, source = image) => {
             const section = document.createElement("section");
             section.innerHTML = "<i></i><b></b>";
             const float = section.firstElementChild;
             float.style.width = `${width}px`;
             float.style.height = `${height}px`;
-            float.style.shapeOutside = image;
+            float.style.shapeOutside = source;
+            float.style.shapeImageThreshold = threshold;
             document.body.append(section);
-            return () => section.lastElementChild.getBoundingClientRect().left - section.getBoundingClientRect().left;
+            return {
+                float,
+                offset: () => section.lastElementChild.getBoundingClientRect().left - section.getBoundingClientRect().left,
+            };
         };
         const offsets = Array.from({length: 40}, (_, i) => makeFloat(1024 + i, 256));
         const oversized = makeFloat(2048, 2048);
-        await waitForCondition(() => offsets.every(offset => offset() === 16));
-        println(`Distinct sizes using their SVG contour: ${offsets.filter(offset => offset() === 16).length}`);
-        println(`Over-budget raster uses the margin box: ${oversized()}`);
+        await waitForCondition(() => offsets.every(({offset}) => offset() === 16));
+        println(`Distinct sizes using their SVG contour: ${offsets.filter(({offset}) => offset() === 16).length}`);
+        println(`Over-budget raster uses the margin box: ${oversized.offset()}`);
+        oversized.float.style.height = "256px";
+        await waitForCondition(() => oversized.offset() === 16);
+        println(`After resizing into budget: ${oversized.offset()}`);
+
+        const thresholdSvg = '<svg xmlns="http://www.w3.org/2000/svg"><rect width="16" height="100%"/><rect x="16" width="16" height="100%" opacity=".5"/></svg>';
+        const thresholdImage = `url("data:image/svg+xml,${encodeURIComponent(thresholdSvg)}")`;
+        const a = makeFloat(1024, 256, .1, thresholdImage);
+        const b = makeFloat(1024, 256, .2, thresholdImage);
+        const c = makeFloat(1024, 256, .75, thresholdImage);
+        await waitForCondition(() => a.offset() === 32 && b.offset() === 32 && c.offset() === 16);
+        println(`Same-sized contours at three thresholds: ${a.offset()}, ${b.offset()}, ${c.offset()}`);
+        const {rasterizations, liveIndexes} = internals.svgShapeImageCounters(a.float);
+        println(`Threshold batch: ${rasterizations} rasterization, ${liveIndexes} live indexes`);
+
+        const resizeSvg = `<svg xmlns="http://www.w3.org/2000/svg">
+            <style>@media (min-width: 1000px) { .narrow { display: none } }</style>
+            <defs><pattern id="stripe" width="16" height="2" patternUnits="userSpaceOnUse">
+                <rect width="16" height="1"/>
+            </pattern></defs>
+            <rect width="8" height="100%"/>
+            <rect class="narrow" width="16" height="100%" fill="url(#stripe)"/>
+        </svg>`;
+        const replacement = makeFloat(512, 512, 0, `url("data:image/svg+xml,${encodeURIComponent(resizeSvg)}")`);
+        await waitForCondition(() => replacement.offset() === 16);
+        replacement.float.style.width = "2047px";
+        replacement.float.style.height = "2046px";
+        await waitForCondition(() => replacement.offset() === 8);
+        println(`Resizing an indexed float replaces its contour: ${replacement.offset()}`);
     });
 </script>

@@ -29,6 +29,7 @@ impl AlphaRowIndexes {
         &mut self,
         key: AlphaRowIndexKey,
         budget: usize,
+        shared_remaining: usize,
         build: impl FnOnce(usize) -> Option<AlphaRowIndex>,
     ) -> Option<(Arc<AlphaRowIndex>, bool)> {
         if let Some(index) = self.indexes.get(&key).and_then(Weak::upgrade) {
@@ -42,7 +43,7 @@ impl AlphaRowIndexes {
             live_bytes = live_bytes.saturating_add(INDEX_ALLOCATION_SIZE + index.heap_size());
             true
         });
-        let remaining = budget.saturating_sub(live_bytes);
+        let remaining = budget.saturating_sub(live_bytes).min(shared_remaining);
         if remaining < INDEX_ALLOCATION_SIZE {
             return None;
         }
@@ -392,9 +393,8 @@ impl ImageFrameHandle {
         };
         let budget = (self.width() as usize * self.height() as usize)
             .saturating_mul(2)
-            .max(4096)
-            .min(maximum_index_bytes);
-        let (index, created) = cache.get_or_build((cutoff, transpose), budget, |remaining| {
+            .max(4096);
+        let (index, created) = cache.get_or_build((cutoff, transpose), budget, maximum_index_bytes, |remaining| {
             AlphaRowIndex::new_bounded(rows as usize, columns as u32, remaining, |visit| {
                 self.for_each_alpha_run_with_cutoff(cutoff, transpose, visit);
             })
@@ -483,13 +483,13 @@ mod tests {
         assert_eq!(key(101), (Some(200), false));
         assert_eq!(key(201), (None, false));
         let (first, _) = indexes
-            .get_or_build(key(101), 4096, |remaining| {
+            .get_or_build(key(101), 4096, usize::MAX, |remaining| {
                 AlphaRowIndex::new_bounded(2, 2, remaining, |visit| {
                     visit(0, 1..2);
                 })
             })
             .unwrap();
-        let (second, created) = indexes.get_or_build(key(200), 4096, |_| unreachable!()).unwrap();
+        let (second, created) = indexes.get_or_build(key(200), 4096, 0, |_| unreachable!()).unwrap();
         assert!(!created);
         assert!(Arc::ptr_eq(&first, &second));
     }
@@ -503,15 +503,35 @@ mod tests {
             })
         };
         let bytes = build(usize::MAX).unwrap().heap_size() + INDEX_ALLOCATION_SIZE;
-        let (first, _) = indexes.get_or_build((Some(1), false), bytes, build).unwrap();
+        let (first, _) = indexes
+            .get_or_build((Some(1), false), bytes, usize::MAX, build)
+            .unwrap();
         assert!(
             indexes
-                .get_or_build((Some(2), true), bytes, |_| unreachable!())
+                .get_or_build((Some(2), true), bytes, usize::MAX, |_| unreachable!())
                 .is_none()
         );
         drop(first);
-        assert!(indexes.get_or_build((Some(2), true), bytes, build).is_some());
+        assert!(
+            indexes
+                .get_or_build((Some(2), true), bytes, usize::MAX, build)
+                .is_some()
+        );
         assert_eq!(indexes.indexes.len(), 1);
+    }
+
+    #[test]
+    fn shared_remaining_budget_is_not_charged_for_the_first_index_twice() {
+        let mut indexes = AlphaRowIndexes::default();
+        let build = |remaining| {
+            AlphaRowIndex::new_bounded(2, 4, remaining, |visit| {
+                visit(0, 0..2);
+            })
+        };
+        let bytes = build(usize::MAX).unwrap().heap_size() + INDEX_ALLOCATION_SIZE;
+        let (first, _) = indexes.get_or_build((Some(1), false), 2 * bytes, bytes, build).unwrap();
+        assert!(indexes.get_or_build((Some(2), true), 2 * bytes, bytes, build).is_some());
+        assert_eq!(Arc::strong_count(&first), 1);
     }
 
     #[test]
@@ -531,7 +551,7 @@ mod tests {
         for _ in 0..1000 {
             assert!(
                 indexes
-                    .get_or_build((Some(1), true), INDEX_ALLOCATION_SIZE + 1, &mut build)
+                    .get_or_build((Some(1), true), INDEX_ALLOCATION_SIZE + 1, usize::MAX, &mut build)
                     .is_none()
             );
         }

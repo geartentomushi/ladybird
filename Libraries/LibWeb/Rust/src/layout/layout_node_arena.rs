@@ -1307,7 +1307,7 @@ pub(crate) struct LayoutNodeArena {
         NodeSlotId,
         (
             super::commit::FfiSvgShapeRequest,
-            Option<Arc<libgfx_rust::image_frame::AlphaRowIndex>>,
+            Arc<libgfx_rust::image_frame::AlphaRowIndex>,
         ),
     >,
     svg_paint_resources: crate::painting::svg_paint_resources::SvgPaintResources,
@@ -4995,15 +4995,25 @@ impl LayoutNodeArena {
     pub(crate) fn svg_shape_index(
         &self,
         request: super::commit::FfiSvgShapeRequest,
-    ) -> Option<Option<&Arc<libgfx_rust::image_frame::AlphaRowIndex>>> {
+    ) -> Option<&Arc<libgfx_rust::image_frame::AlphaRowIndex>> {
         let (completed, index) = self.svg_shape_indexes.get(&request.node)?;
-        (*completed == request).then_some(index.as_ref())
+        (*completed == request).then_some(index)
+    }
+
+    pub(crate) fn release_replaced_svg_shape_index(&mut self, request: super::commit::FfiSvgShapeRequest) {
+        if self
+            .svg_shape_indexes
+            .get(&request.node)
+            .is_some_and(|(previous, _)| *previous != request)
+        {
+            self.svg_shape_indexes.remove(&request.node);
+        }
     }
 
     pub(crate) fn set_svg_shape_index(
         &mut self,
         request: super::commit::FfiSvgShapeRequest,
-        index: Option<Arc<libgfx_rust::image_frame::AlphaRowIndex>>,
+        index: Arc<libgfx_rust::image_frame::AlphaRowIndex>,
     ) {
         use crate::painting::{host::FfiLayerImageList, image_content::ImageContent};
         if !matches!(
@@ -5012,11 +5022,8 @@ impl LayoutNodeArena {
         ) {
             return;
         }
-        let relayout = index.is_some();
         self.svg_shape_indexes.insert(request.node, (request, index));
-        if relayout {
-            self.set_needs_layout_update(request.node, true);
-        }
+        self.set_needs_layout_update(request.node, true);
     }
 
     /// Writes `facts` onto the box `target` names, and every row sharing its DOM node, where the box paints facts of

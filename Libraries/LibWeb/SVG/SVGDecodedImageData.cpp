@@ -419,6 +419,7 @@ Optional<Gfx::DecodedImageFrame> SVGDecodedImageData::current_frame(Gfx::IntSize
 
 Optional<Gfx::DecodedImageFrame> SVGDecodedImageData::rasterize_shape_frame(CSSPixelSize size, CSS::PreferredColorScheme color_scheme) const
 {
+    ++m_shape_rasterization_count;
     auto bitmap = render_frame(size, color_scheme, true);
     if (!bitmap)
         return {};

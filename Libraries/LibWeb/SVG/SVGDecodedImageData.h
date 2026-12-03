@@ -35,6 +35,7 @@ public:
     virtual Optional<Gfx::DecodedImageFrame> current_frame(Gfx::IntSize = {}) const override;
     Optional<Gfx::DecodedImageFrame> rasterize_shape_frame(CSSPixelSize, CSS::PreferredColorScheme) const;
     Layout::RustFFI::DocumentHost const* shape_index_host() const;
+    size_t shape_rasterization_count() const { return m_shape_rasterization_count; }
 
     virtual Optional<CSSPixels> intrinsic_width() const override;
     virtual Optional<CSSPixels> intrinsic_height() const override;
@@ -91,6 +92,7 @@ private:
     mutable HashMap<RasterFrameKey, Gfx::DecodedImageFrame, RasterFrameKeyTraits> m_cached_rendered_frames;
 
     mutable CSS::PreferredColorScheme m_color_scheme { CSS::PreferredColorScheme::Auto };
+    mutable size_t m_shape_rasterization_count { 0 };
 
     mutable Optional<CSS::SizeWithAspectRatio> m_natural_size;
 

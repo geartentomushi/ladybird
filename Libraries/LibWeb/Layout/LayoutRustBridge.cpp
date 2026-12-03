@@ -748,7 +748,6 @@ void register_layout_host(NodeArena& arena, DOM::Document& document)
             Optional<u64> last_content_identity;
             CSSPixelSize last_size;
             Optional<CSS::PreferredColorScheme> last_color_scheme;
-            RustFFI::DocumentHost const* last_source = nullptr;
             for (auto const& request : ReadonlySpan<RustFFI::FfiSvgShapeRequest> { requests, count }) {
                 auto const* node = arena.node_if_live(*read, request.node);
                 if (!node || !node->is_node_with_style())
@@ -763,14 +762,12 @@ void register_layout_host(NodeArena& arena, DOM::Document& document)
                 CSSPixelSize size { CSSPixels::from_raw(request.width_raw), CSSPixels::from_raw(request.height_raw) };
                 auto color_scheme = static_cast<CSS::PreferredColorScheme>(request.color_scheme);
                 auto const* source = svg->shape_index_host();
-                if (source != last_source) {
-                    RustFFI::render_state_refresh_svg_shape_index_bytes(source);
-                    last_source = source;
-                }
                 if (RustFFI::render_state_publish_svg_shape_index(arena.host(), source, request, nullptr))
                     continue;
                 bool same_raster = last_content_identity == request.content_identity && last_size == size && last_color_scheme == color_scheme;
                 if (!same_raster) {
+                    // The requests are sorted by image, size and scheme. Keep only the current
+                    // raster, including across threshold and writing-mode changes in this group.
                     frame.clear();
                     last_content_identity = request.content_identity;
                     last_size = size;
@@ -781,8 +778,6 @@ void register_layout_host(NodeArena& arena, DOM::Document& document)
                 if (frame.has_value()) {
                     RustFFI::render_state_publish_svg_shape_index(arena.host(), source, request, &frame.value());
                     VERIFY(!frame->pixels_are_held_elsewhere());
-                } else {
-                    RustFFI::render_state_publish_svg_shape_index(arena.host(), nullptr, request, nullptr);
                 }
             } },
     };
