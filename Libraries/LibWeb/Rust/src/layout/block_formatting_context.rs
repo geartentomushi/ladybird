@@ -6517,7 +6517,9 @@ impl<'pass> BlockFormattingContext<'pass> {
                 NodeFacts::new(pass, self.run.box_).ignores_quirky_margins_at_its_edges(),
             );
             let validity = fc_run_cache::run_root_validity(pass, child);
-            if self.stored_in_flow_layout_of(child, validity, &key).is_some() {
+            if self.stored_in_flow_layout_of(child, validity, &key).is_some()
+                || pass.subtree_may_charge_gradient_shape_work(child)
+            {
                 return None;
             }
             return Some(ChildJobAhead::InFlow(Box::new(InFlowChildJob {
@@ -6533,7 +6535,9 @@ impl<'pass> BlockFormattingContext<'pass> {
         }
         let shape =
             self.run_shape_of_child_ahead(child, block_container, child_input, containing_block_position_in_root)?;
-        (!formatting_context::shape_would_reuse_stored_run(pass, &shape)).then_some(ChildJobAhead::Run(shape))
+        (!formatting_context::shape_would_reuse_stored_run(pass, &shape)
+            && !pass.subtree_may_charge_gradient_shape_work(child))
+        .then_some(ChildJobAhead::Run(shape))
     }
 
     /// Lays out `first_child` and the siblings after it that a block container can lay out on other threads, which the
@@ -6560,7 +6564,6 @@ impl<'pass> BlockFormattingContext<'pass> {
         let jobs =
             parallel_layout::fork_candidates(&pass, pass.siblings_from(first_child, Node::INVALID), |child| child)
                 .into_iter()
-                .filter(|&child| !parallel_layout::subtree_may_charge_gradient_shape_work(&pass, child))
                 .filter_map(|child| {
                     self.job_of_child_ahead(child, block_container, child_input, containing_block_position_in_root)
                 })

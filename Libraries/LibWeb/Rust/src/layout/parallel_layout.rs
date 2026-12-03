@@ -103,7 +103,7 @@ pub(crate) fn fork_candidates<T: Copy>(
 pub(crate) fn lay_out_shapes_ahead(pass: &LayoutPass<'_>, mut shapes: Vec<formatting_context::ChildRunShape>) {
     // Runs that spend the gradient budget cannot be memoized. Leave those
     // subtrees to the sizing pass instead of doing the same work twice.
-    shapes.retain(|shape| !subtree_may_charge_gradient_shape_work(pass, shape.node));
+    shapes.retain(|shape| !pass.subtree_may_charge_gradient_shape_work(shape.node));
     let _ = lay_out_in_parallel(
         pass,
         shapes,
@@ -114,26 +114,75 @@ pub(crate) fn lay_out_shapes_ahead(pass: &LayoutPass<'_>, mut shapes: Vec<format
     );
 }
 
-pub(super) fn subtree_may_charge_gradient_shape_work(pass: &LayoutPass<'_>, root: Node) -> bool {
+#[derive(Default)]
+pub(super) struct GradientShapeSubtrees {
+    entries: Vec<Option<(fc_run_cache::FcRunCacheValidity, bool)>>,
+}
+
+impl GradientShapeSubtrees {
+    fn get(&self, arena: &LayoutNodeArena, node: Node) -> Option<bool> {
+        let (validity, may_charge) = self.entries.get(node.slot_index() as usize).copied().flatten()?;
+        let data = arena.data(node);
+        (validity.slot_generation == data.slot_generation.get()
+            && validity.fragment_cache_epoch == data.fragment_cache_epoch)
+            .then_some(may_charge)
+    }
+
+    pub(super) fn may_charge(&self, arena: &LayoutNodeArena, node: Node) -> bool {
+        self.get(arena, node).unwrap_or(true)
+    }
+
+    pub(super) fn update(&mut self, arena: &LayoutNodeArena, root: Node) {
+        if self.get(arena, root).is_some() {
+            return;
+        }
+        self.entries.resize(arena.slot_capacity(), None);
+        let mut pending = vec![(root, arena.data(root).first_child.get(), false)];
+        while let Some((_, child, may_charge)) = pending.last_mut() {
+            if !child.is_invalid() {
+                let next = *child;
+                let next_data = arena.data(next);
+                *child = next_data.next_sibling.get();
+                if let Some(child_may_charge) = self.get(arena, next) {
+                    *may_charge |= child_may_charge;
+                } else {
+                    pending.push((next, next_data.first_child.get(), false));
+                }
+                continue;
+            }
+            let (node, _, child_may_charge) = pending.pop().unwrap();
+            let data = arena.data(node);
+            let may_charge = child_may_charge || may_charge_gradient_shape_work(arena, node);
+            self.entries[node.slot_index() as usize] = Some((
+                fc_run_cache::FcRunCacheValidity {
+                    slot_generation: data.slot_generation.get(),
+                    fragment_cache_epoch: data.fragment_cache_epoch,
+                },
+                may_charge,
+            ));
+            if let Some((_, _, parent_may_charge)) = pending.last_mut() {
+                *parent_may_charge |= may_charge;
+            }
+        }
+    }
+
+    pub(super) fn heap_size(&self) -> usize {
+        self.entries.capacity() * size_of::<Option<(fc_run_cache::FcRunCacheValidity, bool)>>()
+    }
+}
+
+fn may_charge_gradient_shape_work(arena: &LayoutNodeArena, node: Node) -> bool {
     use crate::css::style_value::StyleValueData;
 
-    let arena = pass.arena();
-    let mut current = Some(root);
-    while let Some(node) = current {
-        let (data, style) = pass.row_and_style(node);
-        if node_facts::node_is_floating(data, style)
-            && style.is_some_and(|style| match style.misc_layout().shape_outside.data() {
+    arena.style_view(node).is_some_and(|style| {
+        style.is_floating()
+            && match style.misc_layout().shape_outside.data() {
                 Some(StyleValueData::LinearGradient(gradient)) => gradient.repeating,
                 Some(StyleValueData::RadialGradient(gradient)) => gradient.repeating,
                 Some(StyleValueData::ConicGradient(gradient)) => gradient.repeating,
                 _ => false,
-            })
-        {
-            return true;
-        }
-        current = arena.next_node_in_layout_subtree_in_pre_order(root, node);
-    }
-    false
+            }
+    })
 }
 
 pub(crate) struct ForkedTask<R> {

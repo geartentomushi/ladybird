@@ -12,6 +12,7 @@ use super::*;
 #[derive(Default)]
 pub(crate) struct LayoutScratch {
     pub(super) remaining_shape_work: std::sync::atomic::AtomicU64,
+    pub(super) gradient_shape_subtrees: super::parallel_layout::GradientShapeSubtrees,
     /// The intrinsic sizes passes measured, kept for the passes after them.
     pub(super) intrinsic_size_caches: super::layout_node_arena::IntrinsicSizeCaches,
     /// The results of formatting context runs, kept for the runs after them in this pass and the passes after it.
@@ -53,6 +54,7 @@ impl LayoutScratch {
             + self.in_flow_block_cache_store.heap_size(&mut report.sizer);
         bytes += self.text_memos.heap_size(&mut report.sizer);
         bytes += self.prepared_inline_content_memos.heap_size(&mut report.sizer);
+        bytes += self.gradient_shape_subtrees.heap_size();
         report.add(LayoutMemoryOwner::Memos, bytes);
         // NB: The committed fragments were counted before these, so only what the memos alone hold is counted here.
         for fragment in &cached_fragments {

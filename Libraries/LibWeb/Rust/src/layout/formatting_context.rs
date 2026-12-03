@@ -4186,7 +4186,7 @@ impl LayoutStageJob {
     /// committing them owes the host.
     fn run(self, state: &mut super::ArenaHandle) -> commit::CommitNotifications {
         let Self { kind, root, stage } = self;
-        prepare_layout_stage(state, kind);
+        prepare_layout_stage(state, kind, root);
         let input = LayoutStageInput {
             arena: state.arena(),
             scratch: state.layout_scratch(),
@@ -4364,13 +4364,14 @@ fn compute_root_layout(input: LayoutStageInput<'_>, should_collect_devtools_layo
 
 /// Brings the arena up to date for a stage before the stage borrows it: a root stage covers whatever kept pending
 /// updates from a partial relayout, and the stage's memos take the arena's memo invalidations.
-fn prepare_layout_stage(state: &mut super::ArenaHandle, kind: LayoutStageKind) {
+fn prepare_layout_stage(state: &mut super::ArenaHandle, kind: LayoutStageKind, root: Node) {
     let (arena, scratch) = state.arena_mut_and_layout_scratch();
     if matches!(kind, LayoutStageKind::Root { .. }) {
         arena.clear_partial_relayout_escape();
     }
     arena.mark_container_length_readers_whose_bases_moved_for_layout();
     scratch.apply_memo_invalidations(arena);
+    scratch.gradient_shape_subtrees.update(arena, root);
     scratch.layout_trace.take_over_from(&mut arena.layout_trace);
     arena.begin_active_layout_pass();
 }

@@ -335,6 +335,10 @@ impl<'arena> LayoutPass<'arena> {
         self.remaining_shape_work.load(Relaxed)
     }
 
+    pub(super) fn subtree_may_charge_gradient_shape_work(&self, root: Node) -> bool {
+        self.lays_out_with_position_option() || self.scratch.gradient_shape_subtrees.may_charge(self.arena, root)
+    }
+
     pub(super) fn charge_gradient_shape_work(&self, work: u64) -> Option<()> {
         let charged = self
             .remaining_shape_work
