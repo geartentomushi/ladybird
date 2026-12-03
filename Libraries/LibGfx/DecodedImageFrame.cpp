@@ -78,7 +78,12 @@ struct TransposedAlphaData final : RasterizerData {
 ReadonlyBytes DecodedImageFrame::transposed_alpha() const
 {
     VERIFY(format() == BitmapFormat::BGRA8888 || format() == BitmapFormat::RGBA8888);
-    return identity().transposed_alpha_data().get([&] { return make<TransposedAlphaData>(*this); }).alpha.span();
+    return identity().transposed_alpha_data().get([&] {
+                                                 auto data = make<TransposedAlphaData>(*this);
+                                                 identity().set_transposed_alpha_size_in_bytes(data->alpha.size());
+                                                 return data;
+                                             })
+        .alpha.span();
 }
 
 static Atomic<DecodedImageFrame::IdentityDestructionObserver> s_identity_destruction_observer { nullptr };

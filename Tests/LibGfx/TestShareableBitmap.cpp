@@ -98,10 +98,12 @@ TEST_CASE(decoded_frame_copies_share_the_transposed_alpha_plane)
     bitmap->set_pixel(2, 1, Gfx::Color(0, 0, 0, 32));
     auto frame = MUST(Gfx::DecodedImageFrame::create(*bitmap));
     auto copy = frame;
+    EXPECT_EQ(frame.transposed_alpha_size_in_bytes(), 0u);
     auto alpha = frame.transposed_alpha();
     Array<u8, 6> expected { 11, 12, 21, 22, 31, 32 };
     EXPECT_EQ(alpha.size(), expected.size());
     for (size_t i = 0; i < expected.size(); ++i)
         EXPECT_EQ(alpha[i], expected[i]);
     EXPECT_EQ(alpha.data(), copy.transposed_alpha().data());
+    EXPECT_EQ(copy.transposed_alpha_size_in_bytes(), expected.size());
 }

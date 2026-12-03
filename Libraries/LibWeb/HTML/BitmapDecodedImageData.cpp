@@ -22,6 +22,8 @@ GC_DEFINE_ALLOCATOR(BitmapDecodedImageData);
 //     uploaded to a WebGL texture. Once the frames of images that can be decoded again add up to more than this, the
 //     ones that have not been used for a while are discarded, least recently used first.
 static constexpr size_t discardable_frame_budget = 128 * MiB;
+// A transposed alpha plane stores one byte for every four bytes of frame pixels.
+static constexpr size_t discardable_frame_check_threshold = discardable_frame_budget * 4 / 5;
 static constexpr AK::Duration frame_idle_time_before_discard = AK::Duration::from_seconds(5);
 // NB: Frames that something else holds may be let go of at any time, which nothing tells us about, so they are looked
 //     at again after this long.
@@ -91,7 +93,7 @@ void BitmapDecodedImageData::did_decode_frame() const
     VERIFY(!m_discardable_frame_list_node.is_in_list());
     discardable_frames().append(const_cast<BitmapDecodedImageData&>(*this));
     s_discardable_frame_bytes += m_frame->size_in_bytes();
-    if (s_discardable_frame_bytes > discardable_frame_budget)
+    if (s_discardable_frame_bytes > discardable_frame_check_threshold)
         schedule_discard_of_idle_frames(frame_idle_time_before_discard);
 }
 
@@ -117,10 +119,23 @@ void BitmapDecodedImageData::schedule_discard_of_idle_frames(AK::Duration delay)
 
 void BitmapDecodedImageData::discard_idle_frames()
 {
+    if (s_discardable_frame_bytes <= discardable_frame_check_threshold)
+        return;
+
+    // Alpha planes can be created during layout, after the decoded frame joined the list.
+    auto frame_bytes = s_discardable_frame_bytes;
+    Vector<size_t> alpha_sizes;
+    for (auto const& image_data : discardable_frames()) {
+        auto alpha_size = image_data.m_frame->transposed_alpha_size_in_bytes();
+        alpha_sizes.append(alpha_size);
+        frame_bytes += alpha_size;
+    }
+
     auto now = MonotonicTime::now_coarse();
     bool has_frames_that_become_idle_later = false;
     bool has_held_frames = false;
-    for (auto it = discardable_frames().begin(); it != discardable_frames().end() && s_discardable_frame_bytes > discardable_frame_budget;) {
+    size_t index = 0;
+    for (auto it = discardable_frames().begin(); it != discardable_frames().end() && frame_bytes > discardable_frame_budget; ++index) {
         auto& image_data = *it;
         ++it;
         // NB: The list is in order of last use, so once a frame is in use, all the frames after it are as well.
@@ -135,13 +150,14 @@ void BitmapDecodedImageData::discard_idle_frames()
             has_held_frames = true;
             continue;
         }
+        frame_bytes -= image_data.m_frame->size_in_bytes() + alpha_sizes[index];
         image_data.discard_frame();
     }
-    if (s_discardable_frame_bytes <= discardable_frame_budget)
+    if (s_discardable_frame_bytes <= discardable_frame_check_threshold)
         return;
     if (has_frames_that_become_idle_later)
         schedule_discard_of_idle_frames(frame_idle_time_before_discard);
-    else if (has_held_frames)
+    else if (has_held_frames || frame_bytes <= discardable_frame_budget)
         schedule_discard_of_idle_frames(held_frame_recheck_delay);
 }
 
@@ -235,8 +251,10 @@ void BitmapDecodedImageData::give_up_decoding_again() const
 size_t BitmapDecodedImageData::external_memory_size() const
 {
     size_t size = m_encoded_data ? m_encoded_data->data.capacity() : 0;
-    if (m_frame.has_value())
+    if (m_frame.has_value()) {
         size = JS::saturating_add_external_memory_size(size, m_frame->size_in_bytes());
+        size = JS::saturating_add_external_memory_size(size, m_frame->transposed_alpha_size_in_bytes());
+    }
     return size;
 }
 
