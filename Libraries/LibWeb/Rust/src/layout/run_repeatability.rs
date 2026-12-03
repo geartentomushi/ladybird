@@ -38,13 +38,13 @@ pub(super) fn verification_is_enabled() -> bool {
 /// progress around it already. Nothing it does is traced.
 pub(super) fn lay_out_discarded_run(
     pass: &LayoutPass<'_>,
-    starting_shape_work: u64,
+    shape_budget: super::layout_pass::ShapeBudgetSnapshot,
     run: impl for<'discarded> FnOnce(LayoutPass<'discarded>) -> formatting_context::LayoutResult,
 ) -> Option<formatting_context::LayoutResult> {
     if run_repeatability_verification() == RunRepeatabilityVerification::Off || pass.is_discarded_run() {
         return None;
     }
-    Some(pass.lay_out_discarded_run(starting_shape_work, run))
+    Some(pass.lay_out_discarded_run(shape_budget, run))
 }
 
 /// Checks that the run of `box_` that produced `used` repeated what the discarded run that produced `discarded` did.
@@ -177,7 +177,7 @@ fn root_cells_at_other_block_margins(
 
 pub(super) fn verify_run_ignores_its_unobserved_own_block_size_and_block_margins(
     pass: &LayoutPass<'_>,
-    starting_shape_work: u64,
+    shape_budget: super::layout_pass::ShapeBudgetSnapshot,
     box_: Node,
     root_cells: used_values::RootInputCells,
     input: &LayoutInput,
@@ -217,9 +217,8 @@ pub(super) fn verify_run_ignores_its_unobserved_own_block_size_and_block_margins
         reference_inputs.push((cells, input.clone(), reference));
     }
     for (reference_cells, reference_input, reference) in reference_inputs {
-        let reference_outputs = pass.lay_out_discarded_run(starting_shape_work, |pass| {
-            lay_out(pass, reference_cells, reference_input)
-        });
+        let reference_outputs =
+            pass.lay_out_discarded_run(shape_budget, |pass| lay_out(pass, reference_cells, reference_input));
         ComparedLayouts {
             checked: &checked,
             reference: &reference,

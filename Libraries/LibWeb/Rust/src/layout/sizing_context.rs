@@ -2823,9 +2823,11 @@ impl<'pass, 'container> SizingContext<'pass, 'container> {
             node,
             value.depends_on_percentage_block_size,
         );
-        self.pass
-            .intrinsic_size_caches()
-            .max_content_block_size_cache_put(node, key, value);
+        if !self.pass.subtree_may_charge_gradient_shape_work(node) {
+            self.pass
+                .intrinsic_size_caches()
+                .max_content_block_size_cache_put(node, key, value);
+        }
     }
 
     fn intrinsic_inline_measurement_cache_get(
@@ -2854,9 +2856,11 @@ impl<'pass, 'container> SizingContext<'pass, 'container> {
             node,
             value.depends_on_percentage_block_size,
         );
-        self.pass
-            .intrinsic_size_caches()
-            .intrinsic_inline_size_measurement_cache_put(node, key, value);
+        if !self.pass.subtree_may_charge_gradient_shape_work(node) {
+            self.pass
+                .intrinsic_size_caches()
+                .intrinsic_inline_size_measurement_cache_put(node, key, value);
+        }
     }
 
     fn transferred_intrinsic_inline_sizing_space(
@@ -3526,6 +3530,16 @@ impl<'pass, 'container> SizingContext<'pass, 'container> {
         constraints: ContainingBlockConstraints,
         block_size: Option<CssPixels>,
     ) -> Option<ContentInlineSizeMeasurementAhead> {
+        self.pass
+            .speculate_shape_budget(|| self.plan_content_inline_size_measurement(sized, constraints, block_size))
+    }
+
+    fn plan_content_inline_size_measurement(
+        &self,
+        sized: SizedBox<'_>,
+        constraints: ContainingBlockConstraints,
+        block_size: Option<CssPixels>,
+    ) -> Option<ContentInlineSizeMeasurementAhead> {
         let node = sized.node;
         let key = self.intrinsic_size_cache_key(block_size, constraints);
         if self
@@ -3732,6 +3746,16 @@ impl<'pass, 'container> SizingContext<'pass, 'container> {
     }
 
     pub(crate) fn max_content_block_size_run_shape(
+        &self,
+        sized: SizedBox<'_>,
+        inline_size: CssPixels,
+        constraints: ContainingBlockConstraints,
+    ) -> Option<formatting_context::ChildRunShape> {
+        self.pass
+            .speculate_shape_budget(|| self.plan_max_content_block_size_run(sized, inline_size, constraints))
+    }
+
+    fn plan_max_content_block_size_run(
         &self,
         sized: SizedBox<'_>,
         inline_size: CssPixels,

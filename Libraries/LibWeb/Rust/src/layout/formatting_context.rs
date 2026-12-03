@@ -2717,8 +2717,8 @@ fn layout_after_probe(
         .run(box_, key.fc_type, || cache_attempt.trace_action());
     let previous_line_data = cache_attempt.previous_line_data();
     let subgrid_parent = side.subgrid_parent;
-    let starting_shape_work = pass.remaining_shape_work();
-    let discarded_outputs = run_repeatability::lay_out_discarded_run(&pass, starting_shape_work, |pass| {
+    let shape_budget = pass.shape_budget_snapshot();
+    let discarded_outputs = run_repeatability::lay_out_discarded_run(&pass, shape_budget, |pass| {
         execute_formatting_context_run(pass, request, side.clone(), None)
     });
     let outputs = execute_formatting_context_run(pass, request, side, previous_line_data);
@@ -2728,7 +2728,7 @@ fn layout_after_probe(
     if cache_attempt.stores_outputs() {
         run_repeatability::verify_run_ignores_its_unobserved_own_block_size_and_block_margins(
             &pass,
-            starting_shape_work,
+            shape_budget,
             box_,
             key.root_cells,
             &key.input,
@@ -3802,6 +3802,8 @@ impl ChildRunsLaidOutAhead {
         percentage_block_insets_have_definite_basis: bool,
     ) -> Self {
         let mut laid_out = Self(Vec::new());
+        let first_index = first_miss.0;
+        let first_request = first_miss.1.request.clone();
         let mut jobs = vec![first_miss];
         for (index, child, cells, input) in later {
             match plan_child_run(run, child, input, cells, percentage_block_insets_have_definite_basis) {
@@ -3826,11 +3828,21 @@ impl ChildRunsLaidOutAhead {
                 {
                     laid_out.keep(index, LaidOutChildRun { layout, host_findings });
                 }
+                if laid_out.0.get(first_index).is_none_or(Option::is_none) {
+                    let attempt = first_request.probe(&run.pass, &RunSideInputs::default());
+                    let job = ChildRunJob {
+                        request: first_request,
+                        attempt,
+                    };
+                    laid_out.keep(
+                        first_index,
+                        lay_out_child_run_job_noting_its_host_findings(run.pass, job),
+                    );
+                }
             }
             Err(jobs) => {
-                for (index, job) in jobs {
-                    laid_out.keep(index, lay_out_child_run_job_noting_its_host_findings(run.pass, job));
-                }
+                let (index, job) = jobs.into_iter().next().expect("the first layout miss");
+                laid_out.keep(index, lay_out_child_run_job_noting_its_host_findings(run.pass, job));
             }
         }
         laid_out

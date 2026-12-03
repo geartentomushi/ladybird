@@ -2998,27 +2998,29 @@ impl<'pass> AbsposEngine<'pass> {
                 .iter()
                 .filter_map(|&option| {
                     let style = option_style(option)?;
-                    let size = self.with_position_option_style(node, style, |engine| {
-                        let mut child = *child;
-                        let (inputs, _) = engine.pending_child_layout_inputs(&mut child);
-                        let size = engine.inset_modified_containing_block_size(node, &inputs);
-                        let horizontal_is_frame_inline = !engine.pass.frame.is_transposed();
-                        let inline_axis_is_horizontal = writing_mode == writing_mode::HORIZONTAL_TB;
-                        let (horizontal, vertical) = if horizontal_is_frame_inline {
-                            (size.inline_size, size.block_size)
-                        } else {
-                            (size.block_size, size.inline_size)
-                        };
-                        match try_order {
-                            crate::css::css_enums::try_order::MOST_WIDTH => horizontal,
-                            crate::css::css_enums::try_order::MOST_HEIGHT => vertical,
-                            crate::css::css_enums::try_order::MOST_INLINE_SIZE if inline_axis_is_horizontal => {
-                                horizontal
+                    let size = self.pass.probe_shape_budget(|| {
+                        self.with_position_option_style(node, style, |engine| {
+                            let mut child = *child;
+                            let (inputs, _) = engine.pending_child_layout_inputs(&mut child);
+                            let size = engine.inset_modified_containing_block_size(node, &inputs);
+                            let horizontal_is_frame_inline = !engine.pass.frame.is_transposed();
+                            let inline_axis_is_horizontal = writing_mode == writing_mode::HORIZONTAL_TB;
+                            let (horizontal, vertical) = if horizontal_is_frame_inline {
+                                (size.inline_size, size.block_size)
+                            } else {
+                                (size.block_size, size.inline_size)
+                            };
+                            match try_order {
+                                crate::css::css_enums::try_order::MOST_WIDTH => horizontal,
+                                crate::css::css_enums::try_order::MOST_HEIGHT => vertical,
+                                crate::css::css_enums::try_order::MOST_INLINE_SIZE if inline_axis_is_horizontal => {
+                                    horizontal
+                                }
+                                crate::css::css_enums::try_order::MOST_INLINE_SIZE => vertical,
+                                _ if inline_axis_is_horizontal => vertical,
+                                _ => horizontal,
                             }
-                            crate::css::css_enums::try_order::MOST_INLINE_SIZE => vertical,
-                            _ if inline_axis_is_horizontal => vertical,
-                            _ => horizontal,
-                        }
+                        })
                     });
                     Some((option, size))
                 })
@@ -3056,8 +3058,10 @@ impl<'pass> AbsposEngine<'pass> {
             let Some(style) = option_style(option) else {
                 return false;
             };
-            self.with_position_option_style(node, style, |engine| {
-                engine.position_option_fits(child, choice_of(option))
+            self.pass.probe_shape_budget(|| {
+                self.with_position_option_style(node, style, |engine| {
+                    engine.position_option_fits(child, choice_of(option))
+                })
             })
         };
         // NB: The box determines its position fallback styles only where it overflows with its current styles.

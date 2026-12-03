@@ -6533,8 +6533,9 @@ impl<'pass> BlockFormattingContext<'pass> {
                 validity,
             })));
         }
-        let shape =
-            self.run_shape_of_child_ahead(child, block_container, child_input, containing_block_position_in_root)?;
+        let shape = pass.speculate_shape_budget(|| {
+            self.run_shape_of_child_ahead(child, block_container, child_input, containing_block_position_in_root)
+        })?;
         (!formatting_context::shape_would_reuse_stored_run(pass, &shape)
             && !pass.subtree_may_charge_gradient_shape_work(child))
         .then_some(ChildJobAhead::Run(shape))
@@ -7823,13 +7824,18 @@ impl<'pass> BlockFormattingContext<'pass> {
                 mut outcome,
                 contents,
                 root_line_data,
-            } = formatting_context::run_fragmentainer(
-                &self.run,
-                column_root_cells,
-                builds_fragments,
-                input.clone(),
-                &fragmentainer,
-            );
+            } = self.run.pass.try_layout_with_shape_budget(|| {
+                let result = formatting_context::run_fragmentainer(
+                    &self.run,
+                    column_root_cells,
+                    builds_fragments,
+                    input.clone(),
+                    &fragmentainer,
+                );
+                let keep = column_layout_use == ColumnLayoutUse::ContainerContent
+                    && result.outcome.needs_early_break_before.is_none();
+                (result, keep)
+            });
             if layout.outcome.depends_on_percentage_block_size {
                 self.run
                     .state
@@ -8654,16 +8660,18 @@ impl<'pass> BlockFormattingContext<'pass> {
         let Some(side) = self.float_side(node, block_container.node) else {
             return;
         };
-        let (floating_box, _) = self.add_float_beside_lines(
-            node,
-            side,
-            float_box,
-            block_container,
-            input,
-            containing_block_position_in_root,
-            CssPixels::default(),
-            Some(&mut *line_builder),
-        );
+        let (floating_box, _) = self.run.pass.probe_shape_budget(|| {
+            self.add_float_beside_lines(
+                node,
+                side,
+                float_box,
+                block_container,
+                input,
+                containing_block_position_in_root,
+                CssPixels::default(),
+                Some(&mut *line_builder),
+            )
+        });
         if fragments_lines {
             self.defer_float_past_column(&floating_box, false);
         }

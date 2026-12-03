@@ -100,10 +100,7 @@ pub(crate) fn fork_candidates<T: Copy>(
     candidates
 }
 
-pub(crate) fn lay_out_shapes_ahead(pass: &LayoutPass<'_>, mut shapes: Vec<formatting_context::ChildRunShape>) {
-    // Runs that spend the gradient budget cannot be memoized. Leave those
-    // subtrees to the sizing pass instead of doing the same work twice.
-    shapes.retain(|shape| !pass.subtree_may_charge_gradient_shape_work(shape.node));
+pub(crate) fn lay_out_shapes_ahead(pass: &LayoutPass<'_>, shapes: Vec<formatting_context::ChildRunShape>) {
     let _ = lay_out_in_parallel(
         pass,
         shapes,
@@ -209,16 +206,24 @@ pub(crate) fn lay_out_in_parallel<J: Send, R: Send>(
         return Err(jobs);
     }
     let pass = *pass;
+    let shape_budget = pass.shape_budget_snapshot();
     let run_task = |job: J| {
+        let root = root_of(&job);
+        if pass.subtree_may_charge_gradient_shape_work(root) {
+            return None;
+        }
         let host_findings = run_state::HostFindingsSink::default();
-        let lease = SubtreeLease::of(pass.arena(), root_of(&job));
-        let result = lease.while_held(settings.verifies_subtree_leases, || {
-            run(pass.on_this_thread().noting_host_findings_in(&host_findings), job)
+        let lease = SubtreeLease::of(pass.arena(), root);
+        let (result, touched_shape_budget) = shape_budget.speculate(|| {
+            lease.while_held(settings.verifies_subtree_leases, || {
+                run(pass.on_this_thread().noting_host_findings_in(&host_findings), job)
+            })
         });
-        ForkedTask {
+        // A contour (including a budget fallback) can change before the walk reaches this child.
+        (!touched_shape_budget).then(|| ForkedTask {
             result,
             host_findings: host_findings.take(),
-        }
+        })
     };
     match settings.mode {
         ForkMode::Sequential => Err(jobs),
@@ -227,18 +232,18 @@ pub(crate) fn lay_out_in_parallel<J: Send, R: Send>(
                 if !stack_has_room_for_forked_jobs(pass.arena()) {
                     return Err(jobs);
                 }
-                return Ok(jobs.into_par_iter().map(run_task).collect());
+                return Ok(jobs.into_par_iter().filter_map(run_task).collect());
             }
             let Some(pool) = style_layout_pool(&pass) else {
                 return Err(jobs);
             };
-            Ok(pool.install(|| jobs.into_par_iter().map(run_task).collect()))
+            Ok(pool.install(|| jobs.into_par_iter().filter_map(run_task).collect()))
         }
         ForkMode::ReversedOnCallingThread => {
             if !stack_has_room_for_forked_jobs(pass.arena()) {
                 return Err(jobs);
             }
-            let mut tasks: Vec<_> = jobs.into_iter().rev().map(run_task).collect();
+            let mut tasks: Vec<_> = jobs.into_iter().rev().filter_map(run_task).collect();
             tasks.reverse();
             Ok(tasks)
         }

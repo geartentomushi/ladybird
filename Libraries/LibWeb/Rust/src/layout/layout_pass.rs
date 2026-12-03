@@ -8,6 +8,33 @@ use super::node_facts::ReplacedContentFacts;
 use super::*;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
+#[derive(Clone, Copy)]
+pub(super) struct ShapeBudgetSnapshot {
+    budget: usize,
+    remaining: u64,
+}
+
+// A sizing probe can enter through an existing formatting context, which holds copies of the pass.
+// A fork explicitly installs its snapshot on the worker before executing the job.
+thread_local! {
+    static SPECULATIVE_SHAPE_BUDGET: Cell<Option<(ShapeBudgetSnapshot, bool)>> = const { Cell::new(None) };
+}
+
+impl ShapeBudgetSnapshot {
+    pub(super) fn speculate<R>(self, run: impl FnOnce() -> R) -> (R, bool) {
+        struct Restore(Option<(ShapeBudgetSnapshot, bool)>);
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                SPECULATIVE_SHAPE_BUDGET.set(self.0);
+            }
+        }
+        let _restore = Restore(SPECULATIVE_SHAPE_BUDGET.replace(Some((self, false))));
+        let result = run();
+        let touched = SPECULATIVE_SHAPE_BUDGET.get().is_some_and(|(_, touched)| touched);
+        (result, touched)
+    }
+}
+
 /// Arena inputs borrowed while computing a layout result. The pass ends before commit takes a
 /// mutable arena borrow, so its text and style views cannot survive commit.
 ///
@@ -237,18 +264,22 @@ impl<'arena> LayoutPass<'arena> {
     /// measures intrinsic sizes into caches of its own, which start empty and are dropped when it returns.
     pub(super) fn lay_out_discarded_run<R>(
         self,
-        starting_shape_work: u64,
+        shape_budget: ShapeBudgetSnapshot,
         run: impl for<'discarded> FnOnce(LayoutPass<'discarded>) -> R,
     ) -> R {
         let mut intrinsic_size_caches = super::layout_node_arena::IntrinsicSizeCaches::default();
         intrinsic_size_caches.cover_slots(self.arena.slot_capacity());
-        let remaining_shape_work = AtomicU64::new(starting_shape_work);
+        let host_findings = super::run_state::HostFindingsSink::default();
         let pass: LayoutPass<'_> = self;
-        run(LayoutPass {
-            memos: MemoScope::Discarded(&intrinsic_size_caches),
-            remaining_shape_work: &remaining_shape_work,
-            ..pass
-        })
+        shape_budget
+            .speculate(|| {
+                run(LayoutPass {
+                    memos: MemoScope::Discarded(&intrinsic_size_caches),
+                    host_findings: &host_findings,
+                    ..pass
+                })
+            })
+            .0
     }
 
     pub(crate) fn lays_out_with_position_option(&self) -> bool {
@@ -331,8 +362,39 @@ impl<'arena> LayoutPass<'arena> {
         self.host_findings.note(note);
     }
 
-    pub(super) fn remaining_shape_work(&self) -> u64 {
-        self.remaining_shape_work.load(Relaxed)
+    pub(super) fn shape_budget_snapshot(&self) -> ShapeBudgetSnapshot {
+        let budget = std::ptr::from_ref(self.remaining_shape_work).addr();
+        let remaining = SPECULATIVE_SHAPE_BUDGET
+            .get()
+            .and_then(|(scope, _)| (scope.budget == budget).then_some(scope.remaining))
+            .unwrap_or_else(|| self.remaining_shape_work.load(Relaxed));
+        ShapeBudgetSnapshot { budget, remaining }
+    }
+
+    pub(super) fn speculate_shape_budget<R>(&self, run: impl FnOnce() -> Option<R>) -> Option<R> {
+        let (result, touched) = self.shape_budget_snapshot().speculate(run);
+        if touched { None } else { result }
+    }
+
+    pub(super) fn probe_shape_budget<R>(&self, run: impl FnOnce() -> R) -> R {
+        let (result, touched) = self.shape_budget_snapshot().speculate(run);
+        if touched {
+            self.note_host_findings(|findings| findings.used_gradient_shape_budget = true);
+        }
+        result
+    }
+
+    pub(super) fn try_layout_with_shape_budget<R>(&self, run: impl FnOnce() -> (R, bool)) -> R {
+        let budget = self.shape_budget_snapshot();
+        let ((result, keep, work), touched) = budget.speculate(|| {
+            let (result, keep) = run();
+            (result, keep, budget.remaining - self.shape_budget_snapshot().remaining)
+        });
+        if keep && touched {
+            self.charge_gradient_shape_work(work)
+                .expect("only this layout can spend its starting budget");
+        }
+        result
     }
 
     pub(super) fn subtree_may_charge_gradient_shape_work(&self, root: Node) -> bool {
@@ -340,10 +402,21 @@ impl<'arena> LayoutPass<'arena> {
     }
 
     pub(super) fn charge_gradient_shape_work(&self, work: u64) -> Option<()> {
-        let charged = self
-            .remaining_shape_work
-            .fetch_update(Relaxed, Relaxed, |remaining| remaining.checked_sub(work))
-            .is_ok();
+        let budget = std::ptr::from_ref(self.remaining_shape_work).addr();
+        let charged = match SPECULATIVE_SHAPE_BUDGET.get() {
+            Some((mut scope, _)) if scope.budget == budget => {
+                let remaining = scope.remaining.checked_sub(work);
+                if let Some(remaining) = remaining {
+                    scope.remaining = remaining;
+                }
+                SPECULATIVE_SHAPE_BUDGET.set(Some((scope, true)));
+                remaining.is_some()
+            }
+            _ => self
+                .remaining_shape_work
+                .fetch_update(Relaxed, Relaxed, |remaining| remaining.checked_sub(work))
+                .is_ok(),
+        };
         self.note_host_findings(|findings| findings.used_gradient_shape_budget = true);
         charged.then_some(())
     }

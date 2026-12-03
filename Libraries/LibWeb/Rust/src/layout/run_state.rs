@@ -598,17 +598,35 @@ mod tests {
         let pass = LayoutPass::for_test(&arena, &scratch, &findings);
 
         assert_eq!(pass.charge_gradient_shape_work(3), Some(()));
-        let starting_shape_work = pass.remaining_shape_work();
+        let shape_budget = pass.shape_budget_snapshot();
         let check_probe = || {
-            pass.lay_out_discarded_run(starting_shape_work, |probe| {
+            pass.lay_out_discarded_run(shape_budget, |probe| {
                 assert_eq!(probe.charge_gradient_shape_work(6), Some(()));
                 assert_eq!(probe.charge_gradient_shape_work(2), None);
-            })
+            });
         };
         check_probe();
         assert_eq!(pass.charge_gradient_shape_work(7), Some(()));
         check_probe();
         assert_eq!(pass.charge_gradient_shape_work(1), None);
+    }
+
+    #[test]
+    fn speculative_layout_drops_results_even_when_a_charge_failed() {
+        let arena = LayoutNodeArena::new();
+        let scratch = LayoutScratch::default();
+        let findings = HostFindingsSink::default();
+        scratch
+            .remaining_shape_work
+            .store(2, std::sync::atomic::Ordering::Relaxed);
+        let pass = LayoutPass::for_test(&arena, &scratch, &findings);
+
+        let result = pass.speculate_shape_budget(|| {
+            assert_eq!(pass.charge_gradient_shape_work(3), None);
+            Some(42)
+        });
+        assert_eq!(result, None);
+        assert_eq!(pass.charge_gradient_shape_work(2), Some(()));
     }
 
     #[test]
