@@ -178,6 +178,15 @@ fn canonical_alpha_cutoff(cutoff: u8, present: &[u64; 4]) -> Option<u8> {
     (cutoff..=u8::MAX).find(|&alpha| present[usize::from(alpha) / 64] & (1 << (alpha % 64)) != 0)
 }
 
+#[derive(Clone, Copy, Debug)]
+pub struct ImageAlphaLevels([u64; 4]);
+
+impl ImageAlphaLevels {
+    pub fn canonical_cutoff(self, threshold: f64) -> Option<u8> {
+        minimum_alpha(threshold, true).and_then(|cutoff| canonical_alpha_cutoff(cutoff, &self.0))
+    }
+}
+
 struct ImageFrameEntry {
     snapshot: FfiImageFrameSnapshot,
     raw: NonNull<c_void>,
@@ -359,6 +368,32 @@ impl ImageFrameHandle {
         transpose: bool,
         maximum_index_bytes: usize,
     ) -> Option<Arc<AlphaRowIndex>> {
+        self.alpha_row_index_with_limits(threshold, transpose, maximum_index_bytes, None)
+    }
+
+    pub fn alpha_row_index_for_svg(
+        &self,
+        threshold: f64,
+        transpose: bool,
+        remaining: usize,
+        levels: ImageAlphaLevels,
+    ) -> Option<Arc<AlphaRowIndex>> {
+        self.alpha_row_index_with_limits(threshold, transpose, remaining, Some(levels))
+    }
+
+    pub fn alpha_levels(&self) -> ImageAlphaLevels {
+        // SAFETY: The frame retains this immutable pixel storage for the duration of the scan.
+        let pixels = unsafe { ak::slice_from_raw_parts(self.pixels().as_ptr(), self.size_in_bytes()) };
+        ImageAlphaLevels(present_alpha_values(pixels, self.width() as usize, self.pitch()))
+    }
+
+    fn alpha_row_index_with_limits(
+        &self,
+        threshold: f64,
+        transpose: bool,
+        maximum_index_bytes: usize,
+        levels: Option<ImageAlphaLevels>,
+    ) -> Option<Arc<AlphaRowIndex>> {
         extern "C" fn create() -> *mut c_void {
             Box::into_raw(Box::<AlphaRowIndexCache>::default()).cast()
         }
@@ -381,11 +416,9 @@ impl ImageFrameHandle {
             if cutoff == 0 {
                 return Some(cutoff);
             }
-            let present = cache.present_alpha.get_or_insert_with(|| {
-                // SAFETY: The frame retains this immutable pixel storage for the duration of the scan.
-                let pixels = unsafe { ak::slice_from_raw_parts(self.pixels().as_ptr(), self.size_in_bytes()) };
-                present_alpha_values(pixels, self.width() as usize, self.pitch())
-            });
+            let present = cache
+                .present_alpha
+                .get_or_insert_with(|| levels.unwrap_or_else(|| self.alpha_levels()).0);
             canonical_alpha_cutoff(cutoff, present)
         });
         let (rows, columns) = if transpose {

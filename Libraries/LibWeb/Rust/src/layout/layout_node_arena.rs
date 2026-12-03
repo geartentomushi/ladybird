@@ -1307,6 +1307,7 @@ pub(crate) struct LayoutNodeArena {
         NodeSlotId,
         (
             super::commit::FfiSvgShapeRequest,
+            libgfx_rust::image_frame::ImageAlphaLevels,
             Arc<libgfx_rust::image_frame::AlphaRowIndex>,
         ),
     >,
@@ -4996,16 +4997,15 @@ impl LayoutNodeArena {
         &self,
         request: super::commit::FfiSvgShapeRequest,
     ) -> Option<&Arc<libgfx_rust::image_frame::AlphaRowIndex>> {
-        let (completed, index) = self.svg_shape_indexes.get(&request.node)?;
-        (*completed == request).then_some(index)
+        let (completed, levels, index) = self.svg_shape_indexes.get(&request.node)?;
+        (completed.same_raster_and_axis(request)
+            && levels.canonical_cutoff(f64::from_bits(completed.threshold_bits))
+                == levels.canonical_cutoff(f64::from_bits(request.threshold_bits)))
+        .then_some(index)
     }
 
     pub(crate) fn release_replaced_svg_shape_index(&mut self, request: super::commit::FfiSvgShapeRequest) {
-        if self
-            .svg_shape_indexes
-            .get(&request.node)
-            .is_some_and(|(previous, _)| *previous != request)
-        {
+        if self.svg_shape_index(request).is_none() {
             self.svg_shape_indexes.remove(&request.node);
         }
     }
@@ -5013,6 +5013,7 @@ impl LayoutNodeArena {
     pub(crate) fn set_svg_shape_index(
         &mut self,
         request: super::commit::FfiSvgShapeRequest,
+        levels: libgfx_rust::image_frame::ImageAlphaLevels,
         index: Arc<libgfx_rust::image_frame::AlphaRowIndex>,
     ) {
         use crate::painting::{host::FfiLayerImageList, image_content::ImageContent};
@@ -5022,7 +5023,7 @@ impl LayoutNodeArena {
         ) {
             return;
         }
-        self.svg_shape_indexes.insert(request.node, (request, index));
+        self.svg_shape_indexes.insert(request.node, (request, levels, index));
         self.set_needs_layout_update(request.node, true);
     }
 

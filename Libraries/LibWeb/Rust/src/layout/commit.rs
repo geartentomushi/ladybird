@@ -76,6 +76,15 @@ pub struct FfiSvgShapeRequest {
     pub threshold_bits: u64,
 }
 
+impl FfiSvgShapeRequest {
+    pub(crate) fn same_raster_and_axis(self, other: Self) -> bool {
+        Self {
+            threshold_bits: other.threshold_bits,
+            ..self
+        } == other
+    }
+}
+
 /// Host notifications contain no arena borrows. Dispatch them only after the
 /// mutation phase returns, since C++ can reenter Rust to read or update paint state.
 pub(crate) struct CommitNotifications {

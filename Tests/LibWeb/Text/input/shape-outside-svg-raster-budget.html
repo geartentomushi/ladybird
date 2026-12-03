@@ -42,6 +42,9 @@
         const {rasterizations, liveIndexes} = internals.svgShapeImageCounters(a.float);
         println(`Threshold batch: ${rasterizations} rasterization, ${liveIndexes} live indexes`);
 
+        c.float.style.shapeImageThreshold = .9;
+        println(`Equivalent threshold edit: ${c.offset()}, ${internals.svgShapeImageCounters(c.float).rasterizations} rasterization`);
+
         const resizeSvg = `<svg xmlns="http://www.w3.org/2000/svg">
             <style>@media (min-width: 1000px) { .narrow { display: none } }</style>
             <defs><pattern id="stripe" width="16" height="2" patternUnits="userSpaceOnUse">
