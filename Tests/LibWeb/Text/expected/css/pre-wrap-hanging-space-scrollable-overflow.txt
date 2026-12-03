@@ -1,0 +1,7 @@
+soft: 0px scrollable overflow
+forced: 0px scrollable overflow
+visible: 0px scrollable overflow
+vertical: 0px scrollable overflow
+word: 40px scrollable overflow
+editable: 20px scrollable overflow
+hanging space retains geometry: true

@@ -196,6 +196,7 @@ pub struct LineRecord {
     pub fragment_count: u32,
     pub(crate) is_empty: bool,
     pub(crate) horizontal_extent: CssPixels,
+    pub(crate) ink_only_hanging_space: Option<InkOnlyHangingSpace>,
     pub(crate) reusable_atomic_prefix: bool,
     pub inline_length: CssPixels,
     /// The text-indent the line begins with, which its inline length includes.
@@ -218,6 +219,24 @@ pub struct LineRecord {
     pub forced_break: Option<ForcedBreakPosition>,
     pub has_block_level_box: bool,
     pub box_fragment: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct InkOnlyHangingSpace {
+    pub(crate) inner: CssPixels,
+    pub(crate) outer: CssPixels,
+}
+
+impl InkOnlyHangingSpace {
+    fn trim_inline_rect(self, rect: &mut used_values::FfiCssPixelRect) {
+        let end = rect.x + rect.width;
+        if self.inner < self.outer && end > self.inner && end <= self.outer {
+            rect.width = (self.inner - rect.x).max(CssPixels::default());
+        } else if self.outer < self.inner && rect.x < self.inner && rect.x >= self.outer {
+            rect.width = (end - self.inner).max(CssPixels::default());
+            rect.x = self.inner.min(end);
+        }
+    }
 }
 
 impl LineRecord {
@@ -531,6 +550,7 @@ pub struct FragmentRecord {
     pub dom_end_offset_with_trailing_whitespace: usize,
     /// The whitespace the line trimmed off the end of the fragment, which carets and selections still reach.
     pub(crate) trimmed_trailing_whitespace: super::line_box_fragment::TrailingWhitespace,
+    pub(crate) ink_only_hanging_space: CssPixels,
     pub glyph_run: Option<std::sync::Arc<GlyphRunRecord>>,
 }
 
@@ -548,6 +568,7 @@ pub struct InlineBoxPieceRecord {
     pub accumulated_vertical_shift: CssPixels,
     pub present_edges: u8,
     pub is_geometry_only_placeholder: bool,
+    pub(crate) ink_only_hanging_space: CssPixels,
 }
 
 impl InlineBoxPieceRecord {
@@ -618,6 +639,7 @@ impl InlineContent {
                 .expect("fragment count overflowed");
             lines.push(LineRecord {
                 rect: inline_formatting_context::line_rect(line, content_inline_size),
+                ink_only_hanging_space: line.ink_only_hanging_space(arena),
                 first_fragment: (fragment_count - visible_fragment_count) as u32,
                 fragment_count: visible_fragment_count as u32,
                 reusable_atomic_prefix: !line.fragments.is_empty()
@@ -636,6 +658,19 @@ impl InlineContent {
             for mut fragment in line.fragments {
                 if fragment.is_fully_truncated {
                     continue;
+                }
+                if let Some(space) = lines[line_index].ink_only_hanging_space
+                    && fragment.white_space_collapse == crate::css::css_enums::white_space_collapse::PRESERVE
+                    && fragment.trailing_whitespace.inline_size > CssPixels::default()
+                {
+                    let mut rect = used_values::FfiCssPixelRect {
+                        x: fragment.inline_offset,
+                        width: fragment.inline_length,
+                        ..Default::default()
+                    };
+                    space.trim_inline_rect(&mut rect);
+                    fragment.record.ink_only_hanging_space =
+                        (fragment.inline_length - rect.width).min(fragment.trailing_whitespace.inline_size);
                 }
                 fragment.record.glyph_run = fragment.glyphs.take().map(|mut glyph_data| {
                     // OPTIMIZATION: A run merged from several keeps room for more, which the content holds for as
@@ -662,6 +697,15 @@ impl InlineContent {
         let mut pieces = data.inline_box_pieces;
         for piece in &mut pieces {
             assert!((piece.first_fragment_index + piece.fragment_count) as usize <= fragments.len());
+            if let Some(space) = lines[piece.line_index as usize].ink_only_hanging_space
+                && piece
+                    .fragment_indices()
+                    .any(|index| fragments[index as usize].ink_only_hanging_space > CssPixels::default())
+            {
+                let mut rect = piece.border_box_rect;
+                space.trim_inline_rect(&mut rect);
+                piece.ink_only_hanging_space = piece.border_box_rect.width - rect.width;
+            }
             piece.border_box_rect.x += piece.relpos_delta.x;
             piece.border_box_rect.y += piece.relpos_delta.y;
             piece.baseline += piece.relpos_delta.y;
@@ -887,6 +931,10 @@ impl InlineContent {
             line.block_start += offset.y;
             line.block_end += offset.y;
             line.next_line_block_offset += offset.y;
+            if let Some(space) = &mut line.ink_only_hanging_space {
+                space.inner += offset.x;
+                space.outer += offset.x;
+            }
             line
         }));
         self.elided_content_rects
@@ -1211,6 +1259,40 @@ impl<'content> PhysicalPlane<'content> {
         let mut rect = piece.border_box_rect;
         rect.y = self.block_offset_in_line(piece.line_index, rect.y, rect.height);
         self.rect(rect)
+    }
+
+    pub(crate) fn scrollable_line_rect(&self, line: &LineRecord) -> CssPixelRect {
+        let mut rect = line.rect;
+        if let Some(space) = line.ink_only_hanging_space {
+            space.trim_inline_rect(&mut rect);
+        }
+        self.rect(rect)
+    }
+
+    pub(crate) fn scrollable_fragment_rect(&self, fragment: &FragmentRecord) -> CssPixelRect {
+        if fragment.ink_only_hanging_space == CssPixels::default() {
+            return self.fragment_rect(fragment);
+        }
+        let mut fragment = fragment.clone();
+        let line = &self.content.lines[fragment.line_index as usize];
+        if line.direction == crate::css::css_enums::direction::RTL {
+            fragment.inline_offset += fragment.ink_only_hanging_space;
+        }
+        fragment.inline_length -= fragment.ink_only_hanging_space;
+        self.fragment_rect(&fragment)
+    }
+
+    pub(crate) fn scrollable_piece_border_box_rect(&self, piece: &InlineBoxPieceRecord) -> CssPixelRect {
+        if piece.ink_only_hanging_space == CssPixels::default() {
+            return self.piece_border_box_rect(piece);
+        }
+        let mut piece = piece.clone();
+        let line = &self.content.lines[piece.line_index as usize];
+        if line.direction == crate::css::css_enums::direction::RTL {
+            piece.border_box_rect.x += piece.ink_only_hanging_space;
+        }
+        piece.border_box_rect.width -= piece.ink_only_hanging_space;
+        self.piece_border_box_rect(&piece)
     }
 }
 

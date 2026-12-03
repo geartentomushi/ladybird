@@ -169,6 +169,7 @@ impl LineBoxFragmentData {
             dom_start_offset_in_node: 0,
             dom_end_offset_in_node: 0,
             dom_end_offset_with_trailing_whitespace: 0,
+            ink_only_hanging_space: CssPixels::default(),
             trimmed_trailing_whitespace: TrailingWhitespace::default(),
             glyph_run: None,
         };
