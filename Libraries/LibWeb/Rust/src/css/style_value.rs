@@ -44,6 +44,7 @@ fn synthetic_component(kind: ParserTokenKind) -> ComponentValue {
         closing_source_length: 0,
         start_position: SourcePosition::default(),
         end_position: SourcePosition::default(),
+        substituted_whitespace: false,
     }
 }
 
@@ -2531,7 +2532,11 @@ impl UnresolvedPayload {
 
     /// The components of the value, tokenized from its text for this read.
     pub(crate) fn components(&self) -> ComponentValueList {
-        components_of_text(self.source_text(), self.facts.comments()).unwrap_or_default()
+        let mut components = components_of_text(self.source_text(), self.facts.comments()).unwrap_or_default();
+        if self.facts.comments() == crate::css::css_tokenizer::Comments::Separating {
+            components.mark_substituted_whitespace();
+        }
+        components
     }
 
     /// What the text holds.

@@ -226,6 +226,7 @@ impl<'a, U: Unit> Stream<'a, U> {
             closing_source_length: 0,
             start_position: SourcePosition::default(),
             end_position: SourcePosition::default(),
+            substituted_whitespace: false,
         }
     }
 
@@ -335,6 +336,7 @@ impl<'a, U: Unit> Stream<'a, U> {
             closing_source_length,
             start_position: SourcePosition::default(),
             end_position: SourcePosition::default(),
+            substituted_whitespace: false,
         })
     }
 

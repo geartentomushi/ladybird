@@ -1,2 +1,2 @@
 exact substituted whitespace: yes / 10px
-collapsed substituted whitespace: no / 20px
+collapsed substituted whitespace: yes / 10px

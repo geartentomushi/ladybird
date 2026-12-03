@@ -3653,10 +3653,16 @@ fn substitute_tokens<'a>(
     let mut output = Vec::new();
     let mut token_count = values.token_count;
     let mut is_cyclic = false;
+    let mut after_substitution = false;
     for value in values.iter() {
         let (name, contents) = match &value.kind {
             ComponentKind::Token(_) => {
-                output.push(value.clone());
+                let mut value = value.clone();
+                if value.is_whitespace() && after_substitution {
+                    value.substituted_whitespace = true;
+                }
+                after_substitution = false;
+                output.push(value);
                 continue;
             }
             ComponentKind::Function { name, values } => (Some(name.as_ref()), values),
@@ -3708,7 +3714,7 @@ fn substitute_tokens<'a>(
         {
             context.uses_attr_tainted_url = true;
         }
-        let resolved = match resolved {
+        let mut resolved = match resolved {
             TokenResolution::Resolved(resolved) => resolved,
             TokenResolution::Invalid => return TokenResolution::Invalid,
             TokenResolution::Cyclic => {
@@ -3717,6 +3723,10 @@ fn substitute_tokens<'a>(
             }
             TokenResolution::NotHandled => return TokenResolution::NotHandled,
         };
+        after_substitution = substitutes;
+        if substitutes {
+            resolved.mark_substituted_whitespace();
+        }
         let resolved_start = usize::from(
             substitutes
                 && output.last().is_some_and(ComponentValue::is_whitespace)
@@ -3724,6 +3734,11 @@ fn substitute_tokens<'a>(
         );
         token_count += resolved.token_count - resolved_start;
         if substitutes {
+            if (resolved.is_empty() || resolved_start != 0)
+                && let Some(previous) = output.last_mut().filter(|value| value.is_whitespace())
+            {
+                previous.substituted_whitespace = true;
+            }
             output.extend(resolved.into_vec().into_iter().skip(resolved_start));
         } else {
             token_count += 2;
