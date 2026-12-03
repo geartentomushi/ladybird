@@ -114,7 +114,7 @@ void BitmapDecodedImageData::schedule_discard_of_idle_frames(AK::Duration delay)
     if (timer->is_active() && s_next_discard_of_idle_frames <= deadline)
         return;
     s_next_discard_of_idle_frames = deadline;
-    timer->start(delay);
+    timer->restart(delay);
 }
 
 void BitmapDecodedImageData::discard_idle_frames()
