@@ -229,6 +229,10 @@ impl<'arena> LayoutPass<'arena> {
         self.arena
     }
 
+    pub(super) fn raster_shape_cache(&self) -> &super::float_shape::RasterShapeCache {
+        &self.scratch.raster_shape_cache
+    }
+
     /// Lays out `run`, whose result is discarded, with this pass as that run sees it: it reads no memoized layout from
     /// before it and keeps none, so that it computes everything afresh and leaves nothing for the runs after it. It
     /// measures intrinsic sizes into caches of its own, which start empty and are dropped when it returns.

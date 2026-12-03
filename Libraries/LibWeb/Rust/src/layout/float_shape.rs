@@ -20,8 +20,9 @@ use crate::painting::visual_context::node_values::{border_radius_pair, border_ra
 use libgfx_rust::WindingRule;
 use libgfx_rust::image_frame::ImageFrameHandle;
 use libgfx_rust::path::{Path, PathProjection};
+use std::collections::HashMap;
 use std::mem::size_of;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, OnceLock};
 
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Shape {
@@ -185,6 +186,74 @@ mod tests {
     use crate::heap_size::HeapSizer;
 
     #[test]
+    fn identical_raster_shapes_resolve_once_per_layout_pass() {
+        let mut cache = RasterShapeCache::default();
+        let key = RasterShapeKey {
+            image_id: 1,
+            threshold: 0.0f64.to_bits(),
+            content_size: [4096, 1024],
+            margin_box: [0, 0, 4096, 1024],
+            shape_margin: 0,
+            writing_mode: geometry::Frame::PHYSICAL.writing_mode(),
+        };
+        let mut resolutions = 0;
+        let mut resolve = || {
+            resolutions += 1;
+            Shape {
+                bounds: CssPixelRect::default(),
+                contour: Some(Arc::new(Contour::Rounded {
+                    rect_from_bounds: CssPixelRect::default(),
+                    radii: BorderRadii::default(),
+                })),
+            }
+        };
+        let first = cache.get_or_resolve(key, &mut resolve);
+        for _ in 1..1000 {
+            let shared = cache.get_or_resolve(key, || panic!("identical floats must share the contour"));
+            assert!(Arc::ptr_eq(
+                first.contour.as_ref().unwrap(),
+                shared.contour.as_ref().unwrap()
+            ));
+        }
+        for distinct in [
+            RasterShapeKey { image_id: 2, ..key },
+            RasterShapeKey {
+                threshold: 0.5f64.to_bits(),
+                ..key
+            },
+            RasterShapeKey {
+                content_size: [8192, 1024],
+                ..key
+            },
+            RasterShapeKey {
+                margin_box: [-64, 0, 4096, 1024],
+                ..key
+            },
+            RasterShapeKey {
+                shape_margin: 64,
+                ..key
+            },
+            RasterShapeKey {
+                writing_mode: key.writing_mode + 1,
+                ..key
+            },
+        ] {
+            let other = cache.get_or_resolve(distinct, &mut resolve);
+            assert!(!Arc::ptr_eq(
+                first.contour.as_ref().unwrap(),
+                other.contour.as_ref().unwrap()
+            ));
+        }
+        cache.clear();
+        let next_pass = cache.get_or_resolve(key, &mut resolve);
+        assert!(!Arc::ptr_eq(
+            first.contour.as_ref().unwrap(),
+            next_pass.contour.as_ref().unwrap()
+        ));
+        assert_eq!(resolutions, 8);
+    }
+
+    #[test]
     fn raster_row_extrema_match_projecting_each_run() {
         let runs = [[0.0, 2.0], [3.0, 4.0], [6.0, 7.0], [9.0, 10.0], [12.0, 14.0]];
         let mut original = Path::default();
@@ -294,17 +363,67 @@ impl RasterRow {
     }
 }
 
-pub(super) fn resolve_raster_shape(
+#[derive(Clone, Copy, Eq, Hash, PartialEq)]
+struct RasterShapeKey {
+    image_id: u64,
+    threshold: u64,
+    content_size: [i32; 2],
+    margin_box: [i32; 4],
+    shape_margin: i32,
+    writing_mode: u8,
+}
+
+#[derive(Default)]
+pub(super) struct RasterShapeCache {
+    shapes: Mutex<HashMap<RasterShapeKey, Arc<OnceLock<Shape>>>>,
+}
+
+impl RasterShapeCache {
+    pub(super) fn clear(&mut self) {
+        *self = Self::default();
+    }
+
+    fn get_or_resolve(&self, key: RasterShapeKey, resolve: impl FnOnce() -> Shape) -> Shape {
+        let entry = self.shapes.lock().unwrap().entry(key).or_default().clone();
+        entry.get_or_init(resolve).clone()
+    }
+
+    pub(super) fn resolve(
+        &self,
+        image: &ImageFrameHandle,
+        threshold: f64,
+        shape_margin: CssPixels,
+        metrics: &impl BoxMetricCells,
+        margin_box: CssPixelRect,
+        frame: geometry::Frame,
+    ) -> Shape {
+        let content_size = [metrics.content_inline_size(), metrics.content_block_size()];
+        let key = RasterShapeKey {
+            // EXIF orientation is applied to the decoded pixels and therefore part of their identity.
+            image_id: image.id(),
+            threshold: threshold.to_bits(),
+            content_size: content_size.map(CssPixels::raw_value),
+            margin_box: [margin_box.x, margin_box.y, margin_box.width, margin_box.height].map(CssPixels::raw_value),
+            shape_margin: shape_margin.raw_value(),
+            writing_mode: frame.writing_mode(),
+        };
+        self.get_or_resolve(key, || {
+            resolve_raster_shape(image, threshold, shape_margin, content_size, margin_box, frame)
+        })
+    }
+}
+
+fn resolve_raster_shape(
     image: &ImageFrameHandle,
     threshold: f64,
     shape_margin: CssPixels,
-    metrics: &impl BoxMetricCells,
+    content_size: [CssPixels; 2],
     margin_box: CssPixelRect,
     frame: geometry::Frame,
 ) -> Shape {
     let mut path = Path::default();
     let mut retry_boundaries = Vec::new();
-    let [inline, block] = [metrics.content_inline_size(), metrics.content_block_size()].map(CssPixels::to_double);
+    let [inline, block] = content_size.map(CssPixels::to_double);
     if inline > 0.0 && block > 0.0 && margin_box.width >= CssPixels::default() {
         let transpose = frame.is_transposed();
         let [columns, rows] = if transpose {
