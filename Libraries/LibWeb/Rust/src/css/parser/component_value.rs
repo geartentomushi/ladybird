@@ -380,6 +380,12 @@ fn serialize_component(sink: &mut TextSink, value: &ComponentValue, mode: Compon
     {
         return append_original_source(sink, &value.original_source_text);
     }
+    if matches!(mode, ComponentSerializationMode::Retokenize)
+        && value.is_whitespace()
+        && append_original_source(sink, &value.original_source_text)
+    {
+        return true;
+    }
 
     match &value.kind {
         ComponentKind::Token(kind) => serialize_token(sink, kind),

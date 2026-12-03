@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<style>
+    #container { --original: a   b; --copied: var(--original); }
+    #target {
+        width: if(style(--copied: a   b): 10px; else: 20px);
+        height: if(style(--copied: a b): 10px; else: 20px);
+    }
+    @container style(--copied: a   b) {
+        #target { --exact: yes; }
+    }
+    @container style(--copied: a b) {
+        #target { --collapsed: yes; }
+    }
+</style>
+<div id="container"><div id="target"></div></div>
+<script>
+    test(() => {
+        const style = getComputedStyle(document.getElementById("target"));
+        println(`exact substituted whitespace: ${style.getPropertyValue("--exact") || "no"} / ${style.width}`);
+        println(`collapsed substituted whitespace: ${style.getPropertyValue("--collapsed") || "no"} / ${style.height}`);
+    });
+</script>
