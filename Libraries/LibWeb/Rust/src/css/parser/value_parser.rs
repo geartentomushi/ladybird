@@ -15,8 +15,8 @@ use crate::css::css_enums::{
 use crate::css::css_pixels::CssPixels;
 use crate::css::css_string::{CssString, CssStringList};
 use crate::css::css_tokenizer::{
-    CssNumberType, ParserTokenKind, TokenizerInput, tokenize_for_parser, tokenize_for_parser_without_source,
-    trim_component_value_boundary_whitespace,
+    CssNumberType, ParserTokenKind, TokenizerInput, source_with_empty_comments, tokenize_for_parser,
+    tokenize_for_parser_without_source, trim_component_value_boundary_whitespace,
 };
 use crate::css::display::FfiDisplay;
 use crate::css::ffi_support::FfiUtf16View;
@@ -6562,7 +6562,17 @@ pub(crate) fn parse_css_value_with_utf16_source(
     if collect_arbitrary_substitution_function_presence(values, &mut substitution_presence).is_err() {
         return ParseOutcome::Invalid;
     }
-    if property_id == property_id::CUSTOM || substitution_presence.if_ {
+    if property_id == property_id::CUSTOM {
+        return parse_css_value_after_substitution_scan(context, property_id, values, source, substitution_presence);
+    }
+    if substitution_presence.if_ {
+        let compact_source;
+        let source = if source.windows(2).any(|pair| pair == [u16::from(b'/'), u16::from(b'*')]) {
+            compact_source = source_with_empty_comments(source);
+            &compact_source
+        } else {
+            source
+        };
         return parse_css_value_after_substitution_scan(context, property_id, values, source, substitution_presence);
     }
     if substitution_presence.has_any() {
@@ -8179,6 +8189,27 @@ mod tests {
         let unresolved_payload: &crate::css::style_value::UnresolvedPayload = unresolved_payload;
         let source_text = unresolved_payload.source_text();
         assert_eq!(retained_utf16(source_text), utf16("attr( foo )"));
+    }
+
+    #[test]
+    fn longhand_if_source_preserves_spelling_without_retaining_comment_bodies() {
+        let source = utf16(&format!(
+            "if(style(--x: 100.00/*{}*/): \"/*literal*/\"; else: none)",
+            "comment".repeat(256),
+        ));
+        let values = consume_a_list_of_component_values(tokenize_for_parser(&source)).unwrap();
+        let ParseOutcome::Parsed(value) =
+            parse_css_value_with_utf16_source(&context(), property_id::CONTENT, &values, &source)
+        else {
+            panic!("if() should parse");
+        };
+        let StyleValueData::Unresolved(unresolved) = &*value else {
+            panic!("if() should remain unresolved");
+        };
+        assert_eq!(
+            retained_utf16(unresolved.source_text()),
+            utf16("if(style(--x: 100.00/**/): \"/*literal*/\"; else: none)"),
+        );
     }
 
     #[test]

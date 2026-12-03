@@ -948,6 +948,22 @@ where
     Tokenizer::new(filtered_input.as_input()).tokenize(callback);
 }
 
+pub(crate) fn source_with_empty_comments(source: &[u16]) -> Vec<u16> {
+    let mut output = Vec::new();
+    tokenize(source.into(), |token, input| {
+        if matches!(token.token_type, TokenType::EndOfFile) {
+            return;
+        }
+        let start = token.original_source_range.start;
+        if matches!(token.token_type, TokenType::Whitespace) && input.code_unit_at(start) == u16::from(b'/') {
+            output.extend(b"/**/".iter().copied().map(u16::from));
+        } else {
+            input.slice(token.original_source_range.clone()).append_to(&mut output);
+        }
+    });
+    output
+}
+
 pub(crate) fn trim_component_value_boundary_whitespace(source: &[u16]) -> &[u16] {
     let source = trim_ascii_whitespace_start(source);
     let is_ascii_whitespace = |unit: &u16| matches!(*unit, 0x09 | 0x0a | 0x0c | 0x0d | 0x20);
