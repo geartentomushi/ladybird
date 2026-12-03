@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<style>
+    html { font-size: 100px; }
+    body { margin: 0; font-size: 20px; line-height: 24px; }
+    g { content-visibility: auto; }
+</style>
+<svg width="200" height="4000">
+    <g id="group">
+        <text id="text" x="10" y="30rem" font-size="20px">Text</text>
+    </g>
+</svg>
+<script>
+    async function settleRendering() {
+        for (let i = 0; i < 4; ++i)
+            await animationFrame();
+    }
+
+    asyncTest(async done => {
+        let skipped;
+        document.getElementById("group").addEventListener("contentvisibilityautostatechange", event => skipped = event.skipped);
+        await settleRendering();
+        const initiallySkipped = skipped;
+
+        document.documentElement.style.fontSize = "2px";
+        await settleRendering();
+        const skippedAfterFontChange = skipped;
+        const bounds = document.getElementById("text").getBoundingClientRect();
+        println(`Initially skipped: ${initiallySkipped}`);
+        println(`Skipped after root font change: ${skippedAfterFontChange}`);
+        println(`Text in view: ${bounds.height > 0 && bounds.top >= 0 && bounds.bottom <= innerHeight}`);
+        done();
+    });
+</script>

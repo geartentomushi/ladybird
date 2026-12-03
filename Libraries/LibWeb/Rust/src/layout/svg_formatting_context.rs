@@ -466,6 +466,7 @@ pub(crate) struct SvgGroupBoundsBasis {
     viewport_size: FfiCssPixelSize,
     viewport_user_rect: FloatRect,
     initial_containing_block_size: FfiCssPixelSize,
+    root_font_metrics: crate::css::style_compute::FfiFontMetrics,
 }
 
 #[derive(Clone, Copy)]
@@ -4104,6 +4105,9 @@ impl<'pass> SvgFormattingContext<'pass> {
                         width: self.run.pass.initial_containing_block_inline_size,
                         height: self.run.pass.initial_containing_block_block_size,
                     },
+                    root_font_metrics: font_metrics_for_length_resolution(
+                        document_element_style(&self.run.pass, container).unwrap_or(style),
+                    ),
                 };
                 let mut update = SvgGroupBoundsUpdate::Measure(basis);
                 if object_bounding_box.is_none()
