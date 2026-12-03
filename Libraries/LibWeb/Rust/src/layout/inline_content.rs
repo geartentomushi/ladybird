@@ -1084,7 +1084,7 @@ impl InlineContent {
             line.rect = to_physical(line.rect);
             line.writing_mode = writing_mode;
         }
-        for (_, rect) in content.elided_content_rects.iter_mut() {
+        for (_, rect) in &mut content.elided_content_rects {
             *rect = to_physical(*rect);
         }
         if let Some(rect) = content.lines_after_clamp_point_rect.as_deref_mut() {
