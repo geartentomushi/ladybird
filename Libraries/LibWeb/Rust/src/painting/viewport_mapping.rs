@@ -123,6 +123,21 @@ impl<'a> ViewportMapping<'a> {
         let Some(transforms) = &self.transforms else {
             return rect;
         };
+        let mapped = Self::map_rect_to_viewport(transforms, spatial, rect, space);
+        CssPixelRect {
+            x: CssPixels::nearest_value_for_f32(mapped.x),
+            y: CssPixels::nearest_value_for_f32(mapped.y),
+            width: CssPixels::nearest_value_for_f32(mapped.width),
+            height: CssPixels::nearest_value_for_f32(mapped.height),
+        }
+    }
+
+    fn map_rect_to_viewport(
+        transforms: &Transforms<'_>,
+        spatial: SpatialNodeIndex,
+        rect: CssPixelRect,
+        space: ViewportSpace,
+    ) -> FloatRect {
         let pixel_ratio = transforms.device_pixels_per_css_pixel;
         let device_rect = FloatRect {
             x: rect.x.to_float() * pixel_ratio,
@@ -134,12 +149,62 @@ impl<'a> ViewportMapping<'a> {
             .world_transforms
             .transform_rect_to_viewport(spatial, device_rect, space.into());
         let inverse_pixel_ratio = 1.0 / pixel_ratio;
-        CssPixelRect {
-            x: CssPixels::nearest_value_for_f32(mapped.x * inverse_pixel_ratio),
-            y: CssPixels::nearest_value_for_f32(mapped.y * inverse_pixel_ratio),
-            width: CssPixels::nearest_value_for_f32(mapped.width * inverse_pixel_ratio),
-            height: CssPixels::nearest_value_for_f32(mapped.height * inverse_pixel_ratio),
+        FloatRect {
+            x: mapped.x * inverse_pixel_ratio,
+            y: mapped.y * inverse_pixel_ratio,
+            width: mapped.width * inverse_pixel_ratio,
+            height: mapped.height * inverse_pixel_ratio,
         }
+    }
+
+    pub(crate) fn inherits_overflow_clip(
+        &self,
+        arena: &impl PaintRead,
+        node: NodeSlotId,
+        ancestor: NodeSlotId,
+    ) -> bool {
+        let Some(transforms) = &self.transforms else {
+            return false;
+        };
+        let node = arena.paintable_data(node);
+        let ancestor = arena.paintable_data(ancestor);
+        if !node.has_accumulated_visual_context || !ancestor.has_accumulated_visual_context {
+            return false;
+        }
+        let overflow_clip = ancestor.accumulated_visual_context_for_descendants.clip;
+        overflow_clip != ancestor.accumulated_visual_context.clip
+            && transforms
+                .tree
+                .clip_chain_from(node.accumulated_visual_context.clip)
+                .any(|clip| clip == overflow_clip)
+    }
+
+    pub(crate) fn intersect_with_overflow_clip(
+        &self,
+        arena: &impl PaintRead,
+        node: NodeSlotId,
+        clip: CssPixelRect,
+        viewport_rect: CssPixelRect,
+    ) -> Option<CssPixelRect> {
+        let (left, top, right, bottom) = if let Some(transforms) = &self.transforms {
+            let spatial = arena.paintable_data(node).accumulated_visual_context.spatial;
+            let clip = Self::map_rect_to_viewport(transforms, spatial, clip, ViewportSpace::LayoutViewport);
+            // Convert the edges independently: a transformed clip can be wider than a CSS-pixel rect can represent.
+            let css_pixels = CssPixels::nearest_value_for_f32;
+            (
+                css_pixels(clip.x),
+                css_pixels(clip.y),
+                css_pixels(clip.right()),
+                css_pixels(clip.bottom()),
+            )
+        } else {
+            (clip.left(), clip.top(), clip.right(), clip.bottom())
+        };
+        let left = left.max(viewport_rect.left());
+        let top = top.max(viewport_rect.top());
+        let right = right.min(viewport_rect.right());
+        let bottom = bottom.min(viewport_rect.bottom());
+        (left <= right && top <= bottom).then(|| CssPixelRect::new(left, top, right - left, bottom - top))
     }
 
     /// The rect `node` clips its content to, in the viewport: its overflow clip and the bounding box of its clip-path.

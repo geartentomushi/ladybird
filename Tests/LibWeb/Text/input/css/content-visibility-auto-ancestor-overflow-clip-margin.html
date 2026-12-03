@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<style>
+    body { margin: 0; }
+    .clipper {
+        position: relative;
+        width: 50px;
+        height: 50px;
+        overflow: clip;
+        overflow-clip-margin: 100px;
+    }
+    .auto {
+        position: absolute;
+        width: 50px;
+        height: 50px;
+        content-visibility: auto;
+    }
+    #inside { top: 70px; }
+    #outside { top: 170px; }
+    #visible-child { width: 50px; height: 50px; background: green; }
+</style>
+<div class="clipper">
+    <div class="auto" id="inside"><div id="visible-child"></div></div>
+    <div class="auto" id="outside"><div>Clipped</div></div>
+</div>
+<script>
+    asyncTest(async done => {
+        const statesInside = [];
+        const statesOutside = [];
+        inside.addEventListener("contentvisibilityautostatechange", event => statesInside.push(event.skipped));
+        outside.addEventListener("contentvisibilityautostatechange", event => statesOutside.push(event.skipped));
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        println(`Inside the clip margin skipped: ${statesInside.join(", ")}`);
+        println(`Outside the clip margin skipped: ${statesOutside.join(", ")}`);
+        println(`Hit inside the clip margin: ${document.elementFromPoint(10, 90)?.id}`);
+        done();
+    });
+</script>

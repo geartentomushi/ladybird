@@ -94,6 +94,36 @@ pub extern "C" fn layout_script_content_visibility_proximity_rect(
     });
 }
 
+#[unsafe(no_mangle)]
+pub extern "C" fn layout_script_clip_to_ancestor_overflow(
+    host: &DocumentHost,
+    layout_node: NodeSlotId,
+    ancestor: NodeSlotId,
+    viewport_mapping: FfiViewportMapping<'_>,
+    visible_rect: &mut FfiCssPixelRect,
+) -> bool {
+    let viewport_mapping = viewport_mapping.resolve();
+    read_rows(host, |arena| {
+        if !arena.paintable_row_is_populated(layout_node) || !arena.paintable_row_is_populated(ancestor) {
+            return true;
+        }
+        let mapping = viewport_mapping.mapping();
+        if !mapping.inherits_overflow_clip(arena, layout_node, ancestor) {
+            return true;
+        }
+        let Some(clip_rect) = crate::painting::visual_context::node_values::overflow_clip_rect(arena, ancestor) else {
+            return true;
+        };
+        let Some(intersection) =
+            mapping.intersect_with_overflow_clip(arena, ancestor, clip_rect, (*visible_rect).into())
+        else {
+            return false;
+        };
+        *visible_rect = intersection.into();
+        true
+    })
+}
+
 /// # Safety
 ///
 /// A supplied callback must be sound to call with `context`.

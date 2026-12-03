@@ -5482,23 +5482,9 @@ void Element::determine_proximity_to_the_viewport(Layout::BegunRead const& read)
     for (auto* ancestor = flat_tree_parent_element(); ancestor; ancestor = ancestor->flat_tree_parent_element()) {
         bool const is_top_layer_boundary = ancestor->rendered_in_top_layer();
         auto const* ancestor_layout = ancestor->unsafe_layout_node(read);
-        if (ancestor_layout && ancestor->has_style()) {
-            if (auto reset_bits = ancestor->style_reset_bits(); reset_bits.has_value()) {
-                bool clips_x = CSS::overflow_x_from_reset_bits(*reset_bits) != CSS::Overflow::Visible;
-                bool clips_y = CSS::overflow_y_from_reset_bits(*reset_bits) != CSS::Overflow::Visible;
-                if (clips_x || clips_y) {
-                    auto ancestor_rect = Painting::bounding_client_rect(*ancestor_layout, mapping);
-                    auto left = clips_x ? max(visible_rect.left(), ancestor_rect.left()) : visible_rect.left();
-                    auto right = clips_x ? min(visible_rect.right(), ancestor_rect.right()) : visible_rect.right();
-                    auto top = clips_y ? max(visible_rect.top(), ancestor_rect.top()) : visible_rect.top();
-                    auto bottom = clips_y ? min(visible_rect.bottom(), ancestor_rect.bottom()) : visible_rect.bottom();
-                    if ((clips_x && left > right) || (clips_y && top > bottom)) {
-                        clipped_out = true;
-                        break;
-                    }
-                    visible_rect = CSSPixelRect { left, top, right - left, bottom - top };
-                }
-            }
+        if (ancestor_layout && !Painting::clip_to_ancestor_overflow(*layout_node, *ancestor_layout, mapping, visible_rect)) {
+            clipped_out = true;
+            break;
         }
         if (is_top_layer_boundary)
             break;

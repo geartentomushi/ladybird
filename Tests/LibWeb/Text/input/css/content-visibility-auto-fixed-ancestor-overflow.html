@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<style>
+    body { margin: 0; }
+    .clipper { width: 100px; height: 100px; overflow: hidden; border: 40px solid grey; }
+    .auto { position: fixed; left: 10px; top: 10px; width: 15px; height: 15px; content-visibility: auto; }
+    #child { width: 100%; height: 100%; background: green; }
+</style>
+<div class="clipper"><div class="auto" id="auto"><div id="child"></div></div></div>
+<script>
+    asyncTest(async done => {
+        const states = [];
+        auto.addEventListener("contentvisibilityautostatechange", event => states.push(event.skipped));
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        println(`Skipped: ${states.join(", ")}`);
+        println(`Hit: ${document.elementFromPoint(15, 15)?.id}`);
+        done();
+    });
+</script>

@@ -268,6 +268,11 @@ Status tags:
 - **Why it existed**: The viewport proximity check used the size of the container's box and ignored how far it allowed its contents to paint.
 - **Fix**: Check the same overflow clip edge that painting uses, including the margin, when deciding whether to skip a paint-contained box's contents.
 
+### [PR #95](https://github.com/geartentomushi/ladybird/pull/95) — Keep content visible inside an ancestor's overflow clip margin *(Active)*
+- **Issue**: A box using `content-visibility: auto` could disappear even when it was visible inside an ancestor's overflow clip margin.
+- **Why it existed**: The visibility check treated the ancestor's own bounds as its clip and ignored the extra space where it let content paint.
+- **Fix**: Check the ancestor's actual overflow clip, including its margin, before skipping the box's contents.
+
 ### [PR #73](https://github.com/geartentomushi/ladybird/pull/73) — Force layout for CSSOM/scroll/`<img>` APIs and preserve scroll offsets in skipped `content-visibility` subtrees *(Active)*
 - **Issue**: `clientWidth`/`clientHeight`, `scrollLeft`/`scrollTop`/`scrollWidth`/`scrollHeight`/`scroll()`, `getComputedStyle()` for layout-dependent properties, and `<img>` `x`/`y`/`width`/`height` returned `0` or unresolved values inside skipped `content-visibility` subtrees, and hiding a scroll container with `content-visibility: hidden` reset its scroll offset to `0` when shown again.
 - **Why it existed**: Those geometry/CSSOM entry points did not force layout through skipped `content-visibility` ancestors or self, and `update_scrollable_overflow()` clamped stored scroll offsets to `0` while descendants were skipped.
