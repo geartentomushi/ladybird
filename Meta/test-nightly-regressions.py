@@ -216,6 +216,15 @@ class NightlyRegressionsTest(unittest.TestCase):
                 else:
                     self.assertFalse(unconfirmed)
 
+    def test_known_flaky_wpt_timeout_can_confirm_a_crash_on_rerun(self):
+        test = json.dumps(["", "/webrtc/RTCPeerConnection-explicit-rollback-iceGatheringState.html"])
+        candidates = [{"test": test, "before": "OK", "after": "TIMEOUT"}]
+        reruns = {"candidate": ["CRASH"] * 3, "baseline": ["OK"] * 3}
+        evidence = {"baseline": True, "results": {test: {"reruns": reruns}}}
+        confirmed, unconfirmed = classify_wpt_confirmation(candidates, evidence)
+        self.assertEqual(confirmed, [{**candidates[0], "confirmation": "confirmed", "reruns": reruns}])
+        self.assertFalse(unconfirmed)
+
     def test_capped_wpt_candidates_roll_forward_past_dismissed_failures(self):
         results = {"wpt": "success"}
         baseline, capped, next_night = (self.root / name for name in ("baseline", "capped", "next"))

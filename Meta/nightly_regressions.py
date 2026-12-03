@@ -234,7 +234,13 @@ def classify_wpt_reruns(entry: dict, attempts: dict, baseline: Optional[bool], r
     finding = {**entry, "reruns": attempts}
     if entry.get("carried") and baseline is False:
         finding["baseline_unavailable"] = True
-    if not subsuite and not subtests and entry["after"] == "TIMEOUT" and test_id in WPT_KNOWN_FLAKY_FILE_TIMEOUTS:
+    if (
+        not subsuite
+        and not subtests
+        and entry["after"] == "TIMEOUT"
+        and test_id in WPT_KNOWN_FLAKY_FILE_TIMEOUTS
+        and all(status in ("OK", "TIMEOUT") for status in after)
+    ):
         finding.update(confirmation="flaky", reason="known intermittent file timeout")
     elif any(status in passing for status in after):
         finding["confirmation"] = "flaky"
