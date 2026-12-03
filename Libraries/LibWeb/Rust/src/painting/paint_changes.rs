@@ -53,7 +53,6 @@ pub(crate) struct SvgShapeIndexes {
 
 impl SvgShapeIndexes {
     fn begin_batch(&mut self) {
-        self.rejected.clear();
         self.identities.clear();
         self.live_bytes = 0;
         self.indexes.retain(|_, index| {
@@ -65,6 +64,10 @@ impl SvgShapeIndexes {
         });
         let retained: FastSet<_> = self.indexes.keys().map(|&(key, _, _)| key).collect();
         self.levels.retain(|key, _| retained.contains(key));
+    }
+
+    pub(super) fn forget_rejections(&mut self) {
+        self.rejected.clear();
     }
 
     fn allocation_bytes(index: &AlphaRowIndex) -> usize {

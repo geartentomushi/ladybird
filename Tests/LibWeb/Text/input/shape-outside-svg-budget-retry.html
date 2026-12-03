@@ -35,8 +35,15 @@
         });
         println(`While both indexes would exceed the budget: ${blocker.offset()}, ${rejected.offset()}`);
 
+        const rasterizations = internals.svgShapeImageCounters(rejected.float).rasterizations;
+        const unchanged = makeFloat(.25);
+        const unchangedOffset = unchanged.offset();
+        const additionalRasterizations = internals.svgShapeImageCounters(unchanged.float).rasterizations - rasterizations;
+        println(`Same contour at unchanged budget: ${unchangedOffset}, ${additionalRasterizations} new rasterizations`);
+
         blocker.section.remove();
         rejected.section.remove();
+        unchanged.section.remove();
         const retried = makeFloat(.25);
         await waitForCondition(() => retried.offset() === 16);
         println(`Same contour after the blocker is removed: ${retried.offset()}`);
