@@ -6,5 +6,6 @@ Combined: normal box 80px, 1lh 80px
 Adjusted: normal box 35px, 1lh 35px
 Missing, Combined: normal box 80px, 1lh 80px
 SpaceOnly, Combined: normal box 80px, 1lh 20px
+Fractional: normal box 11px, 1lh 11px
 1rlh: 80px
 1lh style query: match

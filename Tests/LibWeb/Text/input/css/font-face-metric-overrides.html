@@ -47,6 +47,13 @@
         descent-override: 20%;
         line-gap-override: 0%;
     }
+    @font-face {
+        font-family: Fractional;
+        src: url("../wpt-import/fonts/Ahem.ttf");
+        ascent-override: 33%;
+        descent-override: 17%;
+        line-gap-override: 11%;
+    }
     body { font: 16px sans-serif; }
     .sample { font-size: 20px; line-height: normal; }
     .unit { height: 1lh; }
@@ -65,13 +72,16 @@
         await Promise.all([
             ...families.map(family => document.fonts.load("20px " + family)),
             document.fonts.load("20px SpaceOnly", " "),
+            document.fonts.load("17px Fractional"),
         ]);
         document.documentElement.style.font = "20px Combined";
         document.getElementById("query-container").style.font = "20px Combined";
-        for (const family of [...families, "Missing, Combined", "SpaceOnly, Combined"]) {
+        for (const family of [...families, "Missing, Combined", "SpaceOnly, Combined", "Fractional"]) {
             const sample = document.createElement("div");
             sample.className = "sample";
             sample.style.fontFamily = family;
+            if (family === "Fractional")
+                sample.style.fontSize = "17px";
             sample.innerHTML = '<div>X</div><div class="unit"></div>';
             samples.appendChild(sample);
             const [line, unit] = sample.children;
