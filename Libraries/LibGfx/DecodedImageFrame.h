@@ -105,6 +105,7 @@ public:
     ReadonlyBytes pixels() const { return { m_pixels, size_in_bytes() }; }
     ReadonlyBytes transposed_alpha() const;
     size_t transposed_alpha_size_in_bytes() const { return identity().transposed_alpha_size_in_bytes(); }
+    size_t alpha_row_index_size_in_bytes() const;
 
     // Invalid for a frame whose pixels are in an IOSurface.
     Core::AnonymousBuffer const& shared_memory() const { return m_shared_memory; }

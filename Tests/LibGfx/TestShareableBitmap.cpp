@@ -19,6 +19,12 @@
 #include <LibIPC/Message.h>
 #include <LibTest/TestCase.h>
 
+namespace Gfx {
+
+extern "C" void* ladybird_gfx_decoded_image_frame_alpha_row_index_cache(void const*, void* (*)(), void (*)(void*), size_t (*)(void const*));
+
+}
+
 static ErrorOr<Gfx::ShareableBitmap> decode_shareable_bitmap(Gfx::BitmapFormat format, Gfx::IntSize size, size_t buffer_size)
 {
     auto buffer = MUST(Core::AnonymousBuffer::create_with_size(buffer_size));
@@ -106,4 +112,27 @@ TEST_CASE(decoded_frame_copies_share_the_transposed_alpha_plane)
         EXPECT_EQ(alpha[i], expected[i]);
     EXPECT_EQ(alpha.data(), copy.transposed_alpha().data());
     EXPECT_EQ(copy.transposed_alpha_size_in_bytes(), expected.size());
+}
+
+TEST_CASE(decoded_frame_copies_report_live_alpha_row_index_bytes)
+{
+    auto bitmap = MUST(Gfx::Bitmap::create(Gfx::BitmapFormat::BGRA8888, Gfx::AlphaType::Premultiplied, { 3, 2 }));
+    auto frame = MUST(Gfx::DecodedImageFrame::create(*bitmap));
+    auto copy = frame;
+    EXPECT_EQ(frame.alpha_row_index_size_in_bytes(), 0u);
+    EXPECT_EQ(copy.alpha_row_index_size_in_bytes(), 0u);
+
+    auto create = []() -> void* { return new size_t(0); };
+    auto destroy = [](void* data) { delete static_cast<size_t*>(data); };
+    auto size = [](void const* data) { return *static_cast<size_t const*>(data); };
+    auto* bytes = static_cast<size_t*>(Gfx::ladybird_gfx_decoded_image_frame_alpha_row_index_cache(&frame, create, destroy, size));
+    auto const empty_cache_size = frame.alpha_row_index_size_in_bytes();
+    EXPECT_EQ(copy.alpha_row_index_size_in_bytes(), empty_cache_size);
+    EXPECT_EQ(Gfx::ladybird_gfx_decoded_image_frame_alpha_row_index_cache(&copy, create, destroy, size), bytes);
+
+    *bytes = 4096;
+    EXPECT_EQ(frame.alpha_row_index_size_in_bytes(), empty_cache_size + 4096);
+    EXPECT_EQ(copy.alpha_row_index_size_in_bytes(), empty_cache_size + 4096);
+    *bytes = 0;
+    EXPECT_EQ(copy.alpha_row_index_size_in_bytes(), empty_cache_size);
 }

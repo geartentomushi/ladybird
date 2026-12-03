@@ -122,11 +122,11 @@ void BitmapDecodedImageData::discard_idle_frames()
     if (s_discardable_frame_bytes <= discardable_frame_check_threshold)
         return;
 
-    // Alpha planes can be created during layout, after the decoded frame joined the list.
+    // Alpha planes and row indexes can be created during layout, after the decoded frame joined the list.
     auto frame_bytes = s_discardable_frame_bytes;
     Vector<size_t> alpha_sizes;
     for (auto const& image_data : discardable_frames()) {
-        auto alpha_size = image_data.m_frame->transposed_alpha_size_in_bytes();
+        auto alpha_size = image_data.m_frame->transposed_alpha_size_in_bytes() + image_data.m_frame->alpha_row_index_size_in_bytes();
         alpha_sizes.append(alpha_size);
         frame_bytes += alpha_size;
     }
@@ -254,6 +254,7 @@ size_t BitmapDecodedImageData::external_memory_size() const
     if (m_frame.has_value()) {
         size = JS::saturating_add_external_memory_size(size, m_frame->size_in_bytes());
         size = JS::saturating_add_external_memory_size(size, m_frame->transposed_alpha_size_in_bytes());
+        size = JS::saturating_add_external_memory_size(size, m_frame->alpha_row_index_size_in_bytes());
     }
     return size;
 }

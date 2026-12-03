@@ -19,6 +19,7 @@ pub struct AlphaRowIndex {
     runs: Vec<[u32; 2]>,
     extrema: Vec<[u32; 2]>,
     unions: Vec<Box<[[u32; 2]]>>,
+    union_bytes: usize,
 }
 
 const EMPTY: [u32; 2] = [u32::MAX, 0];
@@ -108,6 +109,7 @@ impl AlphaRowIndex {
             start = band.run_end;
         }
         let mut unions = vec![Box::<[[u32; 2]]>::default(); leaves];
+        let mut union_bytes = 0;
         for node in (1..leaves).rev() {
             let [a, b] = extrema[node * 2];
             let [c, d] = extrema[node * 2 + 1];
@@ -120,6 +122,7 @@ impl AlphaRowIndex {
                 }
             };
             unions[node] = merge_runs(child_runs(node * 2), child_runs(node * 2 + 1));
+            union_bytes += size_of_val(unions[node].as_ref());
         }
         Self {
             dimensions: [columns as usize, rows],
@@ -127,6 +130,7 @@ impl AlphaRowIndex {
             runs,
             extrema,
             unions,
+            union_bytes,
         }
     }
 
@@ -135,7 +139,7 @@ impl AlphaRowIndex {
             + self.runs.capacity() * size_of::<[u32; 2]>()
             + self.extrema.capacity() * size_of::<[u32; 2]>()
             + self.unions.capacity() * size_of::<Box<[[u32; 2]]>>()
-            + self.unions.iter().map(|runs| size_of_val(runs.as_ref())).sum::<usize>()
+            + self.union_bytes
     }
 
     pub fn dimensions(&self) -> [usize; 2] {

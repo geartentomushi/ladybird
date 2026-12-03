@@ -17,7 +17,7 @@ extern "C" {
 void* ladybird_gfx_decoded_image_frame_retain(void const*, Gfx::FFI::FfiImageFrameSnapshot*);
 void ladybird_gfx_decoded_image_frame_release(void*);
 u8 const* ladybird_gfx_decoded_image_frame_transposed_alpha(void const*);
-void* ladybird_gfx_decoded_image_frame_alpha_row_index_cache(void const*, void* (*)(), void (*)(void*));
+void* ladybird_gfx_decoded_image_frame_alpha_row_index_cache(void const*, void* (*)(), void (*)(void*), size_t (*)(void const*));
 }
 
 static_assert(to_underlying(Gfx::BitmapFormat::BGRx8888) == 1);
@@ -56,9 +56,10 @@ extern "C" u8 const* ladybird_gfx_decoded_image_frame_transposed_alpha(void cons
 namespace Gfx {
 
 struct AlphaRowIndexCache final : RasterizerData {
-    AlphaRowIndexCache(void* data, void (*destroy)(void*))
+    AlphaRowIndexCache(void* data, void (*destroy)(void*), size_t (*size)(void const*))
         : data(data)
         , destroy(destroy)
+        , size(size)
     {
     }
 
@@ -66,6 +67,7 @@ struct AlphaRowIndexCache final : RasterizerData {
 
     void* data;
     void (*destroy)(void*);
+    size_t (*size)(void const*);
 };
 
 struct TransposedAlphaData final : RasterizerData {
@@ -100,10 +102,16 @@ ReadonlyBytes DecodedImageFrame::transposed_alpha() const
         .alpha.span();
 }
 
-extern "C" void* ladybird_gfx_decoded_image_frame_alpha_row_index_cache(void const* frame, void* (*create)(), void (*destroy)(void*))
+size_t DecodedImageFrame::alpha_row_index_size_in_bytes() const
+{
+    auto const* cache = identity().alpha_row_index_cache().get_if_initialized();
+    return cache ? sizeof(AlphaRowIndexCache) + cache->size(cache->data) : 0;
+}
+
+extern "C" void* ladybird_gfx_decoded_image_frame_alpha_row_index_cache(void const* frame, void* (*create)(), void (*destroy)(void*), size_t (*size)(void const*))
 {
     auto const& identity = static_cast<Gfx::DecodedImageFrame const*>(frame)->identity();
-    return identity.alpha_row_index_cache().get([&] { return AK::make<AlphaRowIndexCache>(create(), destroy); }).data;
+    return identity.alpha_row_index_cache().get([&] { return AK::make<AlphaRowIndexCache>(create(), destroy, size); }).data;
 }
 
 static Atomic<DecodedImageFrame::IdentityDestructionObserver> s_identity_destruction_observer { nullptr };

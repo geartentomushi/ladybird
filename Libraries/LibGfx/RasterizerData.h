@@ -32,6 +32,13 @@ class RasterizerDataSlot {
 public:
     RasterizerDataSlot() = default;
 
+    T const* get_if_initialized() const
+    {
+        if (!m_once.has_been_called.load(AK::MemoryOrder::memory_order_acquire))
+            return nullptr;
+        return static_cast<T const*>(m_data.ptr());
+    }
+
     template<typename Callback>
     T& get(Callback make) const
     requires(SameAs<decltype(make()), NonnullOwnPtr<T>>)

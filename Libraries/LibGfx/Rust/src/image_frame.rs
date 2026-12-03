@@ -11,7 +11,20 @@ use std::sync::{Arc, Mutex, Weak};
 mod alpha_row_index;
 pub use alpha_row_index::AlphaRowIndex;
 
-type AlphaRowIndexCache = Mutex<std::collections::HashMap<(Option<u8>, bool), Weak<AlphaRowIndex>>>;
+type AlphaRowIndexKey = (Option<u8>, bool);
+type AlphaRowIndexCache = Mutex<std::collections::HashMap<AlphaRowIndexKey, Weak<AlphaRowIndex>>>;
+
+unsafe extern "C" fn alpha_row_index_cache_size(cache: *const c_void) -> usize {
+    // SAFETY: The decoded frame identity keeps the allocation alive during the callback.
+    let cache = unsafe { &*cache.cast::<AlphaRowIndexCache>() }.lock().unwrap();
+    let map_storage = cache.capacity() * (size_of::<(AlphaRowIndexKey, Weak<AlphaRowIndex>)>() + 1);
+    let index_storage = cache.len() * (size_of::<AlphaRowIndex>() + 2 * size_of::<usize>());
+    let buffers = cache.values().filter_map(Weak::upgrade).map(|index| index.heap_size());
+    buffers.fold(
+        size_of::<AlphaRowIndexCache>() + map_storage + index_storage,
+        usize::saturating_add,
+    )
+}
 
 unsafe extern "C" {
     fn ladybird_gfx_decoded_image_frame_retain(
@@ -24,6 +37,7 @@ unsafe extern "C" {
         frame: *const c_void,
         create: extern "C" fn() -> *mut c_void,
         destroy: unsafe extern "C" fn(*mut c_void),
+        size: unsafe extern "C" fn(*const c_void) -> usize,
     ) -> *mut c_void;
 }
 
@@ -266,8 +280,13 @@ impl ImageFrameHandle {
         }
         // SAFETY: The retained frame keeps its identity and its cache alive until this call returns.
         let cache = unsafe {
-            &*ladybird_gfx_decoded_image_frame_alpha_row_index_cache(self.as_raw(), create, destroy)
-                .cast::<AlphaRowIndexCache>()
+            &*ladybird_gfx_decoded_image_frame_alpha_row_index_cache(
+                self.as_raw(),
+                create,
+                destroy,
+                alpha_row_index_cache_size,
+            )
+            .cast::<AlphaRowIndexCache>()
         };
         let cutoff = self.alpha_cutoff(threshold);
         let mut cache = cache.lock().unwrap();
@@ -322,6 +341,27 @@ impl std::fmt::Debug for ImageFrameHandle {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn alpha_row_index_accounting_tracks_live_buffers() {
+        let cache = AlphaRowIndexCache::default();
+        let cache_size = || {
+            // SAFETY: The cache is alive during the callback.
+            unsafe { alpha_row_index_cache_size((&raw const cache).cast()) }
+        };
+        let index = Arc::new(AlphaRowIndex::new(2, 4, |visit| {
+            visit(0, 0..2);
+            visit(1, 3..4);
+        }));
+        let bytes = index.heap_size();
+        cache.lock().unwrap().insert((Some(1), false), Arc::downgrade(&index));
+        let live = cache_size();
+        let shared = Arc::clone(&index);
+        drop(index);
+        assert_eq!(cache_size(), live);
+        drop(shared);
+        assert_eq!(cache_size(), live - bytes);
+    }
 
     #[test]
     fn alpha_runs_use_strict_threshold_and_ignore_row_padding() {
