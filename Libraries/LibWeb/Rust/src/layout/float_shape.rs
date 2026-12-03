@@ -8,6 +8,7 @@ use super::{
     CssPixelRect, CssPixels, FfiCssPixelSize, LengthPercentageRef, geometry, keyword, used_values::BoxMetricCells,
 };
 use crate::css::computed_value_types::BorderValues;
+use crate::css::style::pointer_key::{PointerKey, PointerLookup};
 use crate::css::style_value::{BasicShapeData, RetainedStyleValueData, StyleValueData};
 use crate::painting::border_radii::{BorderRadii, normalize_border_radii_data};
 use crate::painting::display_list::recorder::ColorStops;
@@ -21,7 +22,7 @@ use libgfx_rust::WindingRule;
 use libgfx_rust::color::Color;
 use libgfx_rust::image_frame::{AlphaRowIndex, ImageFrameHandle};
 use libgfx_rust::path::{Path, PathProjection};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, Weak};
 
@@ -30,6 +31,11 @@ pub(super) struct Shape {
     pub(super) bounds: CssPixelRect,
     contour: Option<Arc<Contour>>,
 }
+
+type ProjectionQuery = PointerKey<Arc<TrackedGradientProjection>, [i32; 4]>;
+
+#[derive(Default)]
+pub(super) struct GradientLineEdges(super::HashMap<ProjectionQuery, Option<(CssPixels, CssPixels)>>);
 
 #[derive(Debug, PartialEq)]
 enum Contour {
@@ -146,6 +152,20 @@ impl Shape {
         )
     }
 
+    pub(super) fn remember_active_projection(&self, pass: super::LayoutPass<'_>) {
+        if let Some(Contour::Path {
+            projection:
+                ContourProjection::Gradient {
+                    active: Some(projection),
+                    ..
+                },
+            ..
+        }) = self.contour.as_deref()
+        {
+            pass.gradient_contours().remember(projection);
+        }
+    }
+
     fn with_gradient_projection(
         &self,
         active: impl FnOnce(&Arc<GradientContourKey>) -> Option<Arc<TrackedGradientProjection>>,
@@ -205,10 +225,16 @@ impl Shape {
         shallow + contour.heap_size(sizer)
     }
 
-    pub(super) fn contour_inline_edges(
+    #[cfg(test)]
+    fn contour_inline_edges(&self, block_start: CssPixels, block_end: CssPixels) -> Option<(CssPixels, CssPixels)> {
+        self.contour_inline_edges_with_cache(block_start, block_end, &mut GradientLineEdges::default())
+    }
+
+    pub(super) fn contour_inline_edges_with_cache(
         &self,
         block_start: CssPixels,
         block_end: CssPixels,
+        cache: &mut GradientLineEdges,
     ) -> Option<(CssPixels, CssPixels)> {
         let contour = self.contour.as_deref()?;
         let bounds = self.bounds;
@@ -237,17 +263,37 @@ impl Shape {
             else {
                 unreachable!();
             };
-            let (left, right) = projection.active().inline_edges(
-                clip_left.to_double(),
-                clip_right.to_double(),
-                (start - *block_origin_from_bounds).to_double(),
-                (end - *block_origin_from_bounds).to_double(),
-            )?;
+            let query = [
+                *clip_left,
+                *clip_right,
+                start - *block_origin_from_bounds,
+                end - *block_origin_from_bounds,
+            ];
+            let project = || {
+                let [left, right, start, end] = query.map(|value| value.to_double());
+                projection
+                    .active()
+                    .inline_edges(left, right, start, end)
+                    .map(|(left, right)| (CssPixels::nearest_value_for(left), CssPixels::nearest_value_for(right)))
+            };
+            let (left, right) = if let ContourProjection::Gradient {
+                active: Some(active), ..
+            } = projection
+            {
+                let query = query.map(|value| value.raw_value());
+                let lookup = PointerLookup::new(active, query);
+                if let Some(edges) = cache.0.get(&lookup) {
+                    *edges
+                } else {
+                    let edges = project();
+                    cache.0.insert(PointerKey::new(active, query), edges);
+                    edges
+                }
+            } else {
+                project()
+            }?;
             let origin = bounds.x + *inline_origin_from_bounds;
-            return Some((
-                origin + CssPixels::nearest_value_for(left),
-                origin + CssPixels::nearest_value_for(right),
-            ));
+            return Some((origin + left, origin + right));
         };
         let [tl_h, tl_v, tr_h, tr_v, br_h, br_v, bl_h, bl_v] = radii.values;
         let inset = |top_h: CssPixels, top_v: CssPixels, bottom_h: CssPixels, bottom_v: CssPixels| {
@@ -403,6 +449,7 @@ mod tests {
         let weak = Arc::downgrade(&first);
         drop(first);
         drop(identical);
+        pass.gradient_contours().recent.lock().unwrap().clear();
         assert!(weak.upgrade().is_none());
     }
 
@@ -443,6 +490,7 @@ mod tests {
         let stored = shape.without_active_projection();
         assert_eq!(shape, stored);
         drop(shape);
+        pass.gradient_contours().recent.lock().unwrap().clear();
         assert!(weak.upgrade().is_none());
         let restored = stored.with_active_projection(pass);
         assert_eq!(restored.contour_inline_edges(CssPixels::default(), size), edges);
@@ -758,6 +806,7 @@ fn gradient_parameters(gradient: &ResolvedGradientPaint) -> (GradientGeometryKey
 struct GradientProjectionCounts {
     live: AtomicUsize,
     peak: AtomicUsize,
+    builds: AtomicUsize,
 }
 
 #[derive(Debug)]
@@ -779,6 +828,7 @@ type GradientContour = Arc<Mutex<Weak<TrackedGradientProjection>>>;
 pub(super) struct GradientContours {
     entries: Mutex<HashMap<Arc<GradientContourKey>, GradientContour>>,
     counts: Arc<GradientProjectionCounts>,
+    recent: Mutex<VecDeque<Arc<TrackedGradientProjection>>>,
 }
 
 impl GradientContours {
@@ -800,8 +850,10 @@ impl GradientContours {
         };
         let mut cached = entry.lock().unwrap();
         if let Some(projection) = cached.upgrade() {
+            self.remember(&projection);
             return Ok(Some(projection));
         }
+        self.counts.builds.fetch_add(1, Relaxed);
         let result = build()?.map(|path| {
             let live = self.counts.live.fetch_add(1, Relaxed) + 1;
             self.counts.peak.fetch_max(live, Relaxed);
@@ -812,15 +864,27 @@ impl GradientContours {
         });
         if let Some(projection) = &result {
             *cached = Arc::downgrade(projection);
+            self.remember(projection);
         }
         Ok(result)
     }
 
-    pub(super) fn clear_and_count(&mut self) -> (usize, usize) {
+    fn remember(&self, projection: &Arc<TrackedGradientProjection>) {
+        let mut recent = self.recent.lock().unwrap();
+        if let Some(index) = recent.iter().position(|entry| Arc::ptr_eq(entry, projection)) {
+            recent.remove(index);
+        } else if recent.len() == 8 {
+            recent.pop_front();
+        }
+        recent.push_back(projection.clone());
+    }
+
+    pub(super) fn clear_and_count(&mut self) -> (usize, usize, usize) {
+        self.recent.get_mut().unwrap().clear();
         let live = self.counts.live.load(Relaxed);
         let peak = self.counts.peak.swap(live, Relaxed);
         self.entries.get_mut().unwrap().clear();
-        (live, peak)
+        (live, peak, self.counts.builds.swap(0, Relaxed))
     }
 }
 

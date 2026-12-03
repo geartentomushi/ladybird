@@ -493,7 +493,8 @@ interface Internals {
     // layout node arena has room for), `liveRows` (those of them that hold a box or a text node) and `layoutNodes`
     // (the rows a C++ layout node was made for), and `liveGradientProjectionsBeforeCleanup` (the repeating-gradient
     // projections still live after the most recent pass laid out its boxes, before it cleaned up its memos) and
-    // `peakLiveGradientProjections` (the maximum number live during that pass).
+    // `peakLiveGradientProjections` (the maximum number live during that pass), and `gradientProjectionBuilds`
+    // (how many times that pass built or attempted to build a repeating-gradient projection).
     object layoutMemoryReport();
     object svgShapeImageCounters(Element floatElement);
     // What the style engines of the document and the documents in its frames hold on the heap, each allocation counted

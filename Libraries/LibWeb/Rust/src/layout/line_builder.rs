@@ -1956,6 +1956,13 @@ impl<'builder, 'context> LineBuilder<'builder, 'context> {
             unclamped_line_block_size
         };
         let fitted_height = current_line_block_size.max(self.float_fit_height());
+        if !self.only_finds_line_breaks
+            && !self.float_fit_trial
+            && (has_fragments || self.line(line_index).has_forced_break)
+        {
+            self.context()
+                .commit_gradient_line_position(self.current_block_offset, fitted_height);
+        }
         if self.float_fit_trial && has_fragments {
             let line_before_alignment = self.line(line_index).clone();
             let alignment = self.align_fragments_of_line(line_index, CssPixels::default(), CssPixels::default());

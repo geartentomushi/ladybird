@@ -14,6 +14,7 @@ pub(crate) struct LayoutScratch {
     pub(super) gradient_contours: super::float_shape::GradientContours,
     live_gradient_projections_before_cleanup: usize,
     peak_live_gradient_projections: usize,
+    gradient_projection_builds: usize,
     /// The intrinsic sizes passes measured, kept for the passes after them.
     pub(super) intrinsic_size_caches: super::layout_node_arena::IntrinsicSizeCaches,
     /// The results of formatting context runs, kept for the runs after them in this pass and the passes after it.
@@ -40,6 +41,7 @@ impl LayoutScratch {
         use super::memory_report::LayoutMemoryOwner;
         report.live_gradient_projections_before_cleanup = self.live_gradient_projections_before_cleanup;
         report.peak_live_gradient_projections = self.peak_live_gradient_projections;
+        report.gradient_projection_builds = self.gradient_projection_builds;
         let mut cached_fragments = Vec::new();
         let mut cached_result_bytes = 0;
         let mut bytes = self.intrinsic_size_caches.heap_size()
@@ -252,6 +254,7 @@ impl LayoutScratch {
         (
             self.live_gradient_projections_before_cleanup,
             self.peak_live_gradient_projections,
+            self.gradient_projection_builds,
         ) = self.gradient_contours.clear_and_count();
         self.apply_memo_invalidations(arena);
         arena.sweep_stale_fc_run_cache_entries(&mut self.fc_run_cache_store);
