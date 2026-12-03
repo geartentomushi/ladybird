@@ -10,6 +10,9 @@ use crate::painting::record::trace::Observer;
 use crate::css::css_pixels::{CssPixelRect, CssPixels};
 use crate::layout::node_data::NodeSlotId;
 use crate::painting::display_list::builder::PendingInlineClip;
+use crate::painting::paintable_data::{
+    FfiPixelBox, PIECE_EDGE_BOTTOM, PIECE_EDGE_LEFT, PIECE_EDGE_RIGHT, PIECE_EDGE_TOP,
+};
 use crate::painting::record::paint::background_resolution::{
     BackgroundPaintInputs, body_background_is_propagated_to_root, resolve_inline_mask_layers,
 };
@@ -52,6 +55,21 @@ pub(crate) fn paint_mask_layers<O: Observer>(recorder: &mut PaintRecorder<'_, O>
     );
     for (index, piece_rect) in piece_rects() {
         let piece = &pieces[index as usize];
+        let present_edges = |widths: FfiPixelBox| {
+            let width = |edge, value| {
+                if piece.present_edges & edge != 0 {
+                    value
+                } else {
+                    CssPixels::default()
+                }
+            };
+            FfiPixelBox {
+                top: width(PIECE_EDGE_TOP, widths.top),
+                right: width(PIECE_EDGE_RIGHT, widths.right),
+                bottom: width(PIECE_EDGE_BOTTOM, widths.bottom),
+                left: width(PIECE_EDGE_LEFT, widths.left),
+            }
+        };
         let (rect, radii) = if let Some(strip) = &strip {
             let rect = strip.rect_of_piece_at(index, piece_rect);
             let radii = crate::painting::visual_context::node_values::piece_border_radii_data(
@@ -63,6 +81,11 @@ pub(crate) fn paint_mask_layers<O: Observer>(recorder: &mut PaintRecorder<'_, O>
             (rect, radii)
         } else {
             (piece_rect, recorder.piece_border_radii(paintable, piece))
+        };
+        let edges = if strip.is_some() {
+            edges
+        } else {
+            (present_edges(edges.0), present_edges(edges.1))
         };
         let resolved = resolve_inline_mask_layers(recorder, paintable, style, rect, edges);
         let clip = recorder.converter.rounded_device_rect(piece_rect);
