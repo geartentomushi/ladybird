@@ -1051,6 +1051,7 @@ pub(super) fn mask_layer_presence(layout_arena: &impl PaintRead, slot: NodeSlotI
                 || (kind == crate::layout::node_data::NodeKind::InlineNode
                     && (style_queries::has_unclipped_mask_layer(style.mask())
                         || (!style_queries::mask_border_has_image(style.mask())
+                            && !style_queries::mask_references_fragment_url(style.mask())
                             && style_queries::mask_layers_have_image(style.mask()))))
         })
         && style_queries::establishes_stacking_context(layout_arena, slot)
