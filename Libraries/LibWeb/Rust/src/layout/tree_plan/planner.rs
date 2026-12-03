@@ -1468,10 +1468,21 @@ impl<'a> Planner<'a> {
                     }
                     planner.restarts_counters_at_next_owner = false;
                     planner.resolves_counters_after_commit = false;
-                    planner.counters.finish_root();
                     planner.layout_top_layer = false;
                     let is_unit_list = std::mem::take(&mut planner.in_unit_list);
                     planner.tree.close_parent();
+                    if let Some((mask, _)) = arena.decoded_svg_mask() {
+                        const MAX_MASK_RESOURCE_EXPANSIONS_PER_BRANCH: usize = 128;
+                        let starts_mask_branch = planner.nested_mask_resource_budget.is_none();
+                        if starts_mask_branch {
+                            planner.nested_mask_resource_budget = Some(MAX_MASK_RESOURCE_EXPANSIONS_PER_BRANCH);
+                        }
+                        planner.plan_svg_mask_or_clip_path(identity, root_index, mask);
+                        if starts_mask_branch {
+                            planner.nested_mask_resource_budget = None;
+                        }
+                    }
+                    planner.counters.finish_root();
                     planner.fix_up_tables_in_child_list(root_index, is_unit_list);
                 } else {
                     let inputs = engine.element_layout_inputs(identity);

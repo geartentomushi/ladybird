@@ -8,6 +8,7 @@
 
 #include <AK/Optional.h>
 #include <LibGfx/Rect.h>
+#include <LibWebCommon/PixelUnits.h>
 
 namespace Web::HTML {
 
@@ -15,6 +16,21 @@ namespace Web::HTML {
 // internals to isolate one role from the others.
 inline constexpr i32 default_force_dark_foreground_threshold = 150;
 inline constexpr i32 default_force_dark_background_threshold = 205;
+
+enum class SVGMaskImageMode : u8 {
+    None,
+    MatchSource,
+    Alpha,
+    Luminance,
+};
+
+struct SVGMaskImageGeometry {
+    CSSPixelRect object_bounding_box;
+    CSSPixelSize viewport_size;
+    CSSPixelPoint recording_origin;
+
+    bool operator==(SVGMaskImageGeometry const&) const = default;
+};
 
 struct PaintConfig {
     bool paint_overlay { false };
@@ -30,6 +46,8 @@ struct PaintConfig {
     bool should_show_line_box_borders { false };
     bool should_show_caret_hit_test_debug_overlay { false };
     bool force_dark_enabled { false };
+    SVGMaskImageMode svg_mask_image_mode { SVGMaskImageMode::None };
+    SVGMaskImageGeometry svg_mask_image_geometry {};
     i32 force_dark_foreground_threshold { default_force_dark_foreground_threshold };
     i32 force_dark_background_threshold { default_force_dark_background_threshold };
     Optional<Gfx::IntRect> canvas_fill_rect {};

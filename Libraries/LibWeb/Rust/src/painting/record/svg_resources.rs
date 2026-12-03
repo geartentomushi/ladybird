@@ -529,8 +529,37 @@ impl<O: Observer> PaintRecorder<'_, O> {
         let mut child = crate::painting::paint_order::first_paint_child(self.source, viewport);
         while let Some(current) = child {
             child = crate::painting::paint_order::next_paint_sibling(self.source, current);
+            if self.source.node_kind_if_live(current) == Some(NodeKind::SVGMaskBox) {
+                continue;
+            }
             self.walk_svg_resource(current, AffineTransform::identity(), true, false, consumer_clip_rect);
         }
+    }
+
+    pub(crate) fn record_svg_mask_image(&mut self, viewport: NodeSlotId) {
+        use crate::painting::host::FfiSvgMaskImageMode;
+        let Some(mask) = self.first_child_paintable_of_kind(viewport, NodeKind::SVGMaskBox) else {
+            return;
+        };
+        let mode = match self.inputs.svg_mask_image_mode {
+            FfiSvgMaskImageMode::Alpha => Some(MaskKind::Alpha),
+            FfiSvgMaskImageMode::Luminance => Some(MaskKind::Luminance),
+            _ => None,
+        };
+        let origin = self.inputs.svg_mask_image_geometry.recording_origin;
+        let scale = self.inputs.device_pixels_per_css_pixel as f32;
+        let previous = self.recorder.set_ambient_inline_transform(Some(AffineTransform {
+            values: [
+                1.0,
+                0.0,
+                0.0,
+                1.0,
+                -origin.x.to_float() * scale,
+                -origin.y.to_float() * scale,
+            ],
+        }));
+        self.record_first_local_svg_mask(viewport, mask, mode, self.inputs.bitmap_rect);
+        self.recorder.set_ambient_inline_transform(previous);
     }
 
     fn paint_svg_box_inside_resource(

@@ -28,8 +28,10 @@
 #include <LibWeb/Painting/PaintableTypes.h>
 #include <LibWeb/Painting/PaintingRustBridge.h>
 #include <LibWeb/Platform/EventLoopPlugin.h>
+#include <LibWeb/SVG/FragmentIdentifier.h>
 #include <LibWeb/SVG/SVGDecodedImageData.h>
 #include <LibWeb/SVG/SVGForeignObjectElement.h>
+#include <LibWeb/SVG/SVGMaskElement.h>
 #include <LibWeb/SVG/SVGSVGElement.h>
 #include <LibWeb/XML/XMLDocumentBuilder.h>
 #include <LibXML/Parser/Parser.h>
@@ -260,10 +262,21 @@ Layout::RustFFI::DocumentHost const* SVGDecodedImageData::render_at_scale(Painti
 Layout::RustFFI::DocumentHost const* SVGDecodedImageData::render(Painting::VectorImageKey const& key, ColorSchemeLifetime scheme_lifetime, RefPtr<Gfx::Bitmap> shape_target) const
 {
     ScopedSVGImageDocument scoped_document { *m_document, ScopedSVGImageDocument::FrameRequests::RouteToCurrentImage };
+    auto const renders_mask = key.paint_config.svg_mask_image_mode != HTML::SVGMaskImageMode::None;
+    if (renders_mask && m_is_recording_display_list)
+        return nullptr;
     auto& navigable = *m_document->navigable();
     auto ffi_key = Painting::vector_image_key_to_ffi(key);
     if (auto const* host = m_document->layout_node_arena_if_created() ? m_document->layout_node_arena().host() : nullptr; !shape_target && host && Layout::RustFFI::render_state_has_vector_image(host, &ffi_key))
         return host;
+
+    if (renders_mask) {
+        auto fragment = m_document->url().fragment();
+        auto mask = fragment.has_value() ? m_document->get_element_by_id(decode_fragment_identifier(*fragment)) : nullptr;
+        if (!mask || !is<SVGMaskElement>(*mask) || mask->style_node_id().value() == 0)
+            return nullptr;
+        Layout::RustFFI::render_state_set_decoded_svg_mask(m_document->layout_node_arena().host(), mask->style_node_id().value(), ffi_key.svg_mask_image_geometry);
+    }
 
     m_is_recording_display_list = true;
     ScopeGuard clear_recording_flag = [&] {
@@ -321,7 +334,7 @@ Layout::RustFFI::DocumentHost const* SVGDecodedImageData::render(Painting::Vecto
         auto* compositor_host = host_compositor();
         return compositor_host && compositor_host->rasterize_last_recording(*host, read, shape_target.release_nonnull()) ? host : nullptr;
     }
-    if (!m_document->decoded_svg_holds_foreign_content()) {
+    if (renders_mask || !m_document->decoded_svg_holds_foreign_content()) {
         Layout::RustFFI::render_state_keep_last_recording_as_vector_image(host, read, &ffi_key);
         return host;
     }
@@ -605,6 +618,12 @@ void SVGDecodedImageData::invalidate_cached_rendering()
 bool SVGDecodedImageData::has_active_view_box() const
 {
     return m_root_element->active_view_box().has_value();
+}
+
+bool SVGDecodedImageData::has_mask_fragment() const
+{
+    auto fragment = m_document->url().fragment();
+    return fragment.has_value() && is<SVGMaskElement>(m_document->get_element_by_id(decode_fragment_identifier(*fragment)).ptr());
 }
 
 Optional<Painting::ImagePaint> SVGDecodedImageData::image_paint(Painting::ImagePaintRequest const& request) const

@@ -445,6 +445,8 @@ static Layout::RustFFI::FfiRecordingPublishCallbacks recording_publish_callbacks
             // The image's content darkens with the page that draws it, so a force-dark page renders it force-dark too.
             HTML::PaintConfig paint_config;
             paint_config.force_dark_enabled = request->force_dark_enabled;
+            paint_config.svg_mask_image_mode = static_cast<HTML::SVGMaskImageMode>(request->svg_mask_image_mode);
+            paint_config.svg_mask_image_geometry = { request->svg_mask_image_geometry.object_bounding_box, request->svg_mask_image_geometry.viewport_size, request->svg_mask_image_geometry.recording_origin };
             paint_config.force_dark_foreground_threshold = request->force_dark_foreground_threshold;
             paint_config.force_dark_background_threshold = request->force_dark_background_threshold;
             return svg_image_data->render_at_scale({ { request->css_width, request->css_height }, request->raster_scale, static_cast<CSS::PreferredColorScheme>(request->color_scheme), paint_config });
@@ -616,6 +618,8 @@ static void fill_recording_inputs(RecordingInputsStorage& storage, Layout::Begun
         inputs.css_viewport_rect = navigable->viewport_rect();
     inputs.should_show_line_box_borders = config.should_show_line_box_borders;
     inputs.force_dark_enabled = config.force_dark_enabled;
+    inputs.svg_mask_image_mode = static_cast<Layout::RustFFI::FfiSvgMaskImageMode>(config.svg_mask_image_mode);
+    inputs.svg_mask_image_geometry = { config.svg_mask_image_geometry.object_bounding_box, config.svg_mask_image_geometry.viewport_size, config.svg_mask_image_geometry.recording_origin };
     inputs.force_dark_foreground_threshold = config.force_dark_foreground_threshold;
     inputs.force_dark_background_threshold = config.force_dark_background_threshold;
     inputs.should_paint_overlay = config.paint_overlay;
@@ -793,6 +797,8 @@ Layout::RustFFI::FfiVectorImageKey vector_image_key_to_ffi(VectorImageKey const&
         .raster_scale = key.raster_scale,
         .color_scheme = static_cast<u8>(key.color_scheme),
         .force_dark_enabled = key.paint_config.force_dark_enabled,
+        .svg_mask_image_mode = static_cast<Layout::RustFFI::FfiSvgMaskImageMode>(key.paint_config.svg_mask_image_mode),
+        .svg_mask_image_geometry = { key.paint_config.svg_mask_image_geometry.object_bounding_box, key.paint_config.svg_mask_image_geometry.viewport_size, key.paint_config.svg_mask_image_geometry.recording_origin },
         .force_dark_foreground_threshold = key.paint_config.force_dark_foreground_threshold,
         .force_dark_background_threshold = key.paint_config.force_dark_background_threshold,
     };

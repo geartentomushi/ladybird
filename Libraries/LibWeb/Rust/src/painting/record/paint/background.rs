@@ -458,6 +458,62 @@ fn paint_background_layers<O: Observer>(
             continue;
         }
 
+        if let (Some(identity), Some(image)) = (layer.external_svg_mask, layer.image) {
+            use crate::painting::host::{FfiSvgMaskImageGeometry, FfiSvgMaskImageMode};
+            let mode = match layer.mask_mode_override {
+                Some(MaskKind::Alpha) => FfiSvgMaskImageMode::Alpha,
+                Some(MaskKind::Luminance) => FfiSvgMaskImageMode::Luminance,
+                None => FfiSvgMaskImageMode::MatchSource,
+            };
+            let bounds = resolved.layered_mask_bounds.unwrap_or(unshrunken_clip_rect);
+            let group = recorder.recorder.begin_isolated_group();
+            let rect = unrounded_device_rect(converter, layer.image_rect);
+            if !rect.is_empty() {
+                use crate::layout::svg_formatting_context::css_pixel_rect_of;
+                let geometry = crate::painting::paintable_geometry::committed_svg_geometry(recorder.source, paintable)
+                    .map_or_else(
+                        || FfiSvgMaskImageGeometry {
+                            object_bounding_box: CssPixelRect::from_location_and_size(
+                                Default::default(),
+                                layer.image_rect.size(),
+                            )
+                            .into(),
+                            viewport_size: layer.image_rect.size().into(),
+                            recording_origin: Default::default(),
+                        },
+                        |geometry| FfiSvgMaskImageGeometry {
+                            object_bounding_box: css_pixel_rect_of(geometry.object_bounding_box).into(),
+                            viewport_size: css_pixel_rect_of(geometry.viewport_user_rect).size().into(),
+                            recording_origin: layer.image_rect.location().into(),
+                        },
+                    );
+                recorder.paint_vector_image_with_mode(
+                    crate::painting::record::vector_images::VectorImageSource::Layer {
+                        owner: image.facts_owner,
+                        list: image.list,
+                        computed_index: image.computed_index,
+                    },
+                    identity,
+                    false,
+                    rect,
+                    libgfx_rust::FloatSize {
+                        width: 1.0,
+                        height: 1.0,
+                    },
+                    CompositingAndBlendingOperator::Normal,
+                    Some((mode, geometry)),
+                );
+            }
+            let transform = layered_mask_transform.unwrap_or_else(AffineTransform::identity);
+            recorder.recorder.finish_isolated_group(
+                group,
+                transform.map_rect(bounds.to_float()),
+                compositing_and_blending_operator,
+                MaskKind::Alpha,
+            );
+            continue;
+        }
+
         let mut layer_inline_clips = Vec::new();
         if !is_root_element && !layer.no_clip {
             if layer.clip_follows_corners {

@@ -12,6 +12,42 @@ use libcompositing_rust::scrolling::scroll_snap_selection::SnapSelectionStrategy
 use libgfx_rust::{Color, IntRect, InterpolationColorSpace};
 use std::ffi::c_void;
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[repr(u8)]
+pub enum FfiSvgMaskImageMode {
+    #[default]
+    None,
+    MatchSource,
+    Alpha,
+    Luminance,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[repr(C)]
+pub struct FfiSvgMaskImageGeometry {
+    pub object_bounding_box: used_values::FfiCssPixelRect,
+    pub viewport_size: used_values::FfiCssPixelSize,
+    pub recording_origin: used_values::FfiCssPixelPoint,
+}
+
+impl std::hash::Hash for FfiSvgMaskImageGeometry {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        let used_values::FfiCssPixelRect { x, y, width, height } = self.object_bounding_box;
+        [
+            x,
+            y,
+            width,
+            height,
+            self.viewport_size.width,
+            self.viewport_size.height,
+            self.recording_origin.x,
+            self.recording_origin.y,
+        ]
+        .map(crate::css::css_pixels::CssPixels::raw_value)
+        .hash(state);
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 #[repr(C)]
 pub struct FfiRecordingInputs {
@@ -19,6 +55,8 @@ pub struct FfiRecordingInputs {
     pub css_viewport_rect: used_values::FfiCssPixelRect,
     pub should_show_line_box_borders: bool,
     pub force_dark_enabled: bool,
+    pub svg_mask_image_mode: FfiSvgMaskImageMode,
+    pub svg_mask_image_geometry: FfiSvgMaskImageGeometry,
     pub force_dark_foreground_threshold: i32,
     pub force_dark_background_threshold: i32,
     pub should_paint_overlay: bool,
@@ -187,6 +225,8 @@ impl FfiRecordingInputs {
             records_in_finest_runs: self.records_in_finest_runs,
             records_whole_document: self.records_whole_document,
             isolated_subtree: None,
+            svg_mask_image_mode: self.svg_mask_image_mode,
+            svg_mask_image_geometry: self.svg_mask_image_geometry,
             notes_record_origins: self.notes_record_origins,
             canvas_fill_rect: self.canvas_fill_rect.has_value.then_some(self.canvas_fill_rect.value),
             opaque_canvas: self.opaque_canvas,
@@ -401,6 +441,7 @@ pub struct FfiImageContent {
 #[repr(C)]
 pub struct FfiLayerImagePaintFacts {
     pub is_paintable: bool,
+    pub is_external_svg_mask: bool,
     pub natural: FfiNaturalSize,
     pub has_image_set_selected_option: bool,
     pub image_set_selected_option_index: u32,
@@ -529,6 +570,8 @@ pub enum FfiLayerImageList {
 #[derive(Clone, Copy, Debug)]
 #[repr(C)]
 pub struct FfiVectorImageRenderRequest {
+    pub svg_mask_image_mode: FfiSvgMaskImageMode,
+    pub svg_mask_image_geometry: FfiSvgMaskImageGeometry,
     pub owner: crate::layout::node_data::NodeSlotId,
     pub is_replaced_content: bool,
     pub list: FfiLayerImageList,

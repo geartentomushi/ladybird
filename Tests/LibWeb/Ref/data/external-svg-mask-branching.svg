@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="100" height="50">
+    <mask id="left" maskUnits="userSpaceOnUse" x="0" y="0" width="50" height="50">
+        <rect width="50" height="50" fill="white"/>
+    </mask>
+    <mask id="right" maskUnits="userSpaceOnUse" x="50" y="0" width="50" height="50">
+        <rect x="50" width="50" height="50" fill="white"/>
+    </mask>
+    <mask id="branch" maskUnits="userSpaceOnUse" x="0" y="0" width="100" height="50">
+        <rect width="100" height="50" fill="black"/>
+        <g mask="url(#left)">
+            <rect width="50" height="50" fill="white"/>
+        </g>
+        <g mask="url(#right)">
+            <rect x="50" width="50" height="50" fill="white"/>
+        </g>
+    </mask>
+</svg>

@@ -4348,6 +4348,15 @@ fn compute_root_layout(input: LayoutStageInput<'_>, should_collect_devtools_layo
                 None,
                 root_layout.into_fragment_arrival(&entry_run),
             );
+            if let Some((_, geometry)) = pass.arena().decoded_svg_mask() {
+                let used_values::FfiCssPixelRect { x, y, width, height } = geometry.object_bounding_box;
+                svg_formatting_context::lay_out_svg_resources_in_user_space(
+                    &entry_run,
+                    root,
+                    geometry.viewport_size,
+                    libgfx_rust::FloatRect::new(x.to_float(), y.to_float(), width.to_float(), height.to_float()),
+                );
+            }
             finish_entry_pass(
                 entry_run_state,
                 entry_fragments,

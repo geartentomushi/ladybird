@@ -6,6 +6,7 @@
 
 #include <LibWeb/CSS/StyleValues/AbstractImageStyleValue.h>
 #include <LibWeb/CSS/StyleValues/ImageSetStyleValue.h>
+#include <LibWeb/CSS/StyleValues/ImageStyleValue.h>
 #include <LibWeb/DOM/Document.h>
 #include <LibWeb/HTML/DecodedImageData.h>
 #include <LibWeb/HTML/HTMLAreaElement.h>
@@ -211,10 +212,16 @@ static void push_layer_image_paint_facts_onto(Layout::NodeWithStyle const& layou
         if (!image)
             return;
         current_frames.append({});
+        auto decoded_image = decoded_image_data_of(observer);
+        auto facts = layer_image_paint_facts_for(*image, decoded_image, current_frames.last());
+        if (list == Layout::RustFFI::FfiLayerImageList::Mask && is<CSS::ImageStyleValue>(*image)) {
+            if (auto const* svg = as_if<SVG::SVGDecodedImageData>(decoded_image.ptr()); svg && !svg->is_cors_cross_origin())
+                facts.is_external_svg_mask = svg->has_mask_fragment();
+        }
         entries.append({
             .list = list,
             .computed_index = static_cast<u32>(computed_index),
-            .facts = layer_image_paint_facts_for(*image, decoded_image_data_of(observer), current_frames.last()),
+            .facts = facts,
         });
     };
     for (size_t layer_index = 0; layer_index < observers->background_images.size(); ++layer_index)
