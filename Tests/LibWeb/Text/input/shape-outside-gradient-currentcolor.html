@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<script src="include.js"></script>
+<style>
+    section { display: flow-root; width: 240px; }
+    i { float: left; width: 100px; height: 80px; color: black;
+        shape-outside: linear-gradient(to right, currentColor 50%, transparent 50%); }
+    b { display: inline-block; width: 10px; height: 20px; }
+</style>
+<section><i></i><b></b></section>
+<script>
+    test(() => {
+        const section = document.querySelector("section");
+        const float = section.querySelector("i");
+        const marker = section.querySelector("b");
+        const offset = () => marker.getBoundingClientRect().left - section.getBoundingClientRect().left;
+        println(`Opaque: ${offset()}`);
+        float.style.color = "transparent";
+        println(`Transparent: ${offset()}`);
+    });
+</script>
