@@ -6,7 +6,7 @@
 
 use std::ffi::c_void;
 use std::ptr::NonNull;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 unsafe extern "C" {
     fn ladybird_gfx_decoded_image_frame_retain(
@@ -51,33 +51,17 @@ const ALPHA_TYPE_VALUE_OF_UNPREMULTIPLIED: i32 = 1;
 
 fn alpha_runs(
     pixels: &[u8],
-    width: usize,
-    pitch: usize,
-    transpose: bool,
-    has_alpha: bool,
-    threshold: f64,
+    rows: usize,
+    columns: usize,
+    row_stride: usize,
+    column_stride: usize,
+    minimum_alpha: u8,
     mut visit: impl FnMut(usize, std::ops::Range<usize>),
 ) {
-    let Some(minimum_alpha) = (0..=u8::MAX).find(|&alpha| f64::from(alpha) / 255.0 > threshold) else {
-        return;
-    };
-    if width == 0 || pitch == 0 {
-        return;
-    }
-    let height = pixels.len() / pitch;
-    let (rows, columns, row_stride, column_stride) = if transpose {
-        (width, height, BYTES_PER_PIXEL, pitch)
-    } else {
-        (height, width, pitch, BYTES_PER_PIXEL)
-    };
     for y in 0..rows {
-        if !has_alpha || minimum_alpha == 0 {
-            visit(y, 0..columns);
-            continue;
-        }
         let mut start = None;
         for x in 0..columns {
-            if pixels[y * row_stride + x * column_stride + 3] >= minimum_alpha {
+            if pixels[y * row_stride + x * column_stride] >= minimum_alpha {
                 start.get_or_insert(x);
             } else if let Some(start) = start.take() {
                 visit(y, start..x);
@@ -89,9 +73,31 @@ fn alpha_runs(
     }
 }
 
+fn transpose_alpha(pixels: &[u8], width: usize, height: usize, pitch: usize) -> Box<[u8]> {
+    const TILE: usize = 32;
+    let mut alpha = vec![0; width * height];
+    for top in (0..height).step_by(TILE) {
+        for left in (0..width).step_by(TILE) {
+            for y in top..(top + TILE).min(height) {
+                for x in left..(left + TILE).min(width) {
+                    alpha[x * height + y] = pixels[y * pitch + x * BYTES_PER_PIXEL + 3];
+                }
+            }
+        }
+    }
+    alpha.into_boxed_slice()
+}
+
+fn minimum_alpha(threshold: f64, has_alpha: bool) -> Option<u8> {
+    (0..=u8::MAX)
+        .find(|&alpha| f64::from(alpha) / 255.0 > threshold)
+        .map(|alpha| if has_alpha { alpha } else { 0 })
+}
+
 struct ImageFrameEntry {
     snapshot: FfiImageFrameSnapshot,
     raw: NonNull<c_void>,
+    transposed_alpha: OnceLock<Box<[u8]>>,
 }
 
 // SAFETY: The entry owns an immutable Gfx::DecodedImageFrame copy. The shared
@@ -121,7 +127,11 @@ impl ImageFrameHandle {
         // addresses a local. The returned copy is owned by the entry.
         let raw = unsafe { ladybird_gfx_decoded_image_frame_retain(frame, &raw mut snapshot) };
         let raw = NonNull::new(raw).expect("Gfx::DecodedImageFrame copy must not be null");
-        Self(Arc::new(ImageFrameEntry { snapshot, raw }))
+        Self(Arc::new(ImageFrameEntry {
+            snapshot,
+            raw,
+            transposed_alpha: OnceLock::new(),
+        }))
     }
 
     /// Takes over a frame that C++ allocated with `new` to hand it over, as when it decodes one for Rust.
@@ -196,24 +206,47 @@ impl ImageFrameHandle {
         &self,
         threshold: f64,
         transpose: bool,
-        visit: impl FnMut(usize, std::ops::Range<usize>),
+        mut visit: impl FnMut(usize, std::ops::Range<usize>),
     ) {
+        let width = usize::try_from(self.width()).expect("a frame has a width");
+        let height = usize::try_from(self.height()).expect("a frame has a height");
+        if width == 0 || height == 0 {
+            return;
+        }
         let has_alpha = match self.bitmap_format_value() {
             BITMAP_FORMAT_VALUE_OF_BGRA8888 | BITMAP_FORMAT_VALUE_OF_RGBA8888 => true,
             BITMAP_FORMAT_VALUE_OF_BGRX8888 | BITMAP_FORMAT_VALUE_OF_RGBX8888 => false,
             _ => unreachable!("a decoded frame has a valid bitmap format"),
         };
+        let Some(minimum_alpha) = minimum_alpha(threshold, has_alpha) else {
+            return;
+        };
+        if minimum_alpha == 0 {
+            let (rows, columns) = if transpose { (width, height) } else { (height, width) };
+            for row in 0..rows {
+                visit(row, 0..columns);
+            }
+            return;
+        }
         // SAFETY: The frame holds this immutable pixel storage for the duration of the visit.
         let bytes = unsafe { ak::slice_from_raw_parts(self.pixels().as_ptr(), self.size_in_bytes()) };
-        alpha_runs(
-            bytes,
-            usize::try_from(self.width()).expect("a frame has a width"),
-            self.pitch(),
-            transpose,
-            has_alpha,
-            threshold,
-            visit,
-        );
+        if transpose {
+            let alpha = self
+                .0
+                .transposed_alpha
+                .get_or_init(|| transpose_alpha(bytes, width, height, self.pitch()));
+            alpha_runs(alpha, width, height, height, 1, minimum_alpha, visit);
+        } else {
+            alpha_runs(
+                &bytes[3..],
+                height,
+                width,
+                self.pitch(),
+                BYTES_PER_PIXEL,
+                minimum_alpha,
+                visit,
+            );
+        }
     }
 
     #[inline]
@@ -262,27 +295,21 @@ mod tests {
             pixels[24 + index * 4 + 3] = alpha;
         }
         let mut runs = Vec::new();
-        alpha_runs(&pixels, 4, 24, false, true, 128.0 / 255.0, |row, run| {
-            runs.push((row, run))
-        });
+        let minimum = minimum_alpha(128.0 / 255.0, true).unwrap();
+        assert_eq!(minimum, 129);
+        alpha_runs(&pixels[3..], 2, 4, 24, 4, minimum, |row, run| runs.push((row, run)));
         assert_eq!(runs, [(0, 2..4), (1, 0..1), (1, 2..3)]);
         runs.clear();
-        alpha_runs(&pixels, 4, 24, true, true, 128.0 / 255.0, |column, run| {
-            runs.push((column, run))
-        });
+        let alpha = transpose_alpha(&pixels, 4, 2, 24);
+        alpha_runs(&alpha, 4, 2, 2, 1, minimum, |column, run| runs.push((column, run)));
         assert_eq!(runs, [(0, 1..2), (2, 0..2), (3, 0..1)]);
     }
 
     #[test]
     fn alpha_runs_treat_x_formats_as_opaque() {
-        let pixels = [0; 16];
-        let mut runs = Vec::new();
-        alpha_runs(&pixels, 2, 8, false, false, 0.99, |row, run| runs.push((row, run)));
-        assert_eq!(runs, [(0, 0..2), (1, 0..2)]);
-        alpha_runs(&pixels, 2, 8, false, false, 1.0, |_, _| {
-            panic!("opaque pixels do not exceed 1")
-        });
-        alpha_runs(&pixels, 2, 8, false, true, 0.0, |_, _| {
+        assert_eq!(minimum_alpha(0.99, false), Some(0));
+        assert_eq!(minimum_alpha(1.0, false), None);
+        alpha_runs(&[0; 4], 2, 2, 2, 1, minimum_alpha(0.0, true).unwrap(), |_, _| {
             panic!("transparent pixels do not exceed 0")
         });
     }
