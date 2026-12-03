@@ -45,6 +45,26 @@
         const requestCount = async url => (await fetch(server.recordedRequestCountURL(url))).json();
         println(`Requests: same-origin=${await requestCount(sameOriginImage)}, opaque=${await requestCount(opaqueImage)}`);
 
+        const token = uniqueID();
+        const pendingImage = new URL(await server.createEcho("GET", "/pending-image.jxl", {
+            ...imageOptions,
+            wait_for_unblock: token,
+        }));
+        pendingImage.hostname = uniqueLocalhostHostname("image");
+        try {
+            opaque.style.imageOrientation = "from-image";
+            opaque.style.setProperty("--image", `url("${pendingImage}")`);
+            opaque.offsetWidth;
+            await server.waitForRequest(pendingImage);
+            opaque.style.imageOrientation = "none";
+            opaque.offsetWidth;
+            println(`Image still pending at orientation change: ${internals.hasPendingImageLoads}`);
+        } finally {
+            await fetch(`${server.baseURL}/unblock/${token}`);
+        }
+        await waitForImages();
+        println(`In-flight opaque image: ${size(opaque)}, requests=${await requestCount(pendingImage)}`);
+
         const policyImage = await server.createEcho("GET", "/policy-image.jxl", imageOptions);
         same.style.imageOrientation = "from-image";
         same.style.setProperty("--image", `url("${policyImage}")`);
