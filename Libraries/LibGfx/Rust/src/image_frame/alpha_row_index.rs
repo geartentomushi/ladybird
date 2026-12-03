@@ -6,25 +6,19 @@
 
 use std::ops::Range;
 
-#[derive(Clone, Copy, Debug)]
-struct RowBand {
-    end: usize,
-    run_end: usize,
-}
-
 #[derive(Debug)]
 pub struct AlphaRowIndex {
     dimensions: [usize; 2],
-    bands: Vec<RowBand>,
-    runs: Vec<[u32; 2]>,
+    bands: Vec<usize>,
     extrema: Vec<[u32; 2]>,
-    unions: Vec<Box<[[u32; 2]]>>,
-    union_bytes: usize,
+    coverage: Vec<Coverage>,
+    coverage_bytes: usize,
+    occupied_rows: [usize; 2],
 }
 
 const EMPTY: [u32; 2] = [u32::MAX, 0];
 
-fn merge_runs(left: &[[u32; 2]], right: &[[u32; 2]]) -> Box<[[u32; 2]]> {
+fn merge_runs(left: &[[u32; 2]], right: &[[u32; 2]]) -> Vec<[u32; 2]> {
     let mut left = left.iter().copied().peekable();
     let mut right = right.iter().copied().peekable();
     let mut merged = Vec::<[u32; 2]>::new();
@@ -45,40 +39,167 @@ fn merge_runs(left: &[[u32; 2]], right: &[[u32; 2]]) -> Box<[[u32; 2]]> {
             merged.push([start, end]);
         }
     }
-    merged.into_boxed_slice()
+    merged
 }
 
-fn row_runs<'a>(bands: &[RowBand], runs: &'a [[u32; 2]], row: usize) -> &'a [[u32; 2]] {
-    let Some(band) = bands.get(row) else {
-        return &[];
-    };
-    let start = row.checked_sub(1).map_or(0, |previous| bands[previous].run_end);
-    &runs[start..band.run_end]
+#[derive(Debug, PartialEq)]
+enum Coverage {
+    Runs(Box<[[u32; 2]]>),
+    Bits(Box<[CoverageWord]>),
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct CoverageWord {
+    bits: u64,
+    previous: u32,
+    next: u32,
+}
+
+impl Coverage {
+    fn from_runs(runs: &[[u32; 2]], columns: u32) -> Self {
+        let words = (columns as usize).div_ceil(64);
+        if size_of_val(runs) <= words * size_of::<CoverageWord>() {
+            return Self::Runs(runs.into());
+        }
+        let mut bits = vec![CoverageWord::default(); words];
+        Self::add_runs(&mut bits, runs);
+        Self::summarize(bits)
+    }
+
+    fn add_runs(bits: &mut [CoverageWord], runs: &[[u32; 2]]) {
+        for &[start, end] in runs {
+            let (first, last) = (start as usize / 64, (end as usize - 1) / 64);
+            let first_mask = u64::MAX << (start % 64);
+            let last_mask = u64::MAX >> (63 - (end - 1) % 64);
+            if first == last {
+                bits[first].bits |= first_mask & last_mask;
+            } else {
+                bits[first].bits |= first_mask;
+                for word in &mut bits[first + 1..last] {
+                    word.bits = u64::MAX;
+                }
+                bits[last].bits |= last_mask;
+            }
+        }
+    }
+
+    fn summarize(mut bits: Vec<CoverageWord>) -> Self {
+        let mut previous = u32::MAX;
+        for (index, word) in bits.iter_mut().enumerate() {
+            word.previous = previous;
+            if word.bits != 0 {
+                previous = index as u32;
+            }
+        }
+        let mut next = u32::MAX;
+        for (index, word) in bits.iter_mut().enumerate().rev() {
+            word.next = next;
+            if word.bits != 0 {
+                next = index as u32;
+            }
+        }
+        Self::Bits(bits.into_boxed_slice())
+    }
+
+    fn union(&self, other: &Self, columns: u32) -> Self {
+        if let (Self::Runs(left), Self::Runs(right)) = (self, other) {
+            return Self::from_runs(&merge_runs(left, right), columns);
+        }
+        let mut result = vec![CoverageWord::default(); (columns as usize).div_ceil(64)];
+        for coverage in [self, other] {
+            match coverage {
+                Self::Runs(runs) => Self::add_runs(&mut result, runs),
+                Self::Bits(bits) => {
+                    for (out, input) in result.iter_mut().zip(bits) {
+                        out.bits |= input.bits;
+                    }
+                }
+            }
+        }
+        Self::summarize(result)
+    }
+
+    fn heap_size(&self) -> usize {
+        match self {
+            Self::Runs(runs) => size_of_val(runs.as_ref()),
+            Self::Bits(bits) => size_of_val(bits.as_ref()),
+        }
+    }
+
+    fn clipped(&self, columns: u32, scale: impl Fn(u32) -> f64, clip: [f64; 2], reach: f64) -> Option<[u32; 2]> {
+        let before = |end| scale(end) + reach < clip[0];
+        let through = |start| scale(start) - reach <= clip[1];
+        match self {
+            Self::Runs(runs) => {
+                let first = runs.partition_point(|run| before(run[1]));
+                let last = runs.partition_point(|run| through(run[0]));
+                (first < last).then(|| [runs[first][0], runs[last - 1][1]])
+            }
+            Self::Bits(bits) => {
+                let first = partition_columns(columns, |pixel| before(pixel + 1));
+                let end = partition_columns(columns, through);
+                if first >= end {
+                    return None;
+                }
+                let last = end - 1;
+                let (mut first_word, mut last_word) = (first as usize / 64, last as usize / 64);
+                let bits_in_clip = |index: usize| {
+                    let low = if index == first as usize / 64 { first % 64 } else { 0 };
+                    let high = if index == last as usize / 64 { last % 64 } else { 63 };
+                    bits[index].bits & (u64::MAX << low) & (u64::MAX >> (63 - high))
+                };
+                if bits_in_clip(first_word) == 0 {
+                    first_word = bits[first_word].next as usize;
+                }
+                if bits_in_clip(last_word) == 0 {
+                    last_word = bits[last_word].previous as usize;
+                    if last_word == u32::MAX as usize {
+                        return None;
+                    }
+                }
+                if first_word > last_word {
+                    return None;
+                }
+                let left = bits_in_clip(first_word);
+                let right = bits_in_clip(last_word);
+                (left != 0 && right != 0).then(|| {
+                    [
+                        first_word as u32 * 64 + left.trailing_zeros(),
+                        last_word as u32 * 64 + 64 - right.leading_zeros(),
+                    ]
+                })
+            }
+        }
+    }
+}
+
+fn partition_columns(columns: u32, before: impl Fn(u32) -> bool) -> u32 {
+    let (mut first, mut end) = (0, columns);
+    while first < end {
+        let middle = first + (end - first) / 2;
+        if before(middle) {
+            first = middle + 1;
+        } else {
+            end = middle;
+        }
+    }
+    first
 }
 
 impl AlphaRowIndex {
     pub(crate) fn new(rows: usize, columns: u32, scan: impl FnOnce(&mut dyn FnMut(usize, Range<usize>))) -> Self {
-        let mut bands = Vec::<RowBand>::new();
-        let mut runs = Vec::new();
+        let mut bands = Vec::new();
+        let mut row_coverage = Vec::new();
+        let mut row_extrema = Vec::new();
         let mut pending = Vec::new();
         let mut append = |end, row: &[[u32; 2]]| {
-            let Some(previous) = bands.last() else {
-                runs.extend_from_slice(row);
-                bands.push(RowBand {
-                    end,
-                    run_end: runs.len(),
-                });
-                return;
-            };
-            let previous_start = bands.get(bands.len().wrapping_sub(2)).map_or(0, |band| band.run_end);
-            if row == &runs[previous_start..previous.run_end] {
-                bands.last_mut().unwrap().end = end;
+            let coverage = Coverage::from_runs(row, columns);
+            if row_coverage.last() == Some(&coverage) {
+                *bands.last_mut().unwrap() = end;
             } else {
-                runs.extend_from_slice(row);
-                bands.push(RowBand {
-                    end,
-                    run_end: runs.len(),
-                });
+                bands.push(end);
+                row_coverage.push(coverage);
+                row_extrema.push(row.first().zip(row.last()).map_or(EMPTY, |(a, b)| [a[0], b[1]]));
             }
         };
         let mut y = 0;
@@ -101,45 +222,42 @@ impl AlphaRowIndex {
         }
         let leaves = bands.len().next_power_of_two();
         let mut extrema = vec![EMPTY; 2 * leaves];
-        let mut start = 0;
-        for (band, range) in bands.iter().zip(&mut extrema[leaves..]) {
-            if start != band.run_end {
-                *range = [runs[start][0], runs[band.run_end - 1][1]];
-            }
-            start = band.run_end;
-        }
-        let mut unions = vec![Box::<[[u32; 2]]>::default(); leaves];
-        let mut union_bytes = 0;
+        extrema[leaves..leaves + bands.len()].copy_from_slice(&row_extrema);
+        let occupied_rows = row_extrema
+            .iter()
+            .position(|&range| range != EMPTY)
+            .map_or([0; 2], |first| {
+                [
+                    first.checked_sub(1).map_or(0, |previous| bands[previous]),
+                    bands[row_extrema.iter().rposition(|&range| range != EMPTY).unwrap()],
+                ]
+            });
+        let mut coverage = Vec::with_capacity(2 * leaves);
+        coverage.resize_with(leaves, || Coverage::Runs(Box::default()));
+        coverage.append(&mut row_coverage);
+        coverage.resize_with(2 * leaves, || Coverage::Runs(Box::default()));
         for node in (1..leaves).rev() {
             let [a, b] = extrema[node * 2];
             let [c, d] = extrema[node * 2 + 1];
             extrema[node] = [a.min(c), b.max(d)];
-            let child_runs = |child: usize| {
-                if child < leaves {
-                    unions[child].as_ref()
-                } else {
-                    row_runs(&bands, &runs, child - leaves)
-                }
-            };
-            unions[node] = merge_runs(child_runs(node * 2), child_runs(node * 2 + 1));
-            union_bytes += size_of_val(unions[node].as_ref());
+            coverage[node] = coverage[node * 2].union(&coverage[node * 2 + 1], columns);
         }
+        let coverage_bytes = coverage.iter().map(Coverage::heap_size).sum();
         Self {
             dimensions: [columns as usize, rows],
             bands,
-            runs,
             extrema,
-            unions,
-            union_bytes,
+            coverage,
+            coverage_bytes,
+            occupied_rows,
         }
     }
 
     pub fn heap_size(&self) -> usize {
-        self.bands.capacity() * size_of::<RowBand>()
-            + self.runs.capacity() * size_of::<[u32; 2]>()
+        self.bands.capacity() * size_of::<usize>()
             + self.extrema.capacity() * size_of::<[u32; 2]>()
-            + self.unions.capacity() * size_of::<Box<[[u32; 2]]>>()
-            + self.union_bytes
+            + self.coverage.capacity() * size_of::<Coverage>()
+            + self.coverage_bytes
     }
 
     pub fn dimensions(&self) -> [usize; 2] {
@@ -148,12 +266,7 @@ impl AlphaRowIndex {
 
     pub fn bounds(&self) -> Option<([u32; 2], [usize; 2])> {
         let extrema = self.extrema[1];
-        if extrema == EMPTY {
-            return None;
-        }
-        let first = self.bands.partition_point(|band| band.run_end == 0);
-        let last = self.bands.partition_point(|band| band.run_end < self.runs.len());
-        Some((extrema, [self.block_start(first), self.bands[last].end]))
+        (extrema != EMPTY).then_some((extrema, self.occupied_rows))
     }
 
     pub fn boundary_count(&self) -> usize {
@@ -165,7 +278,7 @@ impl AlphaRowIndex {
     }
 
     fn block_start(&self, band: usize) -> usize {
-        band.checked_sub(1).map_or(0, |previous| self.bands[previous].end)
+        band.checked_sub(1).map_or(0, |previous| self.bands[previous])
     }
 
     pub fn block_edge(&self, row: usize, block_extent: f64) -> f64 {
@@ -226,18 +339,12 @@ impl AlphaRowIndex {
         if lo > hi || (lo >= edges[0] && hi <= edges[1]) {
             return;
         }
-        let runs = if rows.len() == 1 {
-            row_runs(&self.bands, &self.runs, rows.start)
-        } else {
-            &self.unions[node]
-        };
-        let first = runs.partition_point(|run| scale(run[1]) + reach < clip_left);
-        let last = runs.partition_point(|run| scale(run[0]) - reach <= clip_right);
-        if first >= last {
+        let Some([first, last]) = self.coverage[node].clipped(self.dimensions[0] as u32, scale, query.clip, reach)
+        else {
             return;
-        }
-        let lo = (scale(runs[first][0]) - reach).max(clip_left);
-        let hi = (scale(runs[last - 1][1]) + reach).min(clip_right);
+        };
+        let lo = (scale(first) - reach).max(clip_left);
+        let hi = (scale(last) + reach).min(clip_right);
         if lo >= edges[0] && hi <= edges[1] {
             return;
         }
@@ -322,6 +429,50 @@ mod tests {
             index.query(1, 0..rows, &query, &mut edges);
             assert_eq!(edges, [f64::INFINITY, f64::NEG_INFINITY]);
             assert_eq!(query.visited.get(), 1);
+        }
+    }
+
+    #[test]
+    fn stripe_changes_keep_index_smaller_than_the_alpha_plane() {
+        const SIZE: usize = 4096;
+        let index = AlphaRowIndex::new(SIZE, SIZE as u32, |visit| {
+            for row in 0..SIZE {
+                for column in (0..SIZE).step_by(2) {
+                    if column != (row % (SIZE / 2)) * 2 {
+                        visit(row, column..column + 1);
+                    }
+                }
+            }
+        });
+        assert!(matches!(index.coverage[1], Coverage::Bits(_)));
+        let bytes = index.heap_size();
+        assert!(bytes < SIZE * SIZE, "{bytes} index bytes");
+        println!("{SIZE}² stripe image: {bytes} index bytes");
+    }
+
+    #[test]
+    fn packed_coverage_matches_sparse_clipping_across_empty_words() {
+        let runs = (0..64)
+            .chain(192..257)
+            .step_by(2)
+            .map(|x| [x, x + 1])
+            .collect::<Vec<_>>();
+        let sparse = Coverage::Runs(runs.clone().into_boxed_slice());
+        let packed = Coverage::from_runs(&runs, 257);
+        assert!(matches!(packed, Coverage::Bits(_)));
+        for reach in [0.0, 2.0, 20.0] {
+            for left in (-3..265).map(|x| f64::from(x) + 0.25) {
+                for width in [0.0, 0.5, 2.0, 30.0, 130.0, 260.0] {
+                    let clip = [left, left + width];
+                    let scale = |x| f64::from(x) * 1.25;
+                    let edges = |coverage: &Coverage| {
+                        coverage
+                            .clipped(257, scale, clip, reach)
+                            .map(|[lo, hi]| [(scale(lo) - reach).max(clip[0]), (scale(hi) + reach).min(clip[1])])
+                    };
+                    assert_eq!(edges(&packed), edges(&sparse), "{clip:?} + {reach}");
+                }
+            }
         }
     }
 
