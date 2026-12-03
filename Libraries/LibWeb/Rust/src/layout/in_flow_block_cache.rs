@@ -128,19 +128,6 @@ pub(crate) struct InFlowBlockCacheStore {
     entries: super::pass_column::ForkSharedRows<InFlowBlockSlot>,
 }
 
-impl InFlowBlockEntry {
-    pub(super) fn holds_repeating_gradient_projection(&self) -> bool {
-        self.floats_placed_by_contents
-            .iter()
-            .any(block_formatting_context::FloatingBox::holds_repeating_gradient_projection)
-            || self
-                .floats_read_by_contents
-                .floats_in_reach
-                .iter()
-                .any(block_formatting_context::FloatInReach::holds_repeating_gradient_projection)
-    }
-}
-
 impl InFlowBlockCacheStore {
     /// The bytes of the slots and of the entries they hold.
     pub(crate) fn heap_size(&self, sizer: &mut crate::heap_size::HeapSizer) -> usize {

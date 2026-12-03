@@ -1093,9 +1093,6 @@ fn lay_out_in_flow_child_ahead(pass: LayoutPass<'_>, job: InFlowChildJob) -> Opt
                 margins_collapse_through_without_clearance: false,
                 fragment_identity: root.fragment.identity,
             };
-            if entry.holds_repeating_gradient_projection() {
-                return None;
-            }
             Some(InFlowChildLaidOutAhead {
                 node: child,
                 entry,
@@ -1147,12 +1144,6 @@ pub(crate) struct FloatInReach {
 }
 
 impl FloatInReach {
-    pub(super) fn holds_repeating_gradient_projection(&self) -> bool {
-        self.line_wrap_shape_from_box
-            .as_ref()
-            .is_some_and(float_shape::Shape::has_gradient_projection)
-    }
-
     pub(super) fn shape_heap_size(&self, sizer: &mut crate::heap_size::HeapSizer) -> usize {
         self.line_wrap_shape_from_box
             .as_ref()
@@ -1184,12 +1175,6 @@ pub(crate) struct FloatingBox {
 }
 
 impl FloatingBox {
-    pub(super) fn holds_repeating_gradient_projection(&self) -> bool {
-        self.line_wrap_shape_in_root_coordinate_space
-            .as_ref()
-            .is_some_and(float_shape::Shape::has_gradient_projection)
-    }
-
     pub(super) fn shape_heap_size(&self, sizer: &mut crate::heap_size::HeapSizer) -> usize {
         self.line_wrap_shape_in_root_coordinate_space
             .as_ref()
@@ -6106,7 +6091,7 @@ impl<'pass> BlockFormattingContext<'pass> {
                         .translated(-content_inline_start, -border_box_block_start),
                     line_wrap_shape_from_box: floating_box.line_wrap_shape_in_root_coordinate_space.as_ref().map(
                         |shape| {
-                            shape.translated(
+                            shape.without_active_projection().translated(
                                 -content_inline_start,
                                 self.block_offset_adjustment_from_pending_ancestor_block_start_margins(
                                     floating_box.box_,
@@ -6219,10 +6204,14 @@ impl<'pass> BlockFormattingContext<'pass> {
                 .floats_placed_by_contents
                 .iter()
                 .map(|floating_box| {
-                    floating_box.translated(
+                    let mut floating_box = floating_box.translated(
                         containing_block_position_in_root.x + content_offset.x,
                         containing_block_position_in_root.y + content_offset.y,
-                    )
+                    );
+                    if let Some(shape) = &mut floating_box.line_wrap_shape_in_root_coordinate_space {
+                        *shape = shape.with_active_projection(self.run.pass);
+                    }
+                    floating_box
                 })
                 .collect(),
         );
@@ -6290,10 +6279,14 @@ impl<'pass> BlockFormattingContext<'pass> {
         self.floats.borrow()[float_count_before_box..]
             .iter()
             .map(|floating_box| {
-                floating_box.translated(
+                let mut floating_box = floating_box.translated(
                     -(containing_block_position_in_root.x + content_offset.x),
                     -(containing_block_position_in_root.y + content_offset.y),
-                )
+                );
+                if let Some(shape) = &mut floating_box.line_wrap_shape_in_root_coordinate_space {
+                    *shape = shape.without_active_projection();
+                }
+                floating_box
             })
             .collect()
     }
@@ -6384,9 +6377,6 @@ impl<'pass> BlockFormattingContext<'pass> {
             margins_collapse_through_without_clearance,
             fragment_identity: placed.fragment.identity,
         };
-        if entry.holds_repeating_gradient_projection() {
-            return;
-        }
         if let Some(fragmentainer) = self.run.fragmentainer.as_ref() {
             if broke_inside || in_open_top_margin_group {
                 return;

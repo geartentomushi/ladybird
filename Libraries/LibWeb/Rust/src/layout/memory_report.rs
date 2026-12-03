@@ -65,6 +65,7 @@ memory_owners! {
 #[derive(Default)]
 pub(crate) struct LayoutMemoryReport {
     pub(crate) sizer: HeapSizer,
+    pub(crate) live_gradient_projections_before_cleanup: usize,
     bytes: [usize; LayoutMemoryOwner::COUNT],
     /// The slots the arena's columns hold a row for.
     pub(crate) slots: usize,
@@ -174,6 +175,7 @@ pub extern "C" fn layout_memory_report(
     out_slots: &mut u64,
     out_live_rows: &mut u64,
     out_layout_nodes: &mut u64,
+    out_live_gradient_projections_before_cleanup: &mut u64,
 ) -> usize {
     let mut report = host.ask(read, |state| {
         let mut report = LayoutMemoryReport::default();
@@ -191,5 +193,6 @@ pub extern "C" fn layout_memory_report(
     *out_slots = report.slots as u64;
     *out_live_rows = report.live_rows as u64;
     *out_layout_nodes = report.layout_nodes as u64;
+    *out_live_gradient_projections_before_cleanup = report.live_gradient_projections_before_cleanup as u64;
     LayoutMemoryOwner::COUNT
 }

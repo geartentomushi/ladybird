@@ -29,5 +29,7 @@
             return line.left - box.left === 999 && line.top === box.top;
         }).length;
         println(`Independent gradient floats wrapped: ${wrapped}`);
+        const { liveGradientProjectionsBeforeCleanup } = internals.layoutMemoryReport();
+        println(`Live gradient projections bounded: ${liveGradientProjectionsBeforeCleanup <= 2}`);
     });
 </script>
