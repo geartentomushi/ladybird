@@ -18,7 +18,9 @@ use crate::bindings::conversions::ToJs;
 use crate::bindings::cpp_cell::{CppCell, LentCppCell, cpp_class};
 use crate::bindings::event_target::{CppEvent, CppEventTarget, GetTheParent};
 use crate::bindings::global_object::window_or_worker_global_scope_from_global_object;
-use crate::bindings::interface::{Inherits, InterfaceCell, Ref, Wrappable, allocate, cell_into_abi};
+use crate::bindings::interface::{
+    Inherits, InterfaceCell, Ref, Wrappable, allocate, cell_into_abi, with_temporary_execution_context_and_callbacks,
+};
 use crate::bindings::promise::{TaskSource, exception_value, queue_a_global_task};
 use crate::bindings::{CallContext, Exception, WebIdlResult};
 use crate::scheduling::task_signal::TaskSignal;
@@ -283,7 +285,9 @@ impl AbortSignal {
                         realm,
                         Exception::Dom("TimeoutError", Utf16String::from_ascii(b"Signal timed out")),
                     );
-                    signal.signal_abort(vm, Some(reason), realm);
+                    with_temporary_execution_context_and_callbacks(realm, || {
+                        signal.signal_abort(vm, Some(reason), realm);
+                    });
                 },
             );
         });

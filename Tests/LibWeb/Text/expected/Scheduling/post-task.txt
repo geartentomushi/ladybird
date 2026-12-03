@@ -4,3 +4,5 @@ cancelled
 aborted task ran: false
 empty result: undefined
 callback rejection preserved: true
+timeout rejection preserved: true
+timed out task ran: false

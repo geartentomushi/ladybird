@@ -15,9 +15,11 @@ use libjs_rust::api::{
 
 use crate::bindings::callback::CallbackFunction;
 use crate::bindings::global_object::window_or_worker_global_scope_from_global_object;
-use crate::bindings::interface::{Ref, Wrappable, allocate, cell_into_abi};
+use crate::bindings::interface::{
+    Ref, Wrappable, allocate, cell_into_abi, with_temporary_execution_context_and_callbacks,
+};
 use crate::bindings::promise::{
-    TaskId, TaskSource, WebIdlPromise, create_promise, reject_promise, remove_tasks, resolve_promise,
+    TaskId, TaskSource, WebIdlPromise, create_promise, promise_realm, reject_promise, remove_tasks, resolve_promise,
 };
 use crate::bindings::{CallContext, WebIdlResult};
 use crate::dom::abort_signal::{AbortAlgorithm, AnyAbortSignal};
@@ -129,7 +131,9 @@ impl ScheduledTask {
             remove_tasks(task.realm, &[id]);
         }
         let signal = steps.signal.expect("an abort algorithm belongs to a signal");
-        reject_promise(vm, steps.result, signal.reason());
+        with_temporary_execution_context_and_callbacks(promise_realm(steps.result), || {
+            reject_promise(vm, steps.result, signal.reason());
+        });
     }
 
     unsafe fn from_abi(cell: *mut c_void) -> TaskRef {
@@ -140,16 +144,24 @@ impl ScheduledTask {
     unsafe extern "C" fn run(vm: *mut c_void, cell: *mut c_void) {
         // SAFETY: HTML passes the current VM and the live cell that enqueue() supplied.
         let (vm, task) = unsafe { (&*vm.cast::<Vm>(), Self::from_abi(cell)) };
-        let steps = Root::new(vm, task.steps.replace(None).expect("only pending tasks can run"));
-        let steps = steps.get();
-        steps.remove_abort_algorithm(vm);
+        task.id.set(None);
+        let callback_and_result = {
+            let steps = task.steps.borrow();
+            let steps = steps.as_ref().expect("only pending tasks can run");
+            Root::new(vm, (steps.callback.clone(), steps.result))
+        };
+        let (callback, result) = callback_and_result.get();
 
         // Invoke callback with « » and "rethrow". Resolve the promise with its result, or reject it with the exception.
-        let result = steps.result;
-        match steps.callback.invoke(None, &[]) {
-            Ok(value) => resolve_promise(vm, result, value),
-            Err(error) => reject_promise(vm, result, error.value()),
-        }
+        with_temporary_execution_context_and_callbacks(promise_realm(*result), || {
+            match callback.invoke(None, &[]) {
+                Ok(value) => resolve_promise(vm, *result, value),
+                Err(error) => reject_promise(vm, *result, error.value()),
+            }
+            if let Some(steps) = task.steps.replace(None) {
+                steps.remove_abort_algorithm(vm);
+            }
+        });
     }
 
     unsafe extern "C" fn discard(vm: *mut c_void, cell: *mut c_void) {

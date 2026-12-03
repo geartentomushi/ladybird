@@ -230,6 +230,7 @@ JSCompletion web_rust_structured_clone(JSVM*, void* realm, JSValue, JSObject* co
 HighResolutionTime::Performance* web_rust_performance_timeline_performance(JSVM*, void* realm);
 void web_rust_performance_timeline_queue_performance_entry(JSVM*, void* realm, PerformanceTimeline::PerformanceEntry*);
 void web_rust_performance_timeline_add_performance_entry(JSVM*, void* realm, PerformanceTimeline::PerformanceEntry*, bool check_if_performance_buffer_is_full);
+Scheduling::Scheduler* web_rust_scheduler_create(JSVM*, void* realm);
 }
 
 // https://html.spec.whatwg.org/multipage/structured-data.html#dom-structuredclone
@@ -1481,8 +1482,10 @@ GC::Ref<Crypto::Crypto> WindowOrWorkerGlobalScopeMixin::crypto()
 
 GC::Ref<Scheduling::Scheduler> WindowOrWorkerGlobalScopeMixin::scheduler()
 {
-    if (!m_scheduler)
-        m_scheduler = Scheduling::Scheduler::create(relevant_realm(*this));
+    if (!m_scheduler) {
+        auto& realm = relevant_realm(*this);
+        m_scheduler = web_rust_scheduler_create(JS::HostABI::vm_to_abi(realm.vm()), &realm);
+    }
     return *m_scheduler;
 }
 
