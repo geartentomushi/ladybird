@@ -438,6 +438,11 @@ Status tags:
 
 ## Loading, Compatibility & Web APIs
 
+### PR #TBD — Implement `scheduler.postTask` *(Active)*
+- **Issue**: Pages and workers could not schedule JavaScript work with `scheduler.postTask`.
+- **Why it existed**: LibWeb did not expose the Prioritized Task Scheduling API.
+- **Fix**: Added delayed, prioritized, and abortable tasks in windows and workers, including priority changes through `TaskController`.
+
 ### Skip speculative fetches for lazy images *(Active)*
 - **Issue**: Berkeley's homepage fetched an offscreen 43 MiB image before it was needed, delaying other resources.
 - **Why it existed**: The speculative HTML parser fetched image URLs even when the element used `loading="lazy"`.

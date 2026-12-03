@@ -548,6 +548,7 @@ SVGUnitTypes
 SVGUseElement
 SVGViewElement
 Sanitizer
+Scheduler
 Screen
 ScreenOrientation
 ScriptProcessorNode
@@ -588,6 +589,9 @@ SubtleCrypto
 SuppressedError
 Symbol
 SyntaxError
+TaskController
+TaskPriorityChangeEvent
+TaskSignal
 Text
 TextDecoder
 TextDecoderStream

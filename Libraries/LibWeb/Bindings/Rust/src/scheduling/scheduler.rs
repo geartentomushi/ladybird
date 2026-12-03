@@ -1,0 +1,252 @@
+/*
+ * Copyright (c) 2026-present, the Ladybird developers.
+ *
+ * SPDX-License-Identifier: BSD-2-Clause
+ */
+
+use core::cell::Cell;
+use core::ffi::c_void;
+use core::ptr::NonNull;
+
+use libjs_rust::api::{
+    EmbedderCell, EmbedderClass, EmbedderValue, Gc, GcRefCell, NativeFunction, PropertyKey, Realm, Root, Trace, Value,
+    Vm,
+};
+
+use crate::bindings::callback::CallbackFunction;
+use crate::bindings::global_object::window_or_worker_global_scope_from_global_object;
+use crate::bindings::interface::{Ref, Wrappable, allocate, cell_into_abi};
+use crate::bindings::promise::{
+    TaskId, TaskSource, WebIdlPromise, create_promise, reject_promise, remove_tasks, resolve_promise,
+};
+use crate::bindings::{CallContext, WebIdlResult};
+use crate::dom::abort_signal::{AbortAlgorithm, AnyAbortSignal};
+
+use super::task_signal::TaskSignal;
+
+unsafe extern "C" {
+    fn web_bindings_queue_scheduler_task(
+        global: *mut c_void,
+        source: TaskSource,
+        cell: *mut c_void,
+        run: unsafe extern "C" fn(*mut c_void, *mut c_void),
+        discard: unsafe extern "C" fn(*mut c_void, *mut c_void),
+        priority: unsafe extern "C" fn(*mut c_void) -> u8,
+    ) -> u64;
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Trace)]
+#[repr(u8)]
+pub(crate) enum TaskPriority {
+    UserBlocking = 3,
+    UserVisible = 2,
+    Background = 1,
+}
+
+pub(crate) struct SchedulerPostTaskOptions {
+    pub(crate) signal: Option<AnyAbortSignal>,
+    pub(crate) priority: Option<TaskPriority>,
+    pub(crate) delay: u64,
+}
+
+#[derive(Clone, Copy, Trace)]
+enum PrioritySource {
+    Fixed(TaskPriority),
+    Signal(Ref<TaskSignal>),
+}
+
+#[derive(Trace)]
+pub(crate) struct Scheduler {
+    realm: Gc<Realm>,
+}
+
+impl Wrappable for Scheduler {
+    fn relevant_realm(&self) -> Option<Gc<Realm>> {
+        Some(self.realm)
+    }
+}
+
+#[derive(Trace)]
+struct TaskSteps {
+    callback: CallbackFunction,
+    result: WebIdlPromise,
+    signal: Option<AnyAbortSignal>,
+    priority: PrioritySource,
+    abort_algorithm_id: Cell<Option<u64>>,
+}
+
+impl TaskSteps {
+    fn remove_abort_algorithm(&self, vm: &Vm) {
+        if let Some((signal, algorithm)) = self.signal.zip(self.abort_algorithm_id.take()) {
+            signal.remove_abort_algorithm(vm, algorithm);
+        }
+    }
+}
+
+#[derive(Trace)]
+struct ScheduledTask {
+    realm: Gc<Realm>,
+    steps: GcRefCell<Option<TaskSteps>>,
+    #[gc(untraced)]
+    id: Cell<Option<TaskId>>,
+}
+
+type TaskRef = Gc<EmbedderCell<ScheduledTask>>;
+
+static SCHEDULED_TASK_CLASS: EmbedderClass<ScheduledTask> = EmbedderClass::new("ScheduledTask");
+
+impl EmbedderValue for ScheduledTask {
+    const CLASS: &'static EmbedderClass<Self> = &SCHEDULED_TASK_CLASS;
+}
+
+impl ScheduledTask {
+    fn enqueue(_: &Vm, task: TaskRef) {
+        if task.steps.borrow().is_none() {
+            return;
+        }
+        let global = task.realm.global_object();
+        // SAFETY: The global and task are live. HTML traces the task until it runs or is discarded.
+        let id = unsafe {
+            web_bindings_queue_scheduler_task(
+                global.as_ptr().cast(),
+                TaskSource::PostedTask,
+                task.as_ptr().cast(),
+                Self::run,
+                Self::discard,
+                Self::priority,
+            )
+        };
+        if task.steps.borrow().is_some() {
+            task.id.set(Some(TaskId::from_host_id(id)));
+        }
+    }
+
+    fn abort(vm: &Vm, task: TaskRef) {
+        let Some(steps) = task.steps.replace(None) else { return };
+        let steps = Root::new(vm, steps);
+        let steps = steps.get();
+        if let Some(id) = task.id.take() {
+            remove_tasks(task.realm, &[id]);
+        }
+        let signal = steps.signal.expect("an abort algorithm belongs to a signal");
+        reject_promise(vm, steps.result, signal.reason());
+    }
+
+    unsafe fn from_abi(cell: *mut c_void) -> TaskRef {
+        // SAFETY: HTML passes the live cell that enqueue() supplied.
+        unsafe { Gc::from_non_null(NonNull::new_unchecked(cell.cast())) }
+    }
+
+    unsafe extern "C" fn run(vm: *mut c_void, cell: *mut c_void) {
+        // SAFETY: HTML passes the current VM and the live cell that enqueue() supplied.
+        let (vm, task) = unsafe { (&*vm.cast::<Vm>(), Self::from_abi(cell)) };
+        let steps = Root::new(vm, task.steps.replace(None).expect("only pending tasks can run"));
+        let steps = steps.get();
+        steps.remove_abort_algorithm(vm);
+
+        // Invoke callback with « » and "rethrow". Resolve the promise with its result, or reject it with the exception.
+        let result = steps.result;
+        match steps.callback.invoke(None, &[]) {
+            Ok(value) => resolve_promise(vm, result, value),
+            Err(error) => reject_promise(vm, result, error.value()),
+        }
+    }
+
+    unsafe extern "C" fn discard(vm: *mut c_void, cell: *mut c_void) {
+        // SAFETY: HTML passes the current VM and the live cell that enqueue() supplied.
+        let (vm, task) = unsafe { (&*vm.cast::<Vm>(), Self::from_abi(cell)) };
+        if let Some(steps) = task.steps.replace(None) {
+            steps.remove_abort_algorithm(vm);
+        }
+    }
+
+    unsafe extern "C" fn priority(cell: *mut c_void) -> u8 {
+        // SAFETY: HTML passes the live cell that enqueue() supplied.
+        let task = unsafe { Self::from_abi(cell) };
+        let steps = task.steps.borrow();
+        let steps = steps.as_ref().expect("only pending tasks have a priority");
+        match steps.priority {
+            PrioritySource::Fixed(priority) => priority as u8,
+            PrioritySource::Signal(signal) => signal.current_priority() as u8,
+        }
+    }
+}
+
+impl Scheduler {
+    // https://wicg.github.io/scheduling-apis/#schedule-a-posttask-task
+    pub(crate) fn post_task(
+        &self,
+        cx: &mut CallContext,
+        callback: CallbackFunction,
+        options: SchedulerPostTaskOptions,
+    ) -> WebIdlResult<WebIdlPromise> {
+        let vm = cx.vm();
+
+        // 1. Let result be a new promise.
+        let result = create_promise(vm, cx.realm());
+        // 2. Let signal be options["signal"] if it exists, or otherwise null.
+        let signal = options.signal;
+        // 3. If signal is not null and it is aborted, reject result and return it.
+        if let Some(signal) = signal.filter(|signal| signal.aborted()) {
+            reject_promise(vm, result, signal.reason());
+            return Ok(result);
+        }
+
+        // 4–8. Choose the explicit priority, TaskSignal’s dynamic priority, or "user-visible".
+        let priority = match (options.priority, signal) {
+            (Some(priority), _) => PrioritySource::Fixed(priority),
+            (None, Some(AnyAbortSignal::TaskSignal(signal))) => PrioritySource::Signal(signal),
+            _ => PrioritySource::Fixed(TaskPriority::UserVisible),
+        };
+        // 9. Create a task handle given result and signal.
+        let task = ScheduledTask::CLASS.allocate(vm, |_| ScheduledTask {
+            realm: self.realm,
+            steps: GcRefCell::new(Some(TaskSteps {
+                callback,
+                result,
+                signal,
+                priority,
+                abort_algorithm_id: Cell::new(None),
+            })),
+            id: Cell::new(None),
+        });
+
+        // 10. If signal is not null, add the handle’s abort steps to signal.
+        if let Some(signal) = signal {
+            let algorithm = NativeFunction::create(
+                vm,
+                task,
+                |vm, task| {
+                    ScheduledTask::abort(vm, *task);
+                    Ok(Value::UNDEFINED)
+                },
+                0,
+                &PropertyKey::from_utf8(""),
+                Some(cx.realm()),
+                None,
+                None,
+            );
+            let id = signal.add_abort_algorithm(vm, AbortAlgorithm::Rust(algorithm));
+            if let Some(steps) = task.steps.borrow().as_ref() {
+                steps.abort_algorithm_id.set(id);
+            }
+        }
+
+        // 11–13. Enqueue the task after the requested delay, or immediately if there is none.
+        if options.delay > 0 {
+            let global_scope = window_or_worker_global_scope_from_global_object(self.realm.global_object())
+                .expect("a Scheduler belongs to a Window or WorkerGlobalScope");
+            global_scope.run_steps_after_a_timeout(vm, options.delay, task, ScheduledTask::enqueue);
+        } else {
+            ScheduledTask::enqueue(vm, task);
+        }
+
+        // 14. Return result.
+        Ok(result)
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn web_rust_scheduler_create(vm: &Vm, realm: Gc<Realm>) -> *mut c_void {
+    cell_into_abi(allocate(vm, |_| Scheduler { realm }))
+}

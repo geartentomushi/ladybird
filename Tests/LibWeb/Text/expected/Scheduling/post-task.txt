@@ -1,0 +1,6 @@
+true: background -> user-blocking
+promoted, default, background
+cancelled
+aborted task ran: false
+empty result: undefined
+callback rejection preserved: true

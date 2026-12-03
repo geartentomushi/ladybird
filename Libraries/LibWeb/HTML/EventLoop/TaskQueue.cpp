@@ -102,10 +102,29 @@ GC::Ptr<Task> TaskQueue::take_first_runnable()
         }
 
         if (is_runnable_now(task)) {
-            if (m_last_added_task.ptr() == &task)
+            auto* selected = &task;
+            if (task.source() == Task::Source::PostedTask) {
+                // https://wicg.github.io/scheduling-apis/#select-the-next-scheduler-task-queue-from-all-schedulers
+                // Choose the highest priority runnable scheduler task, keeping the oldest on ties.
+                auto priority = task.scheduler_priority();
+                auto next = it;
+                for (++next; next != m_tasks.end(); ++next) {
+                    auto& candidate = *next;
+                    if (candidate.source() == Task::Source::Rendering && !m_event_loop->running_rendering_task() && m_event_loop->holds_rendering_opportunity())
+                        break;
+                    if (candidate.source() != Task::Source::PostedTask || !is_runnable_now(candidate))
+                        continue;
+                    auto candidate_priority = candidate.scheduler_priority();
+                    if (candidate_priority > priority) {
+                        selected = &candidate;
+                        priority = candidate_priority;
+                    }
+                }
+            }
+            if (m_last_added_task.ptr() == selected)
                 m_last_added_task = {};
-            it.erase();
-            return &task;
+            m_tasks.remove(*selected);
+            return selected;
         }
 
         if (task.is_permanently_unrunnable()) {

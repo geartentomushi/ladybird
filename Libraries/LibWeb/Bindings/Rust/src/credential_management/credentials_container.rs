@@ -17,10 +17,10 @@ use super::federated_credential::{FederatedCredentialInit, FederatedCredentialRe
 use super::password_credential::PasswordCredentialInit;
 use crate::bindings::environment_settings_object::current_settings_object;
 use crate::bindings::global_object::window_from_global_object;
-use crate::bindings::interface::{Ref, Wrappable, allocate, cell_into_abi};
+use crate::bindings::interface::{Wrappable, allocate, cell_into_abi};
 use crate::bindings::promise::{WebIdlPromise, reject_promise, reject_promise_with_exception, resolve_promise};
 use crate::bindings::{CallContext, Exception, WebIdlResult};
-use crate::dom::abort_signal::AbortSignal;
+use crate::dom::abort_signal::AnyAbortSignal;
 use crate::permissions_policy::permissions_policy::PolicyControlledFeature;
 use crate::web_authentication::ceremony::{
     self, Caller, discover_from_external_source, is_same_origin_with_its_ancestors,
@@ -35,7 +35,7 @@ pub(crate) struct CredentialRequestOptions<'vm> {
     pub(crate) mediation: CredentialMediationRequirement,
     pub(crate) password: bool,
     pub(crate) public_key: Option<PublicKeyCredentialRequestOptions<'vm>>,
-    pub(crate) signal: Option<Ref<AbortSignal>>,
+    pub(crate) signal: Option<AnyAbortSignal>,
 }
 
 /// https://w3c.github.io/webappsec-credential-management/#dictdef-credentialcreationoptions
@@ -44,7 +44,7 @@ pub(crate) struct CredentialCreationOptions<'vm> {
     pub(crate) mediation: CredentialMediationRequirement,
     pub(crate) password: Option<PasswordCredentialInit>,
     pub(crate) public_key: Option<PublicKeyCredentialCreationOptions<'vm>>,
-    pub(crate) signal: Option<Ref<AbortSignal>>,
+    pub(crate) signal: Option<AnyAbortSignal>,
 }
 
 #[derive(Trace)]

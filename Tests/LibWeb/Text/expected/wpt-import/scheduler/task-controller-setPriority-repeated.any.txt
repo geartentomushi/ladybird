@@ -1,0 +1,7 @@
+Harness status: OK
+
+Found 2 tests
+
+2 Pass
+Pass	TaskController.setPriority() changes the priority of all associated tasks when called repeatedly
+Pass	TaskController.setPriority() changes the priority of all associated tasks when called repeatedly before tasks run

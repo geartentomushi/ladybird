@@ -10,9 +10,8 @@ use ak::Utf16String;
 use libjs_rust::api::{EmbedderCell, EmbedderClass, EmbedderValue, Gc, Realm, Trace, Vm};
 
 use crate::bindings::callback::PromiseCallbackFunction;
-use crate::bindings::interface::Ref;
 use crate::bindings::promise::{WebIdlPromise, reject_promise};
-use crate::dom::abort_signal::AbortSignal;
+use crate::dom::abort_signal::{AbortSignal, AnyAbortSignal};
 use crate::web_locks::abstract_operations::queue_web_locks_task;
 use crate::web_locks::agent::{act_on_notices, agent_id, take_request};
 use crate::web_locks::lock_manager::LockMode;
@@ -38,7 +37,7 @@ pub(crate) struct LockRequest {
     pub(crate) mode: LockMode,
     pub(crate) callback: PromiseCallbackFunction,
     pub(crate) promise: WebIdlPromise,
-    pub(crate) signal: Option<Ref<AbortSignal>>,
+    pub(crate) signal: Option<AnyAbortSignal>,
     pub(crate) abort_algorithm_id: Cell<Option<u64>>,
 }
 

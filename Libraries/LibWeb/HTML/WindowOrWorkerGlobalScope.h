@@ -131,6 +131,7 @@ public:
     static bool expose_experimental_interface(EnvironmentSettingsObject const&, StringView name);
 
     [[nodiscard]] GC::Ref<Crypto::Crypto> crypto();
+    [[nodiscard]] GC::Ref<Scheduling::Scheduler> scheduler();
     [[nodiscard]] GC::Ref<ServiceWorker::CacheStorage> caches();
     GC::Ref<IndexedDB::IDBFactory> indexed_db();
     [[nodiscard]] GC::Ref<HighResolutionTime::Performance> performance();
@@ -185,6 +186,7 @@ private:
     GC::Ptr<IndexedDB::IDBFactory> m_indexed_db;
 
     GC::Ptr<Crypto::Crypto> m_crypto;
+    GC::Ptr<Scheduling::Scheduler> m_scheduler;
 
     GC::Ptr<ServiceWorker::CacheStorage> m_cache_storage;
 

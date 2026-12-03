@@ -13,9 +13,8 @@ use libweb_rust::dom::bindings::{self as dom_bindings, EventTargetCell};
 
 use crate::bindings::callback::CallbackInterfaceObject;
 use crate::bindings::dom_event_target::DomEventTarget;
-use crate::bindings::interface::{Ref, cell_into_abi};
 use crate::bindings::{CallContext, WebIdlResult};
-use crate::dom::abort_signal::AbortSignal;
+use crate::dom::abort_signal::AnyAbortSignal;
 
 unsafe extern "C" {
     /// Makes an event listener whose type is the interned string whose raw word is `type_`, whose callback is the IDL
@@ -43,7 +42,7 @@ pub(crate) struct AddEventListenerOptions {
     pub(crate) parent: EventListenerOptions,
     pub(crate) once: bool,
     pub(crate) passive: Option<bool>,
-    pub(crate) signal: Option<Ref<AbortSignal>>,
+    pub(crate) signal: Option<AnyAbortSignal>,
 }
 
 pub(crate) enum EventListenerOptionsOrBoolean {
@@ -72,7 +71,7 @@ struct FlattenedOptions {
     capture: bool,
     passive: Option<bool>,
     once: bool,
-    signal: Option<Ref<AbortSignal>>,
+    signal: Option<AnyAbortSignal>,
 }
 
 // https://dom.spec.whatwg.org/#event-flatten-more
@@ -164,7 +163,7 @@ pub(crate) fn add_event_listener(
             capture,
             passive,
             once,
-            signal.map_or(core::ptr::null_mut(), cell_into_abi),
+            signal.map_or(core::ptr::null_mut(), AnyAbortSignal::into_abi),
         );
     }
     Ok(())

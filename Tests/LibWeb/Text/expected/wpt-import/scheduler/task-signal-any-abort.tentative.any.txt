@@ -1,0 +1,32 @@
+Harness status: OK
+
+Found 27 tests
+
+27 Pass
+Pass	TaskSignal.any() works with an empty array of signals
+Pass	TaskSignal.any() follows a single signal (using AbortController)
+Pass	TaskSignal.any() follows multiple signals (using AbortController)
+Pass	TaskSignal.any() returns an aborted signal if passed an aborted signal (using AbortController)
+Pass	TaskSignal.any() can be passed the same signal more than once (using AbortController)
+Pass	TaskSignal.any() uses the first instance of a duplicate signal (using AbortController)
+Pass	TaskSignal.any() signals are composable (using AbortController)
+Pass	TaskSignal.any() works with signals returned by AbortSignal.timeout() (using AbortController)
+Pass	TaskSignal.any() works with intermediate signals (using AbortController)
+Pass	Abort events for TaskSignal.any() signals fire in the right order (using AbortController)
+Pass	Dependent signals for TaskSignal.any() are marked aborted before abort events fire (using AbortController)
+Pass	Dependent signals for TaskSignal.any() are aborted correctly for reentrant aborts (using AbortController)
+Pass	Dependent signals for TaskSignal.any() should use the same DOMException instance from the already aborted source signal (using AbortController)
+Pass	Dependent signals for TaskSignal.any() should use the same DOMException instance from the source signal being aborted later (using AbortController)
+Pass	TaskSignal.any() follows a single signal (using TaskController)
+Pass	TaskSignal.any() follows multiple signals (using TaskController)
+Pass	TaskSignal.any() returns an aborted signal if passed an aborted signal (using TaskController)
+Pass	TaskSignal.any() can be passed the same signal more than once (using TaskController)
+Pass	TaskSignal.any() uses the first instance of a duplicate signal (using TaskController)
+Pass	TaskSignal.any() signals are composable (using TaskController)
+Pass	TaskSignal.any() works with signals returned by AbortSignal.timeout() (using TaskController)
+Pass	TaskSignal.any() works with intermediate signals (using TaskController)
+Pass	Abort events for TaskSignal.any() signals fire in the right order (using TaskController)
+Pass	Dependent signals for TaskSignal.any() are marked aborted before abort events fire (using TaskController)
+Pass	Dependent signals for TaskSignal.any() are aborted correctly for reentrant aborts (using TaskController)
+Pass	Dependent signals for TaskSignal.any() should use the same DOMException instance from the already aborted source signal (using TaskController)
+Pass	Dependent signals for TaskSignal.any() should use the same DOMException instance from the source signal being aborted later (using TaskController)

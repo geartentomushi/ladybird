@@ -88,6 +88,7 @@ pub(crate) enum TaskSource {
     WebGL = 26,
     Crypto = 27,
     Storage = 29,
+    PostedTask = 32,
 }
 
 // SAFETY: A task source holds no cells.
@@ -100,6 +101,10 @@ unsafe impl Trace for TaskSource {
 pub(crate) struct TaskId(u64);
 
 impl TaskId {
+    pub(crate) fn from_host_id(id: u64) -> Self {
+        Self(id)
+    }
+
     /// The HTML::TaskID of the task.
     pub(crate) fn host_id(self) -> u64 {
         self.0

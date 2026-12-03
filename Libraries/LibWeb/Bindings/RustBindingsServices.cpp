@@ -97,6 +97,7 @@ void web_bindings_deferred_invoke(void* cell, void (*steps)(JSVM*, void*));
 void web_bindings_run_in_parallel(void* realm, void* cell, void (*steps)(JSVM*, void*));
 void web_bindings_queue_a_task(u8 task_source, void* cell, void (*steps)(JSVM*, void*));
 u64 web_bindings_queue_a_global_task(JSObject* global_object, u8 task_source, void* cell, void (*steps)(JSVM*, void*));
+u64 web_bindings_queue_scheduler_task(JSObject*, u8 task_source, void*, void (*run)(JSVM*, void*), void (*discard)(JSVM*, void*), u8 (*priority)(void*));
 void web_bindings_remove_tasks(void* realm, ReadonlySpan<u64> task_ids);
 u64 web_bindings_currently_running_task(void* realm);
 void web_bindings_spin_until_promise_is_settled(JSObject* promise);
@@ -732,6 +733,7 @@ static_assert(to_underlying(HTML::Task::Source::RemoteEvent) == 20);
 static_assert(to_underlying(HTML::Task::Source::WebGL) == 26);
 static_assert(to_underlying(HTML::Task::Source::Crypto) == 27);
 static_assert(to_underlying(HTML::Task::Source::Storage) == 29);
+static_assert(to_underlying(HTML::Task::Source::PostedTask) == 32);
 
 void web_bindings_queue_a_task(u8 task_source, void* cell, void (*steps)(JSVM*, void*))
 {
@@ -749,6 +751,23 @@ u64 web_bindings_queue_a_global_task(JSObject* global_object, u8 task_source, vo
         steps(JS::HostABI::vm_to_abi(global.vm()), cell.ptr());
     }));
     return task_id.value();
+}
+
+u64 web_bindings_queue_scheduler_task(JSObject* global_object, u8 task_source, void* cell, void (*run)(JSVM*, void*), void (*discard)(JSVM*, void*), u8 (*priority)(void*))
+{
+    auto& global = *JS::HostABI::object_from_abi(global_object);
+    auto& heap = GC::Heap::the();
+    auto task = GC::Ref { *static_cast<GC::Cell*>(cell) };
+    auto run_steps = GC::create_function(heap, GC::captures(global, task, run), [](auto& global, auto& task, auto& run) {
+        run(JS::HostABI::vm_to_abi(global.vm()), task.ptr());
+    });
+    auto discard_steps = GC::create_function(heap, GC::captures(global, task, discard), [](auto& global, auto& task, auto& discard) {
+        discard(JS::HostABI::vm_to_abi(global.vm()), task.ptr());
+    });
+    auto scheduler_priority = GC::create_function(heap, GC::captures(task, priority), [](auto& task, auto& priority) {
+        return priority(task.ptr());
+    });
+    return HTML::queue_global_task(static_cast<HTML::Task::Source>(task_source), global, run_steps, HTML::Task::Priority::Normal, discard_steps, scheduler_priority).value();
 }
 
 void web_bindings_remove_tasks(void* realm, ReadonlySpan<u64> task_ids)

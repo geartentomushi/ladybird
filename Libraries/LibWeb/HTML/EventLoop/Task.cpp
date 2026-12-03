@@ -54,7 +54,14 @@ void Task::visit_edges(Visitor& visitor)
     Base::visit_edges(visitor);
     visitor.visit(m_steps);
     visitor.visit(m_discard_steps);
+    visitor.visit(m_scheduler_priority);
     visitor.visit(m_document);
+}
+
+u8 Task::scheduler_priority() const
+{
+    VERIFY(m_scheduler_priority);
+    return m_scheduler_priority->function()();
 }
 
 void Task::execute()

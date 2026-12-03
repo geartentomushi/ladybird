@@ -71,6 +71,7 @@
 #include <LibWeb/Platform/ImageCodecPlugin.h>
 #include <LibWeb/SVG/SVGDecodedImageData.h>
 #include <LibWeb/SVG/SVGImageElement.h>
+#include <LibWeb/Scheduling/Scheduler.h>
 #include <LibWeb/ServiceWorker/CacheStorage.h>
 #include <LibWeb/TrustedTypes/RequireTrustedTypesForDirective.h>
 #include <LibWeb/TrustedTypes/TrustedScript.h>
@@ -119,6 +120,7 @@ void WindowOrWorkerGlobalScopeMixin::visit_edges(JS::Cell::Visitor& visitor)
             visitor.visit(*status);
     }
     visitor.visit(m_crypto);
+    visitor.visit(m_scheduler);
     visitor.visit(m_cache_storage);
     visitor.visit(m_trusted_type_policy_factory);
     visitor.visit(m_about_to_be_notified_rejected_promises_list);
@@ -1475,6 +1477,13 @@ GC::Ref<Crypto::Crypto> WindowOrWorkerGlobalScopeMixin::crypto()
     if (!m_crypto)
         m_crypto = Crypto::Crypto::create();
     return GC::Ref { *m_crypto };
+}
+
+GC::Ref<Scheduling::Scheduler> WindowOrWorkerGlobalScopeMixin::scheduler()
+{
+    if (!m_scheduler)
+        m_scheduler = Scheduling::Scheduler::create(relevant_realm(*this));
+    return *m_scheduler;
 }
 
 // https://w3c.github.io/ServiceWorker/#cache-storage-interface

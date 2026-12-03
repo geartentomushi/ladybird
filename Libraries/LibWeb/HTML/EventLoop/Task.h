@@ -110,6 +110,9 @@ public:
         // https://w3c.github.io/webcodecs/#codec-task-source
         Codec,
 
+        // https://wicg.github.io/scheduling-apis/#posted-task-task-source
+        PostedTask,
+
         // !!! IMPORTANT: Keep this field last!
         // This serves as the base value of all unique task sources.
         // Some elements, such as the HTMLMediaElement, must have a unique task source per instance.
@@ -123,6 +126,8 @@ public:
     [[nodiscard]] TaskID id() const { return m_id; }
     Source source() const { return m_source; }
     Priority priority() const { return m_priority; }
+    void set_scheduler_priority(GC::Ptr<GC::Function<u8()>> priority) { m_scheduler_priority = priority; }
+    u8 scheduler_priority() const;
 
     // https://html.spec.whatwg.org/multipage/timers-and-user-prompts.html#timer-nesting-level
     u32 timer_nesting_level() const { return m_timer_nesting_level; }
@@ -147,6 +152,7 @@ private:
     u32 m_timer_nesting_level { 0 };
     GC::Ref<GC::Function<void()>> m_steps;
     GC::Ptr<GC::Function<void()>> m_discard_steps;
+    GC::Ptr<GC::Function<u8()>> m_scheduler_priority;
     GC::Ptr<DOM::Document const> m_document;
 
     IntrusiveListNode<Task> m_task_queue_node;

@@ -1,0 +1,10 @@
+// https://wicg.github.io/scheduling-apis/#sec-task-priority-change-event
+[Exposed=(Window,Worker), ImplementedIn=Rust]
+interface TaskPriorityChangeEvent : Event {
+    constructor(DOMString type, TaskPriorityChangeEventInit priorityChangeEventInitDict);
+    readonly attribute TaskPriority previousPriority;
+};
+
+dictionary TaskPriorityChangeEventInit : EventInit {
+    required TaskPriority previousPriority;
+};
