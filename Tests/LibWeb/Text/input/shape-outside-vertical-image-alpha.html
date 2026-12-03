@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<script src="include.js"></script>
+<style>
+    section { display: flow-root; writing-mode: vertical-lr; width: 100px; height: 200px; font: 10px/10px sans-serif; }
+    i { float: left; width: 60px; height: 80px; }
+    b { display: inline-block; width: 10px; height: 10px; vertical-align: top; }
+</style>
+<section><i></i><b></b><br><b></b><br><b></b></section>
+<script>
+    promiseTest(async () => {
+        const source = document.createElement("canvas");
+        source.width = 3;
+        source.height = 2;
+        const context = source.getContext("2d");
+        context.fillRect(0, 0, 1, 1);
+        context.fillStyle = "rgba(0, 0, 0, 0.5)";
+        context.fillRect(1, 1, 1, 1);
+
+        const section = document.querySelector("section");
+        const float = section.querySelector("i");
+        const offsets = () => Array.from(section.querySelectorAll("b"),
+            marker => marker.getBoundingClientRect().top - section.getBoundingClientRect().top);
+        float.style.shapeOutside = `url("${source.toDataURL()}")`;
+        await waitForCondition(() => offsets()[0] === 40);
+        println(`Vertical PNG: ${offsets()}`);
+        float.style.shapeImageThreshold = "0.75";
+        println(`Vertical PNG with higher threshold: ${offsets()}`);
+    });
+</script>
