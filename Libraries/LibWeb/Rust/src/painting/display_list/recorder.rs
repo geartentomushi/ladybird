@@ -332,6 +332,7 @@ pub struct OpenRecorderGroup {
     group: OpenGroup,
     context: ContextRef,
     suspended_ambient_inline_clips: Vec<PendingInlineClip>,
+    repeated_tile_placement: Option<AffineTransform>,
 }
 
 #[derive(Default)]
@@ -1038,7 +1039,9 @@ impl DisplayListRecorder {
     }
 
     pub fn begin_repeated_tile(&mut self) -> OpenRecorderGroup {
-        self.begin_group::<DrawRepeatedTile>()
+        let mut group = self.begin_group::<DrawRepeatedTile>();
+        group.repeated_tile_placement = self.ambient_inline_transform.take();
+        group
     }
 
     fn begin_group<C: DisplayListCommand>(&mut self) -> OpenRecorderGroup {
@@ -1048,6 +1051,7 @@ impl DisplayListRecorder {
             group: self.builder.begin_group::<C>(suspended_ambient_inline_clips.clone()),
             context: self.context,
             suspended_ambient_inline_clips,
+            repeated_tile_placement: None,
         }
     }
 
@@ -1125,8 +1129,17 @@ impl DisplayListRecorder {
             compositing_and_blending_operator,
             repeat,
         };
+        let transform = group.repeated_tile_placement.filter(|transform| !transform.is_identity());
+        let clip = match transform {
+            Some(transform) => crate::painting::record::svg_resources::transformed_float_rect_clip(
+                transform,
+                clip_rect.to_float(),
+            ),
+            None => PendingInlineClip::intersecting_device_rect(clip_rect),
+        };
         self.builder
-            .finish_group_clipped_to(group.group, &command, group.context, clip_rect);
+            .finish_group_clipped_to(group.group, &command, group.context, clip, transform);
+        self.ambient_inline_transform = group.repeated_tile_placement;
         self.ambient_inline_clips = group.suspended_ambient_inline_clips;
     }
 

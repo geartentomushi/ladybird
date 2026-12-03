@@ -99,7 +99,7 @@ fn transformed_int_rect_clip(transform: AffineTransform, rect: libgfx_rust::IntR
     transformed_float_rect_clip(transform, rect.to_float())
 }
 
-pub(super) fn transformed_float_rect_clip(transform: AffineTransform, rect: FloatRect) -> PendingInlineClip {
+pub(crate) fn transformed_float_rect_clip(transform: AffineTransform, rect: FloatRect) -> PendingInlineClip {
     if transform.b() == 0.0 && transform.c() == 0.0 {
         return PendingInlineClip::intersecting_float_rect(transform.map_rect(rect));
     }
