@@ -25,7 +25,9 @@ use ak::{ScopeGuard, Utf16FlyString};
 use crate::css::calc::CanonicalNumericType;
 use crate::css::cascaded_properties::parse_substituted_value;
 use crate::css::css_enums::keyword_from_ascii_case_insensitive;
-use crate::css::css_tokenizer::{CssNumberType, ParserString, ParserTokenKind, TokenizerInput, tokenize_for_parser};
+use crate::css::css_tokenizer::{
+    CssNumberType, ParserSource, ParserString, ParserTokenKind, SourceStorage, TokenizerInput, tokenize_for_parser,
+};
 use crate::css::ffi_support::{ArcRef, FfiUtf16View, OwnedArc};
 use crate::css::function_signature::FunctionSignature;
 use crate::css::parser::arbitrary_substitution::{
@@ -2940,11 +2942,37 @@ fn validate_if_test(tokens: &[ComponentValue]) -> bool {
     true
 }
 
+type IfStyleTestSource = (*const SourceStorage, usize);
+
+fn if_style_test_source(test: &ComponentValue) -> Option<IfStyleTestSource> {
+    if let ParserSource::Shared { storage, range } = &test.original_source_text {
+        return Some((Arc::as_ptr(storage), range.start));
+    }
+    None
+}
+
+fn collect_literal_if_style_tests(tokens: &[ComponentValue], sources: &mut HashSet<IfStyleTestSource>) {
+    for token in tokens {
+        match &token.kind {
+            ComponentKind::Function { name, values }
+                if name.eq_ignore_ascii_case("style") && !contains_arbitrary_substitution_function(values) =>
+            {
+                sources.extend(if_style_test_source(token));
+            }
+            ComponentKind::SimpleBlock {
+                opening: ParserTokenKind::OpenParen,
+                values,
+            } => collect_literal_if_style_tests(values, sources),
+            _ => {}
+        }
+    }
+}
+
 fn evaluate_if_condition(
     store: Option<&CustomPropertyStore>,
     registry: Option<&CustomPropertyRegistry>,
     tokens: &[ComponentValue],
-    query_was_substituted: bool,
+    literal_tests: Option<&HashSet<IfStyleTestSource>>,
     context: &mut ASFResolutionContext,
     recursion_depth: u32,
 ) -> ConditionEvaluation {
@@ -2959,6 +2987,8 @@ fn evaluate_if_condition(
         let test = trim_whitespace(test);
         let (name, values) = test[0].function().expect("validated if condition test");
         if name.eq_ignore_ascii_case("style") {
+            let query_was_substituted = literal_tests
+                .is_some_and(|sources| !if_style_test_source(&test[0]).is_some_and(|source| sources.contains(&source)));
             return evaluate_style_query(
                 store,
                 registry,
@@ -3380,12 +3410,16 @@ fn replace_if_function(
         } else {
             Cow::Borrowed(&branch[..colon])
         };
-        let query_was_substituted = matches!(condition, Cow::Owned(_));
+        let literal_tests = matches!(condition, Cow::Owned(_)).then(|| {
+            let mut sources = HashSet::new();
+            collect_literal_if_style_tests(&branch[..colon], &mut sources);
+            sources
+        });
         match evaluate_if_condition(
             store,
             registry,
             &condition,
-            query_was_substituted,
+            literal_tests.as_ref(),
             context,
             recursion_depth + 1,
         ) {

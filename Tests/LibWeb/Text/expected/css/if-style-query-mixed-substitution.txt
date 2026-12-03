@@ -1,0 +1,2 @@
+literal short spelling: 20px
+literal exact spelling: 10px
