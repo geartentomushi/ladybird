@@ -14,6 +14,7 @@
         mask-composite: subtract;
     }
     .same-source { mask-image: url(#left), url(#left); mask-composite: exclude; }
+    table.target { display: block; }
     svg rect.target { fill: green; mask-image: url(#left), url(#middle); }
 </style>
 <svg width="0" height="0" style="position: absolute">
@@ -29,3 +30,4 @@
 <div class="target source-first"></div>
 <div class="target same-source"></div>
 <svg width="100" height="40"><rect class="target"/></svg>
+<table class="target two-sources"><tr><td></td></tr></table>
