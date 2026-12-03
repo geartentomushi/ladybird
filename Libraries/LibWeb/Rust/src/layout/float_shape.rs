@@ -544,7 +544,7 @@ pub(super) fn resolve_gradient_shape(
                     [if stops.repeating { nearest } else { 0.0 }, extent],
                     [(nearest - padding).max(0.0), extent + padding],
                     pass,
-                    |[from, to]| append_radial_band(&mut path, [cx, cy], [rx, ry], &corners, from, to),
+                    |[from, to]| append_radial_band(&mut path, [cx, cy], [rx, ry], [width, height], from, to),
                 )?;
             }
         }
@@ -710,137 +710,112 @@ fn path_point([x, y]: [f64; 2]) -> libgfx_rust::FloatPoint {
     }
 }
 
-fn append_radial_band(path: &mut Path, center: [f64; 2], radii: [f64; 2], corners: &[[f64; 2]; 4], from: f64, to: f64) {
-    let mut edges = Vec::new();
-    let outer = append_clipped_ellipse_arcs(&mut edges, center, radii.map(|r| r * to), corners[2], false);
-    let mut inner = Vec::new();
-    if from > 0.0 {
-        inner = append_clipped_ellipse_arcs(&mut edges, center, radii.map(|r| r * from), corners[2], true);
-    }
+#[derive(Clone, Copy)]
+enum RadialCellEdge {
+    BoxSide(f64),
+    Ellipse { radii: [f64; 2], right: bool },
+}
 
-    let radius_at = |[x, y]: [f64; 2]| ak::math::hypot((x - center[0]) / radii[0], (y - center[1]) / radii[1]);
-    for side in 0..4 {
-        let start = corners[side];
-        let end = corners[(side + 1) % 4];
-        let axis = side % 2;
-        let fixed = 1 - axis;
-        let mut points = vec![start, end];
-        points.extend(outer.iter().chain(&inner).copied().filter(|p| p[fixed] == start[fixed]));
-        points.sort_by(|a, b| a[axis].total_cmp(&b[axis]));
-        points.dedup();
-        if start[axis] > end[axis] {
-            points.reverse();
-        }
-        for pair in points.windows(2) {
-            let radius = radius_at(std::array::from_fn(|i| pair[0][i].midpoint(pair[1][i])));
-            if from <= radius && radius <= to {
-                edges.push(RadialBandEdge {
-                    start: pair[0],
-                    end: pair[1],
-                    arc: None,
-                });
+impl RadialCellEdge {
+    fn x(self, [cx, cy]: [f64; 2], y: f64) -> f64 {
+        match self {
+            Self::BoxSide(x) => x,
+            Self::Ellipse { radii: [rx, ry], right } => {
+                let v = (y - cy) / ry;
+                let dx = rx * (1.0 - v * v).max(0.0).sqrt();
+                if right { cx + dx } else { cx - dx }
             }
         }
     }
 
-    while let Some(mut edge) = edges.pop() {
-        let start = edge.start;
-        let mut contour = Vec::new();
-        let closed = loop {
-            let end = edge.end;
-            contour.push(edge);
-            if end == start {
-                break true;
-            }
-            let Some(next) = edges.iter().position(|next| next.start == end) else {
-                break false;
-            };
-            edge = edges.swap_remove(next);
-        };
-        if closed {
-            path.move_to(path_point(start));
-            for edge in contour {
-                if let Some((radii, sweep)) = edge.arc {
-                    path.elliptical_arc_to(path_point(edge.end), radii, 0.0, false, sweep);
-                } else {
-                    path.line_to(path_point(edge.end));
-                }
-            }
-            path.close();
+    fn append(self, path: &mut Path, center: [f64; 2], width: f64, y: f64, down: bool) {
+        let point = path_point([self.x(center, y).clamp(0.0, width), y]);
+        match self {
+            Self::BoxSide(_) => path.line_to(point),
+            Self::Ellipse { radii: [rx, ry], right } => path.elliptical_arc_to(
+                point,
+                libgfx_rust::FloatSize {
+                    width: rx as f32,
+                    height: ry as f32,
+                },
+                0.0,
+                false,
+                down == right,
+            ),
         }
     }
 }
 
-struct RadialBandEdge {
-    start: [f64; 2],
-    end: [f64; 2],
-    arc: Option<(libgfx_rust::FloatSize, bool)>,
-}
-
-fn append_clipped_ellipse_arcs(
-    edges: &mut Vec<RadialBandEdge>,
-    [cx, cy]: [f64; 2],
-    [rx, ry]: [f64; 2],
+fn append_radial_band(
+    path: &mut Path,
+    center: [f64; 2],
+    radii: [f64; 2],
     [width, height]: [f64; 2],
-    reverse: bool,
-) -> Vec<[f64; 2]> {
-    let inside_box = |[x, y]: [f64; 2]| x >= 0.0 && x <= width && y >= 0.0 && y <= height;
-    let angle = |[x, y]: [f64; 2]| ak::math::atan2((y - cy) / ry, (x - cx) / rx);
-    let mut intersections = Vec::new();
-    let mut intersection = |point| {
-        if inside_box(point) {
-            intersections.push(point);
-        }
-    };
-    for x in [0.0, width] {
-        let u = (x - cx) / rx;
-        if u.abs() <= 1.0 {
-            let d = ry * (1.0 - u * u).sqrt();
-            intersection([x, cy - d]);
-            intersection([x, cy + d]);
-        }
-    }
-    for y in [0.0, height] {
-        let v = (y - cy) / ry;
-        if v.abs() <= 1.0 {
-            let d = rx * (1.0 - v * v).sqrt();
-            intersection([cx - d, y]);
-            intersection([cx + d, y]);
+    from: f64,
+    to: f64,
+) {
+    let [cx, cy] = center;
+    let outer = radii.map(|r| r * to);
+    let inner = (from > 0.0).then(|| radii.map(|r| r * from));
+
+    // Between consecutive rows, the same box sides and ellipse arcs bound each
+    // opaque interval. Emit each such cell independently of its neighbors.
+    let mut rows = vec![0.0, height, cy.clamp(0.0, height)];
+    for [rx, ry] in [Some(outer), inner].into_iter().flatten() {
+        rows.extend([(cy - ry).clamp(0.0, height), (cy + ry).clamp(0.0, height)]);
+        for x in [0.0, width] {
+            let u = (x - cx) / rx;
+            if u.abs() < 1.0 {
+                let dy = ry * (1.0 - u * u).sqrt();
+                rows.extend([(cy - dy).clamp(0.0, height), (cy + dy).clamp(0.0, height)]);
+            }
         }
     }
-    let mut vertices: Vec<_> = intersections.iter().map(|&point| (angle(point), point)).collect();
-    vertices.extend([
-        (0.0, [cx + rx, cy]),
-        (std::f64::consts::FRAC_PI_2, [cx, cy + ry]),
-        (std::f64::consts::PI, [cx - rx, cy]),
-        (-std::f64::consts::FRAC_PI_2, [cx, cy - ry]),
-    ]);
-    for vertex in &mut vertices {
-        if vertex.0 == -std::f64::consts::PI {
-            vertex.0 = std::f64::consts::PI;
+    rows.sort_by(f64::total_cmp);
+    rows.dedup();
+
+    let ellipse_edge = |radii, right| RadialCellEdge::Ellipse { radii, right };
+    for row in rows.windows(2) {
+        let [top, bottom] = [row[0], row[1]];
+        let y = top.midpoint(bottom);
+        if (y - cy).abs() >= outer[1] || top as f32 == bottom as f32 {
+            continue;
+        }
+        let outer_left = ellipse_edge(outer, false);
+        let outer_right = ellipse_edge(outer, true);
+        let mut cell = |mut left: RadialCellEdge, mut right: RadialCellEdge| {
+            let x1 = left.x(center, y);
+            let x2 = right.x(center, y);
+            if x1.max(0.0) >= x2.min(width) {
+                return;
+            }
+            if x1 <= 0.0 {
+                left = RadialCellEdge::BoxSide(0.0);
+            }
+            if x2 >= width {
+                right = RadialCellEdge::BoxSide(width);
+            }
+            let [left_top, right_top, left_bottom] = [
+                path_point([left.x(center, top).clamp(0.0, width), top]),
+                path_point([right.x(center, top).clamp(0.0, width), top]),
+                path_point([left.x(center, bottom).clamp(0.0, width), bottom]),
+            ];
+            path.move_to(left_top);
+            path.line_to(right_top);
+            right.append(path, center, width, bottom, true);
+            path.line_to(left_bottom);
+            left.append(path, center, width, top, false);
+            path.close();
+        };
+        if let Some(inner) = inner
+            && (y - cy).abs() < inner[1]
+        {
+            cell(outer_left, ellipse_edge(inner, false));
+            cell(ellipse_edge(inner, true), outer_right);
+        } else {
+            cell(outer_left, outer_right);
         }
     }
-    vertices.sort_by(|a, b| a.0.total_cmp(&b.0));
-    vertices.dedup_by(|a, b| a.1 == b.1);
-    let radii = libgfx_rust::FloatSize {
-        width: rx as f32,
-        height: ry as f32,
-    };
-    for index in 0..vertices.len() {
-        let (a, start) = vertices[index];
-        let (b, end) = vertices[(index + 1) % vertices.len()];
-        let delta = (b - a).rem_euclid(std::f64::consts::TAU);
-        let (sin, cos) = ak::math::sincos(a + delta * 0.5);
-        if delta > 0.0 && inside_box([cx + rx * cos, cy + ry * sin]) {
-            let (start, end) = if reverse { (end, start) } else { (start, end) };
-            edges.push(RadialBandEdge {
-                start,
-                end,
-                arc: Some((radii, !reverse)),
-            });
-        }
-    }
-    intersections
 }
 
 fn clip_gradient_band(
