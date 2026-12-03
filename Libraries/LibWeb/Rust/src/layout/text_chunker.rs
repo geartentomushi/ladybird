@@ -12,7 +12,6 @@ use libgfx_rust::font::{EmojiPresentation, FontHandle, FrozenFontList, emoji_pre
 
 pub(super) const VERTICAL_TAB: u16 = 0x000b;
 pub(super) const VERTICAL_TAB_PICTURE: u16 = 0x240b;
-pub(super) const ZERO_WIDTH_SPACE: u16 = 0x200b;
 
 #[derive(Clone, Copy)]
 #[repr(u8)]
@@ -1496,7 +1495,7 @@ impl<'text> TextChunker<'text> {
             // NB: A tab is drawn as a shift to a tab stop rather than as a glyph, so it takes the font that a space in
             //     its place would take, not a fallback font that happens to have a glyph for it.
             self.font_for_space(' ' as u32)
-        } else if code_point == u32::from(ZERO_WIDTH_SPACE) {
+        } else if code_point == 0x200b {
             // A zero-width space adds a break opportunity, not a glyph with fallback font metrics.
             Cow::Borrowed(self.frozen_font_list.first_available_font())
         } else {
@@ -1699,11 +1698,6 @@ impl<'text> TextChunker<'text> {
 
                 self.advance_to_next_chunk_boundary();
                 can_break_at_current_position = self.is_at_line_break_opportunity();
-                if code_point == u32::from(ZERO_WIDTH_SPACE)
-                    && let Some(chunk) = self.try_commit_chunk_at_cursor(&pending, can_break_at_current_position)
-                {
-                    return Some(chunk);
-                }
             }
 
             if pending.start != self.text.len() {
