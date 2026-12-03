@@ -1,3 +1,4 @@
 controls and collapsed spaces add no width: true
 controls add no height: true
 zero-width space still wraps: true
+zero-width space fallback stays unloaded: true
