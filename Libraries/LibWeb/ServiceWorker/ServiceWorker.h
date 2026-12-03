@@ -31,7 +31,7 @@ class ServiceWorker : public DOM::EventTarget {
     GC_DECLARE_ALLOCATOR(ServiceWorker);
 
 public:
-    [[nodiscard]] static GC::Ref<ServiceWorker> create(ServiceWorkerRecord*);
+    [[nodiscard]] static GC::Ref<ServiceWorker> create(HTML::EnvironmentSettingsObject&, ServiceWorkerRecord*);
 
     virtual ~ServiceWorker() override;
 
@@ -51,8 +51,10 @@ public:
 #undef __ENUMERATE
 
 private:
-    ServiceWorker(ServiceWorkerRecord*);
+    ServiceWorker(HTML::EnvironmentSettingsObject&, ServiceWorkerRecord*);
+    virtual void visit_edges(Cell::Visitor&) override;
 
+    GC::Ref<HTML::EnvironmentSettingsObject> m_relevant_settings_object;
     ServiceWorkerState m_state { ServiceWorkerState::Parsed };
     RefPtr<ServiceWorkerRecord> m_service_worker_record;
 };

@@ -863,7 +863,7 @@ GC::Ref<ServiceWorker::ServiceWorker> EnvironmentSettingsObject::get_service_wor
     // 2. If objectMap[serviceWorker] does not exist, then:
     if (!object_map.contains(service_worker)) {
         // 1. Let serviceWorkerObj be a new ServiceWorker in environment’s Realm, and associate it with serviceWorker.
-        auto service_worker_obj = ServiceWorker::ServiceWorker::create(service_worker);
+        auto service_worker_obj = ServiceWorker::ServiceWorker::create(*this, service_worker);
 
         // 2. Set serviceWorkerObj’s state to serviceWorker’s state.
         service_worker_obj->set_service_worker_state(service_worker->state);

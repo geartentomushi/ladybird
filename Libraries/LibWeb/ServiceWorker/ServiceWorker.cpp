@@ -17,17 +17,24 @@ namespace Web::ServiceWorker {
 
 GC_DEFINE_ALLOCATOR(ServiceWorker);
 
-ServiceWorker::ServiceWorker(ServiceWorkerRecord* service_worker_record)
+ServiceWorker::ServiceWorker(HTML::EnvironmentSettingsObject& settings, ServiceWorkerRecord* service_worker_record)
     : DOM::EventTarget()
+    , m_relevant_settings_object(settings)
     , m_service_worker_record(service_worker_record)
 {
 }
 
 ServiceWorker::~ServiceWorker() = default;
 
-GC::Ref<ServiceWorker> ServiceWorker::create(ServiceWorkerRecord* service_worker_record)
+GC::Ref<ServiceWorker> ServiceWorker::create(HTML::EnvironmentSettingsObject& settings, ServiceWorkerRecord* service_worker_record)
 {
-    return GC::Heap::the().allocate<ServiceWorker>(service_worker_record);
+    return GC::Heap::the().allocate<ServiceWorker>(settings, service_worker_record);
+}
+
+void ServiceWorker::visit_edges(Cell::Visitor& visitor)
+{
+    Base::visit_edges(visitor);
+    visitor.visit(m_relevant_settings_object);
 }
 
 // https://w3c.github.io/ServiceWorker/#dom-serviceworker-postmessage-message-transfer
@@ -48,7 +55,9 @@ WebIDL::ExceptionOr<void> ServiceWorker::post_message(JS::Realm& realm, JS::Valu
     // FIXME: Run the service worker again if it is not running.
     if (m_state != ServiceWorkerState::Redundant && m_service_worker_record && m_service_worker_record->agent) {
         if (auto* link = m_service_worker_record->agent->dedicated_worker_thread_link()) {
-            auto& source = HTML::incumbent_settings_object();
+            // The spec uses the incumbent settings object, but Chrome and Firefox use the receiver's
+            // relevant settings object (WPT: service-workers/service-worker/navigate-window.https.html).
+            auto& source = *m_relevant_settings_object;
             link->post_message_to_service_worker(ClientSnapshot::from_environment(source), source.origin(), move(serialized));
         }
     }

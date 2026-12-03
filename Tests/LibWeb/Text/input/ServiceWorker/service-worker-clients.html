@@ -22,6 +22,10 @@
         const scope = `/echo/service-worker-clients-${uniqueID()}/`;
         const script = `
             self.addEventListener("message", event => {
+                if (event.data === "cross-realm") {
+                    event.source.postMessage(event.source.url);
+                    return;
+                }
                 event.waitUntil((async () => {
                     const windows = await clients.matchAll({ includeUncontrolled: true });
                     const parent = windows.find(client => client.id === event.source.id);
@@ -78,6 +82,10 @@
         const nestedEvent = await nestedReply;
         println(`nested destination: ${nestedEvent.data}`);
         println(`nested source: ${nestedEvent.source instanceof frame.contentWindow.ServiceWorker}`);
+        const frameContainer = frame.contentWindow.navigator.serviceWorker;
+        const crossRealmReply = new Promise(resolve => frameContainer.onmessage = resolve);
+        ServiceWorker.prototype.postMessage.call(frameContainer.controller, "cross-realm");
+        println(`cross-realm message source: ${(await crossRealmReply).data === childURL}`);
         await registration.unregister();
     });
 </script>
