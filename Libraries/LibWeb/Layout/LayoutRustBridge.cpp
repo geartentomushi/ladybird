@@ -747,6 +747,7 @@ void register_layout_host(NodeArena& arena, DOM::Document& document)
             Optional<Gfx::DecodedImageFrame> frame;
             Optional<u64> last_content_identity;
             CSSPixelSize last_size;
+            Optional<CSS::PreferredColorScheme> last_color_scheme;
             for (auto const& request : ReadonlySpan<RustFFI::FfiSvgShapeRequest> { requests, count }) {
                 auto const* node = arena.node_if_live(*read, request.node);
                 if (!node || !node->is_node_with_style())
@@ -759,10 +760,12 @@ void register_layout_host(NodeArena& arena, DOM::Document& document)
                 if (!svg || svg->is_cors_cross_origin() || svg->vector_content_identity() != request.content_identity)
                     continue;
                 CSSPixelSize size { CSSPixels::from_raw(request.width_raw), CSSPixels::from_raw(request.height_raw) };
-                if (last_content_identity != request.content_identity || last_size != size) {
-                    frame = svg->rasterized_frame_at_css_size(size);
+                auto color_scheme = static_cast<CSS::PreferredColorScheme>(request.color_scheme);
+                if (last_content_identity != request.content_identity || last_size != size || last_color_scheme != color_scheme) {
+                    frame = svg->rasterized_frame_at_css_size(size, color_scheme);
                     last_content_identity = request.content_identity;
                     last_size = size;
+                    last_color_scheme = color_scheme;
                 }
                 RustFFI::render_state_set_svg_shape_frame(arena.host(), request, frame.has_value() ? &frame.value() : nullptr);
             } },

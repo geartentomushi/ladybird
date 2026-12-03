@@ -71,6 +71,7 @@ pub struct FfiSvgShapeRequest {
     pub content_identity: u64,
     pub width_raw: i32,
     pub height_raw: i32,
+    pub color_scheme: u8,
 }
 
 /// Host notifications contain no arena borrows. Dispatch them only after the

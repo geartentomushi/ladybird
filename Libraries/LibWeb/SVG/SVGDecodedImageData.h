@@ -33,7 +33,7 @@ public:
 
     virtual Optional<Gfx::DecodedImageFrame> default_frame(Gfx::IntSize = {}) const override;
     virtual Optional<Gfx::DecodedImageFrame> current_frame(Gfx::IntSize = {}) const override;
-    Optional<Gfx::DecodedImageFrame> rasterized_frame_at_css_size(CSSPixelSize) const;
+    Optional<Gfx::DecodedImageFrame> rasterized_frame_at_css_size(CSSPixelSize, CSS::PreferredColorScheme) const;
 
     virtual Optional<CSSPixels> intrinsic_width() const override;
     virtual Optional<CSSPixels> intrinsic_height() const override;
@@ -65,12 +65,23 @@ private:
 
     CSS::SizeWithAspectRatio const& natural_size() const;
     Compositor::CompositorHost* host_compositor() const;
-    RefPtr<Gfx::Bitmap> render_frame(CSSPixelSize) const;
+    RefPtr<Gfx::Bitmap> render_frame(CSSPixelSize, CSS::PreferredColorScheme) const;
     void did_request_frame();
     void invalidate_cached_rendering();
     static u64 next_vector_content_identity();
 
-    mutable HashMap<CSSPixelSize, Gfx::DecodedImageFrame> m_cached_rendered_frames;
+    struct RasterFrameKey {
+        CSSPixelSize size;
+        CSS::PreferredColorScheme color_scheme;
+        bool operator==(RasterFrameKey const&) const = default;
+    };
+    struct RasterFrameKeyTraits : DefaultTraits<RasterFrameKey> {
+        static unsigned hash(RasterFrameKey const& key)
+        {
+            return pair_int_hash(Traits<CSSPixelSize>::hash(key.size), to_underlying(key.color_scheme));
+        }
+    };
+    mutable HashMap<RasterFrameKey, Gfx::DecodedImageFrame, RasterFrameKeyTraits> m_cached_rendered_frames;
 
     mutable CSS::PreferredColorScheme m_color_scheme { CSS::PreferredColorScheme::Auto };
 

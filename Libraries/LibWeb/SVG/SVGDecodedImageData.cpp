@@ -273,7 +273,6 @@ Layout::RustFFI::DocumentHost const* SVGDecodedImageData::render_at_scale(Painti
     // the media query has to be evaluated again whenever that differs from the last recording.
     if (m_color_scheme != key.color_scheme) {
         m_color_scheme = key.color_scheme;
-        m_cached_rendered_frames.clear();
         m_natural_size.clear();
         m_document->set_svg_image_color_scheme(key.color_scheme);
         m_document->style_scope().invalidate_style_cache();
@@ -323,7 +322,7 @@ Compositor::CompositorHost* SVGDecodedImageData::host_compositor() const
     return page->client().compositor_host();
 }
 
-RefPtr<Gfx::Bitmap> SVGDecodedImageData::render_frame(CSSPixelSize css_size) const
+RefPtr<Gfx::Bitmap> SVGDecodedImageData::render_frame(CSSPixelSize css_size, CSS::PreferredColorScheme color_scheme) const
 {
     auto* compositor_host = host_compositor();
     if (!compositor_host)
@@ -337,7 +336,7 @@ RefPtr<Gfx::Bitmap> SVGDecodedImageData::render_frame(CSSPixelSize css_size) con
     if (bitmap.is_error())
         return nullptr;
 
-    Painting::VectorImageKey key { css_size, 1, m_color_scheme, {} };
+    Painting::VectorImageKey key { css_size, 1, color_scheme, {} };
     auto const* host = render_at_scale(key);
     if (!host)
         return nullptr;
@@ -347,7 +346,7 @@ RefPtr<Gfx::Bitmap> SVGDecodedImageData::render_frame(CSSPixelSize css_size) con
         .document = *m_document,
         .dest_rect = { {}, size.to_type<float>() },
         .image_rendering = CSS::ImageRendering::Auto,
-        .color_scheme = m_color_scheme,
+        .color_scheme = color_scheme,
         .gradient_stop_color_resolution_style = {},
         .accumulated_scale = { 1, 1 },
     };
@@ -358,18 +357,19 @@ RefPtr<Gfx::Bitmap> SVGDecodedImageData::render_frame(CSSPixelSize css_size) con
 
 Optional<Gfx::DecodedImageFrame> SVGDecodedImageData::current_frame(Gfx::IntSize size) const
 {
-    return rasterized_frame_at_css_size(size.to_type<CSSPixels>());
+    return rasterized_frame_at_css_size(size.to_type<CSSPixels>(), m_color_scheme);
 }
 
-Optional<Gfx::DecodedImageFrame> SVGDecodedImageData::rasterized_frame_at_css_size(CSSPixelSize size) const
+Optional<Gfx::DecodedImageFrame> SVGDecodedImageData::rasterized_frame_at_css_size(CSSPixelSize size, CSS::PreferredColorScheme color_scheme) const
 {
     if (size.is_empty())
         return {};
 
-    if (auto it = m_cached_rendered_frames.find(size); it != m_cached_rendered_frames.end())
+    RasterFrameKey key { size, color_scheme };
+    if (auto it = m_cached_rendered_frames.find(key); it != m_cached_rendered_frames.end())
         return it->value;
 
-    auto bitmap = render_frame(size);
+    auto bitmap = render_frame(size, color_scheme);
     if (!bitmap)
         return {};
 
@@ -382,7 +382,7 @@ Optional<Gfx::DecodedImageFrame> SVGDecodedImageData::rasterized_frame_at_css_si
     if (m_cached_rendered_frames.size() > 10)
         m_cached_rendered_frames.remove(m_cached_rendered_frames.begin());
 
-    m_cached_rendered_frames.set(size, decoded_frame.value());
+    m_cached_rendered_frames.set(key, decoded_frame.value());
     return decoded_frame.release_value();
 }
 

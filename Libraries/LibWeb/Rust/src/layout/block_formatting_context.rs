@@ -8853,6 +8853,7 @@ impl<'pass> BlockFormattingContext<'pass> {
                                     content_identity,
                                     width_raw: size.width.raw_value(),
                                     height_raw: size.height.raw_value(),
+                                    color_scheme: style.inherited_ui().color_scheme,
                                 };
                                 if request.width_raw <= 0 || request.height_raw <= 0 {
                                     return Some(float_shape::Shape::empty());

@@ -1680,7 +1680,14 @@ impl FfiLayoutHostCallbacks {
     ) {
         if !requests.is_empty() {
             let mut requests: Vec<_> = requests.into_values().collect();
-            requests.sort_unstable_by_key(|request| (request.content_identity, request.width_raw, request.height_raw));
+            requests.sort_unstable_by_key(|request| {
+                (
+                    request.content_identity,
+                    request.width_raw,
+                    request.height_raw,
+                    request.color_scheme,
+                )
+            });
             (self.rasterize_svg_shapes)(self.context, read, requests.as_ptr(), requests.len());
         }
     }
