@@ -1,0 +1,16 @@
+<!doctype html>
+<link rel="match" href="../../expected/css/mask-image-inline-space-sliced-ref.html">
+<style>
+    @font-face {
+        font-family: Ahem;
+        src: url("../../data/fonts/Ahem.ttf");
+    }
+    body { margin: 0; font: 40px/1 Ahem; color: green }
+    div { width: 40px }
+    span {
+        mask: url("../../data/2x2checkerboard.png") 0 0 / 30px 40px space no-repeat;
+    }
+    .fractional { mask-size: 13px 40px }
+</style>
+<div><span>A A</span></div>
+<div><span class="fractional">A A</span></div>

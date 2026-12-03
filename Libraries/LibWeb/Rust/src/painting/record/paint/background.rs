@@ -851,6 +851,12 @@ fn paint_image_layer_in_current_space<O: Observer>(
 ) {
     let converter = recorder.converter;
     let image = layer.image.expect("an imageless layer never reaches the image paint");
+    let fragment_clip = visible_device_rect
+        .filter(|_| layer.mask_composite.is_some())
+        .map(|rect| rect.intersected(clip_rect));
+    if fragment_clip.is_some_and(|clip| clip.is_empty()) {
+        return;
+    }
     let vector_image_source = crate::painting::record::vector_images::VectorImageSource::Layer {
         owner: image.facts_owner,
         list: image.list,
@@ -969,14 +975,34 @@ fn paint_image_layer_in_current_space<O: Observer>(
         rect
     };
 
+    let scale = converter.device_pixels_per_css_pixel();
+    let tile_walk_rect = fragment_clip.map_or(css_clip_rect, |clip| {
+        // Keep the tiles that could round into the fragment, including tiles with a one-device-pixel minimum size.
+        let css = |device_px: f64| CssPixels::nearest_value_for(device_px / scale);
+        css_clip_rect.intersected(CssPixelRect::new(
+            css(f64::from(clip.x) - 1.0),
+            css(f64::from(clip.y) - 1.0),
+            css(f64::from(clip.width) + 2.0),
+            css(f64::from(clip.height) + 2.0),
+        ))
+    });
+    let first_tile = |start, clip_start, step, repeats| {
+        if repeats {
+            first_css_tile_start(start, clip_start, step)
+        } else {
+            start
+        }
+    };
+    let walk_x = first_tile(initial_image_x, tile_walk_rect.x, x_step, repeat_x);
+    let walk_y = first_tile(image_y, tile_walk_rect.y, y_step, repeat_y);
     let device_rects = |image_rect: CssPixelRect| -> Vec<FloatRect> {
         let mut rects = Vec::new();
         let mut rect = image_rect;
-        let mut image_y = image_y;
-        while image_y < css_clip_rect.bottom() {
+        let mut image_y = walk_y;
+        while image_y < tile_walk_rect.bottom() {
             rect.y = image_y;
-            let mut image_x = initial_image_x;
-            while image_x < css_clip_rect.right() {
+            let mut image_x = walk_x;
+            while image_x < tile_walk_rect.right() {
                 rect.x = image_x;
                 let image_device_rect = if layer.clip_rect.is_some() {
                     unrounded_device_rect(converter, rect)
@@ -1015,10 +1041,26 @@ fn paint_image_layer_in_current_space<O: Observer>(
 
     let inline_operator = compositing_and_blending_operator;
 
-    if layer.clip_rect.is_some()
+    // The tiled image command does not snap each tile separately. Use it for fragments only when snapping is a no-op.
+    let has_pixel_aligned_tiles = || {
+        [walk_x, walk_y, image_rect.width, image_rect.height, x_step, y_step]
+            .into_iter()
+            .all(|value| (value.to_double() * scale).fract() == 0.0)
+    };
+    if (layer.clip_rect.is_some() || (fragment_clip.is_some() && has_pixel_aligned_tiles()))
         && (repeat_x_has_gap || repeat_y_has_gap)
         && let crate::painting::image_content::ImageContent::Raster(Some(frame)) = &facts.content
     {
+        let clip_rect = fragment_clip.unwrap_or(clip_rect);
+        let image_rect = if fragment_clip.is_some() {
+            CssPixelRect {
+                x: walk_x,
+                y: walk_y,
+                ..image_rect
+            }
+        } else {
+            image_rect
+        };
         let tile_rect = unrounded_device_rect(converter, image_rect);
         let scale = converter.device_pixels_per_css_pixel() as f32;
         let tile_step = FloatSize {
