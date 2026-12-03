@@ -25,9 +25,7 @@ use ak::{ScopeGuard, Utf16FlyString};
 use crate::css::calc::CanonicalNumericType;
 use crate::css::cascaded_properties::parse_substituted_value;
 use crate::css::css_enums::keyword_from_ascii_case_insensitive;
-use crate::css::css_tokenizer::{
-    CssNumberType, ParserSource, ParserString, ParserTokenKind, SourceStorage, TokenizerInput, tokenize_for_parser,
-};
+use crate::css::css_tokenizer::{CssNumberType, ParserString, ParserTokenKind, TokenizerInput, tokenize_for_parser};
 use crate::css::ffi_support::{ArcRef, FfiUtf16View, OwnedArc};
 use crate::css::function_signature::FunctionSignature;
 use crate::css::parser::arbitrary_substitution::{
@@ -2665,7 +2663,6 @@ fn evaluate_style_feature(
     store: Option<&CustomPropertyStore>,
     registry: Option<&CustomPropertyRegistry>,
     tokens: &[ComponentValue],
-    query_was_substituted: bool,
     context: &mut ASFResolutionContext,
     recursion_depth: u32,
 ) -> ConditionEvaluation {
@@ -2686,15 +2683,7 @@ fn evaluate_style_feature(
         return ConditionEvaluation::Invalid;
     };
     let query = colon.map(|colon| &tokens[colon + 1..]);
-    evaluate_named_style_feature(
-        store,
-        registry,
-        name,
-        query,
-        query_was_substituted,
-        context,
-        recursion_depth,
-    )
+    evaluate_named_style_feature(store, registry, name, query, false, context, recursion_depth)
 }
 
 fn style_query_reads_literal_value(
@@ -2730,7 +2719,7 @@ fn evaluate_named_style_feature(
     registry: Option<&CustomPropertyRegistry>,
     name: &ParserString,
     query: Option<&[ComponentValue]>,
-    query_was_substituted: bool,
+    compare_literal_tokens: bool,
     context: &mut ASFResolutionContext,
     recursion_depth: u32,
 ) -> ConditionEvaluation {
@@ -2845,15 +2834,8 @@ fn evaluate_named_style_feature(
         ));
     }
     let computed = trim_whitespace(&computed);
-    let reads_local_value = context
-        .function_local_scopes
-        .iter()
-        .any(|scope| scope.values.contains_key(name) || scope.registrations.contains_key(name));
     ConditionEvaluation::Match(
-        if !query_was_substituted
-            && !reads_local_value
-            && style_query_reads_literal_value(store, context.inheritance_store, name)
-        {
+        if compare_literal_tokens && style_query_reads_literal_value(store, context.inheritance_store, name) {
             literal_style_query_values_equal(computed, query)
         } else {
             normalized_component_values_equal(computed, query)
@@ -2894,7 +2876,7 @@ pub(crate) fn evaluate_retained_container_style_feature(
         {
             match substitute_tokens(store, registry, value.as_slice(), &mut context, 0) {
                 TokenResolution::Resolved(query) => {
-                    evaluate_named_style_feature(store, registry, name, Some(&query), true, &mut context, 0)
+                    evaluate_named_style_feature(store, registry, name, Some(&query), false, &mut context, 0)
                 }
                 // NB: A value that substitutes to nothing valid matches a property that holds nothing valid either.
                 TokenResolution::Invalid | TokenResolution::Cyclic => {
@@ -2908,7 +2890,7 @@ pub(crate) fn evaluate_retained_container_style_feature(
             }
         }
         StyleFeature::Plain { name, value, .. } => {
-            evaluate_named_style_feature(store, registry, name, Some(value), false, &mut context, 0)
+            evaluate_named_style_feature(store, registry, name, Some(value), true, &mut context, 0)
         }
         StyleFeature::Range { .. } => evaluate_style_range(store, registry, feature, &mut context, 0),
     };
@@ -2928,7 +2910,6 @@ fn evaluate_style_query(
     store: Option<&CustomPropertyStore>,
     registry: Option<&CustomPropertyRegistry>,
     tokens: &[ComponentValue],
-    query_was_substituted: bool,
     context: &mut ASFResolutionContext,
     recursion_depth: u32,
 ) -> ConditionEvaluation {
@@ -2936,14 +2917,7 @@ fn evaluate_style_query(
         return ConditionEvaluation::Invalid;
     };
     evaluate_parsed_boolean_expression(&expression, &mut |feature| {
-        evaluate_style_feature(
-            store,
-            registry,
-            feature,
-            query_was_substituted,
-            context,
-            recursion_depth + 1,
-        )
+        evaluate_style_feature(store, registry, feature, context, recursion_depth + 1)
     })
 }
 
@@ -2961,37 +2935,10 @@ fn validate_if_test(tokens: &[ComponentValue]) -> bool {
     true
 }
 
-type IfStyleTestSource = (*const SourceStorage, usize);
-
-fn if_style_test_source(test: &ComponentValue) -> Option<IfStyleTestSource> {
-    if let ParserSource::Shared { storage, range } = &test.original_source_text {
-        return Some((Arc::as_ptr(storage), range.start));
-    }
-    None
-}
-
-fn collect_literal_if_style_tests(tokens: &[ComponentValue], sources: &mut HashSet<IfStyleTestSource>) {
-    for token in tokens {
-        match &token.kind {
-            ComponentKind::Function { name, values }
-                if name.eq_ignore_ascii_case("style") && !contains_arbitrary_substitution_function(values) =>
-            {
-                sources.extend(if_style_test_source(token));
-            }
-            ComponentKind::SimpleBlock {
-                opening: ParserTokenKind::OpenParen,
-                values,
-            } => collect_literal_if_style_tests(values, sources),
-            _ => {}
-        }
-    }
-}
-
 fn evaluate_if_condition(
     store: Option<&CustomPropertyStore>,
     registry: Option<&CustomPropertyRegistry>,
     tokens: &[ComponentValue],
-    literal_tests: Option<&HashSet<IfStyleTestSource>>,
     context: &mut ASFResolutionContext,
     recursion_depth: u32,
 ) -> ConditionEvaluation {
@@ -3006,16 +2953,7 @@ fn evaluate_if_condition(
         let test = trim_whitespace(test);
         let (name, values) = test[0].function().expect("validated if condition test");
         if name.eq_ignore_ascii_case("style") {
-            let query_was_substituted = literal_tests
-                .is_some_and(|sources| !if_style_test_source(&test[0]).is_some_and(|source| sources.contains(&source)));
-            return evaluate_style_query(
-                store,
-                registry,
-                values,
-                query_was_substituted,
-                context,
-                recursion_depth + 1,
-            );
+            return evaluate_style_query(store, registry, values, context, recursion_depth + 1);
         }
         if name.eq_ignore_ascii_case("media") {
             let Some(environment) = context.media_environment else {
@@ -3429,19 +3367,7 @@ fn replace_if_function(
         } else {
             Cow::Borrowed(&branch[..colon])
         };
-        let literal_tests = matches!(condition, Cow::Owned(_)).then(|| {
-            let mut sources = HashSet::new();
-            collect_literal_if_style_tests(&branch[..colon], &mut sources);
-            sources
-        });
-        match evaluate_if_condition(
-            store,
-            registry,
-            &condition,
-            literal_tests.as_ref(),
-            context,
-            recursion_depth + 1,
-        ) {
+        match evaluate_if_condition(store, registry, &condition, context, recursion_depth + 1) {
             ConditionEvaluation::Match(true) => {
                 return substitute_tokens(store, registry, &branch[colon + 1..], context, recursion_depth + 1);
             }
@@ -4238,12 +4164,13 @@ mod tests {
             inheritance_store: Some(&parent),
             ..Default::default()
         };
-        for (source, matches) in [("style(--number: 1)", false), ("style(--number: 1.0)", true)] {
-            let condition = parse_substitution_values(source.as_bytes()).unwrap();
+        let property = parse_substitution_values(b"--number".as_slice()).unwrap();
+        let property = property[0].ident_string().unwrap();
+        for (source, matches) in [(b"1".as_slice(), false), (b"1.0".as_slice(), true)] {
+            let query = parse_substitution_values(source).unwrap();
             assert_eq!(
-                evaluate_if_condition(Some(&child), None, &condition, None, &mut context, 0),
+                evaluate_named_style_feature(Some(&child), None, property, Some(&query), true, &mut context, 0),
                 ConditionEvaluation::Match(matches),
-                "{source}",
             );
         }
     }
