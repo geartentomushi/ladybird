@@ -6,6 +6,7 @@
 
 mod attribute_parser;
 pub(crate) use attribute_parser::parse_text_rotations;
+pub(crate) mod marker;
 mod parser;
 mod path_parser;
 pub(crate) mod stroke_style;
