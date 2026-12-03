@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
+#include <AK/ByteBuffer.h>
 #include <AK/Checked.h>
 #include <LibGfx/DecodedImageFrame.h>
 #include <LibIPC/Attachment.h>
@@ -15,6 +16,7 @@
 extern "C" {
 void* ladybird_gfx_decoded_image_frame_retain(void const*, Gfx::FFI::FfiImageFrameSnapshot*);
 void ladybird_gfx_decoded_image_frame_release(void*);
+u8 const* ladybird_gfx_decoded_image_frame_transposed_alpha(void const*);
 }
 
 static_assert(to_underlying(Gfx::BitmapFormat::BGRx8888) == 1);
@@ -45,7 +47,39 @@ extern "C" void ladybird_gfx_decoded_image_frame_release(void* frame)
     delete static_cast<Gfx::DecodedImageFrame*>(frame);
 }
 
+extern "C" u8 const* ladybird_gfx_decoded_image_frame_transposed_alpha(void const* frame)
+{
+    return static_cast<Gfx::DecodedImageFrame const*>(frame)->transposed_alpha().data();
+}
+
 namespace Gfx {
+
+struct TransposedAlphaData final : RasterizerData {
+    explicit TransposedAlphaData(DecodedImageFrame const& frame)
+    {
+        size_t const width = frame.width();
+        size_t const height = frame.height();
+        auto pixels = frame.pixels();
+        alpha = MUST(ByteBuffer::create_uninitialized(width * height));
+        constexpr size_t tile = 32;
+        for (size_t top = 0; top < height; top += tile) {
+            for (size_t left = 0; left < width; left += tile) {
+                for (size_t y = top; y < min(top + tile, height); ++y) {
+                    for (size_t x = left; x < min(left + tile, width); ++x)
+                        alpha[x * height + y] = pixels[y * frame.pitch() + x * sizeof(RawPixel) + 3];
+                }
+            }
+        }
+    }
+
+    ByteBuffer alpha;
+};
+
+ReadonlyBytes DecodedImageFrame::transposed_alpha() const
+{
+    VERIFY(format() == BitmapFormat::BGRA8888 || format() == BitmapFormat::RGBA8888);
+    return identity().transposed_alpha_data().get([&] { return make<TransposedAlphaData>(*this); }).alpha.span();
+}
 
 static Atomic<DecodedImageFrame::IdentityDestructionObserver> s_identity_destruction_observer { nullptr };
 

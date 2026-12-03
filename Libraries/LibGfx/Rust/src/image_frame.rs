@@ -6,7 +6,7 @@
 
 use std::ffi::c_void;
 use std::ptr::NonNull;
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
 unsafe extern "C" {
     fn ladybird_gfx_decoded_image_frame_retain(
@@ -14,6 +14,7 @@ unsafe extern "C" {
         out_snapshot: *mut FfiImageFrameSnapshot,
     ) -> *mut c_void;
     fn ladybird_gfx_decoded_image_frame_release(frame: *mut c_void);
+    fn ladybird_gfx_decoded_image_frame_transposed_alpha(frame: *const c_void) -> *const u8;
 }
 
 #[repr(C)]
@@ -73,21 +74,6 @@ fn alpha_runs(
     }
 }
 
-fn transpose_alpha(pixels: &[u8], width: usize, height: usize, pitch: usize) -> Box<[u8]> {
-    const TILE: usize = 32;
-    let mut alpha = vec![0; width * height];
-    for top in (0..height).step_by(TILE) {
-        for left in (0..width).step_by(TILE) {
-            for y in top..(top + TILE).min(height) {
-                for x in left..(left + TILE).min(width) {
-                    alpha[x * height + y] = pixels[y * pitch + x * BYTES_PER_PIXEL + 3];
-                }
-            }
-        }
-    }
-    alpha.into_boxed_slice()
-}
-
 fn minimum_alpha(threshold: f64, has_alpha: bool) -> Option<u8> {
     (0..=u8::MAX)
         .find(|&alpha| f64::from(alpha) / 255.0 > threshold)
@@ -97,7 +83,6 @@ fn minimum_alpha(threshold: f64, has_alpha: bool) -> Option<u8> {
 struct ImageFrameEntry {
     snapshot: FfiImageFrameSnapshot,
     raw: NonNull<c_void>,
-    transposed_alpha: OnceLock<Box<[u8]>>,
 }
 
 // SAFETY: The entry owns an immutable Gfx::DecodedImageFrame copy. The shared
@@ -127,11 +112,7 @@ impl ImageFrameHandle {
         // addresses a local. The returned copy is owned by the entry.
         let raw = unsafe { ladybird_gfx_decoded_image_frame_retain(frame, &raw mut snapshot) };
         let raw = NonNull::new(raw).expect("Gfx::DecodedImageFrame copy must not be null");
-        Self(Arc::new(ImageFrameEntry {
-            snapshot,
-            raw,
-            transposed_alpha: OnceLock::new(),
-        }))
+        Self(Arc::new(ImageFrameEntry { snapshot, raw }))
     }
 
     /// Takes over a frame that C++ allocated with `new` to hand it over, as when it decodes one for Rust.
@@ -228,15 +209,18 @@ impl ImageFrameHandle {
             }
             return;
         }
-        // SAFETY: The frame holds this immutable pixel storage for the duration of the visit.
-        let bytes = unsafe { ak::slice_from_raw_parts(self.pixels().as_ptr(), self.size_in_bytes()) };
         if transpose {
-            let alpha = self
-                .0
-                .transposed_alpha
-                .get_or_init(|| transpose_alpha(bytes, width, height, self.pitch()));
+            // SAFETY: The retained frame keeps its shared, immutable alpha plane alive.
+            let alpha = unsafe {
+                ak::slice_from_raw_parts(
+                    ladybird_gfx_decoded_image_frame_transposed_alpha(self.as_raw()),
+                    width * height,
+                )
+            };
             alpha_runs(alpha, width, height, height, 1, minimum_alpha, visit);
         } else {
+            // SAFETY: The frame holds this immutable pixel storage for the duration of the visit.
+            let bytes = unsafe { ak::slice_from_raw_parts(self.pixels().as_ptr(), self.size_in_bytes()) };
             alpha_runs(
                 &bytes[3..],
                 height,
@@ -300,7 +284,7 @@ mod tests {
         alpha_runs(&pixels[3..], 2, 4, 24, 4, minimum, |row, run| runs.push((row, run)));
         assert_eq!(runs, [(0, 2..4), (1, 0..1), (1, 2..3)]);
         runs.clear();
-        let alpha = transpose_alpha(&pixels, 4, 2, 24);
+        let alpha = [127, 255, 128, 0, 129, 255, 255, 0];
         alpha_runs(&alpha, 4, 2, 2, 1, minimum, |column, run| runs.push((column, run)));
         assert_eq!(runs, [(0, 1..2), (2, 0..2), (3, 0..1)]);
     }

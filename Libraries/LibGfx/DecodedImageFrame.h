@@ -28,6 +28,7 @@
 namespace Gfx {
 
 struct DecodedImageFrameRasterizerData;
+struct TransposedAlphaData;
 
 class DecodedImageFrame final {
 public:
@@ -47,10 +48,12 @@ public:
         u64 id() const { return m_id; }
 
         auto const& rasterizer_data() const { return m_rasterizer_data; }
+        auto const& transposed_alpha_data() const { return m_transposed_alpha_data; }
 
     private:
         u64 m_id { 0 };
         RasterizerDataSlot<DecodedImageFrameRasterizerData> m_rasterizer_data;
+        RasterizerDataSlot<TransposedAlphaData> m_transposed_alpha_data;
     };
 
     using IdentityDestructionObserver = void (*)(SharedIdentity const&);
@@ -94,6 +97,7 @@ public:
     size_t pitch() const { return m_pitch; }
     size_t size_in_bytes() const { return Bitmap::size_in_bytes(m_pitch, m_size.height()); }
     ReadonlyBytes pixels() const { return { m_pixels, size_in_bytes() }; }
+    ReadonlyBytes transposed_alpha() const;
 
     // Invalid for a frame whose pixels are in an IOSurface.
     Core::AnonymousBuffer const& shared_memory() const { return m_shared_memory; }

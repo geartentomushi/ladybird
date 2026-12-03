@@ -9,6 +9,7 @@
 #include <AK/Queue.h>
 #include <LibCore/AnonymousBuffer.h>
 #include <LibGfx/Bitmap.h>
+#include <LibGfx/DecodedImageFrame.h>
 #include <LibGfx/ShareableBitmap.h>
 #include <LibGfx/Size.h>
 #include <LibIPC/Attachment.h>
@@ -84,4 +85,23 @@ TEST_CASE(shareable_bitmap_preserves_padded_scanlines)
     EXPECT_EQ(shared_bitmap->get_pixel(1, 0), Gfx::Color::Green);
     EXPECT_EQ(shared_bitmap->get_pixel(0, 1), Gfx::Color::Blue);
     EXPECT_EQ(shared_bitmap->get_pixel(1, 1), Gfx::Color::White);
+}
+
+TEST_CASE(decoded_frame_copies_share_the_transposed_alpha_plane)
+{
+    auto bitmap = MUST(Gfx::Bitmap::create(Gfx::BitmapFormat::BGRA8888, Gfx::AlphaType::Premultiplied, { 3, 2 }));
+    bitmap->set_pixel(0, 0, Gfx::Color(0, 0, 0, 11));
+    bitmap->set_pixel(0, 1, Gfx::Color(0, 0, 0, 12));
+    bitmap->set_pixel(1, 0, Gfx::Color(0, 0, 0, 21));
+    bitmap->set_pixel(1, 1, Gfx::Color(0, 0, 0, 22));
+    bitmap->set_pixel(2, 0, Gfx::Color(0, 0, 0, 31));
+    bitmap->set_pixel(2, 1, Gfx::Color(0, 0, 0, 32));
+    auto frame = MUST(Gfx::DecodedImageFrame::create(*bitmap));
+    auto copy = frame;
+    auto alpha = frame.transposed_alpha();
+    Array<u8, 6> expected { 11, 12, 21, 22, 31, 32 };
+    EXPECT_EQ(alpha.size(), expected.size());
+    for (size_t i = 0; i < expected.size(); ++i)
+        EXPECT_EQ(alpha[i], expected[i]);
+    EXPECT_EQ(alpha.data(), copy.transposed_alpha().data());
 }
