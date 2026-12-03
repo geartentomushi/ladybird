@@ -204,12 +204,12 @@ void SharedResourceRequest::fetch_resource(NonnullRefPtr<Fetch::Infrastructure::
     auto some_waiter_delays = any_of(m_callbacks, [](auto const& callbacks) {
         return callbacks.id != 0 && callbacks.delays_load_event == DelaysLoadEvent::Yes;
     });
-    if (m_fetch_has_user_without_callbacks || some_waiter_delays)
+    if (!m_load_event_delayer.has_value() && (m_fetch_has_user_without_callbacks || some_waiter_delays))
         m_load_event_delayer.emplace(*m_document);
 
     m_stylesheet_fetch_context = move(stylesheet_fetch_context);
-    if (auto other = other_orientation_request(); other && !other->needs_fetching()) {
-        reuse_fetch_from(*other);
+    if (auto other = other_orientation_request(); other && (other->m_state == State::Fetching || other->m_state == State::Finished)) {
+        reuse_fetch_from(*other, move(request));
         return;
     }
 
@@ -291,7 +291,7 @@ GC::Ptr<SharedResourceRequest> SharedResourceRequest::other_orientation_request(
     return {};
 }
 
-void SharedResourceRequest::reuse_fetch_from(SharedResourceRequest& other)
+void SharedResourceRequest::reuse_fetch_from(SharedResourceRequest& other, NonnullRefPtr<Fetch::Infrastructure::Request> request)
 {
     if (other.m_encoded_response) {
         finish_reusing_fetch_from(other);
@@ -306,9 +306,11 @@ void SharedResourceRequest::reuse_fetch_from(SharedResourceRequest& other)
                 self->finish_reusing_fetch_from(*source);
         }
     });
-    auto failed = GC::create_function(GC::Heap::the(), GC::captures(GC::Weak { *this }), [](auto& weak_this) {
-        if (auto self = weak_this.ptr())
-            self->handle_failed_fetch();
+    auto failed = GC::create_function(GC::Heap::the(), GC::captures(GC::Weak { *this }, move(request)), [](auto& weak_this, auto& request) {
+        if (auto self = weak_this.ptr()) {
+            self->m_state = State::New;
+            self->fetch_stylesheet_image(request);
+        }
     });
     auto stopped = GC::create_function(GC::Heap::the(), GC::captures(GC::Weak { *this }), [](auto& weak_this) {
         if (auto self = weak_this.ptr())

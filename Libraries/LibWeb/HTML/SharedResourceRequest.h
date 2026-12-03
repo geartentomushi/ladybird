@@ -113,7 +113,7 @@ private:
     };
     void fetch_resource(NonnullRefPtr<Fetch::Infrastructure::Request>, Optional<StylesheetFetchContext>);
     [[nodiscard]] GC::Ptr<SharedResourceRequest> other_orientation_request() const;
-    void reuse_fetch_from(SharedResourceRequest&);
+    void reuse_fetch_from(SharedResourceRequest&, NonnullRefPtr<Fetch::Infrastructure::Request>);
     void finish_reusing_fetch_from(SharedResourceRequest&);
     void handle_failed_fetch();
     void handle_stopped_fetch();
