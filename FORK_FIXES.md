@@ -93,6 +93,11 @@ Status tags:
 
 ## Layout & Rendering
 
+### Keep preformatted lines beside floats *(Active; PR pending)*
+- **Issue**: A forced break could move the next preformatted line below a float when preserved spaces overflowed the available width.
+- **Why it existed**: Float fitting after a forced break required the entire next line to fit, even when its text did not wrap.
+- **Fix**: Allow overflowing preformatted text to stay beside the float, without trimming its spaces or changing the fit check for wrapping text.
+
 ### Trim trailing spaces across inline borders *(Active; PR pending)*
 - **Issue**: A collapsible space before an inline border could remain at the end of a line.
 - **Why it existed**: Edge-only fragments without a bidi position stopped the trailing-whitespace scan.

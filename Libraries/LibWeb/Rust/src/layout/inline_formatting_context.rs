@@ -3474,7 +3474,25 @@ impl<'context> InlineFormattingContext<'context> {
                         item_index: item_index + 1,
                         offset_in_node: 0,
                     });
-                    let continuation = iterator.next_unbreakable_run_inline_size(self);
+                    let continuation = iterator.next_unbreakable_run_inline_size(self).map(|inline_size| {
+                        if self.style(self.containing_block).text_wrap_mode() == text_wrap_mode::WRAP {
+                            return inline_size;
+                        }
+                        match iterator.next_line_content_item() {
+                            // Like the first line of a nowrap block, nowrap text can overflow a line beside a float.
+                            Some(next)
+                                if next.type_ == inline_level_iterator::ItemType::Text
+                                    && self.style(self.parent_node(next.node)).text_wrap_mode()
+                                        != text_wrap_mode::WRAP =>
+                            {
+                                CssPixels::default()
+                            }
+                            Some(next) if next.type_ == inline_level_iterator::ItemType::Element => iterator
+                                .next_unbreakable_run_inline_size_without_preserved_trailing_spaces(self)
+                                .unwrap_or_default(),
+                            _ => inline_size,
+                        }
+                    });
                     let position = iterator.forced_break_position(&item);
                     line_builder.add_struts_of_inline_boxes_around(position.node, CssPixels::default());
                     line_builder.set_bidi_paragraph_direction(&item, iterator.prepared_content());

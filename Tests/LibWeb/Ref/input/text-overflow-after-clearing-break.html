@@ -1,0 +1,8 @@
+<!DOCTYPE html>
+<link rel="match" href="../expected/text-overflow-after-clearing-break-ref.html">
+<style>
+    div { width: 10ch; font: 20px/1 Ahem; white-space: pre; overflow: hidden; text-overflow: ellipsis; }
+    span { float: left; width: 3ch; height: 2em; background: orange; }
+    br { clear: left; }
+</style>
+<div><span></span>1234567<br>12345678</div>
