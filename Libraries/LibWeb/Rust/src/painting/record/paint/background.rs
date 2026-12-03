@@ -1096,12 +1096,14 @@ fn paint_image_layer_in_current_space<O: Observer>(
             ForceDarkRole::None,
         );
         if let Some(group) = group {
-            recorder.recorder.finish_isolated_group(
-                group,
-                unrounded_device_rect(converter, css_clip_rect),
-                inline_operator,
-                MaskKind::Alpha,
-            );
+            let group_clip = if layer.clip_rect.is_some() {
+                unrounded_device_rect(converter, css_clip_rect)
+            } else {
+                clip_rect.to_float()
+            };
+            recorder
+                .recorder
+                .finish_isolated_group(group, group_clip, inline_operator, MaskKind::Alpha);
         }
         return;
     }
