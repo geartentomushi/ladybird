@@ -212,6 +212,15 @@ impl<O: Observer> PaintRecorder<'_, O> {
         resource_box: NodeSlotId,
         clip_rect: FloatRect,
     ) {
+        const MAX_LAYERED_MASK_RECORDINGS_PER_BRANCH: usize = 128;
+        let starts_mask_branch = self.nested_layered_mask_recordings_remaining.is_none();
+        let remaining = self
+            .nested_layered_mask_recordings_remaining
+            .get_or_insert(MAX_LAYERED_MASK_RECORDINGS_PER_BRANCH);
+        if *remaining == 0 {
+            return;
+        }
+        *remaining -= 1;
         self.record_svg_mask_or_clip_box(
             target,
             resource_box,
@@ -222,6 +231,9 @@ impl<O: Observer> PaintRecorder<'_, O> {
             false,
             "svg-mask",
         );
+        if starts_mask_branch {
+            self.nested_layered_mask_recordings_remaining = None;
+        }
     }
 
     fn record_svg_mask_or_clip_box(

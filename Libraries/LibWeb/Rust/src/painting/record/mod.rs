@@ -134,6 +134,7 @@ pub struct PaintRecorder<'a, O: Observer> {
     pub(crate) recorder: DisplayListRecorder,
     pub(crate) converter: DevicePixelConverter,
     pub(crate) svg_resource_walk: Option<SvgResourceWalk>,
+    nested_layered_mask_recordings_remaining: Option<usize>,
     pub(crate) viewport: NodeSlotId,
     ink_bounds_audit: ink_bounds::InkBoundsAudit,
     // The published recording whose clean output this recording reuses, when its inputs match.
