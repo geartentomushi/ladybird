@@ -10,12 +10,15 @@ use super::{
 use crate::css::computed_value_types::BorderValues;
 use crate::css::style_value::{BasicShapeData, RetainedStyleValueData, StyleValueData};
 use crate::painting::border_radii::{BorderRadii, normalize_border_radii_data};
+use crate::painting::display_list::recorder::ColorStops;
+use crate::painting::record::paint::gradient_resolution::{ResolvedGradientPaint, resolve_gradient_paint};
 use crate::painting::visual_context::basic_shapes::{
     basic_shape_device_path, basic_shape_kind, position_resolved, resolve_circle_radius, resolve_ellipse_radii,
     rounded_rect_path,
 };
 use crate::painting::visual_context::node_values::{border_radius_pair, border_radius_pair_of_value};
 use libgfx_rust::WindingRule;
+use libgfx_rust::image_frame::ImageFrameHandle;
 use libgfx_rust::path::{Path, PathProjection};
 use std::mem::size_of;
 use std::sync::Arc;
@@ -228,6 +231,355 @@ mod tests {
         );
         assert_eq!(shape.clone().heap_size(&mut sizer), 0);
     }
+}
+
+pub(super) fn resolve_raster_shape(
+    image: &ImageFrameHandle,
+    threshold: f64,
+    shape_margin: CssPixels,
+    metrics: &impl BoxMetricCells,
+    margin_box: CssPixelRect,
+    frame: geometry::Frame,
+) -> Shape {
+    let content_size = frame.size_to_physical(metrics.content_inline_size(), metrics.content_block_size());
+    let mut path = Path::default();
+    if content_size.width > CssPixels::default() && content_size.height > CssPixels::default() {
+        let scale_x = content_size.width.to_double() / f64::from(image.width());
+        let scale_y = content_size.height.to_double() / f64::from(image.height());
+        let mut rectangles = |from: usize, to: usize, runs: &[std::ops::Range<usize>]| {
+            let [top, bottom] = [from, to].map(|row| (row as f64 * scale_y) as f32);
+            for run in runs {
+                let [left, right] = [run.start, run.end].map(|column| (column as f64 * scale_x) as f32);
+                path.move_to(libgfx_rust::FloatPoint { x: left, y: top });
+                path.line_to(libgfx_rust::FloatPoint { x: right, y: top });
+                path.line_to(libgfx_rust::FloatPoint { x: right, y: bottom });
+                path.line_to(libgfx_rust::FloatPoint { x: left, y: bottom });
+                path.close();
+            }
+        };
+        let mut previous = Vec::new();
+        let mut current = Vec::new();
+        let mut start = 0;
+        let mut row = 0;
+        let mut finish_row = |row, next, current: &mut Vec<_>, previous: &mut Vec<_>| {
+            if current != previous || next != row + 1 {
+                rectangles(start, row, previous);
+                std::mem::swap(current, previous);
+                start = row;
+            }
+            if next != row + 1 {
+                rectangles(start, row + 1, previous);
+                previous.clear();
+                start = next;
+            }
+            current.clear();
+        };
+        image.for_each_alpha_run(threshold, |y, run| {
+            if y != row {
+                finish_row(row, y, &mut current, &mut previous);
+                row = y;
+            }
+            current.push(run);
+        });
+        finish_row(row, row + 2, &mut current, &mut previous);
+    }
+    let content_rect = CssPixelRect::new(
+        CssPixels::default(),
+        CssPixels::default(),
+        metrics.content_inline_size(),
+        metrics.content_block_size(),
+    );
+    resolve_path_contour(
+        path_in_frame(path, content_rect, frame),
+        WindingRule::Nonzero,
+        CssPixelRect::default(),
+        margin_box,
+        shape_margin,
+    )
+}
+
+pub(super) fn resolve_gradient_shape(
+    image: &StyleValueData,
+    style: super::StyleValues<'_>,
+    shape_margin: CssPixels,
+    metrics: &impl BoxMetricCells,
+    margin_box: CssPixelRect,
+    frame: geometry::Frame,
+) -> Option<Shape> {
+    let size = frame.size_to_physical(metrics.content_inline_size(), metrics.content_block_size());
+    let [width, height] = [size.width.to_double(), size.height.to_double()];
+    let mut path = Path::default();
+    if width > 0.0 && height > 0.0 {
+        if matches!(image, StyleValueData::LinearGradient(data) if data.repeating)
+            || matches!(image, StyleValueData::ConicGradient(data) if data.repeating)
+            || matches!(image, StyleValueData::RadialGradient(data) if data.repeating)
+        {
+            return None;
+        }
+        let corners = [[0.0, 0.0], [width, 0.0], [width, height], [0.0, height]];
+        let threshold = style.misc_layout().shape_image_threshold;
+        match resolve_gradient_paint(*style, image, size.into()) {
+            ResolvedGradientPaint::Linear(gradient) => {
+                let (sin, cos) = f64::from(gradient.gradient_angle).to_radians().sin_cos();
+                let length = width * sin.abs() + height * cos.abs();
+                let coordinate =
+                    |[x, y]: [f64; 2]| (x * sin - y * cos + height * cos.max(0.0) - width * sin.min(0.0)) / length;
+                for [from, to] in opaque_gradient_bands(
+                    &gradient.color_stops,
+                    threshold,
+                    f64::from(gradient.first_stop_position),
+                    f64::from(gradient.repeat_length),
+                    1.0,
+                ) {
+                    let polygon = clip_gradient_band(&corners, &coordinate, from, true);
+                    let polygon = clip_gradient_band(&polygon, &coordinate, to, false);
+                    append_polygon(&mut path, &polygon);
+                }
+            }
+            ResolvedGradientPaint::Conic { data, position } => {
+                let [cx, cy] = [position.x.to_double(), position.y.to_double()];
+                let angle = f64::from(data.start_angle).to_radians();
+                let half_plane = |turn: f64| {
+                    let (sin, cos) = (angle + turn * std::f64::consts::TAU).sin_cos();
+                    move |[x, y]: [f64; 2]| cos * (x - cx) + sin * (y - cy)
+                };
+                for [from, to] in opaque_gradient_bands(
+                    &data.color_stops,
+                    threshold,
+                    f64::from(data.first_stop_position),
+                    f64::from(data.repeat_length),
+                    1.0,
+                ) {
+                    let middle = from.midpoint(to);
+                    for (from, to) in [(from, middle), (middle, to)] {
+                        let polygon = clip_gradient_band(&corners, &half_plane(from), 0.0, true);
+                        let polygon = clip_gradient_band(&polygon, &half_plane(to), 0.0, false);
+                        append_polygon(&mut path, &polygon);
+                    }
+                }
+            }
+            ResolvedGradientPaint::Radial { data, center, size } => {
+                let [cx, cy] = [center.x.to_double(), center.y.to_double()];
+                let [rx, ry] = [size.width.to_double(), size.height.to_double()];
+                if rx <= 0.0 || ry <= 0.0 {
+                    return None;
+                }
+                let extent = corners
+                    .iter()
+                    .map(|&[x, y]| ((x - cx) / rx).hypot((y - cy) / ry))
+                    .fold(0.0, f64::max);
+                for [from, to] in opaque_gradient_bands(&data.color_stops, threshold, 0.0, 1.0, extent) {
+                    append_radial_band(&mut path, [cx, cy], [rx, ry], &corners, from, to);
+                }
+            }
+        }
+    }
+    Some(resolve_path_contour(
+        path_in_frame(
+            path,
+            CssPixelRect::new(
+                CssPixels::default(),
+                CssPixels::default(),
+                metrics.content_inline_size(),
+                metrics.content_block_size(),
+            ),
+            frame,
+        ),
+        WindingRule::Nonzero,
+        CssPixelRect::default(),
+        margin_box,
+        shape_margin,
+    ))
+}
+
+fn opaque_gradient_bands(stops: &ColorStops, threshold: f64, first: f64, scale: f64, extent: f64) -> Vec<[f64; 2]> {
+    let mut bands: Vec<[f64; 2]> = Vec::new();
+    let mut include = |from: f64, to: f64| {
+        let (from, to) = (from.max(0.0), to.min(extent));
+        if from < to {
+            if let Some(last) = bands.last_mut()
+                && last[1] == from
+            {
+                last[1] = to;
+            } else {
+                bands.push([from, to]);
+            }
+        }
+    };
+    let mut previous = None;
+    for (&stop, color) in stops.positions.iter().zip(&stops.colors) {
+        let end = first + f64::from(stop) * scale;
+        let b = f64::from(color.alpha()) / 255.0;
+        if let Some((start, a)) = previous {
+            match (a > threshold, b > threshold) {
+                (true, true) => include(start, end),
+                (false, false) => {}
+                (left, _) => {
+                    let crossing = start + (end - start) * ((threshold - a) / (b - a));
+                    if left {
+                        include(start, crossing);
+                    } else {
+                        include(crossing, end);
+                    }
+                }
+            }
+        } else if b > threshold {
+            include(0.0, end);
+        }
+        previous = Some((end, b));
+    }
+    if let Some((start, a)) = previous
+        && a > threshold
+    {
+        include(start, extent);
+    }
+    bands
+}
+
+fn append_polygon(path: &mut Path, polygon: &[[f64; 2]]) {
+    if let [first, rest @ ..] = polygon
+        && rest.len() >= 2
+    {
+        path.move_to(path_point(*first));
+        for &point in rest {
+            path.line_to(path_point(point));
+        }
+        path.close();
+    }
+}
+
+fn path_point([x, y]: [f64; 2]) -> libgfx_rust::FloatPoint {
+    libgfx_rust::FloatPoint {
+        x: x as f32,
+        y: y as f32,
+    }
+}
+
+fn append_radial_band(path: &mut Path, center: [f64; 2], radii: [f64; 2], corners: &[[f64; 2]; 4], from: f64, to: f64) {
+    append_clipped_ellipse(path, center, radii.map(|r| r * to), corners, false);
+    if from > 0.0 {
+        append_clipped_ellipse(path, center, radii.map(|r| r * from), corners, true);
+    }
+}
+
+fn append_clipped_ellipse(
+    path: &mut Path,
+    [cx, cy]: [f64; 2],
+    [rx, ry]: [f64; 2],
+    corners: &[[f64; 2]; 4],
+    reverse: bool,
+) {
+    let [width, height] = corners[2];
+    let inside_box = |[x, y]: [f64; 2]| x >= 0.0 && x <= width && y >= 0.0 && y <= height;
+    let angle = |[x, y]: [f64; 2]| ((y - cy) / ry).atan2((x - cx) / rx);
+    let mut vertices = Vec::new();
+    for &point @ [x, y] in corners {
+        if ((x - cx) / rx).hypot((y - cy) / ry) <= 1.0 {
+            vertices.push((angle(point), point, false));
+        }
+    }
+    let mut on_ellipse = |point| {
+        if inside_box(point) {
+            vertices.push((angle(point), point, true));
+        }
+    };
+    for x in [0.0, width] {
+        let u = (x - cx) / rx;
+        if u.abs() <= 1.0 {
+            let d = ry * (1.0 - u * u).sqrt();
+            on_ellipse([x, cy - d]);
+            on_ellipse([x, cy + d]);
+        }
+    }
+    for y in [0.0, height] {
+        let v = (y - cy) / ry;
+        if v.abs() <= 1.0 {
+            let d = rx * (1.0 - v * v).sqrt();
+            on_ellipse([cx - d, y]);
+            on_ellipse([cx + d, y]);
+        }
+    }
+    for point in [[cx + rx, cy], [cx, cy + ry], [cx - rx, cy], [cx, cy - ry]] {
+        on_ellipse(point);
+    }
+    if vertices.len() < 2 {
+        return;
+    }
+    let midpoint: [f64; 2] =
+        std::array::from_fn(|i| vertices.iter().map(|(_, point, _)| point[i]).sum::<f64>() / vertices.len() as f64);
+    let around_midpoint = |[x, y]: [f64; 2]| (y - midpoint[1]).atan2(x - midpoint[0]);
+    vertices.sort_by(|a, b| {
+        around_midpoint(a.1)
+            .total_cmp(&around_midpoint(b.1))
+            .then_with(|| b.2.cmp(&a.2))
+    });
+    vertices.dedup_by(|a, b| a.1 == b.1);
+    if reverse {
+        vertices.reverse();
+    }
+    path.move_to(path_point(vertices[0].1));
+    let radii = libgfx_rust::FloatSize {
+        width: rx as f32,
+        height: ry as f32,
+    };
+    for index in 0..vertices.len() {
+        let (a, _, arc_start) = vertices[index];
+        let (b, end, arc_end) = vertices[(index + 1) % vertices.len()];
+        let delta = if reverse {
+            -((a - b).rem_euclid(std::f64::consts::TAU))
+        } else {
+            (b - a).rem_euclid(std::f64::consts::TAU)
+        };
+        let (sin, cos) = (a + delta * 0.5).sin_cos();
+        if arc_start && arc_end && inside_box([cx + rx * cos, cy + ry * sin]) {
+            path.elliptical_arc_to(
+                path_point(end),
+                radii,
+                0.0,
+                delta.abs() > std::f64::consts::PI,
+                !reverse,
+            );
+        } else {
+            path.line_to(path_point(end));
+        }
+    }
+    path.close();
+}
+
+fn clip_gradient_band(
+    polygon: &[[f64; 2]],
+    coordinate: &impl Fn([f64; 2]) -> f64,
+    edge: f64,
+    keep_above: bool,
+) -> Vec<[f64; 2]> {
+    let mut result = Vec::new();
+    let Some(&last) = polygon.last() else {
+        return result;
+    };
+    let inside = |coordinate| {
+        if keep_above {
+            coordinate >= edge
+        } else {
+            coordinate <= edge
+        }
+    };
+    let mut previous = last;
+    let mut previous_coordinate = coordinate(last);
+    for &point in polygon {
+        let next_coordinate = coordinate(point);
+        if inside(previous_coordinate) != inside(next_coordinate) {
+            let t = (edge - previous_coordinate) / (next_coordinate - previous_coordinate);
+            result.push(std::array::from_fn(|axis| {
+                previous[axis] + t * (point[axis] - previous[axis])
+            }));
+        }
+        if inside(next_coordinate) {
+            result.push(point);
+        }
+        previous = point;
+        previous_coordinate = next_coordinate;
+    }
+    result
 }
 
 pub(super) fn resolve_shape(

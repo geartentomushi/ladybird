@@ -94,6 +94,7 @@ pub(crate) enum PaintChange {
     SetLayerImagePaintFacts {
         node: NodeSlotId,
         entries: Vec<LayerImagePaintFactsEntry>,
+        may_change_shape: bool,
     },
     /// What the replaced content of the box `target` names, and of the rows sharing its DOM node, paints. A row whose
     /// facts changed paints again.
@@ -129,6 +130,16 @@ pub(crate) enum PaintChange {
 }
 
 impl PaintChange {
+    pub(crate) fn may_move_layout_facts(&self) -> bool {
+        matches!(
+            self,
+            Self::SetLayerImagePaintFacts {
+                may_change_shape: true,
+                ..
+            }
+        )
+    }
+
     /// How far the change may write the rows. Noting what the visual context tree is to be updated for writes nothing
     /// the rows answer before the tree is updated.
     pub(crate) fn row_write(&self) -> crate::render_state::RowWrite {
@@ -222,7 +233,7 @@ impl PaintChange {
                 rows.paintable_data_mut(node).set_flag(flag, hidden);
                 rows.note_paint_change(node, RowPaintChange::HIT_TESTING);
             }
-            Self::SetLayerImagePaintFacts { node, entries } => {
+            Self::SetLayerImagePaintFacts { node, entries, .. } => {
                 arena.set_layer_image_paint_facts(node, entries);
             }
             Self::SetReplacedPaintFacts { target, facts } => arena.set_replaced_paint_facts(target, facts),
@@ -472,7 +483,25 @@ pub unsafe extern "C" fn render_state_set_layer_image_paint_facts(
         rows_with_facts.insert(node);
     }
     drop(rows_with_facts);
-    queue(host, PaintChange::SetLayerImagePaintFacts { node, entries });
+    let mut rows_with_shape_image = host.host_tables().rows_with_shape_image.borrow_mut();
+    let has_shape = entries
+        .iter()
+        .any(|entry| entry.list == super::host::FfiLayerImageList::ShapeOutside);
+    let may_change_shape = if has_shape {
+        rows_with_shape_image.insert(node);
+        true
+    } else {
+        rows_with_shape_image.remove(&node)
+    };
+    drop(rows_with_shape_image);
+    queue(
+        host,
+        PaintChange::SetLayerImagePaintFacts {
+            node,
+            entries,
+            may_change_shape,
+        },
+    );
 }
 
 fn queue_replaced_paint_facts(host: &DocumentHost, target: MarkedBox, facts: ReplacedPaintFacts) {

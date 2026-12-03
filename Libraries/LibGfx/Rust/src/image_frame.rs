@@ -43,8 +43,45 @@ impl Default for FfiImageFrameSnapshot {
 }
 
 const BYTES_PER_PIXEL: usize = 4;
+const BITMAP_FORMAT_VALUE_OF_BGRX8888: i32 = 1;
+const BITMAP_FORMAT_VALUE_OF_BGRA8888: i32 = 2;
+const BITMAP_FORMAT_VALUE_OF_RGBX8888: i32 = 3;
 const BITMAP_FORMAT_VALUE_OF_RGBA8888: i32 = 4;
 const ALPHA_TYPE_VALUE_OF_UNPREMULTIPLIED: i32 = 1;
+
+fn alpha_runs(
+    pixels: &[u8],
+    width: usize,
+    pitch: usize,
+    has_alpha: bool,
+    threshold: f64,
+    mut visit: impl FnMut(usize, std::ops::Range<usize>),
+) {
+    let Some(minimum_alpha) = (0..=u8::MAX).find(|&alpha| f64::from(alpha) / 255.0 > threshold) else {
+        return;
+    };
+    if width == 0 || pitch == 0 {
+        return;
+    }
+    for (y, row) in pixels.chunks_exact(pitch).enumerate() {
+        if !has_alpha || minimum_alpha == 0 {
+            visit(y, 0..width);
+            continue;
+        }
+        let row = row[..width * BYTES_PER_PIXEL].chunks_exact(BYTES_PER_PIXEL);
+        let mut start = None;
+        for (x, pixel) in row.enumerate() {
+            if pixel[3] >= minimum_alpha {
+                start.get_or_insert(x);
+            } else if let Some(start) = start.take() {
+                visit(y, start..x);
+            }
+        }
+        if let Some(start) = start {
+            visit(y, start..width);
+        }
+    }
+}
 
 struct ImageFrameEntry {
     snapshot: FfiImageFrameSnapshot,
@@ -148,6 +185,25 @@ impl ImageFrameHandle {
         NonNull::new(self.0.snapshot.pixels.cast_mut()).expect("a frame has pixels")
     }
 
+    /// Visits maximal runs, in pixel coordinates, whose alpha exceeds `threshold`.
+    pub fn for_each_alpha_run(&self, threshold: f64, visit: impl FnMut(usize, std::ops::Range<usize>)) {
+        let has_alpha = match self.bitmap_format_value() {
+            BITMAP_FORMAT_VALUE_OF_BGRA8888 | BITMAP_FORMAT_VALUE_OF_RGBA8888 => true,
+            BITMAP_FORMAT_VALUE_OF_BGRX8888 | BITMAP_FORMAT_VALUE_OF_RGBX8888 => false,
+            _ => unreachable!("a decoded frame has a valid bitmap format"),
+        };
+        // SAFETY: The frame holds this immutable pixel storage for the duration of the visit.
+        let bytes = unsafe { std::slice::from_raw_parts(self.pixels().as_ptr(), self.size_in_bytes()) };
+        alpha_runs(
+            bytes,
+            usize::try_from(self.width()).expect("a frame has a width"),
+            self.pitch(),
+            has_alpha,
+            threshold,
+            visit,
+        );
+    }
+
     #[inline]
     pub fn as_raw(&self) -> *const c_void {
         self.0.raw.as_ptr()
@@ -177,5 +233,38 @@ impl std::fmt::Debug for ImageFrameHandle {
             .field("width", &self.width())
             .field("height", &self.height())
             .finish()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn alpha_runs_use_strict_threshold_and_ignore_row_padding() {
+        let mut pixels = [255; 48];
+        for (index, alpha) in [127, 128, 129, 255].into_iter().enumerate() {
+            pixels[index * 4 + 3] = alpha;
+        }
+        for (index, alpha) in [255, 0, 255, 0].into_iter().enumerate() {
+            pixels[24 + index * 4 + 3] = alpha;
+        }
+        let mut runs = Vec::new();
+        alpha_runs(&pixels, 4, 24, true, 128.0 / 255.0, |row, run| runs.push((row, run)));
+        assert_eq!(runs, [(0, 2..4), (1, 0..1), (1, 2..3)]);
+    }
+
+    #[test]
+    fn alpha_runs_treat_x_formats_as_opaque() {
+        let pixels = [0; 16];
+        let mut runs = Vec::new();
+        alpha_runs(&pixels, 2, 8, false, 0.99, |row, run| runs.push((row, run)));
+        assert_eq!(runs, [(0, 0..2), (1, 0..2)]);
+        alpha_runs(&pixels, 2, 8, false, 1.0, |_, _| {
+            panic!("opaque pixels do not exceed 1")
+        });
+        alpha_runs(&pixels, 2, 8, true, 0.0, |_, _| {
+            panic!("transparent pixels do not exceed 0")
+        });
     }
 }

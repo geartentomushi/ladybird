@@ -518,7 +518,7 @@ impl ArenaChange {
     /// the engine answers.
     fn moves(&self) -> Moves {
         let (engine_facts, arena_facts) = match self {
-            Self::Paint(_) => (false, false),
+            Self::Paint(change) => (false, change.may_move_layout_facts()),
             Self::Layout(change) => (false, change.may_move_facts()),
             Self::Style(change) => (change.may_move_facts(), change.may_move_facts()),
             Self::Engine(write) => (write.may_move_facts(), write.may_move_facts()),

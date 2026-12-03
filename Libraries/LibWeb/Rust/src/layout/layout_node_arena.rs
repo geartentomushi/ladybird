@@ -847,6 +847,7 @@ impl FreedSubtree {
             }
             for &slot in &self.rows {
                 host_tables.rows_with_layer_image_paint_facts.borrow_mut().remove(&slot);
+                host_tables.rows_with_shape_image.borrow_mut().remove(&slot);
                 let provider = host_tables.owned_image_providers.borrow_mut().remove(&slot);
                 if let Some(provider) = provider {
                     crate::layout::tree_mutation::destroy_owned_image_provider(main_thread, provider);
@@ -4926,6 +4927,13 @@ impl LayoutNodeArena {
         if !self.slot_is_live(id) {
             return false;
         }
+        let shape = |entries: &[crate::painting::layer_image_paint_facts::LayerImagePaintFactsEntry]| {
+            entries
+                .iter()
+                .find(|entry| entry.list == crate::painting::host::FfiLayerImageList::ShapeOutside)
+                .cloned()
+        };
+        let shape_changed = shape(&entries) != self.layer_image_paint_facts.get(&id).and_then(|old| shape(old));
         let table = &mut self.layer_image_paint_facts;
         let changed = if entries.is_empty() {
             table.contains_key(&id)
@@ -4942,6 +4950,9 @@ impl LayoutNodeArena {
             self.paint_fact_writes += 1;
             use crate::painting::record::change_ticks::RowPaintChange;
             self.note_paint_change_for_repaint(id, RowPaintChange::DRAWING);
+        }
+        if shape_changed {
+            self.set_needs_layout_update(id, true);
         }
         changed
     }

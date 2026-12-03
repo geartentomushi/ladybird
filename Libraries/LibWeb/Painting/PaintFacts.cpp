@@ -223,6 +223,16 @@ static void push_layer_image_paint_facts_onto(Layout::NodeWithStyle const& layou
         append_entry(Layout::RustFFI::FfiLayerImageList::Mask, layer_index, observers->mask_images[layer_index].ptr(), observers->mask_layers[layer_index].ptr());
     append_entry(Layout::RustFFI::FfiLayerImageList::BorderImageSource, 0, observers->border_image_source_value.ptr(), observers->border_image_source.ptr());
     append_entry(Layout::RustFFI::FfiLayerImageList::MaskBorderSource, 0, observers->mask_border_source_value.ptr(), observers->mask_border_source.ptr());
+    Optional<Gfx::DecodedImageFrame> shape_frame;
+    if (auto image = decoded_image_data_of(observers->shape_outside_image.ptr()); image && !image->is_cors_cross_origin()) {
+        shape_frame = image->default_frame();
+        if (shape_frame.has_value()) {
+            Layout::RustFFI::FfiLayerImagePaintFacts shape_facts {};
+            shape_facts.content.kind = Layout::RustFFI::FfiImageContentKind::Raster;
+            shape_facts.content.frame = &shape_frame.value();
+            entries.append({ .list = Layout::RustFFI::FfiLayerImageList::ShapeOutside, .computed_index = 0, .facts = shape_facts });
+        }
+    }
     Layout::RustFFI::render_state_set_layer_image_paint_facts(layout_node.document_host(), Layout::Node::slot_id(&layout_node), entries.data(), entries.size());
 }
 

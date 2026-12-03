@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<!-- Covers raster url() images, anonymous CORS, and non-repeating gradients. SVG images and repeating gradients are separate follow-ups. -->
+<script src="include.js"></script>
+<style>
+    section { display: flow-root; width: 240px; font: 16px/20px sans-serif; }
+    i { float: left; width: 100px; height: 80px; }
+    b { display: inline-block; width: 10px; height: 20px; vertical-align: top; }
+</style>
+<script>
+    promiseTest(async () => {
+        const png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAE0lEQVR4nGNgYGD4D8QNDFAGAwAX/wJ/sS/tzAAAAABJRU5ErkJggg==";
+        function section(shape) {
+            const element = document.createElement("section");
+            element.innerHTML = "<i></i><b></b><br><b></b><br><b></b>";
+            element.firstChild.style.shapeOutside = shape;
+            document.body.append(element);
+            if (!getComputedStyle(element.firstChild).shapeOutside || getComputedStyle(element.firstChild).shapeOutside === "none")
+                throw new Error(`Missing computed shape-outside: ${shape}`);
+            return element;
+        }
+        function offsets(element) {
+            const left = element.getBoundingClientRect().left;
+            return Array.from(element.querySelectorAll("b"), marker => marker.getBoundingClientRect().left - left);
+        }
+        const raster = section(`url("${png}")`);
+        await waitForCondition(() => offsets(raster)[2] === 50, 80);
+        println(`PNG: ${offsets(raster)}`);
+        raster.firstChild.style.shapeImageThreshold = 128 / 255;
+        println(`PNG equal alpha excluded: ${offsets(raster)}`);
+        raster.firstChild.style.shapeImageThreshold = 1;
+        println(`PNG empty: ${offsets(raster)}`);
+        raster.firstChild.style.shapeImageThreshold = 128 / 255;
+        raster.firstChild.style.width = "120px";
+        raster.firstChild.style.shapeMargin = "10px";
+        println(`PNG resized with margin: ${offsets(raster)}`);
+        const gradient = section("linear-gradient(to right, black, transparent)");
+        gradient.firstChild.style.shapeImageThreshold = .25;
+        println(`Linear gradient: ${offsets(gradient)}`);
+
+        const radial = section("radial-gradient(ellipse 30px 25px at 30px 25px, black 100%, transparent 100%)");
+        println(`Radial gradient: ${offsets(radial)}`);
+        const conic = section("conic-gradient(at 40px 40px, transparent 50%, black 50%)");
+        println(`Conic gradient: ${offsets(conic)}`);
+
+        const server = httpTestServer();
+        const response = { status: 200, body: png.split(",")[1], body_encoding: "base64" };
+        const allowed = await server.createEcho("GET", "/allowed.png", {
+            ...response,
+            headers: { "Content-Type": "image/png", "Access-Control-Allow-Origin": "*" },
+        });
+        const denied = await server.createEcho("GET", "/denied.png", {
+            ...response,
+            headers: { "Content-Type": "image/png" },
+        });
+        const allowedShape = section(`url("${allowed}")`);
+        await waitForCondition(() => offsets(allowedShape)[2] === 50, 80);
+        println(`CORS allowed: ${offsets(allowedShape)}`);
+
+        const ordinaryImage = new Image();
+        ordinaryImage.src = denied;
+        await ordinaryImage.decode();
+        const deniedShape = section(`url("${denied}")`);
+        offsets(deniedShape);
+        let usesCors = false;
+        for (let attempt = 0; attempt < 80; ++attempt) {
+            const recorded = await fetch(server.recordedRequestHeadersURL(denied), { cache: "no-store" }).catch(() => null);
+            if (recorded?.ok) {
+                const requestHeaders = await recorded.json();
+                usesCors = Object.keys(requestHeaders).some(name => name.toLowerCase() === "origin");
+                if (usesCors)
+                    break;
+            }
+            await timeout(25);
+        }
+        println(`Shape request uses CORS: ${usesCors}`);
+        const corsImage = new Image();
+        corsImage.crossOrigin = "anonymous";
+        corsImage.src = denied;
+        await corsImage.decode().catch(() => {});
+        println(`CORS denied: ${offsets(deniedShape)}`);
+    });
+</script>

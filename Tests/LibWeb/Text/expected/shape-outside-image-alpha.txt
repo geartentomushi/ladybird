@@ -1,0 +1,10 @@
+PNG: 100,100,50
+PNG equal alpha excluded: 50,50,50
+PNG empty: 0,0,0
+PNG resized with margin: 70,70,70
+Linear gradient: 75,75,75
+Radial gradient: 59.390625,60,54
+Conic gradient: 40,40,40
+CORS allowed: 100,100,50
+Shape request uses CORS: true
+CORS denied: 100,100,100

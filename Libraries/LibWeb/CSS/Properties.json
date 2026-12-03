@@ -5776,7 +5776,7 @@
   },
   "shape-image-threshold": {
     "style-group": "MiscLayoutValues",
-    "affects-layout": false,
+    "affects-layout": true,
     "animation-type": "by-computed-value",
     "inherited": false,
     "initial": "0",

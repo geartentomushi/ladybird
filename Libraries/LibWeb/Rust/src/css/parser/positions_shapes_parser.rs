@@ -7,6 +7,7 @@
 // Parsed values use the thread-confined shared graph owned by the C++ style objects.
 
 use super::component_value::{ComponentKind, ComponentValue, trim_whitespace};
+use super::images_gradients_parser::parse_image_value;
 use super::token_stream::TokenStream;
 use super::value_parser::{
     NumericRange, ParseContext, ParseOutcome, equals_ascii_case_insensitive, parse_length_from_stream,
@@ -2313,6 +2314,15 @@ pub(crate) fn parse_geometry_property(
         }
         parse_clip_path_shape(context, property, values)
     } else if property == property_id::SHAPE_OUTSIDE {
+        let mut image_tokens = TokenStream::new(values);
+        if let Some(image) = parse_image_value(context, property, &mut image_tokens, false) {
+            image_tokens.discard_whitespace();
+            return if image_tokens.has_next_token() {
+                ParseOutcome::Invalid
+            } else {
+                ParseOutcome::Parsed(StyleValueArc::new(image))
+            };
+        }
         let is_shape_outside_value = values.iter().find(|value| !value.is_whitespace()).is_some_and(|value| {
             keyword_value(value, &[keyword::NONE]).is_some()
                 || shape_box(value).is_some()
@@ -2557,9 +2567,23 @@ mod tests {
                 "{source}"
             );
         }
+    }
+
+    #[test]
+    fn parses_shape_outside_images_without_a_reference_box() {
+        let ParseOutcome::Parsed(url) = parse_geometry(property_id::SHAPE_OUTSIDE, "url(shape.png)") else {
+            panic!("shape-outside should parse a URL image");
+        };
+        assert!(matches!(&*url, StyleValueData::Image { .. }));
+        let ParseOutcome::Parsed(gradient) =
+            parse_geometry(property_id::SHAPE_OUTSIDE, "linear-gradient(black, transparent) ")
+        else {
+            panic!("shape-outside should parse a gradient");
+        };
+        assert!(matches!(&*gradient, StyleValueData::LinearGradient(..)));
         assert!(matches!(
-            parse_geometry(property_id::SHAPE_OUTSIDE, "url(shape.png)"),
-            ParseOutcome::NotHandled
+            parse_geometry(property_id::SHAPE_OUTSIDE, "url(shape.png) margin-box"),
+            ParseOutcome::Invalid
         ));
     }
 

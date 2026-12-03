@@ -179,6 +179,10 @@ static Layout::NodeWithStyle::ImageObserver const* layer_image_observer(Layout::
         return layout_node.border_image_source_observer();
     case Layout::RustFFI::FfiLayerImageList::MaskBorderSource:
         return layout_node.mask_border_source_observer();
+    case Layout::RustFFI::FfiLayerImageList::ShapeOutside:
+        if (auto const* observers = layout_node.image_observers())
+            return observers->shape_outside_image.ptr();
+        return nullptr;
     }
     VERIFY_NOT_REACHED();
 }

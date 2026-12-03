@@ -833,6 +833,8 @@ public:
 
     struct MiscLayoutValues : ComputedValuesFFI::MiscLayoutValues {
         static constexpr size_t style_group_index = to_underlying(StyleGroupIndex::MiscLayoutValues);
+
+        RefPtr<AbstractImageStyleValue const> shape_outside_image_value() const;
     };
 
     struct MiscInteractionValues : ComputedValuesFFI::MiscInteractionValues {
