@@ -2808,15 +2808,12 @@ impl<'context> InlineFormattingContext<'context> {
         }
         if self.parent.has_line_clamp() {
             return wrap_style == text_wrap_style::BALANCE
+                && self.parent.floating_box_count() == 0
                 && self
                     .parent
                     .remaining_explicit_clamp_lines()
                     .is_some_and(|lines| lines >= 2)
-                && iterator.items().iter().all(|item| item.type_.stays_on_lines())
-                && (self.parent.floating_box_count() == 0
-                    || !self
-                        .parent
-                        .has_float_reaching_below(self.content_box_position_in_bfc_root().y));
+                && iterator.items().iter().all(|item| item.type_.stays_on_lines());
         }
         // NB: Floats are laid out ahead of the lines, before the floats ahead of them are placed, so not the ones whose
         //     stretch inline size avoids those floats.
