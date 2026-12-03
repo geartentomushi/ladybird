@@ -1,0 +1,144 @@
+<!doctype html>
+<meta charset="utf-8">
+<script src="../include.js"></script>
+<style>
+    .image { display: inline-block; }
+    .image::before { content: var(--image); display: block; }
+</style>
+<div class="image" id="same"></div>
+<div class="image" id="opaque"></div>
+<script>
+    async function waitForImages() {
+        document.body.offsetWidth;
+        while (internals.hasPendingImageLoads)
+            await new Promise(resolve => requestAnimationFrame(resolve));
+    }
+
+    promiseTest(async () => {
+        const server = httpTestServer();
+        const imageOptions = {
+            status: 200,
+            headers: { "Cache-Control": "no-store", "Content-Type": "image/jxl" },
+            // Lossless 3×2 JPEG XL with a clockwise quarter-turn in the metadata.
+            body: "/woIQAvEBAgEAQBYAEsYixVSXAg2DiAAQACYu0AAAImELAc=",
+            body_encoding: "base64",
+        };
+        const sameOriginImage = await server.createEcho("GET", "/same-origin.jxl", imageOptions);
+        const opaqueImage = new URL(await server.createEcho("GET", "/opaque.jxl", imageOptions));
+        opaqueImage.hostname = uniqueLocalhostHostname("image");
+
+        const same = document.getElementById("same");
+        const opaque = document.getElementById("opaque");
+        same.style.setProperty("--image", `url("${sameOriginImage}")`);
+        opaque.style.setProperty("--image", `url("${opaqueImage}")`);
+        await waitForImages();
+
+        const size = element => `${element.offsetWidth}×${element.offsetHeight}`;
+        const sizes = () => `same-origin=${size(same)}, opaque=${size(opaque)}`;
+        println(`Default sizes: ${sizes()}`);
+
+        same.style.imageOrientation = "none";
+        opaque.style.imageOrientation = "none";
+        await waitForImages();
+        println(`With image-orientation: none: ${sizes()}`);
+
+        const requestCount = async url => (await fetch(server.recordedRequestCountURL(url))).json();
+        println(`Requests: same-origin=${await requestCount(sameOriginImage)}, opaque=${await requestCount(opaqueImage)}`);
+
+        const token = uniqueID();
+        const pendingImage = new URL(await server.createEcho("GET", "/pending-image.jxl", {
+            ...imageOptions,
+            wait_for_unblock: token,
+        }));
+        pendingImage.hostname = uniqueLocalhostHostname("image");
+        try {
+            opaque.style.imageOrientation = "from-image";
+            opaque.style.setProperty("--image", `url("${pendingImage}")`);
+            opaque.offsetWidth;
+            await server.waitForRequest(pendingImage);
+            opaque.style.imageOrientation = "none";
+            opaque.offsetWidth;
+            println(`Image still pending at orientation change: ${internals.hasPendingImageLoads}`);
+        } finally {
+            await fetch(`${server.baseURL}/unblock/${token}`);
+        }
+        await waitForImages();
+        println(`In-flight opaque image: ${size(opaque)}, requests=${await requestCount(pendingImage)}`);
+
+        const referrerImage = await server.createEcho("GET", "/referrer-image.jxl", imageOptions);
+        async function loadStylesheet(path, orientation, imageURL) {
+            const url = await server.createEcho("GET", path, {
+                status: 200,
+                headers: { "Content-Type": "text/css" },
+                body: `#stylesheet {
+                    width: 3px;
+                    height: 3px;
+                    mask-image: url("${imageURL}");
+                    image-orientation: ${orientation};
+                }`,
+            });
+            const link = document.createElement("link");
+            link.rel = "stylesheet";
+            link.href = url;
+            const loaded = new Promise(resolve => link.onload = resolve);
+            document.head.append(link);
+            await loaded;
+            await waitForImages();
+            return { link, url };
+        }
+
+        const stylesheetImage = document.createElement("div");
+        stylesheetImage.id = "stylesheet";
+        stylesheetImage.style.display = "inline-block";
+        document.body.append(stylesheetImage);
+        const firstSheet = await loadStylesheet("/first.css", "from-image", new URL(referrerImage).pathname);
+        firstSheet.link.remove();
+        stylesheetImage.offsetWidth;
+        await loadStylesheet("/second.css", "none", referrerImage);
+        const headers = await (await fetch(server.recordedRequestHeadersURL(referrerImage))).json();
+        println(`Stylesheet image requests: ${await requestCount(referrerImage)}, first sheet referrer: ${headers["Referer"]?.[0] === firstSheet.url}`);
+
+        const failedImage = await server.createEcho("GET", "/failed-image.jxl", { ...imageOptions, status: 404 });
+        same.style.imageOrientation = "from-image";
+        same.style.setProperty("--image", `url("${failedImage}")`);
+        await waitForImages();
+        same.style.imageOrientation = "none";
+        await waitForImages();
+        println(`Failed image requests: ${await requestCount(failedImage)}`);
+
+        const failureToken = uniqueID();
+        const pendingFailure = new URL(await server.createEcho("GET", "/pending-failure.jxl", {
+            ...imageOptions,
+            status: 404,
+            wait_for_unblock: failureToken,
+        }));
+        pendingFailure.hostname = uniqueLocalhostHostname("image");
+        try {
+            opaque.style.imageOrientation = "from-image";
+            opaque.style.setProperty("--image", `url("${pendingFailure}")`);
+            opaque.offsetWidth;
+            await server.waitForRequest(pendingFailure);
+            opaque.style.imageOrientation = "none";
+            opaque.offsetWidth;
+            println(`Failing image pending: ${internals.hasPendingImageLoads}, requests=${await requestCount(pendingFailure)}`);
+        } finally {
+            await fetch(`${server.baseURL}/unblock/${failureToken}`);
+        }
+        await waitForImages();
+        println(`Retried opaque image: ${size(opaque)}, requests=${await requestCount(pendingFailure)}`);
+
+        const policyImage = await server.createEcho("GET", "/policy-image.jxl", imageOptions);
+        same.style.imageOrientation = "from-image";
+        same.style.setProperty("--image", `url("${policyImage}")`);
+        await waitForImages();
+        println(`Before image policy: ${size(same)}`);
+
+        const policy = document.createElement("meta");
+        policy.httpEquiv = "Content-Security-Policy";
+        policy.content = "img-src 'none'";
+        document.head.append(policy);
+        same.style.imageOrientation = "none";
+        await waitForImages();
+        println(`After image policy: ${size(same)}`);
+    });
+</script>

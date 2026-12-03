@@ -8522,6 +8522,7 @@ void Document::prune_image_resource_caches()
             if (is_used_by_css_image_resource(it.key.url, request))
                 continue;
             ++count;
+            size += request.external_memory_size();
             if (auto image_data = request.image_data())
                 size += image_data->external_memory_size();
         }

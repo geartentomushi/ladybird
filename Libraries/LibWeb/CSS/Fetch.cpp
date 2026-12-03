@@ -190,7 +190,7 @@ GC::Ptr<HTML::SharedResourceRequest> fetch_an_external_image_for_a_stylesheet(St
     //     including a fetch that another user already started.
     shared_resource_request->wait_without_callbacks();
     if (shared_resource_request->needs_fetching())
-        shared_resource_request->fetch_resource(*request);
+        shared_resource_request->fetch_stylesheet_image(*request);
 
     return shared_resource_request;
 }

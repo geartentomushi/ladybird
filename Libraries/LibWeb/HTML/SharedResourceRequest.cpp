@@ -27,6 +27,7 @@
 #include <LibWeb/Platform/ImageCodecPlugin.h>
 #include <LibWeb/SVG/SVGDecodedImageData.h>
 #include <LibWebCommon/Fetch/Infrastructure/HTTP/Statuses.h>
+#include <LibWebCommon/HTML/PolicyContainers.h>
 #include <LibWebCommon/MimeSniff/Resource.h>
 
 namespace Web::HTML {
@@ -144,6 +145,11 @@ bool SharedResourceRequest::can_be_pruned_from_memory_cache() const
     return m_image_data && !m_image_data->has_clients();
 }
 
+size_t SharedResourceRequest::external_memory_size() const
+{
+    return m_encoded_response ? m_encoded_response->data.capacity() : 0;
+}
+
 void SharedResourceRequest::touch_memory_cache_entry()
 {
     m_cache_touch_serial = ++s_next_memory_cache_touch_serial;
@@ -161,11 +167,43 @@ void SharedResourceRequest::set_fetch_controller(GC::Ptr<Fetch::Infrastructure::
 
 void SharedResourceRequest::fetch_resource(NonnullRefPtr<Fetch::Infrastructure::Request> request)
 {
+    fetch_resource(move(request), ShareAcrossOrientations::No);
+}
+
+void SharedResourceRequest::fetch_stylesheet_image(NonnullRefPtr<Fetch::Infrastructure::Request> request)
+{
+    auto policy_container = m_document->policy_container();
+    if (!policy_container->csp_list.policies().is_empty()
+        || !policy_container->integrity_policy.is_empty()
+        || !policy_container->report_only_integrity_policy.is_empty()) {
+        fetch_resource(move(request));
+        return;
+    }
+
+    fetch_resource(move(request), ShareAcrossOrientations::Yes);
+}
+
+void SharedResourceRequest::fetch_resource(NonnullRefPtr<Fetch::Infrastructure::Request> request, ShareAcrossOrientations share_across_orientations)
+{
     auto& realm = HTML::relevant_realm(*m_document);
     VERIFY(needs_fetching());
 
     if (!ResourceLoader::is_initialized()) {
         handle_failed_fetch();
+        return;
+    }
+
+    m_state = State::Fetching;
+    // NB: A user that waits for the fetch decides if the fetch delays the load event; a lazy image's callbacks don't.
+    auto some_waiter_delays = any_of(m_callbacks, [](auto const& callbacks) {
+        return callbacks.id != 0 && callbacks.delays_load_event == DelaysLoadEvent::Yes;
+    });
+    if (!m_load_event_delayer.has_value() && (m_fetch_has_user_without_callbacks || some_waiter_delays))
+        m_load_event_delayer.emplace(*m_document);
+
+    m_share_across_orientations = share_across_orientations;
+    if (auto other = other_orientation_request(); other && (other->m_state == State::Fetching || other->m_state == State::Finished)) {
+        reuse_fetch_from(*other, move(request));
         return;
     }
 
@@ -223,14 +261,6 @@ void SharedResourceRequest::fetch_resource(NonnullRefPtr<Fetch::Infrastructure::
         response->body()->fully_read(realm, process_body, process_body_error, GC::Ref { realm.global_object() });
     });
 
-    m_state = State::Fetching;
-    // NB: A user that waits for the fetch decides if the fetch delays the load event; a lazy image's callbacks don't.
-    auto some_waiter_delays = any_of(m_callbacks, [](auto const& callbacks) {
-        return callbacks.id != 0 && callbacks.delays_load_event == DelaysLoadEvent::Yes;
-    });
-    if (m_fetch_has_user_without_callbacks || some_waiter_delays)
-        m_load_event_delayer.emplace(*m_document);
-
     auto fetch_controller = Fetch::Fetching::fetch(
         realm,
         request,
@@ -241,6 +271,59 @@ void SharedResourceRequest::fetch_resource(NonnullRefPtr<Fetch::Infrastructure::
             self->handle_stopped_fetch();
     }));
     set_fetch_controller(fetch_controller);
+}
+
+GC::Ptr<SharedResourceRequest> SharedResourceRequest::other_orientation_request() const
+{
+    if (m_share_across_orientations == ShareAcrossOrientations::No)
+        return {};
+    auto key = m_key;
+    key.apply_image_orientation = !key.apply_image_orientation;
+    auto other = m_document->shared_resource_requests().get(key).value_or(nullptr);
+    if (other && other->m_share_across_orientations == ShareAcrossOrientations::Yes)
+        return other;
+    return {};
+}
+
+void SharedResourceRequest::reuse_fetch_from(SharedResourceRequest& other, NonnullRefPtr<Fetch::Infrastructure::Request> request)
+{
+    if (other.m_encoded_response) {
+        finish_reusing_fetch_from(other);
+        return;
+    }
+
+    // The response may still be in flight, or the other request may already be decoding an image that needs
+    // no second variant (an SVG or opaque image). In either case, there is no need to fetch again.
+    auto finished = GC::create_function(GC::Heap::the(), GC::captures(GC::Weak { *this }, GC::Weak { other }), [](auto& weak_this, auto& weak_other) {
+        if (auto self = weak_this.ptr()) {
+            if (auto source = weak_other.ptr())
+                self->finish_reusing_fetch_from(*source);
+        }
+    });
+    auto failed = GC::create_function(GC::Heap::the(), GC::captures(GC::Weak { *this }, move(request)), [](auto& weak_this, auto& request) {
+        if (auto self = weak_this.ptr()) {
+            self->m_state = State::New;
+            self->fetch_stylesheet_image(request);
+        }
+    });
+    auto stopped = GC::create_function(GC::Heap::the(), GC::captures(GC::Weak { *this }), [](auto& weak_this) {
+        if (auto self = weak_this.ptr())
+            self->handle_stopped_fetch();
+    });
+    (void)other.add_removable_callbacks(finished, failed, stopped, DelaysLoadEvent::No);
+}
+
+void SharedResourceRequest::finish_reusing_fetch_from(SharedResourceRequest& other)
+{
+    m_image_mime_type = other.m_image_mime_type;
+    if (other.m_encoded_response) {
+        m_encoded_response = other.m_encoded_response;
+        decode_bitmap(*m_encoded_response, false);
+    } else {
+        VERIFY(other.m_image_data);
+        m_image_data = other.m_image_data;
+        handle_successful_resource_load();
+    }
 }
 
 void SharedResourceRequest::wait_without_callbacks()
@@ -316,11 +399,11 @@ void SharedResourceRequest::remove_callbacks(u64 id)
 
 void SharedResourceRequest::handle_successful_fetch(URL::URL const& url_string, IsSVGImage is_svg_image, ByteBuffer data, bool image_data_is_cors_cross_origin)
 {
-    begin_rendering_pending_operation(this, *m_document, RenderingPendingReason::ImageDecodes);
     // AD-HOC: At this point, things gets very ad-hoc.
     // FIXME: Bring this closer to spec.
 
     if (is_svg_image == IsSVGImage::Yes) {
+        begin_rendering_pending_operation(this, *m_document, RenderingPendingReason::ImageDecodes);
         m_image_mime_type = "image/svg+xml"_string;
 
         // NB: The decode waits for the image's document to load completely, which it may never do, and its promise keeps
@@ -346,13 +429,26 @@ void SharedResourceRequest::handle_successful_fetch(URL::URL const& url_string, 
     if (auto sniffed_type = MimeSniff::Resource::sniff(data, { .sniffing_context = MimeSniff::SniffingContext::Image }); sniffed_type.is_image())
         m_image_mime_type = sniffed_type.essence();
 
+    if (data.capacity() > data.size()) {
+        if (auto compact_data = ByteBuffer::copy(data.bytes()); !compact_data.is_error())
+            data = compact_data.release_value();
+    }
+    auto encoded_data = adopt_ref(*new EncodedImageData(move(data)));
+    if (m_share_across_orientations == ShareAcrossOrientations::Yes && !image_data_is_cors_cross_origin)
+        m_encoded_response = encoded_data;
+    decode_bitmap(move(encoded_data), image_data_is_cors_cross_origin);
+}
+
+void SharedResourceRequest::decode_bitmap(NonnullRefPtr<EncodedImageData> encoded_data, bool image_data_is_cors_cross_origin)
+{
+    begin_rendering_pending_operation(this, *m_document, RenderingPendingReason::ImageDecodes);
+
     // Opaque cross-origin images must retain their metadata orientation.
     auto apply_image_orientation = m_key.apply_image_orientation || image_data_is_cors_cross_origin;
 
     // NB: Keeping the encoded data lets the decoded image data discard its frame while it is not in use. The decode
     //     request copies the bytes before it returns, so the handler can own the buffer they are read from.
-    auto encoded_data = make<ByteBuffer>(move(data));
-    auto encoded_bytes = encoded_data->bytes();
+    auto encoded_bytes = encoded_data->data.bytes();
     auto handle_successful_bitmap_decode = [strong_this = GC::Root(*this), image_data_is_cors_cross_origin, apply_image_orientation, encoded_data = move(encoded_data)](Web::Platform::DecodedImage& result) mutable -> ErrorOr<void> {
         if (result.session_id != 0) {
             // Streaming animated decode: create AnimatedBitmapDecodedImageData.
@@ -377,7 +473,7 @@ void SharedResourceRequest::handle_successful_fetch(URL::URL const& url_string, 
                     .duration = static_cast<int>(frame.duration),
                 });
             }
-            strong_this->m_image_data = BitmapDecodedImageData::create(move(frames), result.loop_count, result.is_animated, move(*encoded_data), apply_image_orientation).release_value_but_fixme_should_propagate_errors();
+            strong_this->m_image_data = BitmapDecodedImageData::create(move(frames), result.loop_count, result.is_animated, move(encoded_data), apply_image_orientation).release_value_but_fixme_should_propagate_errors();
         }
         strong_this->m_image_data->set_is_cors_cross_origin(image_data_is_cors_cross_origin);
         strong_this->handle_successful_resource_load();
@@ -397,6 +493,7 @@ void SharedResourceRequest::handle_failed_fetch()
     m_state = State::Failed;
     m_load_event_delayer.clear();
     m_fetch_controller = nullptr;
+    m_encoded_response = nullptr;
     for (auto& callback : m_callbacks) {
         if (callback.id != 0 && callback.on_fail)
             callback.on_fail->function()();

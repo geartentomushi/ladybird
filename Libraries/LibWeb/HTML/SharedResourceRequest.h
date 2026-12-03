@@ -18,13 +18,15 @@
 
 namespace Web::HTML {
 
+class EncodedImageData;
+
 class SharedResourceRequest final : public JS::Cell {
     GC_CELL(SharedResourceRequest, JS::Cell);
     GC_DECLARE_ALLOCATOR(SharedResourceRequest);
 
 public:
-    // NB: Only requests with the same fetch settings and image orientation share a
-    //     resource. The origin is the same for every request of a document.
+    // NB: The fetch settings identify the response; image orientation selects a decoded variant.
+    //     The origin is the same for every request of a document.
     struct Key {
         URL::URL url;
         Fetch::Infrastructure::Request::Mode mode;
@@ -59,6 +61,7 @@ public:
 
     [[nodiscard]] GC::Ptr<DecodedImageData> image_data() const;
     [[nodiscard]] bool can_be_pruned_from_memory_cache() const;
+    [[nodiscard]] virtual size_t external_memory_size() const override;
     [[nodiscard]] u64 cache_touch_serial() const { return m_cache_touch_serial; }
     void touch_memory_cache_entry();
 
@@ -66,6 +69,7 @@ public:
     void set_fetch_controller(GC::Ptr<Fetch::Infrastructure::FetchController>);
 
     void fetch_resource(NonnullRefPtr<Fetch::Infrastructure::Request>);
+    void fetch_stylesheet_image(NonnullRefPtr<Fetch::Infrastructure::Request>);
 
     // Records a user that waits for the fetch without callbacks, so that the fetch delays the load event for it.
     void wait_without_callbacks();
@@ -98,6 +102,15 @@ private:
     };
 
     void handle_successful_fetch(URL::URL const&, IsSVGImage, ByteBuffer data, bool image_data_is_cors_cross_origin);
+    void decode_bitmap(NonnullRefPtr<EncodedImageData>, bool image_data_is_cors_cross_origin);
+    enum class ShareAcrossOrientations : u8 {
+        No,
+        Yes,
+    };
+    void fetch_resource(NonnullRefPtr<Fetch::Infrastructure::Request>, ShareAcrossOrientations);
+    [[nodiscard]] GC::Ptr<SharedResourceRequest> other_orientation_request() const;
+    void reuse_fetch_from(SharedResourceRequest&, NonnullRefPtr<Fetch::Infrastructure::Request>);
+    void finish_reusing_fetch_from(SharedResourceRequest&);
     void handle_failed_fetch();
     void handle_stopped_fetch();
     void handle_successful_resource_load();
@@ -132,8 +145,10 @@ private:
     u64 m_next_callbacks_id { 1 };
 
     Key m_key;
+    ShareAcrossOrientations m_share_across_orientations { ShareAcrossOrientations::No };
     bool m_can_be_shared { true };
     GC::Ptr<DecodedImageData> m_image_data;
+    RefPtr<EncodedImageData> m_encoded_response;
     GC::Ptr<Fetch::Infrastructure::FetchController> m_fetch_controller;
     u64 m_cache_touch_serial { 0 };
 

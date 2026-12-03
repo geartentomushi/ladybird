@@ -8,6 +8,7 @@
 
 #include <AK/ByteBuffer.h>
 #include <AK/IntrusiveList.h>
+#include <AK/RefCounted.h>
 #include <AK/Time.h>
 #include <LibCore/Forward.h>
 #include <LibGfx/DecodedImageFrame.h>
@@ -15,6 +16,16 @@
 #include <LibWeb/HTML/DecodedImageData.h>
 
 namespace Web::HTML {
+
+class EncodedImageData final : public RefCounted<EncodedImageData> {
+public:
+    explicit EncodedImageData(ByteBuffer data)
+        : data(move(data))
+    {
+    }
+
+    ByteBuffer const data;
+};
 
 class BitmapDecodedImageData final : public DecodedImageData {
     GC_CELL(BitmapDecodedImageData, DecodedImageData);
@@ -28,7 +39,7 @@ public:
 
     // With the encoded data the image was decoded from, the decoded frame may be discarded while it is not in use and
     // decoded again when it is needed.
-    static ErrorOr<GC::Ref<BitmapDecodedImageData>> create(Vector<Frame>&&, size_t loop_count, bool animated, ByteBuffer encoded_data = {}, bool apply_exif_orientation = true);
+    static ErrorOr<GC::Ref<BitmapDecodedImageData>> create(Vector<Frame>&&, size_t loop_count, bool animated, NonnullRefPtr<EncodedImageData>, bool apply_exif_orientation);
     virtual ~BitmapDecodedImageData() override;
 
     virtual Optional<Gfx::DecodedImageFrame> default_frame(Gfx::IntSize = {}) const override;
@@ -46,7 +57,7 @@ public:
     static size_t discard_all_discardable_frames();
 
 private:
-    BitmapDecodedImageData(Gfx::DecodedImageFrame&& frame, ByteBuffer encoded_data, bool apply_exif_orientation);
+    BitmapDecodedImageData(Gfx::DecodedImageFrame&& frame, RefPtr<EncodedImageData>, bool apply_exif_orientation);
 
     virtual void finalize() override;
 
@@ -64,7 +75,7 @@ private:
 
     mutable Optional<Gfx::DecodedImageFrame> m_frame;
     Gfx::IntSize m_size;
-    mutable ByteBuffer m_encoded_data;
+    mutable RefPtr<EncodedImageData> m_encoded_data;
     u64 m_frame_id { 0 };
     bool m_apply_exif_orientation { true };
     mutable MonotonicTime m_last_used { MonotonicTime::now_coarse() };

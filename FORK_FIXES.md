@@ -168,6 +168,11 @@ Status tags:
 - **Why it existed**: The CSS property was not implemented, so image decoders always applied the embedded orientation before CSS could use the image.
 - **Fix**: Decode CSS images without their embedded orientation when requested, including for masks, backgrounds, and generated content. Keep the default orientation and always honor it for opaque cross-origin images.
 
+### Reuse CSS image fetches when orientation changes *(Active; PR pending)*
+- **Issue**: Changing only `image-orientation` could fetch the same CSS image again, even when an opaque cross-origin image had to keep its original appearance.
+- **Why it existed**: The orientation setting selected both the decoded image and the network request.
+- **Fix**: Reuse the original fetch for either orientation. Opaque images reuse the same decoded image, and eligible images can decode a different orientation from the original response.
+
 ### [PR #64](https://github.com/geartentomushi/ladybird/pull/64) — Honor CSS layout-box aliases for `mask-clip` and `mask-origin` *(Active)*
 - **Issue**: On CSS layout boxes, `fill-box` clipped and positioned mask images against the border box.
 - **Why it existed**: The mask painter only recognized background box names and treated the geometry-box aliases as unknown.

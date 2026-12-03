@@ -1,0 +1,11 @@
+Default sizes: same-origin=2×3, opaque=2×3
+With image-orientation: none: same-origin=3×2, opaque=2×3
+Requests: same-origin=1, opaque=1
+Image still pending at orientation change: true
+In-flight opaque image: 2×3, requests=1
+Stylesheet image requests: 1, first sheet referrer: true
+Failed image requests: 2
+Failing image pending: true, requests=1
+Retried opaque image: 0×0, requests=2
+Before image policy: 2×3
+After image policy: 0×0
