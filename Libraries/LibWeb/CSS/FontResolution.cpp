@@ -194,13 +194,17 @@ static RefPtr<Gfx::FontCascadeListBuilder> font_matching_algorithm(FontFaceSnaps
     // If a font family match occurs, the user agent assembles the set of font faces in that family and then
     // narrows the set to a single face using other font properties in the order given below.
     Vector<MatchingFontCandidate> matching_family_fonts;
+    bool has_author_family = false;
     if (source != FontFamilySource::SystemOnly) {
         for (auto const& [key, faces] : snapshot.table()) {
-            if (key.family_name.equals_ignoring_ascii_case(family_name) && any_of(faces, [](auto const& face) { return !face.is_unusable; }))
+            if (!key.family_name.equals_ignoring_ascii_case(family_name))
+                continue;
+            has_author_family = true;
+            if (any_of(faces, [](auto const& face) { return !face.is_unusable; }))
                 matching_family_fonts.empend(key);
         }
     }
-    if (matching_family_fonts.is_empty() && source != FontFamilySource::AuthorOnly) {
+    if (!has_author_family && source != FontFamilySource::AuthorOnly) {
         Gfx::FontDatabase::the().for_each_typeface_with_family_name(font_family_name_for_platform(family_name), [&](Gfx::Typeface const& typeface) {
             auto width = font_width_percentage_from_bucket(typeface.width());
             matching_family_fonts.append({
