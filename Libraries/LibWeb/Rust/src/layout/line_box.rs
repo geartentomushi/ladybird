@@ -626,7 +626,11 @@ impl LineBoxData {
         }
     }
 
-    fn calculate_or_trim_trailing_whitespace(&mut self, should_remove: bool) -> CssPixels {
+    fn calculate_or_trim_trailing_whitespace(
+        &mut self,
+        should_remove: bool,
+        collapse_overflow: Option<(&inline_formatting_context::InlineFormattingContext<'_>, CssPixels)>,
+    ) -> CssPixels {
         let mut whitespace_inline_size = CssPixels::default();
         // The whitespace fragments removed so far that follow on from the same node.
         let mut removed_whitespace: Option<(Node, line_box_fragment::TrailingWhitespace)> = None;
@@ -649,10 +653,18 @@ impl LineBoxData {
                 }
                 continue;
             }
-            if !matches!(
+            let is_collapsible = matches!(
                 fragment.white_space_collapse,
                 white_space_collapse::COLLAPSE | white_space_collapse::PRESERVE_BREAKS
-            ) {
+            );
+            let collapses_hanging_space = collapse_overflow.is_some_and(|(context, available)| {
+                fragment.white_space_collapse == white_space_collapse::PRESERVE
+                    && context.style(fragment.style_source).text_wrap_mode() == text_wrap_mode::WRAP
+                    && fragment.trailing_whitespace.ascii_inline_size > CssPixels::default()
+                    && fragment.inline_offset + fragment.inline_length - fragment.trailing_whitespace.ascii_inline_size
+                        >= available
+            });
+            if !is_collapsible && !collapses_hanging_space {
                 break None;
             }
             // Trailing ideographic spaces keep their advance. Only the collapsible suffix is removed from the
@@ -665,7 +677,9 @@ impl LineBoxData {
             let is_all_trailing_whitespace = fragment.length_in_code_units > 0
                 && trailing_whitespace.length_in_code_units == fragment.length_in_code_units;
             let carries_bidi_edges = fragment.bidi_position.is_some() && fragment.bidi_edges != Default::default();
-            if is_all_trailing_whitespace && (!fragment.is_justifiable_whitespace() || carries_bidi_edges) {
+            if is_all_trailing_whitespace
+                && (!fragment.is_justifiable_whitespace() || carries_bidi_edges || collapses_hanging_space)
+            {
                 whitespace_inline_size += trailing_whitespace.inline_size;
                 if should_remove {
                     whitespace_at_or_after_retained_fragments.push(whitespace_inline_size);
@@ -734,11 +748,18 @@ impl LineBoxData {
     }
 
     pub(crate) fn trailing_whitespace_inline_size(&mut self) -> CssPixels {
-        self.calculate_or_trim_trailing_whitespace(false)
+        self.calculate_or_trim_trailing_whitespace(false, None)
     }
 
     pub(crate) fn trim_trailing_whitespace(&mut self) {
-        let trimmed_inline_size = self.calculate_or_trim_trailing_whitespace(true);
+        self.trim_trailing_whitespace_with_overflow(None);
+    }
+
+    pub(super) fn trim_trailing_whitespace_with_overflow(
+        &mut self,
+        collapse_overflow: Option<(&inline_formatting_context::InlineFormattingContext<'_>, CssPixels)>,
+    ) {
+        let trimmed_inline_size = self.calculate_or_trim_trailing_whitespace(true, collapse_overflow);
         // An inline box after the trimmed whitespace is at the end of what the line keeps.
         if trimmed_inline_size != CssPixels::default()
             && let Some(last) = self.fragments.last()

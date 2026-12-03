@@ -1915,7 +1915,19 @@ impl<'builder, 'context> LineBuilder<'builder, 'context> {
         // NB: That happens before the line is aligned, so that its alignment doesn't count the spaces, and mirroring
         //     uses the retained line width, so that discarded trailing spaces don't become leading gaps.
         if self.line(line_index).inline_length_before_block_ellipsis.is_none() {
-            self.line_mut(line_index).trim_trailing_whitespace();
+            // https://drafts.csswg.org/css-text-3/#white-space-phase-2
+            // Overflowing hanging spaces may collapse visually. The soft-wrap path already drops the
+            // space it breaks at; do the same at the end of a paragraph if none of the space fits.
+            let collapse_overflow = match self.available_inline_size_for_current_line {
+                AvailableSize::Definite(available)
+                    if !has_immediate_continuation && !self.line(line_index).has_break =>
+                {
+                    Some((self.context(), available))
+                }
+                _ => None,
+            };
+            self.line_mut(line_index)
+                .trim_trailing_whitespace_with_overflow(collapse_overflow);
         }
         self.line_mut(line_index).reorder_bidi_fragments(self.context());
         self.line_mut(line_index)
