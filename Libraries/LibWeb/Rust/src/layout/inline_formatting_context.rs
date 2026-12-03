@@ -3452,9 +3452,9 @@ impl<'context> InlineFormattingContext<'context> {
                             {
                                 CssPixels::default()
                             }
-                            Some(next) if next.type_ == inline_level_iterator::ItemType::Element => {
-                                iterator.next_line_content_inline_size(self)
-                            }
+                            Some(next) if next.type_ == inline_level_iterator::ItemType::Element => iterator
+                                .next_unbreakable_run_inline_size_without_preserved_trailing_spaces(self)
+                                .unwrap_or_default(),
                             _ => inline_size,
                         }
                     });

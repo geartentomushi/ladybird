@@ -3060,6 +3060,13 @@ impl InlineLevelIterator {
         sequence_inline_size(context, &self.prepared, self.items(), true)
     }
 
+    pub(crate) fn next_unbreakable_run_inline_size_without_preserved_trailing_spaces(
+        &self,
+        context: &inline_formatting_context::InlineFormattingContext<'_>,
+    ) -> Option<CssPixels> {
+        sequence_inline_size_with_trailing_spaces(context, &self.prepared, self.items(), true, false)
+    }
+
     /// The inline size of the content that has to fit after the current item for the line not to break there: the
     /// inline box edges up to the next text or atomic inline, past any out-of-flow items, and then the unbreakable run
     /// that text starts, or that atomic inline.
@@ -3331,15 +3338,26 @@ pub(crate) fn sequence_inline_size(
     items: &[Item],
     stop_at_overflow_breakable_text: bool,
 ) -> Option<CssPixels> {
+    sequence_inline_size_with_trailing_spaces(context, prepared, items, stop_at_overflow_breakable_text, true)
+}
+
+fn sequence_inline_size_with_trailing_spaces(
+    context: &inline_formatting_context::InlineFormattingContext<'_>,
+    prepared: &PreparedInlineContent,
+    items: &[Item],
+    stop_at_overflow_breakable_text: bool,
+    count_preserved_trailing_spaces: bool,
+) -> Option<CssPixels> {
     let (length, end) = sequence_length(context, prepared, items, stop_at_overflow_breakable_text, false);
     let first_grapheme_cluster = matches!(end, SequenceEnd::OverflowBreakableText | SequenceEnd::SoftWrapInText)
         .then(|| first_breakable_segment(context, prepared, &items[length], end));
     let whitespace_after = (end == SequenceEnd::Whitespace && length > 0).then(|| &items[length]);
-    let size = sequence_inline_extent(
+    let size = sequence_inline_extent_with_trailing_spaces(
         context,
         prepared,
         items[..length].iter().chain(first_grapheme_cluster.as_ref()),
         whitespace_after,
+        count_preserved_trailing_spaces,
     );
     let hyphen = hyphen_ending_sequence(
         context,
@@ -3522,8 +3540,21 @@ fn sequence_inline_extent<'item>(
     items: impl Iterator<Item = &'item Item> + Clone,
     whitespace_after: Option<&'item Item>,
 ) -> CssPixels {
+    sequence_inline_extent_with_trailing_spaces(context, prepared, items, whitespace_after, true)
+}
+
+fn sequence_inline_extent_with_trailing_spaces<'item>(
+    context: &inline_formatting_context::InlineFormattingContext<'_>,
+    prepared: &PreparedInlineContent,
+    items: impl Iterator<Item = &'item Item> + Clone,
+    whitespace_after: Option<&'item Item>,
+    count_preserved_trailing_spaces: bool,
+) -> CssPixels {
     let mut last_content = None::<(usize, CssPixels)>;
     for (index, item) in items.clone().enumerate() {
+        if !count_preserved_trailing_spaces && item.type_ == ItemType::InlineEdge {
+            continue;
+        }
         let whitespace = item.trailing_whitespace;
         if whitespace.length_in_code_units == 0 {
             last_content = Some((index, CssPixels::default()));
@@ -3536,10 +3567,19 @@ fn sequence_inline_extent<'item>(
                 white_space_collapse::COLLAPSE | white_space_collapse::PRESERVE_BREAKS
             )
             || item.hanging_ideographic_whitespace_inline_size(style) > CssPixels::default();
-        if !collapses_or_hangs {
-            last_content = Some((index, CssPixels::default()));
-        } else if whitespace.length_in_code_units < item.length_in_node {
-            last_content = Some((index, whitespace.inline_size));
+        let ignored_inline_size = if collapses_or_hangs {
+            Some(whitespace.inline_size)
+        } else if !count_preserved_trailing_spaces
+            && style.white_space_collapse() == white_space_collapse::PRESERVE
+            && style.text_wrap_mode() != text_wrap_mode::WRAP
+        {
+            Some(whitespace.ascii_inline_size)
+        } else {
+            None
+        };
+        if ignored_inline_size != Some(whitespace.inline_size) || whitespace.length_in_code_units < item.length_in_node
+        {
+            last_content = Some((index, ignored_inline_size.unwrap_or_default()));
         }
     }
     // NB: Under white-space-collapse: break-spaces, white space takes up its room even at a line's end. White space that
