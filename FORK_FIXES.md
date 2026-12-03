@@ -329,6 +329,11 @@ Status tags:
 
 ## CSSOM & Style Performance
 
+### Match `@font-face` width ranges *(Active; PR pending)*
+- **Issue**: Variable web fonts declared with a width range could lose to the wrong face or render outside the declared range.
+- **Why it existed**: The width descriptor accepted only one value and face matching rounded widths to preset categories.
+- **Fix**: Accept ranges for both `font-width` and `font-stretch`, match their exact percentage bounds, and constrain the width applied by CSS to the chosen face's range.
+
 ### Report `none` for default generated content *(Active; PR pending)*
 - **Issue**: Computed-style reads returned `normal` for `::before` and `::after` when no content was generated, including when a container query stopped matching.
 - **Why it existed**: The CSSOM path for pseudo-elements without boxes returned the stored keyword without applying the pseudo-element-specific computed value.

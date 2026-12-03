@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<style>
+    @font-face {
+        font-family: VariableFont;
+        src: url("../../../Ref/input/wpt-import/css/css-fonts/support/fonts/RobotoExtremo-VF.subset.ttf");
+        font-stretch: 112.5% 87.5%;
+    }
+    #sample { font: 72px VariableFont; }
+</style>
+<span id="sample">text</span>
+<script>
+    promiseTest(async () => {
+        const [face] = await document.fonts.load("72px VariableFont", "text");
+        println(`FontFace preserves the order of the descriptor: ${face.stretch}`);
+        const sample = document.getElementById("sample");
+        const width = (stretch, axis = "normal") => {
+            sample.style.fontStretch = stretch;
+            sample.style.fontVariationSettings = axis;
+            return sample.getBoundingClientRect().width;
+        };
+        const narrow = width("87.5%");
+        const wide = width("112.5%");
+        println(`width varies inside the range: ${narrow < width("100%") && width("100%") < wide}`);
+        println(`requested width below the range is clamped: ${width("75%") === narrow}`);
+        println(`requested width above the range is clamped: ${width("125%") === wide}`);
+        println(`explicit width axis can exceed the range: ${width("100%", '"wdth" 125') > wide}`);
+        face.stretch = "auto";
+        println(`auto width descriptor does not clamp: ${width("125%") > wide}`);
+    });
+</script>

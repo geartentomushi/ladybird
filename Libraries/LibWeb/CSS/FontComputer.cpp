@@ -550,7 +550,9 @@ NonnullRefPtr<FontFaceSnapshot const> FontComputer::font_face_snapshot() const
         return *m_font_face_snapshot;
     FontFaceSnapshot::Table table;
     table.ensure_capacity(m_font_faces.size());
+    bool has_width_ranges = false;
     for (auto const& [key, faces] : m_font_faces) {
+        has_width_ranges |= key.width.min != key.width.max;
         Vector<FontFaceSnapshot::Face> snapshot_faces;
         snapshot_faces.ensure_capacity(faces.size());
         // https://drafts.csswg.org/css-fonts-4/#font-style-matching
@@ -567,11 +569,12 @@ NonnullRefPtr<FontFaceSnapshot const> FontComputer::font_face_snapshot() const
                 .is_unusable = face->is_unusable_for_rendering(),
                 .has_non_default_unicode_range = face->has_non_default_unicode_range(),
                 .weight_descriptor_is_auto = face->weight_descriptor_is_auto(),
+                .width_descriptor_is_auto = face->width_descriptor_is_auto(),
             });
         }
         table.set(key, move(snapshot_faces));
     }
-    m_font_face_snapshot = FontFaceSnapshot::create(m_environment_generation, move(table), font_feature_values_by_scope());
+    m_font_face_snapshot = FontFaceSnapshot::create(m_environment_generation, move(table), font_feature_values_by_scope(), has_width_ranges);
     return *m_font_face_snapshot;
 }
 

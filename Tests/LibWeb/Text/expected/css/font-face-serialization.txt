@@ -5,4 +5,8 @@
 @font-face { font-family: "c2"; font-stretch: 50%; }
 @font-face { font-family: "c3"; font-stretch: extra-condensed; }
 @font-face { font-family: "c4"; font-stretch: 50%; }
+@font-face { font-family: "c5"; font-stretch: 125% 75%; }
+@font-face { font-family: "c6"; font-stretch: condensed 112.5%; }
+@font-face { font-family: "c7"; }
+@font-face { font-family: "c8"; }
 @font-face { font-family: "d1"; }

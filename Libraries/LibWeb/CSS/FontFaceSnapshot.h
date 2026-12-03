@@ -66,14 +66,16 @@ public:
         bool has_non_default_unicode_range { false };
         // Its font-weight descriptor is auto, so the weights it renders with are those of its font file.
         bool weight_descriptor_is_auto { true };
+        bool width_descriptor_is_auto { true };
     };
 
     // Each key of the table and the faces registered under it, in order.
     using Table = OrderedHashMap<FontFaceKey, Vector<Face>>;
 
-    static NonnullRefPtr<FontFaceSnapshot> create(u64 generation, Table table, NonnullRefPtr<FontFeatureValuesByScope const> font_feature_values) { return adopt_ref(*new FontFaceSnapshot(generation, move(table), move(font_feature_values))); }
+    static NonnullRefPtr<FontFaceSnapshot> create(u64 generation, Table table, NonnullRefPtr<FontFeatureValuesByScope const> font_feature_values, bool has_width_ranges) { return adopt_ref(*new FontFaceSnapshot(generation, move(table), move(font_feature_values), has_width_ranges)); }
 
     [[nodiscard]] u64 generation() const { return m_generation; }
+    [[nodiscard]] bool has_width_ranges() const { return m_has_width_ranges; }
 
     // In the order the live table iterates them, which is the order font matching meets them in.
     [[nodiscard]] Table const& table() const { return m_table; }
@@ -98,16 +100,18 @@ public:
     [[nodiscard]] ReadonlySpan<TreeScopeID> font_feature_values_shadow_scopes() const { return m_font_feature_values->shadow_scopes; }
 
 private:
-    FontFaceSnapshot(u64 generation, Table table, NonnullRefPtr<FontFeatureValuesByScope const> font_feature_values)
+    FontFaceSnapshot(u64 generation, Table table, NonnullRefPtr<FontFeatureValuesByScope const> font_feature_values, bool has_width_ranges)
         : m_generation(generation)
         , m_table(move(table))
         , m_font_feature_values(move(font_feature_values))
+        , m_has_width_ranges(has_width_ranges)
     {
     }
 
     u64 m_generation { 0 };
     Table m_table;
     NonnullRefPtr<FontFeatureValuesByScope const> m_font_feature_values;
+    bool m_has_width_ranges { false };
 };
 
 }

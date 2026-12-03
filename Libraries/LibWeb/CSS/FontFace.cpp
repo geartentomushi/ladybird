@@ -149,12 +149,23 @@ static int compute_slope(StyleValue const& value)
     return StyleComputer::compute_font_style(value)->as_font_style().to_font_slope();
 }
 
-static int compute_width(StyleValue const& value)
+static FontWidthRange compute_width_range(StyleValue const& value)
 {
-    if (value.to_keyword() == Keyword::Auto || value.to_keyword() == Keyword::Normal)
-        return 100;
+    if (value.to_keyword() == Keyword::Auto)
+        return {};
 
-    return static_cast<int>(StyleComputer::compute_font_width(value)->as_percentage().raw_value());
+    auto compute_width = [](StyleValue const& endpoint) {
+        return StyleComputer::compute_font_width(endpoint)->as_percentage().raw_value();
+    };
+    if (!value.is_value_list()) {
+        auto width = compute_width(value);
+        return { width, width };
+    }
+    auto const& widths = value.as_value_list().values();
+    VERIFY(widths.size() == 2);
+    auto first = compute_width(widths[0]);
+    auto second = compute_width(widths[1]);
+    return { min(first, second), max(first, second) };
 }
 
 static NonnullRefPtr<Core::Promise<NonnullRefPtr<Gfx::Typeface const>>> load_vector_font(ByteBuffer data)
@@ -815,7 +826,8 @@ void FontFaceState::apply_descriptor(DescriptorID descriptor, StyleValue const& 
         m_weight_descriptor_is_auto = value.to_keyword() == Keyword::Auto;
         break;
     case DescriptorID::FontWidth:
-        m_cached_width = compute_width(*absolutized());
+        m_cached_width_range = compute_width_range(*absolutized());
+        m_width_descriptor_is_auto = value.to_keyword() == Keyword::Auto;
         break;
     case DescriptorID::UnicodeRange: {
         text = serialize_style_value_to_utf16(value);

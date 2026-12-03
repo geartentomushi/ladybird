@@ -12,6 +12,7 @@
 
 #include <AK/AtomicRefCounted.h>
 #include <AK/ByteString.h>
+#include <AK/NumericLimits.h>
 #include <AK/Utf16FlyString.h>
 #include <LibGC/CellAllocator.h>
 #include <LibGfx/FontCascadeList.h>
@@ -46,12 +47,25 @@ struct FontWeightRange {
     [[nodiscard]] bool operator==(FontWeightRange const&) const = default;
 };
 
+struct FontWidthRange {
+    double min { 100 };
+    double max { 100 };
+    [[nodiscard]] u32 hash() const
+    {
+        // Keep single-width faces in the same hash iteration order for tied matches.
+        if (min == max && min >= 0 && min <= NumericLimits<int>::max())
+            return static_cast<u32>(min);
+        return pair_int_hash(Traits<double>::hash(min == 0 ? 0.0 : min), Traits<double>::hash(max == 0 ? 0.0 : max));
+    }
+    [[nodiscard]] bool operator==(FontWidthRange const&) const = default;
+};
+
 struct FontFaceKey {
     Utf16FlyString family_name;
     FontWeightRange weight;
     int slope { 0 };
-    int width { 100 };
-    [[nodiscard]] u32 hash() const { return pair_int_hash(family_name.ascii_case_insensitive_hash(), pair_int_hash(weight.hash(), pair_int_hash(slope, width))); }
+    FontWidthRange width;
+    [[nodiscard]] u32 hash() const { return pair_int_hash(family_name.ascii_case_insensitive_hash(), pair_int_hash(weight.hash(), pair_int_hash(slope, width.hash()))); }
     [[nodiscard]] bool operator==(FontFaceKey const& other) const
     {
         return family_name.equals_ignoring_ascii_case(other.family_name)
