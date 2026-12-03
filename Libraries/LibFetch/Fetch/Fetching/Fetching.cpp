@@ -1186,6 +1186,14 @@ NonnullRefPtr<PendingResponse> http_fetch(Infrastructure::FetchParams const& fet
         if (auto service_worker_response = fetch_params.take_service_worker_response()) {
             response = move(service_worker_response);
             service_worker_start_time = fetch_params.service_worker_start_time();
+
+            // AD-HOC: A response the service worker made up has no URL, which the checks below need. Main fetch would
+            //         set its URL list to request's URL list later on anyway.
+            auto internal_response = is<Infrastructure::FilteredResponse>(*response)
+                ? static_cast<Infrastructure::FilteredResponse&>(*response).internal_response()
+                : NonnullRefPtr { *response };
+            if (internal_response->url_list().is_empty())
+                internal_response->set_url_list(request->url_list());
         } else if (fetch_params.has_service_worker_to_handle_fetch()) {
             return wait_for_service_worker(fetch_params, move(request_for_service_worker), service_worker_start_time, make_cors_preflight);
         }
