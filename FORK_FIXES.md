@@ -163,16 +163,16 @@ Status tags:
 - **Why it existed**: Chunking relied on the default Unicode boundaries, which can keep consecutive separators together.
 - **Fix**: Add soft wrap opportunities after breakable Unicode space separators, including across inline boundaries. Keep their advances and preserve the rules for non-breaking separators.
 
-### Wrap text around SVG image alpha contours *(Active; PR pending)*
+### [PR #104](https://github.com/geartentomushi/ladybird/pull/104) — Wrap text around SVG image alpha contours *(Active)*
 - **Issue**: SVG `url()` images did not shape text around floats.
 - **Why it existed**: The shape code expected a decoded raster frame before layout knew the SVG viewport size.
-- **Fix**: Rasterize the SVG at the float's used image reference-box size and use the shared alpha-row index, including its memory budget. Float placement and clearance still use the margin box.
+- **Fix**: Rasterize the SVG at the float's used image reference-box size and use the shared alpha-row index, with bounded rasterization and alpha-scan work per layout update. Float placement and clearance still use the margin box.
 
 ### [PR #93](https://github.com/geartentomushi/ladybird/pull/93) — Wrap text around image alpha contours *(Active)*
 - **Issue**: Image-valued `shape-outside` did not contribute a contour to float line wrapping.
 - **Why it existed**: Float layout used only shape boxes and basic shapes; decoded image alpha was not passed to layout.
 - **Fix**: Resolve decoded raster image runs and non-repeating gradient bands above `shape-image-threshold` into projected contours. Use anonymous CORS for URL images and reject opaque responses. Float placement and clearance still use the margin box.
-- **Scope**: Raster `url()` images and non-repeating gradients only. SVG images and repeating gradients are separate follow-ups.
+- **Scope**: Raster `url()` images and non-repeating gradients. SVG images are covered by PR #104; repeating gradients are a separate follow-up.
 - **Memory limit**: Equivalent alpha thresholds share an index. If a frame cannot fit another index within its shared budget, text wraps around the float's margin box as it would for an unavailable image.
 
 ### [PR #86](https://github.com/geartentomushi/ladybird/pull/86) — Apply shape-margin to float wrapping *(Active)*
