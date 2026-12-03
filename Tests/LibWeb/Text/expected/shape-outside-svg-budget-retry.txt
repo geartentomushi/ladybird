@@ -1,0 +1,2 @@
+While both indexes would exceed the budget: 8, 2040
+Same contour after the blocker is removed: 16

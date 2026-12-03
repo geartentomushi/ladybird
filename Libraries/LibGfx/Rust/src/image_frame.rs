@@ -47,11 +47,13 @@ impl AlphaRowIndexes {
         if remaining < INDEX_ALLOCATION_SIZE {
             return None;
         }
-        if self.rejected.get(&key).is_some_and(|&previous| remaining <= previous) {
+        if shared_remaining == usize::MAX && self.rejected.get(&key).is_some_and(|&previous| remaining <= previous) {
             return None;
         }
         let Some(index) = build(remaining - INDEX_ALLOCATION_SIZE) else {
-            self.rejected.insert(key, remaining);
+            if shared_remaining == usize::MAX {
+                self.rejected.insert(key, remaining);
+            }
             return None;
         };
         self.rejected.remove(&key);

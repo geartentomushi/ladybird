@@ -380,6 +380,11 @@ pub unsafe extern "C" fn render_state_publish_svg_shape_index(
 }
 
 #[unsafe(no_mangle)]
+pub extern "C" fn render_state_begin_svg_shape_batch(host: &DocumentHost) {
+    host.svg_shape_indexes.borrow_mut().rejected.clear();
+}
+
+#[unsafe(no_mangle)]
 pub extern "C" fn render_state_svg_shape_index_bytes(host: &DocumentHost) -> usize {
     host.svg_shape_indexes.borrow().bytes()
 }

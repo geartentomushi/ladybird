@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<script src="include.js"></script>
+<style>
+    section { display: flow-root; width: 3000px; font: 0/0 sans-serif; }
+    i { float: left; width: 2040px; height: 2040px; }
+    b { display: inline-block; width: 1px; height: 1px; vertical-align: top; }
+</style>
+<script>
+    promiseTest(async () => {
+        const svg = `<svg xmlns="http://www.w3.org/2000/svg">
+            <defs><pattern id="stripe" width="32" height="2" patternUnits="userSpaceOnUse">
+                <rect width="8" height="1"/>
+                <rect x="8" width="8" height="1" opacity=".5"/>
+            </pattern></defs>
+            <rect width="4" height="100%"/>
+            <rect width="16" height="100%" fill="url(#stripe)"/>
+        </svg>`;
+        const image = `url("data:image/svg+xml,${encodeURIComponent(svg)}")`;
+        const makeFloat = threshold => {
+            const section = document.createElement("section");
+            section.innerHTML = "<i></i><b></b>";
+            const float = section.firstElementChild;
+            float.style.shapeOutside = image;
+            float.style.shapeImageThreshold = threshold;
+            document.body.append(section);
+            const offset = () => section.lastElementChild.getBoundingClientRect().left - section.getBoundingClientRect().left;
+            return { section, float, offset };
+        };
+        const blocker = makeFloat(.75);
+        await waitForCondition(() => blocker.offset() === 8);
+        const rejected = makeFloat(.25);
+        await waitForCondition(() => {
+            rejected.offset();
+            return internals.svgShapeImageCounters(rejected.float).rasterizations >= 2;
+        });
+        println(`While both indexes would exceed the budget: ${blocker.offset()}, ${rejected.offset()}`);
+
+        blocker.section.remove();
+        rejected.section.remove();
+        const retried = makeFloat(.25);
+        await waitForCondition(() => retried.offset() === 16);
+        println(`Same contour after the blocker is removed: ${retried.offset()}`);
+    });
+</script>
