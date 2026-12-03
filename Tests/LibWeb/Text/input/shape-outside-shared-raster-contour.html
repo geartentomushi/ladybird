@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<script src="include.js"></script>
+<style>
+    section { display: flow-root; width: 160px; font: 10px/16px sans-serif; }
+    i { float: left; width: 64px; height: 16px; shape-outside: var(--image); }
+    b { display: inline-block; width: 1px; height: 16px; vertical-align: top; }
+</style>
+<main></main>
+<script>
+    promiseTest(async () => {
+        const source = document.createElement("canvas");
+        source.width = source.height = 2048;
+        source.getContext("2d").fillRect(0, 0, 1024, 2048);
+        const container = document.querySelector("main");
+        container.style.setProperty("--image", `url("${source.toDataURL()}")`);
+        const makeFloat = () => {
+            const section = document.createElement("section");
+            section.innerHTML = "<i></i><b></b>";
+            return section;
+        };
+        const offset = section => section.lastElementChild.getBoundingClientRect().left - section.getBoundingClientRect().left;
+        const first = container.appendChild(makeFloat());
+        await waitForCondition(() => offset(first) === 32);
+        const batch = Array.from({ length: 999 }, makeFloat);
+        container.append(...batch);
+        await waitForCondition(() => offset(batch.at(-1)) === 32);
+        println(`Shared PNG contour: ${[first, ...batch].filter(section => offset(section) === 32).length} of 1000`);
+    });
+</script>

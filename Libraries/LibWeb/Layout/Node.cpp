@@ -336,6 +336,8 @@ void NodeWithStyle::rebuild_image_observers(Vector<RefPtr<CSS::CursorStyleValue 
     new_observers->border_image_source = observer_for(border_image_source());
     new_observers->mask_border_source = observer_for(mask_border_source());
     new_observers->list_style_image = observer_for(list_style_image());
+    auto shape_outside_image = style_group<CSS::ComputedValues::MiscLayoutValues>().shape_outside_image_value();
+    new_observers->shape_outside_image = observer_for(shape_outside_image.ptr(), CSS::CorsMode::Cors);
     new_observers->cursor_style_values = move(cursor_style_values);
     // TODO: Observe other <image> accepting properties once we support them.
 
@@ -506,6 +508,8 @@ void NodeWithStyle::attach_style_resources(CSS::StyleRecordID style_record, Pain
         cursor_style_values.unchecked_append(move(cursor_style_value));
     }
     load_image(list_style_image());
+    auto shape_outside_image = style_group<CSS::ComputedValues::MiscLayoutValues>().shape_outside_image_value();
+    load_image(shape_outside_image.ptr(), CSS::CorsMode::Cors);
 
     rebuild_image_observers(move(cursor_style_values));
     Painting::push_paint_facts_after_style_attach(*this, Painting::StyleHoldsImageValues::Yes);

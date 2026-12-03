@@ -1188,7 +1188,7 @@ impl<'a> ComputedValuesView<'a> {
     }
 
     /// Whether the style names an image its box paints only once the host loads it: one in its background, mask, border
-    /// image or list marker, but a gradient, which paints from the style alone.
+    /// image or list marker, or an image used as a float shape. Gradients need no loading.
     pub(crate) fn names_loaded_images(self) -> bool {
         fn names_loaded_image(value: Option<&StyleValueData>) -> bool {
             match value {
@@ -1215,6 +1215,10 @@ impl<'a> ComputedValuesView<'a> {
         ]
         .into_iter()
         .any(|image| names_loaded_image(image.data()))
+            || matches!(
+                self.misc_layout().shape_outside.data(),
+                Some(StyleValueData::Image { .. })
+            )
     }
 
     /// Whether `list-style-image` names an image, which a list marker then shows instead of its

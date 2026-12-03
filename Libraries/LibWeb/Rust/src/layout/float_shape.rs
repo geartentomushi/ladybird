@@ -10,14 +10,16 @@ use super::{
 use crate::css::computed_value_types::BorderValues;
 use crate::css::style_value::{BasicShapeData, RetainedStyleValueData, StyleValueData};
 use crate::painting::border_radii::{BorderRadii, normalize_border_radii_data};
+use crate::painting::display_list::recorder::ColorStops;
+use crate::painting::record::paint::gradient_resolution::{ResolvedGradientPaint, resolve_gradient_paint};
 use crate::painting::visual_context::basic_shapes::{
     basic_shape_device_path, basic_shape_kind, position_resolved, resolve_circle_radius, resolve_ellipse_radii,
     rounded_rect_path,
 };
 use crate::painting::visual_context::node_values::{border_radius_pair, border_radius_pair_of_value};
 use libgfx_rust::WindingRule;
+use libgfx_rust::image_frame::{AlphaRowIndex, ImageFrameHandle};
 use libgfx_rust::path::{Path, PathProjection};
-use std::mem::size_of;
 use std::sync::Arc;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -28,6 +30,7 @@ pub(super) struct Shape {
 
 #[derive(Debug, PartialEq)]
 enum Contour {
+    Raster(RasterContour),
     Rounded {
         rect_from_bounds: CssPixelRect,
         radii: BorderRadii,
@@ -39,6 +42,27 @@ enum Contour {
         block_origin_from_bounds: CssPixels,
         retry_boundaries_from_bounds: Vec<CssPixels>,
     },
+}
+
+impl Contour {
+    fn heap_size(&self, sizer: &mut crate::heap_size::HeapSizer) -> usize {
+        match self {
+            Self::Raster(raster) => {
+                let bytes = sizer.arc_shallow(&raster.index);
+                if bytes == 0 {
+                    0
+                } else {
+                    bytes + raster.index.heap_size()
+                }
+            }
+            Self::Rounded { .. } => 0,
+            Self::Path {
+                projection,
+                retry_boundaries_from_bounds,
+                ..
+            } => projection.heap_size() + retry_boundaries_from_bounds.capacity() * size_of::<CssPixels>(),
+        }
+    }
 }
 
 impl Shape {
@@ -61,15 +85,7 @@ impl Shape {
         if shallow == 0 {
             return 0;
         }
-        shallow
-            + match contour.as_ref() {
-                Contour::Rounded { .. } => 0,
-                Contour::Path {
-                    projection,
-                    retry_boundaries_from_bounds,
-                    ..
-                } => projection.heap_size() + retry_boundaries_from_bounds.capacity() * size_of::<CssPixels>(),
-            }
+        shallow + contour.heap_size(sizer)
     }
 
     pub(super) fn contour_inline_edges(
@@ -89,6 +105,11 @@ impl Shape {
         }
         let start = block_start.max(bounds.y) - bounds.y;
         let end = block_end.max(block_start).min(bounds.bottom()) - bounds.y;
+        if let Contour::Raster(raster) = contour {
+            return raster
+                .inline_edges(start, end)
+                .map(|[left, right]| (bounds.x + left, bounds.x + right));
+        }
         let Contour::Rounded {
             rect_from_bounds: rect,
             radii,
@@ -154,6 +175,19 @@ impl Shape {
     }
 
     pub(super) fn next_path_boundary_after(&self, block_offset: CssPixels) -> Option<CssPixels> {
+        let offset = block_offset - self.bounds.y;
+        if let Contour::Raster(raster) = self.contour.as_deref()? {
+            if offset < CssPixels::default() {
+                return Some(self.bounds.y);
+            }
+            return (offset < self.bounds.height).then(|| {
+                self.bounds.y
+                    + raster
+                        .next_boundary_after(offset)
+                        .unwrap_or(self.bounds.height)
+                        .min(self.bounds.height)
+            });
+        }
         let Contour::Path {
             retry_boundaries_from_bounds: boundaries,
             ..
@@ -161,7 +195,6 @@ impl Shape {
         else {
             return None;
         };
-        let offset = block_offset - self.bounds.y;
         boundaries
             .get(boundaries.partition_point(|&boundary| boundary <= offset))
             .map(|&boundary| self.bounds.y + boundary)
@@ -180,6 +213,22 @@ fn arc_inset(horizontal: CssPixels, vertical: CssPixels, distance: CssPixels) ->
 mod tests {
     use super::*;
     use crate::heap_size::HeapSizer;
+
+    #[test]
+    fn raster_retry_boundaries_apply_margin_before_rounding() {
+        let unit = CssPixels::from_raw(1);
+        assert_eq!(
+            raster_retry_boundaries(unit.to_double() / 2.0, unit.to_double()),
+            [CssPixels::default(), unit, CssPixels::from_raw(2)]
+        );
+    }
+
+    #[test]
+    fn raster_retry_boundaries_do_not_probe_before_the_edge() {
+        let unit = CssPixels::from_raw(1).to_double();
+        let boundaries = raster_retry_boundaries(5.25 * unit, 2.0 * unit);
+        assert_eq!(boundaries.map(CssPixels::raw_value), [4, 6, 8]);
+    }
 
     #[test]
     fn translated_shapes_share_the_retained_curve_allocation() {
@@ -228,6 +277,428 @@ mod tests {
         );
         assert_eq!(shape.clone().heap_size(&mut sizer), 0);
     }
+}
+
+#[derive(Debug)]
+struct RasterContour {
+    index: Arc<AlphaRowIndex>,
+    size: [f64; 2],
+    reversed: [bool; 2],
+    clip: [f64; 2],
+    margin: CssPixels,
+    origin_from_bounds: [CssPixels; 2],
+}
+
+impl PartialEq for RasterContour {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.index, &other.index)
+            && self.size == other.size
+            && self.reversed == other.reversed
+            && self.clip == other.clip
+            && self.margin == other.margin
+            && self.origin_from_bounds == other.origin_from_bounds
+    }
+}
+
+impl RasterContour {
+    fn inline_edges(&self, start: CssPixels, end: CssPixels) -> Option<[CssPixels; 2]> {
+        let band = [start, end].map(|value| (value - self.origin_from_bounds[1]).to_double());
+        let reverse = |range: [f64; 2], axis| [self.size[axis] - range[1], self.size[axis] - range[0]];
+        let clip = if self.reversed[0] {
+            reverse(self.clip, 0)
+        } else {
+            self.clip
+        };
+        let band = if self.reversed[1] { reverse(band, 1) } else { band };
+        let edges = self
+            .index
+            .inline_edges(self.size, clip, band, self.margin.to_double(), self.reversed[1])?;
+        let edges = if self.reversed[0] { reverse(edges, 0) } else { edges };
+        Some(edges.map(|edge| CssPixels::nearest_value_for(edge) + self.origin_from_bounds[0]))
+    }
+
+    fn next_boundary_after(&self, offset: CssPixels) -> Option<CssPixels> {
+        let count = self.index.boundary_count();
+        let boundary_at = |index, shift| {
+            let source = if self.reversed[1] { count - 1 - index } else { index };
+            let position = self.block_edge(self.index.boundary(source));
+            raster_retry_boundaries(position, self.margin.to_double())[shift] + self.origin_from_bounds[1]
+        };
+        (0..3)
+            .filter_map(|shift| {
+                let (mut first, mut end) = (0, count);
+                while first < end {
+                    let mid = first + (end - first) / 2;
+                    if boundary_at(mid, shift) <= offset {
+                        first = mid + 1;
+                    } else {
+                        end = mid;
+                    }
+                }
+                (first < count).then(|| boundary_at(first, shift))
+            })
+            .min()
+    }
+
+    fn block_edge(&self, source: usize) -> f64 {
+        let row = if self.reversed[1] {
+            self.index.dimensions()[1] - source
+        } else {
+            source
+        };
+        self.index.block_edge(row, self.size[1])
+    }
+}
+
+pub(super) fn resolve_raster_shape(
+    image: &ImageFrameHandle,
+    threshold: f64,
+    shape_margin: CssPixels,
+    metrics: &impl BoxMetricCells,
+    margin_box: CssPixelRect,
+    frame: geometry::Frame,
+) -> Option<Shape> {
+    let size = [metrics.content_inline_size(), metrics.content_block_size()].map(CssPixels::to_double);
+    let empty = || Shape {
+        bounds: CssPixelRect::default(),
+        contour: None,
+    };
+    if size.iter().any(|&extent| extent <= 0.0)
+        || margin_box.width < CssPixels::default()
+        || image.width() <= 0
+        || image.height() <= 0
+    {
+        return Some(empty());
+    }
+    let transpose = frame.is_transposed();
+    // When the shared index budget is full, wrap around the float's box as for an unavailable image.
+    let index = image.alpha_row_index(threshold, transpose)?;
+    let reversed = [
+        transpose && frame.horizontal_axis_is_reversed(),
+        transpose && frame.vertical_axis_is_reversed(),
+    ];
+    let clip = [margin_box.x, margin_box.right()].map(CssPixels::to_double);
+    let mut raster = RasterContour {
+        index,
+        size,
+        reversed,
+        clip,
+        margin: shape_margin,
+        origin_from_bounds: [CssPixels::default(); 2],
+    };
+    let bounds = raster
+        .index
+        .bounds()
+        .and_then(|(_, block)| {
+            let [top, bottom] = if reversed[1] { [block[1], block[0]] } else { block };
+            let [top, bottom] = [top, bottom].map(|row| raster.block_edge(row));
+            let unit = CssPixels::from_raw(1).to_double();
+            let top = ((top - shape_margin.to_double()) / unit).floor() * unit;
+            let bottom = ((bottom + shape_margin.to_double()) / unit).ceil() * unit;
+            let top = CssPixels::nearest_value_for(top).max(margin_box.y);
+            let bottom = CssPixels::nearest_value_for(bottom).min(margin_box.bottom());
+            if top >= bottom {
+                return None;
+            }
+            let [left, right] = raster.inline_edges(margin_box.y, margin_box.bottom())?;
+            Some(CssPixelRect::new(left, top, right - left, bottom - top))
+        })
+        .unwrap_or_default();
+    raster.origin_from_bounds = [-bounds.x, -bounds.y];
+    Some(Shape {
+        bounds,
+        contour: Some(Arc::new(Contour::Raster(raster))),
+    })
+}
+
+fn raster_retry_boundaries(position: f64, margin: f64) -> [CssPixels; 3] {
+    let unit = CssPixels::from_raw(1).to_double();
+    [position - margin, position, position + margin]
+        .map(|edge| CssPixels::nearest_value_for((edge / unit).ceil() * unit))
+}
+
+pub(super) fn resolve_gradient_shape(
+    image: &StyleValueData,
+    style: super::StyleValues<'_>,
+    shape_margin: CssPixels,
+    metrics: &impl BoxMetricCells,
+    margin_box: CssPixelRect,
+    frame: geometry::Frame,
+) -> Option<Shape> {
+    let size = frame.size_to_physical(metrics.content_inline_size(), metrics.content_block_size());
+    let [width, height] = [size.width.to_double(), size.height.to_double()];
+    let mut path = Path::default();
+    if width > 0.0 && height > 0.0 {
+        if matches!(image, StyleValueData::LinearGradient(data) if data.repeating)
+            || matches!(image, StyleValueData::ConicGradient(data) if data.repeating)
+            || matches!(image, StyleValueData::RadialGradient(data) if data.repeating)
+        {
+            return None;
+        }
+        let corners = [[0.0, 0.0], [width, 0.0], [width, height], [0.0, height]];
+        let threshold = style.misc_layout().shape_image_threshold;
+        match resolve_gradient_paint(*style, image, size.into()) {
+            ResolvedGradientPaint::Linear(gradient) => {
+                let (sin, cos) = ak::math::sincos(f64::from(gradient.gradient_angle).to_radians());
+                let length = width * sin.abs() + height * cos.abs();
+                let coordinate =
+                    |[x, y]: [f64; 2]| (x * sin - y * cos + height * cos.max(0.0) - width * sin.min(0.0)) / length;
+                for [from, to] in opaque_gradient_bands(
+                    &gradient.color_stops,
+                    threshold,
+                    f64::from(gradient.first_stop_position),
+                    f64::from(gradient.repeat_length),
+                    1.0,
+                ) {
+                    let polygon = clip_gradient_band(&corners, &coordinate, from, true);
+                    let polygon = clip_gradient_band(&polygon, &coordinate, to, false);
+                    append_polygon(&mut path, &polygon);
+                }
+            }
+            ResolvedGradientPaint::Conic { data, position } => {
+                let [cx, cy] = [position.x.to_double(), position.y.to_double()];
+                let angle = f64::from(data.start_angle).to_radians();
+                let half_plane = |turn: f64| {
+                    let (sin, cos) = ak::math::sincos(angle + turn * std::f64::consts::TAU);
+                    move |[x, y]: [f64; 2]| cos * (x - cx) + sin * (y - cy)
+                };
+                for [from, to] in opaque_gradient_bands(
+                    &data.color_stops,
+                    threshold,
+                    f64::from(data.first_stop_position),
+                    f64::from(data.repeat_length),
+                    1.0,
+                ) {
+                    let middle = from.midpoint(to);
+                    for (from, to) in [(from, middle), (middle, to)] {
+                        let polygon = clip_gradient_band(&corners, &half_plane(from), 0.0, true);
+                        let polygon = clip_gradient_band(&polygon, &half_plane(to), 0.0, false);
+                        append_polygon(&mut path, &polygon);
+                    }
+                }
+            }
+            ResolvedGradientPaint::Radial { data, center, size } => {
+                let [cx, cy] = [center.x.to_double(), center.y.to_double()];
+                let [rx, ry] = [size.width.to_double(), size.height.to_double()];
+                if rx <= 0.0 || ry <= 0.0 {
+                    return None;
+                }
+                let extent = corners
+                    .iter()
+                    .map(|&[x, y]| ak::math::hypot((x - cx) / rx, (y - cy) / ry))
+                    .fold(0.0, f64::max);
+                for [from, to] in opaque_gradient_bands(&data.color_stops, threshold, 0.0, 1.0, extent) {
+                    append_radial_band(&mut path, [cx, cy], [rx, ry], &corners, from, to);
+                }
+            }
+        }
+    }
+    Some(resolve_path_contour(
+        path_in_frame(
+            path,
+            CssPixelRect::new(
+                CssPixels::default(),
+                CssPixels::default(),
+                metrics.content_inline_size(),
+                metrics.content_block_size(),
+            ),
+            frame,
+        ),
+        WindingRule::Nonzero,
+        CssPixelRect::default(),
+        margin_box,
+        shape_margin,
+    ))
+}
+
+fn opaque_gradient_bands(stops: &ColorStops, threshold: f64, first: f64, scale: f64, extent: f64) -> Vec<[f64; 2]> {
+    let mut bands: Vec<[f64; 2]> = Vec::new();
+    let mut include = |from: f64, to: f64| {
+        let (from, to) = (from.max(0.0), to.min(extent));
+        if from < to {
+            if let Some(last) = bands.last_mut()
+                && last[1] == from
+            {
+                last[1] = to;
+            } else {
+                bands.push([from, to]);
+            }
+        }
+    };
+    let mut previous = None;
+    for (&stop, color) in stops.positions.iter().zip(&stops.colors) {
+        let end = first + f64::from(stop) * scale;
+        let b = f64::from(color.alpha()) / 255.0;
+        if let Some((start, a)) = previous {
+            match (a > threshold, b > threshold) {
+                (true, true) => include(start, end),
+                (false, false) => {}
+                (left, _) => {
+                    let crossing = start + (end - start) * ((threshold - a) / (b - a));
+                    if left {
+                        include(start, crossing);
+                    } else {
+                        include(crossing, end);
+                    }
+                }
+            }
+        } else if b > threshold {
+            include(0.0, end);
+        }
+        previous = Some((end, b));
+    }
+    if let Some((start, a)) = previous
+        && a > threshold
+    {
+        include(start, extent);
+    }
+    bands
+}
+
+fn append_polygon(path: &mut Path, polygon: &[[f64; 2]]) {
+    if let [first, rest @ ..] = polygon
+        && rest.len() >= 2
+    {
+        path.move_to(path_point(*first));
+        for &point in rest {
+            path.line_to(path_point(point));
+        }
+        path.close();
+    }
+}
+
+fn path_point([x, y]: [f64; 2]) -> libgfx_rust::FloatPoint {
+    libgfx_rust::FloatPoint {
+        x: x as f32,
+        y: y as f32,
+    }
+}
+
+fn append_radial_band(path: &mut Path, center: [f64; 2], radii: [f64; 2], corners: &[[f64; 2]; 4], from: f64, to: f64) {
+    append_clipped_ellipse(path, center, radii.map(|r| r * to), corners, false);
+    if from > 0.0 {
+        append_clipped_ellipse(path, center, radii.map(|r| r * from), corners, true);
+    }
+}
+
+fn append_clipped_ellipse(
+    path: &mut Path,
+    [cx, cy]: [f64; 2],
+    [rx, ry]: [f64; 2],
+    corners: &[[f64; 2]; 4],
+    reverse: bool,
+) {
+    let [width, height] = corners[2];
+    let inside_box = |[x, y]: [f64; 2]| x >= 0.0 && x <= width && y >= 0.0 && y <= height;
+    let angle = |[x, y]: [f64; 2]| ak::math::atan2((y - cy) / ry, (x - cx) / rx);
+    let mut vertices = Vec::new();
+    for &point @ [x, y] in corners {
+        if ak::math::hypot((x - cx) / rx, (y - cy) / ry) <= 1.0 {
+            vertices.push((angle(point), point, false));
+        }
+    }
+    let mut on_ellipse = |point| {
+        if inside_box(point) {
+            vertices.push((angle(point), point, true));
+        }
+    };
+    for x in [0.0, width] {
+        let u = (x - cx) / rx;
+        if u.abs() <= 1.0 {
+            let d = ry * (1.0 - u * u).sqrt();
+            on_ellipse([x, cy - d]);
+            on_ellipse([x, cy + d]);
+        }
+    }
+    for y in [0.0, height] {
+        let v = (y - cy) / ry;
+        if v.abs() <= 1.0 {
+            let d = rx * (1.0 - v * v).sqrt();
+            on_ellipse([cx - d, y]);
+            on_ellipse([cx + d, y]);
+        }
+    }
+    for point in [[cx + rx, cy], [cx, cy + ry], [cx - rx, cy], [cx, cy - ry]] {
+        on_ellipse(point);
+    }
+    if vertices.len() < 2 {
+        return;
+    }
+    let midpoint: [f64; 2] =
+        std::array::from_fn(|i| vertices.iter().map(|(_, point, _)| point[i]).sum::<f64>() / vertices.len() as f64);
+    let around_midpoint = |[x, y]: [f64; 2]| ak::math::atan2(y - midpoint[1], x - midpoint[0]);
+    vertices.sort_by(|a, b| {
+        around_midpoint(a.1)
+            .total_cmp(&around_midpoint(b.1))
+            .then_with(|| b.2.cmp(&a.2))
+    });
+    vertices.dedup_by(|a, b| a.1 == b.1);
+    if reverse {
+        vertices.reverse();
+    }
+    path.move_to(path_point(vertices[0].1));
+    let radii = libgfx_rust::FloatSize {
+        width: rx as f32,
+        height: ry as f32,
+    };
+    for index in 0..vertices.len() {
+        let (a, _, arc_start) = vertices[index];
+        let (b, end, arc_end) = vertices[(index + 1) % vertices.len()];
+        let delta = if reverse {
+            -((a - b).rem_euclid(std::f64::consts::TAU))
+        } else {
+            (b - a).rem_euclid(std::f64::consts::TAU)
+        };
+        let (sin, cos) = ak::math::sincos(a + delta * 0.5);
+        if arc_start && arc_end && inside_box([cx + rx * cos, cy + ry * sin]) {
+            path.elliptical_arc_to(
+                path_point(end),
+                radii,
+                0.0,
+                delta.abs() > std::f64::consts::PI,
+                !reverse,
+            );
+        } else {
+            path.line_to(path_point(end));
+        }
+    }
+    path.close();
+}
+
+fn clip_gradient_band(
+    polygon: &[[f64; 2]],
+    coordinate: &impl Fn([f64; 2]) -> f64,
+    edge: f64,
+    keep_above: bool,
+) -> Vec<[f64; 2]> {
+    let mut result = Vec::new();
+    let Some(&last) = polygon.last() else {
+        return result;
+    };
+    let inside = |coordinate| {
+        if keep_above {
+            coordinate >= edge
+        } else {
+            coordinate <= edge
+        }
+    };
+    let mut previous = last;
+    let mut previous_coordinate = coordinate(last);
+    for &point in polygon {
+        let next_coordinate = coordinate(point);
+        if inside(previous_coordinate) != inside(next_coordinate) {
+            let t = (edge - previous_coordinate) / (next_coordinate - previous_coordinate);
+            result.push(std::array::from_fn(|axis| {
+                previous[axis] + t * (point[axis] - previous[axis])
+            }));
+        }
+        if inside(next_coordinate) {
+            result.push(point);
+        }
+        previous = point;
+        previous_coordinate = next_coordinate;
+    }
+    result
 }
 
 pub(super) fn resolve_shape(

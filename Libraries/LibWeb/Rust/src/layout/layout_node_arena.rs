@@ -847,6 +847,7 @@ impl FreedSubtree {
             }
             for &slot in &self.rows {
                 host_tables.rows_with_layer_image_paint_facts.borrow_mut().remove(&slot);
+                host_tables.rows_with_shape_image.borrow_mut().remove(&slot);
                 let provider = host_tables.owned_image_providers.borrow_mut().remove(&slot);
                 if let Some(provider) = provider {
                     crate::layout::tree_mutation::destroy_owned_image_provider(main_thread, provider);
@@ -4930,6 +4931,13 @@ impl LayoutNodeArena {
         if !self.slot_is_live(id) {
             return false;
         }
+        let shape = |entries: &[crate::painting::layer_image_paint_facts::LayerImagePaintFactsEntry]| {
+            entries
+                .iter()
+                .find(|entry| entry.list == crate::painting::host::FfiLayerImageList::ShapeOutside)
+                .cloned()
+        };
+        let shape_changed = shape(&entries) != self.layer_image_paint_facts.get(&id).and_then(|old| shape(old));
         let table = &mut self.layer_image_paint_facts;
         let changed = if entries.is_empty() {
             table.contains_key(&id)
@@ -4946,6 +4954,9 @@ impl LayoutNodeArena {
             self.paint_fact_writes += 1;
             use crate::painting::record::change_ticks::RowPaintChange;
             self.note_paint_change_for_repaint(id, RowPaintChange::DRAWING);
+        }
+        if shape_changed {
+            self.set_needs_layout_update(id, true);
         }
         changed
     }
@@ -8498,6 +8509,43 @@ mod tests {
             .destroy_shells_and_invoke_callbacks(&crate::stage::MainThread::for_test());
         arena
             .free_subtree(other_anchor.slot)
+            .destroy_shells_and_invoke_callbacks(&crate::stage::MainThread::for_test());
+    }
+
+    #[test]
+    fn publishing_shape_image_facts_invalidates_layout_without_a_geometry_query() {
+        use crate::painting::host::FfiLayerImageList;
+        use crate::painting::image_content::ImageContent;
+        use crate::painting::layer_image_paint_facts::{LayerImagePaintFacts, LayerImagePaintFactsEntry};
+
+        let mut arena = LayoutNodeArena::new();
+        let root = arena.allocate_for_test().slot;
+        let float = arena.allocate_for_test().slot;
+        arena.write_shape(root).set_kind(NodeKind::Viewport);
+        arena.insert_child(root, float, NodeSlotId::INVALID);
+        arena.reset_layout_update_flags_in_subtree(root);
+        assert!(!arena.node_needs_layout_update(root));
+        assert!(!arena.node_needs_layout_update(float));
+
+        let facts = LayerImagePaintFacts {
+            content: ImageContent::Raster(None),
+            ..Default::default()
+        };
+        crate::painting::paint_changes::PaintChange::SetLayerImagePaintFacts {
+            node: float,
+            entries: vec![LayerImagePaintFactsEntry {
+                list: FfiLayerImageList::ShapeOutside,
+                computed_index: 0,
+                facts,
+            }],
+            may_change_shape: true,
+        }
+        .apply(&mut arena);
+
+        assert!(arena.node_needs_layout_update(float));
+        assert!(arena.node_needs_layout_update(root));
+        arena
+            .free_subtree(root)
             .destroy_shells_and_invoke_callbacks(&crate::stage::MainThread::for_test());
     }
 

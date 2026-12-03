@@ -2,8 +2,8 @@ Harness status: OK
 
 Found 441 tests
 
-428 Pass
-13 Fail
+431 Pass
+10 Fail
 Pass	Setup
 Pass	isolation (type: discrete) has testInterpolation function
 Pass	isolation uses discrete animation when animating between "auto" and "isolate" with linear easing
@@ -258,9 +258,9 @@ Pass	scrollbar-width uses discrete animation when animating between "thin" and "
 Pass	scrollbar-width uses discrete animation when animating between "thin" and "none" with effect easing
 Pass	scrollbar-width uses discrete animation when animating between "thin" and "none" with keyframe easing
 Pass	shape-outside (type: discrete) has testInterpolation function
-Fail	shape-outside uses discrete animation when animating between "url("http://localhost/test-1")" and "url("http://localhost/test-2")" with linear easing
-Fail	shape-outside uses discrete animation when animating between "url("http://localhost/test-1")" and "url("http://localhost/test-2")" with effect easing
-Fail	shape-outside uses discrete animation when animating between "url("http://localhost/test-1")" and "url("http://localhost/test-2")" with keyframe easing
+Pass	shape-outside uses discrete animation when animating between "url("http://localhost/test-1")" and "url("http://localhost/test-2")" with linear easing
+Pass	shape-outside uses discrete animation when animating between "url("http://localhost/test-1")" and "url("http://localhost/test-2")" with effect easing
+Pass	shape-outside uses discrete animation when animating between "url("http://localhost/test-1")" and "url("http://localhost/test-2")" with keyframe easing
 Pass	shape-rendering (type: discrete) has testInterpolation function
 Pass	shape-rendering uses discrete animation when animating between "optimizeSpeed" and "crispEdges" with linear easing
 Pass	shape-rendering uses discrete animation when animating between "optimizeSpeed" and "crispEdges" with effect easing

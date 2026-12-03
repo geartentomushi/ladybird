@@ -8826,21 +8826,56 @@ impl<'pass> BlockFormattingContext<'pass> {
                 .map_or_else(CssPixels::default, |margin| {
                     margin.to_px(containing_block_rect.width).max(CssPixels::default())
                 });
-            floating_box.line_wrap_shape_in_root_coordinate_space = float_shape::resolve_shape(
-                shape_outside,
-                shape_margin,
-                style.border(),
-                crate::painting::border_shape::has_border_shape(*style),
-                float_box,
-                margin_box,
-                self.run.pass.frame,
-            )
-            .map(|shape| {
-                shape.translated(
-                    margin_box_rect.x + floating_box.left_margin_edge_to_content_edge,
-                    containing_block_rect.y + content_block_offset,
-                )
-            });
+            floating_box.line_wrap_shape_in_root_coordinate_space =
+                if matches!(shape_outside, crate::css::style_value::StyleValueData::Image { .. }) {
+                    self.run
+                        .pass
+                        .arena()
+                        .layer_image_paint_facts(node, crate::painting::host::FfiLayerImageList::ShapeOutside, 0)
+                        .and_then(|facts| match facts.content {
+                            crate::painting::image_content::ImageContent::Raster(Some(image)) => {
+                                float_shape::resolve_raster_shape(
+                                    &image,
+                                    style.misc_layout().shape_image_threshold,
+                                    shape_margin,
+                                    float_box,
+                                    margin_box,
+                                    self.run.pass.frame,
+                                )
+                            }
+                            _ => None,
+                        })
+                } else if matches!(
+                    shape_outside,
+                    crate::css::style_value::StyleValueData::LinearGradient(..)
+                        | crate::css::style_value::StyleValueData::RadialGradient(..)
+                        | crate::css::style_value::StyleValueData::ConicGradient(..)
+                ) {
+                    float_shape::resolve_gradient_shape(
+                        shape_outside,
+                        style,
+                        shape_margin,
+                        float_box,
+                        margin_box,
+                        self.run.pass.frame,
+                    )
+                } else {
+                    float_shape::resolve_shape(
+                        shape_outside,
+                        shape_margin,
+                        style.border(),
+                        crate::painting::border_shape::has_border_shape(*style),
+                        float_box,
+                        margin_box,
+                        self.run.pass.frame,
+                    )
+                }
+                .map(|shape| {
+                    shape.translated(
+                        margin_box_rect.x + floating_box.left_margin_edge_to_content_edge,
+                        containing_block_rect.y + content_block_offset,
+                    )
+                });
         }
         let float_index = self.floating_box_count();
         self.add_float_to_bands(float_index, &floating_box);

@@ -15,7 +15,7 @@ use crate::css::property_metadata::{
     self, FIRST_LONGHAND_PROPERTY_ID, LAST_LONGHAND_PROPERTY_ID, NUMBER_OF_LONGHAND_PROPERTIES, property_id,
 };
 use crate::css::style_value::TransformationPayload;
-use crate::css::style_value::{RetainedStyleValueData, StyleValueData};
+use crate::css::style_value::{RetainedStyleValueData, StyleValueData, value_depends_on_current_color};
 
 const INVALIDATION_REPAINT: u8 = 1;
 const INVALIDATION_RELAYOUT: u8 = 2;
@@ -691,6 +691,7 @@ fn property_invalidation_impl(
         }
         result.ensure_level(INVALIDATION_REPAINT);
     } else if property_metadata::property_affects_layout(property)
+        || (property == property_id::COLOR && new.is_floating() && shape_gradient_uses_current_color(new))
         || (matches!(
             property,
             property_id::BORDER_BOTTOM_LEFT_RADIUS
@@ -789,6 +790,19 @@ fn property_invalidation_impl(
         result.ensure_level(INVALIDATION_REPAINT);
     }
     result
+}
+
+fn shape_gradient_uses_current_color(values: ComputedValuesView<'_>) -> bool {
+    let stops = match values.misc_layout().shape_outside.data() {
+        Some(StyleValueData::LinearGradient(gradient)) => &gradient.color_stop_list,
+        Some(StyleValueData::RadialGradient(gradient)) => &gradient.color_stop_list,
+        Some(StyleValueData::ConicGradient(gradient)) => &gradient.color_stop_list,
+        _ => return false,
+    };
+    stops
+        .as_slice()
+        .iter()
+        .any(|stop| value_depends_on_current_color(stop.color_value()))
 }
 
 /// Whether `old` and `new`, the operations of one filter value, bake different colors.

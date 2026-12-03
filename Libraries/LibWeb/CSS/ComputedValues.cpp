@@ -346,6 +346,11 @@ RefPtr<AbstractImageStyleValue const> ComputedValues::BorderValues::border_image
     return abstract_image_value(static_cast<StyleValueFFI::StyleValueData const*>(border_image_source.pointer));
 }
 
+RefPtr<AbstractImageStyleValue const> ComputedValues::MiscLayoutValues::shape_outside_image_value() const
+{
+    return abstract_image_value(static_cast<StyleValueFFI::StyleValueData const*>(shape_outside.pointer));
+}
+
 Vector<RefPtr<AbstractImageStyleValue const>> ComputedValues::BackgroundValues::background_images_value() const
 {
     return abstract_image_items(background_image);

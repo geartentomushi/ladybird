@@ -1,0 +1,2 @@
+Opaque: 50
+Transparent: 0

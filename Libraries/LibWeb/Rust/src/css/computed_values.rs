@@ -905,6 +905,16 @@ impl StyleGroupImageValues for InheritedListTableValues {
     }
 }
 
+impl StyleGroupImageValues for MiscLayoutValues {
+    fn holds_image_values(&self) -> bool {
+        matches!(self.shape_outside.data(), Some(StyleValueData::Image { .. }))
+    }
+
+    fn image_values_differ(&self, new: &Self) -> bool {
+        (self.holds_image_values() || new.holds_image_values()) && self.shape_outside.data() != new.shape_outside.data()
+    }
+}
+
 impl StyleGroupImageValues for InheritedUIValues {
     fn holds_image_values(&self) -> bool {
         self.cursor.as_slice().iter().any(|cursor| cursor.is_cursor_value)
@@ -937,7 +947,6 @@ impl_style_group_without_image_values!(
     InheritedTextValues,
     AnimationValues,
     ContentValues,
-    MiscLayoutValues,
     MiscInteractionValues,
     FontValues,
 );

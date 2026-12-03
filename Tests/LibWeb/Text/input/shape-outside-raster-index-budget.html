@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<script src="include.js"></script>
+<style>
+    section { display: flow-root; width: 100px; font: 0/0 sans-serif; }
+    i { float: left; width: 32px; height: 32px; shape-image-threshold: .75; }
+    .over-budget i { shape-image-threshold: .25; }
+    b { display: inline-block; width: 1px; height: 1px; vertical-align: top; }
+</style>
+<section><i></i><b></b></section>
+<section class="over-budget"><i></i><b></b></section>
+<script>
+    promiseTest(async () => {
+        const canvas = document.createElement("canvas");
+        canvas.width = 16;
+        canvas.height = 512;
+        const context = canvas.getContext("2d");
+        context.fillRect(0, 0, 1, 512);
+        context.fillStyle = "rgba(0, 0, 0, .5)";
+        for (let row = 0; row < 512; ++row)
+            context.fillRect(2 + row % 2, row, 1, 1);
+        const image = canvas.toDataURL();
+        for (const float of document.querySelectorAll("i"))
+            float.style.shapeOutside = `url("${image}")`;
+        const [compact, overBudget] = document.querySelectorAll("section");
+        const offset = section => section.lastElementChild.getBoundingClientRect().left - section.getBoundingClientRect().left;
+        await waitForCondition(() => offset(compact) === 2);
+        println(`Compact index: ${offset(compact)} px`);
+        println(`Over-budget index: ${offset(overBudget)} px`);
+    });
+</script>

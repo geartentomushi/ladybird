@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<script src="include.js"></script>
+<style>
+    section { display: flow-root; width: 200px; font: 1px/1px sans-serif; }
+    i { float: left; width: 80px; height: 200px; margin-right: 40px; shape-margin: 45px; }
+    b { display: inline-block; width: 114px; height: 1px; vertical-align: top; }
+    #probe div { height: 119px; }
+</style>
+<section id="automatic"><i></i><b></b></section>
+<section id="probe"><i></i><div></div><b></b></section>
+<section id="unchanged"><i></i><b></b></section>
+<section id="control-probe"><i></i><div style="height: 119px"></div><b></b></section>
+<script>
+    promiseTest(async () => {
+        // Both images retain the same left and right edges in the gap.
+        // Only the first image loses an interior opaque run at y=119.
+        const png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAADICAYAAADhnmEjAAAAWklEQVR4nO3MSQoAIAwDwPz/03p3QXoTnUAuTZkkacVOAQAAAAAAAAAAAAAAAAAAAABfARnG5eMuAAAAAAAAAICbgdMNAAAAAAAAAAAoA5UCAAAAAAAAAN4HOumsYPSYFLPUAAAAAElFTkSuQmCC";
+        const withoutRunChange = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAADICAYAAADhnmEjAAAAVElEQVR4nO3MsQkAMAwDQe2/tDNAMMRtfIJvVFyS1LBrAAAAAAAAAAAAAAAAAAAAAGAV8PK1AwAAAAAAAAAAAAAAAAAAAACrgEkAAAAAAAAAgP+BA0a9Ohs2gS8zAAAAAElFTkSuQmCC";
+        for (const float of document.querySelectorAll("#automatic i, #probe i"))
+            float.style.shapeOutside = `url("${png}")`;
+        for (const float of document.querySelectorAll("#unchanged i, #control-probe i"))
+            float.style.shapeOutside = `url("${withoutRunChange}")`;
+        const blockOffset = section => section.querySelector("b").getBoundingClientRect().top - section.getBoundingClientRect().top;
+        const controlProbe = document.querySelector("#control-probe");
+        await waitForCondition(() => blockOffset(probe) === 119 && blockOffset(controlProbe) === 119, 80);
+        println(`Probe fits at 119px: ${blockOffset(probe) === 119}`);
+        const automaticOffset = blockOffset(automatic);
+        println(`Automatic line starts in the gap: ${automaticOffset > 115 && automaticOffset <= 119}`);
+        println(`Without a retry boundary at 119px: ${blockOffset(unchanged) > 119}`);
+        println(`Control probe fits at 119px: ${blockOffset(controlProbe) === 119}`);
+    });
+</script>

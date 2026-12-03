@@ -28,6 +28,8 @@
 namespace Gfx {
 
 struct DecodedImageFrameRasterizerData;
+struct TransposedAlphaData;
+struct AlphaRowIndexCache;
 
 class DecodedImageFrame final {
 public:
@@ -47,14 +49,23 @@ public:
         u64 id() const { return m_id; }
 
         auto const& rasterizer_data() const { return m_rasterizer_data; }
+        auto const& transposed_alpha_data() const { return m_transposed_alpha_data; }
+        auto const& alpha_row_index_cache() const { return m_alpha_row_index_cache; }
+        size_t transposed_alpha_size_in_bytes() const { return m_transposed_alpha_size.load(AK::MemoryOrder::memory_order_relaxed); }
+        void set_transposed_alpha_size_in_bytes(size_t size) const { m_transposed_alpha_size.store(size, AK::MemoryOrder::memory_order_relaxed); }
 
     private:
         u64 m_id { 0 };
         RasterizerDataSlot<DecodedImageFrameRasterizerData> m_rasterizer_data;
+        RasterizerDataSlot<TransposedAlphaData> m_transposed_alpha_data;
+        RasterizerDataSlot<AlphaRowIndexCache> m_alpha_row_index_cache;
+        mutable Atomic<size_t> m_transposed_alpha_size { 0 };
     };
 
     using IdentityDestructionObserver = void (*)(SharedIdentity const&);
     static void set_identity_destruction_observer(IdentityDestructionObserver);
+    using AlphaStorageCreationObserver = void (*)();
+    static void set_alpha_storage_creation_observer(AlphaStorageCreationObserver);
 
     static ErrorOr<DecodedImageFrame> create(Bitmap const&, ColorSpace = {});
     static ErrorOr<DecodedImageFrame> create_over_shared_memory(Core::AnonymousBuffer shared_memory, size_t offset_of_pixels, IntSize, BitmapFormat, AlphaType, ColorSpace = {});
@@ -94,6 +105,9 @@ public:
     size_t pitch() const { return m_pitch; }
     size_t size_in_bytes() const { return Bitmap::size_in_bytes(m_pitch, m_size.height()); }
     ReadonlyBytes pixels() const { return { m_pixels, size_in_bytes() }; }
+    ReadonlyBytes transposed_alpha() const;
+    size_t transposed_alpha_size_in_bytes() const { return identity().transposed_alpha_size_in_bytes(); }
+    size_t alpha_row_index_size_in_bytes() const;
 
     // Invalid for a frame whose pixels are in an IOSurface.
     Core::AnonymousBuffer const& shared_memory() const { return m_shared_memory; }

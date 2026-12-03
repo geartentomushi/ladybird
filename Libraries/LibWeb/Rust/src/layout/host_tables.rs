@@ -64,6 +64,7 @@ pub(crate) struct HostTables {
     pub(crate) shows_custom_highlights: Cell<bool>,
     /// The rows the host gave layer image paint facts, which the arena drops with the row.
     pub(crate) rows_with_layer_image_paint_facts: RefCell<HashSet<NodeSlotId>>,
+    pub(crate) rows_with_shape_image: RefCell<HashSet<NodeSlotId>>,
     /// The image resources the tree builds of the rounds the host was paid for owe the rows they stamped, which the
     /// host attaches once its layout update is over.
     pub(super) owed_images: RefCell<Vec<super::update_layout::OwedImage>>,

@@ -2,8 +2,8 @@ Harness status: OK
 
 Found 359 tests
 
-349 Pass
-10 Fail
+351 Pass
+8 Fail
 Pass	Setup
 Pass	isolation (type: discrete) has testAccumulation function
 Pass	isolation: "isolate" onto "auto"
@@ -212,8 +212,8 @@ Pass	scrollbar-width: "auto" onto "none"
 Pass	scrollbar-width: "none" onto "thin"
 Pass	scrollbar-width: "thin" onto "none"
 Pass	shape-outside (type: discrete) has testAccumulation function
-Fail	shape-outside: "url("http://localhost/test-2")" onto "url("http://localhost/test-1")"
-Fail	shape-outside: "url("http://localhost/test-1")" onto "url("http://localhost/test-2")"
+Pass	shape-outside: "url("http://localhost/test-2")" onto "url("http://localhost/test-1")"
+Pass	shape-outside: "url("http://localhost/test-1")" onto "url("http://localhost/test-2")"
 Pass	shape-rendering (type: discrete) has testAccumulation function
 Pass	shape-rendering: "crispEdges" onto "optimizeSpeed"
 Pass	shape-rendering: "optimizeSpeed" onto "crispEdges"

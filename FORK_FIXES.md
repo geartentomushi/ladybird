@@ -138,6 +138,13 @@ Status tags:
 - **Why it existed**: Chunking relied on the default Unicode boundaries, which can keep consecutive separators together.
 - **Fix**: Add soft wrap opportunities after breakable Unicode space separators, including across inline boundaries. Keep their advances and preserve the rules for non-breaking separators.
 
+### [Wrap text around image alpha contours](https://github.com/geartentomushi/ladybird/compare/master...devin/task-27-shape-outside-image) *(PR pending)*
+- **Issue**: Image-valued `shape-outside` did not contribute a contour to float line wrapping.
+- **Why it existed**: Float layout used only shape boxes and basic shapes; decoded image alpha was not passed to layout.
+- **Fix**: Resolve decoded raster image runs and non-repeating gradient bands above `shape-image-threshold` into projected contours. Use anonymous CORS for URL images and reject opaque responses. Float placement and clearance still use the margin box.
+- **Scope**: Raster `url()` images and non-repeating gradients only. SVG images and repeating gradients are separate follow-ups.
+- **Memory limit**: Equivalent alpha thresholds share an index. If a frame cannot fit another index within its shared budget, text wraps around the float's margin box as it would for an unavailable image.
+
 ### [Apply shape-margin to float wrapping](https://github.com/geartentomushi/ladybird/compare/devin/task-27-shape-outside-half-border-box...devin/task-27-shape-outside-shape-margin) *(Active; PR pending)*
 - **Issue**: `shape-margin` was parsed but did not affect text wrapping.
 - **Why it existed**: Float layout queried only the original shape contour.

@@ -352,6 +352,7 @@ public:
         OwnPtr<ImageObserver> border_image_source;
         OwnPtr<ImageObserver> mask_border_source;
         OwnPtr<ImageObserver> list_style_image;
+        OwnPtr<ImageObserver> shape_outside_image;
     };
 
     ImageObserverSlots const* image_observers() const;

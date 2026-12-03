@@ -523,6 +523,7 @@ pub enum FfiLayerImageList {
     Mask,
     BorderImageSource,
     MaskBorderSource,
+    ShapeOutside,
 }
 
 #[derive(Clone, Copy, Debug)]

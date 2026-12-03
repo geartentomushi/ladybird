@@ -4,9 +4,78 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
+use std::collections::HashMap;
 use std::ffi::c_void;
 use std::ptr::NonNull;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, Weak};
+
+mod alpha_row_index;
+pub use alpha_row_index::AlphaRowIndex;
+
+type AlphaRowIndexKey = (Option<u8>, bool);
+type AlphaRowIndexCache = Mutex<AlphaRowIndexes>;
+
+#[derive(Default)]
+struct AlphaRowIndexes {
+    present_alpha: Option<[u64; 4]>,
+    indexes: HashMap<AlphaRowIndexKey, Weak<AlphaRowIndex>>,
+    rejected: HashMap<AlphaRowIndexKey, usize>,
+}
+
+const INDEX_ALLOCATION_SIZE: usize = size_of::<AlphaRowIndex>() + 2 * size_of::<usize>();
+
+impl AlphaRowIndexes {
+    fn get_or_build(
+        &mut self,
+        key: AlphaRowIndexKey,
+        budget: usize,
+        build: impl FnOnce(usize) -> Option<AlphaRowIndex>,
+    ) -> Option<(Arc<AlphaRowIndex>, bool)> {
+        if let Some(index) = self.indexes.get(&key).and_then(Weak::upgrade) {
+            return Some((index, false));
+        }
+        let mut live_bytes = 0_usize;
+        self.indexes.retain(|_, weak| {
+            let Some(index) = weak.upgrade() else {
+                return false;
+            };
+            live_bytes = live_bytes.saturating_add(INDEX_ALLOCATION_SIZE + index.heap_size());
+            true
+        });
+        let remaining = budget.saturating_sub(live_bytes);
+        if remaining < INDEX_ALLOCATION_SIZE {
+            return None;
+        }
+        if self.rejected.get(&key).is_some_and(|&previous| remaining <= previous) {
+            return None;
+        }
+        let Some(index) = build(remaining - INDEX_ALLOCATION_SIZE) else {
+            self.rejected.insert(key, remaining);
+            return None;
+        };
+        self.rejected.remove(&key);
+        let index = Arc::new(index);
+        self.indexes.insert(key, Arc::downgrade(&index));
+        Some((index, true))
+    }
+}
+
+unsafe extern "C" fn alpha_row_index_cache_size(cache: *const c_void) -> usize {
+    // SAFETY: The decoded frame identity keeps the allocation alive during the callback.
+    let cache = unsafe { &*cache.cast::<AlphaRowIndexCache>() }.lock().unwrap();
+    let map_storage = cache.indexes.capacity() * (size_of::<(AlphaRowIndexKey, Weak<AlphaRowIndex>)>() + 1);
+    let rejected_storage = cache.rejected.capacity() * (size_of::<(AlphaRowIndexKey, usize)>() + 1);
+    let index_storage = cache.indexes.len() * INDEX_ALLOCATION_SIZE;
+    let buffers = cache
+        .indexes
+        .values()
+        .filter_map(Weak::upgrade)
+        .map(|index| index.heap_size());
+    buffers.fold(
+        size_of::<AlphaRowIndexCache>() + map_storage + rejected_storage + index_storage,
+        usize::saturating_add,
+    )
+}
 
 unsafe extern "C" {
     fn ladybird_gfx_decoded_image_frame_retain(
@@ -14,6 +83,14 @@ unsafe extern "C" {
         out_snapshot: *mut FfiImageFrameSnapshot,
     ) -> *mut c_void;
     fn ladybird_gfx_decoded_image_frame_release(frame: *mut c_void);
+    fn ladybird_gfx_decoded_image_frame_transposed_alpha(frame: *const c_void) -> *const u8;
+    fn ladybird_gfx_decoded_image_frame_did_create_alpha_storage();
+    fn ladybird_gfx_decoded_image_frame_alpha_row_index_cache(
+        frame: *const c_void,
+        create: extern "C" fn() -> *mut c_void,
+        destroy: unsafe extern "C" fn(*mut c_void),
+        size: unsafe extern "C" fn(*const c_void) -> usize,
+    ) -> *mut c_void;
 }
 
 #[repr(C)]
@@ -43,8 +120,60 @@ impl Default for FfiImageFrameSnapshot {
 }
 
 const BYTES_PER_PIXEL: usize = 4;
+const BITMAP_FORMAT_VALUE_OF_BGRX8888: i32 = 1;
+const BITMAP_FORMAT_VALUE_OF_BGRA8888: i32 = 2;
+const BITMAP_FORMAT_VALUE_OF_RGBX8888: i32 = 3;
 const BITMAP_FORMAT_VALUE_OF_RGBA8888: i32 = 4;
 const ALPHA_TYPE_VALUE_OF_UNPREMULTIPLIED: i32 = 1;
+
+fn alpha_runs(
+    pixels: &[u8],
+    rows: usize,
+    columns: usize,
+    row_stride: usize,
+    column_stride: usize,
+    minimum_alpha: u8,
+    mut visit: impl FnMut(usize, std::ops::Range<usize>) -> bool,
+) {
+    for y in 0..rows {
+        let mut start = None;
+        for x in 0..columns {
+            if pixels[y * row_stride + x * column_stride] >= minimum_alpha {
+                start.get_or_insert(x);
+            } else if let Some(start) = start.take()
+                && !visit(y, start..x)
+            {
+                return;
+            }
+        }
+        if let Some(start) = start
+            && !visit(y, start..columns)
+        {
+            return;
+        }
+    }
+}
+
+fn minimum_alpha(threshold: f64, has_alpha: bool) -> Option<u8> {
+    (0..=u8::MAX)
+        .find(|&alpha| f64::from(alpha) / 255.0 > threshold)
+        .map(|alpha| if has_alpha { alpha } else { 0 })
+}
+
+fn present_alpha_values(pixels: &[u8], width: usize, pitch: usize) -> [u64; 4] {
+    let mut present = [0; 4];
+    for row in pixels.chunks_exact(pitch) {
+        for pixel in row[..width * BYTES_PER_PIXEL].as_chunks::<BYTES_PER_PIXEL>().0 {
+            let alpha = usize::from(pixel[3]);
+            present[alpha / 64] |= 1 << (alpha % 64);
+        }
+    }
+    present
+}
+
+fn canonical_alpha_cutoff(cutoff: u8, present: &[u64; 4]) -> Option<u8> {
+    (cutoff..=u8::MAX).find(|&alpha| present[usize::from(alpha) / 64] & (1 << (alpha % 64)) != 0)
+}
 
 struct ImageFrameEntry {
     snapshot: FfiImageFrameSnapshot,
@@ -148,6 +277,126 @@ impl ImageFrameHandle {
         NonNull::new(self.0.snapshot.pixels.cast_mut()).expect("a frame has pixels")
     }
 
+    /// Visits maximal runs along pixel rows (or columns when transposed) whose alpha exceeds `threshold`.
+    pub fn for_each_alpha_run(
+        &self,
+        threshold: f64,
+        transpose: bool,
+        mut visit: impl FnMut(usize, std::ops::Range<usize>),
+    ) {
+        self.for_each_alpha_run_with_cutoff(self.alpha_cutoff(threshold), transpose, |row, run| {
+            visit(row, run);
+            true
+        });
+    }
+
+    fn alpha_cutoff(&self, threshold: f64) -> Option<u8> {
+        let has_alpha = match self.bitmap_format_value() {
+            BITMAP_FORMAT_VALUE_OF_BGRA8888 | BITMAP_FORMAT_VALUE_OF_RGBA8888 => true,
+            BITMAP_FORMAT_VALUE_OF_BGRX8888 | BITMAP_FORMAT_VALUE_OF_RGBX8888 => false,
+            _ => unreachable!("a decoded frame has a valid bitmap format"),
+        };
+        minimum_alpha(threshold, has_alpha)
+    }
+
+    fn for_each_alpha_run_with_cutoff(
+        &self,
+        minimum_alpha: Option<u8>,
+        transpose: bool,
+        mut visit: impl FnMut(usize, std::ops::Range<usize>) -> bool,
+    ) {
+        let width = usize::try_from(self.width()).expect("a frame has a width");
+        let height = usize::try_from(self.height()).expect("a frame has a height");
+        if width == 0 || height == 0 {
+            return;
+        }
+        let Some(minimum_alpha) = minimum_alpha else {
+            return;
+        };
+        if minimum_alpha == 0 {
+            let (rows, columns) = if transpose { (width, height) } else { (height, width) };
+            for row in 0..rows {
+                if !visit(row, 0..columns) {
+                    return;
+                }
+            }
+            return;
+        }
+        if transpose {
+            // SAFETY: The retained frame keeps its shared, immutable alpha plane alive.
+            let alpha = unsafe {
+                ak::slice_from_raw_parts(
+                    ladybird_gfx_decoded_image_frame_transposed_alpha(self.as_raw()),
+                    width * height,
+                )
+            };
+            alpha_runs(alpha, width, height, height, 1, minimum_alpha, visit);
+        } else {
+            // SAFETY: The frame holds this immutable pixel storage for the duration of the visit.
+            let bytes = unsafe { ak::slice_from_raw_parts(self.pixels().as_ptr(), self.size_in_bytes()) };
+            alpha_runs(
+                &bytes[3..],
+                height,
+                width,
+                self.pitch(),
+                BYTES_PER_PIXEL,
+                minimum_alpha,
+                visit,
+            );
+        }
+    }
+
+    pub fn alpha_row_index(&self, threshold: f64, transpose: bool) -> Option<Arc<AlphaRowIndex>> {
+        extern "C" fn create() -> *mut c_void {
+            Box::into_raw(Box::<AlphaRowIndexCache>::default()).cast()
+        }
+        unsafe extern "C" fn destroy(cache: *mut c_void) {
+            // SAFETY: The decoded frame identity owns the allocation returned by create.
+            drop(unsafe { Box::from_raw(cache.cast::<AlphaRowIndexCache>()) });
+        }
+        // SAFETY: The retained frame keeps its identity and its cache alive until this call returns.
+        let cache = unsafe {
+            &*ladybird_gfx_decoded_image_frame_alpha_row_index_cache(
+                self.as_raw(),
+                create,
+                destroy,
+                alpha_row_index_cache_size,
+            )
+            .cast::<AlphaRowIndexCache>()
+        };
+        let mut cache = cache.lock().unwrap();
+        let cutoff = self.alpha_cutoff(threshold).and_then(|cutoff| {
+            if cutoff == 0 {
+                return Some(cutoff);
+            }
+            let present = cache.present_alpha.get_or_insert_with(|| {
+                // SAFETY: The frame retains this immutable pixel storage for the duration of the scan.
+                let pixels = unsafe { ak::slice_from_raw_parts(self.pixels().as_ptr(), self.size_in_bytes()) };
+                present_alpha_values(pixels, self.width() as usize, self.pitch())
+            });
+            canonical_alpha_cutoff(cutoff, present)
+        });
+        let (rows, columns) = if transpose {
+            (self.width(), self.height())
+        } else {
+            (self.height(), self.width())
+        };
+        let budget = (self.width() as usize * self.height() as usize)
+            .saturating_mul(2)
+            .max(4096);
+        let (index, created) = cache.get_or_build((cutoff, transpose), budget, |remaining| {
+            AlphaRowIndex::new_bounded(rows as usize, columns as u32, remaining, |visit| {
+                self.for_each_alpha_run_with_cutoff(cutoff, transpose, visit);
+            })
+        })?;
+        drop(cache);
+        if created {
+            // SAFETY: The host notification has no arguments and does not retain Rust storage.
+            unsafe { ladybird_gfx_decoded_image_frame_did_create_alpha_storage() };
+        }
+        Some(index)
+    }
+
     #[inline]
     pub fn as_raw(&self) -> *const c_void {
         self.0.raw.as_ptr()
@@ -177,5 +426,141 @@ impl std::fmt::Debug for ImageFrameHandle {
             .field("width", &self.width())
             .field("height", &self.height())
             .finish()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn alpha_row_index_accounting_tracks_live_buffers() {
+        let cache = AlphaRowIndexCache::default();
+        let cache_size = || {
+            // SAFETY: The cache is alive during the callback.
+            unsafe { alpha_row_index_cache_size((&raw const cache).cast()) }
+        };
+        let index = Arc::new(AlphaRowIndex::new(2, 4, |visit| {
+            visit(0, 0..2);
+            visit(1, 3..4);
+        }));
+        let bytes = index.heap_size();
+        cache
+            .lock()
+            .unwrap()
+            .indexes
+            .insert((Some(1), false), Arc::downgrade(&index));
+        let live = cache_size();
+        let shared = Arc::clone(&index);
+        drop(index);
+        assert_eq!(cache_size(), live);
+        drop(shared);
+        assert_eq!(cache_size(), live - bytes);
+    }
+
+    #[test]
+    fn equivalent_alpha_thresholds_share_the_same_index() {
+        let mut pixels = [0; 24];
+        pixels[3] = 100;
+        pixels[7] = 200;
+        pixels[11] = 150;
+        pixels[15] = 100;
+        pixels[19] = 200;
+        pixels[23] = 150;
+        let present = present_alpha_values(&pixels, 2, 12);
+        let mut indexes = AlphaRowIndexes::default();
+        let key = |cutoff| (canonical_alpha_cutoff(cutoff, &present), false);
+        assert_eq!(key(101), (Some(200), false));
+        assert_eq!(key(201), (None, false));
+        let (first, _) = indexes
+            .get_or_build(key(101), 4096, |remaining| {
+                AlphaRowIndex::new_bounded(2, 2, remaining, |visit| {
+                    visit(0, 1..2);
+                })
+            })
+            .unwrap();
+        let (second, created) = indexes.get_or_build(key(200), 4096, |_| unreachable!()).unwrap();
+        assert!(!created);
+        assert!(Arc::ptr_eq(&first, &second));
+    }
+
+    #[test]
+    fn alpha_row_index_budget_rejects_a_second_live_index_across_axes() {
+        let mut indexes = AlphaRowIndexes::default();
+        let build = |remaining| {
+            AlphaRowIndex::new_bounded(2, 4, remaining, |visit| {
+                visit(0, 0..2);
+            })
+        };
+        let bytes = build(usize::MAX).unwrap().heap_size() + INDEX_ALLOCATION_SIZE;
+        let (first, _) = indexes.get_or_build((Some(1), false), bytes, build).unwrap();
+        assert!(
+            indexes
+                .get_or_build((Some(2), true), bytes, |_| unreachable!())
+                .is_none()
+        );
+        drop(first);
+        assert!(indexes.get_or_build((Some(2), true), bytes, build).is_some());
+        assert_eq!(indexes.indexes.len(), 1);
+    }
+
+    #[test]
+    fn over_budget_alpha_scan_stops_and_is_not_retried_at_the_same_budget() {
+        let mut indexes = AlphaRowIndexes::default();
+        let mut builds = 0;
+        let mut runs_visited = 0;
+        let mut build = |remaining| {
+            builds += 1;
+            AlphaRowIndex::new_bounded(64, 8, remaining, |visit| {
+                alpha_runs(&[255; 512], 64, 8, 8, 1, 1, |row, run| {
+                    runs_visited += 1;
+                    visit(row, run)
+                });
+            })
+        };
+        for _ in 0..1000 {
+            assert!(
+                indexes
+                    .get_or_build((Some(1), true), INDEX_ALLOCATION_SIZE + 1, &mut build)
+                    .is_none()
+            );
+        }
+        assert_eq!(builds, 1);
+        assert_eq!(runs_visited, 2);
+    }
+
+    #[test]
+    fn alpha_runs_use_strict_threshold_and_ignore_row_padding() {
+        let mut pixels = [255; 48];
+        for (index, alpha) in [127, 128, 129, 255].into_iter().enumerate() {
+            pixels[index * 4 + 3] = alpha;
+        }
+        for (index, alpha) in [255, 0, 255, 0].into_iter().enumerate() {
+            pixels[24 + index * 4 + 3] = alpha;
+        }
+        let mut runs = Vec::new();
+        let minimum = minimum_alpha(128.0 / 255.0, true).unwrap();
+        assert_eq!(minimum, 129);
+        alpha_runs(&pixels[3..], 2, 4, 24, 4, minimum, |row, run| {
+            runs.push((row, run));
+            true
+        });
+        assert_eq!(runs, [(0, 2..4), (1, 0..1), (1, 2..3)]);
+        runs.clear();
+        let alpha = [127, 255, 128, 0, 129, 255, 255, 0];
+        alpha_runs(&alpha, 4, 2, 2, 1, minimum, |column, run| {
+            runs.push((column, run));
+            true
+        });
+        assert_eq!(runs, [(0, 1..2), (2, 0..2), (3, 0..1)]);
+    }
+
+    #[test]
+    fn alpha_runs_treat_x_formats_as_opaque() {
+        assert_eq!(minimum_alpha(0.99, false), Some(0));
+        assert_eq!(minimum_alpha(1.0, false), None);
+        alpha_runs(&[0; 4], 2, 2, 2, 1, minimum_alpha(0.0, true).unwrap(), |_, _| {
+            panic!("transparent pixels do not exceed 0")
+        });
     }
 }
