@@ -20,19 +20,41 @@
                     src: url("../wpt-import/fonts/Ahem.ttf");
                     ascent-override: calc(60% + 60%);
                 }
+                @font-face {
+                    font-family: ContainerWidthMetrics;
+                    src: url("../wpt-import/fonts/Ahem.ttf");
+                    ascent-override: calc(10cqw / 100px * 100%);
+                    descent-override: 20%;
+                    line-gap-override: 0%;
+                }
+                @font-face {
+                    font-family: ContainerInlineMetrics;
+                    src: url("../wpt-import/fonts/Ahem.ttf");
+                    ascent-override: calc(10cqi / 100px * 100%);
+                    descent-override: 20%;
+                    line-gap-override: 0%;
+                }
                 #viewport { font: 20px ViewportMetrics; }
                 #constant { font: 20px ConstantMetrics; }
-                #unit { height: 1lh; }
+                #cqw { font: 20px ContainerWidthMetrics; }
+                #cqi { font: 20px ContainerInlineMetrics; }
+                .unit { height: 1lh; }
             </style>
-            <div id="viewport"><div id="line">X</div><div id="unit"></div></div>
-            <div id="constant">X</div>`;
+            <div id="viewport"><div>X</div><div class="unit"></div></div>
+            <div id="constant">X</div>
+            <div id="cqw"><div>X</div><div class="unit"></div></div>
+            <div id="cqi"><div>X</div><div class="unit"></div></div>`;
         await loaded;
         const document = frame.contentDocument;
         const child = frame.contentWindow;
-        await Promise.all([document.fonts.load("20px ViewportMetrics"), document.fonts.load("20px ConstantMetrics")]);
-        const line = document.getElementById("line");
-        const unit = document.getElementById("unit");
-        const report = () => println(`${frame.contentWindow.innerWidth}px: normal box ${line.offsetHeight}px, 1lh ${unit.offsetHeight}px`);
+        const families = ["ViewportMetrics", "ConstantMetrics", "ContainerWidthMetrics", "ContainerInlineMetrics"];
+        await Promise.all(families.map(family => document.fonts.load("20px " + family)));
+        const report = () => {
+            for (const [id, label] of [["viewport", "vw"], ["cqw", "cqw"], ["cqi", "cqi"]]) {
+                const [line, unit] = document.getElementById(id).children;
+                println(`${child.innerWidth}px, ${label}: normal box ${line.offsetHeight}px, 1lh ${unit.offsetHeight}px`);
+            }
+        };
         report();
         child.internals.beginStyleTrace();
         frame.style.width = "800px";
@@ -45,5 +67,7 @@
             .map(event => shortStyleName(event.element));
         println(`Viewport face restyled: ${restyled.includes("viewport")}`);
         println(`Constant face restyled: ${restyled.includes("constant")}`);
+        println(`cqw face restyled: ${restyled.includes("cqw")}`);
+        println(`cqi face restyled: ${restyled.includes("cqi")}`);
     });
 </script>
