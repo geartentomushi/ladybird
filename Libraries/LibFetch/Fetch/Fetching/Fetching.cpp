@@ -1187,10 +1187,17 @@ NonnullRefPtr<PendingResponse> http_fetch(Infrastructure::FetchParams const& fet
             response = move(service_worker_response);
             service_worker_start_time = fetch_params.service_worker_start_time();
 
-            // AD-HOC: The TAO check runs on responses from the network only, which would let a service worker hand a
-            //         cross-origin response's timing information to its client.
-            if (!tao_check(request, *response))
-                request->set_timing_allow_failed(true);
+            // AD-HOC: The TAO check runs on responses from the network only, and passes on request's response tainting.
+            //         A service worker could then hand a cross-origin response's timing information to its client, so
+            //         an opaque or CORS response from it keeps its timing information only if it allows request's origin.
+            if (auto type = response->type(); type != Infrastructure::Response::Type::Basic && type != Infrastructure::Response::Type::Default) {
+                auto values = response->header_list()->get_decode_and_split("Timing-Allow-Origin"sv);
+                auto timing_allowed = type == Infrastructure::Response::Type::CORS
+                    && values.has_value()
+                    && (values->contains_slow("*"sv) || values->contains_slow(request->serialize_origin()));
+                if (!timing_allowed)
+                    request->set_timing_allow_failed(true);
+            }
         } else if (fetch_params.has_service_worker_to_handle_fetch()) {
             return wait_for_service_worker(fetch_params, move(request_for_service_worker), service_worker_start_time, make_cors_preflight);
         }
