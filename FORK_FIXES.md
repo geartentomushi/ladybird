@@ -118,6 +118,11 @@ Status tags:
 - **Why it existed**: CSS boxes only published local mask references from lists of two or more layers.
 - **Fix**: Resolve a single local reference through the CSS mask layer path. A missing target or a target that is not an SVG `<mask>` contributes transparent black.
 
+### Honor explicit mask modes on local SVG mask layers *(Active; PR pending)*
+- **Issue**: A layer referencing an SVG `<mask>` always used the resource's `mask-type`, even if CSS explicitly selected alpha or luminance.
+- **Why it existed**: SVG mask recording did not use the referencing layer's computed `mask-mode`.
+- **Fix**: Apply explicit alpha or luminance per layer on CSS boxes and SVG graphics. Match-source still uses the resource's mask type.
+
 ### Trim trailing spaces across inline borders *(Active; PR pending)*
 - **Issue**: A collapsible space before an inline border could remain at the end of a line.
 - **Why it existed**: Edge-only fragments without a bidi position stopped the trailing-whitespace scan.

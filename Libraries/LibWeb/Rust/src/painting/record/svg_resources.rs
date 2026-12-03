@@ -268,6 +268,7 @@ impl<O: Observer> PaintRecorder<'_, O> {
         &mut self,
         target: NodeSlotId,
         resource: NodeSlotId,
+        mode_override: Option<MaskKind>,
         effect_rect: libgfx_rust::IntRect,
     ) {
         let area = crate::painting::svg_masking::mask_resource_area(self.source, target, resource).unwrap_or_default();
@@ -304,7 +305,8 @@ impl<O: Observer> PaintRecorder<'_, O> {
                 group,
                 transform.map_rect(rect.to_float()),
                 CompositingAndBlendingOperator::Normal,
-                crate::painting::svg_masking::mask_resource_kind(this.source, resource),
+                mode_override
+                    .unwrap_or_else(|| crate::painting::svg_masking::mask_resource_kind(this.source, resource)),
             );
         });
     }
@@ -395,12 +397,15 @@ impl<O: Observer> PaintRecorder<'_, O> {
             );
             return;
         }
-        let mut resources = resolved.layers.iter().filter_map(|layer| layer.mask_resource);
+        let mut resources = resolved
+            .layers
+            .iter()
+            .filter_map(|layer| layer.mask_resource.map(|resource| (resource, layer.mask_mode_override)));
         let fallback_mask = resources.next().filter(|&first_mask| {
             self.record_first_local_masks_only
                 || std::iter::once(first_mask)
                     .chain(resources)
-                    .try_fold(0, |cost, resource| {
+                    .try_fold(0, |cost, (resource, _)| {
                         let cost = if self.svg_mask_needs_recording(paintable, resource) {
                             cost + self.svg_mask_recording_cost(resource)
                         } else {
@@ -413,9 +418,9 @@ impl<O: Observer> PaintRecorder<'_, O> {
         // A mask's output is coverage rather than color anyone sees, and a luminance mask's lightness is its alpha,
         // so force-dark stays out of it.
         let suspended_force_dark = self.recorder.suspend_force_dark();
-        if let Some(first_mask) = fallback_mask {
+        if let Some((first_mask, mode_override)) = fallback_mask {
             let previous = std::mem::replace(&mut self.record_first_local_masks_only, true);
-            self.record_first_local_svg_mask(paintable, first_mask, effect_rect);
+            self.record_first_local_svg_mask(paintable, first_mask, mode_override, effect_rect);
             self.record_first_local_masks_only = previous;
         } else {
             // FIXME: Respect `image-rendering` here.

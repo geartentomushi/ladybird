@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html class="reftest-wait">
+<title>Mask modes override local SVG mask types on SVG graphics</title>
+<link rel="match" href="../../expected/css/mask-mode-local-svg-ref.html">
+<style>
+    body { margin: 0; }
+    svg { display: block; }
+    .alpha { mask-image: url(#black-luminance); mask-mode: alpha; }
+    .luminance { mask-image: url(#black-alpha); mask-mode: luminance; }
+    .match-alpha { mask-image: url(#black-alpha); mask-mode: match-source; }
+    .match-luminance { mask-image: url(#black-luminance); mask-mode: match-source; }
+    .layered { mask-image: url(#left), url(#middle), url(#right); mask-mode: alpha, luminance; }
+</style>
+<svg width="80" height="80">
+    <mask id="black-alpha" mask-type="alpha" maskContentUnits="objectBoundingBox">
+        <rect width="1" height="1"/>
+    </mask>
+    <mask id="black-luminance" maskContentUnits="objectBoundingBox">
+        <rect width="1" height="1"/>
+    </mask>
+    <mask id="left" maskContentUnits="objectBoundingBox">
+        <rect width=".25" height="1"/>
+    </mask>
+    <mask id="middle" mask-type="alpha" maskContentUnits="objectBoundingBox">
+        <rect x=".25" width=".25" height="1"/>
+    </mask>
+    <mask id="right" maskContentUnits="objectBoundingBox">
+        <rect x=".75" width=".25" height="1"/>
+    </mask>
+    <g fill="green">
+        <rect class="alpha" width="20" height="20"/>
+        <rect class="luminance" x="20" width="20" height="20"/>
+        <rect class="match-alpha" y="20" width="20" height="20"/>
+        <rect class="match-luminance" x="20" y="20" width="20" height="20"/>
+        <rect class="layered" y="40" width="80" height="20"/>
+        <rect class="match-luminance" id="changed" y="60" width="20" height="20"/>
+    </g>
+</svg>
+<script>
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+        document.getElementById("changed").style.maskMode = "alpha";
+        requestAnimationFrame(() => document.documentElement.classList.remove("reftest-wait"));
+    }));
+</script>

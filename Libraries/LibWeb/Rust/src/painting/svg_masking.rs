@@ -5,6 +5,7 @@
  */
 
 use crate::css::css_pixels::{CssPixelRect, CssPixels};
+use crate::css::style_value::StyleValueData;
 use crate::layout::node_data::{NodeKind, NodeSlotId};
 use crate::layout::svg_formatting_context::css_pixel_rect_of;
 use crate::painting::node_painting;
@@ -280,7 +281,25 @@ pub(crate) fn mask_kind(arena: &impl PaintRead, target: NodeSlotId) -> MaskKind 
     let Some(mask_box) = first_child_paintable_of_kind(arena, target, NodeKind::SVGMaskBox) else {
         return MaskKind::Alpha;
     };
-    mask_resource_kind(arena, mask_box)
+    arena
+        .node_style_if_live(target)
+        .and_then(|style| style_queries::handle_value(&style.mask().mask_mode))
+        .and_then(|mode| style_queries::comma_items(mode).first().copied())
+        .and_then(mask_mode_override)
+        .unwrap_or_else(|| mask_resource_kind(arena, mask_box))
+}
+
+pub(crate) fn mask_mode_override(value: &StyleValueData) -> Option<MaskKind> {
+    use crate::css::css_enums::keyword;
+    match value {
+        StyleValueData::Keyword {
+            keyword: keyword::ALPHA,
+        } => Some(MaskKind::Alpha),
+        StyleValueData::Keyword {
+            keyword: keyword::LUMINANCE,
+        } => Some(MaskKind::Luminance),
+        _ => None,
+    }
 }
 
 pub(crate) fn mask_resource_kind(arena: &impl PaintRead, mask_box: NodeSlotId) -> MaskKind {
@@ -289,9 +308,7 @@ pub(crate) fn mask_resource_kind(arena: &impl PaintRead, mask_box: NodeSlotId) -
         return MaskKind::Alpha;
     };
     match style_queries::handle_value(&style.mask().mask_type) {
-        Some(crate::css::style_value::StyleValueData::Keyword { keyword }) if *keyword == keyword::LUMINANCE => {
-            MaskKind::Luminance
-        }
+        Some(StyleValueData::Keyword { keyword }) if *keyword == keyword::LUMINANCE => MaskKind::Luminance,
         _ => MaskKind::Alpha,
     }
 }

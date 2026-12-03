@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<title>Mask modes override local SVG mask types on CSS boxes</title>
+<link rel="match" href="../../expected/css/mask-mode-local-svg-ref.html">
+<style>
+    body { margin: 0; }
+    main { display: grid; grid-template-columns: 20px 20px; }
+    main > div { width: 20px; height: 20px; background: green; }
+    .alpha { mask-image: url(#black-luminance); mask-mode: alpha; }
+    .luminance { mask-image: url(#black-alpha); mask-mode: luminance; }
+    .match-alpha { mask-image: url(#black-alpha); mask-mode: match-source; }
+    .match-luminance { mask-image: url(#black-luminance); mask-mode: match-source; }
+    main > .layers { grid-column: span 2; width: 80px; }
+    .layered { mask-image: url(#left), url(#middle), url(#right); mask-mode: alpha, luminance; }
+</style>
+<svg width="0" height="0" style="position: absolute">
+    <mask id="black-alpha" mask-type="alpha" maskContentUnits="objectBoundingBox">
+        <rect width="1" height="1"/>
+    </mask>
+    <mask id="black-luminance" maskContentUnits="objectBoundingBox">
+        <rect width="1" height="1"/>
+    </mask>
+    <mask id="left" maskContentUnits="objectBoundingBox">
+        <rect width=".25" height="1"/>
+    </mask>
+    <mask id="middle" mask-type="alpha" maskContentUnits="objectBoundingBox">
+        <rect x=".25" width=".25" height="1"/>
+    </mask>
+    <mask id="right" maskContentUnits="objectBoundingBox">
+        <rect x=".75" width=".25" height="1"/>
+    </mask>
+</svg>
+<main>
+    <div class="alpha"></div>
+    <div class="luminance"></div>
+    <div class="match-alpha"></div>
+    <div class="match-luminance"></div>
+    <div class="layers layered"></div>
+    <div class="layers alpha" id="fallback"></div>
+</main>
+<script>
+    document.getElementById("fallback").style.maskImage = Array(129).fill("url(#left)").join(", ");
+</script>
