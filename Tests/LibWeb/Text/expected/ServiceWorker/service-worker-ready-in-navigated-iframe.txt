@@ -1,0 +1,6 @@
+already active: reused initial Window: true
+already active: ready registration has the expected scope: true
+already active: ready registration has an active worker: true
+activates later: reused initial Window: true
+activates later: ready registration has the expected scope: true
+activates later: ready registration has an active worker: true

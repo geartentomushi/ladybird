@@ -1,0 +1,58 @@
+<!doctype html>
+<script src="../include.js"></script>
+<script>
+    promiseTest(async () => {
+        const server = httpTestServer();
+
+        async function run(registerBeforeNavigation) {
+            const name = registerBeforeNavigation ? "already active" : "activates later";
+            const path = `/service-worker-ready-in-navigated-iframe/${registerBeforeNavigation ? "active" : "pending"}/`;
+            const scriptURL = await server.createEcho("GET", `${path}worker.js`, {
+                status: 200,
+                headers: { "Content-Type": "text/javascript", "Cache-Control": "no-store" },
+                body: "",
+            });
+            const frameURL = await server.createEcho("GET", `${path}frame.html`, {
+                status: 200,
+                headers: { "Content-Type": "text/html" },
+                body: "<!doctype html><title>Ready test iframe</title>",
+            });
+            const register = () => navigator.serviceWorker.register(scriptURL);
+            let registration;
+            if (registerBeforeNavigation) {
+                registration = await register();
+                const worker = registration.installing ?? registration.waiting ?? registration.active;
+                if (worker.state !== "activated") {
+                    await new Promise(resolve => worker.addEventListener("statechange", function listener() {
+                        if (worker.state !== "activated")
+                            return;
+                        worker.removeEventListener("statechange", listener);
+                        resolve();
+                    }));
+                }
+            }
+
+            const frame = document.body.appendChild(document.createElement("iframe"));
+            frame.contentWindow.initialWindow = true;
+            await new Promise(resolve => {
+                frame.onload = resolve;
+                frame.src = frameURL;
+            });
+            const child = frame.contentWindow;
+            println(`${name}: reused initial Window: ${child.initialWindow === true}`);
+            const ready = child.navigator.serviceWorker.ready;
+            if (!registerBeforeNavigation) {
+                await new Promise(resolve => setTimeout(resolve, 0));
+                registration = await register();
+            }
+            const readyRegistration = await ready;
+            println(`${name}: ready registration has the expected scope: ${readyRegistration.scope === registration.scope}`);
+            println(`${name}: ready registration has an active worker: ${readyRegistration.active !== null}`);
+            frame.remove();
+            await registration.unregister();
+        }
+
+        await run(true);
+        await run(false);
+    });
+</script>
