@@ -357,6 +357,14 @@ fn stops_for_painting(mut resolved_color_stops: ResolvedColorStopData) -> Resolv
     resolved_color_stops
 }
 
+fn stops_for_shape(mut stops: ResolvedColorStopData) -> ResolvedColorStopData {
+    if has_degenerate_repeat_length(&stops) {
+        normalize_degenerate_repeating_gradient(&mut stops);
+    }
+    stops.list = replace_transition_hints_with_normal_color_stops(&stops.list);
+    stops
+}
+
 /// Where a non-repeating gradient's stops run from, and how far, where they're outside of 0 to 1: The painter moves
 /// stops outside that range onto its ends, so such a gradient is painted across its stops' range instead, with its
 /// stops placed along that. Every other gradient runs from 0 to 1.
@@ -865,11 +873,23 @@ fn resolve_conic_gradient_paint(
     color_syntax: u8,
     gradient_box: CssPixelRect,
     color_input: &ColorResolutionInput<'_>,
+    expand_repeats: bool,
 ) -> (ConicGradientData, CssPixelPoint) {
     let resolved_color_stops =
         resolve_color_stop_positions(color_stop_list, color_input, stop_angle_fraction_of_turn, repeating);
-    let resolved_color_stops = stops_for_painting(resolved_color_stops);
-    let (first_stop_position, repeat_length) = stop_range(&resolved_color_stops);
+    let resolved_color_stops = if expand_repeats {
+        stops_for_painting(resolved_color_stops)
+    } else {
+        stops_for_shape(resolved_color_stops)
+    };
+    let (first_stop_position, repeat_length) = if !expand_repeats && resolved_color_stops.repeating {
+        (
+            resolved_color_stops.list[0].position,
+            resolved_color_stops.repeat_length.unwrap(),
+        )
+    } else {
+        stop_range(&resolved_color_stops)
+    };
     let color_stops = to_color_stops(&resolved_color_stops.list, resolved_color_stops.repeating, |position| {
         (position - first_stop_position) / repeat_length
     });
@@ -898,6 +918,7 @@ fn resolve_radial_gradient_paint(
     color_syntax: u8,
     gradient_box: CssPixelRect,
     color_input: &ColorResolutionInput<'_>,
+    expand_repeats: bool,
 ) -> (RadialGradientData, CssPixelPoint, CssPixelSize) {
     const ENDING_SHAPE_CIRCLE: u8 = 0;
     let center = position_resolved(position.optional_data(), gradient_box);
@@ -920,7 +941,11 @@ fn resolve_radial_gradient_paint(
     // NB: Stops past the ending shape are reached by the rays beyond it, so rather than being clipped, they scale the
     //     shape the painter places the stops in.
     let interpolation = GradientInterpolation::new(color_interpolation_method, color_syntax, color_input);
-    let mut resolved_color_stops = stops_for_painting(resolved_color_stops);
+    let mut resolved_color_stops = if expand_repeats {
+        stops_for_painting(resolved_color_stops)
+    } else {
+        stops_for_shape(resolved_color_stops)
+    };
     if !resolved_color_stops.repeating {
         resolved_color_stops.list = clip_stops_below_zero(resolved_color_stops.list, &interpolation);
     }
@@ -976,6 +1001,28 @@ pub(crate) fn resolve_gradient_paint_with_input(
     tile_size: CssPixelSize,
     color_input: &ColorResolutionInput<'_>,
 ) -> ResolvedGradientPaint {
+    resolve_gradient(gradient_value, tile_size, color_input, true)
+}
+
+pub(crate) fn resolve_gradient_shape_stops(
+    style: ComputedValuesView<'_>,
+    gradient_value: &StyleValueData,
+    tile_size: CssPixelSize,
+) -> ResolvedGradientPaint {
+    resolve_gradient(
+        gradient_value,
+        tile_size,
+        &ColorResolutionInput::for_style(style),
+        false,
+    )
+}
+
+fn resolve_gradient(
+    gradient_value: &StyleValueData,
+    tile_size: CssPixelSize,
+    color_input: &ColorResolutionInput<'_>,
+    expand_repeats: bool,
+) -> ResolvedGradientPaint {
     let gradient_box = CssPixelRect::from_location_and_size(CssPixelPoint::default(), tile_size);
     match gradient_value {
         StyleValueData::LinearGradient(linear_gradient_payload) => {
@@ -1019,6 +1066,7 @@ pub(crate) fn resolve_gradient_paint_with_input(
                 *color_syntax,
                 gradient_box,
                 color_input,
+                expand_repeats,
             );
             ResolvedGradientPaint::Conic {
                 data,
@@ -1046,6 +1094,7 @@ pub(crate) fn resolve_gradient_paint_with_input(
                 *color_syntax,
                 gradient_box,
                 color_input,
+                expand_repeats,
             );
             ResolvedGradientPaint::Radial {
                 data,

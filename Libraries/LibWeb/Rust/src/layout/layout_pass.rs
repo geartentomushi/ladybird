@@ -322,6 +322,20 @@ impl<'arena> LayoutPass<'arena> {
         self.host_findings.note(note);
     }
 
+    pub(super) fn charge_gradient_shape_work(&self, work: u64) -> Option<()> {
+        use std::sync::atomic::Ordering::Relaxed;
+        if self
+            .scratch
+            .remaining_shape_work
+            .fetch_update(Relaxed, Relaxed, |remaining| remaining.checked_sub(work))
+            .is_err()
+        {
+            self.note_host_findings(|findings| findings.shape_work_exhausted = true);
+            return None;
+        }
+        Some(())
+    }
+
     pub(crate) fn host_findings_noted_so_far(&self) -> u64 {
         self.host_findings.notes_so_far()
     }

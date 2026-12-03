@@ -163,6 +163,10 @@ Status tags:
 - **Why it existed**: Chunking relied on the default Unicode boundaries, which can keep consecutive separators together.
 - **Fix**: Add soft wrap opportunities after breakable Unicode space separators, including across inline boundaries. Keep their advances and preserve the rules for non-breaking separators.
 
+### [PR #114](https://github.com/geartentomushi/ladybird/pull/114) — Wrap text around repeating gradient alpha contours *(Active; PR pending)*
+- **Issue**: Repeating linear, radial, and conic gradients did not shape text around floats.
+- **Fix**: Project the repeated analytic bands above `shape-image-threshold` and expand the contour by `shape-margin`. Count the periods and bands against the layout work budget and use margin-box wrapping when it runs out.
+
 ### [PR #104](https://github.com/geartentomushi/ladybird/pull/104) — Wrap text around SVG image alpha contours *(Active)*
 - **Issue**: SVG `url()` images did not shape text around floats.
 - **Why it existed**: The shape code expected a decoded raster frame before layout knew the SVG viewport size.
@@ -172,7 +176,7 @@ Status tags:
 - **Issue**: Image-valued `shape-outside` did not contribute a contour to float line wrapping.
 - **Why it existed**: Float layout used only shape boxes and basic shapes; decoded image alpha was not passed to layout.
 - **Fix**: Resolve decoded raster image runs and non-repeating gradient bands above `shape-image-threshold` into projected contours. Use anonymous CORS for URL images and reject opaque responses. Float placement and clearance still use the margin box.
-- **Scope**: Raster `url()` images and non-repeating gradients. SVG images are covered by PR #104; repeating gradients are a separate follow-up.
+- **Scope**: Raster `url()` images and non-repeating gradients. See PR #104 for SVG images and PR #114 for repeating gradients.
 - **Memory limit**: Equivalent alpha thresholds share an index. If a frame cannot fit another index within its shared budget, text wraps around the float's margin box as it would for an unavailable image.
 
 ### [PR #86](https://github.com/geartentomushi/ladybird/pull/86) — Apply shape-margin to float wrapping *(Active)*

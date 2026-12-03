@@ -8889,7 +8889,7 @@ impl<'pass> BlockFormattingContext<'pass> {
                         shape_margin,
                         float_box,
                         margin_box,
-                        self.run.pass.frame,
+                        self.run.pass,
                     )
                 } else {
                     float_shape::resolve_shape(

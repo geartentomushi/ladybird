@@ -11,7 +11,7 @@ use crate::css::computed_value_types::BorderValues;
 use crate::css::style_value::{BasicShapeData, RetainedStyleValueData, StyleValueData};
 use crate::painting::border_radii::{BorderRadii, normalize_border_radii_data};
 use crate::painting::display_list::recorder::ColorStops;
-use crate::painting::record::paint::gradient_resolution::{ResolvedGradientPaint, resolve_gradient_paint};
+use crate::painting::record::paint::gradient_resolution::{ResolvedGradientPaint, resolve_gradient_shape_stops};
 use crate::painting::visual_context::basic_shapes::{
     basic_shape_device_path, basic_shape_kind, position_resolved, resolve_circle_radius, resolve_ellipse_radii,
     rounded_rect_path,
@@ -440,37 +440,47 @@ pub(super) fn resolve_gradient_shape(
     shape_margin: CssPixels,
     metrics: &impl BoxMetricCells,
     margin_box: CssPixelRect,
-    frame: geometry::Frame,
+    pass: super::LayoutPass<'_>,
 ) -> Option<Shape> {
+    let frame = pass.frame;
     let size = frame.size_to_physical(metrics.content_inline_size(), metrics.content_block_size());
     let [width, height] = [size.width.to_double(), size.height.to_double()];
     let mut path = Path::default();
     if width > 0.0 && height > 0.0 {
-        if matches!(image, StyleValueData::LinearGradient(data) if data.repeating)
-            || matches!(image, StyleValueData::ConicGradient(data) if data.repeating)
-            || matches!(image, StyleValueData::RadialGradient(data) if data.repeating)
-        {
-            return None;
+        let repeating_stop_count = match image {
+            StyleValueData::LinearGradient(data) if data.repeating => data.color_stop_list.as_slice().len(),
+            StyleValueData::RadialGradient(data) if data.repeating => data.color_stop_list.as_slice().len(),
+            StyleValueData::ConicGradient(data) if data.repeating => data.color_stop_list.as_slice().len(),
+            _ => 0,
+        };
+        if repeating_stop_count != 0 {
+            pass.charge_gradient_shape_work(repeating_stop_count as u64 * GRADIENT_STOP_WORK)?;
         }
         let corners = [[0.0, 0.0], [width, 0.0], [width, height], [0.0, height]];
         let threshold = style.misc_layout().shape_image_threshold;
-        match resolve_gradient_paint(*style, image, size.into()) {
+        let margin = shape_margin.to_double();
+        match resolve_gradient_shape_stops(*style, image, size.into()) {
             ResolvedGradientPaint::Linear(gradient) => {
                 let (sin, cos) = ak::math::sincos(f64::from(gradient.gradient_angle).to_radians());
                 let length = width * sin.abs() + height * cos.abs();
                 let coordinate =
                     |[x, y]: [f64; 2]| (x * sin - y * cos + height * cos.max(0.0) - width * sin.min(0.0)) / length;
-                for [from, to] in opaque_gradient_bands(
+                let padding = margin / length;
+                for_each_opaque_gradient_band(
                     &gradient.color_stops,
                     threshold,
                     f64::from(gradient.first_stop_position),
                     f64::from(gradient.repeat_length),
-                    1.0,
-                ) {
-                    let polygon = clip_gradient_band(&corners, &coordinate, from, true);
-                    let polygon = clip_gradient_band(&polygon, &coordinate, to, false);
-                    append_polygon(&mut path, &polygon);
-                }
+                    false,
+                    [0.0, 1.0],
+                    [-padding, 1.0 + padding],
+                    pass,
+                    |[from, to]| {
+                        let polygon = clip_gradient_band(&corners, &coordinate, from, true);
+                        let polygon = clip_gradient_band(&polygon, &coordinate, to, false);
+                        append_polygon(&mut path, &polygon);
+                    },
+                )?;
             }
             ResolvedGradientPaint::Conic { data, position } => {
                 let [cx, cy] = [position.x.to_double(), position.y.to_double()];
@@ -479,20 +489,24 @@ pub(super) fn resolve_gradient_shape(
                     let (sin, cos) = ak::math::sincos(angle + turn * std::f64::consts::TAU);
                     move |[x, y]: [f64; 2]| cos * (x - cx) + sin * (y - cy)
                 };
-                for [from, to] in opaque_gradient_bands(
+                for_each_opaque_gradient_band(
                     &data.color_stops,
                     threshold,
                     f64::from(data.first_stop_position),
                     f64::from(data.repeat_length),
-                    1.0,
-                ) {
-                    let middle = from.midpoint(to);
-                    for (from, to) in [(from, middle), (middle, to)] {
-                        let polygon = clip_gradient_band(&corners, &half_plane(from), 0.0, true);
-                        let polygon = clip_gradient_band(&polygon, &half_plane(to), 0.0, false);
-                        append_polygon(&mut path, &polygon);
-                    }
-                }
+                    false,
+                    [0.0, 1.0],
+                    [0.0, 1.0],
+                    pass,
+                    |[from, to]| {
+                        let middle = from.midpoint(to);
+                        for (from, to) in [(from, middle), (middle, to)] {
+                            let polygon = clip_gradient_band(&corners, &half_plane(from), 0.0, true);
+                            let polygon = clip_gradient_band(&polygon, &half_plane(to), 0.0, false);
+                            append_polygon(&mut path, &polygon);
+                        }
+                    },
+                )?;
             }
             ResolvedGradientPaint::Radial { data, center, size } => {
                 let [cx, cy] = [center.x.to_double(), center.y.to_double()];
@@ -504,9 +518,26 @@ pub(super) fn resolve_gradient_shape(
                     .iter()
                     .map(|&[x, y]| ak::math::hypot((x - cx) / rx, (y - cy) / ry))
                     .fold(0.0, f64::max);
-                for [from, to] in opaque_gradient_bands(&data.color_stops, threshold, 0.0, 1.0, extent) {
-                    append_radial_band(&mut path, [cx, cy], [rx, ry], &corners, from, to);
-                }
+                let stops = &data.color_stops;
+                let first = f64::from(*stops.positions.first().unwrap());
+                let scale = if stops.repeating {
+                    f64::from(*stops.positions.last().unwrap()) - first
+                } else {
+                    1.0
+                };
+                let nearest = ak::math::hypot((cx.clamp(0.0, width) - cx) / rx, (cy.clamp(0.0, height) - cy) / ry);
+                let padding = margin / rx.min(ry);
+                for_each_opaque_gradient_band(
+                    stops,
+                    threshold,
+                    if stops.repeating { first } else { 0.0 },
+                    scale,
+                    true,
+                    [if stops.repeating { nearest } else { 0.0 }, extent],
+                    [(nearest - padding).max(0.0), extent + padding],
+                    pass,
+                    |[from, to]| append_radial_band(&mut path, [cx, cy], [rx, ry], &corners, from, to),
+                )?;
             }
         }
     }
@@ -526,6 +557,67 @@ pub(super) fn resolve_gradient_shape(
         margin_box,
         shape_margin,
     ))
+}
+
+// A clipped path and its projection cost more than a single raster pixel.
+const GRADIENT_STOP_WORK: u64 = 64;
+const GRADIENT_BAND_WORK: u64 = 4096;
+
+#[allow(clippy::too_many_arguments)]
+fn for_each_opaque_gradient_band(
+    stops: &ColorStops,
+    threshold: f64,
+    first: f64,
+    scale: f64,
+    absolute_stops: bool,
+    [min, max]: [f64; 2],
+    [work_min, work_max]: [f64; 2],
+    pass: super::LayoutPass<'_>,
+    mut visit: impl FnMut([f64; 2]),
+) -> Option<()> {
+    if !stops.repeating {
+        opaque_gradient_bands(stops, threshold, first, scale, max)
+            .into_iter()
+            .for_each(visit);
+        return Some(());
+    }
+
+    let bands = if absolute_stops {
+        opaque_gradient_bands(stops, threshold, -first, 1.0, scale)
+    } else {
+        opaque_gradient_bands(stops, threshold, 0.0, scale, scale)
+    };
+    if bands.is_empty() {
+        return Some(());
+    }
+    if bands.as_slice() == [[0.0, scale]] {
+        visit([min, max]);
+        return Some(());
+    }
+    let period_start = |min: f64| {
+        let phase = (min - first).rem_euclid(scale);
+        min - phase
+    };
+    let periods = ((work_max - period_start(work_min)) / scale).ceil() as u64;
+    pass.charge_gradient_shape_work(
+        periods
+            .saturating_mul(1 + bands.len() as u64)
+            .saturating_mul(GRADIENT_BAND_WORK),
+    )?;
+    // The gradient itself ends at the reference box; shape-margin expands the clipped path.
+    let start = period_start(min);
+    let visible_periods = ((max - start) / scale).ceil() as u64;
+    for period in 0..visible_periods.min(periods) {
+        let offset = start + period as f64 * scale;
+        for &[from, to] in &bands {
+            let (from, to) = ((offset + from).max(min), (offset + to).min(max));
+            // A rounded stop period can put a sliver of the next band just inside the box.
+            if from < to && (from != min || to as f32 != min as f32) && (to != max || from as f32 != max as f32) {
+                visit([from, to]);
+            }
+        }
+    }
+    Some(())
 }
 
 fn opaque_gradient_bands(stops: &ColorStops, threshold: f64, first: f64, scale: f64, extent: f64) -> Vec<[f64; 2]> {

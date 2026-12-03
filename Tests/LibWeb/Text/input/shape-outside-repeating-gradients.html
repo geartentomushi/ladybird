@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<script src="include.js"></script>
+<style>
+    section { display: flow-root; width: 240px; font: 16px/20px sans-serif; }
+    i { float: left; width: 100px; height: 20px; }
+    b { display: inline-block; width: 10px; height: 20px; vertical-align: top; }
+</style>
+<script>
+    test(() => {
+        function shape(gradient, width = 100) {
+            const section = document.createElement("section");
+            section.innerHTML = "<i></i><b></b>";
+            const float = section.firstChild;
+            float.style.width = `${width}px`;
+            float.style.shapeOutside = gradient;
+            document.body.append(section);
+            return { section, float };
+        }
+        function offset({ section }) {
+            return section.lastChild.getBoundingClientRect().left - section.getBoundingClientRect().left;
+        }
+        const linear = shape("repeating-linear-gradient(to right, black 20.25px 30.25px, transparent 30.25px 60.25px)");
+        println(`Linear subpixel edge: ${offset(linear)}`);
+        linear.float.style.shapeMargin = "3px";
+        println(`Linear with margin: ${offset(linear)}`);
+
+        const threshold = shape("repeating-linear-gradient(to right, black 0px, transparent 20px 40px)");
+        threshold.float.style.shapeImageThreshold = ".5";
+        println(`Linear threshold: ${offset(threshold)}`);
+
+        const radial = shape("repeating-radial-gradient(circle 10px at top left, black 0px 5px, transparent 5px 40px)", 60);
+        println(`Radial beyond 100%: ${offset(radial)}`);
+        const conic = shape("repeating-conic-gradient(at top center, black 0deg 90deg, transparent 90deg 180deg)");
+        println(`Conic repeated sector: ${offset(conic)}`);
+
+        const zero = shape("repeating-linear-gradient(to right, black 20px, transparent 20px)");
+        zero.float.style.shapeImageThreshold = ".6";
+        println(`Zero period below threshold: ${offset(zero)}`);
+        zero.float.style.shapeImageThreshold = ".4";
+        println(`Zero period above threshold: ${offset(zero)}`);
+        const descending = shape("repeating-radial-gradient(circle 10px at top left, black 5px, transparent 4px)");
+        descending.float.style.shapeImageThreshold = ".6";
+        println(`Descending stops below threshold: ${offset(descending)}`);
+
+        const dense = shape("repeating-linear-gradient(to right, black 0px .01px, transparent .01px .02px)");
+        println(`Over-budget period: ${offset(dense)}`);
+        const shared = Array.from({ length: 50 }, () =>
+            shape("repeating-linear-gradient(to right, black 0px 1px, transparent 1px 2px)"));
+        const wraps = shared.map(offset);
+        const fallback = wraps.indexOf(100);
+        println(`Cumulative budget: ${wraps.includes(99) && fallback !== -1}`);
+        shared.forEach(({ section }, index) => {
+            if (index !== fallback)
+                section.remove();
+        });
+        if (fallback !== -1)
+            println(`Retry after removing other floats: ${offset(shared[fallback])}`);
+    });
+</script>

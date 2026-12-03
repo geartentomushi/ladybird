@@ -4203,6 +4203,7 @@ impl LayoutStageJob {
             document_svg_root_natural_size,
             container_length_reads,
             svg_shape_requests,
+            shape_work_exhausted: _,
         } = output.host_findings;
         if let Some((root_box, natural_size)) = document_svg_root_natural_size {
             state
