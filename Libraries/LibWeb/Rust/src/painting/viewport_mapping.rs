@@ -123,7 +123,7 @@ impl<'a> ViewportMapping<'a> {
         let Some(transforms) = &self.transforms else {
             return rect;
         };
-        let mapped = Self::map_rect_to_viewport(&transforms, spatial, rect, space);
+        let mapped = Self::map_rect_to_viewport(transforms, spatial, rect, space);
         CssPixelRect {
             x: CssPixels::nearest_value_for_f32(mapped.x),
             y: CssPixels::nearest_value_for_f32(mapped.y),
