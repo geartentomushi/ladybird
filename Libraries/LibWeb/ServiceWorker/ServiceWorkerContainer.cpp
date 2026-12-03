@@ -112,6 +112,11 @@ GC::Ptr<ServiceWorker> ServiceWorkerContainer::controller() const
     if (!client.active_service_worker)
         return nullptr;
 
+    // AD-HOC: A client gets its active service worker from its creation URL before its origin is known, so a client
+    //         with another origin, such as a sandboxed iframe, is not controlled.
+    if (!client.origin().is_same_origin(client.active_service_worker->script_url.origin()))
+        return nullptr;
+
     // 3. Return the result of getting the service worker object that represents client's active service worker in
     //    this's relevant settings object.
     return client.get_service_worker_object(client.active_service_worker.ptr());
