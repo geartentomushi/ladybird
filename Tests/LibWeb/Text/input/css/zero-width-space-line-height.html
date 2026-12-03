@@ -1,0 +1,37 @@
+<!doctype html>
+<script src="../include.js"></script>
+<style>
+    @font-face {
+        font-family: AhemLetters;
+        src: url(../../../Ref/data/fonts/Ahem.ttf);
+        unicode-range: U+0020, U+0058-0059;
+    }
+    @font-face {
+        font-family: TallZeroWidthSpace;
+        src: url(../../../Ref/data/fonts/Ahem.ttf);
+        unicode-range: U+200B;
+        size-adjust: 200%;
+    }
+    div { font: 20px AhemLetters, TallZeroWidthSpace; width: max-content; }
+    #wrapped { width: 40px; }
+</style>
+<div id="plain">XX</div>
+<div id="controls">  &#x200B;XX&#x200B;  </div>
+<div id="wrapped">XX&#x200B;YY</div>
+<script>
+    asyncTest(async done => {
+        await document.fonts.load("20px AhemLetters", "XX");
+        const controlsElement = document.getElementById("controls");
+        controlsElement.getBoundingClientRect();
+        await document.fonts.ready;
+        const plain = document.getElementById("plain").getBoundingClientRect();
+        const controls = controlsElement.getBoundingClientRect();
+        const wrapped = document.getElementById("wrapped").getBoundingClientRect();
+        println(`controls and collapsed spaces add no width: ${controls.width === plain.width}`);
+        println(`controls add no height: ${controls.height === plain.height}`);
+        println(`zero-width space still wraps: ${wrapped.height === 2 * plain.height}`);
+        const fallback = [...document.fonts].find(face => face.family === "TallZeroWidthSpace");
+        println(`normal font matching still loads the fallback: ${fallback.status === "loaded"}`);
+        done();
+    });
+</script>
