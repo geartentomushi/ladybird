@@ -38,10 +38,6 @@ impl<T: AsRef<[ComponentValue]>> ComponentValueList<T> {
 }
 
 impl ComponentValueList {
-    pub(crate) fn mark_substituted_whitespace(&mut self) {
-        ComponentValue::mark_substituted_whitespace(&mut self.values);
-    }
-
     pub(crate) fn into_vec(self) -> Vec<ComponentValue> {
         self.values
     }
@@ -117,7 +113,6 @@ pub(crate) struct ComponentValue {
     pub closing_source_length: usize,
     pub start_position: SourcePosition,
     pub end_position: SourcePosition,
-    pub substituted_whitespace: bool,
 }
 
 impl ComponentValue {
@@ -154,18 +149,6 @@ impl ComponentValue {
 
     fn is_comment(&self) -> bool {
         self.is_whitespace() && self.original_source_text.iter().next() == Some(u16::from(b'/'))
-    }
-
-    pub(crate) fn mark_substituted_whitespace(values: &mut [Self]) {
-        for value in values {
-            match &mut value.kind {
-                ComponentKind::Token(ParserTokenKind::Whitespace) => value.substituted_whitespace = true,
-                ComponentKind::Function { values, .. } | ComponentKind::SimpleBlock { values, .. } => {
-                    Self::mark_substituted_whitespace(&mut values.values);
-                }
-                ComponentKind::Token(_) => {}
-            }
-        }
     }
 
     pub(crate) fn is_comma(&self) -> bool {
@@ -237,7 +220,7 @@ pub(crate) enum ComponentSerializationMode {
     Retokenize,
 }
 
-pub(crate) fn unregistered_style_query_values_equal(first: &[ComponentValue], second: &[ComponentValue]) -> bool {
+pub(crate) fn literal_style_query_values_equal(first: &[ComponentValue], second: &[ComponentValue]) -> bool {
     fn next_run<'a>(values: &mut &'a [ComponentValue]) -> Option<&'a [ComponentValue]> {
         while let Some(value) = values.first() {
             if !value.is_whitespace() {
@@ -263,15 +246,14 @@ pub(crate) fn unregistered_style_query_values_equal(first: &[ComponentValue], se
     loop {
         let (first, second) = match (next_run(&mut first), next_run(&mut second)) {
             (Some(left), Some(right)) if left[0].is_whitespace() && right[0].is_whitespace() => {
-                if !left.iter().chain(right).any(|value| value.substituted_whitespace)
-                    && !left
+                if !left
+                    .iter()
+                    .filter(|value| !value.is_comment())
+                    .flat_map(|value| value.original_source_text.iter())
+                    .eq(right
                         .iter()
                         .filter(|value| !value.is_comment())
-                        .flat_map(|value| value.original_source_text.iter())
-                        .eq(right
-                            .iter()
-                            .filter(|value| !value.is_comment())
-                            .flat_map(|value| value.original_source_text.iter()))
+                        .flat_map(|value| value.original_source_text.iter()))
                 {
                     return false;
                 }
@@ -304,7 +286,7 @@ pub(crate) fn unregistered_style_query_values_equal(first: &[ComponentValue], se
                     name: right,
                     values: right_values,
                 },
-            ) => left == right && unregistered_style_query_values_equal(left_values, right_values),
+            ) => left == right && literal_style_query_values_equal(left_values, right_values),
             (
                 ComponentKind::SimpleBlock {
                     opening: left,
@@ -314,7 +296,7 @@ pub(crate) fn unregistered_style_query_values_equal(first: &[ComponentValue], se
                     opening: right,
                     values: right_values,
                 },
-            ) => left == right && unregistered_style_query_values_equal(left_values, right_values),
+            ) => left == right && literal_style_query_values_equal(left_values, right_values),
             _ => false,
         };
         if !equal {
@@ -480,12 +462,6 @@ fn serialize_component(sink: &mut TextSink, value: &ComponentValue, mode: Compon
     {
         return append_original_source(sink, &value.original_source_text);
     }
-    if matches!(mode, ComponentSerializationMode::Retokenize)
-        && matches!(value.kind, ComponentKind::Token(ParserTokenKind::Url(_)))
-        && append_original_source(sink, &value.original_source_text)
-    {
-        return true;
-    }
 
     match &value.kind {
         ComponentKind::Token(kind) => serialize_token(sink, kind),
@@ -568,20 +544,12 @@ pub(crate) fn serialize_component_values_into(
     values: &[ComponentValue],
     mode: ComponentSerializationMode,
 ) -> bool {
-    let retokenize = matches!(mode, ComponentSerializationMode::Retokenize);
-    let mut values = values
-        .iter()
-        .filter(|value| !retokenize || !value.is_comment())
-        .peekable();
-    while let Some(value) = values.next() {
+    for (index, value) in values.iter().enumerate() {
         if !serialize_component(sink, value, mode) {
             return false;
         }
-        if retokenize && value.is_whitespace() {
-            while values.next_if(|next| next.is_whitespace()).is_some() {}
-        }
         if values
-            .peek()
+            .get(index + 1)
             .is_some_and(|next| token_needs_comment_between(value, next))
         {
             sink.push_ascii("/**/");
@@ -737,7 +705,6 @@ pub(crate) fn consume_a_component_value(
         closing_source_length,
         start_position,
         end_position,
-        substituted_whitespace: false,
     })
 }
 
@@ -909,7 +876,7 @@ mod tests {
         );
         assert_eq!(
             serialize(&values, ComponentSerializationMode::Retokenize).as_deref(),
-            Some("a b 1.00PX url(value) [x 2.00PX]")
+            Some("a b 1.00PX url(\"value\") [x 2.00PX]")
         );
 
         let mut adjacent_identifiers = parse("a b");
@@ -926,7 +893,7 @@ mod tests {
 
     #[test]
     fn compares_large_style_query_tokens_without_allocating() {
-        use super::unregistered_style_query_values_equal;
+        use super::literal_style_query_values_equal;
         use crate::css::style::pipeline::allocation_count::count_allocations;
 
         let source = format!("outer([1.00{}0])", " ".repeat(65536));
@@ -934,8 +901,7 @@ mod tests {
         let second = parse(&source);
         let different = parse(&source.replace("1.00", "1.0"));
         let (matches, allocations) = count_allocations(|| {
-            unregistered_style_query_values_equal(&first, &second)
-                && !unregistered_style_query_values_equal(&first, &different)
+            literal_style_query_values_equal(&first, &second) && !literal_style_query_values_equal(&first, &different)
         });
         assert!(matches);
         assert_eq!(allocations.everywhere, 0);

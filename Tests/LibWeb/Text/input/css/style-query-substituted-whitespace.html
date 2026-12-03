@@ -1,16 +1,20 @@
 <!DOCTYPE html>
 <script src="../include.js"></script>
 <style>
-    #container { --original: a   b; --copied: var(--original); }
+    #container, #target { --original: a   b; --copied: var(--original); --number: 100.00; --short: 100; }
     #target {
         width: if(style(--copied: a   b): 10px; else: 20px);
         height: if(style(--copied: a b): 10px; else: 20px);
+        min-width: if(style(--number: var(--short)): 1px; else: 2px);
     }
     @container style(--copied: a   b) {
         #target { --exact: yes; }
     }
     @container style(--copied: a b) {
         #target { --collapsed: yes; }
+    }
+    @container style(--number: var(--short)) {
+        #target { --short-matches: yes; }
     }
 </style>
 <div id="container"><div id="target"></div></div>
@@ -19,5 +23,6 @@
         const style = getComputedStyle(document.getElementById("target"));
         println(`exact substituted whitespace: ${style.getPropertyValue("--exact") || "no"} / ${style.width}`);
         println(`collapsed substituted whitespace: ${style.getPropertyValue("--collapsed") || "no"} / ${style.height}`);
+        println(`substituted query spelling: ${style.getPropertyValue("--short-matches") || "no"} / ${style.minWidth}`);
     });
 </script>

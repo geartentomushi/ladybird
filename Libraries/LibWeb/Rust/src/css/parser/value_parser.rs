@@ -6231,7 +6231,6 @@ fn parse_css_value_after_substitution_scan(
                 closing_source_length: 0,
                 start_position: Default::default(),
                 end_position: Default::default(),
-                substituted_whitespace: false,
             }];
         }
         wrapped_values = nested_values;

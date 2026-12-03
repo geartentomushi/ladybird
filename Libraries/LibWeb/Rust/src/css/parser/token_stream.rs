@@ -17,7 +17,6 @@ static END_OF_FILE: ComponentValue = ComponentValue {
     closing_source_length: 0,
     start_position: SourcePosition { line: 0, column: 0 },
     end_position: SourcePosition { line: 0, column: 0 },
-    substituted_whitespace: false,
 };
 
 #[derive(Clone)]

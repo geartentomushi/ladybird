@@ -34,7 +34,7 @@ use crate::css::parser::arbitrary_substitution::{
 };
 use crate::css::parser::component_value::{
     ComponentKind, ComponentSerializationMode, ComponentValue, ComponentValueList, ComponentValueSlice,
-    consume_a_counted_list_of_component_values, trim_whitespace, unregistered_style_query_values_equal,
+    consume_a_counted_list_of_component_values, literal_style_query_values_equal, trim_whitespace,
 };
 use crate::css::parser::query_parser::{
     FeatureComparison, FfiMediaEnvironment, MatchResult, StyleFeature, StyleRangeValue as ParsedStyleRangeValue,
@@ -45,7 +45,9 @@ use crate::css::parser::value_parser::{
     FfiValueParsingContext, FfiValueParsingContextKind, ParseContext, RandomFunctionIndex, is_css_wide_keyword,
 };
 use crate::css::property_metadata::property_id;
-use crate::css::serialize::{serialize_component_values_to_utf16, serialize_resolved_style_value_to_utf16};
+use crate::css::serialize::{
+    normalized_component_values_equal, serialize_component_values_to_utf16, serialize_resolved_style_value_to_utf16,
+};
 use crate::css::style_value::RetainedString;
 use crate::css::style_value::RetainedStyleValueData;
 use crate::css::style_value::StyleValueData;
@@ -2661,6 +2663,7 @@ fn evaluate_style_feature(
     store: Option<&CustomPropertyStore>,
     registry: Option<&CustomPropertyRegistry>,
     tokens: &[ComponentValue],
+    query_was_substituted: bool,
     context: &mut ASFResolutionContext,
     recursion_depth: u32,
 ) -> ConditionEvaluation {
@@ -2681,7 +2684,26 @@ fn evaluate_style_feature(
         return ConditionEvaluation::Invalid;
     };
     let query = colon.map(|colon| &tokens[colon + 1..]);
-    evaluate_named_style_feature(store, registry, name, query, context, recursion_depth)
+    evaluate_named_style_feature(
+        store,
+        registry,
+        name,
+        query,
+        query_was_substituted,
+        context,
+        recursion_depth,
+    )
+}
+
+fn style_query_reads_literal_value(store: Option<&CustomPropertyStore>, name: &Utf16FlyString) -> bool {
+    let Some((entry, _)) = store.and_then(|store| store.get_by_name_with_owner(name)) else {
+        return false;
+    };
+    let StyleValueData::Unresolved(value) = entry.value.data() else {
+        return false;
+    };
+    let facts = value.facts();
+    facts.is_authored() && !facts.presence().has_any() && !facts.is_lone_css_wide_keyword()
 }
 
 /// A `style()` feature naming a property, `name` or `name: query`.
@@ -2690,6 +2712,7 @@ fn evaluate_named_style_feature(
     registry: Option<&CustomPropertyRegistry>,
     name: &ParserString,
     query: Option<&[ComponentValue]>,
+    query_was_substituted: bool,
     context: &mut ASFResolutionContext,
     recursion_depth: u32,
 ) -> ConditionEvaluation {
@@ -2783,7 +2806,7 @@ fn evaluate_named_style_feature(
                 )
             }
             (Some(computed), Some(expected)) => {
-                unregistered_style_query_values_equal(trim_whitespace(&computed), trim_whitespace(&expected))
+                normalized_component_values_equal(trim_whitespace(&computed), trim_whitespace(&expected))
             }
             _ => false,
         });
@@ -2803,7 +2826,18 @@ fn evaluate_named_style_feature(
             registry, syntax, &computed, query, context,
         ));
     }
-    ConditionEvaluation::Match(unregistered_style_query_values_equal(trim_whitespace(&computed), query))
+    let computed = trim_whitespace(&computed);
+    let reads_local_value = context
+        .function_local_scopes
+        .iter()
+        .any(|scope| scope.values.contains_key(name) || scope.registrations.contains_key(name));
+    ConditionEvaluation::Match(
+        if !query_was_substituted && !reads_local_value && style_query_reads_literal_value(store, name) {
+            literal_style_query_values_equal(computed, query)
+        } else {
+            normalized_component_values_equal(computed, query)
+        },
+    )
 }
 
 /// Evaluate a container query's style feature against a container's retained style: its
@@ -2830,14 +2864,16 @@ pub(crate) fn evaluate_retained_container_style_feature(
     };
     let registry = Some(registry);
     let result = match feature {
-        StyleFeature::Boolean(name) => evaluate_named_style_feature(store, registry, name, None, &mut context, 0),
+        StyleFeature::Boolean(name) => {
+            evaluate_named_style_feature(store, registry, name, None, false, &mut context, 0)
+        }
         // The value is computed with respect to the query container, as the property it is compared with was.
         StyleFeature::Plain { name, value, .. }
             if name.starts_with_ascii("--") && contains_arbitrary_substitution_function(value) =>
         {
             match substitute_tokens(store, registry, value.as_slice(), &mut context, 0) {
                 TokenResolution::Resolved(query) => {
-                    evaluate_named_style_feature(store, registry, name, Some(&query), &mut context, 0)
+                    evaluate_named_style_feature(store, registry, name, Some(&query), true, &mut context, 0)
                 }
                 // NB: A value that substitutes to nothing valid matches a property that holds nothing valid either.
                 TokenResolution::Invalid | TokenResolution::Cyclic => {
@@ -2851,7 +2887,7 @@ pub(crate) fn evaluate_retained_container_style_feature(
             }
         }
         StyleFeature::Plain { name, value, .. } => {
-            evaluate_named_style_feature(store, registry, name, Some(value), &mut context, 0)
+            evaluate_named_style_feature(store, registry, name, Some(value), false, &mut context, 0)
         }
         StyleFeature::Range { .. } => evaluate_style_range(store, registry, feature, &mut context, 0),
     };
@@ -2871,6 +2907,7 @@ fn evaluate_style_query(
     store: Option<&CustomPropertyStore>,
     registry: Option<&CustomPropertyRegistry>,
     tokens: &[ComponentValue],
+    query_was_substituted: bool,
     context: &mut ASFResolutionContext,
     recursion_depth: u32,
 ) -> ConditionEvaluation {
@@ -2878,7 +2915,14 @@ fn evaluate_style_query(
         return ConditionEvaluation::Invalid;
     };
     evaluate_parsed_boolean_expression(&expression, &mut |feature| {
-        evaluate_style_feature(store, registry, feature, context, recursion_depth + 1)
+        evaluate_style_feature(
+            store,
+            registry,
+            feature,
+            query_was_substituted,
+            context,
+            recursion_depth + 1,
+        )
     })
 }
 
@@ -2900,6 +2944,7 @@ fn evaluate_if_condition(
     store: Option<&CustomPropertyStore>,
     registry: Option<&CustomPropertyRegistry>,
     tokens: &[ComponentValue],
+    query_was_substituted: bool,
     context: &mut ASFResolutionContext,
     recursion_depth: u32,
 ) -> ConditionEvaluation {
@@ -2914,7 +2959,14 @@ fn evaluate_if_condition(
         let test = trim_whitespace(test);
         let (name, values) = test[0].function().expect("validated if condition test");
         if name.eq_ignore_ascii_case("style") {
-            return evaluate_style_query(store, registry, values, context, recursion_depth + 1);
+            return evaluate_style_query(
+                store,
+                registry,
+                values,
+                query_was_substituted,
+                context,
+                recursion_depth + 1,
+            );
         }
         if name.eq_ignore_ascii_case("media") {
             let Some(environment) = context.media_environment else {
@@ -3328,7 +3380,15 @@ fn replace_if_function(
         } else {
             Cow::Borrowed(&branch[..colon])
         };
-        match evaluate_if_condition(store, registry, &condition, context, recursion_depth + 1) {
+        let query_was_substituted = matches!(condition, Cow::Owned(_));
+        match evaluate_if_condition(
+            store,
+            registry,
+            &condition,
+            query_was_substituted,
+            context,
+            recursion_depth + 1,
+        ) {
             ConditionEvaluation::Match(true) => {
                 return substitute_tokens(store, registry, &branch[colon + 1..], context, recursion_depth + 1);
             }
@@ -3653,16 +3713,10 @@ fn substitute_tokens<'a>(
     let mut output = Vec::new();
     let mut token_count = values.token_count;
     let mut is_cyclic = false;
-    let mut after_substitution = false;
     for value in values.iter() {
         let (name, contents) = match &value.kind {
             ComponentKind::Token(_) => {
-                let mut value = value.clone();
-                if value.is_whitespace() && after_substitution {
-                    value.substituted_whitespace = true;
-                }
-                after_substitution = false;
-                output.push(value);
+                output.push(value.clone());
                 continue;
             }
             ComponentKind::Function { name, values } => (Some(name.as_ref()), values),
@@ -3714,7 +3768,7 @@ fn substitute_tokens<'a>(
         {
             context.uses_attr_tainted_url = true;
         }
-        let mut resolved = match resolved {
+        let resolved = match resolved {
             TokenResolution::Resolved(resolved) => resolved,
             TokenResolution::Invalid => return TokenResolution::Invalid,
             TokenResolution::Cyclic => {
@@ -3723,10 +3777,6 @@ fn substitute_tokens<'a>(
             }
             TokenResolution::NotHandled => return TokenResolution::NotHandled,
         };
-        after_substitution = substitutes;
-        if substitutes {
-            resolved.mark_substituted_whitespace();
-        }
         let resolved_start = usize::from(
             substitutes
                 && output.last().is_some_and(ComponentValue::is_whitespace)
@@ -3734,11 +3784,6 @@ fn substitute_tokens<'a>(
         );
         token_count += resolved.token_count - resolved_start;
         if substitutes {
-            if (resolved.is_empty() || resolved_start != 0)
-                && let Some(previous) = output.last_mut().filter(|value| value.is_whitespace())
-            {
-                previous.substituted_whitespace = true;
-            }
             output.extend(resolved.into_vec().into_iter().skip(resolved_start));
         } else {
             token_count += 2;
