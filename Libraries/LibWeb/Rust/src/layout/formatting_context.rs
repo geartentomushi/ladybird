@@ -2717,7 +2717,8 @@ fn layout_after_probe(
         .run(box_, key.fc_type, || cache_attempt.trace_action());
     let previous_line_data = cache_attempt.previous_line_data();
     let subgrid_parent = side.subgrid_parent;
-    let discarded_outputs = run_repeatability::lay_out_discarded_run(&pass, |pass| {
+    let starting_shape_work = pass.remaining_shape_work();
+    let discarded_outputs = run_repeatability::lay_out_discarded_run(&pass, starting_shape_work, |pass| {
         execute_formatting_context_run(pass, request, side.clone(), None)
     });
     let outputs = execute_formatting_context_run(pass, request, side, previous_line_data);
@@ -2727,6 +2728,7 @@ fn layout_after_probe(
     if cache_attempt.stores_outputs() {
         run_repeatability::verify_run_ignores_its_unobserved_own_block_size_and_block_margins(
             &pass,
+            starting_shape_work,
             box_,
             key.root_cells,
             &key.input,

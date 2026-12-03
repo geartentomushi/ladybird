@@ -596,11 +596,16 @@ mod tests {
         let pass = LayoutPass::for_test(&arena, &scratch, &findings);
 
         assert_eq!(pass.charge_gradient_shape_work(3), Some(()));
-        pass.lay_out_discarded_run(|probe| {
-            assert_eq!(probe.charge_gradient_shape_work(6), Some(()));
-            assert_eq!(probe.charge_gradient_shape_work(2), None);
-        });
+        let starting_shape_work = pass.remaining_shape_work();
+        let check_probe = || {
+            pass.lay_out_discarded_run(starting_shape_work, |probe| {
+                assert_eq!(probe.charge_gradient_shape_work(6), Some(()));
+                assert_eq!(probe.charge_gradient_shape_work(2), None);
+            })
+        };
+        check_probe();
         assert_eq!(pass.charge_gradient_shape_work(7), Some(()));
+        check_probe();
         assert_eq!(pass.charge_gradient_shape_work(1), None);
     }
 

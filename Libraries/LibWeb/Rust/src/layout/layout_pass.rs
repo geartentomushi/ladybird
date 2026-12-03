@@ -235,10 +235,14 @@ impl<'arena> LayoutPass<'arena> {
     /// Lays out `run`, whose result is discarded, with this pass as that run sees it: it reads no memoized layout from
     /// before it and keeps none, so that it computes everything afresh and leaves nothing for the runs after it. It
     /// measures intrinsic sizes into caches of its own, which start empty and are dropped when it returns.
-    pub(crate) fn lay_out_discarded_run<R>(self, run: impl for<'discarded> FnOnce(LayoutPass<'discarded>) -> R) -> R {
+    pub(super) fn lay_out_discarded_run<R>(
+        self,
+        starting_shape_work: u64,
+        run: impl for<'discarded> FnOnce(LayoutPass<'discarded>) -> R,
+    ) -> R {
         let mut intrinsic_size_caches = super::layout_node_arena::IntrinsicSizeCaches::default();
         intrinsic_size_caches.cover_slots(self.arena.slot_capacity());
-        let remaining_shape_work = AtomicU64::new(self.remaining_shape_work.load(Relaxed));
+        let remaining_shape_work = AtomicU64::new(starting_shape_work);
         let pass: LayoutPass<'_> = self;
         run(LayoutPass {
             memos: MemoScope::Discarded(&intrinsic_size_caches),
@@ -325,6 +329,10 @@ impl<'arena> LayoutPass<'arena> {
     /// Notes what the run this pass view was handed to found out for the host, or the pass outside any run.
     pub(crate) fn note_host_findings(&self, note: impl FnOnce(&mut super::run_state::HostFindings)) {
         self.host_findings.note(note);
+    }
+
+    pub(super) fn remaining_shape_work(&self) -> u64 {
+        self.remaining_shape_work.load(Relaxed)
     }
 
     pub(super) fn charge_gradient_shape_work(&self, work: u64) -> Option<()> {
