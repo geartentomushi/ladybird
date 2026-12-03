@@ -237,9 +237,10 @@ impl<O: Observer> PaintRecorder<'_, O> {
             .ambient_inline_transform()
             .unwrap_or_else(AffineTransform::identity);
         if rect.is_empty() {
-            self.recorder.fill_rect(
+            self.recorder.fill_rect_with_compositing_and_blending_operator(
                 effect_rect,
                 libgfx_rust::Color(0),
+                CompositingAndBlendingOperator::Normal,
                 crate::painting::force_dark::ForceDarkRole::None,
             );
             return;
@@ -252,9 +253,10 @@ impl<O: Observer> PaintRecorder<'_, O> {
                 crate::painting::force_dark::ForceDarkRole::None,
             );
             this.recorder.begin_group_mask(&mut group);
-            this.recorder.fill_rect(
+            this.recorder.fill_rect_with_compositing_and_blending_operator(
                 rect,
                 libgfx_rust::Color(0),
+                CompositingAndBlendingOperator::Normal,
                 crate::painting::force_dark::ForceDarkRole::None,
             );
             this.record_layered_svg_mask(target, resource, transform.map_rect(rect.to_float()));
