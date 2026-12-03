@@ -106,13 +106,15 @@ GC::Ref<ServiceWorkerContainer> ServiceWorkerContainer::create(HTML::Environment
 GC::Ptr<ServiceWorker> ServiceWorkerContainer::controller() const
 {
     // 1. Let client be this's service worker client.
+    auto& client = *m_service_worker_client;
+
     // 2. If client's active service worker is null, then return null.
-    // FIXME: Track the active service worker of a service worker client, and do the rest of these steps. Until then, no
-    //        client has one.
-    return nullptr;
+    if (!client.active_service_worker)
+        return nullptr;
 
     // 3. Return the result of getting the service worker object that represents client's active service worker in
     //    this's relevant settings object.
+    return client.get_service_worker_object(client.active_service_worker.ptr());
 }
 
 // https://w3c.github.io/ServiceWorker/#navigator-service-worker-ready

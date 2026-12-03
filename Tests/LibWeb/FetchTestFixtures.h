@@ -249,6 +249,7 @@ private:
             },
             [&](ResolveNetworkInterception const& resolve) { return ByteString::formatted("resolve network interception {}", fetch(resolve.fetch_id)); },
             [&](PreloadResponseResolved const& resolved) { return ByteString::formatted("preload response resolved {}", fetch(resolved.fetch_id)); },
+            [&](ServiceWorkerFetchResolved const& resolved) { return ByteString::formatted("service worker fetch resolved {}", fetch(resolved.fetch_id)); },
             [](TransportControl const& control) { return describe_transport_control(control.operation, control.request_id, control.transport_epoch); },
             [](NavigationBodyAdopted const&) { return ByteString { "navigation body adopted"sv }; },
             [](AdoptNetworkTransport const&) { return ByteString { "adopt network transport"sv }; });

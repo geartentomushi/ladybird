@@ -35,6 +35,7 @@ TEST_CASE(commands_round_trip_their_payloads)
     commands.append(Command::ResolveRedirect { .fetch_id = FetchId(5), .continuation_id = ContinuationId(6), .resolution = Command::ResolveRedirect::AcceptAsFinal {} });
     auto preloaded_response = Web::Fetch::Infrastructure::Response::create();
     commands.append(Command::PreloadResponseResolved { .fetch_id = FetchId(7), .response = preloaded_response });
+    commands.append(Command::ServiceWorkerFetchResolved { .fetch_id = FetchId(12), .response = preloaded_response });
     ModifyRequest modified_request;
     modified_request.url = URL::Parser::basic_parse("https://example.com/modified"sv);
     modified_request.method = "PUT";
@@ -60,6 +61,10 @@ TEST_CASE(commands_round_trip_their_payloads)
                 EXPECT_EQ(preload.response.ptr(), preloaded_response.ptr());
                 seen_ids.append(preload.fetch_id.value());
             },
+            [&](Command::ServiceWorkerFetchResolved const& resolved) {
+                EXPECT_EQ(resolved.response.ptr(), preloaded_response.ptr());
+                seen_ids.append(resolved.fetch_id.value());
+            },
             [&](Command::ResolveNetworkInterception const& resolve) {
                 EXPECT_EQ(resolve.continuation_id, ContinuationId(11));
                 auto const& modified = resolve.decision.get<ModifyRequest>();
@@ -79,7 +84,7 @@ TEST_CASE(commands_round_trip_their_payloads)
             [&](Command::NavigationBodyAdopted const&) { FAIL("no navigation body was adopted"); },
             [&](Command::AdoptNetworkTransport const&) { FAIL("no transport was posted"); });
     }
-    EXPECT_EQ(seen_ids, (Vector<u64> { 2, 3, 4, 5, 7, 10, 8 }));
+    EXPECT_EQ(seen_ids, (Vector<u64> { 2, 3, 4, 5, 7, 12, 10, 8 }));
 }
 
 static bool peer_has_hung_up(IPC::Transport& transport)
@@ -415,6 +420,7 @@ TEST_CASE(events_round_trip_their_payloads)
                 EXPECT_EQ(client.navigation->navigation_id, "navigation"sv);
                 seen_violation_report = true;
             },
+            [&](Event::HandleFetch const&) { FAIL("no fetch was handed to a service worker"); },
             [&](Event::FetchEnded const&) { seen_fetch_end = true; });
     }
     EXPECT_EQ(seen_ids, (Vector<u64> { 2, 3, 4, 5, 6 }));

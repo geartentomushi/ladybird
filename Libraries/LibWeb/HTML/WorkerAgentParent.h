@@ -35,12 +35,14 @@ public:
     static WEB_API void did_close_worker(WorkerAgentOwnerToken);
     static WEB_API void did_worker_agent_die(WorkerAgentOwnerToken);
     static WEB_API void did_finish_service_worker_lifecycle_step(WorkerAgentOwnerToken, u64 request_id, bool succeeded);
+    static WEB_API void did_finish_service_worker_fetch_event(WorkerAgentOwnerToken, u64 request_id, RefPtr<Fetch::Infrastructure::Response>);
     static WEB_API void did_write_rtc_transform_encoded_frame(WorkerAgentOwnerToken, u64 transform_id, WebRTC::EncodedFrame);
 
     void terminate();
 
     // Fails the step if the service worker's script fails to load or run, or the worker goes away.
     void run_service_worker_lifecycle_step(ServiceWorkerLifecycleStep, GC::Ref<GC::Function<void(bool succeeded)>> on_complete);
+    void dispatch_service_worker_fetch_event(NonnullRefPtr<Fetch::Infrastructure::Request>, String client_id, GC::Ref<GC::Function<void(RefPtr<Fetch::Infrastructure::Response>)>> on_response);
 
 protected:
     virtual void visit_edges(Cell::Visitor&) override;
@@ -64,6 +66,7 @@ private:
     void start();
     void forget_agent();
     void fail_pending_service_worker_lifecycle_steps();
+    void fall_back_pending_service_worker_fetch_events();
     void give_up_on_parked_end();
     void dispatch_error_event();
     void dispatch_worker_exception(Utf16String message, Utf16String filename, u32 lineno, u32 colno);
@@ -90,6 +93,8 @@ private:
 
     HashMap<u64, GC::Ref<GC::Function<void(bool succeeded)>>> m_pending_service_worker_lifecycle_steps;
     u64 m_next_service_worker_lifecycle_step_id { 1 };
+    HashMap<u64, GC::Ref<GC::Function<void(RefPtr<Fetch::Infrastructure::Response>)>>> m_pending_service_worker_fetch_events;
+    u64 m_next_service_worker_fetch_event_id { 1 };
 };
 
 }

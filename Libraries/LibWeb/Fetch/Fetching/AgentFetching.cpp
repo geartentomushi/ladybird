@@ -240,6 +240,17 @@ GC::Ref<Infrastructure::FetchController> fetch(JS::Realm& realm, Infrastructure:
     auto local_client = HTML::settings_object_of_fetch_client(client);
     auto* client_window = local_client ? HTML::window_from_global_object(local_client->global_object()) : nullptr;
 
+    // AD-HOC: HTTP fetch runs handle fetch for a subresource request of a client with an active service worker, which
+    //         only this agent knows. A request with a body goes on to the network, since its body is not teed over to
+    //         the worker yet.
+    if (local_client && local_client->active_service_worker
+        && request.service_workers_mode() == Infrastructure::Request::ServiceWorkersMode::All
+        && request.is_subresource_request()
+        && request.body().has<Empty>()) {
+        controller->set_service_worker_to_handle_fetch(local_client->active_service_worker, local_client->id.to_string());
+        fetch_params->set_has_service_worker_to_handle_fetch(true);
+    }
+
     // 11. If all of the following conditions are true:
     if (
         // - request’s URL’s scheme is an HTTP(S) scheme

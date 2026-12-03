@@ -632,6 +632,8 @@ set(SOURCES
     ServiceWorker/EventNames.cpp
     ServiceWorker/ExtendableEvent.cpp
     ServiceWorker/ExtendableMessageEvent.cpp
+    ServiceWorker/FetchEvent.cpp
+    ServiceWorker/HandleFetch.cpp
     ServiceWorker/Job.cpp
     ServiceWorker/NameToCacheMap.cpp
     ServiceWorker/Registration.cpp

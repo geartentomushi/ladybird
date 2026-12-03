@@ -68,6 +68,8 @@ void FetchEngineRecord::stop()
         abandon_redirect();
     if (m_network_interception.has_value())
         m_network_interception.release_value().resume(FailFetch {});
+    if (auto resume = exchange(m_service_worker_wait, nullptr))
+        resume(Infrastructure::Response::network_error("Fetch was stopped while a service worker handled it"_string));
     stop_body_transport();
 }
 
@@ -301,6 +303,24 @@ bool FetchEngineRecord::resolve_preload_wait(RefPtr<Infrastructure::Response> re
     return true;
 }
 
+void FetchEngineRecord::wait_for_service_worker(Function<void(RefPtr<Infrastructure::Response>)> resume)
+{
+    ASSERT(is_on_owner_thread());
+    VERIFY(!m_stopped);
+    VERIFY(!m_service_worker_wait);
+    m_service_worker_wait = move(resume);
+}
+
+bool FetchEngineRecord::resolve_service_worker_wait(RefPtr<Infrastructure::Response> response)
+{
+    ASSERT(is_on_owner_thread());
+    if (!m_service_worker_wait)
+        return false;
+    auto resume = exchange(m_service_worker_wait, nullptr);
+    resume(move(response));
+    return true;
+}
+
 void FetchEngineRecord::did_end_load()
 {
     ASSERT(is_on_owner_thread());
@@ -375,11 +395,12 @@ FetchEngineRecords::~FetchEngineRecords()
     //     those continuations, which never run.
     Vector<NonnullRefPtr<FetchEngineRecord>> waiting_records;
     for (auto& [fetch_id, record] : m_records) {
-        if (record->m_network_interception.has_value() || record->m_main_fetch.has<FetchEngineRecord::MainFetchWaitsForPreload>())
+        if (record->m_network_interception.has_value() || record->m_service_worker_wait || record->m_main_fetch.has<FetchEngineRecord::MainFetchWaitsForPreload>())
             waiting_records.append(*record);
     }
     for (auto& record : waiting_records) {
         record->m_network_interception.clear();
+        record->m_service_worker_wait = nullptr;
         if (auto* waiting_for_preload = record->m_main_fetch.get_pointer<FetchEngineRecord::MainFetchWaitsForPreload>())
             waiting_for_preload->resume = nullptr;
     }
@@ -527,6 +548,30 @@ void FetchEngineRecords::resolve_preload_wait(FetchId fetch_id, RefPtr<Infrastru
     }
     if (!record->resolve_preload_wait(move(response)))
         m_agent->misbehaved("The agent resolved a preload wait twice"sv);
+}
+
+void FetchEngineRecords::resolve_service_worker_wait(FetchId fetch_id, RefPtr<Infrastructure::Response> response)
+{
+    ASSERT(is_on_owner_thread());
+    if (fetch_id > m_last_started_fetch_id) {
+        m_agent->misbehaved("The agent resolved a service worker wait of a fetch it has not started"sv);
+        return;
+    }
+
+    auto found_record = m_records.get(fetch_id);
+    if (!found_record.has_value())
+        return;
+    if (response && !response->is_network_error()) {
+        auto body = response->unsafe_response()->body();
+        if (body.has_value() && !body->holds_all_its_bytes()) {
+            m_agent->misbehaved("The agent resolved a service worker wait with a response whose body is not all its bytes"sv);
+            return;
+        }
+    }
+
+    // NB: The answer to a wait that a stop of the fetch already resumed is dropped.
+    NonnullRefPtr record = **found_record;
+    (void)record->resolve_service_worker_wait(move(response));
 }
 
 void FetchEngineRecords::add_network_transport(NetworkTransportHandle& handle, FetchBodyDeliveryGate& delivery_gate)

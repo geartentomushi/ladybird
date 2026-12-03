@@ -344,6 +344,9 @@ void ConnectionFromClient::start_worker(URL::URL url, Web::HTML::WorkerType type
         auto pending_step_ids = move(connection->m_pending_service_worker_lifecycle_step_ids);
         for (size_t i = 0; i < pending_steps.size(); ++i)
             connection->run_service_worker_lifecycle_step(pending_steps[i], pending_step_ids[i]);
+        auto pending_fetch_events = move(connection->m_pending_service_worker_fetch_events);
+        for (auto& dispatch : pending_fetch_events)
+            dispatch();
     }));
 
     m_worker_host->run(page(), move(implicit_port), outside_settings, credentials, agent_type, move(origin), move(environment_id), has_process_to_itself, move(service_worker_registration));
@@ -369,6 +372,22 @@ void ConnectionFromClient::handle_file_return(i32 error, Optional<IPC::File> fil
 void ConnectionFromClient::broadcast_channel_message(Web::HTML::BroadcastChannelMessage message)
 {
     Web::HTML::deliver_broadcast_channel_message_locally(move(message));
+}
+
+void ConnectionFromClient::dispatch_service_worker_fetch_event(NonnullRefPtr<Web::Fetch::Infrastructure::Request> request, String client_id, u64 request_id)
+{
+    if (!m_worker_host || !m_worker_host->script_has_run()) {
+        // The service worker's fetch event listeners are only added once its script has run.
+        m_pending_service_worker_fetch_events.append([this, request = move(request), client_id = move(client_id), request_id] mutable {
+            dispatch_service_worker_fetch_event(move(request), move(client_id), request_id);
+        });
+        return;
+    }
+
+    m_worker_host->dispatch_service_worker_fetch_event(move(request), move(client_id), GC::create_function(GC::Heap::the(), GC::captures(m_dedicated_worker_thread_link, request_id), [](auto& link, auto& request_id, RefPtr<Web::Fetch::Infrastructure::Response> response) {
+        if (link)
+            link->report_service_worker_fetch_event_result_to_owner(request_id, move(response));
+    }));
 }
 
 void ConnectionFromClient::run_service_worker_lifecycle_step(Web::HTML::ServiceWorkerLifecycleStep step, u64 request_id)

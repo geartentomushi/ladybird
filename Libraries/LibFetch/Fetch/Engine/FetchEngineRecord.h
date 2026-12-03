@@ -168,6 +168,13 @@ public:
     // wait. Returns false for a second resolution.
     [[nodiscard]] bool resolve_preload_wait(RefPtr<Infrastructure::Response>);
 
+    // HTTP fetch waits for the response of the service worker that handles the fetch, until the agent resolves the
+    // wait, or a stop, abort or termination of the fetch resumes it with a network error.
+    void wait_for_service_worker(Function<void(RefPtr<Infrastructure::Response>)> resume);
+    // Resumes HTTP fetch with the service worker's response, or null to fetch from the network. Returns false if HTTP
+    // fetch does not wait for a service worker.
+    [[nodiscard]] bool resolve_service_worker_wait(RefPtr<Infrastructure::Response>);
+
     // Whether the fetch has ended: main fetch has ended, no load is live and no redirect continuation is open.
     [[nodiscard]] bool has_ended() const { return m_ended; }
 
@@ -212,6 +219,7 @@ private:
         Function<void(NetworkDecision)> resume;
     };
     Optional<NetworkInterception> m_network_interception;
+    Function<void(RefPtr<Infrastructure::Response>)> m_service_worker_wait;
 
     bool m_stopped { false };
 
@@ -313,6 +321,7 @@ public:
     // unless the record is gone, a response that is neither a network error nor one whose body is all its bytes, then,
     // unless main fetch has ended, a fetch with no preload candidate or a second resolution.
     void resolve_preload_wait(FetchId, RefPtr<Infrastructure::Response>);
+    void resolve_service_worker_wait(FetchId, RefPtr<Infrastructure::Response>);
 
     // Records a network transport, which the agent's transport controls name by the id and transport epoch of its
     // request.

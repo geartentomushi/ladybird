@@ -16,6 +16,7 @@
 #include <AK/kmalloc.h>
 #include <LibFetch/ContentSecurityPolicy/FetchIntegration.h>
 #include <LibFetch/ContentSecurityPolicy/RequestViolation.h>
+#include <LibFetch/Fetch/Engine/EngineEvent.h>
 #include <LibFetch/Fetch/Engine/FetchBodyDeliveryGate.h>
 #include <LibFetch/Fetch/Engine/FetchByteChannel.h>
 #include <LibFetch/Fetch/Engine/FetchExecutor.h>
@@ -1125,6 +1126,28 @@ NonnullRefPtr<PendingResponse> scheme_fetch(Infrastructure::FetchParams const& f
 }
 
 // https://fetch.spec.whatwg.org/#concept-http-fetch
+static NonnullRefPtr<PendingResponse> wait_for_service_worker(Infrastructure::FetchParams const& fetch_params, NonnullRefPtr<Infrastructure::Request> request_for_service_worker, HighResolutionTime::DOMHighResTimeStamp service_worker_start_time, MakeCORSPreflight make_cors_preflight)
+{
+    auto pending_response = PendingResponse::create(fetch_params);
+    auto& engine_record = *fetch_params.engine_record();
+    if (engine_record.is_stopped()) {
+        pending_response->resolve(Infrastructure::Response::network_error("Fetch was stopped before a service worker handled it"_string));
+        return pending_response;
+    }
+
+    engine_record.wait_for_service_worker([fetch_params = NonnullRefPtr { fetch_params }, service_worker_start_time, make_cors_preflight, pending_response](RefPtr<Infrastructure::Response> response) {
+        if (response)
+            fetch_params->set_service_worker_response(response.release_nonnull(), service_worker_start_time);
+        else
+            fetch_params->set_has_service_worker_to_handle_fetch(false);
+        http_fetch(*fetch_params, make_cors_preflight)->when_loaded([pending_response](NonnullRefPtr<Infrastructure::Response> response) {
+            pending_response->resolve(move(response));
+        });
+    });
+    engine_record.event_sink().handle_event(Engine::Event::HandleFetch { move(request_for_service_worker) });
+    return pending_response;
+}
+
 NonnullRefPtr<PendingResponse> http_fetch(Infrastructure::FetchParams const& fetch_params, MakeCORSPreflight make_cors_preflight)
 {
     dbgln_if(WEB_FETCH_DEBUG, "Fetch: Running 'HTTP fetch' with: fetch_params @ {}, make_cors_preflight = {}",
@@ -1155,8 +1178,17 @@ NonnullRefPtr<PendingResponse> http_fetch(Infrastructure::FetchParams const& fet
         //    capability.
         auto service_worker_start_time = HighResolutionTime::coarsened_shared_current_time(fetch_params.cross_origin_isolated_capability());
 
-        // FIXME: 4. Set response to the result of invoking handle fetch for requestForServiceWorker, with fetchParams’s
-        //           controller and fetchParams’s cross-origin isolated capability.
+        // 4. Set response to the result of invoking handle fetch for requestForServiceWorker, with fetchParams’s
+        //    controller and fetchParams’s cross-origin isolated capability.
+        // AD-HOC: The agent that started the fetch runs handle fetch, since only it knows the active service worker of
+        //         request's client. HTTP fetch waits for its answer, then runs again with the service worker's
+        //         response, or without the service worker if it gave no response.
+        if (auto service_worker_response = fetch_params.take_service_worker_response()) {
+            response = move(service_worker_response);
+            service_worker_start_time = fetch_params.service_worker_start_time();
+        } else if (fetch_params.has_service_worker_to_handle_fetch()) {
+            return wait_for_service_worker(fetch_params, move(request_for_service_worker), service_worker_start_time, make_cors_preflight);
+        }
 
         // 5. If response is non-null, then:
         if (response) {

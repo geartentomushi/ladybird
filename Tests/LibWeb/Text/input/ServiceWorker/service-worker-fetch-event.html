@@ -1,0 +1,107 @@
+<!doctype html>
+<script src="../include.js"></script>
+<script>
+    promiseTest(async () => {
+        const server = httpTestServer();
+        const runId = uniqueID();
+        const directory = `/service-worker-fetch-event-${runId}`;
+        const javascript = { "Content-Type": "text/javascript", "Cache-Control": "no-store" };
+        const html = { "Content-Type": "text/html", "Cache-Control": "no-store" };
+
+        const workerScript = `
+            self.addEventListener("fetch", event => {
+                const url = new URL(event.request.url);
+                if (url.pathname.endsWith("/intercepted")) {
+                    event.respondWith(new Response(\`\${event.request.method} \${url.search} from \${event.clientId ? "a client" : "no client"}\`, {
+                        status: 201,
+                        statusText: "Made Up",
+                        headers: { "X-From": "worker" },
+                    }));
+                    return;
+                }
+                if (url.pathname.endsWith("/twice")) {
+                    let resolveResponse;
+                    event.respondWith(new Promise(resolve => resolveResponse = resolve));
+                    let result = "succeeds";
+                    try {
+                        event.respondWith(new Response("second"));
+                    } catch (error) {
+                        result = \`throws \${error.name}\`;
+                    }
+                    resolveResponse(new Response(\`first, then respondWith() \${result}\`));
+                    return;
+                }
+                if (url.pathname.endsWith("/async"))
+                    event.respondWith(new Promise(resolve => setTimeout(() => resolve(new Response("after a timeout")), 10)));
+                if (url.pathname.endsWith("/rejected"))
+                    event.respondWith(Promise.reject(new Error("rejected")));
+                if (url.pathname.endsWith("/not-a-response"))
+                    event.respondWith(Promise.resolve("not a Response"));
+                if (url.pathname.endsWith("/used-body")) {
+                    const response = new Response("used");
+                    event.respondWith(response.text().then(() => response));
+                }
+            });
+        `;
+        const scriptURL = await server.createEcho("GET", `${directory}/service-worker.js`, { status: 200, headers: javascript, body: workerScript });
+        const passthroughURL = await server.createEcho("GET", `${directory}/passthrough`, { status: 200, headers: html, body: "from the network" });
+        const scope = new URL(".", passthroughURL).href;
+        const sibling = name => new URL(name, passthroughURL).href;
+
+        const controlledPage = `<!doctype html><script>
+            (async () => {
+                const results = [];
+                const controller = navigator.serviceWorker.controller;
+                results.push(\`controller: \${controller ? controller.constructor.name + " " + controller.state : controller}\`);
+                const intercepted = await fetch("${sibling("intercepted")}?q=1");
+                results.push(\`intercepted: \${intercepted.status} \${intercepted.statusText} \${intercepted.headers.get("X-From")} "\${await intercepted.text()}"\`);
+                const delayed = await fetch("${sibling("async")}");
+                results.push(\`respondWith() a promise: "\${await delayed.text()}"\`);
+                const twice = await fetch("${sibling("twice")}");
+                results.push(\`respondWith() twice: "\${await twice.text()}"\`);
+                for (const name of ["rejected", "not-a-response", "used-body"]) {
+                    try {
+                        const r = await fetch("${scope}" + name);
+                        results.push(\`\${name}: resolved \${r.status} \${r.type}\`);
+                    } catch (error) {
+                        results.push(\`\${name}: \${error.name}\`);
+                    }
+                }
+                const passthrough = await fetch("${passthroughURL}");
+                results.push(\`no respondWith(): \${passthrough.status} "\${await passthrough.text()}"\`);
+                parent.postMessage(results, "*");
+            })();
+        <\/script>`;
+        const firstPageURL = await server.createEcho("GET", `${directory}/first.html`, { status: 200, headers: html, body: "<!doctype html>first" });
+        const controlledPageURL = await server.createEcho("GET", `${directory}/controlled.html`, { status: 200, headers: html, body: controlledPage });
+
+        try {
+            new FetchEvent("fetch");
+        } catch (error) {
+            println(`FetchEvent outside a service worker: ${error.name}`);
+        }
+
+        const registration = await navigator.serviceWorker.register(scriptURL, { scope });
+        const worker = registration.installing || registration.waiting || registration.active;
+        if (worker.state !== "activated")
+            await new Promise(resolve => worker.addEventListener("statechange", () => worker.state === "activated" && resolve()));
+
+        const uncontrolled = await fetch(sibling("intercepted"));
+        println(`uncontrolled page's fetch intercepted: ${uncontrolled.status === 201}`);
+
+        // NB: The iframe first leaves its initial about:blank document, whose window a same-origin load would reuse.
+        const iframe = document.createElement("iframe");
+        const results = new Promise(resolve => window.addEventListener("message", event => resolve(event.data)));
+        await new Promise(resolve => {
+            iframe.onload = resolve;
+            iframe.src = firstPageURL;
+            document.body.appendChild(iframe);
+        });
+        iframe.src = controlledPageURL;
+        for (const line of await results)
+            println(line);
+
+        iframe.remove();
+        await registration.unregister();
+    });
+</script>

@@ -15,6 +15,7 @@
 #include <LibFetch/Fetch/Engine/Ids.h>
 #include <LibFetch/Fetch/Engine/NetworkActivity.h>
 #include <LibFetch/Fetch/Infrastructure/FetchParams.h>
+#include <LibFetch/Fetch/Infrastructure/HTTP/Requests.h>
 #include <LibFetch/Fetch/Infrastructure/HTTP/Responses.h>
 #include <LibWebCommon/HighResolutionTime/DOMHighResTimeStamp.h>
 
@@ -101,6 +102,12 @@ struct ViolationReport {
     ContentSecurityPolicy::RequestViolation violation;
 };
 
+// Asks the fetch's agent to run handle fetch for the request, which HTTP fetch waits for until the agent answers with
+// ServiceWorkerFetchResolved.
+struct HandleFetch {
+    NonnullRefPtr<Infrastructure::Request> request;
+};
+
 // The fetch's last event: its engine will send nothing more for it.
 struct FetchEnded { };
 
@@ -123,6 +130,7 @@ using EngineEvent = Variant<
     Event::TransportActivity,
     Event::FetchNetworkActivity,
     Event::ViolationReport,
+    Event::HandleFetch,
     Event::FetchEnded>;
 
 }

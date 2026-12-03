@@ -7,17 +7,22 @@
 #include <LibGC/Heap.h>
 #include <LibJS/Runtime/NativeFunction.h>
 #include <LibWeb/CookieStore/CookieStore.h>
+#include <LibWeb/DOM/AbortSignal.h>
 #include <LibWeb/DOM/EventTarget.h>
 #include <LibWeb/DOM/IDLEventListener.h>
+#include <LibWeb/Fetch/Headers.h>
+#include <LibWeb/Fetch/Request.h>
 #include <LibWeb/HTML/EventLoop/EventLoop.h>
 #include <LibWeb/HTML/EventNames.h>
 #include <LibWeb/HTML/Scripting/Environments.h>
+#include <LibWeb/HTML/Scripting/TemporaryExecutionContext.h>
 #include <LibWeb/HighResolutionTime/TimeOrigin.h>
 #include <LibWeb/Page/Page.h>
 #include <LibWeb/ServiceWorker/Clients.h>
 #include <LibWeb/ServiceWorker/EventNames.h>
 #include <LibWeb/ServiceWorker/ExtendableEvent.h>
 #include <LibWeb/ServiceWorker/ExtendableMessageEvent.h>
+#include <LibWeb/ServiceWorker/FetchEvent.h>
 #include <LibWeb/ServiceWorker/Job.h>
 #include <LibWeb/ServiceWorker/ServiceWorker.h>
 #include <LibWeb/ServiceWorker/ServiceWorkerGlobalScope.h>
@@ -255,6 +260,34 @@ void ServiceWorkerGlobalScope::run_lifecycle_step(HTML::ServiceWorkerLifecycleSt
         //    4. Upon rejection of p, set installFailed to true.
         // FIXME: Time out events that are extended for too long.
         event->wait_for_extend_lifetime_promises(realm, on_complete);
+    }));
+}
+
+// https://w3c.github.io/ServiceWorker/#handle-fetch (step 24)
+void ServiceWorkerGlobalScope::dispatch_fetch_event(NonnullRefPtr<Fetch::Infrastructure::Request> request, String client_id, GC::Ref<GC::Function<void(RefPtr<Fetch::Infrastructure::Response>)>> on_response)
+{
+    // Queue a task task to run the following substeps:
+    // FIXME: Use the handle fetch task source.
+    HTML::queue_global_task(HTML::Task::Source::Networking, realm().global_object(), GC::create_function(GC::Heap::the(), GC::captures(*this, request, client_id, on_response), [](ServiceWorkerGlobalScope& self, NonnullRefPtr<Fetch::Infrastructure::Request>& request, String& client_id, GC::Ref<GC::Function<void(RefPtr<Fetch::Infrastructure::Response>)>>& on_response) {
+        auto& realm = self.realm();
+        HTML::TemporaryExecutionContext context { realm, HTML::TemporaryExecutionContext::CallbacksEnabled::Yes };
+
+        // 1. Let requestObject be the result of creating a Request object, given requestForServiceWorker, a new Headers
+        //    object's guard which is "immutable", and workerRealm.
+        auto request_object = Fetch::Request::create(request, Fetch::Headers::Guard::Immutable, DOM::AbortSignal::create());
+
+        // 2. Initialize e's type attribute to fetch, its cancelable attribute to true, its request attribute to
+        //    requestObject, and its clientId attribute to client's id.
+        // FIXME: Set resultingClientId and replacesClientId, once navigation requests are handled.
+        auto event = FetchEvent::create(realm, EventNames::fetch, { .request = request_object, .client_id = move(client_id), .resulting_client_id = {}, .replaces_client_id = {} });
+        event->set_cancelable(true);
+        event->set_is_trusted(true);
+
+        // 3. Dispatch e at activeWorker's global object.
+        self.dispatch_event(event);
+
+        // 4. Wait for the respond-with entered flag, the wait to respond flag and the respond-with error flag.
+        event->wait_for_response(on_response);
     }));
 }
 

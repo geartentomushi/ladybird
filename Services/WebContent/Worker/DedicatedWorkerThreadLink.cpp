@@ -133,6 +133,20 @@ void DedicatedWorkerThreadLink::report_service_worker_lifecycle_step_result_to_o
     });
 }
 
+void DedicatedWorkerThreadLink::report_service_worker_fetch_event_result_to_owner(u64 request_id, RefPtr<Web::Fetch::Infrastructure::Response> response)
+{
+    post_to_owner([owner_token = m_owner_token, request_id, response = move(response)] mutable {
+        Web::HTML::WorkerAgentParent::did_finish_service_worker_fetch_event(owner_token, request_id, move(response));
+    });
+}
+
+void DedicatedWorkerThreadLink::dispatch_service_worker_fetch_event(NonnullRefPtr<Web::Fetch::Infrastructure::Request> request, String client_id, u64 request_id)
+{
+    post_to_worker([request = move(request), client_id = move(client_id), request_id](ConnectionFromClient& connection) mutable {
+        connection.dispatch_service_worker_fetch_event(move(request), move(client_id), request_id);
+    });
+}
+
 void DedicatedWorkerThreadLink::run_service_worker_lifecycle_step(Web::HTML::ServiceWorkerLifecycleStep step, u64 request_id)
 {
     post_to_worker([step, request_id](ConnectionFromClient& connection) {
