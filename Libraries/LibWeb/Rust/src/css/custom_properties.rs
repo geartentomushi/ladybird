@@ -34,7 +34,7 @@ use crate::css::parser::arbitrary_substitution::{
 };
 use crate::css::parser::component_value::{
     ComponentKind, ComponentSerializationMode, ComponentValue, ComponentValueList, ComponentValueSlice,
-    consume_a_counted_list_of_component_values, trim_whitespace,
+    consume_a_counted_list_of_component_values, trim_whitespace, unregistered_style_query_values_equal,
 };
 use crate::css::parser::query_parser::{
     FeatureComparison, FfiMediaEnvironment, MatchResult, StyleFeature, StyleRangeValue as ParsedStyleRangeValue,
@@ -45,9 +45,7 @@ use crate::css::parser::value_parser::{
     FfiValueParsingContext, FfiValueParsingContextKind, ParseContext, RandomFunctionIndex, is_css_wide_keyword,
 };
 use crate::css::property_metadata::property_id;
-use crate::css::serialize::{
-    serialize_component_values_to_utf16, serialize_resolved_style_value_to_utf16, unregistered_style_query_values_equal,
-};
+use crate::css::serialize::{serialize_component_values_to_utf16, serialize_resolved_style_value_to_utf16};
 use crate::css::style_value::RetainedString;
 use crate::css::style_value::RetainedStyleValueData;
 use crate::css::style_value::StyleValueData;

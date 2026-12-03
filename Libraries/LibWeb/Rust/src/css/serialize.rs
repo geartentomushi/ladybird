@@ -376,25 +376,6 @@ pub(crate) fn serialize_component_values_into_utf16(
     }
 }
 
-pub(crate) fn unregistered_style_query_values_equal(
-    first: &[crate::css::parser::component_value::ComponentValue],
-    second: &[crate::css::parser::component_value::ComponentValue],
-) -> bool {
-    let mut first_sink = TextSink::new();
-    let mut second_sink = TextSink::new();
-    assert!(serialize_component_values_into(
-        &mut first_sink,
-        first,
-        ComponentSerializationMode::PreserveNumericAndWhitespaceSource,
-    ));
-    assert!(serialize_component_values_into(
-        &mut second_sink,
-        second,
-        ComponentSerializationMode::PreserveNumericAndWhitespaceSource,
-    ));
-    first_sink.content_equals(&second_sink)
-}
-
 pub(crate) fn original_component_values_source(
     values: &[crate::css::parser::component_value::ComponentValue],
 ) -> Option<Vec<u16>> {

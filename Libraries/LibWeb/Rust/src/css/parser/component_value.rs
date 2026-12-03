@@ -213,8 +213,83 @@ pub(crate) fn trim_whitespace(mut values: &[ComponentValue]) -> &[ComponentValue
 pub(crate) enum ComponentSerializationMode {
     Normalized,
     PreserveNumericSource,
-    PreserveNumericAndWhitespaceSource,
     Retokenize,
+}
+
+pub(crate) fn unregistered_style_query_values_equal(first: &[ComponentValue], second: &[ComponentValue]) -> bool {
+    fn query_tokens(values: &[ComponentValue]) -> impl Iterator<Item = Option<&ComponentValue>> {
+        values.iter().enumerate().flat_map(|(index, value)| {
+            let separator = values
+                .get(index + 1)
+                .is_some_and(|next| token_needs_comment_between(value, next));
+            std::iter::once(Some(value)).chain(separator.then_some(None))
+        })
+    }
+
+    let mut first = query_tokens(first);
+    let mut second = query_tokens(second);
+    loop {
+        let (first, second) = match (first.next(), second.next()) {
+            (Some(Some(first)), Some(Some(second))) => (first, second),
+            (Some(None), Some(None)) => continue,
+            (Some(Some(value)), Some(None)) | (Some(None), Some(Some(value)))
+                if value.is_whitespace()
+                    && value
+                        .original_source_text
+                        .iter()
+                        .eq(b"/**/".iter().copied().map(u16::from)) =>
+            {
+                continue;
+            }
+            (None, None) => return true,
+            _ => return false,
+        };
+        let equal = match (&first.kind, &second.kind) {
+            (ComponentKind::Token(left), ComponentKind::Token(right)) => {
+                if is_numeric(first) && is_numeric(second) {
+                    match (first.original_source_text.len(), second.original_source_text.len()) {
+                        (0, 0) => left == right,
+                        (0, _) | (_, 0) => false,
+                        (left, right) => left == right && first.original_source_text == second.original_source_text,
+                    }
+                } else if first.is_whitespace() && second.is_whitespace() {
+                    let whitespace =
+                        |value: &ComponentValue| (value.original_source_text.len() == 0).then_some(u16::from(b' '));
+                    first
+                        .original_source_text
+                        .iter()
+                        .chain(whitespace(first))
+                        .eq(second.original_source_text.iter().chain(whitespace(second)))
+                } else {
+                    left == right
+                }
+            }
+            (
+                ComponentKind::Function {
+                    name: left,
+                    values: left_values,
+                },
+                ComponentKind::Function {
+                    name: right,
+                    values: right_values,
+                },
+            ) => left == right && unregistered_style_query_values_equal(left_values, right_values),
+            (
+                ComponentKind::SimpleBlock {
+                    opening: left,
+                    values: left_values,
+                },
+                ComponentKind::SimpleBlock {
+                    opening: right,
+                    values: right_values,
+                },
+            ) => left == right && unregistered_style_query_values_equal(left_values, right_values),
+            _ => false,
+        };
+        if !equal {
+            return false;
+        }
+    }
 }
 
 fn is_numeric(value: &ComponentValue) -> bool {
@@ -364,12 +439,6 @@ fn append_original_source(sink: &mut TextSink, source: &ParserSource) -> bool {
 fn serialize_component(sink: &mut TextSink, value: &ComponentValue, mode: ComponentSerializationMode) -> bool {
     if matches!(mode, ComponentSerializationMode::PreserveNumericSource) && is_numeric(value) {
         return append_original_source(sink, &value.original_source_text);
-    }
-    if matches!(mode, ComponentSerializationMode::PreserveNumericAndWhitespaceSource)
-        && (is_numeric(value) || value.is_whitespace())
-        && append_original_source(sink, &value.original_source_text)
-    {
-        return true;
     }
     if matches!(mode, ComponentSerializationMode::Retokenize)
         && (is_numeric(value)
@@ -813,6 +882,23 @@ mod tests {
         let blocks = parse("(12/**/0) [12/**/0]");
         assert_eq!(blocks[0].original_source_text.to_vec(), utf16("(12/**/0)").as_ref());
         assert_eq!(blocks[2].original_source_text.to_vec(), utf16("[12/**/0]").as_ref());
+    }
+
+    #[test]
+    fn compares_large_style_query_tokens_without_allocating() {
+        use super::unregistered_style_query_values_equal;
+        use crate::css::style::pipeline::allocation_count::count_allocations;
+
+        let source = format!("outer([1.00{}0])", " ".repeat(65536));
+        let first = parse(&source);
+        let second = parse(&source);
+        let different = parse(&source.replace("1.00", "1.0"));
+        let (matches, allocations) = count_allocations(|| {
+            unregistered_style_query_values_equal(&first, &second)
+                && !unregistered_style_query_values_equal(&first, &different)
+        });
+        assert!(matches);
+        assert_eq!(allocations.everywhere, 0);
     }
 
     #[test]
