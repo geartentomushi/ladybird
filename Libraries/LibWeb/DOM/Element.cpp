@@ -1083,6 +1083,21 @@ void Element::did_publish_presentational_hint_properties(ReadonlySpan<CSS::Prese
         m_published_presentational_hint_properties.unchecked_append(property);
 }
 
+static bool attribute_change_may_affect_svg_geometry(Element& element, Utf16FlyString const& local_name, Optional<Utf16FlyString> const& namespace_)
+{
+    if (!element.is_connected() || !element.document().needs_mathml_and_svg_user_agent_style_sheets())
+        return false;
+
+    // A non-SVG element can also change what an SVG reference resolves to.
+    if (!namespace_.has_value() && local_name == HTML::AttributeNames::id)
+        return true;
+    for (Node* node = &element; node; node = node->flat_tree_parent()) {
+        if (node->is_svg_element())
+            return true;
+    }
+    return false;
+}
+
 void Element::run_attribute_change_steps(Utf16FlyString const& local_name, Optional<Utf16String> const& old_value, Optional<Utf16String> const& value, Optional<Utf16FlyString> const& namespace_, AttributeValueChanged value_changed)
 {
     attribute_changed(local_name, old_value, value, namespace_);
@@ -1092,7 +1107,8 @@ void Element::run_attribute_change_steps(Utf16FlyString const& local_name, Optio
     // early return is taken by exactly the CSSOM writes that change it. An attribute a selector
     // tests has to be heard about however it was written.
     if (value_changed == AttributeValueChanged::Yes) {
-        invalidate_skipped_svg_group_bounds();
+        if (attribute_change_may_affect_svg_geometry(*this, local_name, namespace_))
+            invalidate_skipped_svg_group_bounds();
         CSS::record_element_attribute_changed(*this, local_name, namespace_, old_value, value);
     }
 
@@ -1144,7 +1160,8 @@ void Element::run_attribute_change_steps(Utf16FlyString const& local_name, Optio
 //     steps act on, which libweb_rust has the hook that handles attribute changes run alone.
 void Element::tell_style_engine_of_attribute_change(Utf16FlyString const& local_name, Optional<Utf16String> const& old_value, Optional<Utf16String> const& value, Optional<Utf16FlyString> const& namespace_)
 {
-    invalidate_skipped_svg_group_bounds();
+    if (attribute_change_may_affect_svg_geometry(*this, local_name, namespace_))
+        invalidate_skipped_svg_group_bounds();
     CSS::record_element_attribute_changed(*this, local_name, namespace_, old_value, value);
     if (!document().suppresses_attribute_style_invalidation())
         CSS::Invalidation::invalidate_style_after_attribute_change(*this, local_name, old_value, value);

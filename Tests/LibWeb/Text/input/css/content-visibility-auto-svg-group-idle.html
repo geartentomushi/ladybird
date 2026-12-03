@@ -31,9 +31,12 @@
             await nextTask();
             const renderedAgain = internals.takeRenderingTrace().split("\n").includes("update");
             const childLayout = internals.dumpLayoutTree(document.querySelector("rect")).trim();
+            document.body.setAttribute("data-unrelated", "changed");
+            const childLayoutAfterAttribute = internals.dumpLayoutTree(document.querySelector("rect")).trim();
             println(`Offscreen SVG group skipped: ${skipped}`);
             println(`Skipped child layout: ${childLayout}`);
             println(`Rendering continued while idle: ${renderedAgain}`);
+            println(`Skipped child after unrelated HTML attribute change: ${childLayoutAfterAttribute}`);
         } finally {
             internals.setManualRenderingOpportunities(false);
         }
