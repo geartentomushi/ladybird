@@ -6415,8 +6415,16 @@ impl LayoutNodeArena {
         self.style_node_tables.auto_svg_group_bounds.get(&element).copied()
     }
 
-    pub(crate) fn forget_auto_svg_group_bounds(&mut self, element: StyleNodeID) {
-        self.style_node_tables.auto_svg_group_bounds.remove(&element);
+    pub(crate) fn invalidate_auto_svg_group_bounds(&mut self) {
+        let bounds = std::mem::take(&mut self.style_node_tables.auto_svg_group_bounds);
+        for &element in bounds.keys() {
+            if !self.bound_row(element).is_invalid() {
+                self.mark_layout_tree_update(
+                    Some(element),
+                    super::tree_update_marks::FfiLayoutTreeUpdateMark::style_change(0),
+                );
+            }
+        }
     }
 
     pub(crate) fn remember_auto_svg_group_bounds(
@@ -6449,7 +6457,7 @@ impl LayoutNodeArena {
                     },
                 );
             } else {
-                self.forget_auto_svg_group_bounds(element);
+                self.style_node_tables.auto_svg_group_bounds.remove(&element);
             }
         }
     }

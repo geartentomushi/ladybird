@@ -674,6 +674,7 @@ public:
     void throttled_animation_visibility_changed();
     // Restyle the elements whose style read an axis of the viewport that moved from previous_viewport_size.
     void invalidate_style_for_viewport_change(CSSPixelSize previous_viewport_size);
+    void invalidate_auto_svg_group_bounds();
     // Restyle the elements whose style computed from what `changes` names of the document's environment.
     void record_style_environment_change(StyleEnvironmentChange changes);
     void add_element_with_viewport_dependent_style(Element& element) { m_elements_with_viewport_dependent_style.set(element); }

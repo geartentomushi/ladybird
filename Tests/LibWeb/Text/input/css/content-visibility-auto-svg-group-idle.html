@@ -30,8 +30,9 @@
             internals.injectRenderingOpportunity(performance.now());
             await nextTask();
             const renderedAgain = internals.takeRenderingTrace().split("\n").includes("update");
+            const childLayout = internals.dumpLayoutTree(document.querySelector("rect")).trim();
             println(`Offscreen SVG group skipped: ${skipped}`);
-            println(`Skipped child layout: ${internals.dumpLayoutTree(document.querySelector("rect")).trim()}`);
+            println(`Skipped child layout: ${childLayout}`);
             println(`Rendering continued while idle: ${renderedAgain}`);
         } finally {
             internals.setManualRenderingOpportunities(false);

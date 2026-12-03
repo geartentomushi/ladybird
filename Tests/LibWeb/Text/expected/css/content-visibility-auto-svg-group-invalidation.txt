@@ -1,0 +1,6 @@
+Resize initially skipped: true
+Resize skipped: false; hit: resized
+Replacement initially skipped: true
+Replacement skipped: false; hit: replacement
+Referenced path initially skipped: true
+Referenced path skipped: false; text in view: true

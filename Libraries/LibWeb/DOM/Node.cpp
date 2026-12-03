@@ -139,7 +139,6 @@
 #include <LibWeb/Painting/BoxViews.h>
 #include <LibWeb/SVG/SVGElement.h>
 #include <LibWeb/SVG/SVGTitleElement.h>
-#include <LibWeb/SVG/TagNames.h>
 #include <LibWeb/Selection/Selection.h>
 #include <LibWeb/Translation/DocumentTranslator.h>
 #include <LibWeb/TrustedTypes/RequireTrustedTypesForDirective.h>
@@ -2217,21 +2216,8 @@ void Node::set_needs_layout_update(SetNeedsLayoutReason reason)
 
 void Node::invalidate_skipped_svg_group_bounds()
 {
-    auto* arena = document().layout_node_arena_if_created();
-    if (!arena || !is_connected() || document().is_decoded_svg())
-        return;
-
-    auto* element = as_if<Element>(this);
-    if (!element)
-        element = flat_tree_parent_element();
-    for (; element; element = element->flat_tree_parent_element()) {
-        if (element->namespace_uri() != Namespace::SVG || element->local_name() != SVG::TagNames::g
-            || !element->has_style() || element->content_visibility_auto_is_relevant()
-            || static_cast<CSS::ContentVisibility>(element->style_group<CSS::ComputedValues::MiscLayoutValues>()->content_visibility) != CSS::ContentVisibility::Auto)
-            continue;
-        Layout::RustFFI::render_state_forget_auto_svg_group_bounds(arena->host(), element->style_node_id().value());
-        element->set_needs_layout_tree_update(true, SetNeedsLayoutTreeUpdateReason::StyleChange);
-    }
+    if (is_connected())
+        document().invalidate_auto_svg_group_bounds();
 }
 
 void Node::append_child_impl(GC::Ref<Node> node)

@@ -590,6 +590,7 @@ struct ChangeQueue {
     styled_rows: RefCell<crate::css::style::fast_hash::FastSet<crate::layout::node_data::NodeSlotId>>,
     /// Whether the writes queued give anonymous rows their parent's style again.
     restyles_anonymous_rows: Cell<bool>,
+    invalidates_auto_svg_group_bounds: Cell<bool>,
     replaced_paint_facts_positions: RefCell<
         crate::css::style::fast_hash::FastMap<
             (
@@ -654,6 +655,9 @@ impl ChangeQueue {
         match change {
             ArenaChange::Layout(crate::layout::layout_changes::LayoutChange::SetNodeStyle { node, .. }) => {
                 self.styled_rows.borrow_mut().insert(*node);
+            }
+            ArenaChange::Layout(crate::layout::layout_changes::LayoutChange::InvalidateAutoSvgGroupBounds) => {
+                self.invalidates_auto_svg_group_bounds.set(true);
             }
             ArenaChange::ReinheritAnonymousDescendants(_)
             | ArenaChange::ReinheritDisplayContentsText(_)
@@ -778,6 +782,7 @@ impl ChangeQueue {
             self.restyles_anonymous_rows.set(false);
         }
         self.replaced_paint_facts_positions.borrow_mut().clear();
+        self.invalidates_auto_svg_group_bounds.set(false);
     }
 
     /// Lends the queued writes to `apply`, which applies them, and keeps their emptied buffer as the spare. A write the
@@ -815,6 +820,7 @@ impl ChangeQueue {
     /// they may move stays noted: the host learns what they moved only from its next job.
     fn take_for_stream(&self) -> Vec<ArenaChange> {
         self.replaced_paint_facts_positions.borrow_mut().clear();
+        self.invalidates_auto_svg_group_bounds.set(false);
         let capacity = self.len();
         self.queued.replace(Vec::with_capacity(capacity))
     }
@@ -823,6 +829,14 @@ impl ChangeQueue {
     /// queued since, in the order the host made them. What they may move is still noted.
     fn take_back_streamed(&self, mut streamed: Vec<ArenaChange>) {
         self.replaced_paint_facts_positions.borrow_mut().clear();
+        if streamed.iter().any(|change| {
+            matches!(
+                change,
+                ArenaChange::Layout(crate::layout::layout_changes::LayoutChange::InvalidateAutoSvgGroupBounds)
+            )
+        }) {
+            self.invalidates_auto_svg_group_bounds.set(true);
+        }
         let mut queued = self.queued.borrow_mut();
         streamed.append(&mut queued);
         *queued = streamed;
