@@ -8,9 +8,77 @@
 //! content holds.
 
 use crate::css::css_pixels::{CssPixelPoint, CssPixelRect};
+use crate::layout::inline_content::InlineBoxPieceRecord;
 use crate::layout::node_data::NodeSlotId;
 use crate::painting::paint_read::GeometryRead;
+use crate::painting::paintable_data::CommittedSideData;
 use crate::painting::paintable_geometry;
+
+fn interrupting_block_for_piece(
+    arena: &impl GeometryRead,
+    side: &CommittedSideData,
+    piece: &InlineBoxPieceRecord,
+) -> Option<NodeSlotId> {
+    if !piece.is_geometry_only_placeholder || !side.lines().get(piece.line_index as usize)?.has_block_level_box {
+        return None;
+    }
+    piece.fragment_indices().find_map(|index| {
+        let block = side.fragments().get(index as usize)?.layout_node;
+        arena.paintable_row_is_populated(block).then_some(block)
+    })
+}
+
+/// The anonymous block fragments between the inline's ordinary line pieces.
+pub(crate) fn for_each_interrupting_block_rect(
+    arena: &impl GeometryRead,
+    root: NodeSlotId,
+    side: &CommittedSideData,
+    inline: NodeSlotId,
+    mut visit: impl FnMut(CssPixelRect),
+) {
+    let mut run = None;
+    let mut root_fragment = None;
+    for &index in side.inline_box_piece_indices(inline) {
+        let piece = &side.inline_box_pieces()[index as usize];
+        if let Some(block) = interrupting_block_for_piece(arena, side, piece) {
+            let line = &side.lines()[piece.line_index as usize];
+            if root_fragment != Some(line.box_fragment) {
+                if let Some(rect) = run.take() {
+                    visit(rect);
+                }
+                root_fragment = Some(line.box_fragment);
+            }
+            let mut rect = paintable_geometry::first_fragment_border_box_rect(arena, block);
+            let available_inline_size = line.original_available_inline_size.to_px_or_zero();
+            if line.writing_mode == crate::css::css_enums::writing_mode::HORIZONTAL_TB {
+                if available_inline_size > rect.width {
+                    let x = paintable_geometry::absolute_line_root_position(arena, root, piece.line_index as usize).x;
+                    rect.unite_horizontally(CssPixelRect {
+                        x,
+                        width: available_inline_size,
+                        ..rect
+                    });
+                }
+            } else if available_inline_size > rect.height {
+                let y = paintable_geometry::absolute_line_root_position(arena, root, piece.line_index as usize).y;
+                rect.unite_vertically(CssPixelRect {
+                    y,
+                    height: available_inline_size,
+                    ..rect
+                });
+            }
+            unite(&mut run, rect);
+        } else if !piece.is_geometry_only_placeholder
+            && !CssPixelRect::from(piece.border_box_rect).is_empty()
+            && let Some(rect) = run.take()
+        {
+            visit(rect);
+        }
+    }
+    if let Some(rect) = run {
+        visit(rect);
+    }
+}
 
 /// The rects an inline box's pieces unite to, relative to the content box of its line root's fragment that holds the
 /// box.

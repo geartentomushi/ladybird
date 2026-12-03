@@ -10,6 +10,7 @@ use crate::painting::record::trace::Observer;
 use crate::css::css_pixels::{CssPixelRect, CssPixels};
 use crate::layout::node_data::NodeSlotId;
 use crate::painting::display_list::builder::PendingInlineClip;
+use crate::painting::inline_box_geometry::for_each_interrupting_block_rect;
 use crate::painting::paintable_data::{
     FfiPixelBox, PIECE_EDGE_BOTTOM, PIECE_EDGE_LEFT, PIECE_EDGE_RIGHT, PIECE_EDGE_TOP,
 };
@@ -53,6 +54,20 @@ pub(crate) fn paint_mask_layers<O: Observer>(recorder: &mut PaintRecorder<'_, O>
         crate::painting::paintable_geometry::committed_padding(source, paintable),
         crate::painting::paintable_geometry::committed_border(source, paintable),
     );
+    let paint_piece_mask = |recorder: &mut PaintRecorder<'_, O>, rect, radii, edges, piece_rect| {
+        let resolved = resolve_inline_mask_layers(recorder, paintable, style, rect, edges);
+        let clip = recorder.converter.rounded_device_rect(piece_rect);
+        let inputs = BackgroundPaintInputs {
+            resolved,
+            border_radii: radii,
+            image_rendering: crate::css::css_enums::image_rendering::AUTO,
+            is_root_element: false,
+            visible_device_rect: Some(clip),
+        };
+        recorder.record_with_inline_clips(&[PendingInlineClip::intersecting_device_rect(clip)], |recorder| {
+            background::paint_resolved_background(recorder, paintable, &inputs);
+        });
+    };
     for (index, piece_rect) in piece_rects() {
         let piece = &pieces[index as usize];
         let present_edges = |widths: FfiPixelBox| {
@@ -87,19 +102,11 @@ pub(crate) fn paint_mask_layers<O: Observer>(recorder: &mut PaintRecorder<'_, O>
         } else {
             (present_edges(edges.0), present_edges(edges.1))
         };
-        let resolved = resolve_inline_mask_layers(recorder, paintable, style, rect, edges);
-        let clip = recorder.converter.rounded_device_rect(piece_rect);
-        let inputs = BackgroundPaintInputs {
-            resolved,
-            border_radii: radii,
-            image_rendering: crate::css::css_enums::image_rendering::AUTO,
-            is_root_element: false,
-            visible_device_rect: Some(clip),
-        };
-        recorder.record_with_inline_clips(&[PendingInlineClip::intersecting_device_rect(clip)], |recorder| {
-            background::paint_resolved_background(recorder, paintable, &inputs);
-        });
+        paint_piece_mask(recorder, rect, radii, edges, piece_rect);
     }
+    for_each_interrupting_block_rect(source, root, &side, paintable, |rect| {
+        paint_piece_mask(recorder, rect, Default::default(), Default::default(), rect);
+    });
 }
 
 pub(crate) fn paint<O: Observer>(recorder: &mut PaintRecorder<'_, O>, paintable: NodeSlotId, phase: PaintPhase) {

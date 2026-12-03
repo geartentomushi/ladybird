@@ -1057,6 +1057,20 @@ pub(super) fn mask_layer_presence(layout_arena: &impl PaintRead, slot: NodeSlotI
         && style_queries::establishes_stacking_context(layout_arena, slot)
     {
         let mut area = paintable_geometry::absolute_border_box_rect(layout_arena, slot);
+        if kind == Some(crate::layout::node_data::NodeKind::InlineNode)
+            && !style_queries::has_unclipped_mask_layer(style.mask())
+            && !style_queries::mask_border_has_image(style.mask())
+            && let Some(root) = layout_arena.inline_pieces_root(slot)
+        {
+            let side = layout_arena.committed_side_data(root);
+            crate::painting::inline_box_geometry::for_each_interrupting_block_rect(
+                layout_arena,
+                root,
+                &side,
+                slot,
+                |rect| area.unite(rect),
+            );
+        }
         // NB: mask-border-outset can extend the mask border image area beyond the border box.
         //     https://drafts.csswg.org/css-masking-1/#the-mask-border-outset
         if style_queries::mask_border_has_image(style.mask()) {
