@@ -1658,8 +1658,13 @@ pub struct FfiLayoutHostCallbacks {
     /// scroll snap container.
     take_built_scroll_containers:
         extern "C" fn(*mut c_void, &crate::render_state::BegunRead, *const FfiBuiltScrollContainer, usize),
-    rasterize_svg_shapes:
-        extern "C" fn(*mut c_void, &crate::render_state::BegunRead, *const commit::FfiSvgShapeRequest, usize),
+    rasterize_svg_shapes: extern "C" fn(
+        *mut c_void,
+        &crate::render_state::BegunRead,
+        *const commit::FfiSvgShapeRequest,
+        usize,
+        &mut commit::FfiSvgShapeRasterBudget,
+    ),
 }
 
 /// A scroll container a layout tree build gave a style, with whether it was a scroll snap
@@ -1677,6 +1682,7 @@ impl FfiLayoutHostCallbacks {
         _: &crate::stage::MainThread,
         read: &crate::render_state::BegunRead,
         requests: super::run_state::SvgShapeRequests,
+        raster_budget: &mut commit::FfiSvgShapeRasterBudget,
     ) {
         if !requests.is_empty() {
             let mut requests: Vec<_> = requests.into_values().collect();
@@ -1688,7 +1694,7 @@ impl FfiLayoutHostCallbacks {
                     request.color_scheme,
                 )
             });
-            (self.rasterize_svg_shapes)(self.context, read, requests.as_ptr(), requests.len());
+            (self.rasterize_svg_shapes)(self.context, read, requests.as_ptr(), requests.len(), raster_budget);
         }
     }
 

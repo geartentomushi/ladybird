@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<script src="include.js"></script>
+<style>
+    section { display: flow-root; width: 300px; font: 0/0 sans-serif; }
+    i { float: left; height: 16px; }
+    b { display: inline-block; width: 1px; height: 1px; vertical-align: top; }
+</style>
+<script>
+    promiseTest(async () => {
+        const image = color => {
+            const svg = `<svg xmlns="http://www.w3.org/2000/svg"><rect width="8" height="100%" fill="${color}"/></svg>`;
+            return `url("data:image/svg+xml,${encodeURIComponent(svg)}")`;
+        };
+        const makeFloat = (width, source) => {
+            const section = document.createElement("section");
+            section.innerHTML = "<i></i><b></b>";
+            const float = section.firstElementChild;
+            float.style.width = `${width}px`;
+            float.style.shapeOutside = source;
+            document.body.append(section);
+            const offset = () => section.lastElementChild.getBoundingClientRect().left - section.getBoundingClientRect().left;
+            return { section, float, offset, width };
+        };
+        const sources = [image("black"), image("red")];
+        const loaded = sources.map(source => makeFloat(96, source));
+        await waitForCondition(() => loaded.every(({offset}) => offset() === 8));
+        const rasterizations = () => loaded.reduce((total, {float}) => total + internals.svgShapeImageCounters(float).rasterizations, 0);
+        const before = rasterizations();
+        const floats = sources.flatMap(source => Array.from({length: 35}, (_, i) => makeFloat(100 + i, source)));
+        const offsets = floats.map(({offset}) => offset());
+        const fallback = floats.filter(({width}, i) => offsets[i] === width);
+        println(`First layout: ${offsets.filter(offset => offset === 8).length} contours, ${fallback.length} margin boxes, ${rasterizations() - before} new rasterizations`);
+
+        for (const {section} of fallback)
+            section.style.width = "301px";
+        println(`Later layout: ${fallback.filter(({offset}) => offset() === 8).length} recovered contours`);
+    });
+</script>

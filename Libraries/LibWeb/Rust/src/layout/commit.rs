@@ -126,12 +126,28 @@ impl CommitNotifications {
         main_thread: &crate::stage::MainThread,
         read: &crate::render_state::BegunRead,
         host: &FfiLayoutHostCallbacks,
+        svg_shape_raster_budget: &mut FfiSvgShapeRasterBudget,
     ) {
         for reset in self.row_resets {
             reset.tell(main_thread);
         }
         host.deliver_commit_messages(main_thread, read, &self.messages);
-        host.rasterize_svg_shapes(main_thread, read, self.svg_shape_requests);
+        host.rasterize_svg_shapes(main_thread, read, self.svg_shape_requests, svg_shape_raster_budget);
+    }
+}
+
+#[repr(C)]
+pub struct FfiSvgShapeRasterBudget {
+    pub remaining_frames: usize,
+    pub remaining_pixels: u64,
+}
+
+impl Default for FfiSvgShapeRasterBudget {
+    fn default() -> Self {
+        Self {
+            remaining_frames: 64,
+            remaining_pixels: 16 * 1024 * 1024,
+        }
     }
 }
 

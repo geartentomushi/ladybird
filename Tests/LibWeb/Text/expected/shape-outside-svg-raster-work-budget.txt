@@ -1,0 +1,2 @@
+First layout: 64 contours, 6 margin boxes, 64 new rasterizations
+Later layout: 6 recovered contours

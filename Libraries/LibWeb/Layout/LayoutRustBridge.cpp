@@ -742,7 +742,7 @@ void register_layout_host(NodeArena& arena, DOM::Document& document)
             auto& document = *static_cast<DOM::Document*>(context);
             for (auto const& scroll_container : ReadonlySpan<RustFFI::FfiBuiltScrollContainer> { built, count })
                 Painting::take_built_scroll_container(*read, document, scroll_container.slot, scroll_container.is_scroll_snap_container); },
-        .rasterize_svg_shapes = [](void* context, BegunRead const* read, RustFFI::FfiSvgShapeRequest const* requests, size_t count) {
+        .rasterize_svg_shapes = [](void* context, BegunRead const* read, RustFFI::FfiSvgShapeRequest const* requests, size_t count, RustFFI::FfiSvgShapeRasterBudget* budget) {
             auto& arena = static_cast<DOM::Document*>(context)->layout_node_arena();
             Optional<Gfx::DecodedImageFrame> frame;
             Optional<u64> last_content_identity;
@@ -777,8 +777,15 @@ void register_layout_host(NodeArena& arena, DOM::Document& document)
                     last_content_identity = request.content_identity;
                     last_size = size;
                     last_color_scheme = color_scheme;
-                    if (RustFFI::render_state_svg_shape_raster_fits(source, ceil(size.width().to_double()), ceil(size.height().to_double())))
-                        frame = svg->rasterize_shape_frame(size, color_scheme);
+                    auto width = static_cast<size_t>(ceil(size.width().to_double()));
+                    auto height = static_cast<size_t>(ceil(size.height().to_double()));
+                    auto pixels = static_cast<u64>(width) * height;
+                    if (budget->remaining_frames == 0 || pixels > budget->remaining_pixels
+                        || !RustFFI::render_state_svg_shape_raster_fits(source, width, height))
+                        continue;
+                    --budget->remaining_frames;
+                    budget->remaining_pixels -= pixels;
+                    frame = svg->rasterize_shape_frame(size, color_scheme);
                 }
                 if (frame.has_value()) {
                     RustFFI::render_state_publish_svg_shape_index(arena.host(), source, request, &frame.value());
