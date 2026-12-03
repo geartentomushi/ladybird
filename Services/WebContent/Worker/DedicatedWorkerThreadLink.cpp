@@ -208,6 +208,13 @@ void DedicatedWorkerThreadLink::store_service_worker_script_resource(Web::HTML::
     });
 }
 
+void DedicatedWorkerThreadLink::service_worker_message_finished()
+{
+    post_to_owner([owner_token = m_owner_token] {
+        Web::HTML::WorkerAgentParent::service_worker_message_finished(owner_token);
+    });
+}
+
 void DedicatedWorkerThreadLink::post_message_to_service_worker_client(Web::HTML::EnvironmentId id, Web::HTML::SerializedTransferRecord message)
 {
     message.serialized.same_agent_side_table = nullptr;

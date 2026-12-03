@@ -54,7 +54,9 @@ struct ServiceWorkerRecord : public RefCounted<ServiceWorkerRecord> {
 
     // https://w3c.github.io/ServiceWorker/#service-worker-has-no-pending-events
     // NB: Set while the activate event's extend lifetime promises are pending.
-    bool has_pending_events { false };
+    bool has_pending_events() const { return activation_event_pending || pending_message_events > 0; }
+    bool activation_event_pending { false };
+    size_t pending_message_events { 0 };
     bool skip_waiting { false };
 
     // FIXME: A lot more fields after this...

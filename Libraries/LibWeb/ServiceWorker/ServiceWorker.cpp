@@ -65,6 +65,7 @@ WebIDL::ExceptionOr<void> ServiceWorker::post_message(JS::Realm& realm, JS::Valu
             // The spec uses the incumbent settings object, but Chrome and Firefox use the receiver's
             // relevant settings object (WPT: service-workers/service-worker/navigate-window.https.html).
             auto& source = *m_relevant_settings_object;
+            agent->service_worker_message_queued();
             agent->dedicated_worker_thread_link()->post_message_to_service_worker(ClientSnapshot::from_environment(source), source.origin(), move(serialized));
         }
     }

@@ -9,7 +9,21 @@
             body: `
                 let messages = 0;
                 self.addEventListener("activate", event => event.waitUntil(clients.claim()));
-                self.addEventListener("message", event => event.source.postMessage(++messages));
+                self.addEventListener("message", event => {
+                    if (event.data === "hold") {
+                        event.waitUntil(Promise.reject(new Error("first promise rejected")));
+                        const port = event.ports[0];
+                        event.waitUntil(new Promise(resolve => {
+                            port.onmessage = () => {
+                                port.postMessage("finished");
+                                resolve();
+                            };
+                            port.postMessage("holding");
+                        }));
+                    } else {
+                        event.source.postMessage(++messages);
+                    }
+                });
             `,
         });
         const pageURL = await server.createEcho("GET", `${scope}page.html`, {
@@ -41,7 +55,27 @@
         owner.remove();
         println("client kept controller: " + (container.controller === controller));
         println("reply from the same worker after unregister and owner removal: " + await ping());
-        client.remove();
+        const { port1, port2 } = new MessageChannel();
+        let signalHolding;
+        let signalFinished;
+        const holding = new Promise(resolve => signalHolding = resolve);
+        const finished = new Promise(resolve => signalFinished = resolve);
+        port1.onmessage = event => {
+            if (event.data === "holding")
+                signalHolding();
+            else if (event.data === "finished")
+                signalFinished();
+        };
+        controller.postMessage("hold", [port2]);
+        try {
+            await holding;
+            client.remove();
+            println("worker still active while a message promise is pending: " + (observed.active === worker && worker.state === "activated"));
+        } finally {
+            port1.postMessage("finish");
+        }
+        await finished;
+        println("message finished after the last client left");
         await waitForCondition(() => worker.state === "redundant");
         println("last client leaving clears registration: " + (observed.active === null && worker.state === "redundant"));
     });

@@ -429,13 +429,13 @@ static void activate(GC::Ref<UpdateAlgorithmState> state)
         update_worker_state(event_loop, *waiting_worker, ServiceWorkerState::Activated);
         return;
     }
-    waiting_worker->has_pending_events = true;
+    waiting_worker->activation_event_pending = true;
     waiting_worker->agent->run_service_worker_lifecycle_step(HTML::ServiceWorkerLifecycleStep::Activate, GC::create_function(GC::Heap::the(), GC::captures(state), [](auto& state, bool) {
         auto& registration = state->registration();
 
         // 12. Run the Update Worker State algorithm passing registration's active worker and "activated" as the arguments.
         if (auto* active_worker = registration.active_worker(); active_worker && active_worker->state == ServiceWorkerState::Activating) {
-            active_worker->has_pending_events = false;
+            active_worker->activation_event_pending = false;
             update_worker_state(state->event_loop(), *active_worker, ServiceWorkerState::Activated);
         }
 
@@ -471,7 +471,7 @@ void try_activate(HTML::EventLoop& event_loop, Registration& registration)
     //    - registration's active worker is null.
     //    - The result of running Service Worker Has No Pending Events with registration's active worker is true, and
     //      no service worker client is using registration or registration's waiting worker's skip waiting flag is set.
-    if (active_worker && (active_worker->has_pending_events || (!waiting_worker->skip_waiting && registration.has_clients(event_loop))))
+    if (active_worker && (active_worker->has_pending_events() || (!waiting_worker->skip_waiting && registration.has_clients(event_loop))))
         return;
 
     auto state = UpdateAlgorithmState::create(registration, nullptr);
@@ -1040,7 +1040,7 @@ static void try_clear_registration(HTML::EventLoop& event_loop, Registration& re
 
     // FIXME: Also count functional events once workers handle them.
     for (auto* worker : { registration.installing_worker(), registration.waiting_worker(), registration.active_worker() }) {
-        if (worker && worker->has_pending_events)
+        if (worker && worker->has_pending_events())
             return;
     }
     clear_registration(event_loop, registration);

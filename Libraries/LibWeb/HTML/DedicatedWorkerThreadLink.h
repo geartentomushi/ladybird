@@ -47,6 +47,7 @@ public:
     virtual void claim_service_worker_clients(u64 request_id) = 0;
     virtual void request_service_worker_skip_waiting(u64 request_id) = 0;
     virtual void store_service_worker_script_resource(ServiceWorkerScriptResource) = 0;
+    virtual void service_worker_message_finished() = 0;
     virtual void post_message_to_service_worker_client(EnvironmentId, SerializedTransferRecord) = 0;
     virtual void post_message_to_service_worker(Optional<ServiceWorker::ClientSnapshot>, URL::Origin, SerializedTransferRecord) = 0;
 

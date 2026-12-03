@@ -2,4 +2,6 @@ reply before unregister: 1
 unregistered: true
 client kept controller: true
 reply from the same worker after unregister and owner removal: 2
+worker still active while a message promise is pending: true
+message finished after the last client left
 last client leaving clears registration: true

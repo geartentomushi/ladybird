@@ -447,6 +447,11 @@ void ServiceWorkerGlobalScope::receive_client_message(Optional<ClientSnapshot> s
     event->set_is_trusted(true);
     HTML::queue_global_task(HTML::Task::Source::DOMManipulation, realm.global_object(), GC::create_function(GC::Heap::the(), GC::captures(*this, event), [](ServiceWorkerGlobalScope& scope, GC::Ref<ExtendableMessageEvent>& event) {
         scope.dispatch_event(event);
+        if (scope.m_thread_link) {
+            event->wait_for_extend_lifetime_promises(scope.realm(), GC::create_function(scope.heap(), GC::captures(scope), [](ServiceWorkerGlobalScope& scope, bool) {
+                scope.m_thread_link->service_worker_message_finished();
+            }));
+        }
     }));
 }
 

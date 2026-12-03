@@ -361,7 +361,28 @@ bool WorkerAgentParent::keeps_service_worker_alive_after_owner_discard() const
         return false;
     auto* worker = static_cast<ServiceWorker::ServiceWorker&>(*m_worker_event_target).service_worker_record();
     auto registration = worker ? worker->registration.strong_ref() : nullptr;
-    return registration && (registration->waiting_worker() == worker || (registration->active_worker() == worker && (worker->has_pending_events || registration->has_clients(m_outside_settings->responsible_event_loop()))));
+    return registration && (worker->pending_message_events > 0 || registration->waiting_worker() == worker || (registration->active_worker() == worker && (worker->has_pending_events() || registration->has_clients(m_outside_settings->responsible_event_loop()))));
+}
+
+void WorkerAgentParent::service_worker_message_queued()
+{
+    auto* worker = static_cast<ServiceWorker::ServiceWorker&>(*m_worker_event_target).service_worker_record();
+    VERIFY(worker);
+    if (++worker->pending_message_events == 1)
+        m_registration_with_pending_messages = worker->registration.strong_ref();
+}
+
+void WorkerAgentParent::service_worker_message_finished(WorkerAgentOwnerToken owner_token)
+{
+    auto parent = worker_agent_parents().find(owner_token);
+    if (parent == worker_agent_parents().end())
+        return;
+    auto& agent = *parent->value;
+    auto* worker = static_cast<ServiceWorker::ServiceWorker&>(*agent.m_worker_event_target).service_worker_record();
+    if (!worker || --worker->pending_message_events > 0)
+        return;
+    if (auto registration = move(agent.m_registration_with_pending_messages))
+        ServiceWorker::client_stopped_using_registration(agent.m_outside_settings->responsible_event_loop(), *registration);
 }
 
 bool WorkerAgentParent::owner_discarded() const
@@ -511,6 +532,12 @@ void WorkerAgentParent::forget_agent()
     fail_pending_service_worker_lifecycle_steps();
     fall_back_pending_service_worker_fetch_events();
     m_pending_dedicated_worker_fetches.clear();
+    if (m_agent_type == AgentType::ServiceWorker) {
+        if (auto* worker = static_cast<ServiceWorker::ServiceWorker&>(*m_worker_event_target).service_worker_record())
+            worker->pending_message_events = 0;
+        if (auto registration = move(m_registration_with_pending_messages))
+            ServiceWorker::client_stopped_using_registration(m_outside_settings->responsible_event_loop(), *registration);
+    }
 }
 
 void WorkerAgentParent::dispatch_error_event()

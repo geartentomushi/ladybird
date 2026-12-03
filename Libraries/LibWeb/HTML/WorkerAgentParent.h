@@ -14,6 +14,12 @@
 #include <LibWeb/HTML/DedicatedWorkerThreadLink.h>
 #include <LibWebCommon/HTML/WorkerAgentTypes.h>
 
+namespace Web::ServiceWorker {
+
+class Registration;
+
+}
+
 namespace Web::HTML {
 
 using WorkerOptions = Bindings::WorkerOptions;
@@ -40,6 +46,8 @@ public:
     static WEB_API void claim_service_worker_clients(WorkerAgentOwnerToken);
     static WEB_API void request_service_worker_skip_waiting(WorkerAgentOwnerToken);
     static WEB_API void store_service_worker_script_resource(WorkerAgentOwnerToken, ServiceWorkerScriptResource);
+    void service_worker_message_queued();
+    static WEB_API void service_worker_message_finished(WorkerAgentOwnerToken);
     static WEB_API void post_message_to_service_worker_client(WorkerAgentOwnerToken, EnvironmentId const&, SerializedTransferRecord);
     static WEB_API void did_write_rtc_transform_encoded_frame(WorkerAgentOwnerToken, u64 transform_id, WebRTC::EncodedFrame);
 
@@ -103,6 +111,7 @@ private:
     GC::Ptr<MessagePort> m_outside_port;
     GC::Ref<EnvironmentSettingsObject> m_outside_settings;
     GC::Ref<DOM::EventTarget> m_worker_event_target;
+    RefPtr<ServiceWorker::Registration> m_registration_with_pending_messages;
 
     HashMap<u64, TransformFrameWrittenCallback> m_transform_frame_callbacks;
 
