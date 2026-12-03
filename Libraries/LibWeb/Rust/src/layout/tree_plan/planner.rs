@@ -902,6 +902,29 @@ enum PrecedingBox {
     LineStart,
 }
 
+struct MaskBranchBudget {
+    masks_remaining: usize,
+    clips_remaining: usize,
+}
+
+impl MaskBranchBudget {
+    fn new() -> Self {
+        const MAX_EXPANSIONS_PER_RESOURCE_KIND: usize = 128;
+        Self {
+            masks_remaining: MAX_EXPANSIONS_PER_RESOURCE_KIND,
+            clips_remaining: MAX_EXPANSIONS_PER_RESOURCE_KIND,
+        }
+    }
+
+    fn remaining(&mut self, is_mask: bool) -> &mut usize {
+        if is_mask {
+            &mut self.masks_remaining
+        } else {
+            &mut self.clips_remaining
+        }
+    }
+}
+
 pub(crate) struct Planner<'a> {
     engine: &'a RetainedState,
     arena: &'a LayoutNodeArena,
@@ -929,7 +952,7 @@ pub(crate) struct Planner<'a> {
     layout_svg_mask_or_clip_path: bool,
     /// Whether the next element the walk plans is the root of a pattern resource.
     layout_svg_pattern: bool,
-    nested_mask_resource_budget: Option<usize>,
+    mask_branch_budget: Option<MaskBranchBudget>,
     /// The latest box planned for each SVG resource element, which its element is bound to once committed.
     latest_resource_boxes: crate::css::style::fast_hash::FastMap<StyleNodeID, NodeSlotId>,
     /// The rows the build is building the children of, above the plan's root, which is the last of them.
@@ -1070,7 +1093,7 @@ impl<'a> Planner<'a> {
             has_svg_root: false,
             layout_svg_mask_or_clip_path: false,
             layout_svg_pattern: false,
-            nested_mask_resource_budget: None,
+            mask_branch_budget: None,
             latest_resource_boxes: Default::default(),
             enclosing_ancestor_rows: &[],
             root_row: NodeSlotId::INVALID,
@@ -3009,7 +3032,6 @@ impl<'a> Planner<'a> {
     }
 
     fn plan_local_mask_layers(&mut self, referrer: StyleNodeID, node: NodeSlotId) {
-        const MAX_MASK_RESOURCE_EXPANSIONS_PER_BRANCH: usize = 128;
         let mut resources = crate::css::style::fast_hash::FastSet::default();
         for &atom in self.arena.local_mask_layers(referrer) {
             let Some(resource) = self.arena.element_by_svg_reference(referrer, atom).filter(|&id| {
@@ -3018,13 +3040,13 @@ impl<'a> Planner<'a> {
                 continue;
             };
             if resources.insert(resource) {
-                let starts_mask_branch = self.nested_mask_resource_budget.is_none();
+                let starts_mask_branch = self.mask_branch_budget.is_none();
                 if starts_mask_branch {
-                    self.nested_mask_resource_budget = Some(MAX_MASK_RESOURCE_EXPANSIONS_PER_BRANCH);
+                    self.mask_branch_budget = Some(MaskBranchBudget::new());
                 }
                 self.plan_svg_mask_or_clip_path(referrer, node, resource);
                 if starts_mask_branch {
-                    self.nested_mask_resource_budget = None;
+                    self.mask_branch_budget = None;
                 }
             }
         }
@@ -3035,7 +3057,11 @@ impl<'a> Planner<'a> {
     fn plan_svg_mask_or_clip_path(&mut self, referrer: StyleNodeID, node: NodeSlotId, resource: StyleNodeID) {
         let is_mask =
             self.engine.element_adjustment_facts(resource) & element_adjustment_fact::IS_SVG_MASK_ELEMENT != 0;
-        if is_mask && self.nested_mask_resource_budget == Some(0) {
+        if self
+            .mask_branch_budget
+            .as_mut()
+            .is_some_and(|budget| *budget.remaining(is_mask) == 0)
+        {
             return;
         }
         let enclosing_mode = self.layout_svg_mask_or_clip_path;
@@ -3044,8 +3070,8 @@ impl<'a> Planner<'a> {
         self.has_svg_root = true;
         self.tree.open_parent(node);
         if !self.resource_box_is_being_built(resource) {
-            if is_mask && let Some(remaining) = &mut self.nested_mask_resource_budget {
-                *remaining -= 1;
+            if let Some(budget) = &mut self.mask_branch_budget {
+                *budget.remaining(is_mask) -= 1;
             }
             self.plan_svg_resource_content(resource);
             self.report_svg_resource_reference(resource, referrer);
