@@ -185,6 +185,7 @@ struct MatchingFontCandidate {
 // Whether a family name can name the document's own @font-face faces, or only the platform's fonts.
 enum class FontFamilySource : u8 {
     AuthorAndSystem,
+    AuthorOnly,
     SystemOnly,
 };
 
@@ -193,13 +194,13 @@ static RefPtr<Gfx::FontCascadeListBuilder> font_matching_algorithm(FontFaceSnaps
     // If a font family match occurs, the user agent assembles the set of font faces in that family and then
     // narrows the set to a single face using other font properties in the order given below.
     Vector<MatchingFontCandidate> matching_family_fonts;
-    if (source == FontFamilySource::AuthorAndSystem) {
+    if (source != FontFamilySource::SystemOnly) {
         for (auto const& [key, faces] : snapshot.table()) {
             if (key.family_name.equals_ignoring_ascii_case(family_name) && any_of(faces, [](auto const& face) { return !face.is_unusable; }))
                 matching_family_fonts.empend(key);
         }
     }
-    if (matching_family_fonts.is_empty()) {
+    if (matching_family_fonts.is_empty() && source != FontFamilySource::AuthorOnly) {
         Gfx::FontDatabase::the().for_each_typeface_with_family_name(font_family_name_for_platform(family_name), [&](Gfx::Typeface const& typeface) {
             auto width = font_width_percentage_from_bucket(typeface.width());
             matching_family_fonts.append({
@@ -436,6 +437,10 @@ NonnullRefPtr<Gfx::FontCascadeList const> resolve_font_cascade(FontFaceSnapshot 
         // Layout tests render system-ui with the test font, as every other platform does, so their dumps match.
         auto platform_family = font_family_name_for_platform(family);
         if (auto system_ui_font_kind = macos_system_ui_font_kind_from_family_name(platform_family.bytes_as_string_view()); system_ui_font_kind.has_value() && !Platform::FontPlugin::the().is_layout_test_mode()) {
+            if (source == FontFamilySource::AuthorAndSystem) {
+                if (auto author_font = font_matching_algorithm(snapshot, family, weight, font_width, slope, face_size, variation, explicit_axes, shape_features, synthesis_request, FontFamilySource::AuthorOnly))
+                    return author_font;
+            }
             if (auto system_font = find_macos_system_ui_font(system_ui_font_kind.value(), family))
                 return system_font;
         }

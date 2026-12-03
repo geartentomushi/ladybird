@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<style>
+    @font-face {
+        font-family: "-apple-system";
+        src: url("../../../Ref/input/wpt-import/css/css-fonts/support/fonts/RobotoExtremo-VF.subset.ttf");
+        font-stretch: 75%;
+    }
+    @font-face {
+        font-family: Reference;
+        src: url("../../../Ref/input/wpt-import/css/css-fonts/support/fonts/RobotoExtremo-VF.subset.ttf");
+        font-stretch: 75% 125%;
+    }
+    #sample { font: 72px "-apple-system", monospace; }
+    #reference { font: 72px Reference, monospace; }
+    #sample, #reference { font-stretch: 75%; }
+</style>
+<span id="sample">text</span>
+<span id="reference">text</span>
+<script>
+    promiseTest(async () => {
+        await Promise.all([...document.fonts].map(face => face.load()));
+        println(`Named author face selected: ${sample.offsetWidth === reference.offsetWidth}`);
+    });
+</script>
