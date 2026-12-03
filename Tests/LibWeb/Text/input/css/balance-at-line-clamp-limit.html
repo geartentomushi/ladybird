@@ -65,6 +65,14 @@
             const empty = span.getBoundingClientRect();
             println(`bordered empty span ${index + 1}: width = ${empty.width}, last line before break = ${empty.top === beforeBreak[beforeBreak.length - 1].top && empty.top < afterBreak[0].top}`);
         }
+        for (const id of ["before-trailing-empty-spans", "before-trailing-newline", "before-trailing-abspos", "truncated"]) {
+            const box = document.getElementById(id).parentElement;
+            const withAutoEllipsis = internals.dumpLayoutTree(box);
+            box.style.setProperty("block-ellipsis", "no-ellipsis");
+            const withoutEllipsis = internals.dumpLayoutTree(box);
+            box.style.removeProperty("block-ellipsis");
+            println(`${id}: automatic ellipsis changes the line fragments = ${withAutoEllipsis !== withoutEllipsis}`);
+        }
         done();
     });
 </script>
