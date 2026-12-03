@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<style>
+    #parent { --number: 1.0; --source: 1.0; --copied: var(--source); }
+    #container {
+        --number: inherit;
+        --copied: inherit;
+    }
+    @container style(--number: 1) { #target { --short: yes; } }
+    @container style(--number: 1.0) { #target { --exact: yes; } }
+    @container style(--copied: 1) { #target { --substituted: yes; } }
+</style>
+<div id="parent"><div id="container"><div id="target"></div></div></div>
+<script>
+    test(() => {
+        const style = getComputedStyle(document.getElementById("target"));
+        println(`inherited short spelling: ${style.getPropertyValue("--short") || "no"}`);
+        println(`inherited exact spelling: ${style.getPropertyValue("--exact") || "no"}`);
+        println(`inherited substituted spelling: ${style.getPropertyValue("--substituted") || "no"}`);
+    });
+</script>

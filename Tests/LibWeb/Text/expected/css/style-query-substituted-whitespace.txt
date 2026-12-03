@@ -1,0 +1,3 @@
+exact substituted whitespace: yes / 10px
+collapsed substituted whitespace: yes / 10px
+substituted query spelling: yes / 1px

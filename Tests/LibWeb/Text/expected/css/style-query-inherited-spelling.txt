@@ -1,0 +1,3 @@
+inherited short spelling: no
+inherited exact spelling: yes
+inherited substituted spelling: yes

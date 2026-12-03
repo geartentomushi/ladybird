@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<style>
+    #container { --left: a; --authored: a/**/b; --substituted: var(--left)b; }
+    @container style(--authored: a/**/b) and style(--substituted: a/**/b) {
+        #target { --comment: yes; }
+    }
+    @container style(--substituted: ab) {
+        #target { --merged: yes; }
+    }
+    @container style(--substituted: a b) {
+        #target { --spaced: yes; }
+    }
+</style>
+<div id="container"><div id="target"></div></div>
+<script>
+    test(() => {
+        const style = getComputedStyle(document.getElementById("target"));
+        for (const key of ["comment", "merged", "spaced"])
+            println(`${key}: ${style.getPropertyValue(`--${key}`) || "no"}`);
+    });
+</script>

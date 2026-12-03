@@ -2472,6 +2472,10 @@ impl UnresolvedFacts {
         self.0 & Self::NAMES_CUSTOM_PROPERTIES != 0
     }
 
+    pub(crate) fn is_authored(self) -> bool {
+        self.0 & Self::SERIALIZED_BY_THE_ENGINE == 0
+    }
+
     /// What a comment in the text tokenizes as.
     fn comments(self) -> crate::css::css_tokenizer::Comments {
         match self.0 & Self::SERIALIZED_BY_THE_ENGINE != 0 {

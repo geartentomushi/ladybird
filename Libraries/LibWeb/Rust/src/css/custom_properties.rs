@@ -34,7 +34,7 @@ use crate::css::parser::arbitrary_substitution::{
 };
 use crate::css::parser::component_value::{
     ComponentKind, ComponentSerializationMode, ComponentValue, ComponentValueList, ComponentValueSlice,
-    consume_a_counted_list_of_component_values, trim_whitespace,
+    consume_a_counted_list_of_component_values, literal_style_query_values_equal, trim_whitespace,
 };
 use crate::css::parser::query_parser::{
     FeatureComparison, FfiMediaEnvironment, MatchResult, StyleFeature, StyleRangeValue as ParsedStyleRangeValue,
@@ -2683,7 +2683,34 @@ fn evaluate_style_feature(
         return ConditionEvaluation::Invalid;
     };
     let query = colon.map(|colon| &tokens[colon + 1..]);
-    evaluate_named_style_feature(store, registry, name, query, context, recursion_depth)
+    evaluate_named_style_feature(store, registry, name, query, false, context, recursion_depth)
+}
+
+fn style_query_reads_literal_value(
+    store: Option<&CustomPropertyStore>,
+    inheritance_store: Option<&CustomPropertyStore>,
+    name: &Utf16FlyString,
+) -> bool {
+    let facts_in = |store: Option<&CustomPropertyStore>| {
+        let (entry, _) = store?.get_by_name_with_owner(name)?;
+        if let StyleValueData::Unresolved(value) = entry.value.data() {
+            Some(value.facts())
+        } else {
+            None
+        }
+    };
+    let Some(facts) = facts_in(store) else {
+        return false;
+    };
+    let facts = if facts.is_lone_css_wide_keyword() && !facts.presence().has_any() {
+        let Some(inherited) = facts_in(inheritance_store) else {
+            return false;
+        };
+        inherited
+    } else {
+        facts
+    };
+    facts.is_authored() && !facts.presence().has_any() && !facts.is_lone_css_wide_keyword()
 }
 
 /// A `style()` feature naming a property, `name` or `name: query`.
@@ -2692,6 +2719,7 @@ fn evaluate_named_style_feature(
     registry: Option<&CustomPropertyRegistry>,
     name: &ParserString,
     query: Option<&[ComponentValue]>,
+    compare_literal_tokens: bool,
     context: &mut ASFResolutionContext,
     recursion_depth: u32,
 ) -> ConditionEvaluation {
@@ -2805,7 +2833,14 @@ fn evaluate_named_style_feature(
             registry, syntax, &computed, query, context,
         ));
     }
-    ConditionEvaluation::Match(normalized_component_values_equal(trim_whitespace(&computed), query))
+    let computed = trim_whitespace(&computed);
+    ConditionEvaluation::Match(
+        if compare_literal_tokens && style_query_reads_literal_value(store, context.inheritance_store, name) {
+            literal_style_query_values_equal(computed, query)
+        } else {
+            normalized_component_values_equal(computed, query)
+        },
+    )
 }
 
 /// Evaluate a container query's style feature against a container's retained style: its
@@ -2832,14 +2867,16 @@ pub(crate) fn evaluate_retained_container_style_feature(
     };
     let registry = Some(registry);
     let result = match feature {
-        StyleFeature::Boolean(name) => evaluate_named_style_feature(store, registry, name, None, &mut context, 0),
+        StyleFeature::Boolean(name) => {
+            evaluate_named_style_feature(store, registry, name, None, false, &mut context, 0)
+        }
         // The value is computed with respect to the query container, as the property it is compared with was.
         StyleFeature::Plain { name, value, .. }
             if name.starts_with_ascii("--") && contains_arbitrary_substitution_function(value) =>
         {
             match substitute_tokens(store, registry, value.as_slice(), &mut context, 0) {
                 TokenResolution::Resolved(query) => {
-                    evaluate_named_style_feature(store, registry, name, Some(&query), &mut context, 0)
+                    evaluate_named_style_feature(store, registry, name, Some(&query), false, &mut context, 0)
                 }
                 // NB: A value that substitutes to nothing valid matches a property that holds nothing valid either.
                 TokenResolution::Invalid | TokenResolution::Cyclic => {
@@ -2853,7 +2890,7 @@ pub(crate) fn evaluate_retained_container_style_feature(
             }
         }
         StyleFeature::Plain { name, value, .. } => {
-            evaluate_named_style_feature(store, registry, name, Some(value), &mut context, 0)
+            evaluate_named_style_feature(store, registry, name, Some(value), true, &mut context, 0)
         }
         StyleFeature::Range { .. } => evaluate_style_range(store, registry, feature, &mut context, 0),
     };
@@ -4100,6 +4137,42 @@ mod tests {
 
     fn utf16(value: &str) -> Vec<u16> {
         value.encode_utf16().collect()
+    }
+
+    #[test]
+    fn style_queries_distinguish_inherited_literal_number_spelling() {
+        let name = Utf16FlyString::from_utf16(&utf16("--number"));
+        let store_with_value = |source: &str| {
+            let tokens = parse_substitution_values(source.as_bytes()).unwrap();
+            let value = crate::css::parser::value_parser::unresolved_value(&utf16(source), &tokens, Default::default());
+            CustomPropertyStore::child(
+                None,
+                vec![(
+                    name.raw_identity(),
+                    CustomPropertyEntry {
+                        name: name.clone(),
+                        value: RetainedStyleValueData::from_owned(value),
+                        important: false,
+                        declared: None,
+                    },
+                )],
+            )
+        };
+        let child = store_with_value("inherit");
+        let parent = store_with_value("1.0");
+        let mut context = ASFResolutionContext {
+            inheritance_store: Some(&parent),
+            ..Default::default()
+        };
+        let property = parse_substitution_values(b"--number".as_slice()).unwrap();
+        let property = property[0].ident_string().unwrap();
+        for (source, matches) in [(b"1".as_slice(), false), (b"1.0".as_slice(), true)] {
+            let query = parse_substitution_values(source).unwrap();
+            assert_eq!(
+                evaluate_named_style_feature(Some(&child), None, property, Some(&query), true, &mut context, 0),
+                ConditionEvaluation::Match(matches),
+            );
+        }
     }
 
     fn substitute_without_custom_properties(source: &str) -> TokenResolution {

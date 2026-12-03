@@ -147,6 +147,10 @@ impl ComponentValue {
         matches!(self.kind, ComponentKind::Token(ParserTokenKind::Whitespace))
     }
 
+    fn is_comment(&self) -> bool {
+        self.is_whitespace() && self.original_source_text.iter().next() == Some(u16::from(b'/'))
+    }
+
     pub(crate) fn is_comma(&self) -> bool {
         matches!(self.kind, ComponentKind::Token(ParserTokenKind::Comma))
     }
@@ -214,6 +218,91 @@ pub(crate) enum ComponentSerializationMode {
     Normalized,
     PreserveNumericSource,
     Retokenize,
+}
+
+pub(crate) fn literal_style_query_values_equal(first: &[ComponentValue], second: &[ComponentValue]) -> bool {
+    fn next_run<'a>(values: &mut &'a [ComponentValue]) -> Option<&'a [ComponentValue]> {
+        while let Some(value) = values.first() {
+            if !value.is_whitespace() {
+                let (token, rest) = values.split_at(1);
+                *values = rest;
+                return Some(token);
+            }
+            let end = values
+                .iter()
+                .position(|value| !value.is_whitespace())
+                .unwrap_or(values.len());
+            let (run, rest) = values.split_at(end);
+            *values = rest;
+            if run.iter().any(|value| !value.is_comment()) {
+                return Some(run);
+            }
+        }
+        None
+    }
+
+    let mut first = first;
+    let mut second = second;
+    loop {
+        let (first, second) = match (next_run(&mut first), next_run(&mut second)) {
+            (Some(left), Some(right)) if left[0].is_whitespace() && right[0].is_whitespace() => {
+                if !left
+                    .iter()
+                    .filter(|value| !value.is_comment())
+                    .flat_map(|value| value.original_source_text.iter())
+                    .eq(right
+                        .iter()
+                        .filter(|value| !value.is_comment())
+                        .flat_map(|value| value.original_source_text.iter()))
+                {
+                    return false;
+                }
+                continue;
+            }
+            (Some(first), Some(second)) => (&first[0], &second[0]),
+            (None, None) => return true,
+            _ => return false,
+        };
+        let equal = match (&first.kind, &second.kind) {
+            (ComponentKind::Token(left), ComponentKind::Token(right)) => {
+                if first.is_whitespace() || second.is_whitespace() {
+                    false
+                } else if is_numeric(first) && is_numeric(second) {
+                    match (first.original_source_text.len(), second.original_source_text.len()) {
+                        (0, 0) => left == right,
+                        (0, _) | (_, 0) => false,
+                        (left, right) => left == right && first.original_source_text == second.original_source_text,
+                    }
+                } else {
+                    left == right
+                }
+            }
+            (
+                ComponentKind::Function {
+                    name: left,
+                    values: left_values,
+                },
+                ComponentKind::Function {
+                    name: right,
+                    values: right_values,
+                },
+            ) => left == right && literal_style_query_values_equal(left_values, right_values),
+            (
+                ComponentKind::SimpleBlock {
+                    opening: left,
+                    values: left_values,
+                },
+                ComponentKind::SimpleBlock {
+                    opening: right,
+                    values: right_values,
+                },
+            ) => left == right && literal_style_query_values_equal(left_values, right_values),
+            _ => false,
+        };
+        if !equal {
+            return false;
+        }
+    }
 }
 
 fn is_numeric(value: &ComponentValue) -> bool {
@@ -800,6 +889,22 @@ mod tests {
         let blocks = parse("(12/**/0) [12/**/0]");
         assert_eq!(blocks[0].original_source_text.to_vec(), utf16("(12/**/0)").as_ref());
         assert_eq!(blocks[2].original_source_text.to_vec(), utf16("[12/**/0]").as_ref());
+    }
+
+    #[test]
+    fn compares_large_style_query_tokens_without_allocating() {
+        use super::literal_style_query_values_equal;
+        use crate::css::style::pipeline::allocation_count::count_allocations;
+
+        let source = format!("outer([1.00{}0])", " ".repeat(65536));
+        let first = parse(&source);
+        let second = parse(&source);
+        let different = parse(&source.replace("1.00", "1.0"));
+        let (matches, allocations) = count_allocations(|| {
+            literal_style_query_values_equal(&first, &second) && !literal_style_query_values_equal(&first, &different)
+        });
+        assert!(matches);
+        assert_eq!(allocations.everywhere, 0);
     }
 
     #[test]

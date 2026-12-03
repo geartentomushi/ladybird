@@ -1,0 +1,4 @@
+exact-number: match
+short-number: no match
+exact-spaces: match
+collapsed-spaces: no match
