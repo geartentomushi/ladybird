@@ -1,0 +1,17 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<style>
+    #number {
+        --number: 100.00;
+        width: if(style(--number: 100.00): 10px; else: 20px);
+        height: if(style(--number: 100): 10px; else: 20px);
+    }
+</style>
+<div id="number"></div>
+<script>
+    test(() => {
+        const style = getComputedStyle(document.getElementById("number"));
+        println(`exact spelling: ${style.width}`);
+        println(`short spelling: ${style.height}`);
+    });
+</script>

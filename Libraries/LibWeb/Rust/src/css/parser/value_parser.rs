@@ -6562,7 +6562,7 @@ pub(crate) fn parse_css_value_with_utf16_source(
     if collect_arbitrary_substitution_function_presence(values, &mut substitution_presence).is_err() {
         return ParseOutcome::Invalid;
     }
-    if property_id == property_id::CUSTOM {
+    if property_id == property_id::CUSTOM || substitution_presence.if_ {
         return parse_css_value_after_substitution_scan(context, property_id, values, source, substitution_presence);
     }
     if substitution_presence.has_any() {
