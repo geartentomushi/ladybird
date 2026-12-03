@@ -267,7 +267,7 @@ Status tags:
 
 ## CSSOM & Style Performance
 
-### [PR pending] — Preserve number spelling and spacing in unregistered style queries *(Active)*
+### [PR #91](https://github.com/geartentomushi/ladybird/pull/91) — Preserve number spelling and spacing in unregistered style queries *(Active)*
 - **Issue**: Style queries could match distinct unregistered custom-property values such as `100.00` and `100` or `a   b` and `a b`.
 - **Why it existed**: The equality check normalized numeric tokens and collapsed whitespace.
 - **Fix**: Preserve numeric spelling and internal whitespace when comparing unregistered values; keep typed comparison for registered properties.
