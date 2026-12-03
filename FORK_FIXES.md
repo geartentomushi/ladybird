@@ -307,6 +307,11 @@ Status tags:
 
 ## CSSOM & Style Performance
 
+### Reevaluate style queries that read container-relative lengths *(Active; PR pending)*
+- **Issue**: A style query such as `style(--length: 50cqi)` could miss a match on first layout or keep a stale match after a resize.
+- **Why it existed**: The evaluator resolved the length against a size container but did not mark the element being styled as a size-dependent reader.
+- **Fix**: Record the size dependency when a style query compares a container-relative length.
+
 ### Exclude SVG `foreignObject` from container size queries *(Active; PR pending)*
 - **Issue**: A size query could match the SVG dimensions of a `foreignObject`.
 - **Why it existed**: The container eligibility check treated the SVG box as a CSS layout containment box.

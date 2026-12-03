@@ -1,0 +1,39 @@
+<!doctype html>
+<script src="../include.js"></script>
+<style>
+    @property --length {
+        syntax: "<length>";
+        inherits: false;
+        initial-value: 0px;
+    }
+    #outer { container-type: inline-size; width: 200px; }
+    #container { width: 80px; --length: 100px; }
+    @container style(--length: 100px) {
+        #pixels { --match: yes; }
+    }
+    @container style(--length: 50cqi) {
+        #inline { --match: yes; }
+    }
+    @container style(--length: calc(25cqw + 50px)) {
+        #calc { --match: yes; }
+    }
+</style>
+<div id="outer">
+    <div id="container">
+        <div id="pixels"></div>
+        <div id="inline"></div>
+        <div id="calc"></div>
+    </div>
+</div>
+<script>
+    test(() => {
+        const outer = document.getElementById("outer");
+        const targets = ["pixels", "inline", "calc"].map(id => document.getElementById(id));
+        for (const width of [200, 300, 200]) {
+            if (outer.style.width || width !== 200)
+                outer.style.width = width + "px";
+            const matches = targets.map(target => getComputedStyle(target).getPropertyValue("--match") || "no");
+            println(width + "px: " + targets.map((target, i) => target.id + "=" + matches[i]).join(" / "));
+        }
+    });
+</script>
