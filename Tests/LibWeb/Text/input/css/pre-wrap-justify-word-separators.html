@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<style>
+    div { font: 20px/1 Ahem; width: 180px; text-align: justify; text-align-last: justify; }
+    #preserved { white-space: pre-wrap; }
+    #narrow { width: 100px; }
+</style>
+<div id="nonbreaking">XX&nbsp;XX XX</div>
+<div id="ordinary">XX XX XX</div>
+<div id="preserved">XX  XX   XX</div>
+<div id="narrow">XX&nbsp;XX XX</div>
+<script>
+    test(() => {
+        for (const id of ["nonbreaking", "ordinary", "preserved", "narrow"]) {
+            const box = document.getElementById(id);
+            const text = box.firstChild;
+            const range = document.createRange();
+            const offsets = [];
+            for (const match of text.data.matchAll(/XX/g)) {
+                range.setStart(text, match.index);
+                range.setEnd(text, match.index + 2);
+                const rect = range.getBoundingClientRect();
+                const origin = box.getBoundingClientRect();
+                offsets.push(`${rect.x - origin.x},${rect.y - origin.y}`);
+            }
+            println(`${id}: ${offsets.join(" ")}`);
+        }
+    });
+</script>

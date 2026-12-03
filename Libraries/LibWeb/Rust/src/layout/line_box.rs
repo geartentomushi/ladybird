@@ -114,6 +114,7 @@ pub(crate) struct LineBoxData {
     pub(crate) placed_inline_start: CssPixels,
     /// Preserved space separators at the visual line end that do not count for alignment or justification.
     pub(super) hanging_space_inline_size: CssPixels,
+    pub(super) hanging_space_fragments: Vec<usize>,
     pub(super) bidi_reordered: bool,
     pub(crate) record: inline_content::LineRecord,
 }
@@ -150,6 +151,7 @@ impl LineBoxData {
             ellipsis_fragment_inline_length_lost_on_left: fragment_inline_length_lost_on_left,
         });
         self.hanging_space_inline_size = CssPixels::default();
+        self.hanging_space_fragments.clear();
     }
 
     pub(crate) fn new(direction: u8, writing_mode: u8, start: super::fragmentation::LinePosition) -> Self {
@@ -164,6 +166,7 @@ impl LineBoxData {
             uses_last_line_alignment: None,
             placed_inline_start: CssPixels::default(),
             hanging_space_inline_size: CssPixels::default(),
+            hanging_space_fragments: Vec::new(),
             bidi_reordered: false,
             record: inline_content::LineRecord {
                 direction,
@@ -784,18 +787,24 @@ impl LineBoxData {
         &mut self,
         context: &inline_formatting_context::InlineFormattingContext<'_>,
         available_inline_size: AvailableSize,
+        justifies_line: bool,
     ) {
         self.hanging_space_inline_size = CssPixels::default();
+        self.hanging_space_fragments.clear();
         let preserves_wrapping_spaces = |fragment: &line_box_fragment::LineBoxFragmentData| {
             fragment.white_space_collapse == white_space_collapse::PRESERVE
                 && context.style(fragment.style_source).text_wrap_mode() == text_wrap_mode::WRAP
         };
+        let is_soft_wrapped_justified_line = justifies_line && self.has_break && !self.has_forced_break;
         if !self.visible_fragments().any(|fragment| {
             (matches!(
                 fragment.white_space_collapse,
                 white_space_collapse::COLLAPSE | white_space_collapse::PRESERVE_BREAKS
             ) || preserves_wrapping_spaces(fragment))
-                && fragment.trailing_whitespace.inline_size > fragment.trailing_whitespace.ascii_inline_size
+                && (fragment.trailing_whitespace.inline_size > fragment.trailing_whitespace.ascii_inline_size
+                    || is_soft_wrapped_justified_line
+                        && preserves_wrapping_spaces(fragment)
+                        && fragment.trailing_whitespace.ascii_inline_size > CssPixels::default())
         }) {
             return;
         }
@@ -808,7 +817,7 @@ impl LineBoxData {
         if !ends_on_left {
             indices.reverse();
         }
-        let mut conditional_inline_size = CssPixels::default();
+        let mut conditional_spaces = Vec::new();
         for index in indices {
             let fragment = &self.fragments[index];
             let left = fragment.inline_offset;
@@ -837,9 +846,12 @@ impl LineBoxData {
                 break;
             }
             if preserves_spaces && self.has_forced_break {
-                conditional_inline_size += whitespace.inline_size;
+                conditional_spaces.push((index, whitespace.inline_size));
             } else {
                 self.hanging_space_inline_size += whitespace.inline_size;
+                if whitespace.inline_size > CssPixels::default() {
+                    self.hanging_space_fragments.push(index);
+                }
             }
             if !is_all_whitespace {
                 break;
@@ -847,9 +859,18 @@ impl LineBoxData {
             edge = if ends_on_left { right } else { left };
         }
         if let AvailableSize::Definite(available) = available_inline_size {
-            let overflow = self.inline_length - self.hanging_space_inline_size - available;
-            self.hanging_space_inline_size += conditional_inline_size.min(overflow.max(CssPixels::default()));
+            let mut overflow = self.inline_length - self.hanging_space_inline_size - available;
+            for (index, size) in conditional_spaces {
+                if overflow <= CssPixels::default() {
+                    break;
+                }
+                let hanging = size.min(overflow);
+                self.hanging_space_inline_size += hanging;
+                self.hanging_space_fragments.push(index);
+                overflow -= hanging;
+            }
         }
+        self.hanging_space_fragments.sort_unstable();
     }
 
     pub(crate) fn trim_trailing_whitespace_before_block_ellipsis(&mut self) {

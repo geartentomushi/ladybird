@@ -327,6 +327,79 @@ impl LineBoxFragmentData {
         self.text() == [b' ' as u16]
     }
 
+    pub(super) fn justification_opportunities(&self, letter_spacing: impl FnOnce() -> f32) -> (usize, CssPixels) {
+        if self.is_justifiable_whitespace() {
+            return (1, self.inline_length);
+        }
+        let text = self.text();
+        let Some(glyphs) = self.glyphs.as_ref().filter(|_| text.contains(&0x00a0)) else {
+            return (0, CssPixels::default());
+        };
+        let upright_advance = glyphs
+            .is_upright
+            .then(|| glyphs.font.facts().pixel_size + letter_spacing());
+        glyphs
+            .glyphs
+            .placed()
+            .filter(|placed| Self::is_no_break_space_glyph(text, placed))
+            .fold((0, CssPixels::default()), |(count, advance), placed| {
+                (
+                    count + 1,
+                    advance + CssPixels::nearest_value_for_f32(upright_advance.unwrap_or(placed.glyph.advance)),
+                )
+            })
+    }
+
+    fn is_no_break_space_glyph(text: &[u16], placed: &libgfx_rust::text_layout::PlacedGlyph) -> bool {
+        placed.glyph.length_in_code_units() == 1 && text.get(placed.cluster_start as usize) == Some(&0x00a0)
+    }
+
+    pub(super) fn justify_spaces(
+        &mut self,
+        space_sizes: &mut impl Iterator<Item = CssPixels>,
+        letter_spacing: impl FnOnce() -> f32,
+    ) -> CssPixels {
+        if self.is_justifiable_whitespace() {
+            let space_inline_size = space_sizes.next().unwrap();
+            let diff = space_inline_size - self.inline_length;
+            self.inline_length = space_inline_size;
+            return diff;
+        }
+        let text = self.text();
+        if !text.contains(&0x00a0) {
+            return CssPixels::default();
+        }
+        let Some(glyphs) = &self.glyphs else {
+            return CssPixels::default();
+        };
+        let upright_advance = glyphs
+            .is_upright
+            .then(|| glyphs.font.facts().pixel_size + letter_spacing());
+        let mut adjusted = libgfx_rust::text_layout::GlyphBuffer::default();
+        let mut diff = CssPixels::default();
+        let mut changed = false;
+        for mut placed in glyphs.glyphs.placed() {
+            placed.x += diff.to_double() as f32;
+            if Self::is_no_break_space_glyph(text, &placed) {
+                let advance = upright_advance.unwrap_or(placed.glyph.advance);
+                let space_diff = space_sizes.next().unwrap() - CssPixels::nearest_value_for_f32(advance);
+                diff += space_diff;
+                changed |= space_diff != CssPixels::default();
+                if !glyphs.is_upright {
+                    placed.glyph.advance += space_diff.to_double() as f32;
+                }
+            }
+            adjusted.push_placed(placed);
+        }
+        if changed {
+            let glyphs = self.glyphs.as_mut().unwrap();
+            glyphs.glyphs = adjusted;
+            glyphs.width += diff.to_double() as f32;
+            self.inline_length += diff;
+        }
+        diff
+    }
+
     /// L1 can give a fragment of trailing whitespace the opposite direction from its shaping run.
     pub(super) fn set_bidi_whitespace_direction(&mut self, direction: u8) {
         let width = self.inline_length.to_double() as f32;
@@ -365,6 +438,29 @@ impl LineBoxFragmentData {
             GLYPH_TEXT_TYPE_LTR => direction::LTR,
             GLYPH_TEXT_TYPE_RTL => direction::RTL,
             _ => panic!("invalid glyph text type"),
+        }
+    }
+
+    pub(super) fn append_hyphen(&mut self, run: &ItemGlyphRun<'_>, inline_size: CssPixels, text_offset: usize) {
+        let puts_hyphen_first = self.direction == direction::RTL && run.text_type == GLYPH_TEXT_TYPE_RTL;
+        self.append_glyph_run(run, inline_size, text_offset);
+        let glyphs = self.glyphs.as_mut().unwrap();
+        glyphs.width += run.width;
+        if puts_hyphen_first {
+            // Justification walks the glyphs in placement order. The hyphen is at the left edge.
+            let prefix_len = glyphs.glyphs.len() - run.glyphs.len();
+            let mut reordered = libgfx_rust::text_layout::GlyphBuffer::default();
+            reordered.reserve(glyphs.glyphs.len());
+            for glyph in glyphs
+                .glyphs
+                .placed()
+                .skip(prefix_len)
+                .chain(glyphs.glyphs.placed().take(prefix_len))
+            {
+                reordered.push_placed(glyph);
+            }
+            glyphs.glyphs = reordered;
+            glyphs.derived_placements_end = None;
         }
     }
 

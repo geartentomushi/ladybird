@@ -1841,7 +1841,7 @@ impl<'builder, 'context> LineBuilder<'builder, 'context> {
             }
         }
         let fragment = &mut line.fragments[fragment_index];
-        fragment.append_glyph_run(
+        fragment.append_hyphen(
             &line_box_fragment::ItemGlyphRun {
                 glyphs: std::borrow::Cow::Borrowed(&hyphen.glyphs),
                 font: &font,
@@ -1852,9 +1852,6 @@ impl<'builder, 'context> LineBuilder<'builder, 'context> {
             inline_size,
             soft_hyphen_offset,
         );
-        if let Some(glyphs) = fragment.glyphs.as_mut() {
-            glyphs.width += hyphen.width;
-        }
         line.inline_length += inline_size;
     }
 
@@ -1932,8 +1929,13 @@ impl<'builder, 'context> LineBuilder<'builder, 'context> {
                 .trim_trailing_whitespace_with_overflow(collapse_overflow);
         }
         self.line_mut(line_index).reorder_bidi_fragments(self.context());
-        self.line_mut(line_index)
-            .measure_hanging_spaces(self.context(), self.available_inline_size_for_current_line);
+        let uses_last_line_alignment = !has_immediate_continuation || self.line(line_index).has_forced_break;
+        let text_align = line_text_align(containing_style, uses_last_line_alignment);
+        self.line_mut(line_index).measure_hanging_spaces(
+            self.context(),
+            self.available_inline_size_for_current_line,
+            text_align == text_align::JUSTIFY,
+        );
 
         let current_line_block_size = if self.line(line_index).inline_length_before_block_ellipsis.is_some() {
             self.line(line_index)
@@ -1977,9 +1979,7 @@ impl<'builder, 'context> LineBuilder<'builder, 'context> {
         let start_inline_offset = self
             .context()
             .leftmost_inline_offset_at(self.current_block_offset, fitted_height);
-        let uses_last_line_alignment = !has_immediate_continuation || self.line(line_index).has_forced_break;
         self.line_mut(line_index).uses_last_line_alignment = Some(uses_last_line_alignment);
-        let text_align = line_text_align(containing_style, uses_last_line_alignment);
         // NB: A line's direction is its block's, unless unicode-bidi: plaintext gave the line the direction of its own
         //     first strong character, and start and end are that direction's edges.
         let line_direction = self.line(line_index).direction;

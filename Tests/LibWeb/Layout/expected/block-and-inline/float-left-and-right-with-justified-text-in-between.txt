@@ -7,13 +7,13 @@ Viewport <#document> at [0,0] [0+0+0 800 0+0+0] [0+0+0 600 0+0+0] [BFC] children
           " "
       frag 2 from TextNode start: 7, length: 5, rect: [630.25,10 56.625x20] baseline: 16
           "ipsum"
-      frag 3 from TextNode start: 12, length: 1, rect: [686.875,10 12.53125x20] baseline: 16
+      frag 3 from TextNode start: 12, length: 1, rect: [686.875,10 12.546875x20] baseline: 16
           " "
-      frag 4 from TextNode start: 13, length: 5, rect: [699.40625,10 52.0625x20] baseline: 16
+      frag 4 from TextNode start: 13, length: 5, rect: [699.421875,10 52.0625x20] baseline: 16
           "dolor"
-      frag 5 from TextNode start: 18, length: 1, rect: [751.46875,10 12.53125x20] baseline: 16
+      frag 5 from TextNode start: 18, length: 1, rect: [751.484375,10 12.546875x20] baseline: 16
           " "
-      frag 6 from TextNode start: 19, length: 3, rect: [764,10 25.96875x20] baseline: 16
+      frag 6 from TextNode start: 19, length: 3, rect: [764.03125,10 25.96875x20] baseline: 16
           "sit"
       frag 7 from TextNode start: 23, length: 5, rect: [554,30 52.734375x20] baseline: 16
           "amet,"
@@ -39,9 +39,9 @@ Viewport <#document> at [0,0] [0+0+0 800 0+0+0] [0+0+0 600 0+0+0] [BFC] children
           " "
       frag 18 from TextNode start: 81, length: 7, rect: [665.703125,90 73.875x20] baseline: 16
           "mauris,"
-      frag 19 from TextNode start: 88, length: 1, rect: [739.578125,90 29.625x20] baseline: 16
+      frag 19 from TextNode start: 88, length: 1, rect: [739.578125,90 29.640625x20] baseline: 16
           " "
-      frag 20 from TextNode start: 89, length: 2, rect: [769.203125,90 20.78125x20] baseline: 16
+      frag 20 from TextNode start: 89, length: 2, rect: [769.21875,90 20.78125x20] baseline: 16
           "ut"
       frag 21 from TextNode start: 92, length: 9, rect: [554,110 101.3125x20] baseline: 16
           "elementum"
@@ -53,9 +53,9 @@ Viewport <#document> at [0,0] [0+0+0 800 0+0+0] [0+0+0 600 0+0+0] [BFC] children
           " "
       frag 25 from TextNode start: 106, length: 5, rect: [702.546875,110 56.234375x20] baseline: 16
           "Morbi"
-      frag 26 from TextNode start: 111, length: 1, rect: [758.78125,110 10.421875x20] baseline: 16
+      frag 26 from TextNode start: 111, length: 1, rect: [758.78125,110 10.4375x20] baseline: 16
           " "
-      frag 27 from TextNode start: 112, length: 2, rect: [769.203125,110 20.78125x20] baseline: 16
+      frag 27 from TextNode start: 112, length: 2, rect: [769.21875,110 20.78125x20] baseline: 16
           "ut"
       frag 28 from TextNode start: 115, length: 8, rect: [554,130 78.78125x20] baseline: 16
           "vehicula"
@@ -73,9 +73,9 @@ Viewport <#document> at [0,0] [0+0+0 800 0+0+0] [0+0+0 600 0+0+0] [BFC] children
           " "
       frag 35 from TextNode start: 145, length: 6, rect: [647.765625,150 61.890625x20] baseline: 16
           "augue."
-      frag 36 from TextNode start: 151, length: 1, rect: [709.65625,150 11.6875x20] baseline: 16
+      frag 36 from TextNode start: 151, length: 1, rect: [709.65625,150 11.703125x20] baseline: 16
           " "
-      frag 37 from TextNode start: 152, length: 7, rect: [721.34375,150 68.640625x20] baseline: 16
+      frag 37 from TextNode start: 152, length: 7, rect: [721.359375,150 68.640625x20] baseline: 16
           "Integer"
       frag 38 from TextNode start: 160, length: 6, rect: [554,170 70.296875x20] baseline: 16
           "rutrum"
@@ -87,9 +87,9 @@ Viewport <#document> at [0,0] [0+0+0 800 0+0+0] [0+0+0 600 0+0+0] [BFC] children
           " "
       frag 42 from TextNode start: 172, length: 4, rect: [701.40625,170 39.84375x20] baseline: 16
           "eget"
-      frag 43 from TextNode start: 176, length: 1, rect: [741.25,170 21x20] baseline: 16
+      frag 43 from TextNode start: 176, length: 1, rect: [741.25,170 21.015625x20] baseline: 16
           " "
-      frag 44 from TextNode start: 177, length: 3, rect: [762.25,170 27.734375x20] baseline: 16
+      frag 44 from TextNode start: 177, length: 3, rect: [762.265625,170 27.734375x20] baseline: 16
           "dui"
       frag 45 from TextNode start: 181, length: 7, rect: [554,190 68.984375x20] baseline: 16
           "dictum,"
@@ -107,9 +107,9 @@ Viewport <#document> at [0,0] [0+0+0 800 0+0+0] [0+0+0 600 0+0+0] [BFC] children
           " "
       frag 52 from TextNode start: 206, length: 10, rect: [333.75,212 93.65625x20] baseline: 16
           "tristique."
-      frag 53 from TextNode start: 216, length: 1, rect: [427.40625,212 37.875x20] baseline: 16
+      frag 53 from TextNode start: 216, length: 1, rect: [427.40625,212 37.890625x20] baseline: 16
           " "
-      frag 54 from TextNode start: 217, length: 2, rect: [465.28125,212 22.703125x20] baseline: 16
+      frag 54 from TextNode start: 217, length: 2, rect: [465.296875,212 22.703125x20] baseline: 16
           "Ut"
       frag 55 from TextNode start: 220, length: 8, rect: [252,232 80.046875x20] baseline: 16
           "lobortis"
@@ -117,9 +117,9 @@ Viewport <#document> at [0,0] [0+0+0 800 0+0+0] [0+0+0 600 0+0+0] [BFC] children
           " "
       frag 57 from TextNode start: 229, length: 5, rect: [362.375,232 55.4375x20] baseline: 16
           "lorem"
-      frag 58 from TextNode start: 234, length: 1, rect: [417.8125,232 30.328125x20] baseline: 16
+      frag 58 from TextNode start: 234, length: 1, rect: [417.8125,232 30.34375x20] baseline: 16
           " "
-      frag 59 from TextNode start: 235, length: 4, rect: [448.140625,232 39.84375x20] baseline: 16
+      frag 59 from TextNode start: 235, length: 4, rect: [448.15625,232 39.84375x20] baseline: 16
           "eget"
       frag 60 from TextNode start: 240, length: 3, rect: [252,252 31.171875x20] baseline: 16
           "est"
@@ -137,9 +137,9 @@ Viewport <#document> at [0,0] [0+0+0 800 0+0+0] [0+0+0 600 0+0+0] [BFC] children
           " "
       frag 67 from TextNode start: 271, length: 7, rect: [337.03125,272 71.359375x20] baseline: 16
           "laoreet"
-      frag 68 from TextNode start: 278, length: 1, rect: [408.390625,272 16.390625x20] baseline: 16
+      frag 68 from TextNode start: 278, length: 1, rect: [408.390625,272 16.40625x20] baseline: 16
           " "
-      frag 69 from TextNode start: 279, length: 7, rect: [424.78125,272 63.203125x20] baseline: 16
+      frag 69 from TextNode start: 279, length: 7, rect: [424.796875,272 63.203125x20] baseline: 16
           "lacinia"
       frag 70 from TextNode start: 287, length: 4, rect: [252,292 43.1875x20] baseline: 16
           "ante"
@@ -157,9 +157,9 @@ Viewport <#document> at [0,0] [0+0+0 800 0+0+0] [0+0+0 600 0+0+0] [BFC] children
           " "
       frag 77 from TextNode start: 316, length: 1, rect: [351.734375,312 11.6875x20] baseline: 16
           "a"
-      frag 78 from TextNode start: 317, length: 1, rect: [363.421875,312 38.828125x20] baseline: 16
+      frag 78 from TextNode start: 317, length: 1, rect: [363.421875,312 38.84375x20] baseline: 16
           " "
-      frag 79 from TextNode start: 318, length: 9, rect: [402.25,312 85.734375x20] baseline: 16
+      frag 79 from TextNode start: 318, length: 9, rect: [402.265625,312 85.734375x20] baseline: 16
           "tincidunt"
       frag 80 from TextNode start: 328, length: 5, rect: [252,332 48.625x20] baseline: 16
           "ante."
@@ -171,9 +171,9 @@ Viewport <#document> at [0,0] [0+0+0 800 0+0+0] [0+0+0 600 0+0+0] [BFC] children
           " "
       frag 84 from TextNode start: 344, length: 1, rect: [418.65625,332 11.6875x20] baseline: 16
           "a"
-      frag 85 from TextNode start: 345, length: 1, rect: [430.34375,332 11.609375x20] baseline: 16
+      frag 85 from TextNode start: 345, length: 1, rect: [430.34375,332 11.625x20] baseline: 16
           " "
-      frag 86 from TextNode start: 346, length: 4, rect: [441.953125,332 46.03125x20] baseline: 16
+      frag 86 from TextNode start: 346, length: 4, rect: [441.96875,332 46.03125x20] baseline: 16
           "arcu"
       frag 87 from TextNode start: 351, length: 7, rect: [252,352 70.5625x20] baseline: 16
           "tortor."
