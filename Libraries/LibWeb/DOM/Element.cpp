@@ -5473,7 +5473,7 @@ void Element::determine_proximity_to_the_viewport(Layout::BegunRead const& read)
     // viewport soon. A margin of 50% is suggested as a reasonable default.
     viewport_rect.inflate(viewport_rect.width() / 2, viewport_rect.height() / 2);
     auto mapping = Painting::viewport_mapping(document());
-    auto visible_rect = Painting::bounding_client_rect(*layout_node, mapping);
+    auto visible_rect = Painting::content_visibility_proximity_rect(*layout_node, mapping);
     auto edge_inclusive_intersects = [](CSSPixelRect const& a, CSSPixelRect const& b) {
         return a.left() <= b.right() && b.left() <= a.right()
             && a.top() <= b.bottom() && b.top() <= a.bottom();

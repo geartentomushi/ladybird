@@ -688,6 +688,13 @@ CSSPixelRect bounding_client_rect(Layout::Node const& node, Layout::RustFFI::Ffi
     return rect;
 }
 
+CSSPixelRect content_visibility_proximity_rect(Layout::Node const& node, Layout::RustFFI::FfiViewportMapping const& viewport_mapping)
+{
+    CSSPixelRect rect;
+    Layout::RustFFI::layout_script_content_visibility_proximity_rect(node.document_host(), committed_row_slot(node), viewport_mapping, &rect);
+    return rect;
+}
+
 CSSPixelPoint offset_to_viewport_ignoring_transforms(Layout::Node const& node)
 {
     CSSPixelPoint offset;

@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html class="reftest-wait">
+<title>Content can paint inside the overflow clip margin of an offscreen auto box</title>
+<link rel="match" href="../../../expected/css/overflow/content-visibility-auto-overflow-clip-margin-ref.html">
+<style>
+    body {
+        margin: 0;
+        height: 500vh;
+    }
+    .container {
+        position: absolute;
+        width: 50px;
+        height: 50px;
+        content-visibility: auto;
+        overflow-clip-margin: 400vh;
+    }
+    .overflow {
+        position: absolute;
+        top: 300vh;
+        width: 50px;
+        height: 100vh;
+        background: green;
+    }
+</style>
+<div class="container"><div class="overflow"></div></div>
+<script>
+    scrollTo(0, 3 * innerHeight);
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+        document.documentElement.classList.remove("reftest-wait");
+    }));
+</script>
