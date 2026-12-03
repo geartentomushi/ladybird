@@ -189,22 +189,18 @@ enum class FontFamilySource : u8 {
     SystemOnly,
 };
 
-static RefPtr<Gfx::FontCascadeListBuilder> font_matching_algorithm(FontFaceSnapshot const& snapshot, Utf16FlyString const& family_name, int weight, Percentage const& font_width, int slope, FontFaceSize size, Gfx::FontVariationSettings const& variations, ExplicitVariationAxes explicit_axes, Gfx::ShapeFeatures const& shape_features, Gfx::FontSynthesisRequest const& synthesis_request, FontFamilySource source)
+static RefPtr<Gfx::FontCascadeListBuilder> font_matching_algorithm(FontFaceSnapshot const& snapshot, Utf16FlyString const& family_name, FontFaceSnapshot::Family const* author_family, int weight, Percentage const& font_width, int slope, FontFaceSize size, Gfx::FontVariationSettings const& variations, ExplicitVariationAxes explicit_axes, Gfx::ShapeFeatures const& shape_features, Gfx::FontSynthesisRequest const& synthesis_request, FontFamilySource source)
 {
     // If a font family match occurs, the user agent assembles the set of font faces in that family and then
     // narrows the set to a single face using other font properties in the order given below.
     Vector<MatchingFontCandidate> matching_family_fonts;
-    bool has_author_family = false;
-    if (source != FontFamilySource::SystemOnly) {
-        for (auto const& [key, faces] : snapshot.table()) {
-            if (!key.family_name.equals_ignoring_ascii_case(family_name))
-                continue;
-            has_author_family = true;
-            if (any_of(faces, [](auto const& face) { return !face.is_unusable; }))
-                matching_family_fonts.empend(key);
+    if (author_family) {
+        for (auto const* key : author_family->face_keys) {
+            if (any_of(*snapshot.faces(*key), [](auto const& face) { return !face.is_unusable; }))
+                matching_family_fonts.empend(*key);
         }
     }
-    if (!has_author_family && source != FontFamilySource::AuthorOnly) {
+    if (!author_family && source != FontFamilySource::AuthorOnly) {
         Gfx::FontDatabase::the().for_each_typeface_with_family_name(font_family_name_for_platform(family_name), [&](Gfx::Typeface const& typeface) {
             auto width = font_width_percentage_from_bucket(typeface.width());
             matching_family_fonts.append({
@@ -422,9 +418,10 @@ NonnullRefPtr<Gfx::FontCascadeList const> resolve_font_cascade(FontFaceSnapshot 
 
     auto find_font = [&](Utf16FlyString const& family, FontFamilySource source = FontFamilySource::AuthorAndSystem) -> RefPtr<Gfx::FontCascadeListBuilder> {
         auto const shape_features = shape_features_for(key, &font_feature_values_for_family(family));
+        auto const* author_family = source == FontFamilySource::AuthorAndSystem ? snapshot.family(family) : nullptr;
 
         // An exact key is not necessarily the only match when a width range can also contain the requested width.
-        if (source == FontFamilySource::AuthorAndSystem && !snapshot.has_width_ranges()) {
+        if (author_family && !author_family->has_width_ranges) {
             MatchingFontCandidate exact {
                 .key = {
                     .family_name = family,
@@ -441,8 +438,8 @@ NonnullRefPtr<Gfx::FontCascadeList const> resolve_font_cascade(FontFaceSnapshot 
         // Layout tests render system-ui with the test font, as every other platform does, so their dumps match.
         auto platform_family = font_family_name_for_platform(family);
         if (auto system_ui_font_kind = macos_system_ui_font_kind_from_family_name(platform_family.bytes_as_string_view()); system_ui_font_kind.has_value() && !Platform::FontPlugin::the().is_layout_test_mode()) {
-            if (source == FontFamilySource::AuthorAndSystem) {
-                if (auto author_font = font_matching_algorithm(snapshot, family, weight, font_width, slope, face_size, variation, explicit_axes, shape_features, synthesis_request, FontFamilySource::AuthorOnly))
+            if (author_family) {
+                if (auto author_font = font_matching_algorithm(snapshot, family, author_family, weight, font_width, slope, face_size, variation, explicit_axes, shape_features, synthesis_request, FontFamilySource::AuthorOnly))
                     return author_font;
             }
             if (auto system_font = find_macos_system_ui_font(system_ui_font_kind.value(), family))
@@ -450,7 +447,7 @@ NonnullRefPtr<Gfx::FontCascadeList const> resolve_font_cascade(FontFaceSnapshot 
         }
 #endif
 
-        if (auto found_font = font_matching_algorithm(snapshot, family, weight, font_width, slope, face_size, variation, explicit_axes, shape_features, synthesis_request, source); found_font && !found_font->is_empty())
+        if (auto found_font = font_matching_algorithm(snapshot, family, author_family, weight, font_width, slope, face_size, variation, explicit_axes, shape_features, synthesis_request, source); found_font && !found_font->is_empty())
             return found_font;
 
         return {};

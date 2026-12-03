@@ -72,13 +72,21 @@ public:
     // Each key of the table and the faces registered under it, in order.
     using Table = OrderedHashMap<FontFaceKey, Vector<Face>>;
 
-    static NonnullRefPtr<FontFaceSnapshot> create(u64 generation, Table table, NonnullRefPtr<FontFeatureValuesByScope const> font_feature_values, bool has_width_ranges) { return adopt_ref(*new FontFaceSnapshot(generation, move(table), move(font_feature_values), has_width_ranges)); }
+    struct Family {
+        Vector<FontFaceKey const*> face_keys;
+        bool has_width_ranges { false };
+    };
+
+    static NonnullRefPtr<FontFaceSnapshot> create(u64 generation, Table table, NonnullRefPtr<FontFeatureValuesByScope const> font_feature_values) { return adopt_ref(*new FontFaceSnapshot(generation, move(table), move(font_feature_values))); }
 
     [[nodiscard]] u64 generation() const { return m_generation; }
-    [[nodiscard]] bool has_width_ranges() const { return m_has_width_ranges; }
 
-    // In the order the live table iterates them, which is the order font matching meets them in.
-    [[nodiscard]] Table const& table() const { return m_table; }
+    [[nodiscard]] Family const* family(Utf16FlyString const& name) const
+    {
+        auto it = m_families.find(name);
+        return it == m_families.end() ? nullptr : &it->value;
+    }
+
     [[nodiscard]] Vector<Face> const* faces(FontFaceKey const& key) const
     {
         auto it = m_table.find(key);
@@ -100,18 +108,27 @@ public:
     [[nodiscard]] ReadonlySpan<TreeScopeID> font_feature_values_shadow_scopes() const { return m_font_feature_values->shadow_scopes; }
 
 private:
-    FontFaceSnapshot(u64 generation, Table table, NonnullRefPtr<FontFeatureValuesByScope const> font_feature_values, bool has_width_ranges)
+    struct FamilyNameTraits : public Traits<Utf16FlyString> {
+        static unsigned hash(Utf16FlyString const& name) { return name.ascii_case_insensitive_hash(); }
+        static bool equals(Utf16FlyString const& a, Utf16FlyString const& b) { return a.equals_ignoring_ascii_case(b); }
+    };
+
+    FontFaceSnapshot(u64 generation, Table table, NonnullRefPtr<FontFeatureValuesByScope const> font_feature_values)
         : m_generation(generation)
         , m_table(move(table))
         , m_font_feature_values(move(font_feature_values))
-        , m_has_width_ranges(has_width_ranges)
     {
+        for (auto const& entry : m_table) {
+            auto& family = m_families.ensure(entry.key.family_name);
+            family.face_keys.append(&entry.key);
+            family.has_width_ranges |= entry.key.width.min != entry.key.width.max;
+        }
     }
 
     u64 m_generation { 0 };
-    Table m_table;
+    Table const m_table;
+    HashMap<Utf16FlyString, Family, FamilyNameTraits> m_families;
     NonnullRefPtr<FontFeatureValuesByScope const> m_font_feature_values;
-    bool m_has_width_ranges { false };
 };
 
 }
