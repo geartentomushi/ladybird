@@ -30,6 +30,13 @@
 
         const radial = shape("repeating-radial-gradient(circle 10px at top left, black 0px 5px, transparent 5px 40px)", 60);
         println(`Radial beyond 100%: ${offset(radial)}`);
+        const ring = shape("repeating-radial-gradient(circle 100px at top center, transparent 0px 60px, black 60px 80px, transparent 80px 200px)");
+        ring.float.style.height = "100px";
+        ring.section.insertBefore(document.createElement("br"), ring.section.lastChild);
+        ring.section.insertBefore(document.createElement("b"), ring.section.querySelector("br"));
+        const [holeLine, ringLine] = ring.section.querySelectorAll("b");
+        const ringLeft = ring.section.getBoundingClientRect().left;
+        println(`Clipped radial ring: ${holeLine.getBoundingClientRect().left - ringLeft}, ${ringLine.getBoundingClientRect().left - ringLeft}`);
         const conic = shape("repeating-conic-gradient(at top center, black 0deg 90deg, transparent 90deg 180deg)");
         println(`Conic repeated sector: ${offset(conic)}`);
 

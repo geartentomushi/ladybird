@@ -2,6 +2,7 @@ Linear subpixel edge: 70.25
 Linear with margin: 73.25
 Linear threshold: 90
 Radial beyond 100%: 45
+Clipped radial ring: 0, 100
 Conic repeated sector: 50
 Zero period below threshold: 0
 Zero period above threshold: 100

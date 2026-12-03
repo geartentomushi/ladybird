@@ -684,94 +684,136 @@ fn path_point([x, y]: [f64; 2]) -> libgfx_rust::FloatPoint {
 }
 
 fn append_radial_band(path: &mut Path, center: [f64; 2], radii: [f64; 2], corners: &[[f64; 2]; 4], from: f64, to: f64) {
-    append_clipped_ellipse(path, center, radii.map(|r| r * to), corners, false);
+    let mut edges = Vec::new();
+    let outer = append_clipped_ellipse_arcs(&mut edges, center, radii.map(|r| r * to), corners[2], false);
+    let mut inner = Vec::new();
     if from > 0.0 {
-        append_clipped_ellipse(path, center, radii.map(|r| r * from), corners, true);
+        inner = append_clipped_ellipse_arcs(&mut edges, center, radii.map(|r| r * from), corners[2], true);
+    }
+
+    let radius_at = |[x, y]: [f64; 2]| ak::math::hypot((x - center[0]) / radii[0], (y - center[1]) / radii[1]);
+    for side in 0..4 {
+        let start = corners[side];
+        let end = corners[(side + 1) % 4];
+        let axis = side % 2;
+        let fixed = 1 - axis;
+        let mut points = vec![start, end];
+        points.extend(outer.iter().chain(&inner).copied().filter(|p| p[fixed] == start[fixed]));
+        points.sort_by(|a, b| a[axis].total_cmp(&b[axis]));
+        points.dedup();
+        if start[axis] > end[axis] {
+            points.reverse();
+        }
+        for pair in points.windows(2) {
+            let radius = radius_at(std::array::from_fn(|i| pair[0][i].midpoint(pair[1][i])));
+            if from <= radius && radius <= to {
+                edges.push(RadialBandEdge {
+                    start: pair[0],
+                    end: pair[1],
+                    arc: None,
+                });
+            }
+        }
+    }
+
+    while let Some(mut edge) = edges.pop() {
+        let start = edge.start;
+        let mut contour = Vec::new();
+        let closed = loop {
+            let end = edge.end;
+            contour.push(edge);
+            if end == start {
+                break true;
+            }
+            let Some(next) = edges.iter().position(|next| next.start == end) else {
+                break false;
+            };
+            edge = edges.swap_remove(next);
+        };
+        if closed {
+            path.move_to(path_point(start));
+            for edge in contour {
+                if let Some((radii, sweep)) = edge.arc {
+                    path.elliptical_arc_to(path_point(edge.end), radii, 0.0, false, sweep);
+                } else {
+                    path.line_to(path_point(edge.end));
+                }
+            }
+            path.close();
+        }
     }
 }
 
-fn append_clipped_ellipse(
-    path: &mut Path,
+struct RadialBandEdge {
+    start: [f64; 2],
+    end: [f64; 2],
+    arc: Option<(libgfx_rust::FloatSize, bool)>,
+}
+
+fn append_clipped_ellipse_arcs(
+    edges: &mut Vec<RadialBandEdge>,
     [cx, cy]: [f64; 2],
     [rx, ry]: [f64; 2],
-    corners: &[[f64; 2]; 4],
+    [width, height]: [f64; 2],
     reverse: bool,
-) {
-    let [width, height] = corners[2];
+) -> Vec<[f64; 2]> {
     let inside_box = |[x, y]: [f64; 2]| x >= 0.0 && x <= width && y >= 0.0 && y <= height;
     let angle = |[x, y]: [f64; 2]| ak::math::atan2((y - cy) / ry, (x - cx) / rx);
-    let mut vertices = Vec::new();
-    for &point @ [x, y] in corners {
-        if ak::math::hypot((x - cx) / rx, (y - cy) / ry) <= 1.0 {
-            vertices.push((angle(point), point, false));
-        }
-    }
-    let mut on_ellipse = |point| {
+    let mut intersections = Vec::new();
+    let mut intersection = |point| {
         if inside_box(point) {
-            vertices.push((angle(point), point, true));
+            intersections.push(point);
         }
     };
     for x in [0.0, width] {
         let u = (x - cx) / rx;
         if u.abs() <= 1.0 {
             let d = ry * (1.0 - u * u).sqrt();
-            on_ellipse([x, cy - d]);
-            on_ellipse([x, cy + d]);
+            intersection([x, cy - d]);
+            intersection([x, cy + d]);
         }
     }
     for y in [0.0, height] {
         let v = (y - cy) / ry;
         if v.abs() <= 1.0 {
             let d = rx * (1.0 - v * v).sqrt();
-            on_ellipse([cx - d, y]);
-            on_ellipse([cx + d, y]);
+            intersection([cx - d, y]);
+            intersection([cx + d, y]);
         }
     }
-    for point in [[cx + rx, cy], [cx, cy + ry], [cx - rx, cy], [cx, cy - ry]] {
-        on_ellipse(point);
+    let mut vertices: Vec<_> = intersections.iter().map(|&point| (angle(point), point)).collect();
+    vertices.extend([
+        (0.0, [cx + rx, cy]),
+        (std::f64::consts::FRAC_PI_2, [cx, cy + ry]),
+        (std::f64::consts::PI, [cx - rx, cy]),
+        (-std::f64::consts::FRAC_PI_2, [cx, cy - ry]),
+    ]);
+    for vertex in &mut vertices {
+        if vertex.0 == -std::f64::consts::PI {
+            vertex.0 = std::f64::consts::PI;
+        }
     }
-    if vertices.len() < 2 {
-        return;
-    }
-    let midpoint: [f64; 2] =
-        std::array::from_fn(|i| vertices.iter().map(|(_, point, _)| point[i]).sum::<f64>() / vertices.len() as f64);
-    let around_midpoint = |[x, y]: [f64; 2]| ak::math::atan2(y - midpoint[1], x - midpoint[0]);
-    vertices.sort_by(|a, b| {
-        around_midpoint(a.1)
-            .total_cmp(&around_midpoint(b.1))
-            .then_with(|| b.2.cmp(&a.2))
-    });
+    vertices.sort_by(|a, b| a.0.total_cmp(&b.0));
     vertices.dedup_by(|a, b| a.1 == b.1);
-    if reverse {
-        vertices.reverse();
-    }
-    path.move_to(path_point(vertices[0].1));
     let radii = libgfx_rust::FloatSize {
         width: rx as f32,
         height: ry as f32,
     };
     for index in 0..vertices.len() {
-        let (a, _, arc_start) = vertices[index];
-        let (b, end, arc_end) = vertices[(index + 1) % vertices.len()];
-        let delta = if reverse {
-            -((a - b).rem_euclid(std::f64::consts::TAU))
-        } else {
-            (b - a).rem_euclid(std::f64::consts::TAU)
-        };
+        let (a, start) = vertices[index];
+        let (b, end) = vertices[(index + 1) % vertices.len()];
+        let delta = (b - a).rem_euclid(std::f64::consts::TAU);
         let (sin, cos) = ak::math::sincos(a + delta * 0.5);
-        if arc_start && arc_end && inside_box([cx + rx * cos, cy + ry * sin]) {
-            path.elliptical_arc_to(
-                path_point(end),
-                radii,
-                0.0,
-                delta.abs() > std::f64::consts::PI,
-                !reverse,
-            );
-        } else {
-            path.line_to(path_point(end));
+        if delta > 0.0 && inside_box([cx + rx * cos, cy + ry * sin]) {
+            let (start, end) = if reverse { (end, start) } else { (start, end) };
+            edges.push(RadialBandEdge {
+                start,
+                end,
+                arc: Some((radii, !reverse)),
+            });
         }
     }
-    path.close();
+    intersections
 }
 
 fn clip_gradient_band(
