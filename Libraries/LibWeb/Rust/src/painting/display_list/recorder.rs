@@ -1129,12 +1129,13 @@ impl DisplayListRecorder {
             compositing_and_blending_operator,
             repeat,
         };
-        let transform = group.repeated_tile_placement.filter(|transform| !transform.is_identity());
+        let transform = group
+            .repeated_tile_placement
+            .filter(|transform| !transform.is_identity());
         let clip = match transform {
-            Some(transform) => crate::painting::record::svg_resources::transformed_float_rect_clip(
-                transform,
-                clip_rect.to_float(),
-            ),
+            Some(transform) => {
+                crate::painting::record::svg_resources::transformed_float_rect_clip(transform, clip_rect.to_float())
+            }
             None => PendingInlineClip::intersecting_device_rect(clip_rect),
         };
         self.builder
