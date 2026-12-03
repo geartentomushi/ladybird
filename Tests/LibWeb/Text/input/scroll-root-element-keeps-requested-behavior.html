@@ -7,9 +7,8 @@
 <script src="include.js"></script>
 <script>
     // A script scroll of the root element keeps the behavior it asks for, whatever the root's scroll-behavior is.
-    asyncTest(async done => {
+    promiseTest(async () => {
         const root = document.documentElement;
-        const frames = async count => { for (let i = 0; i < count; ++i) await new Promise(r => requestAnimationFrame(r)); };
 
         root.scroll({ left: 300, top: 400, behavior: "instant" });
         println(`scroll: ${root.scrollLeft},${root.scrollTop}`);
@@ -20,20 +19,20 @@
         println(`window: ${window.scrollX},${window.scrollY}`);
 
         root.style.scrollBehavior = "auto";
-        root.scroll({ left: 0, top: 0, behavior: "instant" });
-        root.scroll({ left: 1000, top: 1000, behavior: "smooth" });
+        await root.scroll({ left: 0, top: 0, behavior: "instant" });
+        const smoothScroll = root.scroll({ left: 1000, top: 1000, behavior: "smooth" });
         println(`smooth scroll moved at once: ${root.scrollTop === 1000}`);
-        for (let i = 0; i < 300 && root.scrollTop !== 1000; ++i)
-            await frames(1);
+        await smoothScroll;
         println(`smooth scroll arrived: ${root.scrollLeft},${root.scrollTop}`);
 
-        root.scroll({ left: 0, top: 0, behavior: "instant" });
-        root.scroll({ left: 1000, top: 1000, behavior: "smooth" });
+        await root.scroll({ left: 0, top: 0, behavior: "instant" });
+        const canceledScroll = root.scroll({ left: 1000, top: 1000, behavior: "smooth" });
 
         // An instant scroll to the position the viewport still has stops the smooth scroll.
-        root.scroll({ left: 0, top: 0, behavior: "instant" });
-        await frames(30);
+        await root.scroll({ left: 0, top: 0, behavior: "instant" });
+        await canceledScroll;
+        await timeout(250);
+        await animationFrame();
         println(`after instant reset: ${root.scrollLeft},${root.scrollTop}`);
-        done();
     });
 </script>
