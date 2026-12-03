@@ -14,12 +14,16 @@
     }
     #wrapping { white-space: normal; }
     #full .float { width: 10ch; }
+    img { width: 1ch; height: 1em; vertical-align: top; }
+    #wide-image img { width: 8ch; }
 </style>
 <div class="sample" id="br"><div class="float"></div>1234567<br><span>1234567   </span></div>
 <div class="sample" id="newline"><div class="float"></div>1234567
 <span>1234567   </span></div>
 <div class="sample" id="wrapping"><div class="float"></div>1234567<br><span>12345678</span></div>
 <div class="sample" id="full"><div class="float"></div>1234567<br><span>1234567   </span></div>
+<div class="sample" id="image"><div class="float"></div>1234567<br><img src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'/%3E"><span>123456   </span></div>
+<div class="sample" id="wide-image"><div class="float"></div>1234567<br><img src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'/%3E"><span>1 </span></div>
 <script>
     test(() => {
         for (const sample of document.querySelectorAll(".sample")) {

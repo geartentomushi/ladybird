@@ -3440,17 +3440,22 @@ impl<'context> InlineFormattingContext<'context> {
                         offset_in_node: 0,
                     });
                     let continuation = iterator.next_unbreakable_run_inline_size(self).map(|inline_size| {
-                        // Like the first line of a nowrap block, nowrap text can overflow a line beside a float.
-                        if self.style(self.containing_block).text_wrap_mode() != text_wrap_mode::WRAP
-                            && iterator.next_line_content_node().is_some_and(|node| {
-                                !node.is_invalid()
-                                    && self.facts(node).is_text_node()
-                                    && self.style(self.parent_node(node)).text_wrap_mode() != text_wrap_mode::WRAP
-                            })
-                        {
-                            CssPixels::default()
-                        } else {
-                            inline_size
+                        if self.style(self.containing_block).text_wrap_mode() == text_wrap_mode::WRAP {
+                            return inline_size;
+                        }
+                        match iterator.next_line_content_item() {
+                            // Like the first line of a nowrap block, nowrap text can overflow a line beside a float.
+                            Some(next)
+                                if next.type_ == inline_level_iterator::ItemType::Text
+                                    && self.style(self.parent_node(next.node)).text_wrap_mode()
+                                        != text_wrap_mode::WRAP =>
+                            {
+                                CssPixels::default()
+                            }
+                            Some(next) if next.type_ == inline_level_iterator::ItemType::Element => {
+                                iterator.next_line_content_inline_size(self)
+                            }
+                            _ => inline_size,
                         }
                     });
                     let position = iterator.forced_break_position(&item);
