@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<style>
+    div {
+        font: 20px/1 Ahem;
+        width: 100px;
+        white-space: pre-wrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        text-align: right;
+    }
+</style>
+<div><span>XXXXXXXX</span><span> </span></div>
+<script>
+    test(() => {
+        const box = document.querySelector("div").getBoundingClientRect();
+        const text = document.querySelector("span").getBoundingClientRect();
+        println(`ellipsized span: x=${text.left - box.left}, width=${text.width}`);
+    });
+</script>

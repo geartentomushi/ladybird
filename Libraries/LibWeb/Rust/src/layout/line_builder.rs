@@ -1920,7 +1920,9 @@ impl<'builder, 'context> LineBuilder<'builder, 'context> {
             // space it breaks at; do the same at the end of a paragraph if none of the space fits.
             let collapse_overflow = match self.available_inline_size_for_current_line {
                 AvailableSize::Definite(available)
-                    if !has_immediate_continuation && !self.line(line_index).has_break =>
+                    if !has_immediate_continuation
+                        && !self.line(line_index).has_break
+                        && self.line(line_index).text_overflow_elision.is_none() =>
                 {
                     Some((self.context(), available))
                 }
