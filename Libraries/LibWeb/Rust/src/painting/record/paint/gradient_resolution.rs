@@ -106,7 +106,7 @@ fn ak_pow_f32(x: f32, y: f32) -> f32 {
     let y_as_int = y as i32;
     if y == y_as_int as f32 {
         if y.abs() > 64.0 {
-            return f64::from(x).powf(f64::from(y)) as f32;
+            return math::pow(f64::from(x), f64::from(y)) as f32;
         }
         let mut result = x;
         let mut i = 0;
