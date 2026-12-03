@@ -165,7 +165,7 @@ Status tags:
 
 ### [PR #114](https://github.com/geartentomushi/ladybird/pull/114) — Wrap text around repeating gradient alpha contours *(Active; PR pending)*
 - **Issue**: Repeating linear, radial, and conic gradients did not shape text around floats.
-- **Fix**: Project the repeated analytic bands above `shape-image-threshold` and expand the contour by `shape-margin`. Apply the work cap independently to each float: identical contour inputs share a memoized result, and an over-budget contour falls back to margin-box wrapping without affecting other floats.
+- **Fix**: Project the repeated analytic bands above `shape-image-threshold` and expand the contour by `shape-margin`. Apply the work cap independently to each float: live floats with matching resolved parameters share a projection, and an over-budget contour falls back to margin-box wrapping without affecting other floats.
 
 ### [PR #104](https://github.com/geartentomushi/ladybird/pull/104) — Wrap text around SVG image alpha contours *(Active)*
 - **Issue**: SVG `url()` images did not shape text around floats.
