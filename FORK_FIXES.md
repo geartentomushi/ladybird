@@ -93,6 +93,11 @@ Status tags:
 
 ## Layout & Rendering
 
+### Balance paragraphs that fit within a line clamp *(Active; PR pending)*
+- **Issue**: A paragraph that fit within its line clamp still skipped `text-wrap: balance`, even when the clamp did not hide text or add an ellipsis.
+- **Why it existed**: Line-break optimization was disabled whenever a clamp was active.
+- **Fix**: Check whether the unbalanced paragraph fits before the clamp changes it, then balance it normally if so.
+
 ### Put logical floats on the correct side of horizontal RTL lines *(Active; PR pending)*
 - **Issue**: In an RTL block, a preformatted tab beside a logical start-side float did not match the same tab beside a right float.
 - **Why it existed**: Float placement treated `inline-start` as left and `inline-end` as right regardless of the containing block's direction.

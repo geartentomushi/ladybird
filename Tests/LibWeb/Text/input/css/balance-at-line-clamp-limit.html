@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<meta charset="utf-8">
+<script src="../include.js"></script>
+<style>
+    @font-face {
+        font-family: Ahem;
+        src: url("../../../Ref/data/fonts/Ahem.ttf");
+    }
+    .box {
+        width: 241px;
+        font: 64px/16px Ahem;
+        overflow: hidden;
+    }
+    .two-lines { line-clamp: 2; }
+    .no-ellipsis { line-clamp: 2 no-ellipsis; }
+    .empty-ellipsis { line-clamp: 2 ""; }
+    .three-lines { line-clamp: 3; }
+    .five-lines { line-clamp: 5; }
+    .balance { text-wrap: balance; }
+    .bordered-empty { border-inline: 1px solid; padding-inline: 1px; }
+    .break-wrapper { padding-inline-end: 1px; }
+    span { font-size: 16px; }
+</style>
+<div class="box two-lines balance"><span id="exact">1 2 3 4 5 6 7 8 9 0 1 2</span></div>
+<div class="box three-lines"><div><span>First line</span></div><div class="balance"><span id="nested">1 2 3 4 5 6 7 8 9 0 1 2</span></div></div>
+<div class="box two-lines balance"><span id="truncated" data-first-line>1 2 3 4 5 6 7 8 9 0 1 2 3 4 5 6 7 8</span></div>
+<div class="box two-lines"><div class="balance"><span id="next-block" data-first-line>1 2 3 4 5 6 7 8 9 0 1 2</span></div><div><span>Clamped</span></div></div>
+<div class="box no-ellipsis"><div class="balance"><span id="no-ellipsis">1 2 3 4 5 6 7 8 9 0 1 2</span></div><div><span>Clamped</span></div></div>
+<div class="box empty-ellipsis"><div class="balance"><span id="empty-ellipsis">1 2 3 4 5 6 7 8 9 0 1 2</span></div><div><span>Clamped</span></div></div>
+<div class="box two-lines"><div class="balance"><span id="intervening-block">1 2 3 4 5 6 7 8 9 0 1 2</span></div><div style="height: 5px"></div>Clamped</div>
+<div class="box five-lines balance"><span></span><span id="before-break">1 2 3 4 5 6 7 8 9 0 1 2</span><span class="break-wrapper"><span class="bordered-empty"></span><span class="bordered-empty"></span><br></span><span></span><span></span><span id="after-break">1 2 3 4 5 6 7 8 9 0 1 2</span><span></span></div>
+<div class="box two-lines balance"><span id="terminal-break">1 2 3 4 5 6 7 8 9 0 1 2</span><br></div>
+<div class="box three-lines balance"><span id="terminal-empty-line">1 2 3 4 5 6 7 8 9 0 1 2</span><br><br></div>
+<div class="box two-lines balance"><span id="before-hidden-break" data-first-line>1 2 3 4 5 6 7 8 9 0 1 2</span><br><span style="vertical-align: top">Hidden</span><span style="vertical-align: top"> line</span><br></div>
+<div class="box two-lines balance"><span id="before-hidden-empty-spans" data-first-line>1 2 3 4 5 6 7 8 9 0 1 2</span><br><span></span><span></span>Hidden</div>
+<div class="box two-lines balance"><span id="before-trailing-empty-spans">1 2 3 4 5 6 7 8 9 0 1 2</span><br><span></span><span></span></div>
+<div class="box two-lines balance"><span id="before-trailing-newline">1 2 3 4 5 6 7 8 9 0 1 2</span><br>
+</div>
+<div class="box two-lines balance"><span id="before-trailing-abspos">1 2 3 4 5 6 7 8 9 0 1 2</span><br> <span style="position: absolute">Out of flow</span></div>
+<div class="box two-lines balance"><span id="before-trailing-bordered-span" data-first-line>1 2 3 4 5 6 7 8 9 0 1 2</span><br><span style="border-inline: 1px solid"></span></div>
+<script>
+    asyncTest(async done => {
+        await document.fonts.ready;
+        for (const span of document.querySelectorAll("span[id]")) {
+            const text = span.firstChild;
+            const range = new Range();
+            const lines = new Map();
+            for (let i = 0; i < text.length; i += 2) {
+                range.setStart(text, i);
+                range.setEnd(text, i + 1);
+                const rect = range.getBoundingClientRect();
+                if (!rect.width)
+                    continue;
+                if (!lines.has(rect.top))
+                    lines.set(rect.top, []);
+                lines.get(rect.top).push(text.data[i]);
+            }
+            const visibleLines = [...lines.values()];
+            const checkedLines = span.hasAttribute("data-first-line") ? visibleLines.slice(0, 1) : visibleLines;
+            println(`${span.id}: ${checkedLines.map(line => line.join(" ")).join(" / ")}`);
+        }
+        const beforeBreak = document.getElementById("before-break").getClientRects();
+        const afterBreak = document.getElementById("after-break").getClientRects();
+        for (const [index, span] of [...document.querySelectorAll(".bordered-empty")].entries()) {
+            const empty = span.getBoundingClientRect();
+            println(`bordered empty span ${index + 1}: width = ${empty.width}, last line before break = ${empty.top === beforeBreak[beforeBreak.length - 1].top && empty.top < afterBreak[0].top}`);
+        }
+        for (const id of ["before-trailing-empty-spans", "before-trailing-newline", "before-trailing-abspos", "truncated"]) {
+            const box = document.getElementById(id).parentElement;
+            const withAutoEllipsis = internals.dumpLayoutTree(box);
+            box.style.setProperty("block-ellipsis", "no-ellipsis");
+            const withoutEllipsis = internals.dumpLayoutTree(box);
+            box.style.removeProperty("block-ellipsis");
+            println(`${id}: automatic ellipsis changes the line fragments = ${withAutoEllipsis !== withoutEllipsis}`);
+        }
+        done();
+    });
+</script>

@@ -1657,6 +1657,14 @@ impl<'pass> BlockFormattingContext<'pass> {
     pub(crate) fn has_line_clamp(&self) -> bool {
         self.is_line_clamp_container
     }
+    pub(super) fn remaining_explicit_clamp_lines(&self) -> Option<usize> {
+        if self.line_clamp_point_found.get() || self.style(self.run.box_).max_lines() == 0 {
+            return None;
+        }
+        self.max_lines
+            .get()
+            .map(|limit| limit.saturating_sub(self.line_clamp_line_count.get()))
+    }
     pub(crate) fn clamped_content_is_scrollable_overflow(&self) -> bool {
         self.clamped_content_is_scrollable_overflow
     }
@@ -9121,7 +9129,7 @@ impl<'pass> BlockFormattingContext<'pass> {
             .any(|child| self.line_clamp_subtree_contains_line(child))
     }
 
-    fn line_clamp_has_future_content(&self, anchor: Node) -> Option<bool> {
+    pub(super) fn line_clamp_has_future_content(&self, anchor: Node) -> Option<bool> {
         let mut node = anchor;
         let mut has_intervening_in_flow_box = false;
         while node != self.run.box_ {

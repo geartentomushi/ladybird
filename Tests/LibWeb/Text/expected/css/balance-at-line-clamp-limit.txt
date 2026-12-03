@@ -1,0 +1,23 @@
+exact: 1 2 3 4 5 6 / 7 8 9 0 1 2
+nested: 1 2 3 4 5 6 / 7 8 9 0 1 2
+truncated: 1 2 3 4 5 6 7 8
+next-block: 1 2 3 4 5 6 7 8
+no-ellipsis: 1 2 3 4 5 6 / 7 8 9 0 1 2
+empty-ellipsis: 1 2 3 4 5 6 / 7 8 9 0 1 2
+intervening-block: 1 2 3 4 5 6 / 7 8 9 0 1 2
+before-break: 1 2 3 4 5 6 / 7 8 9 0 1 2
+after-break: 1 2 3 4 5 6 / 7 8 9 0 1 2
+terminal-break: 1 2 3 4 5 6 / 7 8 9 0 1 2
+terminal-empty-line: 1 2 3 4 5 6 / 7 8 9 0 1 2
+before-hidden-break: 1 2 3 4 5 6 7 8
+before-hidden-empty-spans: 1 2 3 4 5 6 7 8
+before-trailing-empty-spans: 1 2 3 4 5 6 / 7 8 9 0 1 2
+before-trailing-newline: 1 2 3 4 5 6 / 7 8 9 0 1 2
+before-trailing-abspos: 1 2 3 4 5 6 / 7 8 9 0 1 2
+before-trailing-bordered-span: 1 2 3 4 5 6 7 8
+bordered empty span 1: width = 4, last line before break = true
+bordered empty span 2: width = 4, last line before break = true
+before-trailing-empty-spans: automatic ellipsis changes the line fragments = false
+before-trailing-newline: automatic ellipsis changes the line fragments = false
+before-trailing-abspos: automatic ellipsis changes the line fragments = false
+truncated: automatic ellipsis changes the line fragments = true
