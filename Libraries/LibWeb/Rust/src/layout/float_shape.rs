@@ -213,7 +213,6 @@ fn arc_inset(horizontal: CssPixels, vertical: CssPixels, distance: CssPixels) ->
 mod tests {
     use super::*;
     use crate::heap_size::HeapSizer;
-    use crate::layout::writing_mode;
 
     #[test]
     fn raster_retry_boundaries_apply_margin_before_rounding() {
