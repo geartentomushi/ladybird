@@ -1,0 +1,5 @@
+reply before unregister: 1
+unregistered: true
+client kept controller: true
+reply from the same worker after unregister and owner removal: 2
+last client leaving clears registration: true

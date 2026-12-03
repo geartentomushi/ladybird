@@ -482,6 +482,10 @@ void try_activate(HTML::EventLoop& event_loop, Registration& registration)
 
 void client_stopped_using_registration(HTML::EventLoop& event_loop, Registration& registration)
 {
+    if (Registration::get(registration.storage_key(), registration.scope_url()).ptr() != &registration) {
+        try_clear_registration(event_loop, registration);
+        return;
+    }
     try_activate(event_loop, registration);
     stop_unused_worker(registration);
 }
@@ -1020,9 +1024,9 @@ static void try_clear_registration(HTML::EventLoop& event_loop, Registration& re
     //      registration's waiting worker is true.
     //    - registration's active worker is null or the result of running Service Worker Has No Pending Events with
     //      registration's active worker is true.
-    // NB: No service worker client is using any registration, since clients are not controlled yet. Unregister jobs
-    //     wait in the job queue until the registration's install has finished, so only an activate event can be
-    //     pending here.
+    if (registration.has_clients(event_loop))
+        return;
+
     // FIXME: Also count functional events once workers handle them.
     for (auto* worker : { registration.installing_worker(), registration.waiting_worker(), registration.active_worker() }) {
         if (worker && worker->has_pending_events)
