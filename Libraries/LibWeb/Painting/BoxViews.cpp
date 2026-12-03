@@ -695,6 +695,14 @@ CSSPixelRect content_visibility_proximity_rect(Layout::Node const& node, Layout:
     return rect;
 }
 
+Optional<CSSPixelRect> overflow_clip_rect_in_viewport(Layout::Node const& node, Layout::RustFFI::FfiViewportMapping const& viewport_mapping)
+{
+    CSSPixelRect rect;
+    if (!Layout::RustFFI::layout_script_overflow_clip_rect_in_viewport(node.document_host(), committed_row_slot(node), viewport_mapping, &rect))
+        return {};
+    return rect;
+}
+
 CSSPixelPoint offset_to_viewport_ignoring_transforms(Layout::Node const& node)
 {
     CSSPixelPoint offset;

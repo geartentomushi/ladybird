@@ -1,0 +1,3 @@
+Inside the clip margin skipped: false
+Outside the clip margin skipped: true
+Hit inside the clip margin: visible-child
