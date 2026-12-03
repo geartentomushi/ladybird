@@ -428,6 +428,29 @@ impl LineBoxFragmentData {
         }
     }
 
+    pub(super) fn append_hyphen(&mut self, run: &ItemGlyphRun<'_>, inline_size: CssPixels, text_offset: usize) {
+        let puts_hyphen_first = self.direction == direction::RTL && run.text_type == GLYPH_TEXT_TYPE_RTL;
+        self.append_glyph_run(run, inline_size, text_offset);
+        let glyphs = self.glyphs.as_mut().unwrap();
+        glyphs.width += run.width;
+        if puts_hyphen_first {
+            // Justification walks the glyphs in placement order. The hyphen is at the left edge.
+            let prefix_len = glyphs.glyphs.len() - run.glyphs.len();
+            let mut reordered = libgfx_rust::text_layout::GlyphBuffer::default();
+            reordered.reserve(glyphs.glyphs.len());
+            for glyph in glyphs
+                .glyphs
+                .placed()
+                .skip(prefix_len)
+                .chain(glyphs.glyphs.placed().take(prefix_len))
+            {
+                reordered.push_placed(glyph);
+            }
+            glyphs.glyphs = reordered;
+            glyphs.derived_placements_end = None;
+        }
+    }
+
     pub(crate) fn append_glyph_run(&mut self, run: &ItemGlyphRun<'_>, run_inline_size: CssPixels, text_offset: usize) {
         let text_offset = u32::try_from(text_offset).expect("text offset fits a shaping cluster index");
         match self.direction {

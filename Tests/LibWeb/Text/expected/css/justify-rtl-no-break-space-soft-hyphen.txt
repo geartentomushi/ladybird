@@ -1,0 +1,2 @@
+wrapped after the hyphen: true
+hyphen at the left of the preceding character: true

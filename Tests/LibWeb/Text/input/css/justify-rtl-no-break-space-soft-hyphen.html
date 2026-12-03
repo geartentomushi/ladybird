@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<meta charset="utf-8">
+<script src="../include.js"></script>
+<style>
+    div { direction: rtl; font: 24px/1.4 monospace; width: 150px; hyphens: manual; text-align: justify; }
+</style>
+<div id="sample">אב&nbsp;גד הו&nbsp;זח&shy;טיכלמנסע</div>
+<script>
+    test(() => {
+        const sample = document.getElementById("sample");
+        const text = sample.firstChild;
+        const range = new Range();
+        function characterRect(index) {
+            range.setStart(text, index);
+            range.setEnd(text, index + 1);
+            return range.getBoundingClientRect();
+        }
+        const hyphenIndex = text.data.indexOf("\u00ad");
+        const hyphen = characterRect(hyphenIndex);
+        const preceding = characterRect(hyphenIndex - 1);
+        const following = characterRect(hyphenIndex + 1);
+        println(`wrapped after the hyphen: ${hyphen.width > 0 && hyphen.y < following.y}`);
+        println(`hyphen at the left of the preceding character: ${hyphen.right <= preceding.left}`);
+    });
+</script>

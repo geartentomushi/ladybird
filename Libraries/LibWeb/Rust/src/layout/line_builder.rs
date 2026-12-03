@@ -1841,7 +1841,7 @@ impl<'builder, 'context> LineBuilder<'builder, 'context> {
             }
         }
         let fragment = &mut line.fragments[fragment_index];
-        fragment.append_glyph_run(
+        fragment.append_hyphen(
             &line_box_fragment::ItemGlyphRun {
                 glyphs: std::borrow::Cow::Borrowed(&hyphen.glyphs),
                 font: &font,
@@ -1852,9 +1852,6 @@ impl<'builder, 'context> LineBuilder<'builder, 'context> {
             inline_size,
             soft_hyphen_offset,
         );
-        if let Some(glyphs) = fragment.glyphs.as_mut() {
-            glyphs.width += hyphen.width;
-        }
         line.inline_length += inline_size;
     }
 
