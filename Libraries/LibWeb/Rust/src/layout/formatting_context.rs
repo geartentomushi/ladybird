@@ -572,13 +572,17 @@ pub(crate) fn place_child(
     let node_facts = NodeFacts::new(pass, node);
     if node_facts.is_box()
         && !crate::painting::style_queries::kind_is_svg_element_box(node_facts.data().kind.get())
-        && node_facts
+        && (node_facts
             .computed_values_view_if_styled()
             .is_some_and(|style| crate::painting::style_queries::clip_path_is_url(style.mask()))
+            || pass
+                .arena()
+                .dom_node_style_node(node)
+                .is_some_and(|element| !pass.arena().local_mask_layers(element).is_empty()))
     {
         let metrics = &geometry.cells;
         let collapsed = metrics.uses_collapsing_borders_model();
-        svg_formatting_context::lay_out_clip_path_of_css_box(
+        svg_formatting_context::lay_out_svg_resources_of_css_box(
             run,
             node,
             pass.frame.size_to_physical(

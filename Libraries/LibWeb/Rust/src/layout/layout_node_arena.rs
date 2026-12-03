@@ -1069,6 +1069,7 @@ struct StyleNodeTables {
     /// tree build is under way: an element styled on the build's behalf replaces its style record,
     /// which republishes the resources its style names. No reader holds a borrow across a host call.
     svg_attribute_facts: CowMap<StyleNodeID, super::svg_formatting_context::FfiSvgAttributeFacts>,
+    local_mask_layers: CowMap<StyleNodeID, Box<[u32]>>,
     /// The parsed MathML attributes each MathML element published, keyed by its style node.
     math_attribute_facts: CowMap<StyleNodeID, super::math_formatting_context::FfiMathAttributeFacts>,
     /// The `points` list each <polyline> and <polygon> published beside its facts.
@@ -2662,6 +2663,7 @@ impl LayoutNodeArena {
             counters_sets,
             generated_content,
             svg_attribute_facts,
+            local_mask_layers,
             math_attribute_facts,
             svg_points,
             svg_text_positions,
@@ -2678,6 +2680,7 @@ impl LayoutNodeArena {
         counters_sets.forget(style_node);
         generated_content.forget(style_node);
         let removed_svg_attribute_facts = svg_attribute_facts.remove(&style_node);
+        let removed_local_mask_layers = local_mask_layers.remove(&style_node);
         svg_points.remove(&style_node);
         svg_text_positions.remove(&style_node);
         math_attribute_facts.remove(&style_node);
@@ -2702,10 +2705,10 @@ impl LayoutNodeArena {
         }
         // The SVG facts let go of the reference atoms they hold as they leave.
         if let Some(removed) = removed_svg_attribute_facts {
-            self.retain_published_reference_atoms(
-                [0; PUBLISHED_REFERENCE_ATOM_COUNT],
-                Self::published_reference_atoms(&removed),
-            );
+            self.retain_published_reference_atoms(&[], &Self::published_reference_atoms(&removed));
+        }
+        if let Some(removed) = removed_local_mask_layers {
+            self.retain_published_reference_atoms(&[], &removed);
         }
         loop {
             let row = self.first_rows_by_style_node.head(style_node);
@@ -3822,7 +3825,7 @@ impl LayoutNodeArena {
             .map_or([0; PUBLISHED_REFERENCE_ATOM_COUNT], |published| {
                 Self::published_reference_atoms(&published)
             });
-        self.retain_published_reference_atoms(retained, replaced);
+        self.retain_published_reference_atoms(&retained, &replaced);
         let published_points = &mut self.style_node_tables.svg_points;
         if points.is_empty() {
             published_points.remove(&style_node);
@@ -3852,7 +3855,29 @@ impl LayoutNodeArena {
             facts.stroke_reference_atom,
         ] = references;
         let retained = Self::published_reference_atoms(facts);
-        self.retain_published_reference_atoms(retained, replaced);
+        self.retain_published_reference_atoms(&retained, &replaced);
+    }
+
+    pub(crate) fn local_mask_layers(&self, node: StyleNodeID) -> &[u32] {
+        self.style_node_tables
+            .local_mask_layers
+            .get(&node)
+            .map_or(&[], Box::as_ref)
+    }
+
+    pub(crate) fn set_local_mask_layers(&mut self, node: StyleNodeID, references: Box<[u32]>) {
+        if self.local_mask_layers(node) == references.as_ref() {
+            return;
+        }
+        let old = self
+            .style_node_tables
+            .local_mask_layers
+            .remove(&node)
+            .unwrap_or_default();
+        self.retain_published_reference_atoms(&references, &old);
+        if !references.is_empty() {
+            self.style_node_tables.local_mask_layers.insert(node, references);
+        }
     }
 
     /// Replace only the clip paths the styles of an element's `::before` and `::after` name.
@@ -3872,7 +3897,7 @@ impl LayoutNodeArena {
             facts.after_clip_path_reference_atom,
         ] = references;
         let retained = Self::published_reference_atoms(facts);
-        self.retain_published_reference_atoms(retained, replaced);
+        self.retain_published_reference_atoms(&retained, &replaced);
     }
 
     /// The element the document's id index holds for the atom `name`, which is what
@@ -3913,11 +3938,7 @@ impl LayoutNodeArena {
     /// while a publication still reads it. The atom an id names is otherwise rooted only by the
     /// element answering to it, and a reference to an id that is in no document has no such
     /// element.
-    fn retain_published_reference_atoms(
-        &mut self,
-        retained: [u32; PUBLISHED_REFERENCE_ATOM_COUNT],
-        released: [u32; PUBLISHED_REFERENCE_ATOM_COUNT],
-    ) {
+    fn retain_published_reference_atoms(&mut self, retained: &[u32], released: &[u32]) {
         if retained == released {
             return;
         }
@@ -3927,10 +3948,10 @@ impl LayoutNodeArena {
             return;
         }
         self.with_style_engine(|engine| {
-            for atom in retained {
+            for &atom in retained {
                 engine.retain_published_atom(crate::css::style::index::StyleAtomID(atom));
             }
-            for atom in released {
+            for &atom in released {
                 engine.release_published_atom(crate::css::style::index::StyleAtomID(atom));
             }
         });

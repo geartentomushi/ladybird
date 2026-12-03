@@ -136,12 +136,17 @@ fn mask_references_url(mask: &MaskValues) -> bool {
     let Some(value) = handle_value(&mask.mask_image) else {
         return false;
     };
-    let mut first = None;
-    for_each_comma_item(value, |item| {
-        first.get_or_insert(matches!(item, StyleValueData::Url { .. }));
-        true
-    });
-    first.unwrap_or(false)
+    for_each_comma_item(value, |item| matches!(item, StyleValueData::Url { .. }))
+}
+
+pub(crate) fn has_local_mask_layer_references(mask: &MaskValues) -> bool {
+    matches!(
+        handle_value(&mask.mask_image),
+        Some(StyleValueData::ValueList { values, separator, .. })
+            if *separator == SEPARATOR_COMMA
+                && values.as_slice().len() > 1
+                && values.as_slice().iter().any(|item| matches!(item.data(), StyleValueData::Url { .. }))
+    )
 }
 
 fn mask_image_is_image(mask: &MaskValues) -> bool {

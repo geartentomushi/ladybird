@@ -367,7 +367,10 @@ impl RetainedState {
                 MainEffects::SVG_REFERENCES,
                 adjustment_facts & element_adjustment_fact::IS_SVG_ELEMENT != 0
                     || old_values.is_some_and(|old| crate::painting::style_queries::clip_path_is_url(old.mask()))
-                    || crate::painting::style_queries::clip_path_is_url(new_values.mask()),
+                    || crate::painting::style_queries::clip_path_is_url(new_values.mask())
+                    || old_values
+                        .is_some_and(|old| crate::painting::style_queries::has_local_mask_layer_references(old.mask()))
+                    || crate::painting::style_queries::has_local_mask_layer_references(new_values.mask()),
             )
             .with(MainEffects::TIMELINES, timelines_differ)
             .with(

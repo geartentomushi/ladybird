@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<title>A CSS mask border is painted even if the layered mask exceeds its recording limit</title>
+<link rel="match" href="../../expected/css/mask-local-svg-over-limit-border-ref.html">
+<style>
+    body { margin: 0; }
+    #target {
+        width: 80px;
+        height: 40px;
+        background: green;
+        mask-border: linear-gradient(white, white) 1 / 10px;
+    }
+</style>
+<svg width="0" height="0" style="position: absolute">
+    <mask id="right" x="0" y="0" width="1" height="1">
+        <rect x="40" width="40" height="40" fill="white"/>
+    </mask>
+</svg>
+<div id="target"></div>
+<script>
+    const target = document.getElementById("target");
+    target.style.maskImage = Array(129).fill("url(#right)").join(", ");
+    target.style.maskComposite = "intersect";
+</script>

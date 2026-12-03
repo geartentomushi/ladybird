@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
+#include <AK/AnyOf.h>
 #include <AK/Array.h>
 #include <AK/Debug.h>
 #include <AK/GenericShorthands.h>
@@ -182,6 +183,27 @@ static Optional<CSS::URL> css_box_clip_path_url(DOM::Element const& element, Opt
     return url;
 }
 
+static Vector<Optional<Utf16FlyString>> local_mask_layer_fragments(DOM::Element const& element, CSS::ComputedValuesFFI::StyleRecordGroups const* groups)
+{
+    if (!groups)
+        return {};
+    auto urls = CSS::style_record_group<CSS::ComputedValues::MaskValues>(groups).layered_mask_urls();
+    Vector<Optional<Utf16FlyString>> fragments;
+    for (auto const& url : urls) {
+        if (url.has_value() && !url->url().starts_with('#')) {
+            auto resolved_url = element.document().encoding_parse_url(url->url());
+            if (!resolved_url.has_value() || !resolved_url->equals(element.document().url(), URL::ExcludeFragment::Yes)) {
+                fragments.append(Optional<Utf16FlyString> {});
+                continue;
+            }
+        }
+        fragments.append(svg_style_reference_fragment(url));
+    }
+    if (!any_of(fragments, [](auto const& fragment) { return fragment.has_value(); }))
+        return {};
+    return fragments;
+}
+
 static Array<CSS::StyleAtomID, 4> svg_style_reference_atoms(DOM::Element& element)
 {
     if (!is<SVG::SVGElement>(element)) {
@@ -210,6 +232,16 @@ bool clip_path_is_url(CSS::InstalledStyle const& style)
     return clip_path_url(style.groups()).has_value();
 }
 
+bool has_local_mask_layers(DOM::Element const& element, CSS::InstalledStyle const& style)
+{
+    return !local_mask_layer_fragments(element, style.groups()).is_empty();
+}
+
+bool references_local_mask_layer(DOM::Element const& element, Utf16FlyString const& id)
+{
+    return any_of(local_mask_layer_fragments(element, element.style_record_groups()), [&](auto const& fragment) { return fragment == id; });
+}
+
 static Optional<Utf16FlyString> css_box_clip_path_fragment(DOM::Element const& element, Optional<CSS::PseudoElement> pseudo_element = {})
 {
     return svg_style_reference_fragment(css_box_clip_path_url(element, pseudo_element));
@@ -230,6 +262,9 @@ bool svg_style_references_differ(DOM::Element const& element, CSS::InstalledStyl
         && CSS::style_record_group_payload<CSS::ComputedValues::MaskValues::style_group_index>(old_groups) == CSS::style_record_group_payload<CSS::ComputedValues::MaskValues::style_group_index>(new_groups)
         && CSS::style_record_group_payload<CSS::ComputedValues::InheritedSVGValues::style_group_index>(old_groups) == CSS::style_record_group_payload<CSS::ComputedValues::InheritedSVGValues::style_group_index>(new_groups))
         return false;
+
+    if (local_mask_layer_fragments(element, old_groups) != local_mask_layer_fragments(element, new_groups))
+        return true;
 
     if (!is<SVG::SVGElement>(element)) {
         auto old_url = clip_path_url(old_groups);
@@ -636,7 +671,7 @@ void publish_svg_style_references(DOM::Element& element)
     auto references = svg_style_reference_atoms(element);
     if (!is<SVG::SVGElement>(element)) {
         if (auto fragment = css_box_clip_path_fragment(element); fragment.has_value())
-            element.document().register_css_box_clip_path_referrer(*fragment, element);
+            element.document().register_svg_resource_referrer(*fragment, element);
     }
     RustFFI::render_state_set_svg_style_references(
         element.document().layout_node_arena().host(),
@@ -645,6 +680,18 @@ void publish_svg_style_references(DOM::Element& element)
         references[1].value(),
         references[2].value(),
         references[3].value());
+    auto fragments = local_mask_layer_fragments(element, element.style_record_groups());
+    Vector<u32> atoms;
+    atoms.ensure_capacity(fragments.size());
+    for (auto const& fragment : fragments) {
+        if (fragment.has_value()) {
+            element.document().register_svg_resource_referrer(*fragment, element);
+            atoms.unchecked_append(element.document().style_computer().style_engine().intern_atom(*fragment).value());
+        } else {
+            atoms.unchecked_append(0);
+        }
+    }
+    RustFFI::render_state_set_local_mask_layers(element.document().layout_node_arena().host(), element.style_node_id().value(), atoms.span());
 }
 
 void publish_pseudo_element_clip_path_references(DOM::Element& element)
@@ -656,7 +703,7 @@ void publish_pseudo_element_clip_path_references(DOM::Element& element)
         auto fragment = css_box_clip_path_fragment(element, pseudo_elements[i]);
         if (!fragment.has_value())
             continue;
-        element.document().register_css_box_clip_path_referrer(*fragment, element);
+        element.document().register_svg_resource_referrer(*fragment, element);
         references[i] = element.document().style_computer().style_engine().intern_atom(*fragment);
     }
     RustFFI::render_state_set_pseudo_element_clip_path_references(

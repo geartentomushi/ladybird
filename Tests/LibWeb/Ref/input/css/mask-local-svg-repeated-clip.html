@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<title>Shapes sharing a clip path inside a layered mask stay clipped</title>
+<link rel="match" href="../../expected/css/mask-local-svg-repeated-intersect-ref.html">
+<style>body { margin: 0; }</style>
+<svg width="80" height="40">
+    <defs>
+        <clipPath id="right"><rect x="40" width="40" height="40"/></clipPath>
+        <mask id="clipped"></mask>
+        <mask id="empty"><rect width="80" height="40" fill="black"/></mask>
+        <rect id="shape" width="80" height="40" fill="white" clip-path="url(#right)"/>
+    </defs>
+    <rect width="80" height="40" fill="green" style="mask-image: url(#clipped), url(#empty)"/>
+</svg>
+<script>
+    const mask = document.getElementById("clipped");
+    const shape = document.getElementById("shape");
+    for (let i = 0; i < 129; ++i)
+        mask.appendChild(shape.cloneNode());
+    shape.remove();
+</script>

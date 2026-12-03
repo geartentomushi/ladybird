@@ -155,6 +155,7 @@ pub(crate) struct SvgColorGlyph {
 #[derive(Clone, Default)]
 pub(crate) struct SvgPayload {
     pub(crate) facts: CommittedSvgFacts,
+    pub(crate) mask_layer_indices: Option<std::sync::Arc<[usize]>>,
     pub(crate) geometry: svg_formatting_context::SvgGeometry,
     pub(crate) group_bounds_update: Option<svg_formatting_context::SvgGroupBoundsUpdate>,
     pub(crate) path: Option<std::sync::Arc<CommittedSvgPath>>,
@@ -240,6 +241,7 @@ impl PartialEq for FcPayload {
             (Self::Math(left), Self::Math(right)) => left == right,
             (Self::Svg(left), Self::Svg(right)) => {
                 left.facts == right.facts
+                    && left.mask_layer_indices == right.mask_layer_indices
                     && left.geometry == right.geometry
                     && same_allocation(left.path.as_ref(), right.path.as_ref())
                     && same_allocation(left.text_segments.as_ref(), right.text_segments.as_ref())
@@ -267,6 +269,7 @@ impl FcPayload {
             (Self::Math(left), Self::Math(right)) => left == right,
             (Self::Svg(left), Self::Svg(right)) => {
                 left.facts == right.facts
+                    && left.mask_layer_indices == right.mask_layer_indices
                     && left.geometry == right.geometry
                     && left.path == right.path
                     && left.text_segments == right.text_segments
@@ -282,6 +285,7 @@ impl FcPayload {
             Self::Grid(grid) => grid.layout_data.is_none() && grid.used_tracks.is_none(),
             Self::Svg(svg) => {
                 svg.facts == CommittedSvgFacts::default()
+                    && svg.mask_layer_indices.is_none()
                     && svg.geometry == Default::default()
                     && svg.path.is_none()
                     && svg.text_segments.is_none()

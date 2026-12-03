@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="180" height="200">
+    <defs>
+        <mask id="left"><rect width="25" height="80" fill="white"/></mask>
+        <mask id="middle"><rect x="25" width="25" height="80" fill="white"/></mask>
+        <mask id="empty"><rect width="20" height="20" fill="white" fill-opacity="0"/></mask>
+    </defs>
+    <rect width="100" height="40" fill="green" style="mask-image: url(#left)"/>
+    <rect y="40" width="90" height="40" fill="green" transform="translate(10)" style="mask-image: url(#left), url(#middle)"/>
+    <rect width="60" height="20" transform="translate(60 90) scale(2)" fill="green"
+          style="mask-image: url(#empty), linear-gradient(to right, transparent 50%, black 50%);
+                 mask-size: auto, 10px 100%; mask-repeat: no-repeat, repeat-x"/>
+    <rect width="60" height="20" transform="matrix(0 1 -1 0 60 140)" fill="green"
+          style="mask-image: url(#empty), linear-gradient(to right, transparent 50%, black 50%);
+                 mask-size: auto, 10px 100%; mask-repeat: no-repeat, repeat-x"/>
+</svg>

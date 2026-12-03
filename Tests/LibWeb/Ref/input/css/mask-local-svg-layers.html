@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<title>Compositing local SVG mask sources with other mask layers</title>
+<link rel="match" href="../../expected/css/mask-local-svg-layers-ref.html">
+<style>
+    body { margin: 0; }
+    .target { width: 100px; height: 40px; background: green; }
+    .two-sources { mask-image: url(#left), url(#middle); }
+    .image-first {
+        mask-image: linear-gradient(to right, black 40%, transparent 40%), url(#middle);
+        mask-composite: exclude;
+    }
+    .source-first {
+        mask-image: url(#left), linear-gradient(to right, transparent 20%, black 20% 60%, transparent 60%);
+        mask-composite: subtract;
+    }
+    .same-source { mask-image: url(#left), url(#left); mask-composite: exclude; }
+    table.target { display: block; }
+    svg rect.target { fill: green; mask-image: url(#left), url(#middle); }
+</style>
+<svg width="0" height="0" style="position: absolute">
+    <mask id="left" x="0" y="0" width="1" height="1">
+        <rect width="40" height="40" fill="white"/>
+    </mask>
+    <mask id="middle" x="0" y="0" width="1" height="1">
+        <rect x="20" width="40" height="40" fill="white"/>
+    </mask>
+</svg>
+<div class="target two-sources"></div>
+<div class="target image-first"></div>
+<div class="target source-first"></div>
+<div class="target same-source"></div>
+<svg width="100" height="40"><rect class="target"/></svg>
+<table class="target two-sources"><tr><td></td></tr></table>
+<svg width="100" height="40">
+    <defs>
+        <mask id="full"><rect width="100" height="40" fill="white"/></mask>
+        <clipPath id="layered-clip">
+            <rect width="75" height="40" style="mask-image: url(#full), url(#left); mask-composite: intersect"/>
+            <rect x="90" width="10" height="40"/>
+        </clipPath>
+    </defs>
+    <rect width="100" height="40" fill="green" clip-path="url(#layered-clip)"/>
+</svg>

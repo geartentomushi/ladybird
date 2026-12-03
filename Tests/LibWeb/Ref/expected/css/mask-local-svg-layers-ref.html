@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<title>Compositing local SVG mask sources with other mask layers reference</title>
+<style>
+    body { margin: 0; }
+    div { height: 40px; }
+    .union { width: 60px; background: green; }
+    .exclude { width: 60px; background: linear-gradient(to right, green 20px, transparent 20px 40px, green 40px); }
+    .subtract { width: 20px; background: green; }
+</style>
+<div class="union"></div>
+<div class="exclude"></div>
+<div class="subtract"></div>
+<div></div>
+<svg width="100" height="40"><rect width="60" height="40" fill="green"/></svg>
+<div class="union"></div>
+<svg width="100" height="40" fill="green">
+    <rect width="75" height="40"/>
+    <rect x="90" width="10" height="40"/>
+</svg>

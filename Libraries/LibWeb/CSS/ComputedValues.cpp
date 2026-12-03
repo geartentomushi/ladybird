@@ -364,6 +364,24 @@ Optional<URL> ComputedValues::MaskValues::mask_url_value() const
     return {};
 }
 
+Vector<Optional<URL>> ComputedValues::MaskValues::layered_mask_urls() const
+{
+    auto const* value = static_cast<StyleValueFFI::StyleValueData const*>(mask_image.pointer);
+    if (!value || value->tag != StyleValueFFI::StyleValueData::Tag::ValueList
+        || value->value_list.separator != to_underlying(StyleValueList::Separator::Comma)
+        || value->value_list.values.length() < 2)
+        return {};
+    Vector<Optional<URL>> urls;
+    for (size_t i = 0; i < value->value_list.values.length(); ++i) {
+        auto const* layer = static_cast<StyleValueFFI::StyleValueData const*>(value->value_list.values.pointer[i].pointer);
+        if (layer->tag == StyleValueFFI::StyleValueData::Tag::Url)
+            urls.append(url_from_rust_data(layer->url._0->url, layer->url._0->url_type, layer->url._0->modifiers));
+        else
+            urls.append(Optional<URL> {});
+    }
+    return urls;
+}
+
 Optional<URL> ComputedValues::MaskValues::clip_path_value() const
 {
     auto const* value_data = static_cast<StyleValueFFI::StyleValueData const*>(clip_path.pointer);

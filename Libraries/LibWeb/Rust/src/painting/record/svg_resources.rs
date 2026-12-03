@@ -21,6 +21,8 @@ use libgfx_rust::path::Path;
 use libgfx_rust::{AffineTransform, CompositingAndBlendingOperator, FloatPoint, FloatRect, MaskKind, multiply_affine};
 use smallvec::SmallVec;
 
+const MAX_LAYERED_MASK_RECORDINGS: usize = 128;
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum MaskLayerSet {
     CssAndSvg,
@@ -96,7 +98,10 @@ fn transformed_rect_path(transform: AffineTransform, rect: FloatRect) -> Path {
 }
 
 fn transformed_int_rect_clip(transform: AffineTransform, rect: libgfx_rust::IntRect) -> PendingInlineClip {
-    let rect = rect.to_float();
+    transformed_float_rect_clip(transform, rect.to_float())
+}
+
+pub(crate) fn transformed_float_rect_clip(transform: AffineTransform, rect: FloatRect) -> PendingInlineClip {
     if transform.b() == 0.0 && transform.c() == 0.0 {
         return PendingInlineClip::intersecting_float_rect(transform.map_rect(rect));
     }
@@ -193,6 +198,126 @@ impl<O: Observer> PaintRecorder<'_, O> {
         let Some(resource_box) = self.first_child_paintable_of_kind(target, resource_kind) else {
             return;
         };
+        self.record_svg_mask_or_clip_box(
+            target,
+            resource_box,
+            target_to_enclosing_space,
+            consumer_clip_rect,
+            draws_clip_path_geometry,
+            producer,
+        );
+    }
+
+    pub(crate) fn record_layered_svg_mask(
+        &mut self,
+        target: NodeSlotId,
+        resource_box: NodeSlotId,
+        clip_rect: FloatRect,
+    ) {
+        self.record_svg_mask_or_clip_box(
+            target,
+            resource_box,
+            self.recorder
+                .ambient_inline_transform()
+                .unwrap_or_else(AffineTransform::identity),
+            clip_rect,
+            false,
+            "svg-mask",
+        );
+    }
+
+    fn svg_mask_needs_recording(&self, target: NodeSlotId, resource: NodeSlotId) -> bool {
+        crate::painting::svg_masking::mask_resource_area(self.source, target, resource)
+            .is_some_and(|area| !self.converter.enclosing_device_rect(area).is_empty())
+    }
+
+    fn svg_mask_recording_cost(&mut self, resource: NodeSlotId) -> usize {
+        if let Some(&cost) = self.svg_mask_recording_costs.get(&resource) {
+            return cost;
+        }
+        let cost = (1 + self.descendant_svg_mask_recording_cost(resource, true)).min(MAX_LAYERED_MASK_RECORDINGS + 1);
+        self.svg_mask_recording_costs.insert(resource, cost);
+        cost
+    }
+
+    fn descendant_svg_mask_recording_cost(&mut self, target: NodeSlotId, includes_layered_masks: bool) -> usize {
+        let source = self.source;
+        let mut cost = 0usize;
+        for child in source.children(target) {
+            let child_cost = match source.node_kind_if_live(child) {
+                Some(NodeKind::SVGMaskBox) => {
+                    let indices = crate::painting::svg_masking::mask_layer_indices(source, child);
+                    if (!includes_layered_masks && !indices.is_empty()) || !self.svg_mask_needs_recording(target, child)
+                    {
+                        continue;
+                    }
+                    self.svg_mask_recording_cost(child).saturating_mul(indices.len().max(1))
+                }
+                Some(NodeKind::SVGClipBox) => self.descendant_svg_mask_recording_cost(child, false),
+                _ => self.descendant_svg_mask_recording_cost(child, includes_layered_masks),
+            };
+            cost = cost.saturating_add(child_cost);
+            if cost > MAX_LAYERED_MASK_RECORDINGS {
+                return MAX_LAYERED_MASK_RECORDINGS + 1;
+            }
+        }
+        cost
+    }
+
+    fn record_first_local_svg_mask(
+        &mut self,
+        target: NodeSlotId,
+        resource: NodeSlotId,
+        effect_rect: libgfx_rust::IntRect,
+    ) {
+        let area = crate::painting::svg_masking::mask_resource_area(self.source, target, resource).unwrap_or_default();
+        let rect = self.converter.enclosing_device_rect(area);
+        let transform = self
+            .recorder
+            .ambient_inline_transform()
+            .unwrap_or_else(AffineTransform::identity);
+        if rect.is_empty() {
+            self.recorder.fill_rect_with_compositing_and_blending_operator(
+                effect_rect,
+                libgfx_rust::Color(0),
+                CompositingAndBlendingOperator::Normal,
+                crate::painting::force_dark::ForceDarkRole::None,
+            );
+            return;
+        }
+        self.record_with_inline_clips(&[transformed_int_rect_clip(transform, rect)], |this| {
+            let mut group = this.recorder.begin_isolated_group();
+            this.recorder.fill_rect(
+                rect,
+                libgfx_rust::Color(0xffffffff),
+                crate::painting::force_dark::ForceDarkRole::None,
+            );
+            this.recorder.begin_group_mask(&mut group);
+            this.recorder.fill_rect_with_compositing_and_blending_operator(
+                rect,
+                libgfx_rust::Color(0),
+                CompositingAndBlendingOperator::Normal,
+                crate::painting::force_dark::ForceDarkRole::None,
+            );
+            this.record_layered_svg_mask(target, resource, transform.map_rect(rect.to_float()));
+            this.recorder.finish_isolated_group(
+                group,
+                transform.map_rect(rect.to_float()),
+                CompositingAndBlendingOperator::Normal,
+                crate::painting::svg_masking::mask_resource_kind(this.source, resource),
+            );
+        });
+    }
+
+    fn record_svg_mask_or_clip_box(
+        &mut self,
+        target: NodeSlotId,
+        resource_box: NodeSlotId,
+        target_to_enclosing_space: AffineTransform,
+        consumer_clip_rect: FloatRect,
+        draws_clip_path_geometry: bool,
+        producer: &'static str,
+    ) {
         let content_units_object_bbox =
             crate::painting::paintable_geometry::committed_svg_resource_content_units_are_object_bounding_box(
                 self.source,
@@ -270,21 +395,42 @@ impl<O: Observer> PaintRecorder<'_, O> {
             );
             return;
         }
+        let mut resources = resolved.layers.iter().filter_map(|layer| layer.mask_resource);
+        let fallback_mask = resources.next().filter(|&first_mask| {
+            self.record_first_local_masks_only
+                || std::iter::once(first_mask)
+                    .chain(resources)
+                    .try_fold(0, |cost, resource| {
+                        let cost = if self.svg_mask_needs_recording(paintable, resource) {
+                            cost + self.svg_mask_recording_cost(resource)
+                        } else {
+                            cost
+                        };
+                        (cost <= MAX_LAYERED_MASK_RECORDINGS).then_some(cost)
+                    })
+                    .is_none()
+        });
         // A mask's output is coverage rather than color anyone sees, and a luminance mask's lightness is its alpha,
         // so force-dark stays out of it.
         let suspended_force_dark = self.recorder.suspend_force_dark();
-        // FIXME: Respect `image-rendering` here.
-        let inputs = crate::painting::record::paint::background_resolution::BackgroundPaintInputs {
-            resolved,
-            // https://drafts.csswg.org/css-backgrounds-3/#corner-clipping
-            // Although border images are not affected by border-radius, other effects that clip painting or event
-            // handling to the border, padding, or content edge must clip to their respective curves.
-            border_radii: border_radii_data(style, layout_arena, paintable),
-            image_rendering: crate::css::css_enums::image_rendering::AUTO,
-            is_root_element,
-            visible_device_rect: None,
-        };
-        crate::painting::record::paint::background::paint_resolved_background(self, paintable, &inputs);
+        if let Some(first_mask) = fallback_mask {
+            let previous = std::mem::replace(&mut self.record_first_local_masks_only, true);
+            self.record_first_local_svg_mask(paintable, first_mask, effect_rect);
+            self.record_first_local_masks_only = previous;
+        } else {
+            // FIXME: Respect `image-rendering` here.
+            let inputs = crate::painting::record::paint::background_resolution::BackgroundPaintInputs {
+                resolved,
+                // https://drafts.csswg.org/css-backgrounds-3/#corner-clipping
+                // Although border images are not affected by border-radius, other effects that clip painting or event
+                // handling to the border, padding, or content edge must clip to their respective curves.
+                border_radii: border_radii_data(style, layout_arena, paintable),
+                image_rendering: crate::css::css_enums::image_rendering::AUTO,
+                is_root_element,
+                visible_device_rect: None,
+            };
+            crate::painting::record::paint::background::paint_resolved_background(self, paintable, &inputs);
+        }
         if !is_svg && crate::painting::style_queries::mask_border_has_image(style.mask()) {
             self.paint_mask_border(paintable, style);
         }
@@ -426,11 +572,15 @@ impl<O: Observer> PaintRecorder<'_, O> {
             .map(|effects| (self.recorder.begin_isolated_group(), effects));
 
         let mut mask_groups: Vec<(OpenRecorderGroup, MaskData, usize)> = Vec::new();
-        for mask in facts
-            .mask_layers
-            .iter()
-            .filter(|layer| layer.origin != MaskLayerOrigin::CssMaskLayers)
-        {
+        let has_layered_svg_masks = crate::painting::svg_masking::layered_mask_resources(self.source, svg_box)
+            .next()
+            .is_some();
+        for mask in &facts.mask_layers {
+            if mask.origin == MaskLayerOrigin::CssMaskLayers
+                && (walk.draws_clip_path_geometry || !has_layered_svg_masks)
+            {
+                continue;
+            }
             let clip_depth = self.recorder.ambient_inline_clip_depth();
             self.recorder
                 .push_ambient_inline_clips(&[transformed_int_rect_clip(to_enclosing_space, mask.rect)]);
@@ -490,12 +640,18 @@ impl<O: Observer> PaintRecorder<'_, O> {
 
         for (mut group, mask, clip_depth) in mask_groups.into_iter().rev() {
             self.recorder.begin_group_mask(&mut group);
-            self.record_referenced_svg_mask_or_clip_content(
-                svg_box,
-                mask.origin,
-                to_enclosing_space,
-                walk.consumer_clip_rect,
-            );
+            if mask.origin == MaskLayerOrigin::CssMaskLayers {
+                let transform = self.recorder.set_ambient_inline_transform(Some(to_enclosing_space));
+                self.paint_css_mask_layers(svg_box, mask.rect);
+                self.recorder.set_ambient_inline_transform(transform);
+            } else {
+                self.record_referenced_svg_mask_or_clip_content(
+                    svg_box,
+                    mask.origin,
+                    to_enclosing_space,
+                    walk.consumer_clip_rect,
+                );
+            }
             self.recorder.finish_group_with_effects(
                 group,
                 IsolatedGroupEffects {

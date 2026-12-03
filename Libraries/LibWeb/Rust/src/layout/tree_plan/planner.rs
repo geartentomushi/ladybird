@@ -929,6 +929,7 @@ pub(crate) struct Planner<'a> {
     layout_svg_mask_or_clip_path: bool,
     /// Whether the next element the walk plans is the root of a pattern resource.
     layout_svg_pattern: bool,
+    nested_mask_resource_budget: Option<usize>,
     /// The latest box planned for each SVG resource element, which its element is bound to once committed.
     latest_resource_boxes: crate::css::style::fast_hash::FastMap<StyleNodeID, NodeSlotId>,
     /// The rows the build is building the children of, above the plan's root, which is the last of them.
@@ -1069,6 +1070,7 @@ impl<'a> Planner<'a> {
             has_svg_root: false,
             layout_svg_mask_or_clip_path: false,
             layout_svg_pattern: false,
+            nested_mask_resource_budget: None,
             latest_resource_boxes: Default::default(),
             enclosing_ancestor_rows: &[],
             root_row: NodeSlotId::INVALID,
@@ -2634,6 +2636,11 @@ impl<'a> Planner<'a> {
                 .tree
                 .style_of(node)
                 .is_some_and(|style| crate::painting::style_queries::clip_path_is_url(style.mask()));
+        let may_reference_mask_layers = can_have_children
+            && kind != NodeKind::InlineNode
+            && facts & (box_fact::TABLE_INSIDE | box_fact::TABLE_NON_ROOT) == 0
+            && engine.element_adjustment_facts(element) & element_adjustment_fact::IS_SVG_ELEMENT == 0
+            && !self.arena.local_mask_layers(element).is_empty();
 
         let lays_out_dom_children = !has_assigned_nodes && engine.first_dom_child(element).is_some();
         if (shadow_root.is_some() || lays_out_dom_children) && can_have_children && !children_are_discarded {
@@ -2677,6 +2684,7 @@ impl<'a> Planner<'a> {
                     && facts & box_fact::TABULAR_CONTAINER == 0
                     && !is_table_column_group
                     && !may_reference_clip_path
+                    && !may_reference_mask_layers
                     && (!can_have_generated_children
                         || engine
                             .pseudo_published_style_record(element, pseudo_kind_of(GENERATED_FOR_AFTER))
@@ -2749,6 +2757,13 @@ impl<'a> Planner<'a> {
         }
         if flags & NodeFlag::UsesButtonLayout as u32 != 0 {
             self.wrap_button_contents_if_needed(node);
+        }
+        if may_reference_mask_layers {
+            let in_unit_list = std::mem::take(&mut self.in_unit_list);
+            let preceding_content_length = self.preceding_content.len();
+            self.plan_local_mask_layers(element, node);
+            self.preceding_content.truncate(preceding_content_length);
+            self.in_unit_list = in_unit_list;
         }
         if may_reference_clip_path {
             let atom = self
@@ -2944,10 +2959,15 @@ impl<'a> Planner<'a> {
                 .filter(|&resolved| self.engine.element_adjustment_facts(resolved) & required_fact != 0)
         };
         let masks = [
-            reference(
-                svg_attributes.mask_reference_atom,
-                element_adjustment_fact::IS_SVG_MASK_ELEMENT,
-            ),
+            if self.arena.local_mask_layers(referrer).is_empty() {
+                reference(
+                    svg_attributes.mask_reference_atom,
+                    element_adjustment_fact::IS_SVG_MASK_ELEMENT,
+                )
+            } else {
+                self.plan_local_mask_layers(referrer, node);
+                None
+            },
             reference(
                 svg_attributes.clip_path_reference_atom,
                 element_adjustment_fact::IS_SVG_CLIP_PATH_ELEMENT,
@@ -2992,15 +3012,45 @@ impl<'a> Planner<'a> {
         }
     }
 
+    fn plan_local_mask_layers(&mut self, referrer: StyleNodeID, node: NodeSlotId) {
+        const MAX_MASK_RESOURCE_EXPANSIONS_PER_BRANCH: usize = 128;
+        let mut resources = crate::css::style::fast_hash::FastSet::default();
+        for &atom in self.arena.local_mask_layers(referrer) {
+            let Some(resource) = self.arena.element_by_svg_reference(referrer, atom).filter(|&id| {
+                self.engine.element_adjustment_facts(id) & element_adjustment_fact::IS_SVG_MASK_ELEMENT != 0
+            }) else {
+                continue;
+            };
+            if resources.insert(resource) {
+                let starts_mask_branch = self.nested_mask_resource_budget.is_none();
+                if starts_mask_branch {
+                    self.nested_mask_resource_budget = Some(MAX_MASK_RESOURCE_EXPANSIONS_PER_BRANCH);
+                }
+                self.plan_svg_mask_or_clip_path(referrer, node, resource);
+                if starts_mask_branch {
+                    self.nested_mask_resource_budget = None;
+                }
+            }
+        }
+    }
+
     /// Plans the box of `resource`, the `<mask>` or `<clipPath>` that `referrer` references, as a child of the box of
     /// `referrer`, `node`.
     fn plan_svg_mask_or_clip_path(&mut self, referrer: StyleNodeID, node: NodeSlotId, resource: StyleNodeID) {
+        let is_mask =
+            self.engine.element_adjustment_facts(resource) & element_adjustment_fact::IS_SVG_MASK_ELEMENT != 0;
+        if is_mask && self.nested_mask_resource_budget == Some(0) {
+            return;
+        }
         let enclosing_mode = self.layout_svg_mask_or_clip_path;
         let enclosing_has_svg_root = self.has_svg_root;
         self.layout_svg_mask_or_clip_path = true;
         self.has_svg_root = true;
         self.tree.open_parent(node);
         if !self.resource_box_is_being_built(resource) {
+            if is_mask && let Some(remaining) = &mut self.nested_mask_resource_budget {
+                *remaining -= 1;
+            }
             self.plan_svg_resource_content(resource);
             self.report_svg_resource_reference(resource, referrer);
         }

@@ -378,6 +378,9 @@ fn paint_background_layers<O: Observer>(
     };
 
     let mut painted_mask_layer = false;
+    let layered_mask_transform = resolved
+        .layered_mask_bounds
+        .and_then(|_| recorder.recorder.ambient_inline_transform());
 
     // Background layers are ordered front-to-back, so we paint them in reverse.
     for layer in layers.iter().rev() {
@@ -410,6 +413,45 @@ fn paint_background_layers<O: Observer>(
             painted_mask_layer = true;
         }
 
+        if let Some(resource) = layer.mask_resource {
+            let bounds = resolved
+                .layered_mask_bounds
+                .expect("layered SVG masks have effect bounds");
+            let mut group = recorder.recorder.begin_isolated_group();
+            let area = crate::painting::svg_masking::mask_resource_area(recorder.source, paintable, resource)
+                .unwrap_or_default();
+            let source_rect = converter.enclosing_device_rect(area);
+            let transform = layered_mask_transform.unwrap_or_else(AffineTransform::identity);
+            if !source_rect.is_empty() {
+                recorder
+                    .recorder
+                    .fill_rect(source_rect, libgfx_rust::Color(0xffffffff), ForceDarkRole::None);
+            }
+            recorder.recorder.begin_group_mask(&mut group);
+            recorder.recorder.fill_rect_with_compositing_and_blending_operator(
+                bounds,
+                libgfx_rust::Color(0),
+                CompositingAndBlendingOperator::Normal,
+                ForceDarkRole::None,
+            );
+            if !source_rect.is_empty() {
+                let clip = super::super::svg_resources::transformed_float_rect_clip(
+                    transform,
+                    unrounded_device_rect(converter, area),
+                );
+                recorder.record_with_inline_clips(&[clip], |recorder| {
+                    recorder.record_layered_svg_mask(paintable, resource, transform.map_rect(source_rect.to_float()));
+                });
+            }
+            recorder.recorder.finish_isolated_group(
+                group,
+                transform.map_rect(bounds.to_float()),
+                compositing_and_blending_operator,
+                crate::painting::svg_masking::mask_resource_kind(recorder.source, resource),
+            );
+            continue;
+        }
+
         let mut layer_inline_clips = Vec::new();
         if !is_root_element && !layer.no_clip {
             if layer.clip_follows_corners {
@@ -423,7 +465,11 @@ fn paint_background_layers<O: Observer>(
                     ));
                 }
             }
-            layer_inline_clips.push(PendingInlineClip::intersecting_float_rect(unshrunken_clip_float_rect));
+            layer_inline_clips.push(if let Some(transform) = layered_mask_transform {
+                super::super::svg_resources::transformed_float_rect_clip(transform, unshrunken_clip_float_rect)
+            } else {
+                PendingInlineClip::intersecting_float_rect(unshrunken_clip_float_rect)
+            });
         }
 
         let layer_erases_uncovered_destination =
@@ -434,13 +480,17 @@ fn paint_background_layers<O: Observer>(
             // within the layer's clip: the layer plays as an isolated group composited with the
             // operator, and the command's own clip bounds the erase. The group takes the layer's
             // inline clips as its own, so a rounded clip bounds the erase to the box's curve.
-            let clips_source_only = layer_erases_uncovered_destination && layer.clip_rect.is_some() && !layer.no_clip;
+            let clips_source_only = layer_erases_uncovered_destination
+                && (layer.clip_rect.is_some() || resolved.layered_mask_bounds.is_some())
+                && !layer.no_clip;
             let (group_clips, source_clips) = if clips_source_only {
                 (&[][..], layer_inline_clips.as_slice())
             } else {
                 (layer_inline_clips.as_slice(), &[][..])
             };
-            let composite_rect = if clips_source_only {
+            let composite_rect = if let Some(bounds) = resolved.layered_mask_bounds {
+                layered_mask_transform.map_or(bounds.to_float(), |transform| transform.map_rect(bounds.to_float()))
+            } else if clips_source_only {
                 unrounded_device_rect(converter, background_rect)
             } else {
                 unshrunken_clip_float_rect

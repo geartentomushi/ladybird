@@ -3679,9 +3679,7 @@ impl<'pass> SvgFormattingContext<'pass> {
                 laid_out.into_fragment_arrival(run),
             );
             let rect = rect.to_float_rect();
-            if let Some(mask) = self.first_child_of_kind(child, NodeKind::SVGMaskBox) {
-                self.layout_mask_or_clip(run, mask, rect);
-            }
+            self.layout_mask_resources(run, child, rect);
             if let Some(clip) = self.first_child_of_kind(child, NodeKind::SVGClipBox) {
                 self.layout_mask_or_clip(run, clip, rect);
             }
@@ -3767,9 +3765,7 @@ impl<'pass> SvgFormattingContext<'pass> {
             self.layout_path_like_element(run, graphics_box, &graphics_box_cells, facts)
         };
 
-        if let Some(mask) = self.first_child_of_kind(graphics_box, NodeKind::SVGMaskBox) {
-            self.layout_mask_or_clip(run, mask, geometry.object_bounding_box);
-        }
+        self.layout_mask_resources(run, graphics_box, geometry.object_bounding_box);
         if let Some(clip) = self.first_child_of_kind(graphics_box, NodeKind::SVGClipBox) {
             self.layout_mask_or_clip(run, clip, geometry.object_bounding_box);
         }
@@ -3991,6 +3987,29 @@ impl<'pass> SvgFormattingContext<'pass> {
     fn layout_image_element(&self, image_box: Node, cells: &Cell<used_values::RootInputCells>) -> SvgGeometry {
         let bounding_box = self.svg_image_bounding_box(image_box);
         self.set_content_rect(image_box, cells, bounding_box, bounding_box.to_float_rect())
+    }
+
+    fn layout_mask_resources(&mut self, run: &FormattingContextRun<'pass>, target: Node, bounds: FloatRect) {
+        let arena = self.run.pass.arena();
+        let mut indices_by_resource = crate::css::style::fast_hash::FastMap::<_, Vec<usize>>::default();
+        if let Some(referrer) = arena.dom_node_style_node(target) {
+            for (index, &atom) in arena.local_mask_layers(referrer).iter().enumerate() {
+                if let Some(resource) = arena.element_by_svg_reference(referrer, atom) {
+                    indices_by_resource.entry(resource).or_default().push(index);
+                }
+            }
+        }
+        for resource in self.run.pass.children(target) {
+            if self.node_kind(resource) != NodeKind::SVGMaskBox {
+                continue;
+            }
+            let indices = arena
+                .dom_node_style_node(resource)
+                .and_then(|resource| indices_by_resource.remove(&resource))
+                .map(std::sync::Arc::from);
+            self.update_svg_payload_of(resource, |svg| svg.mask_layer_indices = indices);
+            self.layout_mask_or_clip(run, resource, bounds);
+        }
     }
 
     /// Lays out `resource`, a mask, clip or pattern of an element whose object bounding box is `target_bounding_box`.
@@ -4217,15 +4236,20 @@ fn resolve_svg_length(pass: &LayoutPass<'_>, node: Node, length: FfiSvgLengthVal
 
 /// Lays out the box of the `<clipPath>` that `target`, a CSS box with the physical border box size `border_box_size`,
 /// references.
-pub(crate) fn lay_out_clip_path_of_css_box(
+pub(crate) fn lay_out_svg_resources_of_css_box(
     run: &FormattingContextRun<'_>,
     target: Node,
     border_box_size: FfiCssPixelSize,
 ) {
     // The box of the clip path is planned after every other child of the box.
     let pass = &run.pass;
-    let child = pass.last_child(target);
-    if child.is_invalid() || pass.node_data(child).kind.get() != NodeKind::SVGClipBox {
+    let last = pass.last_child(target);
+    if last.is_invalid()
+        || !matches!(
+            pass.node_data(last).kind.get(),
+            NodeKind::SVGClipBox | NodeKind::SVGMaskBox
+        )
+    {
         return;
     }
     // A CSS box's user space has its origin at the top left of its border box, which is also the bounding box that
@@ -4241,7 +4265,10 @@ pub(crate) fn lay_out_clip_path_of_css_box(
         inline_size: AvailableSize::definite(width),
         block_size: AvailableSize::definite(height),
     });
-    context.layout_mask_or_clip(run, child, context.viewport_user_rect);
+    context.layout_mask_resources(run, target, context.viewport_user_rect);
+    if pass.node_data(last).kind.get() == NodeKind::SVGClipBox {
+        context.layout_mask_or_clip(run, last, context.viewport_user_rect);
+    }
 }
 
 // https://www.w3.org/TR/SVG2/coords.html#SizingSVGInCSS

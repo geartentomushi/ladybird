@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<title>Independent SVG mask stacks use independent recording limits</title>
+<link rel="match" href="../../expected/css/mask-local-svg-independent-stacks-ref.html">
+<style>body { margin: 0; }</style>
+<svg width="80" height="80">
+    <defs>
+        <mask id="left"><rect width="40" height="40" fill="white"/></mask>
+        <mask id="right"><rect x="40" width="40" height="40" fill="white"/></mask>
+        <mask id="empty"><rect width="80" height="40" fill="black"/></mask>
+        <mask id="outer-first"><rect id="first" width="80" height="40" fill="white"/></mask>
+        <mask id="outer-second"><rect id="second" width="80" height="40" fill="white"/></mask>
+    </defs>
+    <rect width="80" height="40" fill="green" style="mask-image: url(#outer-first), url(#empty)"/>
+    <rect width="80" height="40" fill="green" transform="translate(0 40)"
+          style="mask-image: url(#outer-second), url(#empty)"/>
+</svg>
+<script>
+    const layers = [...Array(64).fill("url(#left)"), "url(#right)"].join(", ");
+    document.getElementById("first").style.maskImage = layers;
+    document.getElementById("second").style.maskImage = layers;
+</script>

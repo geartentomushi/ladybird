@@ -57,7 +57,47 @@ pub(crate) fn mask_area(arena: &impl PaintRead, target: NodeSlotId) -> Option<Cs
         return None;
     }
     let mask_box = first_child_paintable_of_kind(arena, target, NodeKind::SVGMaskBox)?;
+    if !mask_layer_indices(arena, mask_box).is_empty() {
+        return None;
+    }
     paintable_geometry::committed_svg_mask_area_in_target_user_space(arena, mask_box).map(css_pixel_rect_of)
+}
+
+pub(crate) fn mask_layer_indices(arena: &impl PaintRead, mask_box: NodeSlotId) -> std::sync::Arc<[usize]> {
+    arena
+        .with_committed_fragment_link(mask_box, |link| {
+            link.and_then(|link| link.fragment.svg()?.mask_layer_indices.clone())
+        })
+        .unwrap_or_default()
+}
+
+pub(crate) fn layered_mask_resources(
+    arena: &impl PaintRead,
+    target: NodeSlotId,
+) -> impl Iterator<Item = (NodeSlotId, std::sync::Arc<[usize]>)> + '_ {
+    arena.children(target).filter_map(|resource| {
+        if arena.node_kind_if_live(resource) != Some(NodeKind::SVGMaskBox) {
+            return None;
+        }
+        let indices = mask_layer_indices(arena, resource);
+        (!indices.is_empty()).then_some((resource, indices))
+    })
+}
+
+pub(crate) fn mask_resource_area(
+    arena: &impl PaintRead,
+    target: NodeSlotId,
+    resource: NodeSlotId,
+) -> Option<CssPixelRect> {
+    let area =
+        paintable_geometry::committed_svg_mask_area_in_target_user_space(arena, resource).map(css_pixel_rect_of)?;
+    if arena
+        .node_kind_if_live(target)
+        .is_some_and(style_queries::kind_is_svg_element_box)
+    {
+        return Some(area);
+    }
+    Some(area.translated_by(paintable_geometry::absolute_border_box_rect(arena, target).location()))
 }
 
 fn committed_local_transform(arena: &impl PaintRead, slot: NodeSlotId) -> AffineTransform {
@@ -237,10 +277,14 @@ pub(crate) fn css_box_clip_path_mask_area(arena: &impl PaintRead, target: NodeSl
 }
 
 pub(crate) fn mask_kind(arena: &impl PaintRead, target: NodeSlotId) -> MaskKind {
-    use crate::css::css_enums::keyword;
     let Some(mask_box) = first_child_paintable_of_kind(arena, target, NodeKind::SVGMaskBox) else {
         return MaskKind::Alpha;
     };
+    mask_resource_kind(arena, mask_box)
+}
+
+pub(crate) fn mask_resource_kind(arena: &impl PaintRead, mask_box: NodeSlotId) -> MaskKind {
+    use crate::css::css_enums::keyword;
     let Some(style) = arena.node_style_if_live(mask_box) else {
         return MaskKind::Alpha;
     };
