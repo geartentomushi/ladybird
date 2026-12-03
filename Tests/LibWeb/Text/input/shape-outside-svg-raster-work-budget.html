@@ -22,17 +22,20 @@
             return { section, float, offset, width };
         };
         const sources = [image("black"), image("red")];
-        const loaded = sources.map(source => makeFloat(96, source));
-        await waitForCondition(() => loaded.every(({offset}) => offset() === 8));
-        const rasterizations = () => loaded.reduce((total, {float}) => total + internals.svgShapeImageCounters(float).rasterizations, 0);
+        const floats = sources.flatMap(source => Array.from({length: 35}, (_, i) => ({
+            ...makeFloat(96, source),
+            width: 100 + i,
+        })));
+        await waitForCondition(() => floats.every(({offset}) => offset() === 8));
+        const rasterizations = () => [floats[0], floats[35]].reduce((total, {float}) => total + internals.svgShapeImageCounters(float).rasterizations, 0);
         const before = rasterizations();
-        const floats = sources.flatMap(source => Array.from({length: 35}, (_, i) => makeFloat(100 + i, source)));
+        for (const {float, width} of floats)
+            float.style.width = `${width}px`;
         const offsets = floats.map(({offset}) => offset());
         const fallback = floats.filter(({width}, i) => offsets[i] === width);
         const contours = offsets.filter(offset => offset === 8).length;
         println(`First layout rasterizations: ${rasterizations() - before}`);
-        println(`At least six floats fell back to their margin boxes: ${fallback.length >= 6}`);
-        println(`Other floats used their contours: ${contours > 0 && contours + fallback.length === floats.length}`);
+        println(`First layout: ${contours} contours, ${fallback.length} margin boxes`);
 
         for (const {section} of fallback)
             section.style.width = "301px";

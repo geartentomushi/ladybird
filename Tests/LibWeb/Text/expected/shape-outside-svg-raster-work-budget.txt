@@ -1,4 +1,3 @@
 First layout rasterizations: 64
-At least six floats fell back to their margin boxes: true
-Other floats used their contours: true
+First layout: 64 contours, 6 margin boxes
 Later layout recovered every skipped contour: true
