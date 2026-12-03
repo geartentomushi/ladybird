@@ -105,7 +105,6 @@ private:
     u64 m_vector_content_identity { 0 };
 
     mutable bool m_is_recording_display_list { false };
-    mutable bool m_plans_mask_fragment { false };
     bool m_has_pending_client_notification { false };
 };
 

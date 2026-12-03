@@ -1260,7 +1260,7 @@ pub(crate) struct LayoutNodeArena {
     pub(crate) suppresses_viewport_scrolling: bool,
     /// Whether the document is an SVG file decoded as an image, which is fixed for its lifetime.
     document_is_decoded_svg: bool,
-    decoded_svg_mask: Option<StyleNodeID>,
+    decoded_svg_mask: Option<(StyleNodeID, crate::painting::host::FfiSvgMaskImageGeometry)>,
     /// Depth of synchronous layout passes, including their commits, on the stack.
     active_layout_pass_depth: u32,
     /// The viewport the last layout tree build placed, invalid once that box is freed.
@@ -3471,12 +3471,18 @@ impl LayoutNodeArena {
         self.document_is_decoded_svg
     }
 
-    pub(crate) fn set_decoded_svg_mask(&mut self, mask: StyleNodeID) {
-        self.decoded_svg_mask = Some(mask);
-        self.mark_layout_tree_update(None, super::tree_update_marks::FfiLayoutTreeUpdateMark::style_change(0));
+    pub(crate) fn set_decoded_svg_mask(
+        &mut self,
+        mask: StyleNodeID,
+        geometry: crate::painting::host::FfiSvgMaskImageGeometry,
+    ) {
+        if self.decoded_svg_mask != Some((mask, geometry)) {
+            self.decoded_svg_mask = Some((mask, geometry));
+            self.mark_layout_tree_update(None, super::tree_update_marks::FfiLayoutTreeUpdateMark::style_change(0));
+        }
     }
 
-    pub(crate) fn decoded_svg_mask(&self) -> Option<StyleNodeID> {
+    pub(crate) fn decoded_svg_mask(&self) -> Option<(StyleNodeID, crate::painting::host::FfiSvgMaskImageGeometry)> {
         self.decoded_svg_mask
     }
 

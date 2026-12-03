@@ -1471,7 +1471,7 @@ impl<'a> Planner<'a> {
                     planner.layout_top_layer = false;
                     let is_unit_list = std::mem::take(&mut planner.in_unit_list);
                     planner.tree.close_parent();
-                    if let Some(mask) = arena.decoded_svg_mask() {
+                    if let Some((mask, _)) = arena.decoded_svg_mask() {
                         planner.plan_svg_mask_or_clip_path(identity, root_index, mask);
                     }
                     planner.counters.finish_root();

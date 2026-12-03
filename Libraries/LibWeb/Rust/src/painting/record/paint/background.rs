@@ -459,7 +459,7 @@ fn paint_background_layers<O: Observer>(
         }
 
         if let (Some(identity), Some(image)) = (layer.external_svg_mask, layer.image) {
-            use crate::painting::host::FfiSvgMaskImageMode;
+            use crate::painting::host::{FfiSvgMaskImageGeometry, FfiSvgMaskImageMode};
             let mode = match layer.mask_mode_override {
                 Some(MaskKind::Alpha) => FfiSvgMaskImageMode::Alpha,
                 Some(MaskKind::Luminance) => FfiSvgMaskImageMode::Luminance,
@@ -469,6 +469,24 @@ fn paint_background_layers<O: Observer>(
             let group = recorder.recorder.begin_isolated_group();
             let rect = unrounded_device_rect(converter, layer.image_rect);
             if !rect.is_empty() {
+                use crate::layout::svg_formatting_context::css_pixel_rect_of;
+                let geometry = crate::painting::paintable_geometry::committed_svg_geometry(recorder.source, paintable)
+                    .map_or_else(
+                        || FfiSvgMaskImageGeometry {
+                            object_bounding_box: CssPixelRect::from_location_and_size(
+                                Default::default(),
+                                layer.image_rect.size(),
+                            )
+                            .into(),
+                            viewport_size: layer.image_rect.size().into(),
+                            recording_origin: Default::default(),
+                        },
+                        |geometry| FfiSvgMaskImageGeometry {
+                            object_bounding_box: css_pixel_rect_of(geometry.object_bounding_box).into(),
+                            viewport_size: css_pixel_rect_of(geometry.viewport_user_rect).size().into(),
+                            recording_origin: layer.image_rect.location().into(),
+                        },
+                    );
                 recorder.paint_vector_image_with_mode(
                     crate::painting::record::vector_images::VectorImageSource::Layer {
                         owner: image.facts_owner,
@@ -483,7 +501,7 @@ fn paint_background_layers<O: Observer>(
                         height: 1.0,
                     },
                     CompositingAndBlendingOperator::Normal,
-                    mode,
+                    Some((mode, geometry)),
                 );
             }
             let transform = layered_mask_transform.unwrap_or_else(AffineTransform::identity);

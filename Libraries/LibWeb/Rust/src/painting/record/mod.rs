@@ -287,7 +287,7 @@ impl<O: Observer> PaintRecorder<'_, O> {
             dest_rect,
             accumulated_scale,
             compositing_and_blending_operator,
-            crate::painting::host::FfiSvgMaskImageMode::None,
+            None,
         );
     }
 
@@ -300,7 +300,10 @@ impl<O: Observer> PaintRecorder<'_, O> {
         dest_rect: libgfx_rust::FloatRect,
         accumulated_scale: libgfx_rust::FloatSize,
         compositing_and_blending_operator: libgfx_rust::CompositingAndBlendingOperator,
-        svg_mask_mode: crate::painting::host::FfiSvgMaskImageMode,
+        svg_mask: Option<(
+            crate::painting::host::FfiSvgMaskImageMode,
+            crate::painting::host::FfiSvgMaskImageGeometry,
+        )>,
     ) {
         use libgfx_rust::CompositingAndBlendingOperator;
         // NB: The destination is in device pixels, and the accumulated scale doesn't include the device pixel ratio.
@@ -327,8 +330,12 @@ impl<O: Observer> PaintRecorder<'_, O> {
             content_identity,
             self.vector_image_color_scheme(source.owner()),
             self.vector_image_force_dark(),
-        )
-        .with_svg_mask_image_mode(svg_mask_mode);
+        );
+        let request = if let Some((mode, geometry)) = svg_mask {
+            request.with_svg_mask(mode, geometry)
+        } else {
+            request
+        };
         let display_list_id = self.vector_image_placeholder(request);
         if compositing_and_blending_operator != CompositingAndBlendingOperator::Normal {
             let dest_device_rect = libgfx_rust::enclosing_int_rect(dest_rect);

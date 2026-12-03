@@ -546,7 +546,20 @@ impl<O: Observer> PaintRecorder<'_, O> {
             FfiSvgMaskImageMode::Luminance => Some(MaskKind::Luminance),
             _ => None,
         };
+        let origin = self.inputs.svg_mask_image_geometry.recording_origin;
+        let scale = self.inputs.device_pixels_per_css_pixel as f32;
+        let previous = self.recorder.set_ambient_inline_transform(Some(AffineTransform {
+            values: [
+                1.0,
+                0.0,
+                0.0,
+                1.0,
+                -origin.x.to_float() * scale,
+                -origin.y.to_float() * scale,
+            ],
+        }));
         self.record_first_local_svg_mask(viewport, mask, mode, self.inputs.bitmap_rect);
+        self.recorder.set_ambient_inline_transform(previous);
     }
 
     fn paint_svg_box_inside_resource(

@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg">
+    <mask id="user-space" maskUnits="userSpaceOnUse" x="20" y="10" width="60%" height="40">
+        <rect x="20" y="10" width="50%" height="40" fill="white"/>
+    </mask>
+</svg>

@@ -8,7 +8,9 @@ use crate::css::css_pixels::CssPixels;
 use crate::layout::node_data::NodeSlotId;
 use crate::painting::display_list::commands::DisplayListResourceId;
 use crate::painting::force_dark::ForceDarkSettings;
-use crate::painting::host::{FfiLayerImageList, FfiSvgMaskImageMode, FfiVectorImageRenderRequest};
+use crate::painting::host::{
+    FfiLayerImageList, FfiSvgMaskImageGeometry, FfiSvgMaskImageMode, FfiVectorImageRenderRequest,
+};
 use libgfx_rust::{FloatRect, FloatSize, IntSize};
 
 pub(crate) const VECTOR_IMAGE_PLACEHOLDER_TAG: u64 = 1 << 63;
@@ -54,6 +56,7 @@ pub(crate) struct VectorImageRenderRequest {
     /// The color scheme the host renders the SVG image in.
     color_scheme: u8,
     svg_mask_image_mode: FfiSvgMaskImageMode,
+    svg_mask_image_geometry: FfiSvgMaskImageGeometry,
     /// The force-dark settings of the page that draws the image, which the host renders the image's content with.
     force_dark_enabled: bool,
     force_dark_foreground_threshold: i32,
@@ -79,6 +82,7 @@ impl VectorImageRenderRequest {
             content_identity,
             color_scheme,
             svg_mask_image_mode: FfiSvgMaskImageMode::None,
+            svg_mask_image_geometry: FfiSvgMaskImageGeometry::default(),
             force_dark_enabled: force_dark.is_some(),
             force_dark_foreground_threshold: force_dark_settings.foreground_brightness_threshold,
             force_dark_background_threshold: force_dark_settings.background_brightness_threshold,
@@ -89,8 +93,9 @@ impl VectorImageRenderRequest {
         f32::from_bits(self.raster_scale_bits)
     }
 
-    pub(crate) fn with_svg_mask_image_mode(mut self, mode: FfiSvgMaskImageMode) -> Self {
+    pub(crate) fn with_svg_mask(mut self, mode: FfiSvgMaskImageMode, geometry: FfiSvgMaskImageGeometry) -> Self {
         self.svg_mask_image_mode = mode;
+        self.svg_mask_image_geometry = geometry;
         self
     }
 
@@ -105,6 +110,7 @@ impl VectorImageRenderRequest {
         };
         FfiVectorImageRenderRequest {
             svg_mask_image_mode: self.svg_mask_image_mode,
+            svg_mask_image_geometry: self.svg_mask_image_geometry,
             owner,
             is_replaced_content,
             list,

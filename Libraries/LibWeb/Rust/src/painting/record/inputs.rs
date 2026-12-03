@@ -76,6 +76,7 @@ pub(crate) struct RecordingInputs {
     /// The box that a recording records alone, with what it contains.
     pub isolated_subtree: Option<NodeSlotId>,
     pub svg_mask_image_mode: crate::painting::host::FfiSvgMaskImageMode,
+    pub svg_mask_image_geometry: crate::painting::host::FfiSvgMaskImageGeometry,
     /// Notes beside the records which box and phase recorded each and the text each glyph run draws, for the display
     /// list dump.
     pub notes_record_origins: bool,

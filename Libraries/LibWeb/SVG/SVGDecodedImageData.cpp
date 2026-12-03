@@ -265,18 +265,18 @@ Layout::RustFFI::DocumentHost const* SVGDecodedImageData::render(Painting::Vecto
     auto const renders_mask = key.paint_config.svg_mask_image_mode != HTML::SVGMaskImageMode::None;
     if (renders_mask && m_is_recording_display_list)
         return nullptr;
-    if (renders_mask && !m_plans_mask_fragment) {
-        auto fragment = m_document->url().fragment();
-        auto mask = fragment.has_value() ? m_document->get_element_by_id(decode_fragment_identifier(*fragment)) : nullptr;
-        if (!mask || !is<SVGMaskElement>(*mask) || mask->style_node_id().value() == 0)
-            return nullptr;
-        Layout::RustFFI::render_state_set_decoded_svg_mask(m_document->layout_node_arena().host(), mask->style_node_id().value());
-        m_plans_mask_fragment = true;
-    }
     auto& navigable = *m_document->navigable();
     auto ffi_key = Painting::vector_image_key_to_ffi(key);
     if (auto const* host = m_document->layout_node_arena_if_created() ? m_document->layout_node_arena().host() : nullptr; !shape_target && host && Layout::RustFFI::render_state_has_vector_image(host, &ffi_key))
         return host;
+
+    if (renders_mask) {
+        auto fragment = m_document->url().fragment();
+        auto mask = fragment.has_value() ? m_document->get_element_by_id(decode_fragment_identifier(*fragment)) : nullptr;
+        if (!mask || !is<SVGMaskElement>(*mask) || mask->style_node_id().value() == 0)
+            return nullptr;
+        Layout::RustFFI::render_state_set_decoded_svg_mask(m_document->layout_node_arena().host(), mask->style_node_id().value(), ffi_key.svg_mask_image_geometry);
+    }
 
     m_is_recording_display_list = true;
     ScopeGuard clear_recording_flag = [&] {

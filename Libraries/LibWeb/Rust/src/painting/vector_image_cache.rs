@@ -8,7 +8,7 @@
 //! schemes and force-dark settings the pages that draw it asked for, until what it shows changes.
 
 use crate::css::css_pixels::CssPixels;
-use crate::painting::host::{FfiSvgMaskImageMode, FfiVectorImageRenderRequest};
+use crate::painting::host::{FfiSvgMaskImageGeometry, FfiSvgMaskImageMode, FfiVectorImageRenderRequest};
 use crate::painting::vector_image_records::VectorImageRecords;
 use crate::render_state::DocumentHost;
 use libgfx_rust::FloatSize;
@@ -24,6 +24,7 @@ pub struct FfiVectorImageKey {
     pub color_scheme: u8,
     pub force_dark_enabled: bool,
     pub svg_mask_image_mode: FfiSvgMaskImageMode,
+    pub svg_mask_image_geometry: FfiSvgMaskImageGeometry,
     pub force_dark_foreground_threshold: i32,
     pub force_dark_background_threshold: i32,
 }
@@ -37,6 +38,7 @@ pub(crate) struct VectorImageKey {
     color_scheme: u8,
     force_dark_enabled: bool,
     svg_mask_image_mode: FfiSvgMaskImageMode,
+    svg_mask_image_geometry: FfiSvgMaskImageGeometry,
     force_dark_foreground_threshold: i32,
     force_dark_background_threshold: i32,
 }
@@ -50,6 +52,7 @@ impl VectorImageKey {
             color_scheme: request.color_scheme,
             force_dark_enabled: request.force_dark_enabled,
             svg_mask_image_mode: request.svg_mask_image_mode,
+            svg_mask_image_geometry: request.svg_mask_image_geometry,
             force_dark_foreground_threshold: request.force_dark_foreground_threshold,
             force_dark_background_threshold: request.force_dark_background_threshold,
         })
@@ -63,6 +66,7 @@ impl VectorImageKey {
             color_scheme: key.color_scheme,
             force_dark_enabled: key.force_dark_enabled,
             svg_mask_image_mode: key.svg_mask_image_mode,
+            svg_mask_image_geometry: key.svg_mask_image_geometry,
             force_dark_foreground_threshold: key.force_dark_foreground_threshold,
             force_dark_background_threshold: key.force_dark_background_threshold,
         }
