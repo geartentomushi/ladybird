@@ -90,9 +90,9 @@ void BitmapDecodedImageData::leave_discardable_frames() const
 
 void BitmapDecodedImageData::did_decode_frame() const
 {
-    [[maybe_unused]] static bool const observing_alpha_row_indexes = [] {
+    [[maybe_unused]] static bool const observing_alpha_storage = [] {
         static auto& loop = Core::EventLoop::current_weak().leak_ref();
-        Gfx::DecodedImageFrame::set_alpha_row_index_creation_observer([] {
+        Gfx::DecodedImageFrame::set_alpha_storage_creation_observer([] {
             static Atomic<bool> pending { false };
             if (pending.exchange(true))
                 return;
@@ -109,7 +109,7 @@ void BitmapDecodedImageData::did_decode_frame() const
     VERIFY(!m_discardable_frame_list_node.is_in_list());
     discardable_frames().append(const_cast<BitmapDecodedImageData&>(*this));
     s_discardable_frame_bytes += m_frame->size_in_bytes();
-    if (s_discardable_frame_bytes > discardable_frame_check_threshold || m_frame->alpha_row_index_size_in_bytes() != 0)
+    if (s_discardable_frame_bytes > discardable_frame_check_threshold || m_frame->alpha_row_index_size_in_bytes() != 0 || m_frame->transposed_alpha_size_in_bytes() != 0)
         schedule_discard_of_idle_frames(frame_idle_time_before_discard);
 }
 

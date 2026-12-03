@@ -105,13 +105,18 @@ TEST_CASE(decoded_frame_copies_share_the_transposed_alpha_plane)
     auto frame = MUST(Gfx::DecodedImageFrame::create(*bitmap));
     auto copy = frame;
     EXPECT_EQ(frame.transposed_alpha_size_in_bytes(), 0u);
+    static unsigned notifications = 0;
+    Gfx::DecodedImageFrame::set_alpha_storage_creation_observer([] { ++notifications; });
     auto alpha = frame.transposed_alpha();
+    EXPECT_EQ(notifications, 1u);
     Array<u8, 6> expected { 11, 12, 21, 22, 31, 32 };
     EXPECT_EQ(alpha.size(), expected.size());
     for (size_t i = 0; i < expected.size(); ++i)
         EXPECT_EQ(alpha[i], expected[i]);
     EXPECT_EQ(alpha.data(), copy.transposed_alpha().data());
     EXPECT_EQ(copy.transposed_alpha_size_in_bytes(), expected.size());
+    EXPECT_EQ(notifications, 1u);
+    Gfx::DecodedImageFrame::set_alpha_storage_creation_observer(nullptr);
 }
 
 TEST_CASE(decoded_frame_copies_report_live_alpha_row_index_bytes)

@@ -18,7 +18,7 @@ void* ladybird_gfx_decoded_image_frame_retain(void const*, Gfx::FFI::FfiImageFra
 void ladybird_gfx_decoded_image_frame_release(void*);
 u8 const* ladybird_gfx_decoded_image_frame_transposed_alpha(void const*);
 void* ladybird_gfx_decoded_image_frame_alpha_row_index_cache(void const*, void* (*)(), void (*)(void*), size_t (*)(void const*));
-void ladybird_gfx_decoded_image_frame_did_create_alpha_row_index();
+void ladybird_gfx_decoded_image_frame_did_create_alpha_storage();
 }
 
 static_assert(to_underlying(Gfx::BitmapFormat::BGRx8888) == 1);
@@ -95,12 +95,16 @@ struct TransposedAlphaData final : RasterizerData {
 ReadonlyBytes DecodedImageFrame::transposed_alpha() const
 {
     VERIFY(format() == BitmapFormat::BGRA8888 || format() == BitmapFormat::RGBA8888);
-    return identity().transposed_alpha_data().get([&] {
-                                                 auto data = make<TransposedAlphaData>(*this);
-                                                 identity().set_transposed_alpha_size_in_bytes(data->alpha.size());
-                                                 return data;
-                                             })
-        .alpha.span();
+    bool created = false;
+    auto const& data = identity().transposed_alpha_data().get([&] {
+        auto data = make<TransposedAlphaData>(*this);
+        identity().set_transposed_alpha_size_in_bytes(data->alpha.size());
+        created = true;
+        return data;
+    });
+    if (created)
+        ladybird_gfx_decoded_image_frame_did_create_alpha_storage();
+    return data.alpha.span();
 }
 
 size_t DecodedImageFrame::alpha_row_index_size_in_bytes() const
@@ -116,16 +120,16 @@ extern "C" void* ladybird_gfx_decoded_image_frame_alpha_row_index_cache(void con
 }
 
 static Atomic<DecodedImageFrame::IdentityDestructionObserver> s_identity_destruction_observer { nullptr };
-static Atomic<DecodedImageFrame::AlphaRowIndexCreationObserver> s_alpha_row_index_creation_observer { nullptr };
+static Atomic<DecodedImageFrame::AlphaStorageCreationObserver> s_alpha_storage_creation_observer { nullptr };
 
-void DecodedImageFrame::set_alpha_row_index_creation_observer(AlphaRowIndexCreationObserver observer)
+void DecodedImageFrame::set_alpha_storage_creation_observer(AlphaStorageCreationObserver observer)
 {
-    s_alpha_row_index_creation_observer.store(observer, AK::MemoryOrder::memory_order_release);
+    s_alpha_storage_creation_observer.store(observer, AK::MemoryOrder::memory_order_release);
 }
 
-extern "C" void ladybird_gfx_decoded_image_frame_did_create_alpha_row_index()
+extern "C" void ladybird_gfx_decoded_image_frame_did_create_alpha_storage()
 {
-    if (auto observer = s_alpha_row_index_creation_observer.load(AK::MemoryOrder::memory_order_acquire))
+    if (auto observer = s_alpha_storage_creation_observer.load(AK::MemoryOrder::memory_order_acquire))
         observer();
 }
 

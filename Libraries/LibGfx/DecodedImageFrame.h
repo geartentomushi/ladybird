@@ -64,8 +64,8 @@ public:
 
     using IdentityDestructionObserver = void (*)(SharedIdentity const&);
     static void set_identity_destruction_observer(IdentityDestructionObserver);
-    using AlphaRowIndexCreationObserver = void (*)();
-    static void set_alpha_row_index_creation_observer(AlphaRowIndexCreationObserver);
+    using AlphaStorageCreationObserver = void (*)();
+    static void set_alpha_storage_creation_observer(AlphaStorageCreationObserver);
 
     static ErrorOr<DecodedImageFrame> create(Bitmap const&, ColorSpace = {});
     static ErrorOr<DecodedImageFrame> create_over_shared_memory(Core::AnonymousBuffer shared_memory, size_t offset_of_pixels, IntSize, BitmapFormat, AlphaType, ColorSpace = {});
