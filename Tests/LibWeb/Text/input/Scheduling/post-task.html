@@ -28,11 +28,18 @@
         println(`callback rejection preserved: ${await scheduler.postTask(() => { throw error; }).catch(reason => reason === error)}`);
 
         const timeout = AbortSignal.timeout(0);
+        const listenerOrder = [];
+        timeout.addEventListener("abort", () => {
+            listenerOrder.push("first");
+            queueMicrotask(() => listenerOrder.push("microtask"));
+        });
+        timeout.addEventListener("abort", () => listenerOrder.push("second"));
         await scheduler.postTask(() => { ran = true; }, { delay: 40, signal: timeout }).catch(reason => {
             println(`timeout rejection preserved: ${reason === timeout.reason && reason.name === "TimeoutError"}`);
         });
         await scheduler.postTask(() => {}, { delay: 50 });
         println(`timed out task ran: ${ran}`);
+        println(`timeout listeners: ${listenerOrder.join(", ")}`);
         done();
     });
 </script>

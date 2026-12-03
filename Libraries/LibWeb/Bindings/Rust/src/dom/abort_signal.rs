@@ -48,16 +48,24 @@ impl CppAbortAlgorithm {
 pub(crate) enum AbortAlgorithm {
     Cpp(CppAbortAlgorithm),
     Rust(Gc<NativeFunction>),
+    RustWithScriptContext(Gc<NativeFunction>),
 }
 
 impl AbortAlgorithm {
     fn run(&self, vm: &Vm) {
         match self {
             Self::Cpp(algorithm) => algorithm.run(),
-            Self::Rust(algorithm) => {
-                // NB: The algorithm cannot fail, but it can run into the abort of the script that it calls.
-                let result = call(vm, Value::from_object(*algorithm), Value::UNDEFINED, &[]);
-                assert!(result.is_ok() || vm.interrupt_requested());
+            Self::Rust(algorithm) | Self::RustWithScriptContext(algorithm) => {
+                let invoke = || {
+                    // NB: The algorithm cannot fail, but it can run into the abort of the script that it calls.
+                    let result = call(vm, Value::from_object(*algorithm), Value::UNDEFINED, &[]);
+                    assert!(result.is_ok() || vm.interrupt_requested());
+                };
+                if matches!(self, Self::RustWithScriptContext(_)) {
+                    with_temporary_execution_context_and_callbacks(algorithm.realm(), invoke);
+                } else {
+                    invoke();
+                }
             }
         }
     }
@@ -285,9 +293,7 @@ impl AbortSignal {
                         realm,
                         Exception::Dom("TimeoutError", Utf16String::from_ascii(b"Signal timed out")),
                     );
-                    with_temporary_execution_context_and_callbacks(realm, || {
-                        signal.signal_abort(vm, Some(reason), realm);
-                    });
+                    signal.signal_abort(vm, Some(reason), realm);
                 },
             );
         });

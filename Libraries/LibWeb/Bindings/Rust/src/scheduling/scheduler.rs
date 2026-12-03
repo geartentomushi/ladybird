@@ -157,9 +157,7 @@ impl ScheduledTask {
             remove_tasks(task.realm, &[id]);
         }
         let signal = steps.signal.expect("an abort algorithm belongs to a signal");
-        with_temporary_execution_context_and_callbacks(promise_realm(steps.result), || {
-            reject_promise(vm, steps.result, signal.reason());
-        });
+        reject_promise(vm, steps.result, signal.reason());
     }
 
     unsafe fn from_abi(cell: *mut c_void) -> TaskRef {
@@ -264,7 +262,7 @@ impl Scheduler {
                 None,
                 None,
             );
-            let id = signal.add_abort_algorithm(vm, AbortAlgorithm::Rust(algorithm));
+            let id = signal.add_abort_algorithm(vm, AbortAlgorithm::RustWithScriptContext(algorithm));
             if let Some(steps) = task.steps.borrow().as_ref() {
                 steps.abort_algorithm_id.set(id);
             }
