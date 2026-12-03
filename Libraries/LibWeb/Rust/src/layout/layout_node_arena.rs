@@ -8446,6 +8446,43 @@ mod tests {
     }
 
     #[test]
+    fn publishing_shape_image_facts_invalidates_layout_without_a_geometry_query() {
+        use crate::painting::host::FfiLayerImageList;
+        use crate::painting::image_content::ImageContent;
+        use crate::painting::layer_image_paint_facts::{LayerImagePaintFacts, LayerImagePaintFactsEntry};
+
+        let mut arena = LayoutNodeArena::new();
+        let root = arena.allocate_for_test().slot;
+        let float = arena.allocate_for_test().slot;
+        arena.write_shape(root).set_kind(NodeKind::Viewport);
+        arena.insert_child(root, float, NodeSlotId::INVALID);
+        arena.reset_layout_update_flags_in_subtree(root);
+        assert!(!arena.node_needs_layout_update(root));
+        assert!(!arena.node_needs_layout_update(float));
+
+        let facts = LayerImagePaintFacts {
+            content: ImageContent::Raster(None),
+            ..Default::default()
+        };
+        crate::painting::paint_changes::PaintChange::SetLayerImagePaintFacts {
+            node: float,
+            entries: vec![LayerImagePaintFactsEntry {
+                list: FfiLayerImageList::ShapeOutside,
+                computed_index: 0,
+                facts,
+            }],
+            may_change_shape: true,
+        }
+        .apply(&mut arena);
+
+        assert!(arena.node_needs_layout_update(float));
+        assert!(arena.node_needs_layout_update(root));
+        arena
+            .free_subtree(root)
+            .destroy_shells_and_invoke_callbacks(&crate::stage::MainThread::for_test());
+    }
+
+    #[test]
     fn layout_update_flags_are_reset_only_in_the_requested_subtree() {
         let mut arena = LayoutNodeArena::new();
         let root = arena.allocate_for_test();
