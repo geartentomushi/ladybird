@@ -568,7 +568,11 @@ impl<O: Observer> PaintRecorder<'_, O> {
                 border::ALL_PIECE_EDGES,
             );
             let clip = self.converter.rounded_device_rect(fragment_rect);
-            let isolate = resolved.layers.len() > 1;
+            let isolate = resolved.layers.iter().rev().skip(1).any(|layer| {
+                layer
+                    .mask_composite
+                    .is_some_and(|operator| operator != CompositingAndBlendingOperator::Normal)
+            });
             let inputs = background_resolution::BackgroundPaintInputs {
                 resolved,
                 border_radii,

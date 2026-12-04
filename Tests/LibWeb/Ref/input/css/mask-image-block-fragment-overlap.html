@@ -11,5 +11,8 @@ body { margin: 0; }
 }
 .target > :first-child { height: 30px; }
 .target > :last-child { height: 20px; break-before: column; }
+.add { mask: linear-gradient(black, black) left top / 100% 15px no-repeat,
+             linear-gradient(black, black) left 30px / 100% 15px no-repeat; }
 </style>
 <div class="columns"><div class="target"><div></div><div></div></div></div>
+<div class="columns"><div class="target add"><div></div><div></div></div></div>
