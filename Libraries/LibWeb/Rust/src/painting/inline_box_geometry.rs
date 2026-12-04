@@ -8,23 +8,23 @@
 //! content holds.
 
 use crate::css::css_pixels::{CssPixelPoint, CssPixelRect};
-use crate::layout::inline_content::InlineBoxPieceRecord;
+use crate::layout::inline_content::{FragmentRecord, InlineBoxPieceRecord};
 use crate::layout::node_data::NodeSlotId;
 use crate::painting::paint_read::GeometryRead;
 use crate::painting::paintable_data::CommittedSideData;
 use crate::painting::paintable_geometry;
 
-fn interrupting_block_for_piece(
+fn interrupting_block_for_piece<'a>(
     arena: &impl GeometryRead,
-    side: &CommittedSideData,
+    side: &'a CommittedSideData,
     piece: &InlineBoxPieceRecord,
-) -> Option<NodeSlotId> {
+) -> Option<&'a FragmentRecord> {
     if !piece.is_geometry_only_placeholder || !side.lines().get(piece.line_index as usize)?.has_block_level_box {
         return None;
     }
     piece.fragment_indices().find_map(|index| {
-        let block = side.fragments().get(index as usize)?.layout_node;
-        arena.paintable_row_is_populated(block).then_some(block)
+        let fragment = side.fragments().get(index as usize)?;
+        arena.paintable_row_is_populated(fragment.layout_node).then_some(fragment)
     })
 }
 
@@ -40,7 +40,7 @@ pub(crate) fn for_each_interrupting_block_rect(
     let mut root_fragment = None;
     for &index in side.inline_box_piece_indices(inline) {
         let piece = &side.inline_box_pieces()[index as usize];
-        if let Some(block) = interrupting_block_for_piece(arena, side, piece) {
+        if let Some(fragment) = interrupting_block_for_piece(arena, side, piece) {
             let line = &side.lines()[piece.line_index as usize];
             if root_fragment != Some(line.box_fragment) {
                 if let Some(rect) = run.take() {
@@ -48,11 +48,14 @@ pub(crate) fn for_each_interrupting_block_rect(
                 }
                 root_fragment = Some(line.box_fragment);
             }
-            let mut rect = paintable_geometry::first_fragment_border_box_rect(arena, block);
+            let mut rect = paintable_geometry::first_fragment_border_box_rect(arena, fragment.layout_node);
             let available_inline_size = line.original_available_inline_size.to_px_or_zero();
+            // The placeholder starts at the block fragment before the inline's relative offset is applied.
+            let (fragment_x, fragment_y) = fragment.offset();
             if line.writing_mode == crate::css::css_enums::writing_mode::HORIZONTAL_TB {
                 if available_inline_size > rect.width {
-                    let x = paintable_geometry::absolute_line_root_position(arena, root, piece.line_index as usize).x;
+                    let x = paintable_geometry::absolute_line_root_position(arena, root, piece.line_index as usize).x
+                        + (piece.border_box_rect.x - fragment_x);
                     rect.unite_horizontally(CssPixelRect {
                         x,
                         width: available_inline_size,
@@ -60,7 +63,8 @@ pub(crate) fn for_each_interrupting_block_rect(
                     });
                 }
             } else if available_inline_size > rect.height {
-                let y = paintable_geometry::absolute_line_root_position(arena, root, piece.line_index as usize).y;
+                let y = paintable_geometry::absolute_line_root_position(arena, root, piece.line_index as usize).y
+                    + (piece.border_box_rect.y - fragment_y);
                 rect.unite_vertically(CssPixelRect {
                     y,
                     height: available_inline_size,
