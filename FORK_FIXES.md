@@ -493,7 +493,7 @@ Status tags:
 - **Why it existed**: LibWeb did not expose the continuation part of the Prioritized Task Scheduling API.
 - **Fix**: Added prioritized, abortable continuations and propagated scheduling state through promise callbacks and microtasks.
 
-### Honor the `Clear-Site-Data` response header *(Active; PR pending)*
+### Honor the `Clear-Site-Data` response header *(Active; [PR #127](https://github.com/geartentomushi/ladybird/pull/127))*
 - **Issue**: Sites could not use a response header to reset stored data, and service workers could continue controlling pages after a site requested a reset.
 - **Why it existed**: Ladybird did not process `Clear-Site-Data` on network responses.
 - **Fix**: Clear the requested origin's HTTP cache and storage, unregister its service workers immediately, and clear cookies for the response site's registered domain in the request's cookie partition.
