@@ -5,7 +5,14 @@
         const server = httpTestServer();
         const id = uniqueID();
         const channel = new BroadcastChannel(`clear-site-data-${id}`);
-        const nextMessage = () => new Promise(resolve => channel.onmessage = event => resolve(event.data));
+        const nextMessage = () => new Promise((resolve, reject) => {
+            channel.onmessage = ({ data }) => {
+                if (data.error)
+                    reject(new Error(data.error));
+                else
+                    resolve(data.result);
+            };
+        });
         const imageURL = await server.createEcho("GET", `/clear-site-data-peer-image-${id}.svg`, {
             status: 200,
             headers: { "Content-Type": "image/svg+xml", "Cache-Control": "max-age=3600" },
@@ -25,20 +32,24 @@
             },
             body: `<!doctype html><body><script>
                 const channel = new BroadcastChannel(${JSON.stringify(channel.name)});
-                const load = async () => {
-                    const image = document.body.appendChild(new Image());
-                    image.src = ${JSON.stringify(imageURL)};
-                    await image.decode();
+                const loadAndReply = async result => {
+                    try {
+                        const image = document.body.appendChild(new Image());
+                        image.src = ${JSON.stringify(imageURL)};
+                        await image.decode();
+                        channel.postMessage({ result });
+                    } catch (error) {
+                        channel.postMessage({ error: "Peer image decode failed: " + error });
+                    }
                 };
-                channel.onmessage = async event => {
+                channel.onmessage = event => {
                     if (event.data === "close") {
                         window.close();
                         return;
                     }
-                    await load();
-                    channel.postMessage("loaded");
+                    loadAndReply("loaded");
                 };
-                load().then(() => channel.postMessage(crossOriginIsolated));
+                loadAndReply(crossOriginIsolated);
             <\/script>`,
         });
         const trampolineURL = new URL(await server.createEcho("GET", `/clear-site-data-trampoline-${id}`, {
