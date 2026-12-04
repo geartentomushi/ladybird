@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<style>
+body { margin: 0; display: grid; grid-template-columns: repeat(2, 340px); }
+.cell { position: relative; height: 64px; }
+.cell div { position: absolute; background: green; }
+.cell .second { background: blue; }
+</style>
+<body>
+<script>
+const cells = [
+    // Separate blocks with intervening text: top, bottom, right, percentage.
+    [[0, 0, 100, 5], [0, 40, 100, 5, 1]],
+    [[0, 13, 100, 7], [0, 53, 100, 7, 1]],
+    [[94, 1, 6, 19], [94, 41, 6, 19, 1]],
+    [[0, 0, 100, 4], [0, 40, 100, 4, 1]],
+    // Fragmented block followed by a shorter sibling: top, bottom, right, percentage.
+    [[0, 0, 100, 5]],
+    [[110, 23, 100, 7, 1]],
+    [[94, 26, 6, 14], [204, 0, 6, 5]],
+    [[0, 0, 100, 14]],
+    // Two fragmented blocks sharing a column: top, bottom, right, percentage.
+    [[0, 0, 100, 5]],
+    [[220, 13, 100, 7, 1]],
+    [[204, 1, 6, 9], [204, 10, 6, 10, 1]],
+    [[0, 0, 100, 20]],
+    // Single fragmented block: top, bottom, right, percentage.
+    [[0, 0, 100, 5]],
+    [[110, 3, 100, 7]],
+    [[94, 16, 6, 19]],
+    [[0, 0, 100, 10]],
+];
+for (const rectangles of cells) {
+    const cell = document.createElement("div");
+    cell.className = "cell";
+    for (const [x, y, width, height, second] of rectangles) {
+        const box = document.createElement("div");
+        if (second)
+            box.className = "second";
+        box.style = `left: ${x}px; top: ${y}px; width: ${width}px; height: ${height}px`;
+        cell.append(box);
+    }
+    document.body.append(cell);
+}
+</script>

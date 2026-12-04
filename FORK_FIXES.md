@@ -167,7 +167,7 @@ Status tags:
 ### Preserve mask positioning across interrupting block fragments *(Active; PR pending)*
 - **Issue**: A sliced mask on a block-in-inline restarted its tiles and resolved its position independently in each column.
 - **Why it existed**: Each interrupting mask band's clip also served as its positioning area.
-- **Fix**: Position sliced masks against the union of the bands and clip painting to each band. Cloned masks still position independently per band.
+- **Fix**: Position sliced masks over uninterrupted block bands stacked in flow order, excluding the column gaps. Clip to each physical band. Ordinary inline content starts a separate run; cloned masks still position independently per band.
 
 ### Fragment empty fixed-height blocks with CSS image masks *(Active; PR pending)*
 - **Issue**: An empty, fixed-height block overflowed its column when given a CSS image mask; the same unmasked block continued in the next column.

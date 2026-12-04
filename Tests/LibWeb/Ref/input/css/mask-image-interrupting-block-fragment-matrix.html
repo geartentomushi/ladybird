@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<link rel="match" href="../../expected/css/mask-image-interrupting-block-fragment-matrix-ref.html">
+<style>
+body { margin: 0; display: grid; grid-template-columns: repeat(2, 340px); font: 16px/20px sans-serif; color: transparent; }
+.cell { height: 64px; }
+.columns { columns: 3; column-gap: 10px; width: 320px; height: 40px; column-fill: auto; }
+.plain { width: 100px; }
+.first, .second { display: block; height: 50px; background: green; }
+.second { background: blue; }
+.plain .first, .plain .second, .short .second { height: 20px; }
+.top { mask: linear-gradient(black, black) left top / 100% 5px no-repeat; }
+.bottom { mask: linear-gradient(black, black) left bottom / 100% 7px no-repeat; }
+.right { mask: linear-gradient(black, black) right center / 6px 19px no-repeat; }
+.percent { mask: linear-gradient(black 40%, transparent 40%) left top / 100% 50% no-repeat; }
+</style>
+<body>
+<script>
+for (const [setting, children] of [
+    ["plain", '<span class="first"></span>text<span class="second"></span>'],
+    ["columns short", '<span class="first"></span><span class="second"></span>'],
+    ["columns", '<span class="first"></span><span class="second"></span>'],
+    ["columns", '<span class="first"></span>'],
+]) {
+    for (const mask of ["top", "bottom", "right", "percent"])
+        document.body.insertAdjacentHTML("beforeend", `<div class="cell"><div class="${setting}"><span class="${mask}">${children}</span></div></div>`);
+}
+</script>
