@@ -84,7 +84,10 @@ struct SessionTest {
     bool browser_was_reaped()
     {
         int status = 0;
-        if (waitpid(browser_pid, &status, WNOHANG) != -1 || errno != ECHILD)
+        auto pid = waitpid(browser_pid, &status, WNOHANG);
+        if (pid == browser_pid)
+            browser_pid = -1;
+        if (pid != -1 || errno != ECHILD)
             return false;
         auto reaped = kill(browser_pid, 0) < 0 && errno == ESRCH;
         browser_pid = -1;
