@@ -1,7 +1,13 @@
 case1 firstFinished: rejected:boom
+case1 firstTransitionFinished: rejected:boom
 case1 nestedTransition alive: true
 case1 final hash: #3
 case1 events: blur-1, navigateerror:Navigation aborted, navigateerror:boom, navigatesuccess
+case2 okTransitionFinished: fulfilled
 case2 nestedTransition alive: true
 case2 nestedTransition finished early: false
 case2 final hash: #5
+case3 transitionFinished: rejected:boom-3
+case3 transition cleared: true
+case4 transitionFinished: fulfilled
+case4 transition cleared: true

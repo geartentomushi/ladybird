@@ -49,11 +49,14 @@
         navigation.addEventListener("navigate", onNavigate1);
 
         const firstResult = navigation.navigate("#1");
+        const firstTransition = navigation.transition;
         const firstFinished = await firstResult.finished.then(() => "fulfilled", error => `rejected:${error.message}`);
         await blurDone;
+        const firstTransitionFinished = await firstTransition.finished.then(() => "fulfilled", error => `rejected:${error.message}`);
 
         const nestedTransition = navigation.transition;
         println(`case1 firstFinished: ${firstFinished}`);
+        println(`case1 firstTransitionFinished: ${firstTransitionFinished}`);
         println(`case1 nestedTransition alive: ${nestedTransition !== null}`);
 
         nestedResolve();
@@ -94,8 +97,10 @@
         navigation.addEventListener("navigate", onNavigate2);
 
         const okResult = navigation.navigate("#4");
+        const okTransition = navigation.transition;
         await okResult.finished;
         await blur2Done;
+        const okTransitionFinished = await okTransition.finished.then(() => "fulfilled", error => `rejected:${error.message}`);
 
         const nested2Transition = navigation.transition;
         let nested2FinishedEarly = false;
@@ -103,6 +108,7 @@
             nested2FinishedEarly = true;
         });
         await Promise.resolve();
+        println(`case2 okTransitionFinished: ${okTransitionFinished}`);
         println(`case2 nestedTransition alive: ${nested2Transition !== null}`);
         println(`case2 nestedTransition finished early: ${nested2FinishedEarly}`);
 
@@ -112,6 +118,68 @@
         println(`case2 final hash: ${location.hash}`);
 
         navigation.removeEventListener("navigate", onNavigate2);
+
+        // Case 3: Handler rejects, focus reset fires blur, blur starts a canceled nested navigation.
+        focusable.focus();
+        let nav3Count = 0;
+        const blur3Done = new Promise(resolve => {
+            focusable.addEventListener("blur", () => {
+                navigation.navigate("#7").finished.catch(() => {});
+                resolve();
+            }, { once: true });
+        });
+        const onNavigate3 = event => {
+            nav3Count++;
+            if (nav3Count === 1) {
+                event.intercept({
+                    handler() {
+                        return Promise.reject(new Error("boom-3"));
+                    }
+                });
+            } else {
+                event.preventDefault();
+            }
+        };
+        navigation.addEventListener("navigate", onNavigate3);
+
+        const case3Result = navigation.navigate("#6");
+        const case3Transition = navigation.transition;
+        await case3Result.finished.catch(() => {});
+        await blur3Done;
+        const case3TransitionFinished = await case3Transition.finished.then(() => "fulfilled", error => `rejected:${error.message}`);
+        println(`case3 transitionFinished: ${case3TransitionFinished}`);
+        println(`case3 transition cleared: ${navigation.transition === null}`);
+
+        navigation.removeEventListener("navigate", onNavigate3);
+
+        // Case 4: Handler fulfills, focus reset fires blur, blur starts a canceled nested navigation.
+        focusable.focus();
+        let nav4Count = 0;
+        const blur4Done = new Promise(resolve => {
+            focusable.addEventListener("blur", () => {
+                navigation.navigate("#9").finished.catch(() => {});
+                resolve();
+            }, { once: true });
+        });
+        const onNavigate4 = event => {
+            nav4Count++;
+            if (nav4Count === 1) {
+                event.intercept({ handler: () => Promise.resolve() });
+            } else {
+                event.preventDefault();
+            }
+        };
+        navigation.addEventListener("navigate", onNavigate4);
+
+        const case4Result = navigation.navigate("#8");
+        const case4Transition = navigation.transition;
+        await case4Result.finished;
+        await blur4Done;
+        const case4TransitionFinished = await case4Transition.finished.then(() => "fulfilled", error => `rejected:${error.message}`);
+        println(`case4 transitionFinished: ${case4TransitionFinished}`);
+        println(`case4 transition cleared: ${navigation.transition === null}`);
+
+        navigation.removeEventListener("navigate", onNavigate4);
         navigation.removeEventListener("navigateerror", onNavigateError);
         navigation.removeEventListener("navigatesuccess", onNavigateSuccess);
     });
