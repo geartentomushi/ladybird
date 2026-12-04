@@ -9,6 +9,7 @@ use super::*;
 use smallvec::{SmallVec, smallvec};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Bound::{Excluded, Unbounded};
+use std::ops::ControlFlow;
 
 const MAXIMUM_BALANCING_ROUNDS: usize = 16;
 const MAXIMUM_EARLY_BREAK_ATTEMPTS: usize = 16;
@@ -1265,6 +1266,8 @@ struct LineWrapBands {
     contour_floats_by_inline_extent: [BTreeSet<(CssPixels, usize)>; 2],
     // The deepest enclosing margin state (one-based) determines which deltas apply to the group.
     gradient_floats: BTreeMap<usize, GradientFloatBandGroup>,
+    retry_contours: BTreeMap<usize, FloatBlockIntervals>,
+    has_sweepable_contour: bool,
     path_float_indices: SmallVec<[usize; 4]>,
     shaped_float_indices: SmallVec<[usize; 4]>,
     shaped_margin_box_block_end: CssPixels,
@@ -1272,26 +1275,16 @@ struct LineWrapBands {
 
 #[derive(Clone, Default)]
 struct GradientFloatBandGroup {
-    intervals: GradientFloatBands,
+    intervals: FloatBlockIntervals,
     contour_starts: BTreeSet<CssPixels>,
 }
 
 impl GradientFloatBandGroup {
     fn overlapping(&self, start: CssPixels, end: CssPixels, delta: CssPixels, visit: &mut impl FnMut(usize)) {
-        let start = i64::from(start.raw_value());
-        let end = i64::from(end.raw_value());
-        let delta = i64::from(delta.raw_value());
-        let first = start - delta;
-        let last = (if end > start { end - 1 } else { end }) - delta;
-        if first <= last && first < i64::from(i32::MAX) && last >= i64::from(i32::MIN) {
-            self.intervals.overlapping(
-                first.max(i64::from(i32::MIN)) as i32,
-                last.min(i64::from(i32::MAX)) as i32,
-                i32::MIN,
-                i32::MAX,
-                visit,
-            );
-        }
+        let _ = self.intervals.overlapping_with_delta(start, end, delta, |index| {
+            visit(index);
+            ControlFlow::Continue(())
+        });
     }
 
     fn next_contour_start_after(&self, offset: CssPixels, delta: CssPixels) -> Option<CssPixels> {
@@ -1327,7 +1320,7 @@ fn merge_ordered_sets<T: Ord>(target: &mut BTreeSet<T>, mut source: BTreeSet<T>)
 }
 
 #[derive(Clone, Default)]
-struct GradientFloatBands {
+struct FloatBlockIntervals {
     // Each interval belongs to one split and is indexed by both endpoints at that split.
     starts: BTreeSet<(i32, usize)>,
     ends: BTreeSet<(i32, usize)>,
@@ -1335,7 +1328,7 @@ struct GradientFloatBands {
     after: Option<Box<Self>>,
 }
 
-impl GradientFloatBands {
+impl FloatBlockIntervals {
     fn merge(&mut self, other: Self) {
         merge_ordered_sets(&mut self.starts, other.starts);
         merge_ordered_sets(&mut self.ends, other.ends);
@@ -1374,29 +1367,101 @@ impl GradientFloatBands {
         }
     }
 
-    fn overlapping(&self, start: i32, last: i32, low: i32, high: i32, visit: &mut impl FnMut(usize)) {
+    fn overlapping_with_delta(
+        &self,
+        start: CssPixels,
+        end: CssPixels,
+        delta: CssPixels,
+        mut visit: impl FnMut(usize) -> ControlFlow<()>,
+    ) -> ControlFlow<()> {
+        let start = i64::from(start.raw_value());
+        let end = i64::from(end.raw_value());
+        let delta = i64::from(delta.raw_value());
+        let first = start - delta;
+        let last = (if end > start { end - 1 } else { end }) - delta;
+        if first <= last && first < i64::from(i32::MAX) && last >= i64::from(i32::MIN) {
+            self.overlapping(
+                first.max(i64::from(i32::MIN)) as i32,
+                last.min(i64::from(i32::MAX)) as i32,
+                i32::MIN,
+                i32::MAX,
+                &mut visit,
+            )?;
+        }
+        ControlFlow::Continue(())
+    }
+
+    fn overlapping(
+        &self,
+        start: i32,
+        last: i32,
+        low: i32,
+        high: i32,
+        visit: &mut impl FnMut(usize) -> ControlFlow<()>,
+    ) -> ControlFlow<()> {
         let middle = low.midpoint(high);
         if last < middle {
-            self.starts
-                .range(..=(last, usize::MAX))
-                .for_each(|&(_, index)| visit(index));
+            for &(_, index) in self.starts.range(..=(last, usize::MAX)) {
+                visit(index)?;
+            }
         } else if start >= middle {
-            self.ends
-                .range((Excluded((start, usize::MAX)), Unbounded))
-                .for_each(|&(_, index)| visit(index));
+            for &(_, index) in self.ends.range((Excluded((start, usize::MAX)), Unbounded)) {
+                visit(index)?;
+            }
         } else {
-            self.starts.iter().for_each(|&(_, index)| visit(index));
+            for &(_, index) in &self.starts {
+                visit(index)?;
+            }
         }
         if start < middle
             && let Some(before) = &self.before
         {
-            before.overlapping(start, last, low, middle - 1, visit);
+            before.overlapping(start, last, low, middle - 1, visit)?;
         }
         if last > middle
             && let Some(after) = &self.after
         {
-            after.overlapping(start, last, middle + 1, high, visit);
+            after.overlapping(start, last, middle + 1, high, visit)?;
         }
+        ControlFlow::Continue(())
+    }
+}
+
+#[cfg(test)]
+mod float_block_interval_tests {
+    use super::*;
+
+    #[test]
+    fn retry_window_excludes_later_floats_and_can_stop_at_first_match() {
+        let mut intervals = FloatBlockIntervals::default();
+        intervals.insert(-100, 20, 0, i32::MIN, i32::MAX);
+        intervals.insert(20, 30, 1, i32::MIN, i32::MAX);
+        for index in 2..2000 {
+            let start = 30 + index as i32;
+            intervals.insert(start, start + 20, index, i32::MIN, i32::MAX);
+        }
+        let start = CssPixels::from_raw(30);
+        let end = CssPixels::from_raw(40);
+        let delta = CssPixels::from_raw(10);
+        let mut matches = Vec::new();
+        assert_eq!(
+            intervals.overlapping_with_delta(start, end, delta, |index| {
+                matches.push(index);
+                ControlFlow::Continue(())
+            }),
+            ControlFlow::Continue(())
+        );
+        assert_eq!(matches, [1]);
+
+        let mut visited = 0;
+        assert_eq!(
+            intervals.overlapping_with_delta(CssPixels::from_raw(-100), CssPixels::from_raw(3000), delta, |_| {
+                visited += 1;
+                ControlFlow::Break(())
+            }),
+            ControlFlow::Break(())
+        );
+        assert_eq!(visited, 1);
     }
 }
 
@@ -1907,10 +1972,13 @@ impl<'pass> BlockFormattingContext<'pass> {
         assert!(states.len() > 1, "the flow of the run's root keeps its margin state");
         let contents = states.pop().expect("a block container's contents have a margin state");
         debug_assert!(contents.block_container == block_container);
-        if let Some(bands) = self.line_wrap_bands.borrow_mut().as_mut()
-            && let Some(group) = bands.gradient_floats.remove(&(states.len() + 1))
-        {
-            bands.gradient_floats.entry(states.len()).or_default().merge(group);
+        if let Some(bands) = self.line_wrap_bands.borrow_mut().as_mut() {
+            if let Some(group) = bands.gradient_floats.remove(&(states.len() + 1)) {
+                bands.gradient_floats.entry(states.len()).or_default().merge(group);
+            }
+            if let Some(group) = bands.retry_contours.remove(&(states.len() + 1)) {
+                bands.retry_contours.entry(states.len()).or_default().merge(group);
+            }
         }
         contents
     }
@@ -3052,7 +3120,7 @@ impl<'pass> BlockFormattingContext<'pass> {
     ) -> Option<CssPixels> {
         let bands = self.line_wrap_bands.borrow();
         let bands = bands.as_ref()?;
-        if first >= bands.shaped_margin_box_block_end {
+        if !bands.has_sweepable_contour || first >= bands.shaped_margin_box_block_end {
             return None;
         }
         let last = last.min(bands.shaped_margin_box_block_end);
@@ -3061,29 +3129,38 @@ impl<'pass> BlockFormattingContext<'pass> {
         if ordinary.left_intrusion.is_some() || ordinary.right_intrusion.is_some() {
             return None;
         }
-        let mut has_gradient = false;
-        bands.gradient_indices_in_band(
-            first,
-            end,
-            |scope| self.gradient_band_delta(scope),
-            |_, _| has_gradient = true,
-        );
-        if has_gradient {
-            return None;
-        }
         // Leave inline-clipped, staggered, or over-budget paths, overlapping floats on the same side,
         // and opposing rounded intrusions (including the near-cancel shape-margin case) to the original retry.
         let floats = self.floats.borrow();
         let mut shapes = [None, None];
-        for index in bands.contour_float_indices_after(first, self.margin_states.borrow().len() == 1) {
-            let (side, shape) = self.positioned_contour(&floats[index]);
-            if shape.reaches_line(first, end) && shapes[usize::from(side == FloatSide::Right)].replace(shape).is_some()
+        for (&scope, intervals) in &bands.retry_contours {
+            let delta = self.gradient_band_delta(scope);
+            if intervals
+                .overlapping_with_delta(first, end, delta, |index| {
+                    let (side, shape) = Self::contour_at_delta(&floats[index], delta);
+                    let slot = &mut shapes[usize::from(side == FloatSide::Right)];
+                    if slot.is_some() || !shape.allows_sliding_edges() {
+                        return ControlFlow::Break(());
+                    }
+                    *slot = Some(shape);
+                    ControlFlow::Continue(())
+                })
+                .is_break()
             {
                 return None;
             }
         }
         if shapes.iter().all(Option::is_none) {
             return None;
+        }
+        for (&scope, group) in &bands.gradient_floats {
+            if group
+                .intervals
+                .overlapping_with_delta(first, end, self.gradient_band_delta(scope), |_| ControlFlow::Break(()))
+                .is_break()
+            {
+                return None;
+            }
         }
         let projections = shapes
             .iter()
@@ -3546,6 +3623,8 @@ impl<'pass> BlockFormattingContext<'pass> {
                     contour_floats_by_block_end: BTreeSet::new(),
                     contour_floats_by_inline_extent: Default::default(),
                     gradient_floats: BTreeMap::new(),
+                    retry_contours: BTreeMap::new(),
+                    has_sweepable_contour: false,
                     path_float_indices: SmallVec::new(),
                     shaped_float_indices: SmallVec::new(),
                     shaped_margin_box_block_end: block_end,
@@ -3556,14 +3635,14 @@ impl<'pass> BlockFormattingContext<'pass> {
             }
             wrap_bands.shaped_margin_box_block_end = wrap_bands.shaped_margin_box_block_end.max(block_end);
             if rect.height > CssPixels::default() && rect.width >= CssPixels::default() && shape.has_contour() {
+                let scope = self
+                    .margin_states
+                    .borrow()
+                    .iter()
+                    .rposition(|state| self.is_inclusive_ancestor_of(state.block_container, floating_box.box_))
+                    .map_or(0, |index| index + 1);
                 if shape.has_gradient_projection() {
                     let margin_box = floating_box.margin_box_rect_in_root_coordinate_space;
-                    let scope = self
-                        .margin_states
-                        .borrow()
-                        .iter()
-                        .rposition(|state| self.is_inclusive_ancestor_of(state.block_container, floating_box.box_))
-                        .map_or(0, |index| index + 1);
                     let group = wrap_bands.gradient_floats.entry(scope).or_default();
                     group.contour_starts.insert(rect.y);
                     group.intervals.insert(
@@ -3574,6 +3653,14 @@ impl<'pass> BlockFormattingContext<'pass> {
                         i32::MAX,
                     );
                 } else {
+                    wrap_bands.has_sweepable_contour |= shape.allows_sliding_edges();
+                    wrap_bands.retry_contours.entry(scope).or_default().insert(
+                        rect.y.raw_value(),
+                        rect.bottom().raw_value(),
+                        float_index,
+                        i32::MIN,
+                        i32::MAX,
+                    );
                     wrap_bands
                         .contour_floats_by_block_end
                         .insert((rect.bottom(), float_index));

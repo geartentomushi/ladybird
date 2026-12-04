@@ -376,6 +376,18 @@ impl Shape {
         ])
     }
 
+    pub(super) fn allows_sliding_edges(&self) -> bool {
+        let Some(Contour::Path {
+            projection: ContourProjection::Path(projection),
+            inline_clip_from_origin,
+            ..
+        }) = self.contour.as_deref()
+        else {
+            return false;
+        };
+        projection.allows_sliding_edges(inline_clip_from_origin.map(CssPixels::to_double))
+    }
+
     pub(super) fn sliding_edges(
         &self,
         inline_edge: CssPixels,

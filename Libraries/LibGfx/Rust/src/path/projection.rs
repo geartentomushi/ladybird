@@ -425,6 +425,15 @@ impl PathProjection {
         &self.boundaries
     }
 
+    pub fn allows_sliding_edges(&self, clip: [f64; 2]) -> bool {
+        let [left, right] = if self.margin == 0.0 {
+            [self.bounds[0], self.bounds[2]]
+        } else {
+            self.control_inline
+        };
+        self.can_sweep_sliding_edges && clip[0] <= left && right <= clip[1]
+    }
+
     pub fn sliding_edges(
         &self,
         clip: [f64; 2],
@@ -433,12 +442,7 @@ impl PathProjection {
         height: f64,
         right_edge: bool,
     ) -> Option<Vec<SlidingEdge<'_>>> {
-        let [left, right] = if self.margin == 0.0 {
-            [self.bounds[0], self.bounds[2]]
-        } else {
-            self.control_inline
-        };
-        if !self.can_sweep_sliding_edges || clip[0] > left || right > clip[1] {
+        if !self.allows_sliding_edges(clip) {
             return None;
         }
         let [start, end] = band;
