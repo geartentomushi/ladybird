@@ -3,6 +3,7 @@ first byte before stream closed: 42
 remaining bytes: 2097152, correct: true
 status with invalid chunk: 200
 invalid chunk: TypeError
+chained body error: TypeError
 unread body error: TypeError
 worker observed discard
 timing before read: true
