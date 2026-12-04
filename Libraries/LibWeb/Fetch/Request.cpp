@@ -357,10 +357,6 @@ WebIDL::ExceptionOr<GC::Ref<Request>> Request::create_with_settings(HTML::Enviro
     //       cannot exist with a null Infrastructure::Request.
     auto request = request_object->request();
 
-    // URL
-    //     request’s URL.
-    request->set_url(input_request->url());
-
     // method
     //     request’s method.
     request->set_method(input_request->method());
@@ -432,9 +428,8 @@ WebIDL::ExceptionOr<GC::Ref<Request>> Request::create_with_settings(HTML::Enviro
     //     request’s history-navigation flag.
     request->set_history_navigation(input_request->history_navigation());
 
-    // URL list
-    //     A clone of request’s URL list.
-    request->set_url_list(input_request->url_list());
+    // URL and URL list: request’s URL and a clone of request’s URL list.
+    request->copy_url_state_from(*input_request);
 
     // initiator type
     //     "fetch".

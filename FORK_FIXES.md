@@ -99,6 +99,11 @@ Status tags:
 - **Why it existed**: Fetches never went to the service worker; `FetchEvent` and the "handle fetch" step were missing, and pages were never linked to their active worker.
 - **Fix**: Pages in a registration's scope now get its active worker as `controller`, and their subresource fetches are sent to the worker as a `FetchEvent`; a `respondWith()` answer is used, otherwise the request goes to the network as before.
 
+### [PR #140](https://github.com/geartentomushi/ladybird/pull/140) — Follow redirects returned by service workers *(Active)*
+- **Issue**: A page following a redirect from a service worker could loop until its fetch failed.
+- **Why it existed**: Each redirected request still showed the service worker the original address.
+- **Fix**: Give the service worker the address of each new hop, while keeping the full redirect history for the page's fetch.
+
 ### [PR #129](https://github.com/geartentomushi/ladybird/pull/129) — Stream service worker `respondWith()` bodies *(Active)*
 - **Issue**: A page could not read any of a service worker's response until the entire body was ready, so streams that stayed open could make the page hang.
 - **Why it existed**: Ladybird buffered the whole body before sending the response to the page.

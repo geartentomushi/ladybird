@@ -298,6 +298,7 @@ public:
     [[nodiscard]] Vector<URL::URL> const& url_list() const { return m_url_list; }
     [[nodiscard]] Vector<URL::URL>& url_list() { return m_url_list; }
     void set_url_list(Vector<URL::URL> url_list) { m_url_list = move(url_list); }
+    void copy_url_state_from(Request const&);
 
     [[nodiscard]] u8 redirect_count() const { return m_redirect_count; }
     void set_redirect_count(u8 redirect_count) { m_redirect_count = redirect_count; }
@@ -335,6 +336,7 @@ public:
     [[nodiscard]] URL::URL& current_url();
     [[nodiscard]] URL::URL const& current_url() const;
     void set_url(URL::URL url);
+    void set_associated_url_to_current_url();
 
     [[nodiscard]] bool destination_is_script_like() const;
 
@@ -555,6 +557,9 @@ private:
     // https://fetch.spec.whatwg.org/#request-render-blocking
     // A request has an associated boolean render-blocking. Unless stated otherwise, it is false.
     bool m_render_blocking { false };
+
+    // https://fetch.spec.whatwg.org/#concept-request-url
+    Optional<URL::URL> m_associated_url;
 
     // https://fetch.spec.whatwg.org/#concept-request-url-list
     // A request has an associated URL list (a list of one or more URLs). Unless stated otherwise, it is a list

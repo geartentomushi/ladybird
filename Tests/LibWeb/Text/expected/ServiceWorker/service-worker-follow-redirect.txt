@@ -1,0 +1,5 @@
+status: 200
+redirected: true
+at target URL: true
+body: from the network
+forwarded Sec-Fetch-Site: cross-site
