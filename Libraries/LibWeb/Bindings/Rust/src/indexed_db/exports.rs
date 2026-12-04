@@ -66,6 +66,23 @@ pub extern "C" fn web_rust_indexed_db_close_all_connections(vm: &Vm, realm: Gc<R
     });
 }
 
+/// Removes the databases of the origin and forcibly closes their connections.
+///
+/// # Safety
+/// The origin must be one that LibWeb lends.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn web_rust_indexed_db_clear_databases_for_origin(vm: &Vm, origin: *const FfiOrigin) {
+    // SAFETY: The caller lends a live origin.
+    let storage_key = unsafe { storage_key_from_abi(origin) };
+    let databases = Database::for_key(vm, &storage_key);
+    for database in databases.values().iter() {
+        Database::delete_for_key_and_name(vm, &storage_key, &database.name());
+        for connection in database.associated_connections(vm).values().iter() {
+            close_a_database_connection(vm, *connection, None, true);
+        }
+    }
+}
+
 /// A key path as the inspection callbacks receive it: none, a string, or a list of strings.
 #[repr(C)]
 pub struct KeyPathAbi {

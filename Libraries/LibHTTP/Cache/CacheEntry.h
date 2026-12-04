@@ -69,6 +69,7 @@ public:
     virtual ~CacheEntry() = default;
 
     CacheDigest const& cache_key() const { return m_cache_key; }
+    String const& url() const { return m_url; }
     u64 body_size() const { return m_cache_footer.data_size; }
 
     void remove();

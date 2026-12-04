@@ -39,6 +39,7 @@ public:
     static WEB_API void did_write_rtc_transform_encoded_frame(WorkerAgentOwnerToken, u64 transform_id, WebRTC::EncodedFrame);
 
     void terminate();
+    void terminate_for_site_data_clear();
 
     // Fails the step if the service worker's script fails to load or run, or the worker goes away.
     void run_service_worker_lifecycle_step(ServiceWorkerLifecycleStep, GC::Ref<GC::Function<void(bool succeeded)>> on_complete);

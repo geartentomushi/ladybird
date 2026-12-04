@@ -1,0 +1,89 @@
+<!doctype html>
+<script src="../include.js"></script>
+<script>
+    promiseTest(async () => {
+        const server = httpTestServer();
+        const runId = uniqueID();
+        const scope = `/clear-site-data-controlled-${runId}/`;
+        const workerURL = await server.createEcho("GET", `${scope}worker.js`, {
+            status: 200,
+            headers: { "Content-Type": "text/javascript", "Cache-Control": "no-store", "Service-Worker-Allowed": "/" },
+            body: `addEventListener("fetch", event => {
+                if (new URL(event.request.url).pathname.endsWith("/pending")) {
+                    event.respondWith(new Promise(() => {}));
+                    new BroadcastChannel("clear-site-data-${runId}").postMessage("fetch started");
+                }
+            });`,
+        });
+        const urls = {};
+        for (const [name, directive] of [
+            ["unquoted", "storage, cookies"],
+            ["omit", '"storage", "cookies"'],
+            ["clear", '"unknown, directive", "storage", "cookies"'],
+        ]) {
+            urls[name] = await server.createEcho("GET", `/clear-site-data-${name}`, {
+                status: 200,
+                headers: { "Clear-Site-Data": directive, "Set-Cookie": "response_cookie=1; Path=/", "Cache-Control": "no-store" },
+                body: "response",
+            });
+        }
+        const pageURL = await server.createEcho("GET", `${scope}test.html`, {
+            status: 200,
+            headers: { "Content-Type": "text/html", "Cache-Control": "no-store" },
+            body: `<script>
+                (async () => {
+                    const controller = navigator.serviceWorker.controller;
+                    if (!controller)
+                        throw new Error("Expected an active controller");
+                    const channel = new BroadcastChannel("clear-site-data-${runId}");
+                    const started = new Promise(resolve => channel.addEventListener("message", resolve, { once: true }));
+                    const pending = fetch("pending").then(
+                        () => "resolved",
+                        error => error instanceof TypeError ? error.name : String(error)
+                    );
+                    await started;
+                    channel.close();
+                    const controllerChanged = new Promise(resolve => navigator.serviceWorker.addEventListener("controllerchange", resolve, { once: true }));
+                    const redundant = new Promise(resolve => controller.addEventListener("statechange", () => {
+                        if (controller.state === "redundant")
+                            resolve();
+                    }));
+                    document.cookie = "initial_cookie=1; Path=/";
+                    localStorage.setItem("clear-test", "local");
+                    sessionStorage.setItem("clear-test", "session");
+                    const results = [];
+                    const urls = ${JSON.stringify(urls)};
+                    for (const [name, credentials] of [["unquoted", "same-origin"], ["omit", "omit"], ["clear", "same-origin"]]) {
+                        await fetch(urls[name], { credentials });
+                        results.push(
+                            name + ": " +
+                            [document.cookie.includes("initial_cookie=1"), document.cookie.includes("response_cookie=1"),
+                             localStorage.getItem("clear-test"), sessionStorage.getItem("clear-test")].join(",")
+                        );
+                    }
+                    await Promise.all([controllerChanged, redundant]);
+                    results.push("pending fetch: " + await pending);
+                    results.push("controller: " + navigator.serviceWorker.controller);
+                    results.push("registration: " + await navigator.serviceWorker.getRegistration());
+                    parent.postMessage(results, "*");
+                })().catch(error => parent.postMessage([String(error)], "*"));
+            <\/script>`,
+        });
+        const registration = await navigator.serviceWorker.register(workerURL, { scope: server.echoURL(scope) });
+        const worker = registration.installing || registration.waiting || registration.active;
+        if (worker.state !== "activated")
+            await new Promise(resolve => worker.addEventListener("statechange", () => worker.state === "activated" && resolve()));
+        const frame = document.createElement("iframe");
+        const initialLoad = new Promise(resolve => frame.addEventListener("load", resolve, { once: true }));
+        frame.src = "data:text/html,";
+        document.body.append(frame);
+        await initialLoad;
+        const results = new Promise(resolve => window.addEventListener("message", event => {
+            if (event.source === frame.contentWindow)
+                resolve(event.data);
+        }));
+        frame.src = pageURL;
+        for (const result of await results)
+            println(result);
+    });
+</script>

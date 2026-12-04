@@ -643,6 +643,24 @@ void CookieJar::delete_all_cookies(URL::URL const& url)
     }
 }
 
+// https://w3c.github.io/webappsec-clear-site-data/#clear-cookies
+void CookieJar::clear_site_cookies(URL::URL const& url, Optional<HTTP::Cookie::PartitionContext> const& context)
+{
+    auto host = HTTP::Cookie::canonicalize_domain(url);
+    if (!host.has_value())
+        return;
+
+    auto registered_domain = url.host()->registrable_domain();
+    auto partition = partition_key_for(url, context);
+    for (auto const& cookie : get_all_cookies()) {
+        if (cookie.partition_key != partition)
+            continue;
+        if (cookie.domain != *host && (!registered_domain.has_value() || URL::Host { cookie.domain }.registrable_domain() != registered_domain))
+            continue;
+        delete_cookie(storage_key_for_cookie(cookie));
+    }
+}
+
 void CookieJar::expire_cookies_accessed_since(UnixDateTime since)
 {
     m_transient_storage.expire_and_purge_cookies_accessed_since(since);

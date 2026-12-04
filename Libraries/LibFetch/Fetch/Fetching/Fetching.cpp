@@ -110,6 +110,14 @@ public:
 
     static bool can_hold_body_in_memory(size_t size) { return size <= largest_body_in_memory; }
 
+    void clear_cache_for_origin(Utf16String const& partition, URL::Origin const& origin)
+    {
+        for (auto const& related_partition : HTTP::cache_partitions_for_site_data_clear(partition)) {
+            if (auto cache = m_cache.get(related_partition); cache.has_value())
+                (*cache)->remove_entries_for_origin(origin);
+        }
+    }
+
     // Evicts the least recently used responses of all partitions, once they hold more than a limit, down to three
     // quarters of it. A response for a URL that is not fetched again would otherwise stay for as long as the agent does.
     // NB: A response body that is a mapped file costs a mapping, while the kernel can drop its pages and read them again,
@@ -2312,7 +2320,7 @@ NonnullRefPtr<PendingResponse> nonstandard_resource_loader_file_or_http_network_
     // A load without a RequestServer request, such as one for a file: URL, hands over its whole body at once.
     auto whole_body_transport = create_whole_body_transport(*body_pump->delivery_gate(), *body_pump->channel(), load);
 
-    auto on_headers_received = [fetch_params = NonnullRefPtr { fetch_params }, engine_record = NonnullRefPtr { *engine_record }, pending_response, request, body_pump, whole_body_transport, http_cache, load](Engine::NetworkTransportHandle* network_transport, HTTP::HeaderList const& response_headers, Optional<u32> status_code, Optional<String> const& reason_phrase, Requests::CacheState cache_state) {
+    auto on_headers_received = [fetch_params = NonnullRefPtr { fetch_params }, engine_record = NonnullRefPtr { *engine_record }, pending_response, request, body_pump, whole_body_transport, http_cache, load, include_credentials](Engine::NetworkTransportHandle* network_transport, HTTP::HeaderList const& response_headers, Optional<u32> status_code, Optional<String> const& reason_phrase, Requests::CacheState cache_state) {
         // A leased RequestServer request can run a callback after it has finished, once its load has ended.
         if (network_transport && load->has_ended())
             return;
@@ -2396,7 +2404,15 @@ NonnullRefPtr<PendingResponse> nonstandard_resource_loader_file_or_http_network_
 
         // NB: HTTP-network-or-cache fetch's "Store httpRequest and forwardResponse in httpCache" runs here, as the
         //     headers arrive, so that the entry exists before the end of the body finalizes it.
-        if (http_cache)
+        bool clear_site_cache = false;
+        if (http_cache && network_transport && cache_state == Requests::CacheState::NotCached && include_credentials == HTTP::Cookie::IncludeCredentials::Yes
+            && SecureContexts::is_url_potentially_trustworthy(request->current_url()) == SecureContexts::Trustworthiness::PotentiallyTrustworthy) {
+            if (auto directives = response_headers.get_decode_and_split("Clear-Site-Data"sv); directives.has_value())
+                clear_site_cache = directives->contains_slow("\"cache\""sv) || directives->contains_slow("\"*\""sv);
+        }
+        if (clear_site_cache)
+            body_pump->disable_response_caching();
+        else if (http_cache)
             store_response_in_cache(*http_cache, *request, *response);
 
         // 17. Return response.
@@ -2966,6 +2982,11 @@ void evict_http_memory_cache_entries_over_limits()
 void clear_http_memory_cache_entries()
 {
     HTTPCache::the().clear_cache();
+}
+
+void clear_http_memory_cache_entries_for_origin(Utf16String const& partition, URL::Origin const& origin)
+{
+    HTTPCache::the().clear_cache_for_origin(partition, origin);
 }
 
 }

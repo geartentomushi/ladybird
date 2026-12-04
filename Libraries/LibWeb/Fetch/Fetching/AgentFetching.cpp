@@ -1005,6 +1005,11 @@ void clear_http_memory_cache()
     HTML::CompiledScriptCache::the().clear();
 }
 
+void clear_http_memory_cache_for_origin(Utf16String const& partition, URL::Origin const& origin)
+{
+    clear_http_memory_cache_entries_for_origin(partition, origin);
+}
+
 class ResourceLoaderKnownHSTSHostProvider final : public Engine::KnownHSTSHostProvider {
 public:
     virtual Optional<bool> known_answer(String const& host) const override

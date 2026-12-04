@@ -101,6 +101,7 @@ public:
 
     IsPrivate is_private() const { return m_is_private; }
     BrowsingSession& session() const { return *m_session; }
+    void clear_site_data(URL::Origin const&, bool clear_storage, Optional<Utf16String> const& clear_cache_partition, Function<void()> on_complete);
 
     RequestServerSiteBindings& request_server_site_bindings() { return m_request_server_site_bindings; }
     RequestServerSiteBindings const& request_server_site_bindings() const { return m_request_server_site_bindings; }
@@ -258,6 +259,10 @@ private:
     virtual void set_storage_item(Web::StorageAPI::StorageAreaId, Utf16String key, Utf16String value, String url) override;
     virtual void remove_storage_item(Web::StorageAPI::StorageAreaId, Utf16String key, String url) override;
     virtual void clear_storage_area(Web::StorageAPI::StorageAreaId, String url) override;
+    virtual void did_clear_site_data(u64 request_id) override;
+
+    HashMap<u64, Function<void()>> m_pending_site_storage_clears;
+    u64 m_next_site_storage_clear_id { 0 };
 
     // StorageAreaListener: what the registry tells this process about the areas it mirrors.
     virtual void storage_area_changed(Web::StorageAPI::StorageAreaId, Optional<Utf16String> const& key, Optional<Utf16String> const& old_value, Optional<Utf16String> const& new_value, String const& url) override;

@@ -83,6 +83,7 @@ FETCH_API Utf16String network_request_failed_error_message(Optional<StringView> 
 FETCH_API void set_http_memory_cache_enabled(bool enabled);
 FETCH_API bool http_memory_cache_enabled();
 FETCH_API void clear_http_memory_cache_entries();
+FETCH_API void clear_http_memory_cache_entries_for_origin(Utf16String const& partition, URL::Origin const&);
 bool http_memory_cache_can_hold_body_in_memory(size_t);
 void evict_http_memory_cache_entries_over_limits();
 FETCH_API Optional<Utf16String> http_cache_partition(Infrastructure::Request const&);

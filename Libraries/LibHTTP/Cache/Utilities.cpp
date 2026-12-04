@@ -13,6 +13,7 @@
 #include <AK/QuickSort.h>
 #include <AK/StringBuilder.h>
 #include <AK/StringConversions.h>
+#include <AK/Utf16String.h>
 #include <AK/Utf16View.h>
 #include <LibCrypto/Hash/Hash.h>
 #include <LibHTTP/Cache/DiskCache.h>
@@ -120,6 +121,23 @@ CacheDigest create_cache_key(Utf16View const& partition, StringView url, StringV
     update_with_length(hasher, method);
 
     return serialize_hash(hasher);
+}
+
+Vector<Utf16String, 3> cache_partitions_for_site_data_clear(Utf16String const& partition)
+{
+    // Navigation entries use separate cache keys, but belong to the same site-data partition
+    // as subresources. Keep the top-level site, frame site, and cross-site ancestor bit.
+    auto view = partition.utf16_view();
+    auto flags_offset = view.find_last_code_point_offset(u' ');
+    if (!flags_offset.has_value())
+        return { partition };
+    auto sites = view.substring_view(0, *flags_offset + 1);
+    auto cross_site = view.ends_with(u'x') ? "x"sv : ""sv;
+    return {
+        Utf16String::formatted("{}{}", sites, cross_site),
+        Utf16String::formatted("{}s{}", sites, cross_site),
+        Utf16String::formatted("{}cn{}", sites, cross_site),
+    };
 }
 
 CacheKey create_cache_key(StringView url, StringView method)

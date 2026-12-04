@@ -34,6 +34,7 @@ struct ExportedRequest {
 
     // The exporter could only reach the server through a certificate exception, so the response must not be cached.
     bool may_rely_on_certificate_exception { false };
+    bool clear_site_cache { false };
 
     IPC::File body;
     IPC::File status;

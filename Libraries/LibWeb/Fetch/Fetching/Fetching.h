@@ -43,5 +43,6 @@ WEB_API NonnullRefPtr<Engine::FetchExecutor> create_inline_fetch_executor(Nonnul
 // or is stopped.
 WEB_API GC::Ptr<Infrastructure::Body> adopt_navigation_response_body(JS::Realm&, Infrastructure::Response&, Optional<Utf16String> const& request_server_top_level_site, Requests::RequestTransferLeaseKey, RefPtr<Infrastructure::FetchTimingInfo>, GC::Ref<GC::Function<void(Optional<StringView> error)>> on_network_settled);
 WEB_API void clear_http_memory_cache();
+WEB_API void clear_http_memory_cache_for_origin(Utf16String const& partition, URL::Origin const&);
 
 }

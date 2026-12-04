@@ -27,6 +27,7 @@ public:
     void keys(JS::Realm&, GC::Ref<WebIDL::Promise>);
     bool contains_cache(Utf16String const& cache_name);
     bool delete_cache(Utf16String const& cache_name);
+    void clear();
     Vector<Utf16String> cache_keys();
     GC::Ref<RequestResponseList> get_or_create_cache(Utf16String const& cache_name);
 

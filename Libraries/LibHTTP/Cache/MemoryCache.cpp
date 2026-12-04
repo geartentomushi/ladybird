@@ -7,6 +7,7 @@
 #include <AK/Debug.h>
 #include <LibHTTP/Cache/MemoryCache.h>
 #include <LibHTTP/Cache/Utilities.h>
+#include <LibURL/Parser.h>
 
 namespace HTTP {
 
@@ -278,6 +279,23 @@ void MemoryCache::invalidate(URL::URL const& url)
         remove_complete_entries(cache_key, [](auto const&) { return true; });
         m_pending_entries.remove(cache_key);
     }
+}
+
+void MemoryCache::remove_entries_for_origin(URL::Origin const& origin)
+{
+    auto matches_origin = [&](CacheKey const& key) {
+        auto url = URL::Parser::basic_parse(key.url);
+        return url.has_value() && url->origin().is_same_origin(origin);
+    };
+
+    Vector<CacheKey> complete_keys;
+    for (auto const& [key, _] : m_complete_entries) {
+        if (matches_origin(key))
+            complete_keys.append(key);
+    }
+    for (auto const& key : complete_keys)
+        remove_complete_entries(key, [](auto const&) { return true; });
+    m_pending_entries.remove_all_matching([&](auto const& key, auto const&) { return matches_origin(key); });
 }
 
 void MemoryCache::remove_complete_entries(CacheKey const& cache_key, Function<bool(Entry const&)> const& predicate)

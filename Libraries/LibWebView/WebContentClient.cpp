@@ -705,6 +705,10 @@ void WebContentClient::did_lose_process()
     // A close request the client made before the loss; one its lost pages' release makes now is not one.
     auto requested_close = m_requested_close;
 
+    auto pending_site_storage_clears = move(m_pending_site_storage_clears);
+    for (auto& [_, on_complete] : pending_site_storage_clears)
+        on_complete();
+
     struct LostPage {
         NonnullRefPtr<WebContentPage> page;
         Optional<u64> view_id;
@@ -958,6 +962,19 @@ void WebContentClient::set_storage_item(Web::StorageAPI::StorageAreaId area_id, 
 void WebContentClient::remove_storage_item(Web::StorageAPI::StorageAreaId area_id, Utf16String key, String url)
 {
     StorageAreaRegistry::the().remove_item(*this, area_id, key, url);
+}
+
+void WebContentClient::clear_site_data(URL::Origin const& origin, bool clear_storage, Optional<Utf16String> const& clear_cache_partition, Function<void()> on_complete)
+{
+    auto request_id = m_next_site_storage_clear_id++;
+    m_pending_site_storage_clears.set(request_id, move(on_complete));
+    async_clear_site_data(request_id, origin, clear_storage, clear_cache_partition);
+}
+
+void WebContentClient::did_clear_site_data(u64 request_id)
+{
+    if (auto on_complete = m_pending_site_storage_clears.take(request_id); on_complete.has_value())
+        (*on_complete)();
 }
 
 void WebContentClient::clear_storage_area(Web::StorageAPI::StorageAreaId area_id, String url)

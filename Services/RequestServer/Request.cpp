@@ -582,6 +582,7 @@ NonnullOwnPtr<Request> Request::import(
     request->m_import->body_fd = exported.body.take_fd();
     request->m_import->status_fd = exported.status.take_fd();
     request->m_import->may_rely_on_certificate_exception = exported.may_rely_on_certificate_exception;
+    request->m_clear_site_cache = exported.clear_site_cache;
     request->transition_to_state(State::ReadImported);
     return request;
 }
@@ -661,6 +662,8 @@ bool Request::defer_until_response_cookies_and_hsts_policy_are_stored(Function<v
     // 15. If includeCredentials is true, then the user agent should parse and store response `Set-Cookie` headers
     //     given request and response.
     Vector<HTTP::Cookie::ParsedCookie> cookies;
+    bool clear_site_cookies = false;
+    bool clear_site_storage = false;
     if (m_include_credentials == HTTP::Cookie::IncludeCredentials::Yes) {
         for (auto const& [name, value] : *m_response_headers) {
             if (!name.equals_ignoring_ascii_case("Set-Cookie"sv))
@@ -670,6 +673,21 @@ bool Request::defer_until_response_cookies_and_hsts_policy_are_stored(Function<v
                 continue;
             if (auto cookie = HTTP::Cookie::parse_cookie(m_url, cookie_string.value()); cookie.has_value())
                 cookies.append(cookie.release_value());
+        }
+
+        // https://w3c.github.io/webappsec-clear-site-data/#fetch-integration
+        bool trustworthy_url = m_url.scheme() == "https"sv
+            || (m_url.scheme() == "http"sv && m_url.host().has_value() && m_url.host()->is_loopback_or_localhost());
+        if (trustworthy_url && !may_rely_on_certificate_exception()) {
+            if (auto directives = m_response_headers->get_decode_and_split("Clear-Site-Data"sv); directives.has_value()) {
+                for (auto const& directive : *directives) {
+                    clear_site_cookies |= directive == "\"cookies\""sv || directive == "\"*\""sv;
+                    clear_site_storage |= directive == "\"storage\""sv || directive == "\"*\""sv;
+                    m_clear_site_cache |= directive == "\"cache\""sv || directive == "\"*\""sv;
+                    // FIXME: Implement "executionContexts" once contexts can be sandboxed during clearing.
+                    // NB: There is no Accept-CH, prefetch, or prerender cache to clear.
+                }
+            }
         }
     }
 
@@ -689,7 +707,11 @@ bool Request::defer_until_response_cookies_and_hsts_policy_are_stored(Function<v
         }
     }
 
-    if (cookies.is_empty() && !hsts_policy.has_value())
+    auto clear_cache_partition = m_clear_site_cache ? m_disk_cache_partition : OptionalNone {};
+    if (clear_cache_partition.has_value() && m_disk_cache.has_value())
+        m_disk_cache->remove_entries_for_origin(*clear_cache_partition, m_url.origin());
+
+    if (cookies.is_empty() && !hsts_policy.has_value() && !clear_site_cookies && !clear_site_storage && !clear_cache_partition.has_value())
         return false;
 
     auto connection = ControlConnectionFromClient::the();
@@ -698,7 +720,7 @@ bool Request::defer_until_response_cookies_and_hsts_policy_are_stored(Function<v
 
     m_response_storage_state = ResponseStorageState::Pending;
     m_response_storage_continuation = move(continuation);
-    m_pending_response_storage = PendingResponseStorage { .cookies = move(cookies), .hsts_policy = move(hsts_policy) };
+    m_pending_response_storage = PendingResponseStorage { .cookies = move(cookies), .hsts_policy = move(hsts_policy), .clear_site_cookies = clear_site_cookies, .clear_site_storage = clear_site_storage, .clear_cache_partition = move(clear_cache_partition) };
     request_response_storage(*connection);
     return true;
 }
@@ -711,7 +733,7 @@ void Request::request_response_storage(ControlConnectionFromClient& connection)
     static u64 s_next_response_storage_request_id = 0;
     m_response_storage_request_id = s_next_response_storage_request_id++;
 
-    connection.async_store_response_cookies_and_hsts_policy(m_client->client_id(), m_request_id, *m_response_storage_request_id, m_url, cookie_partition_context(), m_same_site_context, m_pending_response_storage->cookies, m_pending_response_storage->hsts_policy);
+    connection.async_store_response_cookies_and_hsts_policy(m_client->client_id(), m_request_id, *m_response_storage_request_id, m_url, cookie_partition_context(), m_same_site_context, m_pending_response_storage->cookies, m_pending_response_storage->hsts_policy, m_pending_response_storage->clear_site_cookies, m_pending_response_storage->clear_site_storage, m_pending_response_storage->clear_cache_partition);
 }
 
 bool Request::notify_stored_response_cookies_and_hsts_policy(Badge<ControlConnectionFromClient>, u64 store_request_id)
@@ -806,7 +828,7 @@ void Request::handle_fetch_complete(int result_code)
     if (is_revalidation_request()) {
         auto is_not_modified = result_code == CURLE_OK && acquire_status_code() == 304;
         // As with storing a response, a 304 that may rely on a certificate exception must not extend a stored one.
-        if (is_not_modified && !may_rely_on_certificate_exception() && HTTP::can_freshen_stored_response(m_cache_entry_reader->response_headers(), *m_response_headers)) {
+        if (is_not_modified && !m_clear_site_cache && !may_rely_on_certificate_exception() && HTTP::can_freshen_stored_response(m_cache_entry_reader->response_headers(), *m_response_headers)) {
             if (m_type == RequestType::BackgroundRevalidation && m_disk_cache->mode() == HTTP::DiskCache::Mode::Testing)
                 m_response_headers->set({ HTTP::TEST_CACHE_REVALIDATION_STATUS_HEADER, "fresh"sv });
 
@@ -865,6 +887,7 @@ void Request::reset_for_retry()
     m_reason_phrase.clear();
     m_status_code.clear();
     m_response_storage_state = ResponseStorageState::NotStarted;
+    m_clear_site_cache = false;
 
     if constexpr (REQUESTSERVER_WIRE_DEBUG) {
         wire_stats().remove(this);
@@ -1849,6 +1872,7 @@ ErrorOr<Requests::ExportedRequest> Request::export_response()
         .reason_phrase = m_reason_phrase,
         .response_headers = m_response_headers->headers(),
         .may_rely_on_certificate_exception = may_rely_on_certificate_exception(),
+        .clear_site_cache = m_clear_site_cache,
         .body = move(body),
         .status = move(status),
     };
@@ -1902,7 +1926,10 @@ void Request::handle_read_imported_state()
     if (inform_client_request_started().is_error())
         return;
 
-    if (m_disk_cache.has_value()) {
+    if (m_disk_cache.has_value() && m_clear_site_cache)
+        m_disk_cache->remove_entries_for_origin(*m_disk_cache_partition, m_url.origin());
+
+    if (m_disk_cache.has_value() && !m_clear_site_cache) {
         m_disk_cache->create_entry(*this, *m_disk_cache_partition, m_url, m_method, m_request_headers, m_request_start_time)
             .visit(
                 [&](Optional<HTTP::CacheEntryWriter&> cache_entry_writer) {
@@ -2272,7 +2299,7 @@ void Request::transfer_headers_to_client_if_needed()
         m_disk_cache->invalidate(*m_disk_cache_partition, m_url);
 
     // Cached responses could outlive a certificate exception and be served without the server presenting a certificate.
-    if (m_cache_entry_writer.has_value() && may_rely_on_certificate_exception()) {
+    if (m_cache_entry_writer.has_value() && (m_clear_site_cache || may_rely_on_certificate_exception())) {
         close_disk_cache_entry(DiskCacheEntryOutcome::Incomplete);
         m_cache_status = CacheStatus::NotCached;
     }

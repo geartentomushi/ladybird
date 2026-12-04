@@ -109,12 +109,17 @@ void RequestControlClient::resolve_host_with_system_resolver(u64 resolution_id, 
     });
 }
 
-void RequestControlClient::store_response_cookies_and_hsts_policy(int client_id, u64 request_id, u64 store_request_id, URL::URL url, Optional<HTTP::Cookie::PartitionContext> partition_context, HTTP::Cookie::SameSiteContext same_site_context, Vector<HTTP::Cookie::ParsedCookie> cookies, Optional<HTTP::HSTS::ParsedHSTSPolicy> hsts_policy)
+void RequestControlClient::store_response_cookies_and_hsts_policy(int client_id, u64 request_id, u64 store_request_id, URL::URL url, Optional<HTTP::Cookie::PartitionContext> partition_context, HTTP::Cookie::SameSiteContext same_site_context, Vector<HTTP::Cookie::ParsedCookie> cookies, Optional<HTTP::HSTS::ParsedHSTSPolicy> hsts_policy, bool clear_site_cookies, bool clear_site_storage, Optional<Utf16String> clear_cache_partition)
 {
-    if (on_store_response_cookies_and_hsts_policy)
-        on_store_response_cookies_and_hsts_policy(client_id, url, partition_context, same_site_context, cookies, hsts_policy);
+    auto on_complete = [weak_this = make_weak_ptr<RequestControlClient>(), client_id, request_id, store_request_id] {
+        if (auto self = weak_this.strong_ref(); self && self->is_open())
+            self->async_stored_response_cookies_and_hsts_policy(client_id, request_id, store_request_id);
+    };
 
-    async_stored_response_cookies_and_hsts_policy(client_id, request_id, store_request_id);
+    if (on_store_response_cookies_and_hsts_policy)
+        on_store_response_cookies_and_hsts_policy(client_id, url, partition_context, same_site_context, cookies, hsts_policy, clear_site_cookies, clear_site_storage, clear_cache_partition, move(on_complete));
+    else
+        on_complete();
 }
 
 NonnullRefPtr<Core::Promise<CacheSizes>> RequestControlClient::estimate_cache_size_accessed_since(UnixDateTime since)

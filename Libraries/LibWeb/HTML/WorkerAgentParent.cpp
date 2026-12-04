@@ -7,6 +7,7 @@
 #include <AK/Atomic.h>
 #include <AK/Diagnostics.h>
 #include <AK/HashMap.h>
+#include <LibFetch/Fetch/Infrastructure/HTTP/Responses.h>
 #include <LibGC/Heap.h>
 #include <LibWeb/Bindings/PrincipalHostDefined.h>
 #include <LibWeb/Bindings/WrapperWorld.h>
@@ -278,6 +279,14 @@ void WorkerAgentParent::terminate()
     auto agent_id = m_agent_id;
     forget_agent();
     Bindings::principal_host_defined_page(m_outside_settings->realm()).client().close_worker_agent(agent_id, m_owner_token);
+}
+
+void WorkerAgentParent::terminate_for_site_data_clear()
+{
+    auto pending_events = move(m_pending_service_worker_fetch_events);
+    for (auto& entry : pending_events)
+        entry.value->function()(Fetch::Infrastructure::Response::network_error("Service worker was unregistered by Clear-Site-Data"_string));
+    terminate();
 }
 
 void WorkerAgentParent::forget_agent()

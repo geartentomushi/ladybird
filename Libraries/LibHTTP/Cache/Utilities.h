@@ -34,6 +34,7 @@ i64 compute_maximum_disk_cache_entry_size(i64 maximum_disk_cache_size);
 String serialize_url_for_cache_storage(URL::URL const&);
 CacheDigest create_cache_key(Utf16View const& partition, StringView url, StringView method);
 CacheKey create_cache_key(StringView url, StringView method);
+Vector<Utf16String, 3> cache_partitions_for_site_data_clear(Utf16String const& partition);
 Optional<Vector<ByteString>> vary_field_names(HeaderList const& response_headers);
 Optional<CacheDigest> create_vary_key(HeaderList const& request_headers, HeaderList const& response_headers);
 LexicalPath path_for_cache_entry(LexicalPath const& cache_directory, CacheDigest const& cache_key, CacheDigest const& vary_key);
