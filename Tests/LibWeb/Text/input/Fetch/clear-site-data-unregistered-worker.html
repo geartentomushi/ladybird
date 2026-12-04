@@ -59,6 +59,13 @@
         const controller = container.controller;
         if (!controller)
             throw new Error("Expected an active controller");
+        const replacementURL = await server.createEcho("GET", `${scope}replacement.js`, {
+            status: 200, headers: { "Content-Type": "text/javascript" }, body: "// replacement",
+        });
+        await navigator.serviceWorker.register(replacementURL);
+        await waitForCondition(() => registration.waiting?.state === "installed");
+        const replacement = registration.waiting;
+        println("replacement before clearing: " + replacement?.state);
         println("unregistered: " + await registration.unregister());
         println("controller retained: " + (container.controller === controller));
         println("fetch before clearing: " + await (await client.fetch(resourceURL)).text());
@@ -71,9 +78,10 @@
         println("controller after clearing: " + container.controller);
         println("fetch after clearing: " + await (await client.fetch(resourceURL)).text());
         if (container.controller === null)
-            await waitForCondition(() => controllerChanges && controller.state === "redundant");
+            await waitForCondition(() => controllerChanges && controller.state === "redundant" && replacement?.state === "redundant");
         println("controller changes: " + controllerChanges);
         println("worker state: " + controller.state);
+        println("replacement after clearing: " + replacement?.state);
         frame.remove();
     });
 </script>

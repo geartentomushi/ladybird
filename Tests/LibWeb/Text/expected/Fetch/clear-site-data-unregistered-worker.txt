@@ -2,6 +2,7 @@ event-only worker message: holding
 event-only worker unregistered: true
 event-only worker before clearing: activated
 event-only worker after clearing: redundant
+replacement before clearing: installed
 unregistered: true
 controller retained: true
 fetch before clearing: worker
@@ -10,3 +11,4 @@ controller after clearing: null
 fetch after clearing: network
 controller changes: 1
 worker state: redundant
+replacement after clearing: redundant
