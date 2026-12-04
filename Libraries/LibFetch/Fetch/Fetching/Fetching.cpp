@@ -1202,6 +1202,8 @@ NonnullRefPtr<PendingResponse> http_fetch(Infrastructure::FetchParams const& fet
             service_worker_start_time = fetch_params.service_worker_start_time();
             response->unsafe_response()->set_is_service_worker_response();
             response->set_timing_allow_passed(false);
+            // AD-HOC: The outer fetch must not report whether the service worker's fetch used its HTTP cache.
+            response->set_cache_state({});
 
             // AD-HOC: The outer fetch does not run the TAO check on a service worker response. Still hide the
             //         timing details of an opaque response, even if the worker's fetch passed its own TAO check.
