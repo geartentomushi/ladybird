@@ -20,7 +20,10 @@
             };
 
             let streamedRedirectBody = "not cancelled";
-            self.addEventListener("message", event => event.source.postMessage("streamed redirect body " + streamedRedirectBody));
+            let forwardedNavigations = 0;
+            self.addEventListener("message", event => event.source.postMessage(event.data === "forwarded"
+                ? "worker forwarded " + forwardedNavigations + " navigation(s)"
+                : "streamed redirect body " + streamedRedirectBody));
 
             self.addEventListener("fetch", event => {
                 const url = new URL(event.request.url);
@@ -38,8 +41,10 @@
                     event.respondWith(Response.redirect(new URL("target.html", url).href, 302));
                 if (url.pathname.endsWith("/fetched.html"))
                     event.respondWith(fetch(new Request(event.request.url, { mode: "same-origin", redirect: "manual" })));
-                if (url.pathname.endsWith("/forwarded.html"))
+                if (url.pathname.endsWith("/forwarded.html")) {
+                    ++forwardedNavigations;
                     event.respondWith(fetch(event.request));
+                }
                 if (url.pathname.endsWith("/other-file.html"))
                     event.respondWith(fetch("fetched.html"));
                 if (url.pathname.endsWith("/redirect-out.html"))
@@ -105,11 +110,12 @@
         println(await navigate(new URL("other-file.html", scope).href));
         println(await navigate(redirectURL));
         println(await navigate(redirectToForwardedURL));
-        println(await navigate(new URL("streamed-redirect.html", scope).href));
-        const askWorker = () => new Promise(resolve => {
+        const askWorker = (question = "ask") => new Promise(resolve => {
             navigator.serviceWorker.addEventListener("message", event => resolve(event.data), { once: true });
-            registration.active.postMessage("ask");
+            registration.active.postMessage(question);
         });
+        println(await askWorker("forwarded"));
+        println(await navigate(new URL("streamed-redirect.html", scope).href));
         let answer;
         for (let attempt = 0; attempt < 50; ++attempt) {
             answer = await askWorker();
