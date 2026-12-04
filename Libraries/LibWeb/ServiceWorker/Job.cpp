@@ -179,7 +179,7 @@ public:
     }
 
     Registration& registration() const { return *m_registration; }
-    ServiceWorkerRecord* newest_worker() const { return m_newest_worker; }
+    ServiceWorkerRecord* newest_worker() const { return m_newest_worker.ptr(); }
 
     Vector<HTML::ServiceWorkerScriptResource>& updated_resource_map() { return m_map; }
     bool has_updated_resources() const { return m_has_updated_resources; }
@@ -209,7 +209,7 @@ private:
     // NB: The registration and the newest worker are not GC-allocated. The fetch callbacks of the Update algorithm
     //     reach them through this state.
     NonnullRefPtr<Registration> m_registration;
-    ServiceWorkerRecord* m_newest_worker { nullptr };
+    RefPtr<ServiceWorkerRecord> m_newest_worker;
     Vector<HTML::ServiceWorkerScriptResource> m_map;
     bool m_has_updated_resources { false };
 
@@ -648,7 +648,8 @@ static void update(JS::VM& vm, GC::Ref<Job> job)
         //  - registration’s update via cache mode is not "all".
         //  - job’s force bypass cache flag is set.
         //  - newestWorker is not null and registration is stale.
-        if (registration.update_via_cache() != ServiceWorkerUpdateViaCache::All
+        if (registration.update_via_cache() == ServiceWorkerUpdateViaCache::None
+            || (top_level == HTML::TopLevelModule::Yes && registration.update_via_cache() != ServiceWorkerUpdateViaCache::All)
             || job->force_cache_bypass
             || (newest_worker != nullptr && registration.is_stale())) {
             request->set_cache_mode(HTTP::CacheMode::NoCache);
@@ -661,6 +662,12 @@ static void update(JS::VM& vm, GC::Ref<Job> job)
         auto consume_body = ScriptFetchConsumeBody::create(GC::create_function(GC::Heap::the(), GC::captures(state, request->url(), process_custom_fetch_response), [](auto& state, auto& url, auto& process_custom_fetch_response, GC::Ref<Fetch::Infrastructure::ResponseView> response, Fetch::Infrastructure::FetchAlgorithms::BodyBytes body) {
             auto unfiltered = response->unsafe_response();
             if (auto* bytes = body.template get_pointer<Core::ImmutableBytes>(); bytes && Fetch::Infrastructure::is_ok_status(unfiltered->status())) {
+                auto* newest_worker = state->newest_worker();
+                if (!newest_worker || !newest_worker->registration_snapshot.has_value()
+                    || !newest_worker->registration_snapshot->script_resources.contains([&](auto const& resource) {
+                           return resource.request_url == url && resource.body.span() == bytes->bytes();
+                       }))
+                    state->set_has_updated_resources(true);
                 state->updated_resource_map().append({
                     .request_url = url,
                     .response_urls = unfiltered->url_list(),
@@ -785,7 +792,7 @@ static void update(JS::VM& vm, GC::Ref<Job> job)
             // 20. Set hasUpdatedResources to true if any of the following are true:
             // - newestWorker is null.
             // - newestWorker’s script url is not url or newestWorker’s type is not job’s worker type.
-            // - FIXME: newestWorker’s script resource map[url]'s body is not byte-for-byte identical with response’s body.
+            // The body is checked when it becomes available.
             if (newest_worker == nullptr
                 || newest_worker->script_url != url
                 || newest_worker->worker_type != job->worker_type) {
