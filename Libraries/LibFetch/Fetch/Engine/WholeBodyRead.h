@@ -18,6 +18,7 @@ struct WholeBodyReadFailure { };
 using WholeBodyReadResult = Variant<ByteBuffer, WholeBodyReadFailure>;
 
 // Runs the steps with the whole body's bytes, or with a failure if the channel errors, is cancelled or is transferred.
+// Channel reads require a current event loop and run their steps on its thread.
 FETCH_API void read_whole_body(Infrastructure::ResponseBody const&, Function<void(WholeBodyReadResult)> steps);
 
 }

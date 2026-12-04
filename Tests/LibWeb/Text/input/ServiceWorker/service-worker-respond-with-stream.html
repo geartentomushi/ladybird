@@ -68,6 +68,14 @@
                         event.respondWith(new Response(new ReadableStream({ cancel: onCancel })));
                         break;
                     }
+                    case "?integrity":
+                        event.respondWith(new Response(new ReadableStream({
+                            start(controller) {
+                                controller.enqueue(new Uint8Array(2 * 1024 * 1024));
+                                controller.close();
+                            },
+                        })));
+                        break;
                     case "?check-cancel":
                         event.respondWith(cancelled.get("cancel").then(() => new Response("worker observed cancel")));
                         break;
@@ -124,6 +132,11 @@
                         await new Promise(resolve => setTimeout(resolve, 10));
                     results.push("timing before read: " + (performance.getEntriesByName(timedURL).length === 1));
                     results.push("timed body: " + await timedResponse.text());
+
+                    const integrity = await fetch("?integrity", {
+                        integrity: "sha256-VkfwXsGJWJR9ModO63iPo5agXQurfBtx8RLOt+mzHu4=",
+                    });
+                    results.push("integrity-checked bytes: " + (await integrity.arrayBuffer()).byteLength);
 
                     const cancel = await fetch("?cancel");
                     await cancel.body.cancel();

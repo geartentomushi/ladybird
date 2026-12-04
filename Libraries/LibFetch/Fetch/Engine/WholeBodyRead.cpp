@@ -5,6 +5,8 @@
  */
 
 #include <AK/TemporaryChange.h>
+#include <AK/ThreadID.h>
+#include <LibCore/EventLoop.h>
 #include <LibFetch/Fetch/Engine/FetchByteChannel.h>
 #include <LibFetch/Fetch/Engine/WholeBodyRead.h>
 
@@ -30,7 +32,16 @@ public:
     virtual void wake(WakeTicket) override
     {
         NonnullRefPtr protector = *this;
+        if (!m_owner_thread.is_current_thread()) {
+            m_owner_loop->deferred_invoke([read = move(protector)] { read->read_available_bytes(); });
+            return;
+        }
+        read_available_bytes();
+    }
 
+private:
+    void read_available_bytes()
+    {
         // An arm_waiter() call can wake the read again before it returns.
         m_woken = true;
         if (m_reading)
@@ -42,7 +53,6 @@ public:
         }
     }
 
-private:
     void take_what_has_arrived()
     {
         auto taken = m_channel->take_all();
@@ -69,6 +79,8 @@ private:
         steps(move(result));
     }
 
+    AK::ThreadID const m_owner_thread { AK::ThreadID::current() };
+    NonnullRefPtr<Core::WeakEventLoopReference> const m_owner_loop { Core::EventLoop::current_weak() };
     RefPtr<FetchByteChannel> m_channel;
     Function<void(WholeBodyReadResult)> m_steps;
     ByteBuffer m_bytes;

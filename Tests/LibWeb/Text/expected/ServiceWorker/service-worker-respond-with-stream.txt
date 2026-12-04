@@ -6,6 +6,7 @@ invalid chunk: TypeError
 unread body error: TypeError
 timing before read: true
 timed body: timed body
+integrity-checked bytes: 2097152
 worker observed cancel
 aborted read: AbortError
 worker observed abort

@@ -658,6 +658,7 @@ TEST_CASE(main_fetch_that_can_no_longer_hand_over_ends_its_fetch)
 // that cannot reach the end of the body hands a network error over in its place.
 TEST_CASE(a_fetch_whose_body_main_fetch_reads_ends_once_the_read_hands_over)
 {
+    Core::EventLoop event_loop;
     FetchEngineRecords records { make<FetchEngineRecords::Agent>() };
     auto make_channel = [] { return FetchByteChannel::create({ .low = 16, .high = 64 }, adopt_ref(*new IgnoringProducerSink)); };
     Vector<StringView> outcomes;
@@ -715,6 +716,7 @@ TEST_CASE(a_fetch_whose_body_main_fetch_reads_ends_once_the_read_hands_over)
 
 TEST_CASE(a_stop_during_the_read_of_the_body_main_fetch_reads_hands_its_failure_over)
 {
+    Core::EventLoop event_loop;
     FetchEngineRecords records { make<FetchEngineRecords::Agent>() };
     auto received = make_ref_counted<ReceivedEvents>();
     auto record = start_fetch_recording_events(records, 1, received);
