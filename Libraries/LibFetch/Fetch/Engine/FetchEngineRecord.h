@@ -208,6 +208,8 @@ private:
     struct RedirectContinuation {
         ContinuationId id;
         WeakPtr<NetworkTransportHandle> network_transport;
+        // The body of a redirect no network transport of this fetch carries, such as a service worker's.
+        RefPtr<FetchByteChannel> unowned_body;
     };
     Optional<RedirectContinuation> m_redirect_continuation;
     RefPtr<NetworkLoader> m_network_loader;

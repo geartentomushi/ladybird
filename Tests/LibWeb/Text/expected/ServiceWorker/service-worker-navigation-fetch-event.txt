@@ -5,6 +5,8 @@ network fallback: controller activated | access network.html
 fetched by worker: controller activated | access fetched.html
 fetched by worker: controller activated | access other-file.html
 redirect target: controller activated, navigate manual iframe, clientId empty, resultingClientId set | access target.html
+redirect target: controller activated, navigate manual iframe, clientId empty, resultingClientId set | access target.html
+streamed redirect body cancelled
 out of scope: controller null | access out-of-scope.html
 out of scope: controller null | access out-of-scope.html
 loaded no-location.html, body "redirect without a location"
