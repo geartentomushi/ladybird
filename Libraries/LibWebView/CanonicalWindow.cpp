@@ -29,6 +29,11 @@ CanonicalEnvironmentSettingsObject const& CanonicalWindow::relevant_settings_obj
     return *m_relevant_settings_object;
 }
 
+void CanonicalWindow::adopt_environment_id(Badge<CanonicalDocument>, Web::HTML::EnvironmentId id)
+{
+    m_relevant_settings_object->set_id({}, move(id));
+}
+
 // https://html.spec.whatwg.org/multipage/nav-history-apis.html#set-up-a-window-environment-settings-object
 void CanonicalWindow::set_up_a_window_environment_settings_object(Optional<Web::HTML::EnvironmentId> id, URL::URL top_level_creation_url)
 {

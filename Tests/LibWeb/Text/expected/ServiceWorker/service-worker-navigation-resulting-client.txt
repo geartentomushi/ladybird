@@ -1,0 +1,3 @@
+reused initial window: true
+navigation got a resulting client ID: true
+client lookup identified the iframe: true

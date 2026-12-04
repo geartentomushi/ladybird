@@ -6,6 +6,7 @@
 
 #pragma once
 
+#include <AK/Badge.h>
 #include <LibURL/Origin.h>
 #include <LibURL/URL.h>
 #include <LibWebCommon/HTML/Scripting/EnvironmentId.h>
@@ -24,6 +25,7 @@ public:
 
     // https://html.spec.whatwg.org/multipage/webappapis.html#concept-environment-id
     Web::HTML::EnvironmentId const& id() const { return m_id; }
+    void set_id(Badge<CanonicalWindow>, Web::HTML::EnvironmentId id) { m_id = move(id); }
 
     // https://html.spec.whatwg.org/multipage/webappapis.html#concept-settings-object-origin
     virtual URL::Origin const& origin() const = 0;

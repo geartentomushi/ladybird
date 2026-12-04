@@ -332,7 +332,7 @@ Optional<CanonicalDocument&> WebContentPage::document_with_hosted_environment(We
 {
     Optional<CanonicalDocument&> found_document;
     for_each_hosted_document([&](CanonicalDocument& document) {
-        if (document.relevant_global_object().relevant_settings_object().id() != environment_id)
+        if (document.environment_id() != environment_id)
             return IterationDecision::Continue;
         found_document = document;
         return IterationDecision::Break;
@@ -4459,7 +4459,7 @@ Optional<bool> WebContentPage::hosted_environment_is_cross_origin_isolated(Web::
 Optional<bool> WebContentPage::hosted_environment_has_cross_site_ancestor(Web::HTML::EnvironmentId const& environment_id) const
 {
     auto is_of_environment = [&](CanonicalDocument const& document) {
-        return document.relevant_global_object().relevant_settings_object().id() == environment_id;
+        return document.environment_id() == environment_id;
     };
 
     Optional<bool> result;

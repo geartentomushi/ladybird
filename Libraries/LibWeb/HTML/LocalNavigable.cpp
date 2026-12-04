@@ -2995,12 +2995,12 @@ CrossProcessId DocumentToCreate::id() const
     return *m_navigation_params->document_id;
 }
 
-// AD-HOC: The UI process learns the id before the document is created. A window reused from the initial about:blank
-//         keeps its environment settings object.
 EnvironmentId const& DocumentToCreate::environment_id() const
 {
-    if (auto const* document = m_navigation_params->browsing_context->active_document(); document && takes_over_window_of(*document))
-        return document->relevant_settings_object().id;
+    if (!m_navigation_params->reserved_environment) {
+        if (auto const* document = m_navigation_params->browsing_context->active_document(); document && takes_over_window_of(*document))
+            return document->relevant_settings_object().id;
+    }
     return m_environment_id;
 }
 

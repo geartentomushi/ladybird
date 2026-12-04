@@ -9,6 +9,7 @@
 #include <LibWebView/CanonicalBrowsingContext.h>
 #include <LibWebView/CanonicalBrowsingContextGroup.h>
 #include <LibWebView/CanonicalDocument.h>
+#include <LibWebView/CanonicalEnvironmentSettingsObject.h>
 #include <LibWebView/CanonicalWindow.h>
 #include <LibWebView/WebContentClient.h>
 #include <LibWebView/WebContentPage.h>
@@ -50,6 +51,13 @@ CanonicalDocument::CanonicalDocument(Web::HTML::CrossProcessId id, URL::URL crea
 }
 
 CanonicalDocument::~CanonicalDocument() = default;
+
+Web::HTML::EnvironmentId const& CanonicalDocument::environment_id() const
+{
+    if (m_pending_environment_id.has_value())
+        return *m_pending_environment_id;
+    return m_relevant_global_object->relevant_settings_object().id();
+}
 
 bool CanonicalDocument::is_allowed_to_use(Web::PermissionsPolicy::PolicyControlledFeature feature) const
 {
@@ -128,6 +136,8 @@ void CanonicalDocument::make_active()
 
     // AD-HOC: Make a window reused from an initial about:blank take this document as its associated Document only now
     //         that this document is made active. See create().
+    if (m_pending_environment_id.has_value())
+        window.adopt_environment_id({}, m_pending_environment_id.release_value());
     window.set_associated_document({}, *this);
 }
 

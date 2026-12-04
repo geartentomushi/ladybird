@@ -1,0 +1,48 @@
+<!doctype html>
+<script src="../include.js"></script>
+<script>
+    promiseTest(async () => {
+        const server = httpTestServer();
+        const scope = `/service-worker-resulting-client-${uniqueID()}/`;
+        const workerURL = await server.createEcho("GET", `${scope}worker.js`, {
+            status: 200,
+            headers: { "Content-Type": "text/javascript" },
+            body: `
+                let resultingClientId;
+                self.addEventListener("fetch", event => {
+                    if (event.request.mode === "navigate") {
+                        resultingClientId = event.resultingClientId;
+                        event.respondWith(new Response("<!doctype html>", {
+                            headers: { "Content-Type": "text/html" },
+                        }));
+                    }
+                });
+                self.addEventListener("message", event => event.waitUntil((async () => {
+                    const client = resultingClientId && await clients.get(resultingClientId);
+                    event.source.postMessage({
+                        hasResultingClientId: Boolean(resultingClientId),
+                        matches: client instanceof WindowClient && client.id === resultingClientId
+                            && client.url === event.data && client.frameType === "nested",
+                    });
+                })()));
+            `,
+        });
+        const registration = await navigator.serviceWorker.register(workerURL);
+        await waitForCondition(() => registration.active?.state === "activated");
+        const frameURL = new URL("frame.html", workerURL).href;
+        const frame = document.createElement("iframe");
+        const loaded = new Promise(resolve => frame.onload = resolve);
+        frame.src = frameURL;
+        document.body.append(frame);
+        frame.contentWindow.initialWindowMarker = true;
+        await loaded;
+        println(`reused initial window: ${frame.contentWindow.initialWindowMarker === true}`);
+        const reply = new Promise(resolve => navigator.serviceWorker.onmessage = resolve);
+        registration.active.postMessage(frameURL);
+        const { hasResultingClientId, matches } = (await reply).data;
+        println(`navigation got a resulting client ID: ${hasResultingClientId}`);
+        println(`client lookup identified the iframe: ${matches}`);
+        frame.remove();
+        await registration.unregister();
+    });
+</script>

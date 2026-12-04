@@ -16,6 +16,7 @@
 #include <LibWebCommon/HTML/CrossProcessId.h>
 #include <LibWebCommon/HTML/EmbedderPolicy.h>
 #include <LibWebCommon/HTML/SandboxingFlagSet.h>
+#include <LibWebCommon/HTML/Scripting/EnvironmentId.h>
 #include <LibWebCommon/PermissionsPolicy/PermissionsPolicy.h>
 #include <LibWebView/Export.h>
 #include <LibWebView/Forward.h>
@@ -37,6 +38,8 @@ public:
     ~CanonicalDocument();
 
     Web::HTML::CrossProcessId id() const { return m_id; }
+    Web::HTML::EnvironmentId const& environment_id() const;
+    void set_pending_environment_id(Web::HTML::EnvironmentId id) { m_pending_environment_id = move(id); }
 
     // https://html.spec.whatwg.org/multipage/webappapis.html#concept-environment-creation-url
     URL::URL const& creation_url() const { return m_creation_url; }
@@ -118,6 +121,7 @@ private:
     URL::Origin m_origin;
     NonnullRefPtr<CanonicalBrowsingContext> m_browsing_context;
     NonnullRefPtr<CanonicalWindow> m_relevant_global_object;
+    Optional<Web::HTML::EnvironmentId> m_pending_environment_id;
     Web::HTML::SandboxingFlagSet m_active_sandboxing_flag_set {};
     IsInitialAboutBlank m_is_initial_about_blank { IsInitialAboutBlank::No };
     Web::HTML::OpenerPolicy m_opener_policy;
