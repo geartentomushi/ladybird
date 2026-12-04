@@ -12,6 +12,10 @@
                     if (new URL(event.request.url).pathname.endsWith("/resource"))
                         event.respondWith(new Response("worker"));
                 });
+                addEventListener("message", event => {
+                    event.waitUntil(new Promise(() => {}));
+                    event.ports[0].postMessage("holding");
+                });
             `,
         });
         const clientURL = await server.createEcho("GET", `${scope}client.html`, {
@@ -39,6 +43,12 @@
         println("unregistered: " + await registration.unregister());
         println("controller retained: " + (container.controller === controller));
         println("fetch before clearing: " + await (await client.fetch(resourceURL)).text());
+
+        const { port1, port2 } = new MessageChannel();
+        const holding = new Promise(resolve => port1.onmessage = event => resolve(event.data));
+        controller.postMessage("hold", [port2]);
+        println("message event: " + await holding);
+        port1.close();
 
         let controllerChanges = 0;
         container.oncontrollerchange = () => ++controllerChanges;

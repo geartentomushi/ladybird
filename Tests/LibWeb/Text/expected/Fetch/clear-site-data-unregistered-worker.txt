@@ -1,6 +1,7 @@
 unregistered: true
 controller retained: true
 fetch before clearing: worker
+message event: holding
 controller after clearing: null
 fetch after clearing: network
 controller changes: 1

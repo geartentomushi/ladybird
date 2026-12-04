@@ -1092,13 +1092,17 @@ void unregister_for_site_data_clear(HTML::EventLoop& event_loop, URL::Origin con
         }));
     });
 
+    Vector<GC::Root<HTML::WorkerAgentParent>> agents;
     for (auto& registration : registrations) {
         for (auto* worker : { registration->installing_worker(), registration->waiting_worker(), registration->active_worker() }) {
             if (worker && worker->agent)
-                exchange(worker->agent, {})->terminate_for_site_data_clear();
+                agents.append(exchange(worker->agent, {}));
         }
-        clear_registration(event_loop, *registration);
     }
+    for (auto& agent : agents)
+        agent->terminate_for_site_data_clear();
+    for (auto& registration : registrations)
+        clear_registration(event_loop, *registration);
 }
 
 // https://w3c.github.io/ServiceWorker/#try-clear-registration-algorithm
