@@ -260,6 +260,9 @@ public:
     [[nodiscard]] HTTP::CacheMode cache_mode() const { return m_cache_mode; }
     void set_cache_mode(HTTP::CacheMode cache_mode) { m_cache_mode = cache_mode; }
 
+    [[nodiscard]] bool bypass_http_memory_cache() const { return m_bypass_http_memory_cache; }
+    void set_bypass_http_memory_cache() { m_bypass_http_memory_cache = true; }
+
     [[nodiscard]] RedirectMode redirect_mode() const { return m_redirect_mode; }
     void set_redirect_mode(RedirectMode redirect_mode) { m_redirect_mode = redirect_mode; }
 
@@ -511,6 +514,7 @@ private:
     // A request has an associated cache mode, which is "default", "no-store", "reload", "no-cache", "force-cache", or
     // "only-if-cached". Unless stated otherwise, it is "default".
     HTTP::CacheMode m_cache_mode { HTTP::CacheMode::Default };
+    bool m_bypass_http_memory_cache { false };
 
     // https://fetch.spec.whatwg.org/#concept-request-redirect-mode
     // A request has an associated redirect mode, which is "follow", "error", or "manual". Unless stated otherwise, it

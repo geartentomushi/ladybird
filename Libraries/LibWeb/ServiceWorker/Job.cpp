@@ -635,6 +635,8 @@ static void check_classic_imports(GC::Ref<Job> job, GC::Ref<UpdateAlgorithmState
         request->set_parser_metadata(Fetch::Infrastructure::Request::ParserMetadata::NotParserInserted);
         request->set_use_url_credentials(true);
         request->set_service_workers_mode(Fetch::Infrastructure::Request::ServiceWorkersMode::None);
+        // The worker agent fetches classic imports during installation. Use the shared cache here too.
+        request->set_bypass_http_memory_cache();
         if (bypass_cache)
             request->set_cache_mode(HTTP::CacheMode::NoCache);
 

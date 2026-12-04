@@ -1,0 +1,48 @@
+<!doctype html>
+<script src="../include.js"></script>
+<script>
+    promiseTest(async () => {
+        const server = httpTestServer();
+        const previousMemoryCacheSetting = internals.setHttpMemoryCacheEnabled(true);
+        try {
+            for (const updateViaCache of ["imports", "none"]) {
+                const scope = `/update-via-cache-${uniqueID()}/`;
+                const importURL = server.getStaticURL("Text/input/ServiceWorker/service-worker-update-via-cache.py") + `?token=${uniqueID()}`;
+                const headers = { "Content-Type": "text/javascript", "Cache-Control": "max-age=3600" };
+                await (await fetch(importURL)).text();
+
+                await (await fetch(importURL + "&change")).text();
+                internals.setHttpMemoryCacheEnabled(false);
+                const primeDiskCache = await fetch(importURL, {
+                    cache: "reload",
+                    headers: { "X-Ladybird-Enable-Disk-Cache": "1" },
+                });
+                println(`${updateViaCache}: shared cache body: ${await primeDiskCache.text()}`);
+                internals.setHttpMemoryCacheEnabled(true);
+
+                const workerURL = await server.createEcho("GET", scope + "worker.js", {
+                    status: 200,
+                    headers,
+                    body: `importScripts(${JSON.stringify(importURL)});
+                           self.onmessage = event => event.ports[0].postMessage(version);`,
+                });
+                const registration = await navigator.serviceWorker.register(workerURL, { updateViaCache });
+                try {
+                    await waitForCondition(() => registration.active?.state === "activated");
+                    const original = registration.active;
+                    const channel = new MessageChannel();
+                    const reply = new Promise(resolve => channel.port1.onmessage = event => resolve(event.data));
+                    original.postMessage(null, [channel.port2]);
+                    println(`${updateViaCache}: installed import version: ${await reply}`);
+                    await navigator.serviceWorker.register(workerURL, { updateViaCache: "all" });
+                    println(`${updateViaCache}: kept original worker: ${registration.active === original && !registration.installing && !registration.waiting}`);
+                    println(`${updateViaCache}: new cache mode: ${registration.updateViaCache}`);
+                } finally {
+                    await registration.unregister();
+                }
+            }
+        } finally {
+            internals.setHttpMemoryCacheEnabled(previousMemoryCacheSetting);
+        }
+    });
+</script>

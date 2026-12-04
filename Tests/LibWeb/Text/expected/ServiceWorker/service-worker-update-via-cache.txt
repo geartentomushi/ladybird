@@ -1,0 +1,8 @@
+imports: shared cache body: const version = 2;
+imports: installed import version: 2
+imports: kept original worker: true
+imports: new cache mode: all
+none: shared cache body: const version = 2;
+none: installed import version: 2
+none: kept original worker: true
+none: new cache mode: all

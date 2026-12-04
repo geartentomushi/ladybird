@@ -221,6 +221,7 @@ void ServiceWorkerGlobalScope::fetch_script(NonnullRefPtr<Fetch::Infrastructure:
     }
 
     request->set_service_workers_mode(Fetch::Infrastructure::Request::ServiceWorkersMode::None);
+    request->set_bypass_http_memory_cache();
     if (m_registration->update_via_cache() == Bindings::ServiceWorkerUpdateViaCache::None || m_force_bypass_cache || m_registration->is_stale())
         request->set_cache_mode(HTTP::CacheMode::NoCache);
     Fetch::Infrastructure::FetchAlgorithms::Input algorithms { Fetch::Engine::BodyIntent::ConsumeForCallback };

@@ -2081,7 +2081,8 @@ static NonnullRefPtr<PendingResponse> continue_http_network_or_cache_fetch(Infra
             //    validation, as per the "Constructing Responses from Caches" chapter of HTTP Caching [HTTP-CACHING],
             //    if any.
             // NOTE: As mandated by HTTP, this still takes the `Vary` header into account.
-            stored_response = select_response_from_cache(*http_cache, *http_request);
+            if (!http_request->bypass_http_memory_cache())
+                stored_response = select_response_from_cache(*http_cache, *http_request);
 
             // 2. If storedResponse is non-null, then:
             if (stored_response) {
@@ -2121,7 +2122,8 @@ static NonnullRefPtr<PendingResponse> continue_http_network_or_cache_fetch(Infra
 
         // 2. Let forwardResponse be the result of running HTTP-network fetch given httpFetchParams, includeCredentials,
         //    and isNewConnectionFetch.
-        pending_forward_response = nonstandard_resource_loader_file_or_http_network_fetch(*http_fetch_params, include_credentials, is_new_connection_fetch, http_cache);
+        pending_forward_response = nonstandard_resource_loader_file_or_http_network_fetch(*http_fetch_params, include_credentials, is_new_connection_fetch,
+            http_request->bypass_http_memory_cache() ? nullptr : http_cache);
     } else {
         pending_forward_response = PendingResponse::create(fetch_params, Infrastructure::Response::create());
     }
