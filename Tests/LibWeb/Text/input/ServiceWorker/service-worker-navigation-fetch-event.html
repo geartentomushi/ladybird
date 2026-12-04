@@ -11,8 +11,8 @@
         const workerScript = `
             const page = (label, event) => {
                 const info = event.request.mode + " " + event.request.redirect + " " + event.request.destination
-                    + ", resultingClientId " + (event.resultingClientId ? "set" : "empty")
-                    + (event.resultingClientId === event.clientId ? " (same as clientId)" : "");
+                    + ", clientId " + (event.clientId ? "set" : "empty")
+                    + ", resultingClientId " + (event.resultingClientId ? "set" : "empty");
                 const body = "<!doctype html><script>const controller = navigator.serviceWorker.controller;"
                     + "parent.postMessage(" + JSON.stringify(label + ": controller ") + " + (controller ? controller.state : controller) + "
                     + JSON.stringify(", " + info) + ", '*');<\\/script>";
