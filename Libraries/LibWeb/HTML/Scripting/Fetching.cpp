@@ -98,12 +98,12 @@ static Optional<CompiledScriptCacheKey> compiled_script_cache_key(Fetch::Infrast
 // still happen on the main thread.
 // With a cache key, a program that the cache of compiled scripts has for the source code skips all of this, and
 // otherwise the program goes there before anything runs it.
-static void compile_off_thread(EnvironmentSettingsObject& settings_object, Utf16String source_filename, Utf16String source_text, JS::ProgramType type, size_t line_number_offset, Optional<CompiledScriptCacheKey> cache_key, GC::Ref<GC::Function<void(OffThreadCompiledProgram, NonnullRefPtr<JS::SourceCode const>)>> on_compiled)
+static void compile_off_thread(EnvironmentSettingsObject& settings_object, Utf16String source_filename, Utf16String source_text, JS::ProgramType type, size_t line_number_offset, Optional<CompiledScriptCacheKey> cache_key, GC::Ref<GC::Function<void(OffThreadCompiledProgram, NonnullRefPtr<JS::SourceCode const>)>> on_compiled, GC::Ptr<GC::Function<void()>> discard_steps = {})
 {
     // The script runs in a task of the settings object's global, so never beside a rendering update in flight that holds
     // back the tasks of its document, and the microtasks it queues (e.g. promise reactions from react_to_promise during
     // module linking) are drained after it.
-    auto run_callback = [settings_object = GC::make_root(settings_object), on_compiled = GC::make_root(on_compiled), source_filename = move(source_filename), cache_key](OffThreadCompiledProgram result, Utf16String source_text, RefPtr<JS::SourceCode const> source_code_to_share) mutable {
+    auto run_callback = [settings_object = GC::make_root(settings_object), on_compiled = GC::make_root(on_compiled), discard_steps = GC::make_root(discard_steps), source_filename = move(source_filename), cache_key](OffThreadCompiledProgram result, Utf16String source_text, RefPtr<JS::SourceCode const> source_code_to_share) mutable {
         auto source_code = source_code_to_share
             ? JS::SourceCode::create_sharing_code(move(source_filename), *source_code_to_share)
             : JS::SourceCode::create(move(source_filename), move(source_text));
@@ -112,7 +112,8 @@ static void compile_off_thread(EnvironmentSettingsObject& settings_object, Utf16
             CompiledScriptCache::the().note_linked(*cache_key, *source_code);
         queue_global_task(Task::Source::Networking, settings_object->global_object(), GC::create_function(GC::Heap::the(), GC::captures(on_compiled, move(source_code), move(result)), [](auto& on_compiled, auto& source_code, auto& result) {
             on_compiled->function()(move(result), move(source_code));
-        }));
+        }),
+            Task::Priority::Normal, discard_steps.ptr());
     };
 
     // NB: Text that the cache has no entry for is fingerprinted on the thread pool, beside its compilation.
@@ -891,6 +892,12 @@ void fetch_single_module_script(JS::Realm& realm,
                 auto source_filename = utf16_string_from_url_ascii(url_string.view());
 
                 auto cache_key = compiled_script_cache_key(request, url, internal_response->status(), internal_response->header_list(), JS::ProgramType::Module, 0);
+                GC::Ptr<GC::Function<void()>> discard_steps;
+                if (request->destination() == Fetch::Infrastructure::Request::Destination::ServiceWorker) {
+                    discard_steps = GC::create_function(GC::Heap::the(), GC::captures(settings_object, url, module_type), [](auto& settings_object, auto& url, auto& module_type) {
+                        settings_object.module_map().complete_fetch(url, module_type, nullptr);
+                    });
+                }
 
                 compile_off_thread(settings_object, move(source_filename), move(source_text), JS::ProgramType::Module, 0, move(cache_key),
                     GC::create_function(GC::Heap::the(), GC::captures(url, move(url_string), move(response_url), move(module_type_string), options, settings_object), [](URL::URL& url, ByteString& url_string, URL::URL& response_url, Utf16String& module_type_string, ScriptFetchOptions& options, EnvironmentSettingsObject& settings_object, OffThreadCompiledProgram result, NonnullRefPtr<JS::SourceCode const> source_code) {
@@ -900,7 +907,8 @@ void fetch_single_module_script(JS::Realm& realm,
                         if (module_script)
                             module_script->set_fetch_options(options);
                         settings_object.module_map().complete_fetch(url, module_type_string, module_script);
-                    }));
+                    }),
+                    discard_steps);
                 return;
             }
 

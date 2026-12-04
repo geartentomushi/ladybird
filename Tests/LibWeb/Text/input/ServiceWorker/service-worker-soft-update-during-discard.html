@@ -1,0 +1,46 @@
+<!doctype html>
+<script src="../include.js"></script>
+<script>
+    promiseTest(async () => {
+        const server = httpTestServer();
+        const scopePath = `/soft-update-during-discard-${uniqueID()}/`;
+        const scope = server.echoURL(scopePath);
+        const workerURL = server.getStaticURL("Text/input/ServiceWorker/service-worker-soft-update-large-module.py") +
+            `?key=${uniqueID()}`;
+        async function openFrame(url) {
+            const frame = document.createElement("iframe");
+            frame.src = url;
+            const loaded = new Promise(resolve => frame.onload = resolve);
+            document.body.append(frame);
+            await loaded;
+            return frame;
+        }
+
+        const page = (path, body = "<!doctype html>") => server.createEcho("GET", path, {
+            status: 200,
+            headers: { "Content-Type": "text/html" },
+            body,
+        });
+        const owner = await openFrame(await page("/owner.html"));
+        const registration = await owner.contentWindow.navigator.serviceWorker.register(workerURL, { scope, type: "module" });
+        await waitForCondition(() => registration.active?.state === "activated");
+        const client = document.createElement("iframe");
+        const discarded = new Promise(resolve => {
+            window.discardClient = () => {
+                client.remove();
+                resolve();
+            };
+        });
+        client.src = await page(`${scopePath}client.html`, `<!doctype html><script>
+            const observer = new PerformanceObserver(list => {
+                if (list.getEntriesByName(${JSON.stringify(workerURL)}).length)
+                    parent.discardClient();
+            });
+            observer.observe({ type: "resource", buffered: true });
+        <\/script>`);
+        document.body.append(client);
+        await discarded;
+        println("unregistered after discarding a client during its update: " +
+            await Promise.race([registration.unregister(), timeout(5000).then(() => "timed out")]));
+    });
+</script>
