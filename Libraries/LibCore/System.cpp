@@ -533,7 +533,7 @@ ErrorOr<off_t> lseek(int fd, off_t offset, int whence)
 
 ErrorOr<WaitPidResult> waitpid(pid_t waitee, int options)
 {
-    int wstatus;
+    int wstatus = 0;
     pid_t pid = ::waitpid(waitee, &wstatus, options);
     if (pid < 0)
         return Error::from_syscall("waitpid"sv, errno);
