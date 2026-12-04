@@ -100,7 +100,7 @@ bool RequestServerSiteBindings::may_use_cookies_under(int client_id, Utf16String
 bool RequestServerSiteBindings::may_have_cached_responses_in(Utf16String const& partition) const
 {
     auto view = partition.utf16_view();
-    auto first_separator = view.find_code_point_offset(u' ');
+    auto first_separator = view.find_code_unit_offset(u' ');
     auto last_separator = view.find_last_code_point_offset(u' ');
     if (!first_separator.has_value() || first_separator == last_separator)
         return false;
