@@ -190,7 +190,7 @@ private:
     void run_the_navigate_event_intercept_commit_handler_steps(GC::Ref<NavigateEvent>, GC::Ptr<NavigationAPIMethodTracker>);
     void commit_a_navigate_event(GC::Ref<NavigateEvent>, GC::Ptr<NavigationAPIMethodTracker>);
     void process_navigate_event_handler_failure(GC::Ref<NavigateEvent>, JS::Value reason);
-    void abort_a_navigate_event_internal(GC::Ref<NavigateEvent>, JS::Value reason, GC::Ptr<NavigationTransition> transition, GC::Ptr<NavigationAPIMethodTracker> api_method_tracker);
+    void abort_a_navigate_event_internal(GC::Ref<NavigateEvent>, JS::Value reason, GC::Ptr<NavigationAPIMethodTracker> api_method_tracker);
 
     bool inner_navigate_event_firing_algorithm(
         NavigationType,

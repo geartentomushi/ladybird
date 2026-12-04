@@ -18,6 +18,7 @@
 #include <LibWeb/HTML/NavigateEvent.h>
 #include <LibWeb/HTML/Navigation.h>
 #include <LibWeb/HTML/NavigationDestination.h>
+#include <LibWeb/HTML/NavigationTransition.h>
 #include <LibWeb/HTML/Scripting/Environments.h>
 #include <LibWeb/HTML/Window.h>
 #include <LibWeb/HighResolutionTime/TimeOrigin.h>
@@ -128,6 +129,7 @@ void NavigateEvent::visit_edges(GC::Cell::Visitor& visitor)
     visitor.visit(m_info);
     visitor.visit(m_source_element);
     visitor.visit(m_relevant_window);
+    visitor.visit(m_transition);
 }
 
 GC::Ptr<Bindings::Wrappable> NavigateEvent::relevant_global_impl() const
