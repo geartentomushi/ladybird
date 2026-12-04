@@ -24,7 +24,9 @@ fn interrupting_block_for_piece<'a>(
     }
     piece.fragment_indices().find_map(|index| {
         let fragment = side.fragments().get(index as usize)?;
-        arena.paintable_row_is_populated(fragment.layout_node).then_some(fragment)
+        arena
+            .paintable_row_is_populated(fragment.layout_node)
+            .then_some(fragment)
     })
 }
 
