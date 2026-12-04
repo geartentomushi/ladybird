@@ -119,7 +119,10 @@ TEST_CASE(shutdown_closes_a_session_whose_browser_has_not_connected)
     promise = nullptr;
 
     EXPECT(WebDriver::Session::has_pending_http_session_creation());
+    auto close_start = MonotonicTime::now();
     WebDriver::Session::close_all();
+    // NB: A browser that ignored SIGTERM would only be killed once the session gave up waiting, seconds later.
+    EXPECT(MonotonicTime::now() - close_start < AK::Duration::from_seconds(2));
     EXPECT(rejected);
     EXPECT(!WebDriver::Session::has_pending_http_session_creation());
     EXPECT(!test.weak_client);
