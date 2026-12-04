@@ -104,6 +104,11 @@ Status tags:
 - **Why it existed**: Ladybird buffered the whole body before sending the response to the page.
 - **Fix**: Send the response headers first and stream the body as the page reads it. Report bad chunks as read errors and tell the worker when the page cancels or aborts.
 
+### [PR #134](https://github.com/geartentomushi/ladybird/pull/134) — Send dedicated workers' fetches to the service worker *(Active)*
+- **Issue**: A `new Worker()` started by a page a service worker controls loaded its script and made its requests straight from the network, so a service worker could not serve or cache them, and `FetchEvent.clientId` was never the worker's.
+- **Why it existed**: A dedicated worker runs in its own thread, which does not know the page's service worker registrations, so its fetches skipped the service worker.
+- **Fix**: The worker's script fetch and, once the worker is controlled, its requests are handed to the owner page, which sends them to its service worker as a `FetchEvent` (with the worker's own client id) and falls back to the network when the worker does not answer.
+
 ---
 
 ## Layout & Rendering
