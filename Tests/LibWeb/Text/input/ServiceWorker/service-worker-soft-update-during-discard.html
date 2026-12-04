@@ -6,7 +6,7 @@
         const scopePath = `/soft-update-during-discard-${uniqueID()}/`;
         const scope = server.echoURL(scopePath);
         const workerURL = server.getStaticURL("Text/input/ServiceWorker/service-worker-soft-update-large-module.py") +
-            `?key=${uniqueID()}`;
+            `?token=${crypto.randomUUID()}`;
         async function openFrame(url) {
             const frame = document.createElement("iframe");
             frame.src = url;
@@ -25,21 +25,20 @@
         const registration = await owner.contentWindow.navigator.serviceWorker.register(workerURL, { scope, type: "module" });
         await waitForCondition(() => registration.active?.state === "activated");
         const client = document.createElement("iframe");
-        const discarded = new Promise(resolve => {
-            window.discardClient = () => {
-                client.remove();
-                resolve();
-            };
-        });
-        client.src = await page(`${scopePath}client.html`, `<!doctype html><script>
-            const observer = new PerformanceObserver(list => {
-                if (list.getEntriesByName(${JSON.stringify(workerURL)}).length)
-                    parent.discardClient();
-            });
-            observer.observe({ type: "resource", buffered: true });
-        <\/script>`);
+        client.src = await page(`${scopePath}client.html`);
         document.body.append(client);
-        await discarded;
+        let importRequested = false;
+        for (let attempt = 0; attempt < 200 && !importRequested; ++attempt) {
+            importRequested = (await fetch(`${workerURL}&held`)).ok;
+            if (!importRequested)
+                await timeout(25);
+        }
+        client.remove();
+        if (!importRequested) {
+            println("update did not reach the module import");
+            return;
+        }
+        await fetch(`${workerURL}&release`);
         println("unregistered after discarding a client during its update: " +
             await Promise.race([registration.unregister(), timeout(5000).then(() => "timed out")]));
     });
