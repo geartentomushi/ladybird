@@ -7,3 +7,6 @@ module: updated reply 2
 classic import: initial reply 1
 classic import: identical bytes kept worker true
 classic import: updated reply 2
+classic import CSP: initial reply 1
+classic import CSP: identical bytes kept worker true
+classic import CSP: updated reply NetworkError

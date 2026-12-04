@@ -7,9 +7,11 @@
 #include <LibGC/Heap.h>
 #include <LibJS/Runtime/Array.h>
 #include <LibWeb/Bindings/WrapperWorld.h>
+#include <LibWeb/ContentSecurityPolicy/BlockingAlgorithms.h>
 #include <LibWeb/CookieStore/CookieStore.h>
 #include <LibWeb/DOM/AbortSignal.h>
 #include <LibWeb/DOM/EventTarget.h>
+#include <LibWeb/Fetch/Fetching/ClientContextSnapshots.h>
 #include <LibWeb/Fetch/Fetching/Fetching.h>
 #include <LibWeb/Fetch/Headers.h>
 #include <LibWeb/Fetch/Infrastructure/FetchAlgorithms.h>
@@ -205,6 +207,23 @@ void ServiceWorkerGlobalScope::fetch_script(NonnullRefPtr<Fetch::Infrastructure:
         auto response = Fetch::Infrastructure::Response::create();
         response->set_url_list(resource.response_urls);
         response->set_header_list(HTTP::HeaderList::create(resource.headers));
+        if (allow_install_time_fetch) {
+            request->set_client(HTML::relevant_settings_object(*this).address());
+            Fetch::Fetching::populate_request_from_client(*request, Fetch::Fetching::resolve_fetch_client(*request));
+            auto report_violation = ContentSecurityPolicy::violation_reporter_for_request(realm, request);
+            ContentSecurityPolicy::report_content_security_policy_violations_for_request(*request, report_violation);
+            using ContentSecurityPolicy::Directives::Directive;
+            auto result = ContentSecurityPolicy::should_request_be_blocked_by_content_security_policy(*request, report_violation);
+            if (result == Directive::Result::Allowed) {
+                if (resource.response_urls.size() > 1)
+                    request->set_redirect_count(resource.response_urls.size() - 1);
+                result = ContentSecurityPolicy::should_response_to_request_be_blocked_by_content_security_policy(*response, *request, report_violation);
+            }
+            if (result == Directive::Result::Blocked) {
+                on_response->function()(Fetch::Infrastructure::ResponseView::network_error("Blocked by Content Security Policy"_string), Empty {});
+                return;
+            }
+        }
         if (resource.opaque)
             response = Fetch::Infrastructure::OpaqueFilteredResponse::create(move(response));
         on_response->function()(Fetch::Infrastructure::ResponseView::create(response, nullptr),

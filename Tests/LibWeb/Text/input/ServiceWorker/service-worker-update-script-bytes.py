@@ -16,7 +16,17 @@ def main(request, response):
         stash.put(token, version)
     if request.GET.first(b"type") == b"module" and b"dependency" not in request.GET:
         return b'import "./service-worker-update-script-bytes.py?token=' + token + b'&type=module&dependency";'
-    if request.GET.first(b"type") == b"classic import" and b"dependency" not in request.GET:
+    if request.GET.first(b"type") in (b"classic import", b"classic import CSP") and b"dependency" not in request.GET:
+        if request.GET.first(b"type") == b"classic import CSP":
+            if version == 2:
+                response.headers.set(b"Content-Security-Policy", b"script-src 'none'")
+            return (
+                b'try { importScripts("./service-worker-update-script-bytes.py?token='
+                + token
+                + b'&type=classic%20import%20CSP&dependency"); }'
+                b"catch (error) { self.oninstall = event => event.waitUntil(self.skipWaiting());"
+                b"self.onmessage = event => event.ports[0].postMessage(error.name); }"
+            )
         return (
             b'importScripts("./service-worker-update-script-bytes.py?token='
             + token
