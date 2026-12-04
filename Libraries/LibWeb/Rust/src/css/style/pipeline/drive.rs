@@ -414,14 +414,11 @@ impl RetainedState {
             .expect("a random function's base values are drawn before the row is driven");
         let resource_contexts = store.drive_resource_contexts(self);
         // NB: Include the originating element when selecting a pseudo-element's query containers.
-        let container_unit_bases = (store.container_unit_mask(self) != 0).then(|| {
-            let bases = self.container_unit_bases_with(records, subject.target.node(), subject.target.is_pseudo());
-            if subject.facts & bridge::element_adjustment_fact::IS_SVG_ELEMENT != 0 {
-                self.svg_viewport_unit_bases(records, bases)
-            } else {
-                bases
-            }
-        });
+        let container_unit_bases = (store.container_unit_mask(self) != 0)
+            .then(|| self.container_unit_bases_with(records, subject.target.node(), subject.target.is_pseudo()));
+        let svg_viewport_unit_bases = container_unit_bases
+            .filter(|_| subject.facts & bridge::element_adjustment_fact::IS_SVG_ELEMENT != 0)
+            .map(|bases| self.svg_viewport_unit_bases(records, bases));
         let document_base_url = &self.document_resource_contexts.document_base_url;
         let store = store.view(self);
         use crate::css::css_pixels::CssPixels;
@@ -663,6 +660,7 @@ impl RetainedState {
                 selected,
                 phase,
                 length,
+                svg_viewport_unit_bases.as_ref(),
                 input_line_height_metrics,
                 results,
                 effective_color_scheme,

@@ -1068,6 +1068,7 @@ impl RetainedState {
                         Some(&selected),
                         LONGHAND_DRIVE_PHASE_REMAINING,
                         Some(&length),
+                        None,
                         Some(&input_line_height_metrics),
                         &mut results,
                         &mut effective_color_scheme,

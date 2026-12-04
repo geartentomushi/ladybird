@@ -3333,6 +3333,7 @@ pub(crate) unsafe fn drive_property_computation(
     computed_property_words: Option<&[u64]>,
     phase: u8,
     length_resolution_context: Option<&FfiLengthResolutionContext>,
+    svg_viewport_unit_bases: Option<&crate::css::style::ContainerUnitBases>,
     input_line_height_metrics: Option<&FfiInputLineHeightMetrics>,
     results: &mut LonghandDriverResults,
     effective_color_scheme: &mut i16,
@@ -3667,6 +3668,7 @@ pub(crate) unsafe fn drive_property_computation(
             Some(context)
                 if !zoom.is_identity()
                     || font_scale != 1.0
+                    || (!zoom.applies_to_lengths && svg_viewport_unit_bases.is_some())
                     || computed_writing_mode.is_some_and(|writing_mode| {
                         context.subject_inline_axis_is_horizontal != (writing_mode == writing_mode::HORIZONTAL_TB)
                     }) =>
@@ -3680,6 +3682,9 @@ pub(crate) unsafe fn drive_property_computation(
                         phase == LONGHAND_DRIVE_PHASE_FONT,
                     )
                 };
+                if !zoom.applies_to_lengths && let Some(bases) = svg_viewport_unit_bases {
+                    bases.apply_to(&mut zoomed_length_resolution_context);
+                }
                 if font_scale != 1.0 {
                     zoomed_length_resolution_context.font_metrics =
                         scale_font_metrics(zoomed_length_resolution_context.font_metrics, font_scale);
@@ -6492,6 +6497,7 @@ unsafe fn create_document_style_record(
                     phase,
                     length_resolution_context,
                     None,
+                    None,
                     &mut results,
                     &mut effective_color_scheme,
                     true,
@@ -6718,6 +6724,7 @@ pub(crate) fn compute_animation_keyframe_longhands(
                         Some(&selected_longhands),
                         phase,
                         length_resolution_context,
+                        None,
                         None,
                         &mut results,
                         &mut effective_color_scheme,

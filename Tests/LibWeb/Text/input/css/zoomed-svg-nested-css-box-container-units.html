@@ -1,0 +1,10 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<svg style="zoom: 2; container-type: inline-size" width="100" height="30">
+    <foreignObject width="100" height="30">
+        <svg id="nested" style="width: 20cqw; height: 10px"></svg>
+    </foreignObject>
+</svg>
+<script>
+    test(() => println(document.getElementById("nested").getBoundingClientRect().width));
+</script>
