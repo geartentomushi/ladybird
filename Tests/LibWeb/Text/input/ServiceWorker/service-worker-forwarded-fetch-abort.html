@@ -176,8 +176,8 @@
             println("Page stream read rejected: " + await secondChunk);
             const result = await Promise.race([streamedWorkerResult, timeout(5000).then(() => null)]);
             if (result === null)
-                await fetch(`${server.baseURL}/unblock/${streamToken}`);
-            for (const line of result ?? await streamedWorkerResult)
+                throw new Error("Timed out waiting for the service worker to report the streamed fetch abort");
+            for (const line of result)
                 println(line);
         } finally {
             await fetch(`${server.baseURL}/unblock/${streamToken}`);
