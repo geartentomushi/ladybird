@@ -128,7 +128,7 @@ Status tags:
 
 ## Layout & Rendering
 
-### Scale SVG viewports under CSS zoom *(Active; PR pending)*
+### [PR #148](https://github.com/geartentomushi/ladybird/pull/148) — Scale SVG viewports under CSS zoom *(Active)*
 - **Issue**: SVG shapes stayed too small under CSS zoom, including in two CSS masking tests.
 - **Why it existed**: SVG lengths stayed in user units, but the viewport did not apply CSS zoom to those units.
 - **Fix**: Size the outer SVG box in zoomed CSS pixels and map SVG user units through its viewport. Convert embedded HTML back to SVG user units so its CSS zoom is not applied twice.
