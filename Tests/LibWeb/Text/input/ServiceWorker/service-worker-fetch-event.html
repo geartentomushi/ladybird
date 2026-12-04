@@ -47,6 +47,13 @@
                     event.respondWith(Response.redirect(new URL("passthrough", url)));
                 if (url.pathname.endsWith("/forwarded"))
                     event.respondWith(fetch(new URL("passthrough", url)));
+                if (url.pathname.endsWith("/cached-forward")) {
+                    event.respondWith((async () => {
+                        const source = url.searchParams.get("src");
+                        await (await fetch(source)).arrayBuffer();
+                        return fetch(source, { cache: "force-cache" });
+                    })());
+                }
                 if (url.pathname.endsWith("/used-body")) {
                     const response = new Response("used");
                     event.respondWith(response.text().then(() => response));
@@ -62,6 +69,12 @@
         }));
         imageURL.hostname = uniqueLocalhostHostname("cross-origin");
         const crossOriginImageURL = imageURL.href;
+        const cachedSource = new URL(await server.createEcho("GET", `${directory}/cached-source`, {
+            status: 200,
+            headers: { "Content-Type": "text/plain", "Cache-Control": "max-age=3600", "Access-Control-Allow-Origin": "*" },
+            body: "from cache",
+        }));
+        cachedSource.hostname = imageURL.hostname;
         const scope = new URL(".", passthroughURL).href;
         const sibling = name => new URL(name, passthroughURL).href;
 
@@ -105,6 +118,13 @@
                     ["domainLookupStart", "domainLookupEnd", "connectStart", "connectEnd", "secureConnectionStart"]
                         .every(name => forwardedTiming[name] === forwardedTiming.fetchStart) +
                     ", workerStart reported: " + (forwardedTiming.workerStart > 0));
+                const cachedForwardURL = "${sibling("cached-forward")}?src=" + encodeURIComponent("${cachedSource.href}");
+                const cachedForward = await fetch(cachedForwardURL);
+                results.push("cached forwarded response: " + await cachedForward.text());
+                const cachedTiming = await timingFor(cachedForwardURL);
+                const sourceRequests = await (await fetch("${server.recordedRequestCountURL(cachedSource.href)}")).json();
+                results.push("cached source network requests: " + sourceRequests);
+                results.push("cached forward deliveryType: " + JSON.stringify(cachedTiming.deliveryType) + ", transferSize: " + cachedTiming.transferSize);
                 await fetch("${sibling("empty")}");
                 results.push("empty body sizes: " + sizes(await timingFor("${sibling("empty")}")));
                 results.push("rejected body sizes: " + sizes(await timingFor("${sibling("rejected")}")));
