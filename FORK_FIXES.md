@@ -128,6 +128,11 @@ Status tags:
 
 ## Layout & Rendering
 
+### Keep the corners of thin SVG rectangle strokes *(Active; PR pending)*
+- **Issue**: A 1px stroked SVG rectangle, such as a frame drawn around content, had faint gray corners instead of solid square ones.
+- **Why it existed**: Skia draws an anti-aliased stroke no wider than a device pixel as a hairline, which has no joins, so each corner pixel was only three quarters covered.
+- **Fix**: Draw closed rectangle strokes with mitered corners through Skia's rectangle drawing, which keeps the corners at any width. Dashed, beveled and rounded strokes are unchanged, matching Chrome and Firefox.
+
 ### [PR #143](https://github.com/geartentomushi/ladybird/pull/143) — Reject misplaced spaces in SVG view fragments *(Active)*
 - **Issue**: An SVG image could zoom to a view specified by a malformed `svgView()` fragment instead of showing its default view.
 - **Why it existed**: The fragment parser trimmed whitespace where the SVG grammar does not allow it.

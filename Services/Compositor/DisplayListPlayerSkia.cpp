@@ -5,6 +5,7 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
+#include <AK/Math.h>
 #include <AK/NeverDestroyed.h>
 #include <AK/StringHash.h>
 #include <AK/TemporaryChange.h>
@@ -1294,6 +1295,17 @@ void DisplayListPlayerSkia::play_command(StrokePath const& command)
     paint.setStrokeMiter(command.miter_limit);
     auto dash_array = inline_objects<float>(command.dash_array);
     paint.setPathEffect(SkDashPathEffect::Make({ dash_array.data(), dash_array.size() }, command.dash_offset));
+
+    // NB: Skia draws an anti-aliased path stroke no wider than a device pixel as a hairline, which has no joins, so
+    //     the corners of a thin rectangle come out partially covered. Its rectangle drawing keeps the mitered
+    //     corners, which a miter limit below sqrt(2) would turn into bevels.
+    SkRect rect;
+    bool is_closed = false;
+    if (command.join_style == Gfx::JoinStyle::Miter && command.miter_limit >= AK::Sqrt2<float> && dash_array.is_empty()
+        && path.isRect(&rect, &is_closed) && is_closed) {
+        surface().canvas().drawRect(rect, paint);
+        return;
+    }
     surface().canvas().drawPath(path, paint);
 }
 
