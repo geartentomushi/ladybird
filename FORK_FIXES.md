@@ -110,6 +110,7 @@ Status tags:
 - **Fix**: The worker's script fetch and, once the worker is controlled, its requests are handed to the owner page, which sends them to its service worker as a `FetchEvent` (with the worker's own client id) and falls back to the network when the worker does not answer.
 
 ### [PR #TBD](https://github.com/geartentomushi/ladybird/pull/TBD) — Send page and iframe navigations to the service worker as `FetchEvent` *(Awaiting Ben's decision)*
+### [PR #125](https://github.com/geartentomushi/ladybird/pull/125) — Send page and iframe navigations to the service worker as `FetchEvent` *(Awaiting Ben's decision)*
 - **Issue**: A service worker only saw a page's subresource requests. Navigating a page or iframe inside its scope (an offline page, an app shell, a redirect) never reached the worker's `fetch` handler.
 - **Why it existed**: The "handle fetch" step was only run for subresource requests. Also, the browser process refused any navigation response that the page's own process produced, because only the network was allowed to produce one.
 - **Fix**: Navigations in a registration's scope now go to the active worker, and `resultingClientId` is set. A redirect the worker answers with, including an opaque redirect it fetched, is followed, and the new document has the URL that was navigated to. A response the worker makes is accepted only when the reporting process has only hosted that response's site and goes on to host the document, so no process can pass off made-up content as another site's.
