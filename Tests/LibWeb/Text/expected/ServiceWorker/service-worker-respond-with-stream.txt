@@ -1,0 +1,12 @@
+status before stream closed: 201
+first byte before stream closed: 42
+remaining bytes: 2097152, correct: true
+status with invalid chunk: 200
+invalid chunk: TypeError
+unread body error: TypeError
+timing before read: true
+timed body: timed body
+integrity-checked bytes: 2097152
+worker observed cancel
+aborted read: AbortError
+worker observed abort

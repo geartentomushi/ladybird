@@ -163,6 +163,17 @@ void FetchController::resolve_redirect(Engine::Command::ResolveRedirect::Resolut
 
 void FetchController::resolve_service_worker_fetch(RefPtr<Fetch::Infrastructure::Response> response)
 {
+    if (response) {
+        if (auto body = response->unsafe_response()->body(); body.has_value()) {
+            if (auto const* channel = body->bytes().get_pointer<NonnullRefPtr<Engine::FetchByteChannel>>()) {
+                if (!m_control_block->is_ongoing() || !m_started_fetch.has_value()) {
+                    (*channel)->cancel();
+                    return;
+                }
+                m_service_worker_body_channel = *channel;
+            }
+        }
+    }
     if (!m_started_fetch.has_value())
         return;
     m_started_fetch->fetch_executor->post(Engine::Command::ServiceWorkerFetchResolved { .fetch_id = m_started_fetch->fetch_id, .response = move(response) });
@@ -326,6 +337,8 @@ void FetchController::stop_request()
     end_rendering_pending_operation(this);
     VERIFY(!m_control_block->is_ongoing());
     m_awaited_end_of_body.clear();
+    if (auto channel = exchange(m_service_worker_body_channel, nullptr))
+        channel->cancel();
 
     if (!m_started_fetch.has_value())
         return;

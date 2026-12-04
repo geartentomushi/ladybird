@@ -4,9 +4,12 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
+#include <AK/ThreadID.h>
+#include <LibCore/EventLoop.h>
 #include <LibFetch/Fetch/Engine/FetchByteChannel.h>
 #include <LibFetch/Fetch/Engine/WholeBodyRead.h>
 #include <LibTest/TestCase.h>
+#include <LibThreading/Thread.h>
 
 using namespace Web::Fetch::Engine;
 using Web::Fetch::Infrastructure::ResponseBody;
@@ -89,6 +92,7 @@ TEST_CASE(a_body_of_bytes_is_read_at_once)
 
 TEST_CASE(a_channel_filled_in_parts_is_read_once_it_closes)
 {
+    Core::EventLoop loop;
     auto channel = create_channel();
     EXPECT_EQ(channel->write(bytes_of("first "sv)), FetchByteChannel::WriteResult::Accepted);
     auto read_body = read(ResponseBody { channel, {} });
@@ -102,6 +106,7 @@ TEST_CASE(a_channel_filled_in_parts_is_read_once_it_closes)
 
 TEST_CASE(a_channel_closed_before_the_read_is_read_at_once)
 {
+    Core::EventLoop loop;
     auto channel = create_channel();
     EXPECT_EQ(channel->write(bytes_of("whole body"sv)), FetchByteChannel::WriteResult::Accepted);
     EXPECT_EQ(channel->close(), FetchByteChannel::TerminateResult::Terminated);
@@ -111,6 +116,7 @@ TEST_CASE(a_channel_closed_before_the_read_is_read_at_once)
 // Each write and the close come while the read takes bytes, and wake it again as it waits for more.
 TEST_CASE(a_channel_written_and_closed_as_the_read_grants_credit_is_read_to_its_end)
 {
+    Core::EventLoop loop;
     auto producer = adopt_ref(*new WritingOnCreditProducerSink);
     auto channel = create_channel(producer);
     producer->channel = channel.ptr();
@@ -123,6 +129,7 @@ TEST_CASE(a_channel_written_and_closed_as_the_read_grants_credit_is_read_to_its_
 
 TEST_CASE(a_channel_that_errors_fails_the_read)
 {
+    Core::EventLoop loop;
     auto channel = create_channel();
     EXPECT_EQ(channel->write(bytes_of("the start"sv)), FetchByteChannel::WriteResult::Accepted);
     auto read_body = read(ResponseBody { channel, {} });
@@ -132,6 +139,7 @@ TEST_CASE(a_channel_that_errors_fails_the_read)
 
 TEST_CASE(a_body_larger_than_the_high_watermark_is_read_as_its_reads_grant_credit)
 {
+    Core::EventLoop loop;
     auto producer = adopt_ref(*new CreditRecordingProducerSink);
     auto channel = create_channel(producer);
     auto read_body = read(ResponseBody { channel, {} });
@@ -159,6 +167,7 @@ TEST_CASE(a_body_larger_than_the_high_watermark_is_read_as_its_reads_grant_credi
 
 TEST_CASE(a_cancelled_channel_fails_the_read)
 {
+    Core::EventLoop loop;
     auto cancelled_during_the_read = create_channel();
     EXPECT_EQ(cancelled_during_the_read->write(bytes_of("the start"sv)), FetchByteChannel::WriteResult::Accepted);
     auto read_body = read(ResponseBody { cancelled_during_the_read, {} });
@@ -172,8 +181,33 @@ TEST_CASE(a_cancelled_channel_fails_the_read)
 
 TEST_CASE(a_transferred_channel_fails_the_read)
 {
+    Core::EventLoop loop;
     auto channel = create_channel();
     auto read_body = read(ResponseBody { channel, {} });
     (void)channel->transfer_out();
     EXPECT(failed(read_body));
+}
+
+TEST_CASE(a_channel_written_on_another_thread_completes_on_the_readers_thread)
+{
+    Core::EventLoop loop;
+    auto channel = create_channel();
+    IGNORE_USE_IN_ESCAPING_LAMBDA Optional<AK::ThreadID> completion_thread;
+    auto results = make_ref_counted<ReadResults>();
+    read_whole_body(ResponseBody { channel, {} }, [results, &completion_thread](WholeBodyReadResult result) {
+        completion_thread = AK::ThreadID::current();
+        results->results.append(move(result));
+    });
+
+    auto writer = Threading::Thread::construct("body writer"sv, [channel]() -> intptr_t {
+        VERIFY(channel->write(bytes_of("body"sv)) == FetchByteChannel::WriteResult::Accepted);
+        VERIFY(channel->close() == FetchByteChannel::TerminateResult::Terminated);
+        return 0;
+    });
+    writer->start();
+    MUST(writer->join());
+    EXPECT(!completion_thread.has_value());
+    loop.pump(Core::EventLoop::WaitMode::PollForEvents);
+    EXPECT_EQ(completion_thread, Optional<AK::ThreadID> { AK::ThreadID::current() });
+    EXPECT(read_bytes(*results, "body"sv));
 }

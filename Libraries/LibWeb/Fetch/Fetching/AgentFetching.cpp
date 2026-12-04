@@ -527,12 +527,15 @@ void finish_fetch_response_handover(GC::Ref<Infrastructure::FetchController> con
     }
 
     // NB: The body view takes the channel that the internal response's body arrives through.
+    GC::Ptr<BodyStreamPullSource> service_worker_pull_source;
     auto body_view = delivery.body.visit(
         [](Engine::NullBody) -> GC::Ptr<Infrastructure::Body> { return {}; },
         [&](Engine::Delivered<Engine::NonNullLocalBodyHandle> const& delivered) {
             return delivered.handle().visit(
                 [&](Core::ImmutableBytes const& bytes) -> GC::Ptr<Infrastructure::Body> { return Infrastructure::Body::create_over_bytes(realm, bytes); },
-                [&](NonnullRefPtr<Engine::FetchByteChannel> const& channel) -> GC::Ptr<Infrastructure::Body> { return create_body_from_channel(realm, controller, channel); });
+                [&](NonnullRefPtr<Engine::FetchByteChannel> const& channel) -> GC::Ptr<Infrastructure::Body> {
+                    return create_body_from_channel(realm, controller, channel, controller->is_service_worker_body(*channel) ? &service_worker_pull_source : nullptr);
+                });
         });
     auto response_view = Infrastructure::ResponseView::create(delivery.response, body_view);
 
@@ -708,7 +711,11 @@ void finish_fetch_response_handover(GC::Ref<Infrastructure::FetchController> con
         auto const& handle = delivery.body.get<Engine::Delivered<Engine::NonNullLocalBodyHandle>>().handle();
         auto const* channel = handle.get_pointer<NonnullRefPtr<Engine::FetchByteChannel>>();
         auto delivery_id = channel ? (*channel)->delivery_id() : Optional<Engine::DeliveryId> {};
-        if (delivery_id.has_value())
+        if (service_worker_pull_source && network_completion_steps) {
+            service_worker_pull_source->set_transport_completion_steps(GC::create_function(GC::Heap::the(), GC::captures(network_completion_steps), [](auto& steps) {
+                steps->function()(HighResolutionTime::unsafe_shared_current_time());
+            }));
+        } else if (delivery_id.has_value())
             controller->when_body_ends(*delivery_id, network_completion_steps);
         else if (network_completion_steps)
             network_completion_steps->function()(HighResolutionTime::unsafe_shared_current_time());
@@ -757,6 +764,10 @@ void finish_fetch_response_handover(GC::Ref<Infrastructure::FetchController> con
         switch (body_intent) {
         case Engine::BodyIntent::DeliverStreamToConsumerAgent:
         case Engine::BodyIntent::ConsumeForCallback: {
+            if (service_worker_pull_source) {
+                service_worker_pull_source->set_end_of_body_steps(process_response_end_of_body);
+                break;
+            }
             HTML::TemporaryExecutionContext const execution_context { realm, HTML::TemporaryExecutionContext::CallbacksEnabled::Yes };
 
             // AD-HOC: Piping a readable byte stream through a TransformStream results in a stream without byte reading

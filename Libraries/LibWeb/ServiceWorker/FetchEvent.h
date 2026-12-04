@@ -16,6 +16,8 @@ namespace Web::ServiceWorker {
 
 using FetchEventInit = Bindings::FetchEventInit;
 
+void close_pending_response_body_producers();
+
 // https://w3c.github.io/ServiceWorker/#fetchevent-interface
 class FetchEvent final : public ExtendableEvent {
     WEB_WRAPPABLE(FetchEvent, ExtendableEvent);
@@ -45,7 +47,7 @@ public:
     WebIDL::ExceptionOr<void> respond_with(GC::Ref<WebIDL::Promise>);
 
     // Handle fetch's steps once the event is dispatched: calls on_response with null if no listener responded, with a
-    // network error if responding failed, and otherwise with the response, holding all its body's bytes.
+    // network error if responding failed, and otherwise with the response.
     void wait_for_response(OnResponse on_response);
 
 private:
@@ -66,7 +68,6 @@ private:
 
     // https://w3c.github.io/ServiceWorker/#fetchevent-potential-response
     RefPtr<Fetch::Infrastructure::Response> m_potential_response;
-    RefPtr<Fetch::Infrastructure::Response> m_response_awaiting_body;
 
     // https://w3c.github.io/ServiceWorker/#fetchevent-respond-with-entered-flag
     bool m_respond_with_entered { false };
