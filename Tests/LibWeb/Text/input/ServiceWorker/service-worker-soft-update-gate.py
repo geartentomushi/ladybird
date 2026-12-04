@@ -31,4 +31,6 @@ def main(request, response):
         stash.put(token, (count + 1, release))
     if count == 1:
         release.get(timeout=30)
+    if b"changed-update" in request.GET and count == 1:
+        return b"const version = 2;"
     return b""

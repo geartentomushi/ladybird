@@ -31,6 +31,7 @@ public:
 
     // https://w3c.github.io/ServiceWorker/#get-registration-algorithm
     static Optional<Registration&> get(StorageAPI::StorageKey const&, Optional<URL::URL> scope);
+    static bool is_current(Registration const&);
 
     // https://w3c.github.io/ServiceWorker/#set-registration-algorithm
     static Registration& set(StorageAPI::StorageKey const&, URL::URL const&, ServiceWorkerUpdateViaCache);

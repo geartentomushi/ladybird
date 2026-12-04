@@ -541,6 +541,12 @@ static void install(GC::Ref<Job> job, GC::Ref<UpdateAlgorithmState> state)
         auto& registration = state->registration();
         NonnullRefPtr worker = *state->new_worker();
 
+        if (!Registration::is_current(registration)) {
+            terminate_service_worker(worker);
+            finish_job(vm, job);
+            return;
+        }
+
         // 13. If installFailed is true, then:
         if (!install_succeeded) {
             // 1. Run the Update Worker State algorithm passing registration's installing worker and "redundant" as the arguments.
@@ -911,6 +917,12 @@ static void update(JS::VM& vm, GC::Ref<Job> job)
         auto& registration = state->registration();
         auto* newest_worker = state->newest_worker();
 
+        if (!Registration::is_current(registration)) {
+            reject_job_promise<WebIDL::AbortError>(job, "Service Worker registration was cleared"_utf16);
+            finish_job(vm, job);
+            return;
+        }
+
         // 8. If script is null or Is Async Module with script’s record, script’s base URL, and « » is true, then:
         // FIXME: Reject async modules
         if (!script) {
@@ -971,6 +983,13 @@ static void update(JS::VM& vm, GC::Ref<Job> job)
         auto on_run = GC::create_function(GC::Heap::the(), GC::captures(job, state), [](auto& job, auto& state, bool run_succeeded) {
             auto& vm = JS::VM::the();
             auto& registration = state->registration();
+
+            if (!Registration::is_current(registration)) {
+                terminate_service_worker(*state->new_worker());
+                reject_job_promise<WebIDL::AbortError>(job, "Service Worker registration was cleared"_utf16);
+                finish_job(vm, job);
+                return;
+            }
 
             // 16. If runResult is failure or an abrupt completion, then:
             if (!run_succeeded) {

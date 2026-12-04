@@ -80,6 +80,12 @@ Optional<Registration&> Registration::get(StorageAPI::StorageKey const& key, Opt
     return *maybe_registration.value();
 }
 
+bool Registration::is_current(Registration const& registration)
+{
+    auto current = get(registration.storage_key(), registration.scope_url());
+    return current.has_value() && &current.value() == &registration;
+}
+
 // https://w3c.github.io/ServiceWorker/#set-registration-algorithm
 Registration& Registration::set(StorageAPI::StorageKey const& storage_key, URL::URL const& scope, ServiceWorkerUpdateViaCache update_via_cache)
 {
