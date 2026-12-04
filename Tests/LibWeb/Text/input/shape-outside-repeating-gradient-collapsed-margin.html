@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<script src="include.js"></script>
+<style>
+    main { display: flow-root; width: 100px; font: 16px/20px monospace; }
+    .margin { margin-top: 37px; }
+    i {
+        float: left;
+        width: 100px;
+        height: 20px;
+        shape-outside: repeating-linear-gradient(to right, black 0 1px, transparent 1px 2px);
+    }
+    b { display: inline-block; width: 1px; height: 20px; vertical-align: top; }
+</style>
+<main><section><div class="margin"></div><div id="content"></div></section></main>
+<script>
+    test(() => {
+        for (let n = 0; n < 256; ++n)
+            content.append(document.createElement("i"), document.createElement("b"), document.createElement("br"));
+
+        const root = document.querySelector("main").getBoundingClientRect();
+        const floats = Array.from(content.querySelectorAll("i"), box => box.getBoundingClientRect());
+        const lines = Array.from(content.querySelectorAll("b"), box => box.getBoundingClientRect());
+        println(`Collapsed margin: ${floats[0].top - root.top}px`);
+        const matches = lines.filter((line, index) => {
+            const overlapping = floats.filter(float => float.top < line.bottom && float.bottom > line.top);
+            const right = Math.max(root.left, ...overlapping.map(float => float.right - 1));
+            return overlapping.length === 1 && line.top === floats[index].top && line.left === right;
+        }).length;
+        println(`Indexed line bands matching flat scan: ${matches}/${lines.length}`);
+    });
+</script>

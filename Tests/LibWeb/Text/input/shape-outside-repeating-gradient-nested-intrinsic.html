@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<script src="include.js"></script>
+<style>
+    section { display: flow-root; font: 16px/20px monospace; }
+    .outer { width: min-content; }
+    i {
+        float: left;
+        width: 100px;
+        height: 20px;
+        shape-outside: repeating-linear-gradient(to right, black 0px 1px, transparent 1px 2px);
+    }
+    b { display: inline-block; width: 1px; height: 20px; vertical-align: top; }
+</style>
+<script>
+    test(() => {
+        const outer = document.createElement("section");
+        outer.className = "outer";
+        let inner = outer;
+        for (let level = 1; level < 20; ++level)
+            inner = inner.appendChild(document.createElement("section"));
+        inner.innerHTML = "<i></i><b></b>";
+        document.body.append(outer);
+        println(`Nested intrinsic width: ${outer.getBoundingClientRect().width}`);
+        const line = inner.lastElementChild.getBoundingClientRect();
+        const origin = inner.getBoundingClientRect();
+        println(`Line position: ${line.left - origin.left}, ${line.top - origin.top}`);
+    });
+</script>

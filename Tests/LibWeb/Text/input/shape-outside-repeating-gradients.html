@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<script src="include.js"></script>
+<style>
+    section { display: flow-root; width: 240px; font: 16px/20px sans-serif; }
+    i { float: left; width: 100px; height: 20px; }
+    b { display: inline-block; width: 10px; height: 20px; vertical-align: top; }
+</style>
+<script>
+    test(() => {
+        function shape(gradient, width = 100) {
+            const section = document.createElement("section");
+            section.innerHTML = "<i></i><b></b>";
+            const float = section.firstChild;
+            float.style.width = `${width}px`;
+            float.style.shapeOutside = gradient;
+            document.body.append(section);
+            return { section, float };
+        }
+        function offset({ section }) {
+            return section.lastChild.getBoundingClientRect().left - section.getBoundingClientRect().left;
+        }
+        const linear = shape("repeating-linear-gradient(to right, black 20.25px 30.25px, transparent 30.25px 60.25px)");
+        println(`Linear subpixel edge: ${offset(linear)}`);
+        linear.float.style.shapeMargin = "3px";
+        println(`Linear with margin: ${offset(linear)}`);
+
+        const threshold = shape("repeating-linear-gradient(to right, black 0px, transparent 20px 40px)");
+        threshold.float.style.shapeImageThreshold = ".5";
+        println(`Linear threshold: ${offset(threshold)}`);
+
+        const radial = shape("repeating-radial-gradient(circle 10px at top left, black 0px 5px, transparent 5px 40px)", 60);
+        println(`Radial beyond 100%: ${offset(radial)}`);
+        const ring = shape("repeating-radial-gradient(circle 100px at top center, transparent 0px 60px, black 60px 80px, transparent 80px 200px)");
+        ring.float.style.height = "100px";
+        ring.section.insertBefore(document.createElement("br"), ring.section.lastChild);
+        ring.section.insertBefore(document.createElement("b"), ring.section.querySelector("br"));
+        const [holeLine, ringLine] = ring.section.querySelectorAll("b");
+        const ringLeft = ring.section.getBoundingClientRect().left;
+        println(`Clipped radial ring: ${holeLine.getBoundingClientRect().left - ringLeft}, ${ringLine.getBoundingClientRect().left - ringLeft}`);
+        const corner = shape("repeating-radial-gradient(circle 50px at 9px 12px, transparent 0px 15px, black 15px 25px, transparent 25px 50px)", 20);
+        corner.section.style.lineHeight = "6px";
+        corner.section.lastChild.style.height = "6px";
+        for (let row = 0; row < 3; ++row) {
+            const line = corner.section.lastChild.cloneNode();
+            corner.section.lastChild.before(line, document.createElement("br"));
+        }
+        const cornerLeft = corner.section.getBoundingClientRect().left;
+        const cornerLines = [...corner.section.querySelectorAll("b")];
+        println(`Corner-crossing radial ring: ${cornerLines[0].getBoundingClientRect().left - cornerLeft}, ${offset(corner)}`);
+        const conic = shape("repeating-conic-gradient(at top center, black 0deg 90deg, transparent 90deg 180deg)");
+        println(`Conic repeated sector: ${offset(conic)}`);
+
+        function conicRows(side, origin, angle) {
+            const fixture = shape(`repeating-conic-gradient(from ${angle}deg at ${origin} center, #2358ac 0deg 90deg, transparent 90deg 180deg)`);
+            fixture.float.style.cssFloat = side;
+            fixture.float.style.height = "40px";
+            if (side === "right")
+                fixture.section.style.textAlign = "right";
+            fixture.section.append(document.createElement("br"), document.createElement("b"));
+            const bounds = fixture.section.getBoundingClientRect();
+            return Array.from(fixture.section.querySelectorAll("b"), row => {
+                const rect = row.getBoundingClientRect();
+                return side === "left" ? rect.left - bounds.left : bounds.right - rect.right;
+            }).join(", ");
+        }
+        println(`Conic top center, left: ${conicRows("left", "top", 0)}`);
+        println(`Conic top center, right: ${conicRows("right", "top", 90)}`);
+        println(`Conic bottom center, left: ${conicRows("left", "bottom", 90)}`);
+        println(`Conic bottom center, right: ${conicRows("right", "bottom", 0)}`);
+        const emptyConic = shape("repeating-conic-gradient(at top left, black 0deg 90deg, transparent 90deg 180deg)");
+        emptyConic.float.style.shapeMargin = "3px";
+        println(`Conic sector only touches the box: ${offset(emptyConic)}`);
+
+        const zero = shape("repeating-linear-gradient(to right, black 20px, transparent 20px)");
+        zero.float.style.shapeImageThreshold = ".6";
+        println(`Zero period below threshold: ${offset(zero)}`);
+        zero.float.style.shapeImageThreshold = ".4";
+        println(`Zero period above threshold: ${offset(zero)}`);
+        const descending = shape("repeating-radial-gradient(circle 10px at top left, black 5px, transparent 4px)");
+        descending.float.style.shapeImageThreshold = ".6";
+        println(`Descending stops below threshold: ${offset(descending)}`);
+
+        const dense = shape("repeating-linear-gradient(to right, black 0px .01px, transparent .01px .02px)");
+        println(`Over-budget period: ${offset(dense)}`);
+        const independent = Array.from({ length: 50 }, () =>
+            shape("repeating-linear-gradient(to right, black 0px 1px, transparent 1px 2px)"));
+        println(`Independent budgets: ${independent.every(float => offset(float) === 99)}`);
+        dense.float.style.width = "10px";
+        println(`Contour after shrinking: ${offset(dense)}`);
+        dense.float.style.width = "100px";
+        println(`Fallback after growing: ${offset(dense)}`);
+    });
+</script>

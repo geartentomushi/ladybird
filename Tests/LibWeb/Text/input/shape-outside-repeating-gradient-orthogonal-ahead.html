@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<script src="include.js"></script>
+<style>
+    main { width: 2400px; font: 16px/20px sans-serif; }
+    i {
+        float: inline-start;
+        inline-size: 2400px;
+        block-size: 40px;
+        shape-outside: repeating-linear-gradient(to right, black 0px 1px, transparent 1px 2px);
+    }
+    b { display: inline-block; inline-size: 1px; block-size: 20px; vertical-align: top; }
+    section { display: flow-root; clear: both; writing-mode: vertical-rl; height: 2400px; width: min-content; }
+    section i { shape-outside: repeating-linear-gradient(to bottom, black 0px 1px, transparent 1px 2px); }
+</style>
+<main>
+    <i></i><div><b></b></div>
+    <section><i></i><b></b></section>
+</main>
+<script>
+    internals.forceParallelLayout();
+    test(() => {
+        const block = document.querySelector("div");
+        const line = block.querySelector("b").getBoundingClientRect();
+        const origin = block.getBoundingClientRect();
+        println(`First line position: ${line.left - origin.left}, ${line.top - origin.top}`);
+    });
+</script>

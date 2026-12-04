@@ -3570,7 +3570,10 @@ GC::Ref<JS::Object> Internals::layout_memory_report()
     u64 slots = 0;
     u64 live_rows = 0;
     u64 layout_nodes = 0;
-    auto count = Layout::RustFFI::layout_memory_report(document.layout_node_arena().host(), read, bytes.span(), &slots, &live_rows, &layout_nodes);
+    u64 live_gradient_projections_before_cleanup = 0;
+    u64 peak_live_gradient_projections = 0;
+    u64 gradient_projection_builds = 0;
+    auto count = Layout::RustFFI::layout_memory_report(document.layout_node_arena().host(), read, bytes.span(), &slots, &live_rows, &layout_nodes, &live_gradient_projections_before_cleanup, &peak_live_gradient_projections, &gradient_projection_builds);
     VERIFY(count == bytes.size());
 
     auto owners = JS::Object::create(realm, nullptr);
@@ -3584,6 +3587,9 @@ GC::Ref<JS::Object> Internals::layout_memory_report()
     define(*object, "slots"sv, slots);
     define(*object, "liveRows"sv, live_rows);
     define(*object, "layoutNodes"sv, layout_nodes);
+    define(*object, "liveGradientProjectionsBeforeCleanup"sv, live_gradient_projections_before_cleanup);
+    define(*object, "peakLiveGradientProjections"sv, peak_live_gradient_projections);
+    define(*object, "gradientProjectionBuilds"sv, gradient_projection_builds);
     return object;
 }
 

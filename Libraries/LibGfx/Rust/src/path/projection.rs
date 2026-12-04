@@ -463,6 +463,11 @@ impl PathProjection {
     }
 
     fn fill_inline_edges(&self, clip_left: f64, clip_right: f64, start: f64, end: f64) -> Option<(f64, f64)> {
+        if clip_left <= self.bounds[0] && self.bounds[2] <= clip_right {
+            let left = Self::filled_inline_extreme(&self.pieces, start, end, 0, f64::INFINITY);
+            let right = Self::filled_inline_extreme(&self.pieces, start, end, 1, f64::NEG_INFINITY);
+            return (left <= right).then_some((left, right));
+        }
         let mut left = f64::INFINITY;
         let mut right = f64::NEG_INFINITY;
         let (mut left_heights, mut right_heights) = (Vec::new(), Vec::new());
@@ -508,6 +513,39 @@ impl PathProjection {
             left = left.min(right);
         }
         (left <= right).then_some((left, right))
+    }
+
+    fn filled_inline_extreme(pieces: &[Piece], start: f64, end: f64, side: usize, mut best: f64) -> f64 {
+        let (lower, rest) = pieces.split_at(pieces.len() / 2);
+        let Some((piece, upper)) = rest.split_first() else {
+            return best;
+        };
+        let improves = |a: f64, b: f64| if side == 0 { a < b } else { a > b };
+        if piece.subtree_high <= start || pieces[0].y_range().0 > end || !improves(piece.subtree_inline[side], best) {
+            return best;
+        }
+        let (low, high) = piece.y_range();
+        if low != high && high > start && (low < end || low == end && start == end) {
+            for x in [piece.x_at(low.max(start)), piece.x_at(high.min(end))] {
+                if improves(x, best) {
+                    best = x;
+                }
+            }
+        }
+        let bound = |child: &[Piece]| {
+            child
+                .get(child.len() / 2)
+                .map_or(if side == 0 { f64::INFINITY } else { f64::NEG_INFINITY }, |p| {
+                    p.subtree_inline[side]
+                })
+        };
+        let (first, second) = if improves(bound(upper), bound(lower)) {
+            (upper, lower)
+        } else {
+            (lower, upper)
+        };
+        best = Self::filled_inline_extreme(first, start, end, side, best);
+        Self::filled_inline_extreme(second, start, end, side, best)
     }
 
     fn fills_clip_side(&self, x: f64, start: f64, end: f64, heights: &[f64]) -> bool {
@@ -564,6 +602,69 @@ impl PathProjection {
 mod tests {
     use super::*;
     use crate::geometry::FloatPoint;
+
+    #[test]
+    fn inline_projection_finds_the_extremes_of_full_height_stripes() {
+        let mut path = Path::new();
+        for stripe in 0..1_000 {
+            let left = (stripe * 2) as f32;
+            let right = left + 1.0;
+            path.move_to(FloatPoint { x: left, y: 10.0 });
+            path.line_to(FloatPoint { x: right, y: 10.0 });
+            path.line_to(FloatPoint { x: right, y: 80000.0 });
+            path.line_to(FloatPoint { x: left, y: 80000.0 });
+            path.close();
+        }
+        let projection = PathProjection::new(&path, WindingRule::Nonzero, 0.0, 80010.0).unwrap();
+        assert_eq!(projection.inline_edges(0.0, 2000.0, 20.0, 36.0), Some((0.0, 1999.0)));
+        assert_eq!(projection.inline_edges(0.0, 2000.0, 10.0, 10.0), Some((0.0, 1999.0)));
+        assert_eq!(projection.inline_edges(0.0, 2000.0, 0.0, 10.0), None);
+        assert_eq!(projection.inline_edges(0.0, 2000.0, 80000.0, 80001.0), None);
+        assert_eq!(projection.inline_edges(0.0, 2000.0, 80000.0, 80000.0), None);
+    }
+
+    #[test]
+    fn inline_projection_matches_exhaustive_scan_of_curved_subpaths() {
+        let point = |x, y| FloatPoint { x, y };
+        let mut path = Path::new();
+        for (x, y) in [(100.0, 0.0), (30.0, 40.0), (65.0, 44.0), (190.0, 80.0)] {
+            path.move_to(point(x, y));
+            path.cubic_bezier_curve_to(point(x + 24.0, y - 4.0), point(x + 38.0, y + 22.0), point(x, y + 20.0));
+            path.quadratic_bezier_curve_to(point(x - 25.0, y + 8.0), point(x, y));
+            path.close();
+        }
+        let projection = PathProjection::new(&path, WindingRule::Nonzero, -10.0, 110.0).unwrap();
+        let check_slice = |start, end| {
+            let mut edges = (f64::INFINITY, f64::NEG_INFINITY);
+            for piece in &projection.pieces {
+                let (low, high) = piece.y_range();
+                if low == high || high <= start || low > end || (low == end && start < end) {
+                    continue;
+                }
+                for x in [piece.x_at(low.max(start)), piece.x_at(high.min(end))] {
+                    edges = (edges.0.min(x), edges.1.max(x));
+                }
+            }
+            let expected = (edges.0 <= edges.1).then_some(edges);
+            assert_eq!(
+                projection.inline_edges(0.0, 240.0, start, end),
+                expected,
+                "slice {start}..{end}"
+            );
+        };
+        // Both global inline extremes lie outside this slice.
+        check_slice(5.0, 15.0);
+        let mut seed = 1_u32;
+        let mut sample = || {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            f64::from(seed >> 8) / f64::from(1 << 24)
+        };
+        for _ in 0..1024 {
+            let start = sample() * 125.0 - 12.0;
+            check_slice(start, start + sample() * 25.0);
+            check_slice(start, start);
+        }
+    }
 
     #[test]
     fn margin_reaches_the_clip_from_pieces_whose_centers_are_outside_it() {

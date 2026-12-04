@@ -8,25 +8,34 @@ use super::{
     CssPixelRect, CssPixels, FfiCssPixelSize, LengthPercentageRef, geometry, keyword, used_values::BoxMetricCells,
 };
 use crate::css::computed_value_types::BorderValues;
+use crate::css::style::pointer_key::{PointerKey, PointerLookup};
 use crate::css::style_value::{BasicShapeData, RetainedStyleValueData, StyleValueData};
 use crate::painting::border_radii::{BorderRadii, normalize_border_radii_data};
 use crate::painting::display_list::recorder::ColorStops;
-use crate::painting::record::paint::gradient_resolution::{ResolvedGradientPaint, resolve_gradient_paint};
+use crate::painting::record::paint::gradient_resolution::{ResolvedGradientPaint, resolve_gradient_shape_stops};
 use crate::painting::visual_context::basic_shapes::{
     basic_shape_device_path, basic_shape_kind, position_resolved, resolve_circle_radius, resolve_ellipse_radii,
     rounded_rect_path,
 };
 use crate::painting::visual_context::node_values::{border_radius_pair, border_radius_pair_of_value};
 use libgfx_rust::WindingRule;
+use libgfx_rust::color::Color;
 use libgfx_rust::image_frame::{AlphaRowIndex, ImageFrameHandle};
 use libgfx_rust::path::{Path, PathProjection};
-use std::sync::Arc;
+use std::collections::{HashMap, VecDeque};
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+use std::sync::{Arc, Mutex, Weak};
 
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Shape {
     pub(super) bounds: CssPixelRect,
     contour: Option<Arc<Contour>>,
 }
+
+type ProjectionQuery = PointerKey<Arc<TrackedGradientProjection>, [i32; 4]>;
+
+#[derive(Default)]
+pub(super) struct GradientLineEdges(super::HashMap<ProjectionQuery, Option<(CssPixels, CssPixels)>>);
 
 #[derive(Debug, PartialEq)]
 enum Contour {
@@ -36,12 +45,39 @@ enum Contour {
         radii: BorderRadii,
     },
     Path {
-        projection: PathProjection,
+        projection: ContourProjection,
         inline_clip_from_origin: [CssPixels; 2],
         inline_origin_from_bounds: CssPixels,
         block_origin_from_bounds: CssPixels,
-        retry_boundaries_from_bounds: Vec<CssPixels>,
     },
+}
+
+#[derive(Debug)]
+enum ContourProjection {
+    Path(Arc<PathProjection>),
+    Gradient {
+        key: Arc<GradientContourKey>,
+        active: Option<Arc<TrackedGradientProjection>>,
+    },
+}
+
+impl PartialEq for ContourProjection {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Path(a), Self::Path(b)) => a == b,
+            (Self::Gradient { key: a, .. }, Self::Gradient { key: b, .. }) => a == b,
+            _ => false,
+        }
+    }
+}
+
+impl ContourProjection {
+    fn active(&self) -> &PathProjection {
+        match self {
+            Self::Path(projection) => projection,
+            Self::Gradient { active, .. } => &active.as_ref().expect("only active floats query their projection").path,
+        }
+    }
 }
 
 impl Contour {
@@ -56,11 +92,25 @@ impl Contour {
                 }
             }
             Self::Rounded { .. } => 0,
-            Self::Path {
-                projection,
-                retry_boundaries_from_bounds,
-                ..
-            } => projection.heap_size() + retry_boundaries_from_bounds.capacity() * size_of::<CssPixels>(),
+            Self::Path { projection, .. } => match projection {
+                ContourProjection::Path(projection) => {
+                    let shallow = sizer.arc_shallow(projection);
+                    shallow + if shallow == 0 { 0 } else { projection.heap_size() }
+                }
+                ContourProjection::Gradient { key, active } => {
+                    let shallow = sizer.arc_shallow(key);
+                    shallow
+                        + if shallow == 0 {
+                            0
+                        } else {
+                            size_of_val(key.stops.as_ref())
+                        }
+                        + active.as_ref().map_or(0, |projection| {
+                            let shallow = sizer.arc_shallow(projection);
+                            shallow + if shallow == 0 { 0 } else { projection.path.heap_size() }
+                        })
+                }
+            },
         }
     }
 }
@@ -84,6 +134,86 @@ impl Shape {
         self.contour.is_some()
     }
 
+    pub(super) fn without_active_projection(&self) -> Self {
+        self.with_gradient_projection(|_| None, true)
+    }
+
+    pub(super) fn with_active_projection(&self, pass: super::LayoutPass<'_>) -> Self {
+        self.with_gradient_projection(
+            |key| {
+                Some(
+                    key.projection(pass)
+                        .ok()
+                        .flatten()
+                        .expect("a successful contour can be rebuilt"),
+                )
+            },
+            false,
+        )
+    }
+
+    pub(super) fn remember_active_projection(&self, pass: super::LayoutPass<'_>) {
+        if let Some(Contour::Path {
+            projection:
+                ContourProjection::Gradient {
+                    active: Some(projection),
+                    ..
+                },
+            ..
+        }) = self.contour.as_deref()
+        {
+            pass.gradient_contours().remember(projection);
+        }
+    }
+
+    fn with_gradient_projection(
+        &self,
+        active: impl FnOnce(&Arc<GradientContourKey>) -> Option<Arc<TrackedGradientProjection>>,
+        was_active: bool,
+    ) -> Self {
+        let Some(Contour::Path {
+            projection: ContourProjection::Gradient { key, active: current },
+            inline_clip_from_origin,
+            inline_origin_from_bounds,
+            block_origin_from_bounds,
+        }) = self.contour.as_deref()
+        else {
+            return self.clone();
+        };
+        if current.is_some() != was_active {
+            return self.clone();
+        }
+        Self {
+            bounds: self.bounds,
+            contour: Some(Arc::new(Contour::Path {
+                projection: ContourProjection::Gradient {
+                    key: key.clone(),
+                    active: active(key),
+                },
+                inline_clip_from_origin: *inline_clip_from_origin,
+                inline_origin_from_bounds: *inline_origin_from_bounds,
+                block_origin_from_bounds: *block_origin_from_bounds,
+            })),
+        }
+    }
+
+    pub(super) fn has_gradient_projection(&self) -> bool {
+        matches!(
+            self.contour.as_deref(),
+            Some(Contour::Path {
+                projection: ContourProjection::Gradient { .. },
+                ..
+            })
+        )
+    }
+
+    pub(super) fn reaches_line(&self, start: CssPixels, end: CssPixels) -> bool {
+        self.bounds.width >= CssPixels::default()
+            && self.bounds.height > CssPixels::default()
+            && start < self.bounds.bottom()
+            && (end > self.bounds.y || (start >= end && end == self.bounds.y))
+    }
+
     pub(super) fn heap_size(&self, sizer: &mut crate::heap_size::HeapSizer) -> usize {
         let Some(contour) = self.contour.as_ref() else {
             return 0;
@@ -95,19 +225,20 @@ impl Shape {
         shallow + contour.heap_size(sizer)
     }
 
-    pub(super) fn contour_inline_edges(
+    #[cfg(test)]
+    fn contour_inline_edges(&self, block_start: CssPixels, block_end: CssPixels) -> Option<(CssPixels, CssPixels)> {
+        self.contour_inline_edges_with_cache(block_start, block_end, &mut GradientLineEdges::default())
+    }
+
+    pub(super) fn contour_inline_edges_with_cache(
         &self,
         block_start: CssPixels,
         block_end: CssPixels,
+        cache: &mut GradientLineEdges,
     ) -> Option<(CssPixels, CssPixels)> {
         let contour = self.contour.as_deref()?;
         let bounds = self.bounds;
-        if bounds.width < CssPixels::default()
-            || bounds.height <= CssPixels::default()
-            || block_end < bounds.y
-            || (block_end == bounds.y && block_end > block_start)
-            || block_start >= bounds.bottom()
-        {
+        if !self.reaches_line(block_start, block_end) {
             return None;
         }
         let start = block_start.max(bounds.y) - bounds.y;
@@ -132,17 +263,37 @@ impl Shape {
             else {
                 unreachable!();
             };
-            let (left, right) = projection.inline_edges(
-                clip_left.to_double(),
-                clip_right.to_double(),
-                (start - *block_origin_from_bounds).to_double(),
-                (end - *block_origin_from_bounds).to_double(),
-            )?;
+            let query = [
+                *clip_left,
+                *clip_right,
+                start - *block_origin_from_bounds,
+                end - *block_origin_from_bounds,
+            ];
+            let project = || {
+                let [left, right, start, end] = query.map(|value| value.to_double());
+                projection
+                    .active()
+                    .inline_edges(left, right, start, end)
+                    .map(|(left, right)| (CssPixels::nearest_value_for(left), CssPixels::nearest_value_for(right)))
+            };
+            let (left, right) = if let ContourProjection::Gradient {
+                active: Some(active), ..
+            } = projection
+            {
+                let query = query.map(|value| value.raw_value());
+                let lookup = PointerLookup::new(active, query);
+                if let Some(edges) = cache.0.get(&lookup) {
+                    *edges
+                } else {
+                    let edges = project();
+                    cache.0.insert(PointerKey::new(active, query), edges);
+                    edges
+                }
+            } else {
+                project()
+            }?;
             let origin = bounds.x + *inline_origin_from_bounds;
-            return Some((
-                origin + CssPixels::nearest_value_for(left),
-                origin + CssPixels::nearest_value_for(right),
-            ));
+            return Some((origin + left, origin + right));
         };
         let [tl_h, tl_v, tr_h, tr_v, br_h, br_v, bl_h, bl_v] = radii.values;
         let inset = |top_h: CssPixels, top_v: CssPixels, bottom_h: CssPixels, bottom_v: CssPixels| {
@@ -196,15 +347,28 @@ impl Shape {
             });
         }
         let Contour::Path {
-            retry_boundaries_from_bounds: boundaries,
+            projection,
+            block_origin_from_bounds,
             ..
         } = self.contour.as_deref()?
         else {
             return None;
         };
-        boundaries
-            .get(boundaries.partition_point(|&boundary| boundary <= offset))
-            .map(|&boundary| self.bounds.y + boundary)
+        if offset < CssPixels::default() {
+            return Some(self.bounds.y);
+        }
+        if offset >= self.bounds.height {
+            return None;
+        }
+        let boundary_offset = |boundary| CssPixels::nearest_value_for(boundary) + *block_origin_from_bounds;
+        let boundaries = projection.active().block_boundaries();
+        let next = boundaries.get(boundaries.partition_point(|&boundary| boundary_offset(boundary) <= offset));
+        Some(
+            self.bounds.y
+                + next.map_or(self.bounds.height, |&boundary| {
+                    boundary_offset(boundary).min(self.bounds.height)
+                }),
+        )
     }
 }
 
@@ -220,6 +384,117 @@ fn arc_inset(horizontal: CssPixels, vertical: CssPixels, distance: CssPixels) ->
 mod tests {
     use super::*;
     use crate::heap_size::HeapSizer;
+
+    #[test]
+    fn identical_gradient_contents_share_projection_only_within_the_same_memo_scope() {
+        let key = |color| GradientContourKey {
+            geometry: GradientGeometryKey::Linear([90.0_f32, 0.0, 0.1].map(f32::to_bits)),
+            repeating: true,
+            stops: GradientContourKey::alpha_stops(&ColorStops {
+                colors: vec![color, Color::TRANSPARENT],
+                positions: vec![0.0, 1.0],
+                repeating: true,
+            }),
+            size: [6400, 6400],
+            threshold: 0.0_f64.to_bits(),
+            margin: 0,
+            writing_mode: 0,
+            is_left_float: true,
+        };
+        let build = || {
+            let mut path = Path::default();
+            append_polygon(&mut path, &[[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]);
+            Ok(PathProjection::new(&path, WindingRule::Nonzero, 0.0, 1.0))
+        };
+
+        let arena = super::super::layout_node_arena::LayoutNodeArena::new();
+        let scratch = super::super::run_state::LayoutScratch::default();
+        let host_findings = super::super::run_state::HostFindingsSink::default();
+        let pass = super::super::LayoutPass::for_test(&arena, &scratch, &host_findings);
+        let first = pass
+            .gradient_contours()
+            .projection(Arc::new(key(Color::from_rgb(0, 0, 0))), build)
+            .ok()
+            .flatten()
+            .unwrap();
+        let identical = pass
+            .gradient_contours()
+            .projection(Arc::new(key(Color::from_rgb(255, 0, 0))), || {
+                panic!("identical alpha should not build again")
+            })
+            .ok()
+            .flatten()
+            .unwrap();
+        assert!(Arc::ptr_eq(&first, &identical));
+
+        let mut changed = key(Color::from_rgb(0, 0, 0));
+        changed.size[0] += 64;
+        let changed = pass
+            .gradient_contours()
+            .projection(Arc::new(changed), build)
+            .ok()
+            .flatten()
+            .unwrap();
+        assert!(!Arc::ptr_eq(&first, &changed));
+
+        pass.lay_out_discarded_run(|discarded| {
+            let cold = discarded
+                .gradient_contours()
+                .projection(Arc::new(key(Color::from_rgb(0, 0, 0))), build)
+                .ok()
+                .flatten()
+                .unwrap();
+            assert!(!Arc::ptr_eq(&first, &cold));
+        });
+        let weak = Arc::downgrade(&first);
+        drop(first);
+        drop(identical);
+        pass.gradient_contours().recent.lock().unwrap().clear();
+        assert!(weak.upgrade().is_none());
+    }
+
+    #[test]
+    fn stored_float_shape_rebuilds_its_projection_without_retaining_it() {
+        let key = Arc::new(GradientContourKey {
+            geometry: GradientGeometryKey::Linear([90.0_f32, 0.0, 0.5].map(f32::to_bits)),
+            repeating: true,
+            stops: Box::new([
+                (0.0_f32.to_bits(), 255),
+                (0.5_f32.to_bits(), 255),
+                (0.5_f32.to_bits(), 0),
+                (1.0_f32.to_bits(), 0),
+            ]),
+            size: [6400, 6400],
+            threshold: 0.0_f64.to_bits(),
+            margin: 0,
+            writing_mode: 0,
+            is_left_float: true,
+        });
+        let arena = super::super::layout_node_arena::LayoutNodeArena::new();
+        let scratch = super::super::run_state::LayoutScratch::default();
+        let host_findings = super::super::run_state::HostFindingsSink::default();
+        let pass = super::super::LayoutPass::for_test(&arena, &scratch, &host_findings);
+        let projection = key.projection(pass).ok().flatten().unwrap();
+        let weak = Arc::downgrade(&projection);
+        let size = CssPixels::from_integer(100);
+        let shape = shape_from_projection(
+            ContourProjection::Gradient {
+                key,
+                active: Some(projection),
+            },
+            CssPixelRect::default(),
+            CssPixelRect::new(CssPixels::default(), CssPixels::default(), size, size),
+        );
+        let edges = shape.contour_inline_edges(CssPixels::default(), size);
+        assert!(edges.is_some());
+        let stored = shape.without_active_projection();
+        assert_eq!(shape, stored);
+        drop(shape);
+        pass.gradient_contours().recent.lock().unwrap().clear();
+        assert!(weak.upgrade().is_none());
+        let restored = stored.with_active_projection(pass);
+        assert_eq!(restored.contour_inline_edges(CssPixels::default(), size), edges);
+    }
 
     #[test]
     fn raster_retry_boundaries_apply_margin_before_rounding() {
@@ -262,18 +537,15 @@ mod tests {
         path.line_to(libgfx_rust::FloatPoint { x: 10.0, y: 0.0 });
         path.line_to(libgfx_rust::FloatPoint { x: 10.0, y: 10.0 });
         path.close();
-        let projection = PathProjection::new(&path, WindingRule::Nonzero, 0.0, 10.0).unwrap();
-        let retry_boundaries_from_bounds = vec![CssPixels::default(), CssPixels::from_integer(10)];
-        let expected_buffers =
-            projection.heap_size() + retry_boundaries_from_bounds.capacity() * size_of::<CssPixels>();
+        let projection = Arc::new(PathProjection::new(&path, WindingRule::Nonzero, 0.0, 10.0).unwrap());
+        let expected_buffers = size_of::<PathProjection>() + 2 * size_of::<usize>() + projection.heap_size();
         let shape = Shape {
             bounds: CssPixelRect::default(),
             contour: Some(Arc::new(Contour::Path {
-                projection,
+                projection: ContourProjection::Path(projection),
                 inline_clip_from_origin: [CssPixels::default(), CssPixels::from_integer(10)],
                 inline_origin_from_bounds: CssPixels::default(),
                 block_origin_from_bounds: CssPixels::default(),
-                retry_boundaries_from_bounds,
             })),
         };
         assert!(expected_buffers > 2 * size_of::<CssPixels>());
@@ -434,69 +706,329 @@ fn raster_retry_boundaries(position: f64, margin: f64) -> [CssPixels; 3] {
         .map(|edge| CssPixels::nearest_value_for((edge / unit).ceil() * unit))
 }
 
+#[derive(Debug, Eq, Hash, PartialEq)]
+struct GradientContourKey {
+    geometry: GradientGeometryKey,
+    repeating: bool,
+    stops: Box<[(u32, u8)]>,
+    size: [i32; 2],
+    threshold: u64,
+    margin: i32,
+    writing_mode: u8,
+    is_left_float: bool,
+}
+
+#[derive(Debug, Eq, Hash, PartialEq)]
+enum GradientGeometryKey {
+    Linear([u32; 3]),
+    Conic([u32; 3], [i32; 2]),
+    Radial([i32; 4]),
+}
+
+impl GradientContourKey {
+    fn alpha_stops(stops: &ColorStops) -> Box<[(u32, u8)]> {
+        stops
+            .positions
+            .iter()
+            .zip(&stops.colors)
+            .map(|(position, color)| (position.to_bits(), color.alpha()))
+            .collect()
+    }
+
+    fn projection(self: &Arc<Self>, pass: super::LayoutPass<'_>) -> GradientProjection {
+        pass.gradient_contours().projection(self.clone(), || {
+            let (positions, colors) = self
+                .stops
+                .iter()
+                .map(|&(bits, alpha)| (f32::from_bits(bits), Color::from_rgba(0, 0, 0, alpha)))
+                .unzip();
+            let stops = ColorStops {
+                positions,
+                colors,
+                repeating: self.repeating,
+            };
+            let [inline, block] = self.size.map(CssPixels::from_raw);
+            let frame = geometry::Frame::of(self.writing_mode);
+            let size = frame.size_to_physical(inline, block);
+            let margin = CssPixels::from_raw(self.margin);
+            let remaining_work = MAX_GRADIENT_WORK
+                .checked_sub((stops.positions.len() as u64).saturating_mul(GRADIENT_STOP_WORK))
+                .ok_or(OverBudget)?;
+            let path = gradient_path(
+                &self.geometry,
+                &stops,
+                f64::from_bits(self.threshold),
+                margin,
+                size,
+                remaining_work,
+            )
+            .ok_or(OverBudget)?;
+            let reference = CssPixelRect::new(CssPixels::default(), CssPixels::default(), inline, block);
+            Ok(PathProjection::with_margin(
+                &path_in_frame(path, reference, frame),
+                WindingRule::Nonzero,
+                f64::NEG_INFINITY,
+                f64::INFINITY,
+                margin.to_double(),
+            ))
+        })
+    }
+}
+
+fn gradient_parameters(gradient: &ResolvedGradientPaint) -> (GradientGeometryKey, &ColorStops) {
+    match gradient {
+        ResolvedGradientPaint::Linear(data) => (
+            GradientGeometryKey::Linear(
+                [data.gradient_angle, data.first_stop_position, data.repeat_length].map(f32::to_bits),
+            ),
+            &data.color_stops,
+        ),
+        ResolvedGradientPaint::Conic { data, position } => (
+            GradientGeometryKey::Conic(
+                [data.start_angle, data.first_stop_position, data.repeat_length].map(f32::to_bits),
+                [position.x.raw_value(), position.y.raw_value()],
+            ),
+            &data.color_stops,
+        ),
+        ResolvedGradientPaint::Radial { data, center, size } => (
+            GradientGeometryKey::Radial([
+                center.x.raw_value(),
+                center.y.raw_value(),
+                size.width.raw_value(),
+                size.height.raw_value(),
+            ]),
+            &data.color_stops,
+        ),
+    }
+}
+
+#[derive(Debug, Default)]
+struct GradientProjectionCounts {
+    live: AtomicUsize,
+    peak: AtomicUsize,
+    builds: AtomicUsize,
+}
+
+#[derive(Debug)]
+struct TrackedGradientProjection {
+    path: PathProjection,
+    counts: Arc<GradientProjectionCounts>,
+}
+
+impl Drop for TrackedGradientProjection {
+    fn drop(&mut self) {
+        self.counts.live.fetch_sub(1, Relaxed);
+    }
+}
+
+type GradientProjection = Result<Option<Arc<TrackedGradientProjection>>, OverBudget>;
+type GradientContour = Arc<Mutex<Weak<TrackedGradientProjection>>>;
+
+#[derive(Default)]
+pub(super) struct GradientContours {
+    entries: Mutex<HashMap<Arc<GradientContourKey>, GradientContour>>,
+    counts: Arc<GradientProjectionCounts>,
+    recent: Mutex<VecDeque<Arc<TrackedGradientProjection>>>,
+}
+
+impl GradientContours {
+    fn projection(
+        &self,
+        key: Arc<GradientContourKey>,
+        build: impl FnOnce() -> Result<Option<PathProjection>, OverBudget>,
+    ) -> GradientProjection {
+        let entry = {
+            let mut entries = self.entries.lock().unwrap();
+            if entries.len() == entries.capacity() {
+                entries.retain(|_, entry| Arc::strong_count(entry) > 1 || entry.lock().unwrap().strong_count() > 0);
+                if entries.len() > entries.capacity() / 2 {
+                    let additional = entries.len();
+                    entries.reserve(additional);
+                }
+            }
+            entries.entry(key).or_default().clone()
+        };
+        let mut cached = entry.lock().unwrap();
+        if let Some(projection) = cached.upgrade() {
+            self.remember(&projection);
+            return Ok(Some(projection));
+        }
+        self.counts.builds.fetch_add(1, Relaxed);
+        let result = build()?.map(|path| {
+            let live = self.counts.live.fetch_add(1, Relaxed) + 1;
+            self.counts.peak.fetch_max(live, Relaxed);
+            Arc::new(TrackedGradientProjection {
+                path,
+                counts: self.counts.clone(),
+            })
+        });
+        if let Some(projection) = &result {
+            *cached = Arc::downgrade(projection);
+            self.remember(projection);
+        }
+        Ok(result)
+    }
+
+    fn remember(&self, projection: &Arc<TrackedGradientProjection>) {
+        let mut recent = self.recent.lock().unwrap();
+        if let Some(index) = recent.iter().position(|entry| Arc::ptr_eq(entry, projection)) {
+            recent.remove(index);
+        } else if recent.len() == 8 {
+            recent.pop_front();
+        }
+        recent.push_back(projection.clone());
+    }
+
+    pub(super) fn clear_and_count(&mut self) -> (usize, usize, usize) {
+        self.recent.get_mut().unwrap().clear();
+        let live = self.counts.live.load(Relaxed);
+        let peak = self.counts.peak.swap(live, Relaxed);
+        self.entries.get_mut().unwrap().clear();
+        (live, peak, self.counts.builds.swap(0, Relaxed))
+    }
+}
+
+#[derive(Clone, Copy)]
+struct OverBudget;
+
 pub(super) fn resolve_gradient_shape(
     image: &StyleValueData,
+    is_left_float: bool,
     style: super::StyleValues<'_>,
     shape_margin: CssPixels,
     metrics: &impl BoxMetricCells,
     margin_box: CssPixelRect,
-    frame: geometry::Frame,
+    pass: super::LayoutPass<'_>,
 ) -> Option<Shape> {
-    let size = frame.size_to_physical(metrics.content_inline_size(), metrics.content_block_size());
+    let frame = pass.frame;
+    let inline = metrics.content_inline_size();
+    let block = metrics.content_block_size();
+    if inline <= CssPixels::default() || block <= CssPixels::default() {
+        return Some(Shape::empty());
+    }
+    let size = frame.size_to_physical(inline, block);
+    let reference = CssPixelRect::new(CssPixels::default(), CssPixels::default(), inline, block);
+    let repeating_stops = match image {
+        StyleValueData::LinearGradient(data) if data.repeating => data.color_stop_list.as_slice(),
+        StyleValueData::RadialGradient(data) if data.repeating => data.color_stop_list.as_slice(),
+        StyleValueData::ConicGradient(data) if data.repeating => data.color_stop_list.as_slice(),
+        _ => &[],
+    };
+    MAX_GRADIENT_WORK.checked_sub((repeating_stops.len() as u64).saturating_mul(GRADIENT_STOP_WORK))?;
+    let threshold = style.misc_layout().shape_image_threshold;
+    let gradient = resolve_gradient_shape_stops(*style, image, size.into());
+    let (geometry, stops) = gradient_parameters(&gradient);
+    if repeating_stops.is_empty() {
+        return Some(resolve_path_contour(
+            path_in_frame(
+                gradient_path(&geometry, stops, threshold, shape_margin, size, MAX_GRADIENT_WORK)?,
+                reference,
+                frame,
+            ),
+            WindingRule::Nonzero,
+            CssPixelRect::default(),
+            margin_box,
+            shape_margin,
+        ));
+    }
+    let key = Arc::new(GradientContourKey {
+        geometry,
+        repeating: stops.repeating,
+        stops: GradientContourKey::alpha_stops(stops),
+        size: [inline.raw_value(), block.raw_value()],
+        threshold: threshold.to_bits(),
+        margin: shape_margin.raw_value(),
+        writing_mode: frame.writing_mode(),
+        is_left_float,
+    });
+    let projection = key.projection(pass).ok()?;
+    let Some(projection) = projection else {
+        return Some(Shape::empty());
+    };
+    Some(shape_from_projection(
+        ContourProjection::Gradient {
+            key,
+            active: Some(projection),
+        },
+        CssPixelRect::default(),
+        margin_box,
+    ))
+}
+
+fn gradient_path(
+    geometry: &GradientGeometryKey,
+    stops: &ColorStops,
+    threshold: f64,
+    shape_margin: CssPixels,
+    size: FfiCssPixelSize,
+    remaining_work: u64,
+) -> Option<Path> {
     let [width, height] = [size.width.to_double(), size.height.to_double()];
     let mut path = Path::default();
     if width > 0.0 && height > 0.0 {
-        if matches!(image, StyleValueData::LinearGradient(data) if data.repeating)
-            || matches!(image, StyleValueData::ConicGradient(data) if data.repeating)
-            || matches!(image, StyleValueData::RadialGradient(data) if data.repeating)
-        {
-            return None;
-        }
         let corners = [[0.0, 0.0], [width, 0.0], [width, height], [0.0, height]];
-        let threshold = style.misc_layout().shape_image_threshold;
-        match resolve_gradient_paint(*style, image, size.into()) {
-            ResolvedGradientPaint::Linear(gradient) => {
-                let (sin, cos) = ak::math::sincos(f64::from(gradient.gradient_angle).to_radians());
+        let margin = shape_margin.to_double();
+        match *geometry {
+            GradientGeometryKey::Linear(parameters) => {
+                let [angle, first, scale] = parameters.map(|bits| f64::from(f32::from_bits(bits)));
+                let (sin, cos) = ak::math::sincos(angle.to_radians());
                 let length = width * sin.abs() + height * cos.abs();
                 let coordinate =
                     |[x, y]: [f64; 2]| (x * sin - y * cos + height * cos.max(0.0) - width * sin.min(0.0)) / length;
-                for [from, to] in opaque_gradient_bands(
-                    &gradient.color_stops,
+                let padding = margin / length;
+                for_each_opaque_gradient_band(
+                    stops,
                     threshold,
-                    f64::from(gradient.first_stop_position),
-                    f64::from(gradient.repeat_length),
-                    1.0,
-                ) {
-                    let polygon = clip_gradient_band(&corners, &coordinate, from, true);
-                    let polygon = clip_gradient_band(&polygon, &coordinate, to, false);
-                    append_polygon(&mut path, &polygon);
-                }
+                    first,
+                    scale,
+                    false,
+                    [0.0, 1.0],
+                    [-padding, 1.0 + padding],
+                    remaining_work,
+                    |[from, to]| {
+                        let polygon = clip_gradient_band(&corners, &coordinate, from, true);
+                        let polygon = clip_gradient_band(&polygon, &coordinate, to, false);
+                        append_polygon(&mut path, &polygon);
+                    },
+                )?;
             }
-            ResolvedGradientPaint::Conic { data, position } => {
-                let [cx, cy] = [position.x.to_double(), position.y.to_double()];
-                let angle = f64::from(data.start_angle).to_radians();
+            GradientGeometryKey::Conic(parameters, center) => {
+                let [angle, first, scale] = parameters.map(|bits| f64::from(f32::from_bits(bits)));
+                let [cx, cy] = center.map(|raw| CssPixels::from_raw(raw).to_double());
                 let half_plane = |turn: f64| {
-                    let (sin, cos) = ak::math::sincos(angle + turn * std::f64::consts::TAU);
+                    let angle = (angle + turn * 360.0).rem_euclid(360.0);
+                    let (sin, cos) = match angle {
+                        0.0 => (0.0, 1.0),
+                        90.0 => (1.0, 0.0),
+                        180.0 => (0.0, -1.0),
+                        270.0 => (-1.0, 0.0),
+                        _ => ak::math::sincos(angle.to_radians()),
+                    };
                     move |[x, y]: [f64; 2]| cos * (x - cx) + sin * (y - cy)
                 };
-                for [from, to] in opaque_gradient_bands(
-                    &data.color_stops,
+                for_each_opaque_gradient_band(
+                    stops,
                     threshold,
-                    f64::from(data.first_stop_position),
-                    f64::from(data.repeat_length),
-                    1.0,
-                ) {
-                    let middle = from.midpoint(to);
-                    for (from, to) in [(from, middle), (middle, to)] {
-                        let polygon = clip_gradient_band(&corners, &half_plane(from), 0.0, true);
-                        let polygon = clip_gradient_band(&polygon, &half_plane(to), 0.0, false);
-                        append_polygon(&mut path, &polygon);
-                    }
-                }
+                    first,
+                    scale,
+                    false,
+                    [0.0, 1.0],
+                    [0.0, 1.0],
+                    remaining_work,
+                    |[from, to]| {
+                        let middle = from.midpoint(to);
+                        for (from, to) in [(from, middle), (middle, to)] {
+                            let polygon = clip_gradient_band(&corners, &half_plane(from), 0.0, true);
+                            let polygon = clip_gradient_band(&polygon, &half_plane(to), 0.0, false);
+                            if polygon_has_area(&polygon) {
+                                append_polygon(&mut path, &polygon);
+                            }
+                        }
+                    },
+                )?;
             }
-            ResolvedGradientPaint::Radial { data, center, size } => {
-                let [cx, cy] = [center.x.to_double(), center.y.to_double()];
-                let [rx, ry] = [size.width.to_double(), size.height.to_double()];
+            GradientGeometryKey::Radial(parameters) => {
+                let [cx, cy, rx, ry] = parameters.map(|raw| CssPixels::from_raw(raw).to_double());
                 if rx <= 0.0 || ry <= 0.0 {
                     return None;
                 }
@@ -504,28 +1036,91 @@ pub(super) fn resolve_gradient_shape(
                     .iter()
                     .map(|&[x, y]| ak::math::hypot((x - cx) / rx, (y - cy) / ry))
                     .fold(0.0, f64::max);
-                for [from, to] in opaque_gradient_bands(&data.color_stops, threshold, 0.0, 1.0, extent) {
-                    append_radial_band(&mut path, [cx, cy], [rx, ry], &corners, from, to);
-                }
+                let first = f64::from(*stops.positions.first().unwrap());
+                let scale = if stops.repeating {
+                    f64::from(*stops.positions.last().unwrap()) - first
+                } else {
+                    1.0
+                };
+                let nearest = ak::math::hypot((cx.clamp(0.0, width) - cx) / rx, (cy.clamp(0.0, height) - cy) / ry);
+                let padding = margin / rx.min(ry);
+                for_each_opaque_gradient_band(
+                    stops,
+                    threshold,
+                    if stops.repeating { first } else { 0.0 },
+                    scale,
+                    true,
+                    [if stops.repeating { nearest } else { 0.0 }, extent],
+                    [(nearest - padding).max(0.0), extent + padding],
+                    remaining_work,
+                    |[from, to]| append_radial_band(&mut path, [cx, cy], [rx, ry], [width, height], from, to),
+                )?;
             }
         }
     }
-    Some(resolve_path_contour(
-        path_in_frame(
-            path,
-            CssPixelRect::new(
-                CssPixels::default(),
-                CssPixels::default(),
-                metrics.content_inline_size(),
-                metrics.content_block_size(),
-            ),
-            frame,
-        ),
-        WindingRule::Nonzero,
-        CssPixelRect::default(),
-        margin_box,
-        shape_margin,
-    ))
+    Some(path)
+}
+
+// A clipped path and its projection cost more than a single raster pixel.
+const GRADIENT_STOP_WORK: u64 = 64;
+const GRADIENT_BAND_WORK: u64 = 4096;
+const MAX_GRADIENT_WORK: u64 = 16 * 1024 * 1024;
+
+#[allow(clippy::too_many_arguments)]
+fn for_each_opaque_gradient_band(
+    stops: &ColorStops,
+    threshold: f64,
+    first: f64,
+    scale: f64,
+    absolute_stops: bool,
+    [min, max]: [f64; 2],
+    [work_min, work_max]: [f64; 2],
+    remaining_work: u64,
+    mut visit: impl FnMut([f64; 2]),
+) -> Option<()> {
+    if !stops.repeating {
+        opaque_gradient_bands(stops, threshold, first, scale, max)
+            .into_iter()
+            .for_each(visit);
+        return Some(());
+    }
+
+    let bands = if absolute_stops {
+        opaque_gradient_bands(stops, threshold, -first, 1.0, scale)
+    } else {
+        opaque_gradient_bands(stops, threshold, 0.0, scale, scale)
+    };
+    if bands.is_empty() {
+        return Some(());
+    }
+    if bands.as_slice() == [[0.0, scale]] {
+        visit([min, max]);
+        return Some(());
+    }
+    let period_start = |min: f64| {
+        let phase = (min - first).rem_euclid(scale);
+        min - phase
+    };
+    let periods = ((work_max - period_start(work_min)) / scale).ceil() as u64;
+    remaining_work.checked_sub(
+        periods
+            .saturating_mul(1 + bands.len() as u64)
+            .saturating_mul(GRADIENT_BAND_WORK),
+    )?;
+    // The gradient itself ends at the reference box; shape-margin expands the clipped path.
+    let start = period_start(min);
+    let visible_periods = ((max - start) / scale).ceil() as u64;
+    for period in 0..visible_periods.min(periods) {
+        let offset = start + period as f64 * scale;
+        for &[from, to] in &bands {
+            let (from, to) = ((offset + from).max(min), (offset + to).min(max));
+            // A rounded stop period can put a sliver of the next band just inside the box.
+            if from < to && (from != min || to as f32 != min as f32) && (to != max || from as f32 != max as f32) {
+                visit([from, to]);
+            }
+        }
+    }
+    Some(())
 }
 
 fn opaque_gradient_bands(stops: &ColorStops, threshold: f64, first: f64, scale: f64, extent: f64) -> Vec<[f64; 2]> {
@@ -572,6 +1167,25 @@ fn opaque_gradient_bands(stops: &ColorStops, threshold: f64, first: f64, scale: 
     bands
 }
 
+fn polygon_has_area(polygon: &[[f64; 2]]) -> bool {
+    let Some((&first, rest)) = polygon.split_first() else {
+        return false;
+    };
+    let first = path_point(first);
+    let relative = |point| {
+        let point = path_point(point);
+        [
+            f64::from(point.x) - f64::from(first.x),
+            f64::from(point.y) - f64::from(first.y),
+        ]
+    };
+    rest.windows(2).any(|pair| {
+        let [ax, ay] = relative(pair[0]);
+        let [bx, by] = relative(pair[1]);
+        ax * by != ay * bx
+    })
+}
+
 fn append_polygon(path: &mut Path, polygon: &[[f64; 2]]) {
     if let [first, rest @ ..] = polygon
         && rest.len() >= 2
@@ -591,95 +1205,112 @@ fn path_point([x, y]: [f64; 2]) -> libgfx_rust::FloatPoint {
     }
 }
 
-fn append_radial_band(path: &mut Path, center: [f64; 2], radii: [f64; 2], corners: &[[f64; 2]; 4], from: f64, to: f64) {
-    append_clipped_ellipse(path, center, radii.map(|r| r * to), corners, false);
-    if from > 0.0 {
-        append_clipped_ellipse(path, center, radii.map(|r| r * from), corners, true);
+#[derive(Clone, Copy)]
+enum RadialCellEdge {
+    BoxSide(f64),
+    Ellipse { radii: [f64; 2], right: bool },
+}
+
+impl RadialCellEdge {
+    fn x(self, [cx, cy]: [f64; 2], y: f64) -> f64 {
+        match self {
+            Self::BoxSide(x) => x,
+            Self::Ellipse { radii: [rx, ry], right } => {
+                let v = (y - cy) / ry;
+                let dx = rx * (1.0 - v * v).max(0.0).sqrt();
+                if right { cx + dx } else { cx - dx }
+            }
+        }
+    }
+
+    fn append(self, path: &mut Path, center: [f64; 2], width: f64, y: f64, down: bool) {
+        let point = path_point([self.x(center, y).clamp(0.0, width), y]);
+        match self {
+            Self::BoxSide(_) => path.line_to(point),
+            Self::Ellipse { radii: [rx, ry], right } => path.elliptical_arc_to(
+                point,
+                libgfx_rust::FloatSize {
+                    width: rx as f32,
+                    height: ry as f32,
+                },
+                0.0,
+                false,
+                down == right,
+            ),
+        }
     }
 }
 
-fn append_clipped_ellipse(
+fn append_radial_band(
     path: &mut Path,
-    [cx, cy]: [f64; 2],
-    [rx, ry]: [f64; 2],
-    corners: &[[f64; 2]; 4],
-    reverse: bool,
+    center: [f64; 2],
+    radii: [f64; 2],
+    [width, height]: [f64; 2],
+    from: f64,
+    to: f64,
 ) {
-    let [width, height] = corners[2];
-    let inside_box = |[x, y]: [f64; 2]| x >= 0.0 && x <= width && y >= 0.0 && y <= height;
-    let angle = |[x, y]: [f64; 2]| ak::math::atan2((y - cy) / ry, (x - cx) / rx);
-    let mut vertices = Vec::new();
-    for &point @ [x, y] in corners {
-        if ak::math::hypot((x - cx) / rx, (y - cy) / ry) <= 1.0 {
-            vertices.push((angle(point), point, false));
+    let [cx, cy] = center;
+    let outer = radii.map(|r| r * to);
+    let inner = (from > 0.0).then(|| radii.map(|r| r * from));
+
+    // Between consecutive rows, the same box sides and ellipse arcs bound each
+    // opaque interval. Emit each such cell independently of its neighbors.
+    let mut rows = vec![0.0, height, cy.clamp(0.0, height)];
+    for [rx, ry] in [Some(outer), inner].into_iter().flatten() {
+        rows.extend([(cy - ry).clamp(0.0, height), (cy + ry).clamp(0.0, height)]);
+        for x in [0.0, width] {
+            let u = (x - cx) / rx;
+            if u.abs() < 1.0 {
+                let dy = ry * (1.0 - u * u).sqrt();
+                rows.extend([(cy - dy).clamp(0.0, height), (cy + dy).clamp(0.0, height)]);
+            }
         }
     }
-    let mut on_ellipse = |point| {
-        if inside_box(point) {
-            vertices.push((angle(point), point, true));
+    rows.sort_by(f64::total_cmp);
+    rows.dedup();
+
+    let ellipse_edge = |radii, right| RadialCellEdge::Ellipse { radii, right };
+    for row in rows.windows(2) {
+        let [top, bottom] = [row[0], row[1]];
+        let y = top.midpoint(bottom);
+        if (y - cy).abs() >= outer[1] || top as f32 == bottom as f32 {
+            continue;
         }
-    };
-    for x in [0.0, width] {
-        let u = (x - cx) / rx;
-        if u.abs() <= 1.0 {
-            let d = ry * (1.0 - u * u).sqrt();
-            on_ellipse([x, cy - d]);
-            on_ellipse([x, cy + d]);
-        }
-    }
-    for y in [0.0, height] {
-        let v = (y - cy) / ry;
-        if v.abs() <= 1.0 {
-            let d = rx * (1.0 - v * v).sqrt();
-            on_ellipse([cx - d, y]);
-            on_ellipse([cx + d, y]);
-        }
-    }
-    for point in [[cx + rx, cy], [cx, cy + ry], [cx - rx, cy], [cx, cy - ry]] {
-        on_ellipse(point);
-    }
-    if vertices.len() < 2 {
-        return;
-    }
-    let midpoint: [f64; 2] =
-        std::array::from_fn(|i| vertices.iter().map(|(_, point, _)| point[i]).sum::<f64>() / vertices.len() as f64);
-    let around_midpoint = |[x, y]: [f64; 2]| ak::math::atan2(y - midpoint[1], x - midpoint[0]);
-    vertices.sort_by(|a, b| {
-        around_midpoint(a.1)
-            .total_cmp(&around_midpoint(b.1))
-            .then_with(|| b.2.cmp(&a.2))
-    });
-    vertices.dedup_by(|a, b| a.1 == b.1);
-    if reverse {
-        vertices.reverse();
-    }
-    path.move_to(path_point(vertices[0].1));
-    let radii = libgfx_rust::FloatSize {
-        width: rx as f32,
-        height: ry as f32,
-    };
-    for index in 0..vertices.len() {
-        let (a, _, arc_start) = vertices[index];
-        let (b, end, arc_end) = vertices[(index + 1) % vertices.len()];
-        let delta = if reverse {
-            -((a - b).rem_euclid(std::f64::consts::TAU))
-        } else {
-            (b - a).rem_euclid(std::f64::consts::TAU)
+        let outer_left = ellipse_edge(outer, false);
+        let outer_right = ellipse_edge(outer, true);
+        let mut cell = |mut left: RadialCellEdge, mut right: RadialCellEdge| {
+            let x1 = left.x(center, y);
+            let x2 = right.x(center, y);
+            if x1.max(0.0) >= x2.min(width) {
+                return;
+            }
+            if x1 <= 0.0 {
+                left = RadialCellEdge::BoxSide(0.0);
+            }
+            if x2 >= width {
+                right = RadialCellEdge::BoxSide(width);
+            }
+            let [left_top, right_top, left_bottom] = [
+                path_point([left.x(center, top).clamp(0.0, width), top]),
+                path_point([right.x(center, top).clamp(0.0, width), top]),
+                path_point([left.x(center, bottom).clamp(0.0, width), bottom]),
+            ];
+            path.move_to(left_top);
+            path.line_to(right_top);
+            right.append(path, center, width, bottom, true);
+            path.line_to(left_bottom);
+            left.append(path, center, width, top, false);
+            path.close();
         };
-        let (sin, cos) = ak::math::sincos(a + delta * 0.5);
-        if arc_start && arc_end && inside_box([cx + rx * cos, cy + ry * sin]) {
-            path.elliptical_arc_to(
-                path_point(end),
-                radii,
-                0.0,
-                delta.abs() > std::f64::consts::PI,
-                !reverse,
-            );
+        if let Some(inner) = inner
+            && (y - cy).abs() < inner[1]
+        {
+            cell(outer_left, ellipse_edge(inner, false));
+            cell(ellipse_edge(inner, true), outer_right);
         } else {
-            path.line_to(path_point(end));
+            cell(outer_left, outer_right);
         }
     }
-    path.close();
 }
 
 fn clip_gradient_band(
@@ -940,19 +1571,25 @@ fn resolve_path_contour(
     margin_box: CssPixelRect,
     shape_margin: CssPixels,
 ) -> Shape {
-    let Some(projection) = PathProjection::with_margin(
+    let projection = PathProjection::with_margin(
         &path,
         fill_rule,
         (margin_box.y - reference_rect.y).to_double(),
         (margin_box.bottom() - reference_rect.y).to_double(),
         shape_margin.to_double(),
-    ) else {
-        return Shape {
-            bounds: CssPixelRect::default(),
-            contour: None,
-        };
-    };
-    let [left, top, right, bottom] = projection.bounds();
+    )
+    .map(Arc::new);
+    projection.map_or_else(Shape::empty, |projection| {
+        shape_from_projection(ContourProjection::Path(projection), reference_rect, margin_box)
+    })
+}
+
+fn shape_from_projection(
+    projection: ContourProjection,
+    reference_rect: CssPixelRect,
+    margin_box: CssPixelRect,
+) -> Shape {
+    let [left, top, right, bottom] = projection.active().bounds();
     let left = CssPixels::nearest_value_for(left + reference_rect.x.to_double()).max(margin_box.x);
     let top = CssPixels::nearest_value_for(top + reference_rect.y.to_double()).max(margin_box.y);
     let right = CssPixels::nearest_value_for(right + reference_rect.x.to_double()).min(margin_box.right());
@@ -963,14 +1600,6 @@ fn resolve_path_contour(
     }
     let inline_origin_from_bounds = reference_rect.x - bounds.x;
     let block_origin_from_bounds = reference_rect.y - bounds.y;
-    let mut retry_boundaries_from_bounds = Vec::new();
-    retry_boundaries_from_bounds.push(CssPixels::default());
-    retry_boundaries_from_bounds.extend(projection.block_boundaries().iter().filter_map(|&boundary| {
-        let offset = CssPixels::nearest_value_for(boundary) + block_origin_from_bounds;
-        (offset > CssPixels::default() && offset < bounds.height).then_some(offset)
-    }));
-    retry_boundaries_from_bounds.push(bounds.height);
-    retry_boundaries_from_bounds.dedup();
     Shape {
         bounds,
         contour: Some(Arc::new(Contour::Path {
@@ -978,7 +1607,6 @@ fn resolve_path_contour(
             inline_clip_from_origin: [margin_box.x - reference_rect.x, margin_box.right() - reference_rect.x],
             inline_origin_from_bounds,
             block_origin_from_bounds,
-            retry_boundaries_from_bounds,
         })),
     }
 }

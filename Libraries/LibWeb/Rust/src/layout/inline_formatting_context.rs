@@ -2162,6 +2162,11 @@ impl<'context> InlineFormattingContext<'context> {
             .left
     }
 
+    pub(super) fn commit_gradient_line_position(&self, offset: CssPixels, height: CssPixels) {
+        let start = self.content_box_position_in_bfc_root().y + offset;
+        self.parent.commit_gradient_line_position(start, start + height);
+    }
+
     pub(crate) fn available_space_for_line(
         &self,
         block_offset: CssPixels,

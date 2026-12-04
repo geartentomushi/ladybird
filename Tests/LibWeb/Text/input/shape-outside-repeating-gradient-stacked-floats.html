@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<script src="include.js"></script>
+<style>
+    main { display: flow-root; width: 1000px; font: 16px/20px monospace; }
+    section { clear: left; }
+    i {
+        float: left;
+        width: 1000px;
+        shape-outside: repeating-linear-gradient(to right, black 0 1px, transparent 1px 2px);
+    }
+    b { display: inline-block; width: 1px; height: 20px; vertical-align: top; }
+</style>
+<script>
+    function stackedFloats(count, height) {
+        const root = document.createElement("main");
+        for (let n = 0; n < count; ++n) {
+            const block = document.createElement("section");
+            block.innerHTML = "<i></i><b></b>";
+            block.firstChild.style.height = `${height(n)}px`;
+            root.append(block);
+        }
+        document.body.append(root);
+        return root;
+    }
+
+    test(() => {
+        const root = stackedFloats(2000, n => 20 + n / 64);
+        const left = root.getBoundingClientRect().left;
+        const wrapped = Array.from(root.children).filter(block => {
+            const box = block.firstChild.getBoundingClientRect();
+            const line = block.lastChild.getBoundingClientRect();
+            return line.left - left === 999 && line.top === box.top;
+        }).length;
+        println(`Stacked gradient floats wrapped: ${wrapped}`);
+        const { peakLiveGradientProjections } = internals.layoutMemoryReport();
+        println(`Peak live gradient projections bounded: ${peakLiveGradientProjections > 0 && peakLiveGradientProjections <= 12}`);
+
+        root.remove();
+        const identical = stackedFloats(100, () => 20);
+        const identicalLeft = identical.getBoundingClientRect().left;
+        const identicalWrapped = Array.from(identical.children).filter(block => {
+            const box = block.firstChild.getBoundingClientRect();
+            const line = block.lastChild.getBoundingClientRect();
+            return line.left - identicalLeft === 999 && line.top === box.top;
+        }).length;
+        println(`Identical stacked gradient floats wrapped: ${identicalWrapped}`);
+        const { gradientProjectionBuilds } = internals.layoutMemoryReport();
+        println(`Identical stacked floats built ${gradientProjectionBuilds} projection`);
+    });
+</script>

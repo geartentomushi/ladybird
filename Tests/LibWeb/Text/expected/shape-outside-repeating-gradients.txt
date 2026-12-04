@@ -1,0 +1,19 @@
+Linear subpixel edge: 70.25
+Linear with margin: 73.25
+Linear threshold: 90
+Radial beyond 100%: 45
+Clipped radial ring: 0, 100
+Corner-crossing radial ring: 20, 0
+Conic repeated sector: 50
+Conic top center, left: 50, 50
+Conic top center, right: 50, 50
+Conic bottom center, left: 50, 50
+Conic bottom center, right: 50, 50
+Conic sector only touches the box: 0
+Zero period below threshold: 0
+Zero period above threshold: 100
+Descending stops below threshold: 0
+Over-budget period: 100
+Independent budgets: true
+Contour after shrinking: 9.984375
+Fallback after growing: 100
