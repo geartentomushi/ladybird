@@ -37,6 +37,6 @@ FETCH_API void report_content_security_policy_violations_for_request(Fetch::Infr
 FETCH_API Directives::Directive::Result should_request_be_blocked_by_content_security_policy(Fetch::Infrastructure::Request const&, ViolationReporter const&);
 
 // https://w3c.github.io/webappsec-csp/#should-block-response
-FETCH_API Directives::Directive::Result should_response_to_request_be_blocked_by_content_security_policy(Fetch::Infrastructure::Response const&, Fetch::Infrastructure::Request const&, ViolationReporter const&);
+Directives::Directive::Result should_response_to_request_be_blocked_by_content_security_policy(Fetch::Infrastructure::Response const&, Fetch::Infrastructure::Request const&, ViolationReporter const&);
 
 }

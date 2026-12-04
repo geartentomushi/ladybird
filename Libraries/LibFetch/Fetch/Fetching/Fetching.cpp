@@ -440,6 +440,25 @@ static NonnullRefPtr<PendingResponse> get_response(Infrastructure::FetchParams c
     return http_fetch(fetch_params);
 }
 
+bool upgrade_and_check_request_security(Infrastructure::Request& request, ContentSecurityPolicy::ViolationReporter const& report_violation)
+{
+    ContentSecurityPolicy::report_content_security_policy_violations_for_request(request, report_violation);
+    UpgradeInsecureRequests::upgrade_request_to_a_potentially_trustworthy_url_if_appropriate(request);
+    MixedContent::upgrade_a_mixed_content_request_to_a_potentially_trustworthy_url_if_appropriate(request);
+    return Infrastructure::block_bad_port(request) != Infrastructure::RequestOrResponseBlocking::Blocked
+        && MixedContent::should_fetching_request_be_blocked_as_mixed_content(request) != Infrastructure::RequestOrResponseBlocking::Blocked
+        && ContentSecurityPolicy::should_request_be_blocked_by_content_security_policy(request, report_violation) != ContentSecurityPolicy::Directives::Directive::Result::Blocked
+        && SRI::should_request_be_blocked_by_integrity_policy(request) != ContentSecurityPolicy::Directives::Directive::Result::Blocked;
+}
+
+bool check_response_security(Infrastructure::Request& request, Infrastructure::Response const& response, ContentSecurityPolicy::ViolationReporter const& report_violation)
+{
+    return MixedContent::should_response_to_request_be_blocked_as_mixed_content(request, response) != Infrastructure::RequestOrResponseBlocking::Blocked
+        && ContentSecurityPolicy::should_response_to_request_be_blocked_by_content_security_policy(response, request, report_violation) != ContentSecurityPolicy::Directives::Directive::Result::Blocked
+        && Infrastructure::should_response_to_request_be_blocked_due_to_its_mime_type(response, request) != Infrastructure::RequestOrResponseBlocking::Blocked
+        && Infrastructure::should_response_to_request_be_blocked_due_to_nosniff(response, request) != Infrastructure::RequestOrResponseBlocking::Blocked;
+}
+
 // https://fetch.spec.whatwg.org/#concept-main-fetch
 // NB: The agent and the engine both run these steps, which prepare main fetch's request until it would run in parallel.
 MainFetchPreparation prepare_main_fetch(Infrastructure::FetchParams const& fetch_params, ContentSecurityPolicy::ViolationReporter const& report_violation, Engine::KnownHSTSHostProvider& known_hsts_host_provider)
@@ -462,22 +481,8 @@ MainFetchPreparation prepare_main_fetch(Infrastructure::FetchParams const& fetch
     if (request->current_url().scheme() != "data"sv && is_request_from_an_svg_image(*request))
         response = Infrastructure::Response::network_error("An SVG image may only fetch data: URLs"_string);
 
-    // 4. Run report Content Security Policy violations for request.
-    ContentSecurityPolicy::report_content_security_policy_violations_for_request(request, report_violation);
-
-    // 5. Upgrade request to a potentially trustworthy URL, if appropriate.
-    UpgradeInsecureRequests::upgrade_request_to_a_potentially_trustworthy_url_if_appropriate(request);
-
-    // 6. Upgrade a mixed content request to a potentially trustworthy URL, if appropriate.
-    MixedContent::upgrade_a_mixed_content_request_to_a_potentially_trustworthy_url_if_appropriate(request);
-
-    // 7. If should request be blocked due to a bad port, should fetching request be blocked as mixed content, should
-    //    request be blocked by Content Security Policy, or should request be blocked by Integrity Policy Policy
-    //    returns blocked, then set response to a network error.
-    if (Infrastructure::block_bad_port(request) == Infrastructure::RequestOrResponseBlocking::Blocked
-        || MixedContent::should_fetching_request_be_blocked_as_mixed_content(request) == Infrastructure::RequestOrResponseBlocking::Blocked
-        || ContentSecurityPolicy::should_request_be_blocked_by_content_security_policy(request, report_violation) == ContentSecurityPolicy::Directives::Directive::Result::Blocked
-        || SRI::should_request_be_blocked_by_integrity_policy(request) == ContentSecurityPolicy::Directives::Directive::Result::Blocked) {
+    // 4–7. Report CSP violations, upgrade insecure requests, and block requests that fail security checks.
+    if (!upgrade_and_check_request_security(*request, report_violation)) {
         response = Infrastructure::Response::network_error("Request was blocked"_string);
     }
 
@@ -656,15 +661,7 @@ void run_main_fetch_parallel_steps(Engine::MainFetchInput input, NonnullRefPtr<E
 
         // 20. If response is not a network error and any of the following returns blocked
         auto report_violation = engine_violation_reporter(*fetch_params->engine_record(), request);
-        if (!response->is_network_error() && (
-                // - should internalResponse to request be blocked as mixed content
-                MixedContent::should_response_to_request_be_blocked_as_mixed_content(request, internal_response) == Infrastructure::RequestOrResponseBlocking::Blocked
-                // - should internalResponse to request be blocked by Content Security Policy
-                || ContentSecurityPolicy::should_response_to_request_be_blocked_by_content_security_policy(*internal_response, request, report_violation) == ContentSecurityPolicy::Directives::Directive::Result::Blocked
-                // - should internalResponse to request be blocked due to its MIME type
-                || Infrastructure::should_response_to_request_be_blocked_due_to_its_mime_type(internal_response, request) == Infrastructure::RequestOrResponseBlocking::Blocked
-                // - should internalResponse to request be blocked due to nosniff
-                || Infrastructure::should_response_to_request_be_blocked_due_to_nosniff(internal_response, request) == Infrastructure::RequestOrResponseBlocking::Blocked)) {
+        if (!response->is_network_error() && !check_response_security(*request, *internal_response, report_violation)) {
             // then set response and internalResponse to a network error.
             fetch_params->discard_response_body(*internal_response);
             response = internal_response = Infrastructure::Response::network_error("Response was blocked"_string);

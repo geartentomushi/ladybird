@@ -1,0 +1,63 @@
+<!doctype html>
+<script src="../include.js"></script>
+<script>
+    promiseTest(async () => {
+        const server = httpTestServer();
+        const httpsOrigin = `https://localhost:${internals.getHttpsEchoServerPort()}`;
+        const scope = `/upgraded-import-${uniqueID()}/`;
+        const headers = { "Content-Type": "text/javascript", "Cache-Control": "no-store" };
+        const dependency = new URL(await server.createEcho("GET", scope + "import.js", {
+            status: 200, headers, body: "let messages = 0;",
+        }), httpsOrigin);
+        dependency.protocol = "http:";
+        dependency.port = internals.getHttpsEchoServerPort();
+        const script = await server.createEcho("GET", scope + "worker.js", {
+            status: 200,
+            headers: { ...headers, "Content-Security-Policy": "upgrade-insecure-requests; script-src https:" },
+            body: `
+                importScripts(${JSON.stringify(dependency.href)});
+                self.onactivate = event => event.waitUntil(clients.claim());
+                self.onmessage = event => event.ports[0].postMessage(++messages);
+            `,
+        });
+        const page = await server.createEcho("GET", scope + "page.html", {
+            status: 200, headers: { "Content-Type": "text/html" },
+            body: `<!doctype html><script>
+                (async () => {
+                    const container = navigator.serviceWorker;
+                    const reloaded = sessionStorage.reloaded === location.pathname;
+                    if (!reloaded) {
+                        const claimed = new Promise(resolve => container.oncontrollerchange = resolve);
+                        await container.register(${JSON.stringify(new URL(script).pathname)});
+                        await claimed;
+                    }
+                    const ready = container.controller;
+                    if (ready.state !== "activated")
+                        await new Promise(resolve => ready.onstatechange = () => ready.state === "activated" && resolve());
+                    const { port1, port2 } = new MessageChannel();
+                    const reply = new Promise(resolve => port1.onmessage = event => resolve(event.data));
+                    ready.postMessage(null, [port2]);
+                    parent.postMessage({ reloaded, reply: await reply }, "*");
+                    if (!reloaded) {
+                        sessionStorage.reloaded = location.pathname;
+                        location.reload();
+                    }
+                })().catch(error => parent.postMessage({ error: String(error) }, "*"));
+            <\/script>`,
+        });
+        const frame = document.createElement("iframe");
+        const completed = new Promise(resolve => window.addEventListener("message", function onMessage(event) {
+            if (event.source !== frame.contentWindow)
+                return;
+            const { reloaded, reply, error } = event.data;
+            println(error ?? `upgraded import, reloaded=${reloaded}: message #${reply}`);
+            if (error || reloaded) {
+                window.removeEventListener("message", onMessage);
+                resolve();
+            }
+        }));
+        frame.src = httpsOrigin + new URL(page).pathname;
+        document.body.append(frame);
+        await Promise.race([completed, timeout(5000).then(() => println("reply timed out"))]);
+    });
+</script>

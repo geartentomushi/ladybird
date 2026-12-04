@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
+#include <LibFetch/Fetch/Fetching/EngineFetching.h>
 #include <LibGC/Heap.h>
 #include <LibJS/Runtime/Array.h>
 #include <LibWeb/Bindings/WrapperWorld.h>
@@ -210,17 +211,15 @@ void ServiceWorkerGlobalScope::fetch_script(NonnullRefPtr<Fetch::Infrastructure:
         if (allow_install_time_fetch) {
             request->set_client(HTML::relevant_settings_object(*this).address());
             Fetch::Fetching::populate_request_from_client(*request, Fetch::Fetching::resolve_fetch_client(*request));
+            auto original_url = request->url();
             auto report_violation = ContentSecurityPolicy::violation_reporter_for_request(realm, request);
-            ContentSecurityPolicy::report_content_security_policy_violations_for_request(*request, report_violation);
-            using ContentSecurityPolicy::Directives::Directive;
-            auto result = ContentSecurityPolicy::should_request_be_blocked_by_content_security_policy(*request, report_violation);
-            if (result == Directive::Result::Allowed) {
-                if (resource.response_urls.size() > 1)
-                    request->set_redirect_count(resource.response_urls.size() - 1);
-                result = ContentSecurityPolicy::should_response_to_request_be_blocked_by_content_security_policy(*response, *request, report_violation);
-            }
-            if (result == Directive::Result::Blocked) {
-                on_response->function()(Fetch::Infrastructure::ResponseView::network_error("Blocked by Content Security Policy"_string), Empty {});
+            auto request_allowed = Fetch::Fetching::upgrade_and_check_request_security(*request, report_violation);
+            if (resource.response_urls.size() > 1)
+                request->set_redirect_count(resource.response_urls.size() - 1);
+            if (!request_allowed || resource.response_urls.is_empty()
+                || (request->url() != original_url && request->url() != resource.response_urls.first())
+                || !Fetch::Fetching::check_response_security(*request, *response, report_violation)) {
+                on_response->function()(Fetch::Infrastructure::ResponseView::network_error("Stored service worker import was blocked"_string), Empty {});
                 return;
             }
         }
