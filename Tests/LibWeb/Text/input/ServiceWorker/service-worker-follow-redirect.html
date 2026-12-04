@@ -6,6 +6,13 @@
         const directory = `/service-worker-follow-redirect-${uniqueID()}`;
         const javascript = { "Content-Type": "text/javascript", "Cache-Control": "no-store" };
         const html = { "Content-Type": "text/html", "Cache-Control": "no-store" };
+        const forwardURL = await server.createEcho("GET", `${directory}/forward`, {
+            status: 200,
+            headers: { "Cache-Control": "no-store" },
+            body: "forwarded to the network",
+        });
+        const crossSiteURL = new URL(server.echoURL(`${directory}/cross-site-hop`));
+        crossSiteURL.hostname = "127.0.0.1";
         const scriptURL = await server.createEcho("GET", `${directory}/worker.js`, {
             status: 200,
             headers: javascript,
@@ -16,6 +23,17 @@
                         event.respondWith(Response.redirect(new URL("next", url)));
                     else if (url.pathname.endsWith("/next"))
                         event.respondWith(Response.redirect(new URL("target", url)));
+                    else if (url.pathname.endsWith("/start-forward"))
+                        event.respondWith(Response.redirect(${JSON.stringify(crossSiteURL.href)}));
+                    else if (url.pathname.endsWith("/cross-site-hop"))
+                        event.respondWith(Response.redirect(${JSON.stringify(forwardURL)}));
+                    else if (url.href === ${JSON.stringify(forwardURL)}) {
+                        const request = new Request(event.request.clone());
+                        if (request.url === url.href)
+                            event.respondWith(fetch(request));
+                        else
+                            event.respondWith(Response.error());
+                    }
                 });
             `,
         });
@@ -37,11 +55,13 @@
                     try {
                         const response = await fetch("start", { redirect: "follow" });
                         const atTarget = response.url === new URL("target", location.href).href;
+                        const body = await response.text();
+                        await fetch("start-forward", { mode: "no-cors" });
                         parent.postMessage([
                             "status: " + response.status,
                             "redirected: " + response.redirected,
                             "at target URL: " + atTarget,
-                            "body: " + await response.text(),
+                            "body: " + body,
                         ], "*");
                     } catch (error) {
                         parent.postMessage([String(error)], "*");
@@ -66,6 +86,9 @@
             iframe.src = pageURL;
             for (const line of await result)
                 println(line);
+            const recorded = await fetch(server.recordedRequestHeadersURL(forwardURL));
+            const headers = recorded.ok ? await recorded.json() : null;
+            println(`forwarded Sec-Fetch-Site: ${headers?.["Sec-Fetch-Site"]?.[0]}`);
         } finally {
             iframe.remove();
             await registration.unregister();

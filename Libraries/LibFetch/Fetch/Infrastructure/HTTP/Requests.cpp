@@ -49,7 +49,7 @@ URL::URL& Request::url()
     // A request has an associated URL (a URL).
     // NOTE: Implementations are encouraged to make this a pointer to the first URL in request’s URL list. It is provided as a distinct field solely for the convenience of other standards hooking into Fetch.
     VERIFY(!m_url_list.is_empty());
-    return m_url_list.first();
+    return m_associated_url.has_value() ? *m_associated_url : m_url_list.first();
 }
 
 // https://fetch.spec.whatwg.org/#concept-request-url
@@ -74,12 +74,22 @@ URL::URL const& Request::current_url() const
 
 void Request::set_url(URL::URL url)
 {
-    // Sometimes setting the URL and URL list are done as two distinct steps in the spec,
-    // but since we know the URL is always the URL list's first item and doesn't change later
-    // on, we can combine them.
+    m_associated_url.clear();
     if (!m_url_list.is_empty())
         m_url_list.clear();
     m_url_list.append(move(url));
+}
+
+void Request::set_associated_url_to_current_url()
+{
+    if (m_url_list.size() > 1)
+        m_associated_url = current_url();
+}
+
+void Request::copy_url_state_from(Request const& request)
+{
+    m_url_list = request.m_url_list;
+    m_associated_url = request.m_associated_url;
 }
 
 void Request::set_policy_container(PolicyContainerType policy_container)
@@ -291,7 +301,7 @@ NonnullRefPtr<Request> Request::clone() const
     new_request->set_user_agent_initiated(m_user_agent_initiated);
     new_request->set_form_submission(m_form_submission);
     new_request->set_render_blocking(m_render_blocking);
-    new_request->set_url_list(m_url_list);
+    new_request->copy_url_state_from(*this);
     new_request->set_redirect_count(m_redirect_count);
     new_request->set_response_tainting(m_response_tainting);
     new_request->set_prevent_no_cache_cache_control_header_modification(m_prevent_no_cache_cache_control_header_modification);
