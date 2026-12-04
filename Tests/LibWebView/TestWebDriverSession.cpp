@@ -84,9 +84,16 @@ struct SessionTest {
         auto deadline = MonotonicTime::now() + AK::Duration::from_seconds(5);
         while (MonotonicTime::now() < deadline) {
             int status = 0;
-            if (waitpid(browser_pid, &status, WNOHANG) == browser_pid) {
+            auto pid = waitpid(browser_pid, &status, WNOHANG);
+            if (pid == browser_pid) {
                 browser_pid = -1;
                 return WIFSIGNALED(status) && WTERMSIG(status) == SIGTERM;
+            }
+            // NB: Closing the session reaps its browser, so there is no status left for us to read.
+            if (pid < 0 && errno == ECHILD) {
+                auto exited = kill(browser_pid, 0) < 0 && errno == ESRCH;
+                browser_pid = -1;
+                return exited;
             }
             usleep(1000);
         }
