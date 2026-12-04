@@ -97,6 +97,9 @@ void WebContentClient::close_worker_agent(Web::PageId page_id, Web::HTML::Worker
 
 void WebContentClient::note_hosted_document(CanonicalDocument const& document)
 {
+    if (!document.origin().is_opaque())
+        m_hosted_document_origins.set(document.origin());
+
     // NB: An about:blank document starts out empty, and its origin is that of a document the process already hosts or
     //     an opaque one that nothing else can script.
     if (m_has_hosted_more_than_tabs_of_one_origin || Web::HTML::url_matches_about_blank(document.creation_url()))
@@ -705,6 +708,12 @@ void WebContentClient::did_lose_process()
     // A close request the client made before the loss; one its lost pages' release makes now is not one.
     auto requested_close = m_requested_close;
 
+    auto pending_site_storage_clears = move(m_pending_site_storage_clears);
+    for (auto& [_, pending] : pending_site_storage_clears) {
+        pending.deadline->stop();
+        pending.on_complete();
+    }
+
     struct LostPage {
         NonnullRefPtr<WebContentPage> page;
         Optional<u64> view_id;
@@ -958,6 +967,26 @@ void WebContentClient::set_storage_item(Web::StorageAPI::StorageAreaId area_id, 
 void WebContentClient::remove_storage_item(Web::StorageAPI::StorageAreaId area_id, Utf16String key, String url)
 {
     StorageAreaRegistry::the().remove_item(*this, area_id, key, url);
+}
+
+void WebContentClient::clear_site_data(URL::Origin const& origin, bool clear_storage, Optional<Utf16String> const& clear_cache_partition, Function<void()> on_complete)
+{
+    auto request_id = m_next_site_storage_clear_id++;
+    auto deadline = Core::Timer::create_single_shot(AK::Duration::from_seconds(5), [weak_self = make_weak_ptr<WebContentClient>(), request_id] {
+        if (auto self = weak_self.strong_ref())
+            self->did_clear_site_data(request_id);
+    });
+    deadline->start();
+    m_pending_site_storage_clears.set(request_id, { move(on_complete), move(deadline) });
+    async_clear_site_data(request_id, origin, clear_storage, clear_cache_partition);
+}
+
+void WebContentClient::did_clear_site_data(u64 request_id)
+{
+    if (auto pending = m_pending_site_storage_clears.take(request_id); pending.has_value()) {
+        pending->deadline->stop();
+        pending->on_complete();
+    }
 }
 
 void WebContentClient::clear_storage_area(Web::StorageAPI::StorageAreaId area_id, String url)

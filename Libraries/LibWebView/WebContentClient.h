@@ -101,6 +101,7 @@ public:
 
     IsPrivate is_private() const { return m_is_private; }
     BrowsingSession& session() const { return *m_session; }
+    void clear_site_data(URL::Origin const&, bool clear_storage, Optional<Utf16String> const& clear_cache_partition, Function<void()> on_complete);
 
     RequestServerSiteBindings& request_server_site_bindings() { return m_request_server_site_bindings; }
     RequestServerSiteBindings const& request_server_site_bindings() const { return m_request_server_site_bindings; }
@@ -156,6 +157,7 @@ public:
     // its site, so it only joins origin-keyed tabs of its origin, in a process that has not hosted iframes of those
     // other origins. The user may let the tabs of all origins of a site share processes, which then go by site.
     void note_hosted_document(CanonicalDocument const&);
+    bool has_hosted_document_of_origin(URL::Origin const& origin) const { return m_hosted_document_origins.contains(origin); }
     bool has_hosted_only_tabs_like(CanonicalDocument const&) const;
     bool has_hosted_only_tabs_unlike(CanonicalDocument const&) const;
     void register_embedded_page(Web::PageId page_id, CanonicalTraversable&);
@@ -258,6 +260,14 @@ private:
     virtual void set_storage_item(Web::StorageAPI::StorageAreaId, Utf16String key, Utf16String value, String url) override;
     virtual void remove_storage_item(Web::StorageAPI::StorageAreaId, Utf16String key, String url) override;
     virtual void clear_storage_area(Web::StorageAPI::StorageAreaId, String url) override;
+    virtual void did_clear_site_data(u64 request_id) override;
+
+    struct PendingSiteStorageClear {
+        Function<void()> on_complete;
+        NonnullRefPtr<Core::Timer> deadline;
+    };
+    HashMap<u64, PendingSiteStorageClear> m_pending_site_storage_clears;
+    u64 m_next_site_storage_clear_id { 0 };
 
     // StorageAreaListener: what the registry tells this process about the areas it mirrors.
     virtual void storage_area_changed(Web::StorageAPI::StorageAreaId, Optional<Utf16String> const& key, Optional<Utf16String> const& old_value, Optional<Utf16String> const& new_value, String const& url) override;
@@ -289,6 +299,7 @@ private:
     IsPrivate m_is_private { IsPrivate::No };
     RefPtr<BrowsingSession> m_session;
     RequestServerSiteBindings m_request_server_site_bindings;
+    HashTable<URL::Origin> m_hosted_document_origins;
     bool m_requested_close { false };
     bool m_rejected_ipc { false };
     bool m_exceeded_memory_limit { false };

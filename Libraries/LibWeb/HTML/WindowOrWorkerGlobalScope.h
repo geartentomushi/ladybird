@@ -134,6 +134,7 @@ public:
     [[nodiscard]] GC::Ref<Crypto::Crypto> crypto();
     [[nodiscard]] GC::Ref<Scheduling::Scheduler> scheduler();
     [[nodiscard]] GC::Ref<ServiceWorker::CacheStorage> caches();
+    void clear_cache_storage();
     GC::Ref<IndexedDB::IDBFactory> indexed_db();
     [[nodiscard]] GC::Ref<HighResolutionTime::Performance> performance();
     [[nodiscard]] GC::Ref<TrustedTypes::TrustedTypePolicyFactory> trusted_types();

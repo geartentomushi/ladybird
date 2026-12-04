@@ -9,6 +9,7 @@
 #pragma once
 
 #include <LibJS/Forward.h>
+#include <LibURL/Forward.h>
 #include <LibWeb/Bindings/IDBFactory.h>
 #include <LibWeb/Bindings/RustInterface.h>
 #include <LibWeb/Export.h>
@@ -31,5 +32,6 @@ bool cleanup_indexed_database_transactions(HTML::EventLoop&);
 // Runs close a database connection with every connection of the realm's global object whose close pending flag is
 // unset.
 void close_all_database_connections(JS::Realm&);
+WEB_API void clear_databases_for_origin(URL::Origin const&);
 
 }

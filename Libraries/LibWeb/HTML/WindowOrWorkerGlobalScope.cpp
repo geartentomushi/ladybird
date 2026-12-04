@@ -1513,6 +1513,12 @@ GC::Ref<ServiceWorker::CacheStorage> WindowOrWorkerGlobalScopeMixin::caches()
     return GC::Ref { *m_cache_storage };
 }
 
+void WindowOrWorkerGlobalScopeMixin::clear_cache_storage()
+{
+    if (m_cache_storage)
+        m_cache_storage->clear();
+}
+
 // https://w3c.github.io/trusted-types/dist/spec/#extensions-to-the-windoworworkerglobalscope-interface
 GC::Ref<TrustedTypes::TrustedTypePolicyFactory> WindowOrWorkerGlobalScopeMixin::trusted_types()
 {

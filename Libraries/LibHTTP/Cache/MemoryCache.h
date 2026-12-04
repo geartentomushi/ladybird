@@ -64,6 +64,7 @@ public:
     void abandon_entry(URL::URL const&, StringView method, HeaderList const& request_headers, HeaderList const& response_headers, StoredResponse);
 
     void invalidate(URL::URL const&);
+    void remove_entries_for_origin(URL::Origin const&);
 
     bool is_empty() const { return m_complete_entries.is_empty() && m_pending_entries.is_empty(); }
 

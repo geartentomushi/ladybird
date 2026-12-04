@@ -97,5 +97,6 @@ void update_worker_state(HTML::EventLoop&, ServiceWorkerRecord&, ServiceWorkerSt
 
 // https://w3c.github.io/ServiceWorker/#installation-algorithm (steps 8 and 9)
 void fire_update_found(HTML::EventLoop&, Registration&);
+WEB_API void unregister_for_site_data_clear(HTML::EventLoop&, URL::Origin const&);
 
 }

@@ -45,6 +45,7 @@ public:
 
     // The pump records the body's sizes in the response once the body completes.
     void set_response(NonnullRefPtr<Fetch::Infrastructure::Response>);
+    void disable_response_caching() { m_http_cache.clear(); }
 
     void handle_network_data(Requests::ResponseData);
     void set_cached_response_body(Core::ImmutableBytes);

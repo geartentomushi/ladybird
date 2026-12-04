@@ -62,6 +62,7 @@ public:
     // Supports least-recently-used eviction across disk caches sharing one size limit.
     Vector<Requests::CacheAccessBucket> access_profile(AK::Duration granularity) { return m_index.access_profile(granularity); }
     void remove_entries_accessed_before(UnixDateTime before);
+    void remove_entries_for_origin(Utf16String const& partition, URL::Origin const&);
     u64 estimated_size() const { return m_index.total_estimated_size(); }
     void set_on_estimated_size_change(Function<void()> callback) { m_index.on_total_estimated_size_change = move(callback); }
 

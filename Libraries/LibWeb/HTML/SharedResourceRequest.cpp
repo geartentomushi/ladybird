@@ -219,6 +219,8 @@ void SharedResourceRequest::fetch_resource(NonnullRefPtr<Fetch::Infrastructure::
         // FIXME: If the response is CORS cross-origin, we must use its internal response to query any of its data. See:
         //        https://github.com/whatwg/html/issues/9355
         response = response->unsafe_response();
+        if (auto url = response->url(); url.has_value())
+            self->m_response_origin = url->origin();
 
         auto process_body = GC::create_function(GC::Heap::the(), GC::captures(weak_this, request, response, image_data_is_cors_cross_origin), [](auto& weak_this, auto& request, auto& response, auto& image_data_is_cors_cross_origin, ByteBuffer data) {
             auto self = weak_this.ptr();
@@ -316,6 +318,7 @@ void SharedResourceRequest::reuse_fetch_from(SharedResourceRequest& other, Nonnu
 void SharedResourceRequest::finish_reusing_fetch_from(SharedResourceRequest& other)
 {
     m_image_mime_type = other.m_image_mime_type;
+    m_response_origin = other.m_response_origin;
     if (other.m_encoded_response) {
         m_encoded_response = other.m_encoded_response;
         decode_bitmap(*m_encoded_response, false);
@@ -527,6 +530,7 @@ void SharedResourceRequest::handle_stopped_fetch()
 
 void SharedResourceRequest::handle_successful_resource_load()
 {
+    m_image_data->set_response_origin(m_response_origin);
     end_rendering_pending_operation(this);
     m_state = State::Finished;
     m_load_event_delayer.clear();

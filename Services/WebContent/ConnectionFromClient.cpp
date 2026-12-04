@@ -83,7 +83,9 @@
 #include <LibWeb/HTML/SessionHistoryEntry.h>
 #include <LibWeb/HTML/Storage.h>
 #include <LibWeb/HTML/Window.h>
+#include <LibWeb/HTML/WindowOrWorkerGlobalScope.h>
 #include <LibWeb/HTML/WorkerAgentParent.h>
+#include <LibWeb/IndexedDB/IDBFactory.h>
 #include <LibWeb/Layout/Node.h>
 #include <LibWeb/Layout/Viewport.h>
 #include <LibWeb/Loader/ResourceLoader.h>
@@ -100,6 +102,7 @@
 #include <LibWeb/Platform/FontPlugin.h>
 #include <LibWeb/Platform/RemoteImageCodecPlugin.h>
 #include <LibWeb/Selection/Selection.h>
+#include <LibWeb/ServiceWorker/Job.h>
 #include <LibWeb/UIEvents/InputTypes.h>
 #include <LibWebCommon/HTML/SelectedFile.h>
 #include <LibWebCommon/Infra/Strings.h>
@@ -3906,6 +3909,24 @@ void ConnectionFromClient::did_complete_spelling_menu_action_for_testing(Web::Pa
 {
     if (auto page = this->page(page_id); page.has_value())
         page->page().did_complete_spelling_menu_action_for_testing(move(menu));
+}
+
+void ConnectionFromClient::clear_site_data(u64 request_id, URL::Origin origin, bool clear_storage, Optional<Utf16String> clear_cache_partition)
+{
+    if (clear_cache_partition.has_value())
+        Web::Fetch::Fetching::clear_http_memory_cache_for_origin(*clear_cache_partition, origin);
+    if (clear_storage) {
+        auto& event_loop = Web::HTML::main_thread_event_loop();
+        Web::ServiceWorker::unregister_for_site_data_clear(event_loop, origin);
+        Web::IndexedDB::clear_databases_for_origin(origin);
+        event_loop.for_each_related_environment_settings_object([&](Web::HTML::EnvironmentSettingsObject& settings) {
+            if (settings.origin().is_same_origin(origin)) {
+                if (auto* global_scope = Web::HTML::window_or_worker_global_scope_from_global_object(settings.global_object()))
+                    global_scope->clear_cache_storage();
+            }
+        });
+    }
+    async_did_clear_site_data(request_id);
 }
 
 void ConnectionFromClient::did_delete_all_cookies(Web::PageId page_id, u64 request_id)

@@ -1,0 +1,6 @@
+original: 10
+requests before clearing: 1
+requests after clearing: 2
+original still displayed: 10
+redirect requests before clearing: 1
+redirect requests after clearing: 2

@@ -1014,6 +1014,21 @@ void clear_http_memory_cache()
     HTML::CompiledScriptCache::the().clear();
 }
 
+void clear_http_memory_cache_for_origin(Utf16String const& partition, URL::Origin const& origin)
+{
+    clear_http_memory_cache_entries_for_origin(partition, origin);
+    auto related_partitions = HTTP::cache_partitions_for_site_data_clear(partition);
+    HTML::main_thread_event_loop().for_each_related_environment_settings_object([&](HTML::EnvironmentSettingsObject& settings) {
+        auto* window = HTML::window_from_global_object(settings.global_object());
+        if (!window)
+            return;
+        auto key = determine_the_network_partition_key(settings);
+        auto document_partition = key.has_value() ? key->disk_cache_partition() : OptionalNone {};
+        if (document_partition.has_value() && related_partitions.contains_slow(*document_partition))
+            window->associated_document().clear_image_caches_for_origin(origin);
+    });
+}
+
 class ResourceLoaderKnownHSTSHostProvider final : public Engine::KnownHSTSHostProvider {
 public:
     virtual Optional<bool> known_answer(String const& host) const override

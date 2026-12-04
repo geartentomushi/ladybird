@@ -7576,6 +7576,16 @@ HTML::ListOfAvailableImages const& Document::list_of_available_images() const
     return *m_list_of_available_images;
 }
 
+void Document::clear_image_caches_for_origin(URL::Origin const& origin)
+{
+    m_shared_resource_requests.remove_all_matching([&](auto const& key, auto const& request) {
+        if (key.url.origin().is_same_origin(origin))
+            return true;
+        return request && request->response_origin().has_value() && request->response_origin()->is_same_origin(origin);
+    });
+    m_list_of_available_images->remove_entries_for_origin(origin);
+}
+
 CSSPixelRect Document::viewport_rect() const
 {
     if (auto const navigable = this->navigable())

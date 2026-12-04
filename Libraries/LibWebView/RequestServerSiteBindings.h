@@ -60,6 +60,7 @@ public:
 
     // Whether the client may use the cookies of top_level_site's partition for a request for url.
     bool may_use_cookies_under(int client_id, Utf16String const& top_level_site, URL::URL const& url) const;
+    bool may_have_cached_responses_in(Utf16String const& partition) const;
 
     ErrorOr<void> reconnect_lost_clients(RequestServerInstance&, HashTable<int> const& lost_client_ids);
 

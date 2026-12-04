@@ -4,9 +4,19 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
+#include <AK/Utf16String.h>
 #include <LibHTTP/Cache/Utilities.h>
 #include <LibHTTP/HeaderList.h>
 #include <LibTest/TestCase.h>
+
+TEST_CASE(site_data_cache_partitions_preserve_site_boundaries)
+{
+    auto partitions = HTTP::cache_partitions_for_site_data_clear("https://embedder.test https://frame.test sx"_utf16);
+    EXPECT_EQ(partitions.size(), 3u);
+    EXPECT(partitions.contains_slow("https://embedder.test https://frame.test x"_utf16));
+    EXPECT(partitions.contains_slow("https://embedder.test https://frame.test sx"_utf16));
+    EXPECT(partitions.contains_slow("https://embedder.test https://frame.test cnx"_utf16));
+}
 
 TEST_CASE(is_cacheable_must_understand_ignores_no_store_for_understood_status)
 {

@@ -964,6 +964,41 @@ static void clear_registration(HTML::EventLoop& event_loop, Registration& regist
     }
 }
 
+void unregister_for_site_data_clear(HTML::EventLoop& event_loop, URL::Origin const& origin)
+{
+    auto storage_key = StorageAPI::obtain_a_storage_key(origin);
+    if (!storage_key.has_value())
+        return;
+
+    for (auto* entry : Registration::for_storage_key(*storage_key)) {
+        NonnullRefPtr registration { *entry };
+        Registration::remove(*storage_key, registration->scope_url());
+
+        if (auto* active_worker = registration->active_worker()) {
+            event_loop.for_each_related_environment_settings_object([&](HTML::EnvironmentSettingsObject& settings) {
+                if (settings.active_service_worker.ptr() != active_worker)
+                    return;
+                settings.active_service_worker = nullptr;
+
+                auto* window = HTML::window_from_global_object(settings.global_object());
+                if (!window)
+                    return;
+                auto container = window->navigator()->service_worker();
+                HTML::queue_a_task(HTML::Task::Source::DOMManipulation, event_loop, nullptr, GC::create_function(GC::Heap::the(), GC::captures(GC::Ref { settings }, container), [](auto& settings, auto& container) {
+                    HTML::TemporaryExecutionContext const context(settings->realm(), HTML::TemporaryExecutionContext::CallbacksEnabled::Yes);
+                    container->dispatch_event(DOM::Event::create(HTML::EventNames::controllerchange, HighResolutionTime::current_high_resolution_time(settings->global_object())));
+                }));
+            });
+        }
+
+        for (auto* worker : { registration->installing_worker(), registration->waiting_worker(), registration->active_worker() }) {
+            if (worker && worker->agent)
+                exchange(worker->agent, {})->terminate_for_site_data_clear();
+        }
+        clear_registration(event_loop, *registration);
+    }
+}
+
 // https://w3c.github.io/ServiceWorker/#try-clear-registration-algorithm
 static void try_clear_registration(HTML::EventLoop& event_loop, Registration& registration)
 {

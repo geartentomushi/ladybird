@@ -181,6 +181,11 @@ bool CacheStorage::delete_cache(Utf16String const& cache_name)
     return true;
 }
 
+void CacheStorage::clear()
+{
+    relevant_name_to_cache_map().clear();
+}
+
 GC::Ref<RequestResponseList> CacheStorage::get_or_create_cache(Utf16String const& cache_name)
 {
     if (auto cache = relevant_name_to_cache_map().get(cache_name); cache.has_value())

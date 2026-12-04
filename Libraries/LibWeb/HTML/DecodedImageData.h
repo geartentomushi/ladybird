@@ -14,6 +14,7 @@
 #include <LibGfx/ScalingMode.h>
 #include <LibGfx/Size.h>
 #include <LibJS/Heap/Cell.h>
+#include <LibURL/Origin.h>
 #include <LibWeb/Forward.h>
 #include <LibWeb/Painting/ImagePaint.h>
 #include <LibWebCommon/CSS/PreferredColorScheme.h>
@@ -46,6 +47,8 @@ public:
 
     [[nodiscard]] bool is_cors_cross_origin() const { return m_is_cors_cross_origin; }
     void set_is_cors_cross_origin(bool value) { m_is_cors_cross_origin = value; }
+    Optional<URL::Origin> const& response_origin() const { return m_response_origin; }
+    void set_response_origin(Optional<URL::Origin> const& origin) { m_response_origin = origin; }
 
     virtual Optional<Painting::ImagePaint> image_paint(Painting::ImagePaintRequest const&) const = 0;
 
@@ -72,6 +75,7 @@ protected:
 
 private:
     HashTable<Client*> m_clients;
+    Optional<URL::Origin> m_response_origin;
     bool m_is_cors_cross_origin { false };
 };
 

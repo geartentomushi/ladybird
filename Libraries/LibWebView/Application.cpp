@@ -39,11 +39,14 @@
 #include <LibRequests/RequestControlClient.h>
 #include <LibURL/InternalURLs.h>
 #include <LibURL/Parser.h>
+#include <LibURL/Site.h>
 #include <LibWebCommon/CSS/PropertyList.h>
 #include <LibWebCommon/Fetch/Infrastructure/HTTP/Statuses.h>
 #include <LibWebCommon/Loader/DownloadFilename.h>
 #include <LibWebCommon/Loader/UserAgent.h>
 #include <LibWebCommon/Page/InputEvent.h>
+#include <LibWebCommon/SecureContexts/AbstractOperations.h>
+#include <LibWebCommon/StorageAPI/StorageKey.h>
 #include <LibWebCommon/WebDriver/TimeoutsConfiguration.h>
 #include <LibWebView/Application.h>
 #include <LibWebView/BlobURLStore.h>
@@ -2468,20 +2471,77 @@ ErrorOr<void> Application::launch_request_server()
     return {};
 }
 
+class ClearSiteDataCompletion : public RefCounted<ClearSiteDataCompletion> {
+public:
+    explicit ClearSiteDataCompletion(Function<void()> on_complete)
+        : m_on_complete(move(on_complete))
+    {
+    }
+
+    ~ClearSiteDataCompletion() { m_on_complete(); }
+
+private:
+    Function<void()> m_on_complete;
+};
+
 void Application::configure_request_server_control_client(Requests::RequestControlClient& control_client)
 {
-    control_client.on_store_response_cookies_and_hsts_policy = [](int client_id, URL::URL const& url, Optional<HTTP::Cookie::PartitionContext> const& partition_context, HTTP::Cookie::SameSiteContext same_site_context, Vector<HTTP::Cookie::ParsedCookie> const& cookies, Optional<HTTP::HSTS::ParsedHSTSPolicy> const& hsts_policy) {
+    control_client.on_store_response_cookies_and_hsts_policy = [](int client_id, URL::URL const& url, Optional<HTTP::Cookie::PartitionContext> const& partition_context, HTTP::Cookie::SameSiteContext same_site_context, Vector<HTTP::Cookie::ParsedCookie> const& cookies, Optional<HTTP::HSTS::ParsedHSTSPolicy> const& hsts_policy, bool clear_site_cookies, bool clear_site_storage, Optional<Utf16String> const& clear_cache_partition, Function<void()> on_complete) {
         auto session = the().session_for_request_server_client(client_id);
-        if (!session)
+        if (!session) {
+            on_complete();
             return;
+        }
 
-        if (the().request_server_client_may_use_cookies_in(client_id, url, partition_context)) {
+        auto trustworthy = Web::SecureContexts::is_url_potentially_trustworthy(url) == Web::SecureContexts::Trustworthiness::PotentiallyTrustworthy;
+        // DOM storage is unpartitioned. A third-party response must not clear its first-party data.
+        clear_site_storage = clear_site_storage && partition_context.has_value() && !partition_context->has_cross_site_ancestor
+            && URL::Site::serialize_for_partitioning(url.origin()) == partition_context->top_level_site;
+        auto may_use_site_partition = the().request_server_client_may_use_cookies_in(client_id, url, partition_context);
+        if (may_use_site_partition) {
             for (auto const& cookie : cookies)
                 session->cookie_jar->set_cookie(url, cookie, HTTP::Cookie::Source::Http, partition_context, same_site_context);
+            if (clear_site_cookies && trustworthy)
+                session->cookie_jar->clear_site_cookies(url, partition_context);
         }
 
         if (hsts_policy.has_value() && url.host().has_value() && url.host()->is_domain())
             session->hsts_store->store_policy(url.host()->get<String>(), *hsts_policy);
+
+        if ((!clear_site_storage && !clear_cache_partition.has_value()) || !trustworthy || !may_use_site_partition) {
+            on_complete();
+            return;
+        }
+
+        auto origin = url.origin();
+        if (clear_site_storage) {
+            if (auto storage_key = Web::StorageAPI::obtain_a_storage_key(origin); storage_key.has_value()) {
+                auto serialized_key = storage_key->to_string();
+                using Web::StorageAPI::StorageEndpointType;
+                session->storage_jar->clear_storage_key(StorageEndpointType::LocalStorage, serialized_key);
+                if (auto& store = session->file_system_store)
+                    store->clear_storage_key(serialized_key);
+                ViewImplementation::for_each_view([&](ViewImplementation& view) {
+                    if (&view.session() == session.ptr() && view.has_traversable())
+                        view.traversable().session_storage().clear_storage_key(StorageEndpointType::SessionStorage, serialized_key);
+                    return IterationDecision::Continue;
+                });
+            }
+        }
+
+        auto completion = adopt_ref(*new ClearSiteDataCompletion(move(on_complete)));
+        WebContentClient::for_each_client([&](WebContentClient& client) {
+            if (&client.session() != session.ptr() || !client.is_open())
+                return IterationDecision::Continue;
+
+            auto clear_client_storage = clear_site_storage && client.has_hosted_document_of_origin(origin);
+            Optional<Utf16String> client_cache_partition;
+            if (clear_cache_partition.has_value() && client.request_server_site_bindings().may_have_cached_responses_in(*clear_cache_partition))
+                client_cache_partition = clear_cache_partition;
+            if (clear_client_storage || client_cache_partition.has_value())
+                client.clear_site_data(origin, clear_client_storage, client_cache_partition, [completion] { (void)completion; });
+            return IterationDecision::Continue;
+        });
     };
 
     control_client.on_retrieve_http_cookie = [](int client_id, URL::URL const& url, Optional<HTTP::Cookie::PartitionContext> const& partition_context, HTTP::Cookie::SameSiteContext same_site_context) -> String {

@@ -1,0 +1,6 @@
+unquoted: true,true,local,session
+omit: true,true,local,session
+clear: false,false,,
+pending fetch: TypeError
+controller: null
+registration: undefined

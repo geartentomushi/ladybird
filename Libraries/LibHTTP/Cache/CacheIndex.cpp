@@ -10,12 +10,14 @@
 #include <AK/NumericLimits.h>
 #include <AK/StdLibExtras.h>
 #include <AK/StringBuilder.h>
+#include <AK/Utf16String.h>
 #include <LibCore/Directory.h>
 #include <LibFileSystem/FileSystem.h>
 #include <LibHTTP/Cache/CacheEntry.h>
 #include <LibHTTP/Cache/CacheIndex.h>
 #include <LibHTTP/Cache/Utilities.h>
 #include <LibHTTP/Cache/Version.h>
+#include <LibURL/Parser.h>
 
 namespace HTTP {
 
@@ -179,6 +181,7 @@ ErrorOr<CacheIndex> CacheIndex::create(Database::Database& database, LexicalPath
         DELETE FROM CacheIndex
         RETURNING cache_key, vary_key;
     )#"sv));
+    statements.select_entries_for_host = TRY(database.prepare_statement("SELECT cache_key, vary_key, url FROM CacheIndex WHERE INSTR(url, ?) > 0;"sv));
     statements.select_entries = TRY(database.prepare_statement("SELECT vary_key, url, request_headers, response_headers, data_size, request_time, response_time, last_access_time FROM CacheIndex WHERE cache_key = ?;"sv));
     statements.update_response_headers = TRY(database.prepare_statement("UPDATE CacheIndex SET response_headers = ?, request_time = ?, response_time = ?, last_access_time = ? WHERE cache_key = ? AND vary_key = ?;"sv));
     statements.update_last_access_time = TRY(database.prepare_statement("UPDATE CacheIndex SET last_access_time = ? WHERE cache_key = ? AND vary_key = ?;"sv));
@@ -476,6 +479,43 @@ void CacheIndex::remove_entries_accessed_before(UnixDateTime before, OnEntryRemo
         before);
     if (result.is_error())
         dbgln_if(HTTP_DISK_CACHE_DEBUG, "\033[36m[disk]\033[0m \033[31;1m{}:\033[0m {}", "Unable to remove cache entries"sv, result.error());
+}
+
+void CacheIndex::remove_entries_for_origin(Utf16String const& partition, URL::Origin const& origin, OnEntryRemoved on_entry_removed)
+{
+    struct EntryKeys {
+        CacheDigest cache_key;
+        CacheDigest vary_key;
+    };
+    Vector<EntryKeys> entries;
+    auto partitions = cache_partitions_for_site_data_clear(partition);
+    auto result = m_database->try_execute_statement(
+        m_statements.select_entries_for_host,
+        [&](auto statement_id) -> ErrorOr<void> {
+            auto serialized_url = m_database->result_column<String>(statement_id, 2);
+            auto url = URL::Parser::basic_parse(serialized_url);
+            if (!url.has_value() || !url->origin().is_same_origin(origin))
+                return {};
+            auto cache_key = decode_cache_key_from_database(m_database->result_column<ByteBuffer>(statement_id, 0));
+            auto vary_key = decode_cache_key_from_database(m_database->result_column<ByteBuffer>(statement_id, 1));
+            if (!cache_key.has_value() || !vary_key.has_value())
+                return {};
+            for (auto const& related_partition : partitions) {
+                if (*cache_key == create_cache_key(related_partition, serialized_url, "GET"sv) || *cache_key == create_cache_key(related_partition, serialized_url, "HEAD"sv)) {
+                    entries.append({ *cache_key, *vary_key });
+                    break;
+                }
+            }
+            return {};
+        },
+        origin.host().serialize());
+    if (result.is_error())
+        return;
+
+    for (auto const& [cache_key, vary_key] : entries) {
+        remove_entry(cache_key, vary_key);
+        on_entry_removed(cache_key, vary_key);
+    }
 }
 
 void CacheIndex::remove_entries_for_cache_key(CacheDigest const& cache_key, OnEntryRemoved on_entry_removed)

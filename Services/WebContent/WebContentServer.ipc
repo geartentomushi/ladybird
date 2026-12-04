@@ -4,6 +4,7 @@
 #include <LibHTTP/Cookie/Cookie.h>
 #include <LibIPC/File.h>
 #include <LibIPC/TransportHandle.h>
+#include <LibURL/Origin.h>
 #include <LibURL/URL.h>
 #include <LibWebCommon/Bindings/MediaSession.h>
 #include <LibWebCommon/Bindings/Navigation.h>
@@ -304,6 +305,7 @@ endpoint WebContentServer routed by Web::PageId page_id
     handle_file_return(Web::PageId page_id, i32 error, Optional<IPC::File> file, i32 request_id) =|
     blob_url_entry_removed(Utf16String url) =|
     did_delete_all_cookies(Web::PageId page_id, u64 request_id) =|
+    [NotRouted] clear_site_data(u64 request_id, URL::Origin origin, bool clear_storage, Optional<Utf16String> clear_cache_partition) =|
 
     set_system_visibility_state(Web::PageId page_id, Web::HTML::VisibilityState system_visibility_state) =|
     update_visibility_state(Web::PageId page_id, Web::HTML::CrossProcessId navigable_id, Web::HTML::VisibilityState visibility_state) =|

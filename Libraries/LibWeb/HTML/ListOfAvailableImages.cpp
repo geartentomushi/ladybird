@@ -5,6 +5,7 @@
  */
 
 #include <LibGC/Heap.h>
+#include <LibWeb/DOMURL/DOMURL.h>
 #include <LibWeb/HTML/DecodedImageData.h>
 #include <LibWeb/HTML/ListOfAvailableImages.h>
 
@@ -55,6 +56,17 @@ void ListOfAvailableImages::add(Key const& key, GC::Ref<DecodedImageData> image_
 void ListOfAvailableImages::remove(Key const& key)
 {
     m_images.remove(key);
+}
+
+void ListOfAvailableImages::remove_entries_for_origin(URL::Origin const& origin)
+{
+    m_images.remove_all_matching([&](auto const& key, auto const& entry) {
+        auto const& response_origin = entry->image_data->response_origin();
+        if (response_origin.has_value() && response_origin->is_same_origin(origin))
+            return true;
+        auto url = DOMURL::parse(key.url);
+        return url.has_value() && url->origin().is_same_origin(origin);
+    });
 }
 
 void ListOfAvailableImages::prune_to_limits(size_t external_memory_limit, size_t count_limit)

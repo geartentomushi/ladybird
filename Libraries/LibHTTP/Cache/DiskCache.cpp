@@ -12,6 +12,7 @@
 #include <LibHTTP/Cache/CacheRequest.h>
 #include <LibHTTP/Cache/DiskCache.h>
 #include <LibHTTP/Cache/Utilities.h>
+#include <LibURL/Parser.h>
 #include <LibURL/URL.h>
 
 namespace HTTP {
@@ -316,6 +317,29 @@ void DiskCache::remove_entries_accessed_since(UnixDateTime since)
 void DiskCache::remove_entries_accessed_before(UnixDateTime before)
 {
     m_index.remove_entries_accessed_before(before, [&](auto const& cache_key, auto const& vary_key) {
+        delete_entry(cache_key, vary_key);
+    });
+}
+
+void DiskCache::remove_entries_for_origin(Utf16String const& partition, URL::Origin const& origin)
+{
+    auto partitions = cache_partitions_for_site_data_clear(partition);
+    // Entries being written have no index row yet.
+    for (auto const& [cache_key, open_entries] : m_open_cache_entries) {
+        for (auto const& [open_entry, _] : open_entries) {
+            auto url = URL::Parser::basic_parse(open_entry->url());
+            if (!url.has_value() || !url->origin().is_same_origin(origin))
+                continue;
+            for (auto const& related_partition : partitions) {
+                if (cache_key == create_cache_key(related_partition, open_entry->url(), "GET"sv) || cache_key == create_cache_key(related_partition, open_entry->url(), "HEAD"sv)) {
+                    open_entry->mark_for_deletion({});
+                    break;
+                }
+            }
+        }
+    }
+
+    m_index.remove_entries_for_origin(partition, origin, [&](auto const& cache_key, auto const& vary_key) {
         delete_entry(cache_key, vary_key);
     });
 }

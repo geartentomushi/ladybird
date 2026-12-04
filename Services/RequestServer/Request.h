@@ -315,8 +315,12 @@ private:
     struct PendingResponseStorage {
         Vector<HTTP::Cookie::ParsedCookie> cookies;
         Optional<HTTP::HSTS::ParsedHSTSPolicy> hsts_policy;
+        bool clear_site_cookies;
+        bool clear_site_storage;
+        Optional<Utf16String> clear_cache_partition;
     };
     Optional<PendingResponseStorage> m_pending_response_storage;
+    bool m_clear_site_cache { false };
     RequestType m_type { RequestType::Fetch };
     State m_state { State::Init };
 
