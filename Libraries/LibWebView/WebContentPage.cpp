@@ -405,11 +405,15 @@ bool WebContentPage::continue_navigation_population_in_selected_process(Web::HTM
         warnln("Unable to obtain a page to populate the navigation's document: {}", host_or_error.error());
         return false;
     }
-    auto host = host_or_error.release_value().page;
+    auto page_to_populate_document = host_or_error.release_value();
+    auto host = page_to_populate_document.page;
 
     // A body a service worker made is only trusted to become a document of the process that reported it.
-    if (navigation->loader()->made_by_a_service_worker() && &host->client() != &client())
+    if (navigation->loader()->made_by_a_service_worker() && &host->client() != &client()) {
+        if (page_to_populate_document.document)
+            navigable->abandon_populated_document(history_entry->document_state, *page_to_populate_document.document);
         return false;
+    }
 
     // Obtaining the page can replace the tab's process, whose change callbacks can end the navigation.
     navigation = navigable->navigation_with_id(navigation_id);
@@ -457,7 +461,7 @@ bool WebContentPage::continue_navigation_population_in_selected_process(Web::HTM
     return true;
 }
 
-// A body a service worker made that can't become the navigation's document is dropped, and the navigation is fetched
+// A body a service worker made that cannot become the navigation's document is dropped, and the navigation is fetched
 // again from the network by the same process.
 bool WebContentPage::fetch_navigation_again_without_service_workers(Web::HTML::CrossProcessId navigable_id, Utf16String const& navigation_id)
 {
