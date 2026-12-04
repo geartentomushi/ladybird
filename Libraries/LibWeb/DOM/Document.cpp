@@ -515,6 +515,7 @@ WebIDL::ExceptionOr<GC::Ref<Document>> Document::create_and_initialize(Type type
     //    and browsingContext's active document's origin is same origin-domain with navigationParams's origin,
     //    then set window to browsingContext's active window.
     VERIFY(browsing_context->active_document());
+    bool const may_be_controlled = !navigation_params.request || navigation_params.request->service_workers_mode() != Fetch::Infrastructure::Request::ServiceWorkersMode::None;
     if (browsing_context->active_document()->is_initial_about_blank()
         && browsing_context->active_document()->origin().is_same_origin_domain(navigation_params.origin)) {
         window = browsing_context->active_window();
@@ -572,7 +573,7 @@ WebIDL::ExceptionOr<GC::Ref<Document>> Document::create_and_initialize(Type type
             agent_cluster_id,
             agent_cluster_cross_origin_isolation_mode,
             navigation_params.environment_id,
-            !navigation_params.request || navigation_params.request->service_workers_mode() != Fetch::Infrastructure::Request::ServiceWorkersMode::None);
+            may_be_controlled);
     }
 
     // NB: The UI process selects the window's agent even when an initial about:blank Window is reused.
@@ -620,6 +621,7 @@ WebIDL::ExceptionOr<GC::Ref<Document>> Document::create_and_initialize(Type type
     //    allow declarative shadow roots: true
     //    custom element registry: A new CustomElementRegistry object.
     auto document = HTML::HTMLDocument::create(browsing_context->page(), *window);
+    document->m_may_be_controlled_by_service_worker = may_be_controlled;
     document->set_window(*window);
     document->set_document_type(type);
     document->m_content_type = move(content_type);
@@ -7537,7 +7539,7 @@ void Document::make_active()
 
     // 4. Set window's relevant settings object's execution ready flag.
     auto& settings = HTML::relevant_settings_object(window);
-    if (!settings.execution_ready)
+    if (!settings.execution_ready && m_may_be_controlled_by_service_worker)
         settings.initialize_service_worker_controller();
     settings.execution_ready = true;
 
