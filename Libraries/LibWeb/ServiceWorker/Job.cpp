@@ -594,6 +594,13 @@ static GC::Ref<Fetch::Infrastructure::FetchController> fetch_job_script(Job cons
 // https://w3c.github.io/ServiceWorker/#update-algorithm
 static void update(JS::VM& vm, GC::Ref<Job> job)
 {
+    // A navigation-triggered soft update cannot fetch through a discarded document.
+    if (!job->job_promise && job->client && job->client->discarded()) {
+        reject_job_promise<WebIDL::AbortError>(job, "Service Worker update client was discarded"_utf16);
+        finish_job(vm, job);
+        return;
+    }
+
     // 1. Let registration be the result of running Get Registration given job’s storage key and job’s scope url.
     auto registration = Registration::get(job->storage_key, job->scope_url);
 

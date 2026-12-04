@@ -1,0 +1,41 @@
+<!doctype html>
+<script src="../include.js"></script>
+<script>
+    promiseTest(async () => {
+        const server = httpTestServer();
+        const scope = `/service-worker-soft-update-discarded-${uniqueID()}/`;
+        const workerURL = await server.createEcho("GET", `${scope}worker.js`, {
+            status: 200,
+            headers: { "Content-Type": "text/javascript", "Cache-Control": "no-store" },
+            body: "",
+            delay_ms: 1000,
+        });
+        const pageURL = await server.createEcho("GET", `${scope}page.html`, {
+            status: 200,
+            headers: { "Content-Type": "text/html" },
+            body: "<!doctype html>",
+        });
+        async function openClient() {
+            const frame = document.createElement("iframe");
+            frame.src = pageURL;
+            const loaded = new Promise(resolve => frame.onload = resolve);
+            document.body.append(frame);
+            await loaded;
+            return frame;
+        }
+
+        const owner = await openClient();
+        const registration = await owner.contentWindow.navigator.serviceWorker.register(workerURL);
+        await waitForCondition(() => registration.active?.state === "activated");
+        const firstClient = await openClient();
+        const countURL = server.recordedRequestCountURL(workerURL);
+        while (await (await fetch(countURL)).json() < 2)
+            await timeout(10);
+
+        const secondClient = await openClient();
+        secondClient.remove();
+        println("unregistered after discarding a controlled client: " +
+            await Promise.race([registration.unregister(), timeout(5000).then(() => "timed out")]));
+        firstClient.remove();
+    });
+</script>
