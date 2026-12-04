@@ -8,6 +8,7 @@
         const html = { "Content-Type": "text/html", "Cache-Control": "no-store" };
         const worker = `
             let streamController;
+            let failingController;
             const cancelled = new Map();
             self.addEventListener("fetch", event => {
                 switch (new URL(event.request.url).search) {
@@ -27,6 +28,18 @@
                         event.respondWith(new Response(null, { status: 204 }));
                         break;
                     }
+                    case "?error-with-buffered-bytes":
+                        event.respondWith(new Response(new ReadableStream({
+                            start(controller) {
+                                failingController = controller;
+                                controller.enqueue(new Uint8Array([42]));
+                            },
+                        })));
+                        break;
+                    case "?fail":
+                        failingController.error(new Error("source failed"));
+                        event.respondWith(new Response(null, { status: 204 }));
+                        break;
                     case "?bad-chunk":
                         event.respondWith(new Response(new ReadableStream({
                             start(controller) {
@@ -80,6 +93,16 @@
                     } catch (error) {
                         results.push("invalid chunk: " + error.name);
                     }
+
+                    const failing = await fetch("?error-with-buffered-bytes");
+                    const failingReader = failing.body.getReader();
+                    const failure = failingReader.closed.then(() => "closed", error => error.name);
+                    await new Promise(resolve => setTimeout(resolve, 100));
+                    await fetch("?fail");
+                    results.push("unread body error: " + await Promise.race([
+                        failure,
+                        new Promise(resolve => setTimeout(() => resolve("pending"), 500)),
+                    ]));
 
                     const cancel = await fetch("?cancel");
                     await cancel.body.cancel();

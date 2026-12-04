@@ -527,12 +527,15 @@ void finish_fetch_response_handover(GC::Ref<Infrastructure::FetchController> con
     }
 
     // NB: The body view takes the channel that the internal response's body arrives through.
+    GC::Ptr<BodyStreamPullSource> service_worker_pull_source;
     auto body_view = delivery.body.visit(
         [](Engine::NullBody) -> GC::Ptr<Infrastructure::Body> { return {}; },
         [&](Engine::Delivered<Engine::NonNullLocalBodyHandle> const& delivered) {
             return delivered.handle().visit(
                 [&](Core::ImmutableBytes const& bytes) -> GC::Ptr<Infrastructure::Body> { return Infrastructure::Body::create_over_bytes(realm, bytes); },
-                [&](NonnullRefPtr<Engine::FetchByteChannel> const& channel) -> GC::Ptr<Infrastructure::Body> { return create_body_from_channel(realm, controller, channel); });
+                [&](NonnullRefPtr<Engine::FetchByteChannel> const& channel) -> GC::Ptr<Infrastructure::Body> {
+                    return create_body_from_channel(realm, controller, channel, controller->is_service_worker_body(*channel) ? &service_worker_pull_source : nullptr);
+                });
         });
     auto response_view = Infrastructure::ResponseView::create(delivery.response, body_view);
 
@@ -748,6 +751,10 @@ void finish_fetch_response_handover(GC::Ref<Infrastructure::FetchController> con
         switch (body_intent) {
         case Engine::BodyIntent::DeliverStreamToConsumerAgent:
         case Engine::BodyIntent::ConsumeForCallback: {
+            if (service_worker_pull_source) {
+                service_worker_pull_source->set_end_of_body_steps(process_response_end_of_body);
+                break;
+            }
             HTML::TemporaryExecutionContext const execution_context { realm, HTML::TemporaryExecutionContext::CallbacksEnabled::Yes };
 
             // AD-HOC: Piping a readable byte stream through a TransformStream results in a stream without byte reading
@@ -771,11 +778,7 @@ void finish_fetch_response_handover(GC::Ref<Infrastructure::FetchController> con
                     return reader->cancel(reason);
                 });
 
-                auto const& handle = delivery.body.get<Engine::Delivered<Engine::NonNullLocalBodyHandle>>().handle();
-                auto const* channel = handle.get_pointer<NonnullRefPtr<Engine::FetchByteChannel>>();
-                // Keep one read ahead for service worker bodies so a late close reaches reader.closed without another read.
-                auto high_water_mark = channel && controller->is_service_worker_body(**channel) ? 1 : 0;
-                forwarded_stream->set_up_with_byte_reading_support(realm, pull_algorithm, cancel_algorithm, high_water_mark);
+                forwarded_stream->set_up_with_byte_reading_support(realm, pull_algorithm, cancel_algorithm);
                 body_view->set_stream(forwarded_stream);
             } else {
                 // 1. Let transformStream be a new TransformStream.

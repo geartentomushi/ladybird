@@ -95,6 +95,7 @@ void BodyStreamPullSource::visit_edges(Visitor& visitor)
     visitor.visit(m_fetch_controller);
     visitor.visit(m_stream);
     visitor.visit(m_pending_pull_promise);
+    visitor.visit(m_end_of_body_steps);
     visitor.visit(m_on_resource_header);
 }
 
@@ -288,6 +289,8 @@ void BodyStreamPullSource::settle_stream(Engine::FetchByteChannel::TakeResult co
             // AD-HOC: Closing stream while buffer still holds bytes would lose them, so stream closes once they have
             //         been pulled into it.
             if (result.buffered_byte_count == 0 && m_stream->is_readable()) {
+                if (auto steps = exchange(m_end_of_body_steps, nullptr))
+                    steps->function()();
                 m_stream->close();
                 m_detached = true;
             }
@@ -360,7 +363,7 @@ void BodyStreamPullSource::drain_into_stream()
 
 // https://fetch.spec.whatwg.org/#concept-http-network-fetch
 // NB: Steps 10 to 13 of HTTP-network fetch.
-GC::Ref<Infrastructure::Body> create_body_from_channel(JS::Realm& realm, GC::Ptr<Infrastructure::FetchController> fetch_controller, NonnullRefPtr<Engine::FetchByteChannel> channel)
+GC::Ref<Infrastructure::Body> create_body_from_channel(JS::Realm& realm, GC::Ptr<Infrastructure::FetchController> fetch_controller, NonnullRefPtr<Engine::FetchByteChannel> channel, GC::Ptr<BodyStreamPullSource>* service_worker_pull_source)
 {
     HTML::TemporaryExecutionContext execution_context { realm, HTML::TemporaryExecutionContext::CallbacksEnabled::Yes };
 
@@ -370,6 +373,8 @@ GC::Ref<Infrastructure::Body> create_body_from_channel(JS::Realm& realm, GC::Ptr
     // 10. Let stream be a new ReadableStream.
     auto stream = Streams::ReadableStream::create(realm);
     auto pull_source = GC::Heap::the().allocate<BodyStreamPullSource>(realm, fetch_controller, stream, move(channel), *wake_sink);
+    if (service_worker_pull_source)
+        *service_worker_pull_source = pull_source;
 
     // 11. Let pullAlgorithm be the following steps:
     auto pull_algorithm = GC::create_function(GC::Heap::the(), GC::captures(pull_source), [](GC::Ref<BodyStreamPullSource> pull_source) {
