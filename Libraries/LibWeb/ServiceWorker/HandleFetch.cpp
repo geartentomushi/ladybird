@@ -142,6 +142,13 @@ void handle_fetch(GC::Ref<Fetch::Infrastructure::FetchController> controller, No
         return;
     }
 
+    // AD-HOC: Main fetch can change a navigation's URL after its worker was picked (an HSTS upgrade, say), and a
+    //         worker only handles navigations to its own origin, so any other goes on to the network.
+    if (request->is_navigation_request() && !active_worker->script_url.origin().is_same_origin(request->current_url().origin())) {
+        controller->resolve_service_worker_fetch(nullptr);
+        return;
+    }
+
     auto request_for_worker = copy_of_request_for_another_thread(request);
 
     // AD-HOC: A navigation that followed redirects reaches the worker as a request for the URL the redirects led to, as
