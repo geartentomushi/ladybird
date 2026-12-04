@@ -13,6 +13,8 @@
             status: 200,
             headers: { "Content-Type": "text/javascript", "Cache-Control": "no-store" },
             body: `
+                let importedBeforeMicrotask = false;
+                queueMicrotask(() => importedBeforeMicrotask = typeof messages !== "undefined");
                 importScripts("./imported.js");
                 self.addEventListener("activate", event => event.waitUntil(clients.claim()));
                 self.addEventListener("message", event => event.waitUntil((async () => {
@@ -21,6 +23,7 @@
                     client.postMessage({
                         controlled: controlled.some(item => item.id === client.id),
                         messages: ++messages,
+                        importedBeforeMicrotask,
                     });
                 })()));
             `,
@@ -60,9 +63,10 @@
                 println(`controller after reload=${event.data.reloaded}: ${event.data.controller}`);
                 return;
             }
-            const { controlled, messages } = event.data.reply;
+            const { controlled, messages, importedBeforeMicrotask } = event.data.reply;
             println(`client replied after reload=${event.data.reloaded}: controlled=${controlled}, message #${messages}`);
             if (event.data.reloaded) {
+                println(`stored import ran before the microtask: ${importedBeforeMicrotask}`);
                 removeEventListener("message", onMessage);
                 resolve();
             }
