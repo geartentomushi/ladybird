@@ -1,0 +1,17 @@
+<!DOCTYPE html>
+<link rel="match" href="../../expected/css/mask-image-backdrop-filter-rounded-clip-ref.html">
+<meta name="fuzzy" content="maxDifference=0-55;totalPixels=0-4">
+<style>
+body { background: lightblue; }
+.clip {
+    width: 120px;
+    border-radius: 1px;
+    overflow: hidden;
+}
+.masked {
+    height: 60px;
+    backdrop-filter: saturate(300%);
+    mask-image: linear-gradient(transparent, black);
+}
+</style>
+<div class="clip"><div class="masked"></div></div>

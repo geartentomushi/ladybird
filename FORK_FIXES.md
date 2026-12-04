@@ -163,6 +163,11 @@ Status tags:
 - **Why it existed**: CSS mask effects skipped these inlines, and mask image positioning used the union of the boxes rather than the individual line pieces.
 - **Fix**: Record the mask for each inline piece. Slice the mask from a continuous strip for `box-decoration-break: slice`, or position it independently for `clone`.
 
+### Keep masked backdrop-filter colors stable under rounded clips *(Active; PR pending)*
+- **Issue**: A rounded overflow clip changed the colors of a masked backdrop filter even away from the rounded corners.
+- **Why it existed**: Skia's source-over paths for rectangular and antialiased clips rounded partially transparent pixels differently.
+- **Fix**: Use the same source-over calculation when drawing a masked backdrop with or without a rounded clip.
+
 ### Resolve external SVG mask fragments *(Active; PR pending)*
 - **Issue**: A CSS mask URL naming a `<mask>` in an external SVG painted the SVG as an ordinary image.
 - **Why it existed**: The image loader decoded the SVG document but mask painting did not distinguish the referenced resource from the image.
