@@ -192,29 +192,32 @@ class NightlyRegressionsTest(unittest.TestCase):
         self.assertEqual(suites["sites"]["regressions"][0]["test"], "https://example.com/")
 
     def test_known_flaky_wpt_timeout_only_excludes_the_matching_file_result(self):
-        path = "/webrtc/RTCPeerConnection-explicit-rollback-iceGatheringState.html"
-        for key, status, expected in (
-            (["", path], "TIMEOUT", "flaky"),
-            (["", path], "CRASH", "confirmed"),
-            (["", path], "FAIL", "confirmed"),
-            (["", path, "subtest"], "TIMEOUT", "confirmed"),
-            (["", "/webrtc/other.html"], "TIMEOUT", "confirmed"),
+        for path in (
+            "/navigation-timing/prefetch-transfer-size-executor.html",
+            "/webrtc/RTCPeerConnection-explicit-rollback-iceGatheringState.html",
         ):
-            with self.subTest(key=key, status=status):
-                test = json.dumps(key)
-                before = "PASS" if len(key) == 3 else "OK"
-                candidates = [{"test": test, "before": before, "after": status}]
-                reruns = {"candidate": [status] * 3, "baseline": [before] * 3}
-                evidence = {"baseline": True, "results": {test: {"reruns": reruns}}}
-                confirmed, unconfirmed = classify_wpt_confirmation(candidates, evidence)
-                [finding] = unconfirmed if expected == "flaky" else confirmed
-                self.assertEqual(finding["confirmation"], expected)
-                self.assertEqual(finding["reruns"], reruns)
-                if expected == "flaky":
-                    self.assertFalse(confirmed)
-                    self.assertEqual(finding["reason"], "known intermittent file timeout")
-                else:
-                    self.assertFalse(unconfirmed)
+            for key, status, expected in (
+                (["", path], "TIMEOUT", "flaky"),
+                (["", path], "CRASH", "confirmed"),
+                (["", path], "FAIL", "confirmed"),
+                (["", path, "subtest"], "TIMEOUT", "confirmed"),
+                (["", "/webrtc/other.html"], "TIMEOUT", "confirmed"),
+            ):
+                with self.subTest(path=path, key=key, status=status):
+                    test = json.dumps(key)
+                    before = "PASS" if len(key) == 3 else "OK"
+                    candidates = [{"test": test, "before": before, "after": status}]
+                    reruns = {"candidate": [status] * 3, "baseline": [before] * 3}
+                    evidence = {"baseline": True, "results": {test: {"reruns": reruns}}}
+                    confirmed, unconfirmed = classify_wpt_confirmation(candidates, evidence)
+                    [finding] = unconfirmed if expected == "flaky" else confirmed
+                    self.assertEqual(finding["confirmation"], expected)
+                    self.assertEqual(finding["reruns"], reruns)
+                    if expected == "flaky":
+                        self.assertFalse(confirmed)
+                        self.assertEqual(finding["reason"], "known intermittent file timeout")
+                    else:
+                        self.assertFalse(unconfirmed)
 
     def test_known_flaky_wpt_timeout_can_confirm_a_crash_on_rerun(self):
         test = json.dumps(["", "/webrtc/RTCPeerConnection-explicit-rollback-iceGatheringState.html"])
