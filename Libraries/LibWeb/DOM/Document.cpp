@@ -6446,6 +6446,9 @@ void Document::destroy()
     // 4. Run any unloading document cleanup steps for document that are defined by this specification and other applicable specifications.
     run_unloading_cleanup_steps();
 
+    if (auto window = this->window(); window && &window->associated_document() == this)
+        window->discard_cancellable_timeouts();
+
     // AD-HOC: Destruction does not go through did_stop_being_active_document_in_navigable().
     //         Tear the layout tree down now instead of holding it until finalization.
     tear_down_layout_tree();

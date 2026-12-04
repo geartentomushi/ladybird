@@ -210,10 +210,10 @@ struct HostHookThunks {
         vm_of(data).host_enqueue_finalization_registry_cleanup_job(cell_ref_from_abi<FinalizationRegistry>(finalization_registry));
     }
 
-    static void enqueue_promise_job(void* data, JSVM*, JSPromiseJob* job, JSRealm* realm)
+    static void enqueue_promise_job(void* data, JSVM*, JSPromiseJob* job, JSRealm* realm, bool inherit_scheduling_state)
     {
         VERIFY(job);
-        vm_of(data).host_enqueue_promise_job(PromiseJob { *reinterpret_cast<GC::Cell*>(job) }, realm ? realm_from_abi(realm) : nullptr);
+        vm_of(data).host_enqueue_promise_job(PromiseJob { *reinterpret_cast<GC::Cell*>(job) }, realm ? realm_from_abi(realm) : nullptr, inherit_scheduling_state);
     }
 
     static bool promise_job_queue_is_empty(void* data, JSVM*)
@@ -383,7 +383,7 @@ void VM::install_default_host_hooks()
         js_vm_default_host_enqueue_finalization_registry_cleanup_job(vm_abi(*this), object_to_abi(finalization_registry));
     };
 
-    host_enqueue_promise_job = [this](PromiseJob job, GC::Ptr<Realm> realm) {
+    host_enqueue_promise_job = [this](PromiseJob job, GC::Ptr<Realm> realm, bool) {
         js_vm_default_host_enqueue_promise_job(vm_abi(*this), reinterpret_cast<JSPromiseJob*>(job.m_job.ptr()), realm ? realm_to_abi(*realm) : nullptr);
     };
 

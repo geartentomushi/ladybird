@@ -15,6 +15,10 @@ namespace Web::HTML {
 
 GC_DEFINE_ALLOCATOR(TaskQueue);
 
+static constexpr u8 user_visible_continuation_priority = 3;
+static constexpr u8 user_blocking_continuation_priority = 5;
+static constexpr unsigned max_continuation_overtakes = 8;
+
 TaskQueue::TaskQueue(HTML::EventLoop& event_loop)
     : m_event_loop(event_loop)
 {
@@ -63,8 +67,11 @@ void TaskQueue::add(GC::Ref<Task> task)
     m_last_added_task = task.ptr();
     if (task->priority() == Task::Priority::Idle)
         m_idle_tasks.append(*task);
-    else
+    else {
         m_tasks.append(*task);
+        if (task->source() == Task::Source::PostedTask)
+            ++m_queued_posted_task_count;
+    }
     m_event_loop->schedule_for_queued_task();
 }
 
@@ -82,8 +89,11 @@ GC::Ptr<Task> TaskQueue::take_first_runnable()
     ScopeGuard run_discard_steps_guard { [&] { run_discard_steps(); } };
 
     GC::Ptr<Task> rendering_task_that_yielded;
+    auto remaining_posted_tasks = m_queued_posted_task_count;
     for (auto it = m_tasks.begin(); it != m_tasks.end();) {
         auto& task = *it;
+        if (task.source() == Task::Source::PostedTask)
+            --remaining_posted_tasks;
 
         if (m_event_loop->running_rendering_task() && task.source() == Task::Source::Rendering) {
             ++it;
@@ -102,10 +112,59 @@ GC::Ptr<Task> TaskQueue::take_first_runnable()
         }
 
         if (is_runnable_now(task)) {
-            if (m_last_added_task.ptr() == &task)
-                m_last_added_task = {};
-            it.erase();
-            return &task;
+            auto* selected = &task;
+            Task const* first_other_source = task.source() != Task::Source::PostedTask ? &task : nullptr;
+            auto reached_overtake_limit = [&](Task const& older_task) {
+                return older_task.id() == m_overtaken_task_id && m_continuation_overtakes >= max_continuation_overtakes;
+            };
+            if (remaining_posted_tasks && (!first_other_source || (task.source() == Task::Source::TimerTask && !reached_overtake_limit(task)))) {
+                // https://wicg.github.io/scheduling-apis/#select-the-next-scheduler-task-queue-from-all-schedulers
+                // Choose the highest priority runnable scheduler task, keeping the oldest on ties.
+                auto priority = first_other_source ? 0 : task.scheduler_priority();
+                auto* selected_before_other_source = selected;
+                u8 highest_blocked_priority = 0;
+                auto next = it;
+                for (++next; remaining_posted_tasks && priority != user_blocking_continuation_priority && next != m_tasks.end(); ++next) {
+                    auto& candidate = *next;
+                    if (candidate.source() == Task::Source::PostedTask)
+                        --remaining_posted_tasks;
+                    if (candidate.source() == Task::Source::Rendering && !m_event_loop->running_rendering_task() && m_event_loop->holds_rendering_opportunity())
+                        break;
+                    if (!is_runnable_now(candidate))
+                        continue;
+                    if (candidate.source() != Task::Source::PostedTask) {
+                        if (!first_other_source) {
+                            first_other_source = &candidate;
+                            if (reached_overtake_limit(candidate))
+                                break;
+                        }
+                        continue;
+                    }
+                    auto candidate_priority = candidate.scheduler_priority();
+                    if (first_other_source && candidate_priority != user_visible_continuation_priority && candidate_priority != user_blocking_continuation_priority) {
+                        highest_blocked_priority = max(highest_blocked_priority, candidate_priority);
+                        continue;
+                    }
+                    if (candidate_priority > priority) {
+                        selected = &candidate;
+                        priority = candidate_priority;
+                        if (!first_other_source)
+                            selected_before_other_source = selected;
+                    }
+                }
+                if (highest_blocked_priority > priority)
+                    selected = selected_before_other_source;
+                if (selected != selected_before_other_source) {
+                    VERIFY(first_other_source);
+                    if (m_overtaken_task_id != first_other_source->id()) {
+                        m_overtaken_task_id = first_other_source->id();
+                        m_continuation_overtakes = 0;
+                    }
+                    ++m_continuation_overtakes;
+                }
+            }
+            remove(m_tasks, *selected);
+            return selected;
         }
 
         if (task.is_permanently_unrunnable()) {
@@ -121,9 +180,7 @@ GC::Ptr<Task> TaskQueue::take_first_runnable()
     if (rendering_task_that_yielded) {
         if (Core::ThreadEventQueue::current().has_pending_events())
             return nullptr;
-        if (m_last_added_task.ptr() == rendering_task_that_yielded.ptr())
-            m_last_added_task = {};
-        m_tasks.remove(*rendering_task_that_yielded);
+        remove(m_tasks, *rendering_task_that_yielded);
         return rendering_task_that_yielded;
     }
 
@@ -131,9 +188,7 @@ GC::Ptr<Task> TaskQueue::take_first_runnable()
         auto& task = *it;
 
         if (is_runnable_now(task)) {
-            if (m_last_added_task.ptr() == &task)
-                m_last_added_task = {};
-            it.erase();
+            remove(m_idle_tasks, task);
             return &task;
         }
 
@@ -184,11 +239,20 @@ void TaskQueue::remove_tasks_matching(Function<bool(HTML::Task const&)> filter)
     run_discard_steps();
 }
 
-void TaskQueue::remove_without_running(Task::Queue& tasks, Task& task)
+void TaskQueue::remove(Task::Queue& tasks, Task& task)
 {
     if (m_last_added_task.ptr() == &task)
         m_last_added_task = {};
+    if (&tasks == &m_tasks && task.source() == Task::Source::PostedTask) {
+        VERIFY(m_queued_posted_task_count > 0);
+        --m_queued_posted_task_count;
+    }
     tasks.remove(task);
+}
+
+void TaskQueue::remove_without_running(Task::Queue& tasks, Task& task)
+{
+    remove(tasks, task);
     m_discarded_tasks.append(task);
 }
 

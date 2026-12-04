@@ -24,7 +24,7 @@ use crate::bindings::promise::{
 };
 use crate::bindings::structured_data::{TransferDataReader, TransferDataWriter, Transferable};
 use crate::bindings::{CallContext, Exception, MustNotThrow, WebIdlResult};
-use crate::dom::abort_signal::AbortSignal;
+use crate::dom::abort_signal::AnyAbortSignal;
 use crate::streams::algorithms::{CancelAlgorithm, PullAlgorithm, SizeAlgorithm, StartAlgorithm};
 use crate::streams::cpp::{CppPromiseAlgorithm, CppPromiseAlgorithmWithArgument};
 use crate::streams::cross_realm_transform::{
@@ -93,7 +93,7 @@ pub(crate) struct StreamPipeOptions {
     pub(crate) prevent_abort: bool,
     pub(crate) prevent_cancel: bool,
     pub(crate) prevent_close: bool,
-    pub(crate) signal: Option<Ref<AbortSignal>>,
+    pub(crate) signal: Option<AnyAbortSignal>,
 }
 
 /// The dictionary ReadableStreamIteratorOptions of Streams/ReadableStream.idl, whose members the bindings convert.
@@ -826,7 +826,7 @@ impl ReadableStream {
         prevent_close: bool,
         prevent_abort: bool,
         prevent_cancel: bool,
-        signal: Option<Ref<AbortSignal>>,
+        signal: Option<AnyAbortSignal>,
     ) -> Ref<Self> {
         let cx = &this.context(vm);
 

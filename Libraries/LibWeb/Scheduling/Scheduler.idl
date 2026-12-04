@@ -1,0 +1,24 @@
+// https://wicg.github.io/scheduling-apis/#sec-scheduler
+enum TaskPriority {
+    "user-blocking",
+    "user-visible",
+    "background"
+};
+
+dictionary SchedulerPostTaskOptions {
+    AbortSignal signal;
+    TaskPriority priority;
+    [EnforceRange] unsigned long long delay = 0;
+};
+
+callback SchedulerPostTaskCallback = any ();
+
+[Exposed=(Window,Worker), ImplementedIn=Rust]
+interface Scheduler {
+    Promise<any> postTask(SchedulerPostTaskCallback callback, optional SchedulerPostTaskOptions options = {});
+    Promise<undefined> yield();
+};
+
+partial interface mixin WindowOrWorkerGlobalScope {
+    [Replaceable] readonly attribute Scheduler scheduler;
+};

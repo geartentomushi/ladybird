@@ -1,0 +1,4 @@
+queued callback collected: true
+delayed callback collected: true
+detached task ran: false
+parent signal aborted: false

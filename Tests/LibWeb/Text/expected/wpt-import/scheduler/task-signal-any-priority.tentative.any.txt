@@ -1,0 +1,16 @@
+Harness status: OK
+
+Found 11 tests
+
+11 Pass
+Pass	TaskSignal.any() returns a user-visible TaskSignal when no priority is specified
+Pass	TaskSignal.any() returns a signal with the correct priority when intialized with a string
+Pass	TaskSignal.any() returns a signal with the correct priority when intialized with a TaskSignal
+Pass	TaskSignal.any() returns a signal with dynamic priority
+Pass	Priority change events fire for composite signals
+Pass	Priority change events fire for composite signals with intermediate sources
+Pass	Priority change propagates to multiple dependent signals in the right order
+Pass	TaskSignal.any() does not propagate abort when not given dependent abort signals
+Pass	TaskSignal.any() propagates abort and priority
+Pass	TaskSignal.any() propagates priority after returning an aborted signal
+Pass	TaskSignal.any() does not fire prioritychange for dependents added during prioritychange

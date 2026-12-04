@@ -36,7 +36,7 @@ use crate::bindings::promise::{
 };
 use crate::bindings::{CallContext, Exception, WebIdlResult};
 use crate::credential_management::credential::CredentialMediationRequirement;
-use crate::dom::abort_signal::{AbortAlgorithm, AbortSignal};
+use crate::dom::abort_signal::{AbortAlgorithm, AnyAbortSignal};
 use crate::dom::document::{CppDocument, is_a_registrable_domain_suffix_of_or_is_equal_to};
 
 /// What LibWeb/WebAuthentication/Ceremony.cpp takes for a registration ceremony.
@@ -132,7 +132,7 @@ pub(crate) fn is_user_verifying_platform_authenticator_available(window: &CppWin
 struct PendingCeremony {
     promise: WebIdlPromise,
     // The signal that can abort the ceremony, and its algorithm that does so, which is there until the ceremony ends.
-    signal: Option<Ref<AbortSignal>>,
+    signal: Option<AnyAbortSignal>,
     #[gc(untraced)]
     abort_algorithm_id: Cell<Option<u64>>,
     // Whether the Relying Party asked for the credProps extension, https://w3c.github.io/webauthn/#sctn-authenticator-credential-properties-extension
@@ -252,13 +252,13 @@ fn cancel_when_aborted(
     window: &CppWindow,
     request_id: u64,
     promise: WebIdlPromise,
-    signal: Option<Ref<AbortSignal>>,
+    signal: Option<AnyAbortSignal>,
 ) -> Option<u64> {
     let signal = signal?;
     let algorithm = NativeFunction::create(
         vm,
         (promise, signal, window.clone(), request_id),
-        |vm, (promise, signal, window, request_id): &(WebIdlPromise, Ref<AbortSignal>, CppWindow, u64)| {
+        |vm, (promise, signal, window, request_id): &(WebIdlPromise, AnyAbortSignal, CppWindow, u64)| {
             reject_promise(vm, *promise, signal.reason());
             // SAFETY: The Window is live.
             unsafe { web_authentication_cancel_ceremony(window.as_ptr(), *request_id) };
@@ -484,7 +484,7 @@ pub(crate) fn create(
     promise: WebIdlPromise,
     pk_options: &PublicKeyCredentialCreationOptions<'_>,
     mediation: CredentialMediationRequirement,
-    signal: Option<Ref<AbortSignal>>,
+    signal: Option<AnyAbortSignal>,
 ) -> WebIdlResult<()> {
     // 1. Assert: options.publicKey is present.
 
@@ -705,7 +705,7 @@ pub(crate) fn discover_from_external_source(
     promise: WebIdlPromise,
     pk_options: &PublicKeyCredentialRequestOptions<'_>,
     mediation: CredentialMediationRequirement,
-    signal: Option<Ref<AbortSignal>>,
+    signal: Option<AnyAbortSignal>,
 ) -> WebIdlResult<()> {
     // 1. Assert: options.publicKey is present.
     // 2. Let pkOptions be the value of options.publicKey.

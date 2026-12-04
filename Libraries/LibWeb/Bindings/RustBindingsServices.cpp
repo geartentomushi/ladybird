@@ -97,6 +97,8 @@ void web_bindings_deferred_invoke(void* cell, void (*steps)(JSVM*, void*));
 void web_bindings_run_in_parallel(void* realm, void* cell, void (*steps)(JSVM*, void*));
 void web_bindings_queue_a_task(u8 task_source, void* cell, void (*steps)(JSVM*, void*));
 u64 web_bindings_queue_a_global_task(JSObject* global_object, u8 task_source, void* cell, void (*steps)(JSVM*, void*));
+u64 web_bindings_queue_scheduler_task(JSObject*, u8 task_source, void*, void (*run)(JSVM*, void*), void (*discard)(JSVM*, void*), u8 (*priority)(void*));
+void web_bindings_delay_scheduler_task(JSObject*, u64 milliseconds, void*, void (*run)(JSVM*, void*), void (*discard)(JSVM*, void*));
 void web_bindings_remove_tasks(void* realm, ReadonlySpan<u64> task_ids);
 u64 web_bindings_currently_running_task(void* realm);
 void web_bindings_spin_until_promise_is_settled(JSObject* promise);
@@ -190,6 +192,9 @@ void web_bindings_environment_settings_object_api_base_url(HTML::EnvironmentSett
 double web_bindings_environment_settings_object_current_wall_time(HTML::EnvironmentSettingsObject*);
 void web_bindings_environment_settings_object_encoding_parse_url(HTML::EnvironmentSettingsObject*, FlatPtr url, void* parsed_url, void (*on_url)(void*, URL::FFI::RustUrl const*));
 void web_bindings_with_temporary_execution_context(void* realm, bool callbacks_enabled, void* context, void (*steps)(void*));
+void web_dom_run_abort_algorithms_in_realm(JS::Realm*, void*, void (*)(void*));
+GC::Cell* web_bindings_current_scheduling_state();
+GC::Cell* web_bindings_set_current_scheduling_state(GC::Cell*);
 bool web_bindings_object_implements_interface(JSObject* object, u16 interface_name);
 GC::Cell* web_bindings_cell_of_wrapper(JSObject* wrapper);
 bool web_bindings_object_is_window_proxy(JSObject* object);
@@ -610,6 +615,24 @@ void web_bindings_with_temporary_execution_context(void* realm, bool callbacks_e
     steps(context);
 }
 
+void web_dom_run_abort_algorithms_in_realm(JS::Realm* realm, void* context, void (*run)(void*))
+{
+    HTML::prepare_to_run_script(HTML::principal_realm_settings_object(*realm));
+    run(context);
+    // Leave the checkpoint to event dispatch or the event loop, not between the abort algorithms and event.
+    realm->vm().pop_execution_context();
+}
+
+GC::Cell* web_bindings_current_scheduling_state()
+{
+    return HTML::current_event_loop().current_scheduling_state().ptr();
+}
+
+GC::Cell* web_bindings_set_current_scheduling_state(GC::Cell* state)
+{
+    return HTML::current_event_loop().set_current_scheduling_state(state).ptr();
+}
+
 bool web_bindings_object_implements_interface(JSObject* object, u16 interface_name)
 {
     auto* wrappable = wrappable_impl_from(JS::HostABI::object_from_abi(object));
@@ -732,6 +755,7 @@ static_assert(to_underlying(HTML::Task::Source::RemoteEvent) == 20);
 static_assert(to_underlying(HTML::Task::Source::WebGL) == 26);
 static_assert(to_underlying(HTML::Task::Source::Crypto) == 27);
 static_assert(to_underlying(HTML::Task::Source::Storage) == 29);
+static_assert(to_underlying(HTML::Task::Source::PostedTask) == 32);
 
 void web_bindings_queue_a_task(u8 task_source, void* cell, void (*steps)(JSVM*, void*))
 {
@@ -749,6 +773,37 @@ u64 web_bindings_queue_a_global_task(JSObject* global_object, u8 task_source, vo
         steps(JS::HostABI::vm_to_abi(global.vm()), cell.ptr());
     }));
     return task_id.value();
+}
+
+u64 web_bindings_queue_scheduler_task(JSObject* global_object, u8 task_source, void* cell, void (*run)(JSVM*, void*), void (*discard)(JSVM*, void*), u8 (*priority)(void*))
+{
+    auto& global = *JS::HostABI::object_from_abi(global_object);
+    auto& heap = GC::Heap::the();
+    auto task = GC::Ref { *static_cast<GC::Cell*>(cell) };
+    auto run_steps = GC::create_function(heap, GC::captures(global, task, run), [](auto& global, auto& task, auto& run) {
+        run(JS::HostABI::vm_to_abi(global.vm()), task.ptr());
+    });
+    auto discard_steps = GC::create_function(heap, GC::captures(global, task, discard), [](auto& global, auto& task, auto& discard) {
+        discard(JS::HostABI::vm_to_abi(global.vm()), task.ptr());
+    });
+    auto scheduler_priority = GC::create_function(heap, GC::captures(task, priority), [](auto& task, auto& priority) {
+        return priority(task.ptr());
+    });
+    return HTML::queue_global_task(static_cast<HTML::Task::Source>(task_source), global, run_steps, HTML::Task::Priority::Normal, discard_steps, scheduler_priority).value();
+}
+
+void web_bindings_delay_scheduler_task(JSObject* global_object, u64 milliseconds, void* cell, void (*run)(JSVM*, void*), void (*discard)(JSVM*, void*))
+{
+    auto& global = *JS::HostABI::object_from_abi(global_object);
+    auto& scope = HTML::relevant_window_or_worker_global_scope(global);
+    auto& heap = GC::Heap::the();
+    auto task = GC::Ref { *static_cast<GC::Cell*>(cell) };
+    auto wrap_step = [&](auto steps) {
+        return GC::create_function(heap, GC::captures(global, task, steps), [](auto& global, auto& task, auto& steps) {
+            steps(JS::HostABI::vm_to_abi(global.vm()), task.ptr());
+        });
+    };
+    scope.run_steps_after_a_timeout(milliseconds, wrap_step(run), wrap_step(discard));
 }
 
 void web_bindings_remove_tasks(void* realm, ReadonlySpan<u64> task_ids)

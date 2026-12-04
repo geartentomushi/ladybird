@@ -1024,6 +1024,15 @@ class PerformanceResourceTiming;
 
 }
 
+namespace Web::Scheduling {
+
+class Scheduler;
+class TaskController;
+class TaskPriorityChangeEvent;
+class TaskSignal;
+
+}
+
 namespace Web::Selection {
 
 class Selection;

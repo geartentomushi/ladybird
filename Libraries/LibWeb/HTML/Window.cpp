@@ -1011,6 +1011,8 @@ void Window::start_an_idle_period()
         Task::Priority::Idle);
 }
 
+extern "C" GC::Cell* web_rust_scheduler_background_state(JSVM*, void*);
+
 // https://w3c.github.io/requestidlecallback/#invoke-idle-callbacks-algorithm
 void Window::invoke_idle_callbacks()
 {
@@ -1030,7 +1032,11 @@ void Window::invoke_idle_callbacks()
         auto deadline_arg = RequestIdleCallback::IdleDeadline::create();
         // 3. Call callback with deadlineArg as its argument. If an uncaught runtime script error occurs, then report the exception.
         event_loop.did_run_idle_callback();
-        auto result = callback->invoke(deadline_arg);
+        auto result = [&] {
+            auto* state = web_rust_scheduler_background_state(JS::HostABI::vm_to_abi(vm()), &principal_realm());
+            EventLoop::SchedulingStateScope scheduling_state_scope { event_loop, state };
+            return callback->invoke(deadline_arg);
+        }();
         if (result.is_error())
             report_exception(result, principal_realm());
         // 4. If window's list of runnable idle callbacks is not empty, queue a task which performs the steps

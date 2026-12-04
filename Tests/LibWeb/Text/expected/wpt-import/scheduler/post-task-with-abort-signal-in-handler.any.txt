@@ -1,0 +1,7 @@
+Harness status: OK
+
+Found 2 tests
+
+2 Pass
+Pass	Posting a task with a signal and abort the signal when running the sync callback
+Pass	Posting a task with a signal and abort the signal when running the async callback

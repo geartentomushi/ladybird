@@ -71,6 +71,7 @@
 #include <LibWeb/Platform/ImageCodecPlugin.h>
 #include <LibWeb/SVG/SVGDecodedImageData.h>
 #include <LibWeb/SVG/SVGImageElement.h>
+#include <LibWeb/Scheduling/Scheduler.h>
 #include <LibWeb/ServiceWorker/CacheStorage.h>
 #include <LibWeb/TrustedTypes/RequireTrustedTypesForDirective.h>
 #include <LibWeb/TrustedTypes/TrustedScript.h>
@@ -107,6 +108,7 @@ void WindowOrWorkerGlobalScopeMixin::register_permission_status(DOM::EventTarget
 void WindowOrWorkerGlobalScopeMixin::visit_edges(JS::Cell::Visitor& visitor)
 {
     visitor.visit(m_timers);
+    visitor.visit(m_timeout_discard_steps);
     visitor.visit(m_indexed_db);
     visitor.visit(m_strongly_referenced_broadcast_channels);
     visitor.visit(m_objects_with_pending_activity);
@@ -119,6 +121,7 @@ void WindowOrWorkerGlobalScopeMixin::visit_edges(JS::Cell::Visitor& visitor)
             visitor.visit(*status);
     }
     visitor.visit(m_crypto);
+    visitor.visit(m_scheduler);
     visitor.visit(m_cache_storage);
     visitor.visit(m_trusted_type_policy_factory);
     visitor.visit(m_about_to_be_notified_rejected_promises_list);
@@ -126,6 +129,7 @@ void WindowOrWorkerGlobalScopeMixin::visit_edges(JS::Cell::Visitor& visitor)
 
 void WindowOrWorkerGlobalScopeMixin::finalize()
 {
+    m_timeout_discard_steps.clear();
     clear_map_of_active_timers();
     if (m_intensive_timer_throttling_grace_timer)
         m_intensive_timer_throttling_grace_timer->stop();
@@ -228,6 +232,7 @@ JSCompletion web_rust_structured_clone(JSVM*, void* realm, JSValue, JSObject* co
 HighResolutionTime::Performance* web_rust_performance_timeline_performance(JSVM*, void* realm);
 void web_rust_performance_timeline_queue_performance_entry(JSVM*, void* realm, PerformanceTimeline::PerformanceEntry*);
 void web_rust_performance_timeline_add_performance_entry(JSVM*, void* realm, PerformanceTimeline::PerformanceEntry*, bool check_if_performance_buffer_is_full);
+Scheduling::Scheduler* web_rust_scheduler_create(JSVM*, void* realm);
 }
 
 // https://html.spec.whatwg.org/multipage/structured-data.html#dom-structuredclone
@@ -849,10 +854,19 @@ void WindowOrWorkerGlobalScopeMixin::cancel_timeout_steps(i32 timer_key)
         timer.value()->stop();
     m_timers.remove(timer_key);
     m_internal_timer_ids.remove(timer_key);
+    if (auto discard_steps = m_timeout_discard_steps.take(timer_key); discard_steps.has_value())
+        (*discard_steps.value())();
+}
+
+void WindowOrWorkerGlobalScopeMixin::discard_cancellable_timeouts()
+{
+    for (auto timer_id : m_timeout_discard_steps.keys())
+        cancel_timeout_steps(timer_id);
 }
 
 void WindowOrWorkerGlobalScopeMixin::clear_map_of_active_timers()
 {
+    discard_cancellable_timeouts();
     for (auto& it : m_timers)
         it.value->stop();
     m_timers.clear();
@@ -1127,11 +1141,15 @@ WindowOrWorkerGlobalScopeMixin::AffectedAnyWebSockets WindowOrWorkerGlobalScopeM
 }
 
 // https://html.spec.whatwg.org/multipage/timers-and-user-prompts.html#run-steps-after-a-timeout
-i32 WindowOrWorkerGlobalScopeMixin::run_steps_after_a_timeout(u64 timeout, GC::Ref<GC::Function<void()>> completion_step)
+i32 WindowOrWorkerGlobalScopeMixin::run_steps_after_a_timeout(u64 timeout, GC::Ref<GC::Function<void()>> completion_step, GC::Ptr<GC::Function<void()>> discard_steps)
 {
     auto timer_key = m_timer_id_allocator.allocate();
     m_internal_timer_ids.set(timer_key);
+    if (discard_steps)
+        m_timeout_discard_steps.set(timer_key, *discard_steps);
     run_internal_timer(timer_key, timeout, completion_step);
+    if (!m_timers.contains(timer_key))
+        cancel_timeout_steps(timer_key);
     return timer_key;
 }
 
@@ -1149,6 +1167,7 @@ void WindowOrWorkerGlobalScopeMixin::run_internal_timer(i32 timer_key, u64 timeo
             return;
         }
         global_scope.m_internal_timer_ids.remove(timer_key);
+        global_scope.m_timeout_discard_steps.remove(timer_key);
         completion_step->function()();
     });
     // NB: A timeout another specification waits on — an idle callback's, an AbortSignal's — isn't one of the page's
@@ -1475,6 +1494,15 @@ GC::Ref<Crypto::Crypto> WindowOrWorkerGlobalScopeMixin::crypto()
     if (!m_crypto)
         m_crypto = Crypto::Crypto::create();
     return GC::Ref { *m_crypto };
+}
+
+GC::Ref<Scheduling::Scheduler> WindowOrWorkerGlobalScopeMixin::scheduler()
+{
+    if (!m_scheduler) {
+        auto& realm = relevant_realm(*this);
+        m_scheduler = web_rust_scheduler_create(JS::HostABI::vm_to_abi(realm.vm()), &realm);
+    }
+    return *m_scheduler;
 }
 
 // https://w3c.github.io/ServiceWorker/#cache-storage-interface

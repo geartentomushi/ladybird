@@ -22,7 +22,7 @@ use crate::bindings::promise::{
     react_to_promise, reject_promise, resolve_promise,
 };
 use crate::bindings::{CallContext, Exception, MustNotThrow, WebIdlResult};
-use crate::dom::abort_signal::{AbortAlgorithm, AbortSignal};
+use crate::dom::abort_signal::{AbortAlgorithm, AbortSignal, AnyAbortSignal};
 use crate::streams::read_request::ReadRequest;
 use crate::streams::readable_stream::{
     ReadableStream, ReadableStreamState, acquire_readable_stream_default_reader, is_readable_stream_locked,
@@ -75,7 +75,7 @@ pub(crate) struct PipeTo {
     destination: Ref<WritableStream>,
     reader: Ref<ReadableStreamDefaultReader>,
     writer: Ref<WritableStreamDefaultWriter>,
-    signal: GcRefCell<Option<Ref<AbortSignal>>>,
+    signal: GcRefCell<Option<AnyAbortSignal>>,
     #[gc(untraced)]
     signal_algorithm_id: Cell<Option<u64>>,
     last_write_promise: Cell<Option<WebIdlPromise>>,
@@ -510,7 +510,7 @@ pub(crate) fn readable_stream_pipe_to(
     prevent_close: bool,
     prevent_abort: bool,
     prevent_cancel: bool,
-    signal: Option<Ref<AbortSignal>>,
+    signal: Option<AnyAbortSignal>,
 ) -> WebIdlPromise {
     let vm = cx.vm();
 
@@ -596,7 +596,7 @@ pub(crate) fn readable_stream_pipe_to(
         let abort_algorithm = NativeFunction::create(
             vm,
             (this, signal),
-            |vm: &Vm, (this, signal): &(PipeToRef, Ref<AbortSignal>)| {
+            |vm: &Vm, (this, signal): &(PipeToRef, AnyAbortSignal)| {
                 PipeTo::abort_algorithm(*this, vm, signal);
                 Ok(Value::UNDEFINED)
             },

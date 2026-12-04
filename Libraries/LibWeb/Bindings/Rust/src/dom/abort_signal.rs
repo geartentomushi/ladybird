@@ -8,20 +8,28 @@
 
 use core::cell::Cell;
 use core::ffi::c_void;
+use core::ops::Deref;
 use core::ptr::NonNull;
 
 use ak::Utf16String;
-use libjs_rust::api::{Gc, GcRefCell, MarkedVec, NativeFunction, Realm, Throw, Trace, Value, Vm, call};
+use libjs_rust::api::{DeferGc, Gc, GcRefCell, MarkedVec, NativeFunction, Realm, Throw, Trace, Value, Vm, call};
 
+use crate::bindings::conversions::ToJs;
 use crate::bindings::cpp_cell::{CppCell, LentCppCell, cpp_class};
 use crate::bindings::event_target::{CppEvent, CppEventTarget, GetTheParent};
 use crate::bindings::global_object::window_or_worker_global_scope_from_global_object;
-use crate::bindings::interface::{InterfaceCell, Ref, Wrappable, allocate, cell_into_abi};
+use crate::bindings::interface::{Inherits, InterfaceCell, Ref, Wrappable, allocate, cell_into_abi};
 use crate::bindings::promise::{TaskSource, exception_value, queue_a_global_task};
 use crate::bindings::{CallContext, Exception, WebIdlResult};
+use crate::scheduling::task_signal::TaskSignal;
 
 unsafe extern "C" {
     fn web_dom_run_abort_algorithm(algorithm: *mut c_void);
+    fn web_dom_run_abort_algorithms_in_realm(
+        realm: *mut c_void,
+        context: *mut c_void,
+        run: unsafe extern "C" fn(*mut c_void),
+    );
 }
 
 /// An abort algorithm of LibWeb's C++ code, a GC::Function<void()>.
@@ -66,8 +74,8 @@ pub(crate) struct AbortSignal {
     abort_algorithms: GcRefCell<Vec<(u64, AbortAlgorithm)>>,
     next_abort_algorithm_id: Cell<u64>,
     // AD-HOC: Source and dependent signals are strongly traced.
-    source_signals: GcRefCell<Vec<Ref<AbortSignal>>>,
-    dependent_signals: GcRefCell<Vec<Ref<AbortSignal>>>,
+    source_signals: GcRefCell<Vec<AnyAbortSignal>>,
+    dependent_signals: GcRefCell<Vec<AnyAbortSignal>>,
     dependent: Cell<bool>,
 }
 
@@ -87,13 +95,13 @@ impl Wrappable for AbortSignal {
                 self.source_signals
                     .borrow()
                     .capacity()
-                    .saturating_mul(size_of::<Ref<Self>>()),
+                    .saturating_mul(size_of::<AnyAbortSignal>()),
             )
             .saturating_add(
                 self.dependent_signals
                     .borrow()
                     .capacity()
-                    .saturating_mul(size_of::<Ref<Self>>()),
+                    .saturating_mul(size_of::<AnyAbortSignal>()),
             )
     }
 }
@@ -105,8 +113,8 @@ impl GetTheParent for AbortSignal {
 }
 
 impl AbortSignal {
-    pub(crate) fn create(vm: &Vm) -> Ref<Self> {
-        let signal = allocate(vm, |_| Self {
+    pub(crate) fn new(_: &DeferGc<'_>) -> Self {
+        Self {
             event_target: CppEventTarget::new(),
             abort_reason: Cell::new(Value::UNDEFINED),
             abort_algorithms: GcRefCell::default(),
@@ -114,7 +122,15 @@ impl AbortSignal {
             source_signals: GcRefCell::default(),
             dependent_signals: GcRefCell::default(),
             dependent: Cell::new(false),
-        });
+        }
+    }
+
+    pub(crate) fn event_target(&self) -> &CppEventTarget {
+        &self.event_target
+    }
+
+    pub(crate) fn create(vm: &Vm) -> Ref<Self> {
+        let signal = allocate(vm, Self::new);
         signal.event_target.set_owner(signal);
         signal
     }
@@ -194,6 +210,25 @@ impl AbortSignal {
 
     // https://dom.spec.whatwg.org/#run-the-abort-steps
     fn run_the_abort_steps(&self, vm: &Vm, realm: Gc<Realm>) {
+        if vm.running_execution_context().is_some() {
+            self.run_abort_algorithms(vm);
+        } else {
+            unsafe extern "C" fn run(context: *mut c_void) {
+                // SAFETY: The pair is live for the duration of the synchronous bridge call.
+                let (signal, vm) = unsafe { *context.cast::<(&AbortSignal, &Vm)>() };
+                signal.run_abort_algorithms(vm);
+            }
+            let mut context = (self, vm);
+            // SAFETY: The realm and the pair are live while the bridge runs the algorithms synchronously.
+            unsafe { web_dom_run_abort_algorithms_in_realm(realm.as_ptr().cast(), (&raw mut context).cast(), run) };
+        }
+
+        // 3. Fire an event named abort at signal.
+        self.event_target
+            .dispatch_event(&CppEvent::create(realm, "abort", false, false, false));
+    }
+
+    fn run_abort_algorithms(&self, vm: &Vm) {
         // 1. For each algorithm of signal’s abort algorithms: run algorithm.
         // NB: An algorithm can remove algorithms, including itself, so this looks up the next one after each runs.
         let mut previous = None;
@@ -212,10 +247,6 @@ impl AbortSignal {
 
         // 2. Empty signal’s abort algorithms.
         self.abort_algorithms.borrow_mut(vm).clear();
-
-        // 3. Fire an event named abort at signal.
-        self.event_target
-            .dispatch_event(&CppEvent::create(realm, "abort", false, false, false));
     }
 
     // https://dom.spec.whatwg.org/#dom-abortsignal-throwifaborted
@@ -282,7 +313,7 @@ impl AbortSignal {
     }
 
     // https://dom.spec.whatwg.org/#dom-abortsignal-any
-    pub(crate) fn any(cx: &mut CallContext, signals: MarkedVec<'_, Ref<Self>>) -> WebIdlResult<Ref<Self>> {
+    pub(crate) fn any(cx: &mut CallContext, signals: MarkedVec<'_, AnyAbortSignal>) -> WebIdlResult<Ref<Self>> {
         // The static any(signals) method steps are to return the result of creating a dependent abort signal from signals using AbortSignal and the current realm.
         Ok(Self::create_dependent_abort_signal(cx.vm(), &signals.values()))
     }
@@ -300,15 +331,23 @@ impl AbortSignal {
     }
 
     // https://dom.spec.whatwg.org/#create-a-dependent-abort-signal
-    pub(crate) fn create_dependent_abort_signal(vm: &Vm, signals: &[Ref<Self>]) -> Ref<Self> {
+    pub(crate) fn create_dependent_abort_signal(vm: &Vm, signals: &[AnyAbortSignal]) -> Ref<Self> {
         // 1. Let resultSignal be a new object implementing signalInterface using realm.
         let result_signal = Self::create(vm);
+        Self::initialize_dependent_abort_signal(vm, AnyAbortSignal::AbortSignal(result_signal), signals);
+        result_signal
+    }
 
+    pub(crate) fn initialize_dependent_abort_signal(
+        vm: &Vm,
+        result_signal: AnyAbortSignal,
+        signals: &[AnyAbortSignal],
+    ) {
         // 2. For each signal of signals: if signal is aborted, then set resultSignal’s abort reason to signal’s abort reason and return resultSignal.
         for signal in signals {
             if signal.aborted() {
                 result_signal.abort_reason.set(signal.reason());
-                return result_signal;
+                return;
             }
         }
 
@@ -340,9 +379,48 @@ impl AbortSignal {
                 }
             }
         }
+    }
+}
 
-        // 5. Return resultSignal.
-        result_signal
+#[derive(Clone, Copy, Trace)]
+pub(crate) enum AnyAbortSignal {
+    AbortSignal(Ref<AbortSignal>),
+    TaskSignal(Ref<TaskSignal>),
+}
+
+impl AnyAbortSignal {
+    pub(crate) fn from_cell(cell: &InterfaceCell) -> Self {
+        match cell.object_if::<AbortSignal>() {
+            Some(signal) => Self::AbortSignal(signal),
+            None => Self::TaskSignal(cell.object()),
+        }
+    }
+
+    pub(crate) fn into_abi(self) -> *mut c_void {
+        match self {
+            Self::AbortSignal(signal) => cell_into_abi(signal),
+            Self::TaskSignal(signal) => cell_into_abi(signal),
+        }
+    }
+}
+
+impl Deref for AnyAbortSignal {
+    type Target = AbortSignal;
+
+    fn deref(&self) -> &Self::Target {
+        match self {
+            Self::AbortSignal(signal) => signal,
+            Self::TaskSignal(signal) => signal.parent(),
+        }
+    }
+}
+
+impl ToJs for AnyAbortSignal {
+    fn to_js(self, cx: &CallContext) -> libjs_rust::api::ThrowCompletionOr<Value> {
+        match self {
+            Self::AbortSignal(signal) => signal.to_js(cx),
+            Self::TaskSignal(signal) => signal.to_js(cx),
+        }
     }
 }
 
@@ -355,13 +433,13 @@ pub extern "C" fn web_rust_abort_signal_create(vm: &Vm) -> *mut c_void {
 /// Returns whether the signal is aborted.
 #[unsafe(no_mangle)]
 pub extern "C" fn web_rust_abort_signal_aborted(signal: &InterfaceCell) -> bool {
-    signal.object::<AbortSignal>().aborted()
+    AnyAbortSignal::from_cell(signal).aborted()
 }
 
 /// Returns the signal’s abort reason.
 #[unsafe(no_mangle)]
 pub extern "C" fn web_rust_abort_signal_reason(signal: &InterfaceCell) -> u64 {
-    signal.object::<AbortSignal>().reason().to_raw()
+    AnyAbortSignal::from_cell(signal).reason().to_raw()
 }
 
 /// Adds a C++ abort algorithm and returns its identifier if the signal accepts it.
@@ -372,7 +450,7 @@ pub extern "C" fn web_rust_abort_signal_add_abort_algorithm(
     algorithm: &LentCppCell<cpp_class::AbortAlgorithm>,
     id: &mut u64,
 ) -> bool {
-    let signal = signal.object::<AbortSignal>();
+    let signal = AnyAbortSignal::from_cell(signal);
     let algorithm = AbortAlgorithm::Cpp(CppAbortAlgorithm::from_lent(algorithm));
     let Some(algorithm_id) = signal.add_abort_algorithm(vm, algorithm) else {
         return false;
@@ -384,13 +462,13 @@ pub extern "C" fn web_rust_abort_signal_add_abort_algorithm(
 /// Removes the abort algorithm with the identifier.
 #[unsafe(no_mangle)]
 pub extern "C" fn web_rust_abort_signal_remove_abort_algorithm(vm: &Vm, signal: &InterfaceCell, id: u64) {
-    signal.object::<AbortSignal>().remove_abort_algorithm(vm, id);
+    AnyAbortSignal::from_cell(signal).remove_abort_algorithm(vm, id);
 }
 
 /// Signals abort with the reason in the realm.
 #[unsafe(no_mangle)]
 pub extern "C" fn web_rust_abort_signal_signal_abort(vm: &Vm, signal: &InterfaceCell, reason: Value, realm: Gc<Realm>) {
-    let signal = signal.object::<AbortSignal>();
+    let signal = AnyAbortSignal::from_cell(signal);
     signal.signal_abort(vm, Some(reason), realm);
 }
 
@@ -402,7 +480,7 @@ pub extern "C" fn web_rust_abort_signal_create_dependent_abort_signal(
 ) -> *mut c_void {
     let list = MarkedVec::with_capacity(vm, signals.as_slice().len());
     for signal in signals.as_slice() {
-        list.push(signal.object::<AbortSignal>());
+        list.push(AnyAbortSignal::from_cell(signal));
     }
     cell_into_abi(AbortSignal::create_dependent_abort_signal(vm, &list.values()))
 }

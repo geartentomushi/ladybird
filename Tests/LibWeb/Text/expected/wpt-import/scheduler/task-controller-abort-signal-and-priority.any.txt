@@ -1,0 +1,6 @@
+Harness status: OK
+
+Found 1 tests
+
+1 Pass
+Pass	Test that when scheduler.postTask() is given both a signal and priority, the signal abort is honored

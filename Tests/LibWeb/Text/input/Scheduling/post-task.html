@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<script>
+    asyncTest(async done => {
+        const order = [];
+        const controller = new TaskController({ priority: "background" });
+        const dependent = TaskSignal.any([], { priority: controller.signal });
+        const background = scheduler.postTask(() => order.push("background"), { priority: "background" });
+        const normal = scheduler.postTask(() => order.push("default"));
+        const promoted = scheduler.postTask(() => order.push("promoted"), { signal: dependent });
+        dependent.onprioritychange = event => {
+            println(`${event instanceof TaskPriorityChangeEvent}: ${event.previousPriority} -> ${event.target.priority}`);
+        };
+        controller.setPriority("user-blocking");
+        await Promise.all([background, normal, promoted]);
+        println(order.join(", "));
+
+        const abortController = new TaskController();
+        let ran = false;
+        const delayed = scheduler.postTask(() => { ran = true; }, { delay: 20, signal: abortController.signal });
+        abortController.abort("cancelled");
+        println(await delayed.catch(reason => reason));
+        await scheduler.postTask(() => {}, { delay: 40 });
+        println(`aborted task ran: ${ran}`);
+        println(`empty result: ${await scheduler.postTask(() => {})}`);
+
+        const error = new Error("boom");
+        println(`callback rejection preserved: ${await scheduler.postTask(() => { throw error; }).catch(reason => reason === error)}`);
+
+        const timeout = AbortSignal.timeout(0);
+        const listenerOrder = [];
+        timeout.addEventListener("abort", () => {
+            listenerOrder.push("first");
+            queueMicrotask(() => listenerOrder.push("microtask"));
+        });
+        timeout.addEventListener("abort", () => listenerOrder.push("second"));
+        await scheduler.postTask(() => { ran = true; }, { delay: 40, signal: timeout }).catch(reason => {
+            println(`timeout rejection preserved: ${reason === timeout.reason && reason.name === "TimeoutError"}`);
+        });
+        await scheduler.postTask(() => {}, { delay: 50 });
+        println(`timed out task ran: ${ran}`);
+        println(`timeout listeners: ${listenerOrder.join(", ")}`);
+
+        const taskOrder = [];
+        const older = scheduler.postTask(() => taskOrder.push("older postTask"), { priority: "background" });
+        const timer = new Promise(resolve => setTimeout(() => {
+            taskOrder.push("timer");
+            resolve();
+        }, 0));
+        const newer = scheduler.postTask(() => taskOrder.push("newer postTask"), { priority: "user-blocking" });
+        await Promise.all([older, timer, newer]);
+        println(taskOrder.join(", "));
+        done();
+    });
+</script>

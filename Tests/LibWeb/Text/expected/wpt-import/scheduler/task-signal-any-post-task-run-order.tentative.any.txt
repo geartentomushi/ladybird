@@ -1,0 +1,8 @@
+Harness status: OK
+
+Found 3 tests
+
+3 Pass
+Pass	scheduler.postTask() tasks run in priority order with a fixed priority composite signal
+Pass	scheduler.postTask() tasks run in priority order with a dynamic priority composite signal
+Pass	scheduler.postTask() tasks run in priority order with a composite signal whose source has fixed priority

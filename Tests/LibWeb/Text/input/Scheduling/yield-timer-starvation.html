@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<script>
+    asyncTest(async done => {
+        const yieldCount = 32;
+        const maxOvertakes = 8;
+        let completedYields = 0;
+        const chain = new Promise(resolve => setTimeout(async () => {
+            for (let i = 0; i < yieldCount; ++i) {
+                await scheduler.yield();
+                ++completedYields;
+            }
+            resolve();
+        }, 0));
+        const timer = new Promise(resolve => setTimeout(() => resolve(completedYields), 0));
+
+        const yieldsBeforeTimer = await timer;
+        println(`continuations overtook the timer: ${yieldsBeforeTimer > 0}`);
+        println(`timer ran within the overtake limit: ${yieldsBeforeTimer <= maxOvertakes}`);
+        await chain;
+        done();
+    });
+</script>
