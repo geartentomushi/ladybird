@@ -1769,6 +1769,22 @@ sk_sp<SkImageFilter> DisplayListPlayerSkia::image_filter_from_bytes(ReadonlyByte
     return Gfx::to_skia_image_filter(filter_bytes, [&](u64 image_id) -> Gfx::DecodedImageFrame const& { return image_frame(ImageFrameResourceId { image_id }).frame(); }, blur_edge);
 }
 
+static sk_sp<SkBlender> masked_backdrop_source_over_blender()
+{
+    // Keep the rounding of partially masked pixels independent of whether Skia uses its
+    // packed source-over blitter or the more general path required by a rounded clip.
+    static auto* blender = [] {
+        auto result = SkRuntimeEffect::MakeForBlender(SkString(R"(
+            half4 main(half4 source, half4 destination) {
+                return source + destination * (1.0 - source.a);
+            }
+        )"));
+        VERIFY(result.effect);
+        return result.effect->makeBlender(nullptr).release();
+    }();
+    return sk_ref_sp(blender);
+}
+
 // A mask that applies to a box's filtered backdrop starts its layer with that backdrop, read from the
 // layer's parent, as push_layer() does for an unmasked box. The box's opacity and blend mode then apply
 // to the masked backdrop and content together.
@@ -1783,6 +1799,8 @@ void DisplayListPlayerSkia::push_mask(ReplayMask const& mask, ReplayLayer const*
             paint.setAlphaf(backdrop->opacity);
         if (backdrop->blend_mode != Gfx::CompositingAndBlendingOperator::Normal)
             paint.setBlender(Gfx::to_skia_blender(backdrop->blend_mode));
+        else if (backdrop->opacity == 1.0f)
+            paint.setBlender(masked_backdrop_source_over_blender());
         canvas.saveLayer(SkCanvas::SaveLayerRec(nullptr, &paint, backdrop_image_filter(*backdrop, true).get(), 0));
         return;
     }
