@@ -24,7 +24,6 @@
 #include <LibWeb/Fetch/Response.h>
 #include <LibWeb/HTML/Scripting/Environments.h>
 #include <LibWeb/HTML/Scripting/TemporaryExecutionContext.h>
-#include <LibWeb/HTML/StructuredSerialize.h>
 #include <LibWeb/Streams/ReadableStream.h>
 #include <LibWeb/WebIDL/DOMException.h>
 #include <LibWeb/WebIDL/ExceptionOr.h>
@@ -46,28 +45,6 @@ struct ResponseObjectHolder final : public JS::Cell {
 };
 
 GC_DEFINE_ALLOCATOR(ResponseObjectHolder);
-
-// https://fetch.spec.whatwg.org/#deserialize-a-serialized-abort-reason
-static JS::Value deserialize_serialized_abort_reason(JS::Realm& realm, Infrastructure::FetchController const& controller)
-{
-    // 1. Let fallbackError be an "AbortError" DOMException.
-    auto fallback_error = WebIDL::AbortError::create(realm, "Fetch was aborted"_utf16);
-    auto fallback_error_value = throw_completion(realm, fallback_error).value();
-
-    // 2. Let deserializedError be fallbackError.
-    JS::Value deserialized_error = fallback_error_value;
-
-    // 3. If abortReason is non-null, then set deserializedError to StructuredDeserialize(abortReason, realm).
-    //    If that threw an exception or returned undefined, then set deserializedError to fallbackError.
-    if (controller.serialized_abort_reason().has_value()) {
-        auto deserialized_error_or_exception = HTML::structured_deserialize(realm.vm(), controller.serialized_abort_reason().value(), realm);
-        if (!deserialized_error_or_exception.is_exception() && !deserialized_error_or_exception.value().is_undefined())
-            deserialized_error = deserialized_error_or_exception.value();
-    }
-
-    // 4. Return deserializedError.
-    return deserialized_error;
-}
 
 // https://fetch.spec.whatwg.org/#dom-global-fetch
 GC::Ref<WebIDL::Promise> fetch(JS::Realm& realm, RequestInfo const& input, Bindings::RequestInit const& init)
@@ -139,7 +116,7 @@ GC::Ref<WebIDL::Promise> fetch(JS::Realm& realm, RequestInfo const& input, Bindi
         if (response->aborted()) {
             // 1. Let deserializedError be the result of deserialize a serialized abort reason given controller’s
             //    serialized abort reason and relevantRealm.
-            auto deserialized_error = deserialize_serialized_abort_reason(relevant_realm, *controller_holder->controller());
+            auto deserialized_error = Infrastructure::deserialize_serialized_abort_reason(relevant_realm.global_object(), controller_holder->controller()->serialized_abort_reason());
 
             // 2. Abort the fetch() call with p, request, responseObject, and deserializedError.
             abort_fetch(*promise_capability, request_object, response_object_holder->response_object, deserialized_error);

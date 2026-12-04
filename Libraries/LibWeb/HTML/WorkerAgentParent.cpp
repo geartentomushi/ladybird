@@ -27,6 +27,7 @@
 #include <LibWeb/HTML/WorkerGlobalScope.h>
 #include <LibWeb/HighResolutionTime/TimeOrigin.h>
 #include <LibWeb/Page/Page.h>
+#include <LibWeb/ServiceWorker/FetchEventAbortSignal.h>
 #include <LibWeb/ServiceWorker/Registration.h>
 #include <LibWeb/ServiceWorker/ServiceWorkerRecord.h>
 #include <LibWeb/StorageAPI/StorageKey.h>
@@ -251,7 +252,7 @@ void WorkerAgentParent::did_finish_service_worker_fetch_event(WorkerAgentOwnerTo
 // https://w3c.github.io/ServiceWorker/#handle-fetch
 // NB: The steps of handle fetch that pick the service worker for a dedicated worker's script, which then controls the
 //     worker, run here, in the agent of the worker's owner.
-void WorkerAgentParent::handle_fetch_of_dedicated_worker(WorkerAgentOwnerToken owner_token, NonnullRefPtr<Fetch::Infrastructure::Request> request, String client_id, bool is_worker_script_fetch, DedicatedWorkerFetchReply reply)
+void WorkerAgentParent::handle_fetch_of_dedicated_worker(WorkerAgentOwnerToken owner_token, NonnullRefPtr<Fetch::Infrastructure::Request> request, String client_id, bool is_worker_script_fetch, NonnullRefPtr<ServiceWorker::FetchEventAbortSignal> abort_signal, DedicatedWorkerFetchReply reply)
 {
     auto entry = worker_agent_parents().find(owner_token);
     if (entry == worker_agent_parents().end()) {
@@ -297,13 +298,13 @@ void WorkerAgentParent::handle_fetch_of_dedicated_worker(WorkerAgentOwnerToken o
 
     auto fetch_id = parent.m_next_dedicated_worker_fetch_id++;
     parent.m_pending_dedicated_worker_fetches.set(fetch_id, move(reply));
-    service_worker->agent->dispatch_service_worker_fetch_event(move(request), move(client_id), GC::create_function(GC::Heap::the(), GC::captures(parent, fetch_id), [](WorkerAgentParent& parent, u64& fetch_id, RefPtr<Fetch::Infrastructure::Response> response) {
+    service_worker->agent->dispatch_service_worker_fetch_event(move(request), move(client_id), move(abort_signal), GC::create_function(GC::Heap::the(), GC::captures(parent, fetch_id), [](WorkerAgentParent& parent, u64& fetch_id, RefPtr<Fetch::Infrastructure::Response> response) {
         if (auto reply = parent.m_pending_dedicated_worker_fetches.take(fetch_id); reply.has_value())
             reply.value()(true, move(response));
     }));
 }
 
-void WorkerAgentParent::dispatch_service_worker_fetch_event(NonnullRefPtr<Fetch::Infrastructure::Request> request, String client_id, GC::Ref<GC::Function<void(RefPtr<Fetch::Infrastructure::Response>)>> on_response)
+void WorkerAgentParent::dispatch_service_worker_fetch_event(NonnullRefPtr<Fetch::Infrastructure::Request> request, String client_id, NonnullRefPtr<ServiceWorker::FetchEventAbortSignal> abort_signal, GC::Ref<GC::Function<void(RefPtr<Fetch::Infrastructure::Response>)>> on_response)
 {
     VERIFY(m_agent_type == AgentType::ServiceWorker);
     if (!m_dedicated_worker_thread_link) {
@@ -312,7 +313,7 @@ void WorkerAgentParent::dispatch_service_worker_fetch_event(NonnullRefPtr<Fetch:
     }
     auto request_id = m_next_service_worker_fetch_event_id++;
     m_pending_service_worker_fetch_events.set(request_id, on_response);
-    m_dedicated_worker_thread_link->dispatch_service_worker_fetch_event(move(request), move(client_id), request_id);
+    m_dedicated_worker_thread_link->dispatch_service_worker_fetch_event(move(request), move(client_id), move(abort_signal), request_id);
 }
 
 // NB: Fetches the service worker can no longer answer go on to the network.

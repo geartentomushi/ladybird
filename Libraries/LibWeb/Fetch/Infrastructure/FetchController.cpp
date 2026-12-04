@@ -20,6 +20,7 @@
 #include <LibWeb/HTML/StructuredSerialize.h>
 #include <LibWeb/Page/Page.h>
 #include <LibWeb/Page/RenderingStats.h>
+#include <LibWeb/ServiceWorker/FetchEventAbortSignal.h>
 #include <LibWeb/ServiceWorker/ServiceWorkerRecord.h>
 #include <LibWeb/WebDriver/BiDi/Network.h>
 #include <LibWeb/WebIDL/DOMException.h>
@@ -44,6 +45,8 @@ FetchController::FetchController(FetchControllerRegistry& registry)
     , m_control_block(FetchControlBlock::create())
 {
 }
+
+FetchController::~FetchController() = default;
 
 GC::Ref<FetchController> FetchController::create(FetchControllerRegistry& registry)
 {
@@ -171,6 +174,7 @@ void FetchController::resolve_service_worker_fetch(RefPtr<Fetch::Infrastructure:
                     return;
                 }
                 m_service_worker_body_channel = *channel;
+                m_service_worker_body_ended = false;
             }
         }
     }
@@ -206,10 +210,21 @@ void FetchController::did_end_body(Engine::Event::EndOfBody const& end_of_body)
         awaited.steps->function()(end_of_body.end_time);
 }
 
+void FetchController::did_end_service_worker_body(Engine::FetchByteChannel const& channel)
+{
+    if (!is_service_worker_body(channel))
+        return;
+    m_service_worker_body_ended = true;
+    if (m_fetch_ended)
+        m_service_worker_fetch_abort_signals.clear();
+}
+
 void FetchController::did_end_fetch()
 {
     m_fetch_ended = true;
     m_awaited_end_of_body.clear();
+    if (!m_service_worker_body_channel || !m_service_worker_body_channel->delivery_id().has_value() || m_service_worker_body_ended)
+        m_service_worker_fetch_abort_signals.clear();
 
     VERIFY(m_started_fetch.has_value());
     if (auto* registry = m_registry.ptr())
@@ -225,6 +240,39 @@ NonnullRefPtr<FetchTimingInfo> FetchController::extract_full_timing_info() const
 
     // 2. Return this’s full timing info.
     return full_timing_info.release_nonnull();
+}
+
+void FetchController::add_service_worker_fetch_abort_signal(NonnullRefPtr<ServiceWorker::FetchEventAbortSignal> signal)
+{
+    if (state() == State::Aborted || state() == State::Terminated) {
+        signal->abort(m_serialized_abort_reason);
+        return;
+    }
+    m_service_worker_fetch_abort_signals.append(move(signal));
+}
+
+// https://fetch.spec.whatwg.org/#deserialize-a-serialized-abort-reason
+JS::Value deserialize_serialized_abort_reason(JS::Object& global_object, Optional<HTML::IPCSerializationRecord> const& abort_reason)
+{
+    JS::Realm& realm = HTML::relevant_realm(global_object);
+
+    // 1. Let fallbackError be an "AbortError" DOMException.
+    auto fallback_error = WebIDL::AbortError::create(realm, "Fetch was aborted"_utf16);
+    auto fallback_error_value = throw_completion(realm, fallback_error).value();
+
+    // 2. Let deserializedError be fallbackError.
+    JS::Value deserialized_error = fallback_error_value;
+
+    // 3. If abortReason is non-null, then set deserializedError to StructuredDeserialize(abortReason, realm).
+    //    If that threw an exception or returned undefined, then set deserializedError to fallbackError.
+    if (abort_reason.has_value()) {
+        auto deserialized_error_or_exception = HTML::structured_deserialize(realm.vm(), *abort_reason, realm);
+        if (!deserialized_error_or_exception.is_exception() && !deserialized_error_or_exception.value().is_undefined())
+            deserialized_error = deserialized_error_or_exception.value();
+    }
+
+    // 4. Return deserializedError.
+    return deserialized_error;
 }
 
 // https://fetch.spec.whatwg.org/#fetch-controller-abort
@@ -339,6 +387,12 @@ void FetchController::stop_request()
     m_awaited_end_of_body.clear();
     if (auto channel = exchange(m_service_worker_body_channel, nullptr))
         channel->cancel();
+
+    auto service_worker_abort_signals = move(m_service_worker_fetch_abort_signals);
+    if (state() == State::Aborted || state() == State::Terminated) {
+        for (auto& signal : service_worker_abort_signals)
+            signal->abort(m_serialized_abort_reason);
+    }
 
     if (!m_started_fetch.has_value())
         return;

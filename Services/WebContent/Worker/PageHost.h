@@ -53,7 +53,7 @@ public:
     virtual RefPtr<Web::HTML::DedicatedWorkerThreadLink> start_dedicated_worker(Web::HTML::WorkerAgentStartRequest&&) override;
     virtual bool can_hand_fetches_to_owners_service_worker() const override;
     virtual bool is_controlled_by_owners_service_worker() const override { return m_is_controlled_by_owners_service_worker; }
-    virtual void hand_fetch_to_owners_service_worker(NonnullRefPtr<Web::Fetch::Infrastructure::Request>, String client_id, bool is_worker_script_fetch, GC::Ref<GC::Function<void(RefPtr<Web::Fetch::Infrastructure::Response>)>> on_response) override;
+    virtual void hand_fetch_to_owners_service_worker(NonnullRefPtr<Web::Fetch::Infrastructure::Request>, String client_id, bool is_worker_script_fetch, NonnullRefPtr<Web::ServiceWorker::FetchEventAbortSignal> const&, GC::Ref<GC::Function<void(RefPtr<Web::Fetch::Infrastructure::Response>)>> on_response) override;
     void did_handle_fetch_in_owner(u64 fetch_id, bool is_controlled, RefPtr<Web::Fetch::Infrastructure::Response>);
     virtual bool supports_compositor() const override { return true; }
     virtual void ensure_compositor_host() override;

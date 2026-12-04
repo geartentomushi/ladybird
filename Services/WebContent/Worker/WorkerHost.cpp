@@ -35,6 +35,7 @@
 #include <LibWeb/HTML/WorkerGlobalScope.h>
 #include <LibWeb/HighResolutionTime/TimeOrigin.h>
 #include <LibWeb/Loader/ResourceLoader.h>
+#include <LibWeb/ServiceWorker/FetchEventAbortSignal.h>
 #include <LibWeb/ServiceWorker/ServiceWorkerGlobalScope.h>
 #include <LibWeb/WebIDL/Promise.h>
 #include <LibWebCommon/HTML/PolicyContainers.h>
@@ -62,14 +63,14 @@ void WorkerHost::run_service_worker_lifecycle_step(Web::HTML::ServiceWorkerLifec
     service_worker_global_scope->run_lifecycle_step(step, on_complete);
 }
 
-void WorkerHost::dispatch_service_worker_fetch_event(NonnullRefPtr<Web::Fetch::Infrastructure::Request> request, String client_id, GC::Ref<GC::Function<void(RefPtr<Web::Fetch::Infrastructure::Response>)>> on_response)
+void WorkerHost::dispatch_service_worker_fetch_event(NonnullRefPtr<Web::Fetch::Infrastructure::Request> request, String client_id, NonnullRefPtr<Web::ServiceWorker::FetchEventAbortSignal> abort_signal, GC::Ref<GC::Function<void(RefPtr<Web::Fetch::Infrastructure::Response>)>> on_response)
 {
     auto* service_worker_global_scope = as_if<Web::ServiceWorker::ServiceWorkerGlobalScope>(m_worker_global_scope.cell());
     if (!service_worker_global_scope || service_worker_global_scope->is_closing()) {
         on_response->function()(nullptr);
         return;
     }
-    service_worker_global_scope->dispatch_fetch_event(move(request), move(client_id), on_response);
+    service_worker_global_scope->dispatch_fetch_event(move(request), move(client_id), move(abort_signal), on_response);
 }
 
 void WorkerHost::terminate()

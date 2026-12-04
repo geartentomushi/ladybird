@@ -6,6 +6,7 @@
 
 #include <LibCore/EventLoop.h>
 #include <LibGC/Heap.h>
+#include <LibWeb/ServiceWorker/FetchEventAbortSignal.h>
 #include <LibWebCommon/HTML/WorkerAgentTypes.h>
 #include <WebContent/Worker/ConnectionFromClient.h>
 #include <WebContent/Worker/DedicatedWorkerThreadLink.h>
@@ -185,7 +186,7 @@ bool PageHost::can_hand_fetches_to_owners_service_worker() const
     return m_client.dedicated_worker_thread_link();
 }
 
-void PageHost::hand_fetch_to_owners_service_worker(NonnullRefPtr<Web::Fetch::Infrastructure::Request> request, String client_id, bool is_worker_script_fetch, GC::Ref<GC::Function<void(RefPtr<Web::Fetch::Infrastructure::Response>)>> on_response)
+void PageHost::hand_fetch_to_owners_service_worker(NonnullRefPtr<Web::Fetch::Infrastructure::Request> request, String client_id, bool is_worker_script_fetch, NonnullRefPtr<Web::ServiceWorker::FetchEventAbortSignal> const& abort_signal, GC::Ref<GC::Function<void(RefPtr<Web::Fetch::Infrastructure::Response>)>> on_response)
 {
     auto* link = m_client.dedicated_worker_thread_link();
     if (!link) {
@@ -194,7 +195,7 @@ void PageHost::hand_fetch_to_owners_service_worker(NonnullRefPtr<Web::Fetch::Inf
     }
     auto fetch_id = m_next_fetch_handed_to_owner_id++;
     m_fetches_handed_to_owner.set(fetch_id, { on_response, is_worker_script_fetch });
-    link->hand_fetch_to_owners_service_worker(move(request), move(client_id), is_worker_script_fetch, fetch_id);
+    link->hand_fetch_to_owners_service_worker(move(request), move(client_id), is_worker_script_fetch, abort_signal, fetch_id);
 }
 
 void PageHost::did_handle_fetch_in_owner(u64 fetch_id, bool is_controlled, RefPtr<Web::Fetch::Infrastructure::Response> response)

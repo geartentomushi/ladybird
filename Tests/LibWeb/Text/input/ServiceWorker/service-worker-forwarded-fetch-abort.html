@@ -1,0 +1,190 @@
+<!doctype html>
+<script src="../include.js"></script>
+<script>
+    promiseTest(async () => {
+        const server = httpTestServer();
+        const directory = `/service-worker-fetch-abort-${uniqueID()}`;
+        const javascript = { "Content-Type": "text/javascript", "Cache-Control": "no-store" };
+        const html = { "Content-Type": "text/html", "Cache-Control": "no-store" };
+        const scriptURL = await server.createEcho("GET", `${directory}/sw.js`, {
+            status: 200,
+            headers: javascript,
+            body: `
+                const channel = new BroadcastChannel(${JSON.stringify(directory)});
+                let release;
+                let completedSignal;
+                let finishCompletedBody;
+                self.addEventListener("fetch", event => {
+                    const path = new URL(event.request.url).pathname;
+                    if (path.endsWith("/forwarded")) {
+                        event.respondWith((async () => {
+                            const signal = event.request.signal;
+                            let abortEvents = 0;
+                            signal.addEventListener("abort", () => ++abortEvents);
+                            await new Promise(resolve => {
+                                release = resolve;
+                                channel.postMessage("ready");
+                            });
+                            let result;
+                            try {
+                                result = await (await fetch(event.request)).text();
+                            } catch (error) {
+                                result = error.message;
+                            }
+                            channel.postMessage([
+                                "Worker signal aborted: " + signal.aborted,
+                                "Worker abort events: " + abortEvents,
+                                "Worker abort reason: " + signal.reason?.message,
+                                "Forwarded fetch result: " + result,
+                            ]);
+                            return new Response();
+                        })());
+                    } else if (path.endsWith("/release")) {
+                        release();
+                        event.respondWith(new Response());
+                    } else if (path.endsWith("/completed")) {
+                        completedSignal = event.request.signal;
+                        event.respondWith(new Response(new ReadableStream({
+                            start(controller) {
+                                controller.enqueue(new TextEncoder().encode("completed"));
+                                finishCompletedBody = () => controller.close();
+                            },
+                        })));
+                    } else if (path.endsWith("/complete-body")) {
+                        finishCompletedBody();
+                        event.respondWith(new Response());
+                    } else if (path.endsWith("/in-flight")) {
+                        event.respondWith((async () => {
+                            try {
+                                await fetch(event.request);
+                                channel.postMessage("Forwarded fetch resolved");
+                            } catch (error) {
+                                channel.postMessage("In-flight forwarded fetch rejected: " + error.name);
+                            }
+                            return new Response();
+                        })());
+                    } else if (path.endsWith("/completed-state")) {
+                        event.respondWith(new Response(String(completedSignal.aborted)));
+                    } else if (path.endsWith("/streamed")) {
+                        const forwarded = fetch(event.request).then(response => ({
+                            response: response.clone(),
+                            read: response.text(),
+                        }));
+                        event.respondWith(forwarded.then(({ response }) => response));
+                        event.waitUntil(forwarded.then(async ({ read }) => {
+                            let result;
+                            try {
+                                await read;
+                                result = "resolved";
+                            } catch (error) {
+                                result = error.name;
+                            }
+                            channel.postMessage([
+                                "Streamed worker signal aborted: " + event.request.signal.aborted,
+                                "Streamed worker body read: " + result,
+                            ]);
+                        }));
+                    }
+                });
+            `,
+        });
+        const forwardedURL = await server.createEcho("GET", `${directory}/forwarded`, {
+            status: 200,
+            headers: html,
+            body: "from the network",
+        });
+        const pageURL = await server.createEcho("GET", `${directory}/page.html`, {
+            status: 200,
+            headers: html,
+            body: "<!doctype html>",
+        });
+        const unblockToken = uniqueID();
+        const inFlightURL = await server.createEcho("GET", `${directory}/in-flight`, {
+            status: 200,
+            headers: html,
+            body: "from the network",
+            wait_for_unblock: unblockToken,
+        });
+        const streamToken = uniqueID();
+        const streamURL = new URL(await server.createEcho("GET", `${directory}/streamed`, {
+            status: 200,
+            headers: html,
+            body: "streamed response",
+        }));
+        streamURL.searchParams.set("chunks", "1");
+        streamURL.searchParams.set("chunk_unblock_tokens", streamToken);
+        const scope = new URL(".", scriptURL).href;
+        const registration = await navigator.serviceWorker.register(scriptURL, { scope });
+        const worker = registration.installing || registration.waiting || registration.active;
+        if (worker.state !== "activated")
+            await new Promise(resolve => worker.addEventListener("statechange", () => worker.state === "activated" && resolve()));
+
+        const iframe = document.createElement("iframe");
+        await new Promise(resolve => {
+            iframe.onload = resolve;
+            iframe.src = pageURL;
+            document.body.appendChild(iframe);
+        });
+        await new Promise(resolve => {
+            iframe.onload = resolve;
+            iframe.src = pageURL + "?controlled";
+        });
+
+        const channel = new BroadcastChannel(directory);
+        const nextMessage = () => new Promise(resolve => channel.addEventListener("message", event => resolve(event.data), { once: true }));
+        const ready = nextMessage();
+        const controller = new AbortController();
+        const response = iframe.contentWindow.fetch(forwardedURL, { signal: controller.signal }).catch(error => error);
+        await ready;
+
+        const workerResult = nextMessage();
+        const reason = { message: "page canceled the request" };
+        controller.abort(reason);
+        reason.message = "changed after abort";
+        println("Page fetch rejected with the same reason object: " + ((await response) === reason));
+        await iframe.contentWindow.fetch(new URL("release", scope));
+        for (const line of await workerResult)
+            println(line);
+        println("Forwarded network requests: " + await (await fetch(server.recordedRequestCountURL(forwardedURL))).json());
+
+        const reusedController = new AbortController();
+        const options = { signal: reusedController.signal };
+        const completed = await iframe.contentWindow.fetch(new URL("completed", scope), options);
+        await iframe.contentWindow.fetch(new URL("complete-body", scope));
+        println("First fetch with reused controller: " + await completed.text());
+        const inFlightWorkerResult = nextMessage();
+        try {
+            const inFlightPageResult = iframe.contentWindow.fetch(inFlightURL, options).catch(error => error.name);
+            await server.waitForRequest(inFlightURL);
+            reusedController.abort();
+            println("In-flight page fetch rejected: " + await inFlightPageResult);
+            println(await inFlightWorkerResult);
+            println("Completed worker signal aborted: " + await (await iframe.contentWindow.fetch(new URL("completed-state", scope))).text());
+        } finally {
+            await fetch(`${server.baseURL}/unblock/${unblockToken}`);
+        }
+
+        const streamController = new AbortController();
+        const streamedWorkerResult = nextMessage();
+        try {
+            const streamed = await iframe.contentWindow.fetch(streamURL, { signal: streamController.signal });
+            const reader = streamed.body.getReader();
+            const firstChunk = await reader.read();
+            println("Page received first chunk: " + new TextDecoder().decode(firstChunk.value));
+            const secondChunk = reader.read().catch(error => error.name);
+            streamController.abort();
+            println("Page stream read rejected: " + await secondChunk);
+            const result = await Promise.race([streamedWorkerResult, timeout(5000).then(() => null)]);
+            if (result === null)
+                throw new Error("Timed out waiting for the service worker to report the streamed fetch abort");
+            for (const line of result)
+                println(line);
+        } finally {
+            await fetch(`${server.baseURL}/unblock/${streamToken}`);
+        }
+
+        channel.close();
+        iframe.remove();
+        await registration.unregister();
+    });
+</script>

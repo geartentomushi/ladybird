@@ -7,6 +7,7 @@
 #include <LibCore/EventLoop.h>
 #include <LibWeb/HTML/Scripting/ScriptAbortHandle.h>
 #include <LibWeb/HTML/WorkerAgentParent.h>
+#include <LibWeb/ServiceWorker/FetchEventAbortSignal.h>
 #include <LibWeb/WebLocks/AbstractOperations.h>
 #include <WebContent/Worker/ConnectionFromClient.h>
 #include <WebContent/Worker/DedicatedWorkerThreadLink.h>
@@ -140,10 +141,10 @@ void DedicatedWorkerThreadLink::report_service_worker_fetch_event_result_to_owne
     });
 }
 
-void DedicatedWorkerThreadLink::hand_fetch_to_owners_service_worker(NonnullRefPtr<Web::Fetch::Infrastructure::Request> request, String client_id, bool is_worker_script_fetch, u64 fetch_id)
+void DedicatedWorkerThreadLink::hand_fetch_to_owners_service_worker(NonnullRefPtr<Web::Fetch::Infrastructure::Request> request, String client_id, bool is_worker_script_fetch, NonnullRefPtr<Web::ServiceWorker::FetchEventAbortSignal> abort_signal, u64 fetch_id)
 {
-    post_to_owner([link = NonnullRefPtr { *this }, request = move(request), client_id = move(client_id), is_worker_script_fetch, fetch_id] mutable {
-        Web::HTML::WorkerAgentParent::handle_fetch_of_dedicated_worker(link->m_owner_token, move(request), move(client_id), is_worker_script_fetch, [link, fetch_id](bool is_controlled, RefPtr<Web::Fetch::Infrastructure::Response> response) mutable {
+    post_to_owner([link = NonnullRefPtr { *this }, request = move(request), client_id = move(client_id), is_worker_script_fetch, abort_signal = move(abort_signal), fetch_id] mutable {
+        Web::HTML::WorkerAgentParent::handle_fetch_of_dedicated_worker(link->m_owner_token, move(request), move(client_id), is_worker_script_fetch, move(abort_signal), [link, fetch_id](bool is_controlled, RefPtr<Web::Fetch::Infrastructure::Response> response) mutable {
             link->post_to_worker([fetch_id, is_controlled, response = move(response)](ConnectionFromClient& connection) mutable {
                 connection.page_host().did_handle_fetch_in_owner(fetch_id, is_controlled, move(response));
             });
@@ -151,10 +152,10 @@ void DedicatedWorkerThreadLink::hand_fetch_to_owners_service_worker(NonnullRefPt
     });
 }
 
-void DedicatedWorkerThreadLink::dispatch_service_worker_fetch_event(NonnullRefPtr<Web::Fetch::Infrastructure::Request> request, String client_id, u64 request_id)
+void DedicatedWorkerThreadLink::dispatch_service_worker_fetch_event(NonnullRefPtr<Web::Fetch::Infrastructure::Request> request, String client_id, NonnullRefPtr<Web::ServiceWorker::FetchEventAbortSignal> abort_signal, u64 request_id)
 {
-    post_to_worker([request = move(request), client_id = move(client_id), request_id](ConnectionFromClient& connection) mutable {
-        connection.dispatch_service_worker_fetch_event(move(request), move(client_id), request_id);
+    post_to_worker([request = move(request), client_id = move(client_id), abort_signal = move(abort_signal), request_id](ConnectionFromClient& connection) mutable {
+        connection.dispatch_service_worker_fetch_event(move(request), move(client_id), move(abort_signal), request_id);
     });
 }
 
