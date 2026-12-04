@@ -4,7 +4,6 @@ remaining bytes: 2097152, correct: true
 status with invalid chunk: 200
 invalid chunk: TypeError
 unread body error: TypeError
-worker observed discard
 timing before read: true
 timed body: timed body
 worker observed cancel

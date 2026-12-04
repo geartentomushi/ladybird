@@ -131,7 +131,6 @@ pub(crate) struct ReadableStream {
     disturbed: Cell<bool>,
     // https://streams.spec.whatwg.org/#readablestream-reader
     reader: Cell<Option<ReadableStreamReader>>,
-    pub(crate) retain_while_awaiting_reader_closed: Cell<bool>,
     // https://streams.spec.whatwg.org/#readablestream-state
     #[gc(untraced)]
     state: Cell<ReadableStreamState>,
@@ -156,7 +155,6 @@ impl ReadableStream {
             detached: Cell::new(false),
             disturbed: Cell::new(false),
             reader: Cell::new(None),
-            retain_while_awaiting_reader_closed: Cell::new(false),
             state: Cell::new(ReadableStreamState::Readable),
             stored_error: Cell::new(Value::UNDEFINED),
         }

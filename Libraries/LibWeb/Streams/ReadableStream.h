@@ -36,7 +36,6 @@ public:
 
     // https://streams.spec.whatwg.org/#readablestream-set-up-with-byte-reading-support
     void set_up_with_byte_reading_support(JS::Realm&, GC::Ptr<PullAlgorithm> = {}, GC::Ptr<CancelAlgorithm> = {}, double high_water_mark = 0);
-    void retain_while_awaiting_reader_closed();
 
     // Whether the stream's controller is a ReadableByteStreamController.
     bool is_readable_byte_stream() const;

@@ -106,7 +106,6 @@ public:
     // network.
     void resolve_service_worker_fetch(RefPtr<Fetch::Infrastructure::Response>);
     [[nodiscard]] bool is_service_worker_body(Engine::FetchByteChannel const& channel) const { return m_service_worker_body_channel.ptr() == &channel; }
-    [[nodiscard]] bool has_handed_over_service_worker_body() const { return m_fetch_ended && m_service_worker_body_channel; }
 
     // The network observation of the request the controller's fetch params were created with.
     [[nodiscard]] RefPtr<NetworkObservation> const& network_observation() const { return m_network_observation; }

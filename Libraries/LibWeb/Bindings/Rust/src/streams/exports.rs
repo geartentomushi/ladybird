@@ -53,14 +53,6 @@ pub extern "C" fn web_rust_readable_stream_create(vm: &Vm, realm: Gc<Realm>) -> 
     cell_into_abi(allocate(vm, |_| ReadableStream::new(realm)))
 }
 
-#[unsafe(no_mangle)]
-pub extern "C" fn web_rust_readable_stream_retain_while_awaiting_reader_closed(stream: &InterfaceCell) {
-    stream
-        .object::<ReadableStream>()
-        .retain_while_awaiting_reader_closed
-        .set(true);
-}
-
 /// Sets the stream up with byte reading support, https://streams.spec.whatwg.org/#readablestream-set-up-with-byte-reading-support,
 /// given the pullAlgorithm and the cancelAlgorithm that C++ gives, if any.
 #[unsafe(no_mangle)]

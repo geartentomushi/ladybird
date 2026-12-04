@@ -105,7 +105,7 @@ void EnvironmentSettingsObject::visit_edges(Cell::Visitor& visitor)
         auto controller = fetch_record.fetch_controller();
         if (fetch_record.request().done())
             continue;
-        if (controller && (!controller->control_block().is_ongoing() || controller->has_handed_over_service_worker_body()))
+        if (controller && !controller->control_block().is_ongoing())
             continue;
         visitor.visit(fetch_record);
     }
