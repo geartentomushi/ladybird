@@ -127,6 +127,15 @@ pub struct SlidingEdge<'a> {
 }
 
 impl SlidingEdge<'_> {
+    pub fn inline_upper_bound(&self) -> f64 {
+        let [a, b] = [self.piece.first.x, self.piece.last.x];
+        if self.right_edge {
+            (a.max(b) + self.margin).min(self.clip[1])
+        } else {
+            -(a.min(b) - self.margin).max(self.clip[0])
+        }
+    }
+
     pub fn events(&self) -> [f64; 4] {
         let (low, high) = self.piece.y_range();
         [
@@ -248,7 +257,11 @@ fn participates_in_sliding_edges(piece: &Piece, margin: f64) -> bool {
     !piece.margin_dominated && (margin != 0.0 || piece.first.y != piece.last.y)
 }
 
-fn pieces_share_sliding_span(pieces: &[Piece], margin: f64) -> bool {
+fn can_sweep_sliding_edges(pieces: &[Piece], margin: f64) -> bool {
+    const MAX_SLIDING_PIECES: usize = 32;
+    if pieces.len() > MAX_SLIDING_PIECES {
+        return false;
+    }
     let spans = || {
         pieces
             .iter()
@@ -270,7 +283,7 @@ pub struct PathProjection {
     control_inline: [f64; 2],
     fill_rule: WindingRule,
     margin: f64,
-    has_common_sliding_span: bool,
+    can_sweep_sliding_edges: bool,
 }
 
 impl PathProjection {
@@ -392,7 +405,7 @@ impl PathProjection {
         pieces.sort_unstable_by(|a, b| a.y_range().0.total_cmp(&b.y_range().0));
         Self::index_piece_ranges(&mut pieces);
         // A common span bounds the number of sweep events, even with many overlapping pieces.
-        let has_common_sliding_span = pieces_share_sliding_span(&pieces, margin);
+        let can_sweep_sliding_edges = can_sweep_sliding_edges(&pieces, margin);
         Some(Self {
             pieces,
             boundaries,
@@ -400,7 +413,7 @@ impl PathProjection {
             control_inline,
             fill_rule,
             margin,
-            has_common_sliding_span,
+            can_sweep_sliding_edges,
         })
     }
 
@@ -425,7 +438,7 @@ impl PathProjection {
         } else {
             self.control_inline
         };
-        if !self.has_common_sliding_span || clip[0] > left || right > clip[1] {
+        if !self.can_sweep_sliding_edges || clip[0] > left || right > clip[1] {
             return None;
         }
         let [start, end] = band;
@@ -456,10 +469,12 @@ impl PathProjection {
                 });
             },
         );
-        edges
-            .iter()
-            .any(|edge| edge.piece.first.y != edge.piece.last.y)
-            .then_some(edges)
+        if !edges.iter().any(|edge| edge.piece.first.y != edge.piece.last.y) {
+            return None;
+        }
+        // The block index excludes non-overlapping pieces before ordering the remaining edges by reach.
+        edges.sort_unstable_by(|a, b| b.inline_upper_bound().total_cmp(&a.inline_upper_bound()));
+        Some(edges)
     }
 
     fn index_piece_ranges(pieces: &mut [Piece]) {
@@ -738,6 +753,23 @@ mod tests {
         let projection = PathProjection::new(&path, WindingRule::Nonzero, 0.0, 100.0).unwrap();
         assert!(projection.sliding_edges(clip, clip, [0.0, 5.0], 1.0, true).is_none());
         assert!(projection.sliding_edges(clip, clip, [0.0, 100.0], 1.0, true).is_none());
+    }
+
+    #[test]
+    fn common_span_projection_with_many_edges_is_ineligible() {
+        let mut path = Path::new();
+        for stripe in 0..9 {
+            let x = (stripe * 2) as f32;
+            path.move_to(FloatPoint { x, y: 0.0 });
+            path.line_to(FloatPoint { x: x + 1.0, y: 0.0 });
+            path.line_to(FloatPoint { x: x + 1.0, y: 100.0 });
+            path.line_to(FloatPoint { x, y: 100.0 });
+            path.close();
+        }
+        let clip = [0.0, 100.0];
+        let projection = PathProjection::new(&path, WindingRule::Nonzero, 0.0, 100.0).unwrap();
+        assert!(projection.sliding_edges(clip, clip, clip, 1.0, true).is_none());
+        assert_eq!(projection.inline_edges(0.0, 100.0, 1.0, 2.0), Some((0.0, 17.0)));
     }
 
     #[test]

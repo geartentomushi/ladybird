@@ -62,13 +62,19 @@ impl SlidingFloatEdges<'_> {
         let first = (first - self.block_origin).to_double();
         let at = (at - self.block_origin).to_double();
         for edge in &self.edges {
-            if let Some(value) = edge.at(at) {
+            let upper = CssPixels::nearest_value_for(edge.inline_upper_bound()) + self.inline_shift;
+            if upper < (*decreasing).min(*increasing) {
+                break;
+            }
+            let target = if edge.increasing(first) {
+                &mut *increasing
+            } else {
+                &mut *decreasing
+            };
+            if upper >= *target
+                && let Some(value) = edge.at(at)
+            {
                 let intrusion = CssPixels::nearest_value_for(value) + self.inline_shift;
-                let target = if edge.increasing(first) {
-                    &mut *increasing
-                } else {
-                    &mut *decreasing
-                };
                 *target = (*target).max(intrusion);
             }
         }

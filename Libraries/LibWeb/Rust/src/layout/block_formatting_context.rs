@@ -3071,8 +3071,8 @@ impl<'pass> BlockFormattingContext<'pass> {
         if has_gradient {
             return None;
         }
-        // Leave inline-clipped or staggered paths, overlapping floats on the same side, and opposing rounded intrusions
-        // (including the near-cancel shape-margin case) to the original retry.
+        // Leave inline-clipped, staggered, or over-budget paths, overlapping floats on the same side,
+        // and opposing rounded intrusions (including the near-cancel shape-margin case) to the original retry.
         let floats = self.floats.borrow();
         let mut shapes = [None, None];
         for index in bands.contour_float_indices_after(first, self.margin_states.borrow().len() == 1) {
