@@ -549,6 +549,11 @@ Status tags:
 
 ## Testing, Tooling & Linters
 
+### Compare against the previous fork nightly *(Active)*
+- **Issue**: Nightly comparisons kept using the first baseline, and WPT regression candidates could not rerun on its browser.
+- **Why it existed**: Baseline lookup excluded completed nightlies that reported regressions, and the old baseline no longer had a retained browser runtime.
+- **Fix**: Compare with the latest earlier completed nightly that retains both the summary and browser runtime, regardless of whether it reported regressions.
+
 ### Confirm fork nightly WPT regressions on rerun *(Active)*
 - **Issue**: A nightly flagged 44 WPT regressions that did not reliably reproduce.
 - **Why it existed**: Comparing one run per browser confused browser regressions with flaky tests and shard-dependent failures.
