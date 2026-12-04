@@ -1400,7 +1400,7 @@ NonnullRefPtr<PendingResponse> http_fetch(Infrastructure::FetchParams const& fet
                 //     fetch's engine record keeps for the handover.
                 // AD-HOC: Only a navigation takes the redirect over, and only its fetch holds a lease on the response's
                 //         body. A script's fetch of a request in "navigate" mode, as a service worker does with
-                //         fetch(event.request), gets an opaque-redirect filtered response as other browsers and WPT have it.
+                //         fetch(event.request), gets an opaque-redirect filtered response, as in Chrome and Firefox.
                 if (request->mode() == Infrastructure::Request::Mode::Navigate && fetch_params->has_response_body_transfer_lease()) {
                     // AD-HOC: The WebDriver BiDi response completed steps run here for a navigation's redirect, before
                     //         main fetch hands it over, as only a navigation's final response reports them later.
