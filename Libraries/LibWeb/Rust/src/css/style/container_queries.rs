@@ -371,6 +371,32 @@ impl RetainedState {
         ])
     }
 
+    pub(super) fn svg_viewport_unit_bases(
+        &self,
+        records: &impl ContainerRecords,
+        bases: ContainerUnitBases,
+    ) -> ContainerUnitBases {
+        ContainerUnitBases(bases.0.map(|mut basis| {
+            if let Some(node) = basis.container {
+                basis.basis /= self.svg_css_box_zoom(records, node);
+            }
+            basis
+        }))
+    }
+
+    fn svg_css_box_zoom(&self, records: &impl ContainerRecords, node: StyleNodeID) -> f64 {
+        let facts = self.projection.adjustment_facts(node);
+        if facts & bridge::element_adjustment_fact::IS_SVG_CONTAINER == 0
+            || facts & bridge::element_adjustment_fact::FORCE_POSITION_STATIC != 0
+        {
+            return 1.0;
+        }
+        records
+            .query_row(node)
+            .and_then(|row| records.record_view(node, row))
+            .map_or(1.0, |view| f64::from(view.payloads.inherited_values().effective_zoom()))
+    }
+
     /// Keep for the host what container-relative units of `unit_mask` read of the subject's
     /// containers, for a subject whose inline axis is or is not the horizontal one.
     pub(super) fn note_container_unit_reads_for_host(
@@ -665,7 +691,7 @@ impl RetainedState {
                     .map_or(1.0, |view| {
                         layout_zoom(node, f64::from(view.payloads.inherited_values().effective_zoom()))
                     });
-                basis.basis / zoom
+                basis.basis / (zoom * self.svg_css_box_zoom(records, node))
             };
             let [width_basis, height_basis] = bases.width_and_height();
             let size_length = crate::css::style_compute::FfiLengthResolutionContext {
