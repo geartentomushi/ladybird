@@ -261,6 +261,14 @@ void WorkerAgentParent::handle_fetch_of_dedicated_worker(WorkerAgentOwnerToken o
     auto& parent = *entry->value;
 
     if (is_worker_script_fetch) {
+        // NB: Only the worker's own script, which is same origin with its owner, gets a reserved client. Later fetches
+        //     of the same kind, such as a module worker's imports, have none, so they go on to the network.
+        if (parent.m_has_fetched_dedicated_worker_script || !request->current_url().origin().is_same_origin(parent.m_outside_settings->origin())) {
+            reply(parent.m_dedicated_worker_service_worker, nullptr);
+            return;
+        }
+        parent.m_has_fetched_dedicated_worker_script = true;
+
         // NB: The client of a worker's script fetch is the worker's outside settings.
         client_id = parent.m_outside_settings->id.to_string();
         parent.m_dedicated_worker_service_worker = nullptr;

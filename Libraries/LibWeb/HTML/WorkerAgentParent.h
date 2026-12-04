@@ -102,6 +102,7 @@ private:
     HashMap<u64, GC::Ref<GC::Function<void(RefPtr<Fetch::Infrastructure::Response>)>>> m_pending_service_worker_fetch_events;
     u64 m_next_service_worker_fetch_event_id { 1 };
     RefPtr<ServiceWorker::ServiceWorkerRecord> m_dedicated_worker_service_worker;
+    bool m_has_fetched_dedicated_worker_script { false };
     HashMap<u64, DedicatedWorkerFetchReply> m_pending_dedicated_worker_fetches;
     u64 m_next_dedicated_worker_fetch_id { 1 };
 };
