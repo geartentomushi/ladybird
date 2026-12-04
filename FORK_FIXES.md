@@ -124,7 +124,6 @@ Status tags:
 - **Why it existed**: The signal on the request the worker received was not connected to the page's fetch.
 - **Fix**: Send cancellation and its reason to the worker so forwarding the same request honors the page's abort.
 
-### [PR #TBD](https://github.com/geartentomushi/ladybird/pull/TBD) — Send page and iframe navigations to the service worker as `FetchEvent` *(Awaiting Ben's decision)*
 ### [PR #125](https://github.com/geartentomushi/ladybird/pull/125) — Send page and iframe navigations to the service worker as `FetchEvent` *(Awaiting Ben's decision)*
 - **Issue**: A service worker only saw a page's subresource requests. Navigating a page or iframe inside its scope (an offline page, an app shell, a redirect) never reached the worker's `fetch` handler.
 - **Why it existed**: The "handle fetch" step was only run for subresource requests. Also, the browser process refused any navigation response that the page's own process produced, because only the network was allowed to produce one.
