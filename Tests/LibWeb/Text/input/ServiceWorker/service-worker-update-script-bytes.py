@@ -22,6 +22,8 @@ def main(request, response):
     if request.GET.first(b"type") == b"module" and b"dependency" not in request.GET:
         return b'import "./service-worker-update-script-bytes.py?token=' + token + b'&type=module&dependency";'
     script_type = request.GET.first(b"type")
+    if script_type == b"module" and b"dependency" in request.GET:
+        response.headers.set(b"Cache-Control", b"max-age=3600")
     if script_type in (b"classic import CSP", b"classic import COEP"):
         if b"dependency" not in request.GET:
             dependency_url = b"./service-worker-update-script-bytes.py"

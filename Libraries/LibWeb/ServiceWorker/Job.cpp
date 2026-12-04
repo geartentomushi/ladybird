@@ -712,12 +712,8 @@ static void update(JS::VM& vm, GC::Ref<Job> job)
         //  - job’s update via cache mode is not "all".
         //  - job’s force bypass cache flag is set.
         //  - newestWorker is not null and registration is stale.
-        auto const bypass_cache = top_level == HTML::TopLevelModule::Yes
-            ? job->update_via_cache != ServiceWorkerUpdateViaCache::All
-            : job->update_via_cache == ServiceWorkerUpdateViaCache::None;
-        if (bypass_cache || state->force_bypass_cache()) {
+        if (job->update_via_cache != ServiceWorkerUpdateViaCache::All || state->force_bypass_cache())
             request->set_cache_mode(HTTP::CacheMode::NoCache);
-        }
 
         // 3. Set request’s service-workers mode to "none".
         request->set_service_workers_mode(Fetch::Infrastructure::Request::ServiceWorkersMode::None);
