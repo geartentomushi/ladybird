@@ -154,6 +154,11 @@ Status tags:
 - **Fix**: Carry an interrupted block's continuation with its inline item position once its line is kept. Resolve mask coverage from the child fragment in the same column.
 - **Verification**: In `multicol-unbreakable-own-line-root`, Chrome and Firefox both place two blocks in each of three columns, while the old Ladybird expectation put all six blocks in one column. The new expectation uses the three-column placement. The remaining masked raster mismatch in `mask-image-ib-split-2.html` is separate: with masks disabled, the test and reference render identically.
 
+### Fragment empty fixed-height blocks with CSS image masks *(Active; PR pending)*
+- **Issue**: An empty, fixed-height block overflowed its column when given a CSS image mask; the same unmasked block continued in the next column.
+- **Why it existed**: Layout prevented breaks after the contents of any block with an image mask, even if it had no contents.
+- **Fix**: Allow an empty masked block to use the existing continuation for remaining box height. The mask still uses the union of its fragment border boxes.
+
 ### Trim trailing spaces across inline borders *(Active; PR pending)*
 - **Issue**: A collapsible space before an inline border could remain at the end of a line.
 - **Why it existed**: Edge-only fragments without a bidi position stopped the trailing-whitespace scan.

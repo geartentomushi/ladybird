@@ -1,0 +1,7 @@
+Viewport <#document> at [0,0] [0+0+0 800 0+0+0] [0+0+0 600 0+0+0] [BFC] children: not-inline
+  BlockContainer <html> at [0,0] [0+0+0 800 0+0+0] [0+0+0 60 0+0+0] [BFC] children: not-inline
+    BlockContainer <body> at [0,0] [0+0+0 800 0+0+0] [0+0+0 60 0+0+0] children: not-inline
+      BlockContainer <div.columns> at [0,0] [0+0+0 210 0+0+590] [0+0+0 30 0+0+0] [BFC] children: not-inline
+        BlockContainer <div.child> at [0,0] [0+0+0 100 0+0+0] [0+0+0 30 0+0+0] fragment at [110,0] [100 20] children: not-inline
+      BlockContainer <div.columns> at [0,30] [0+0+0 210 0+0+590] [0+0+0 30 0+0+0] [BFC] children: not-inline
+        BlockContainer <div.child.masked> at [0,30] [0+0+0 100 0+0+0] [0+0+0 30 0+0+0] fragment at [110,30] [100 20] children: not-inline

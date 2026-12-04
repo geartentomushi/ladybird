@@ -57,9 +57,10 @@ pub(crate) fn used_column_gap(style: StyleValues<'_>, percentage_basis: CssPixel
 
 pub(crate) const MAXIMUM_COLUMN_COUNT: usize = 1000;
 
-pub(crate) fn effects_need_unbroken_box(style: ComputedValuesView<'_>) -> bool {
+pub(crate) fn effects_need_unbroken_box(style: ComputedValuesView<'_>, has_children: bool) -> bool {
     crate::painting::style_queries::clip_path_has_value(style.mask())
-        || crate::painting::style_queries::has_css_mask_image(style.mask())
+        || crate::painting::style_queries::mask_border_has_image(style.mask())
+        || (has_children && crate::painting::style_queries::mask_layers_have_image(style.mask()))
         || style.effects().backdrop_filter.operations.length != 0
 }
 
