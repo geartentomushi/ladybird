@@ -74,10 +74,12 @@ pub(crate) fn for_each_interrupting_block_rect(
     root: NodeSlotId,
     side: &CommittedSideData,
     inline: NodeSlotId,
-    mut visit: impl FnMut(CssPixelRect),
+    separate_fragmented_children: bool,
+    mut visit: impl FnMut(Option<NodeSlotId>, CssPixelRect),
 ) {
     let mut run = None;
     let mut root_fragment = None;
+    let mut fragmented_child = None;
     let multicol = paintable_geometry::committed_multicol_layout_data(arena, root);
     for &index in side.inline_box_piece_indices(inline) {
         let piece = &side.inline_box_pieces()[index as usize];
@@ -87,11 +89,16 @@ pub(crate) fn for_each_interrupting_block_rect(
                 .as_ref()
                 .and_then(|data| data.column_offset_for_line(piece.line_index));
             let fragmentainer = (line.box_fragment, column_inline_offset);
-            if root_fragment != Some(fragmentainer) {
+            let child = fragment.layout_node;
+            let fragmented = (separate_fragmented_children
+                && !arena.committed_side_data(child).box_fragments().is_empty())
+            .then_some(child);
+            if root_fragment != Some(fragmentainer) || fragmented_child != fragmented {
                 if let Some(rect) = run.take() {
-                    visit(rect);
+                    visit(fragmented_child, rect);
                 }
                 root_fragment = Some(fragmentainer);
+                fragmented_child = fragmented;
             }
             let Some(child_fragment) = interrupting_child_fragment_index(
                 arena,
@@ -144,11 +151,11 @@ pub(crate) fn for_each_interrupting_block_rect(
             && !CssPixelRect::from(piece.border_box_rect).is_empty()
             && let Some(rect) = run.take()
         {
-            visit(rect);
+            visit(fragmented_child, rect);
         }
     }
     if let Some(rect) = run {
-        visit(rect);
+        visit(fragmented_child, rect);
     }
 }
 

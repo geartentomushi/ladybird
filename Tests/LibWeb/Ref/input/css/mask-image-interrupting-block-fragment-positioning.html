@@ -7,8 +7,12 @@ body { margin: 0; }
 .repeat { mask: linear-gradient(to right, black 8px, transparent 8px) 0 0 / 24px 100%; }
 .end { mask: linear-gradient(black, black) right bottom / 30px 35px no-repeat; }
 .clone { box-decoration-break: clone; mask-position: right top; mask-size: 30px 100%; }
+.separate { width: 100px; font: 16px/20px sans-serif; color: transparent; }
+.separate .masked { mask: linear-gradient(black, black) top left / 100px 20px no-repeat; }
+.separate .child { height: 20px; }
 </style>
 <div class="columns"><span class="repeat"><span class="child"></span></span></div>
 <div class="columns"><span class="end"><span class="child"></span></span></div>
 <div class="columns"><span class="end clone"><span class="child"></span></span></div>
 <div class="columns"><span><span class="child"></span></span></div>
+<div class="separate"><span class="masked"><span class="child"></span>text<span class="child"></span></span></div>

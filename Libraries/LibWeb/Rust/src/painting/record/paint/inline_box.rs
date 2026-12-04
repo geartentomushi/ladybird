@@ -4,6 +4,8 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
+use std::collections::HashMap;
+
 use crate::painting::paint_read::{GeometryRead, PaintRead};
 use crate::painting::record::trace::Observer;
 
@@ -104,24 +106,20 @@ pub(crate) fn paint_mask_layers<O: Observer>(recorder: &mut PaintRecorder<'_, O>
         };
         paint_piece_mask(recorder, rect, radii, edges, piece_rect);
     }
-    let mut bands = smallvec::SmallVec::<[CssPixelRect; 1]>::new();
-    for_each_interrupting_block_rect(source, root, &side, paintable, |rect| bands.push(rect));
-    let positioning_area = if slice {
-        bands.iter().copied().reduce(|mut area, rect| {
-            area.unite(rect);
-            area
-        })
-    } else {
-        None
-    };
-    for band in bands {
-        paint_piece_mask(
-            recorder,
-            positioning_area.unwrap_or(band),
-            Default::default(),
-            Default::default(),
-            band,
-        );
+    let mut bands = smallvec::SmallVec::<[(Option<NodeSlotId>, CssPixelRect); 1]>::new();
+    let mut positioning_areas = HashMap::<NodeSlotId, CssPixelRect>::new();
+    for_each_interrupting_block_rect(source, root, &side, paintable, slice, |child, rect| {
+        bands.push((child, rect));
+        if let Some(child) = child {
+            positioning_areas
+                .entry(child)
+                .and_modify(|area| area.unite(rect))
+                .or_insert(rect);
+        }
+    });
+    for (child, band) in bands {
+        let positioning_area = child.map_or(band, |child| positioning_areas[&child]);
+        paint_piece_mask(recorder, positioning_area, Default::default(), Default::default(), band);
     }
 }
 
