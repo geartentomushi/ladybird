@@ -104,7 +104,7 @@ Status tags:
 - **Why it existed**: Ladybird buffered the whole body before sending the response to the page.
 - **Fix**: Send the response headers first and stream the body as the page reads it. Report bad chunks as read errors and tell the worker when the page cancels or aborts.
 
-### Follow redirects returned by service workers *(Active; PR pending)*
+### [PR #140](https://github.com/geartentomushi/ladybird/pull/140) — Follow redirects returned by service workers *(Active)*
 - **Issue**: A page following a redirect from a service worker could loop until its fetch failed.
 - **Why it existed**: Each redirected request still showed the service worker the original address.
 - **Fix**: Give the service worker the address of each new hop, while keeping the full redirect history for the page's fetch.
