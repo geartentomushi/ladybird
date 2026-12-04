@@ -1,12 +1,15 @@
 <!DOCTYPE html>
 <script src="../include.js"></script>
 <div style="zoom: 2; line-height: 10px">
-    <svg style="width: 5lh; height: 20px"></svg>
+    <svg style="width: 5lh; height: 20px"><text id="child">x</text></svg>
     <svg style="width: 5lh; height: 20px; line-height: 10px"></svg>
+    <svg id="hidden" style="display: none"></svg>
 </div>
 <script>
     test(() => {
-        for (const svg of document.querySelectorAll("svg"))
-            println(svg.getBoundingClientRect().width);
+        for (const svg of document.querySelectorAll("svg:not(#hidden)"))
+            println(`${svg.getBoundingClientRect().width}: ${getComputedStyle(svg).lineHeight}`);
+        println(getComputedStyle(document.getElementById("child")).lineHeight);
+        println(getComputedStyle(document.getElementById("hidden")).lineHeight);
     });
 </script>
