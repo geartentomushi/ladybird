@@ -164,6 +164,11 @@ Status tags:
 - **Fix**: Carry an interrupted block's continuation with its inline item position once its line is kept. Resolve mask coverage from the child fragment in the same column.
 - **Verification**: In `multicol-unbreakable-own-line-root`, Chrome and Firefox both place two blocks in each of three columns, while the old Ladybird expectation put all six blocks in one column. The new expectation uses the three-column placement. The remaining masked raster mismatch in `mask-image-ib-split-2.html` is separate: with masks disabled, the test and reference render identically.
 
+### Preserve mask positioning across interrupting block fragments *(Active; PR pending)*
+- **Issue**: A sliced mask on a block-in-inline restarted its tiles and resolved its position independently in each column.
+- **Why it existed**: Each interrupting mask band's clip also served as its positioning area.
+- **Fix**: Position sliced masks against the union of the bands and clip painting to each band. Cloned masks still position independently per band.
+
 ### Fragment empty fixed-height blocks with CSS image masks *(Active; PR pending)*
 - **Issue**: An empty, fixed-height block overflowed its column when given a CSS image mask; the same unmasked block continued in the next column.
 - **Why it existed**: Layout prevented breaks after the contents of any block with an image mask, even if it had no contents.

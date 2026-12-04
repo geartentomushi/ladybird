@@ -104,9 +104,25 @@ pub(crate) fn paint_mask_layers<O: Observer>(recorder: &mut PaintRecorder<'_, O>
         };
         paint_piece_mask(recorder, rect, radii, edges, piece_rect);
     }
-    for_each_interrupting_block_rect(source, root, &side, paintable, |rect| {
-        paint_piece_mask(recorder, rect, Default::default(), Default::default(), rect);
-    });
+    let mut bands = smallvec::SmallVec::<[CssPixelRect; 1]>::new();
+    for_each_interrupting_block_rect(source, root, &side, paintable, |rect| bands.push(rect));
+    let positioning_area = if slice {
+        bands.iter().copied().reduce(|mut area, rect| {
+            area.unite(rect);
+            area
+        })
+    } else {
+        None
+    };
+    for band in bands {
+        paint_piece_mask(
+            recorder,
+            positioning_area.unwrap_or(band),
+            Default::default(),
+            Default::default(),
+            band,
+        );
+    }
 }
 
 pub(crate) fn paint<O: Observer>(recorder: &mut PaintRecorder<'_, O>, paintable: NodeSlotId, phase: PaintPhase) {

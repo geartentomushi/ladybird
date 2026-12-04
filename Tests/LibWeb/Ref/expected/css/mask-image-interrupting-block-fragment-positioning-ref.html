@@ -1,0 +1,18 @@
+<!DOCTYPE html>
+<style>
+body { margin: 0; }
+.row { position: relative; width: 210px; height: 40px; }
+.first, .second { position: absolute; top: 0; width: 100px; background: green; }
+.first { left: 0; height: 40px; }
+.second { left: 110px; height: 10px; }
+.repeat div { background: linear-gradient(to right, green 8px, transparent 8px) 0 0 / 24px 100%; }
+.repeat .second { background-position-x: -110px; }
+.end .second { top: 5px; left: 180px; width: 30px; height: 5px; }
+.clone .first { left: 70px; }
+.clone .second { left: 180px; }
+.clone div { width: 30px; }
+</style>
+<div class="row repeat"><div class="first"></div><div class="second"></div></div>
+<div class="row end"><div class="second"></div></div>
+<div class="row clone"><div class="first"></div><div class="second"></div></div>
+<div class="row"><div class="first"></div><div class="second"></div></div>
