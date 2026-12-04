@@ -556,6 +556,16 @@ impl ContextState {
     pub fn note_page_let_wheel_gesture_through(&mut self, gesture_id: u64) {
         self.wheel_gesture_routing.note_page_let_gesture_through(gesture_id);
     }
+    pub fn wheel_event_listener_state_generation(&self) -> u64 {
+        self.wheel_gesture_routing.wheel_event_listener_state_generation()
+    }
+    pub fn wheel_gesture_needs_dispatch_after_replay(&self) -> bool {
+        self.wheel_gesture_routing.wheel_gesture_needs_dispatch_after_replay()
+    }
+    pub fn set_wheel_gesture_needs_dispatch_after_replay(&mut self, gesture_id: u64, needs_dispatch: bool) {
+        self.wheel_gesture_routing
+            .set_wheel_gesture_needs_dispatch_after_replay(gesture_id, needs_dispatch);
+    }
     pub fn forget_page_let_wheel_gesture_through(&mut self, gesture_id: u64) {
         self.wheel_gesture_routing.forget_page_let_gesture_through(gesture_id);
     }

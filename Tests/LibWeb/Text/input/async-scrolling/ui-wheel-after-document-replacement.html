@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<script src="../HTML/frame-in-flight/frame-in-flight.js"></script>
+<style>body { margin: 0; height: 3000px; }</style>
+<a href="?replacement">Navigate</a>
+<script>
+    promiseTest(async () => {
+        if (!location.search) {
+            await twoFramesLanded();
+            await internals.wheelThroughUIProcess(100, 75, 0, 50, true, "ongoing");
+            internals.setManualRenderingOpportunities(true);
+            document.querySelector("a").click();
+            await new Promise(() => {});
+            return;
+        }
+        try {
+            let cancelable;
+            addEventListener("wheel", event => cancelable = event.cancelable, { once: true, passive: true });
+            let handled = false;
+            internals.wheelThroughUIProcess(100, 75, 0, 50, true, "ongoing").then(() => handled = true);
+            while (!handled) {
+                internals.injectRenderingOpportunity(performance.now());
+                await nextTask();
+            }
+            println(`scrollY in the replacement document: ${scrollY}`);
+            println(`wheel event was cancelable: ${cancelable}`);
+        } finally {
+            internals.setManualRenderingOpportunities(false);
+        }
+    });
+</script>

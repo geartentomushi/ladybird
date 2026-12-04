@@ -1496,9 +1496,11 @@ Optional<UniqueNodeID> LocalNavigable::active_document_id() const
 
 void LocalNavigable::set_active_document(GC::Ptr<DOM::Document> document)
 {
-    if (is_top_level_traversable() && m_active_document != document)
+    auto const changes_document = m_active_document != document;
+    if (is_top_level_traversable() && changes_document)
         page().invalidate_compositor_keyboard_scroll_state();
-    if (m_active_document && m_active_document != document) {
+    auto const replaces_document = m_active_document && m_active_document != document;
+    if (replaces_document) {
         // The outgoing document's frame in flight reaches the compositor before any of the new one's.
         (void)presenter();
         // The pending post-scroll hover refresh and scrollend settlement belong to the outgoing document; drop them.
@@ -1512,8 +1514,11 @@ void LocalNavigable::set_active_document(GC::Ptr<DOM::Document> document)
     }
     m_active_document = document;
     DOM::Document::invalidate_full_activity();
-    if (document)
+    if (document) {
         document->set_navigable(this);
+        if (changes_document)
+            page().invalidate_compositor_wheel_event_listener_state(*document);
+    }
     update_force_dark_for_active_document();
     set_needs_to_record_display_list();
 
@@ -7193,6 +7198,7 @@ void LocalNavigable::finish_recording_in_flight(RecordingInFlight& in_flight, La
         return Web::EventHandler::FramePlacement::Unchanged;
     }();
     event_handler().note_frame_landed(frame_placement);
+    event_handler().retry_wheel_steps_waiting_for_first_frame();
 }
 
 void LocalNavigable::record_rendering_invalidation()

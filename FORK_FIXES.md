@@ -128,6 +128,11 @@ Status tags:
 - **Why it existed**: The fragment parser trimmed whitespace where the SVG grammar does not allow it.
 - **Fix**: Match the fragment syntax without trimming, while still allowing whitespace in parameters where their own rules permit it.
 
+### Keep the first wheel scroll after navigation *(Active; PR pending)*
+- **Issue**: A wheel gesture immediately after navigation could dispatch a wheel event without scrolling the newly loaded page.
+- **Why it existed**: The active document changed before its first display list reached the compositor, whose scroll tree still described the previous document.
+- **Fix**: Invalidate asynchronous wheel routing when the new document becomes active, even if the old one has already unloaded. Retry the uncanceled wheel default action once the new frame is published, including when cached fonts defer the first paint.
+
 ### Balance paragraphs that fit within a line clamp *(Active; PR pending)*
 - **Issue**: A paragraph that fit within its line clamp still skipped `text-wrap: balance`, even when the clamp did not hide text or add an ellipsis.
 - **Why it existed**: Line-break optimization was disabled whenever a clamp was active.

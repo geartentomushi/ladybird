@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<meta name="variant" content="?within-iframe">
+<meta name="variant" content="?to-parent">
+<script src="../include.js"></script>
+<script src="../HTML/frame-in-flight/frame-in-flight.js"></script>
+<style>
+    body { margin: 0; height: 1000px; }
+    iframe { display: block; border: 0; width: 400px; height: 220px; }
+</style>
+<script>
+    promiseTest(async () => {
+        const retargetToParent = location.search === "?to-parent";
+        const frame = document.createElement("iframe");
+        const loaded = () => new Promise(resolve => frame.addEventListener("load", resolve, { once: true }));
+        const oldLoaded = loaded();
+        frame.srcdoc = "<body style='height: 1000px'>Old document</body>";
+        document.body.append(frame);
+        await oldLoaded;
+        await twoFramesLanded();
+
+        internals.setManualRenderingOpportunities(true);
+        const newLoaded = loaded();
+        frame.srcdoc = `
+            <!DOCTYPE html>
+            <style>
+                @font-face { font-family: Probe; src: url("../../../Assets/NotoSansEthiopic.woff2"); font-display: swap; }
+                body.use-font { font-family: Probe, monospace; }
+                .panel { position: absolute; top: 0; width: 160px; height: 160px; overflow: auto; }
+                #first { left: 0; }
+                #second { left: 180px; }
+                .content { height: 800px; padding-top: 60px; }
+                #target { display: block; height: 35px; }
+            </style>
+            <div id="first" class="panel"><div class="content"><span id="target">ሀሀሀሀ</span></div></div>
+            <div id="second" class="panel"><div class="content"></div></div>`;
+        await newLoaded;
+        const child = frame.contentDocument;
+        const first = child.querySelector("#first");
+        const second = child.querySelector("#second");
+        const target = child.querySelector("#target");
+        let firstScrollends = 0;
+        first.addEventListener("scrollend", () => ++firstScrollends);
+        target.addEventListener("wheel", () => {
+            println(`frame published during first wheel: ${frame.contentWindow.internals.compositorScrollState().document === child}`);
+            child.body.className = "use-font";
+            child.body.offsetHeight;
+            println(`font status during first wheel: ${[...child.fonts][0].status}`);
+            target.addEventListener("wheel", event => {
+                println(`continuation was cancelable: ${event.cancelable}`);
+                (retargetToParent ? child.body : second.firstElementChild).append(target);
+            }, { once: true, passive: false });
+        }, { once: true, passive: true });
+        try {
+            internals.beginInputTrace();
+            // A discrete input event drains the queued wheel without publishing a frame.
+            const wheel = internals.wheelThroughUIProcess(100, 75, 0, 50, true, "ongoing");
+            internals.sendKeyThroughUIProcess("Escape");
+            await wheel;
+            println(`first wheel waited for a frame: ${internals.takeInputTrace().some(event => event.decision === "scroller-in-other-document")}`);
+        } finally {
+            internals.setManualRenderingOpportunities(false);
+        }
+        await child.fonts.ready;
+        await twoFramesLanded();
+        println(`scroll offsets after replay: ${first.scrollTop}, ${second.scrollTop}`);
+        await internals.wheelThroughUIProcess(100, 75, 0, 50, true, "ongoing");
+        println(`scroll offsets after continuation: ${first.scrollTop}, ${second.scrollTop}`);
+        await internals.wheelThroughUIProcess(100, 75, 0, 50, true, "ongoing");
+        println(`scroll offsets after third step: ${first.scrollTop}, ${second.scrollTop}`);
+        if (retargetToParent) {
+            println(`page scroll offset after retargeting: ${scrollY}`);
+            await internals.wheelThroughUIProcess(100, 75, 0, 0, true, "ended");
+            for (let i = 0; i < 3; ++i)
+                await animationFrame();
+            println(`first panel scrollend events: ${firstScrollends}`);
+        }
+    });
+</script>

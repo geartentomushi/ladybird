@@ -34,6 +34,10 @@ impl CompositorCore {
         operation_tracking: AsyncScrollOperationTracking,
         now: MonotonicTime,
     ) -> ContextUpdateResult {
+        // The page still targets its latched node, which a replay may have scrolled away from the pointer.
+        if context.borrow().wheel_gesture_needs_dispatch_after_replay() {
+            return ContextUpdateResult::declined(InputRoutingDecision::StaleWheelEventListeners);
+        }
         let gesture_id = context.borrow().wheel_gesture_id();
         let listener_context_id = context.borrow().wheel_event_listener_context().unwrap_or(context_id);
         let listener_context = if listener_context_id == context_id {
@@ -592,9 +596,13 @@ impl CompositorCore {
         }
 
         let gesture_id = let_through.wheel_gesture_mark.gesture_id;
+        let listeners_changed_since_dispatch = let_through
+            .listener_generation_when_dispatched
+            .is_some_and(|generation| generation != listener_context.borrow().wheel_event_listener_state_generation());
         // A step that moves along no axis goes to the page as no wheel event, so the page had no say in letting it through,
         // and it decides nothing for the steps after it.
-        if !let_through.delta_in_css_pixels.is_zero() {
+        let step_had_wheel_event = !let_through.delta_in_css_pixels.is_zero();
+        if !listeners_changed_since_dispatch && step_had_wheel_event {
             listener_context
                 .borrow_mut()
                 .note_page_let_wheel_gesture_through(gesture_id);
@@ -639,10 +647,16 @@ impl CompositorCore {
         }
         let routing_context = routing_context.unwrap();
         let routing_context_id = routing_context_id.unwrap();
+        let needs_dispatch_after_replay = routing_context.borrow().wheel_gesture_needs_dispatch_after_replay();
 
-        routing_context
-            .borrow_mut()
-            .set_wheel_event_listener_context(listener_context_id);
+        {
+            let mut routing_context = routing_context.borrow_mut();
+            routing_context.set_wheel_event_listener_context(listener_context_id);
+            if listeners_changed_since_dispatch || step_had_wheel_event {
+                routing_context
+                    .set_wheel_gesture_needs_dispatch_after_replay(gesture_id, listeners_changed_since_dispatch);
+            }
+        }
         // The end of a gesture lets go of the scroller it stretched.
         if step.scroll_gesture_phase == ScrollGesturePhase::Ended {
             routing_context.borrow_mut().end_wheel_gesture_stretch(now);
@@ -659,6 +673,19 @@ impl CompositorCore {
             {
                 routing_context.borrow_mut().forget_wheel_latch_of_gesture(gesture_id);
             }
+        }
+        if needs_dispatch_after_replay
+            && !scroll_chain.is_empty()
+            && routing_context.borrow().nested_context_of_wheel_latch() == Some(listener_context_id)
+            && listener_context
+                .borrow()
+                .wheel_latched_scroller()
+                .is_some_and(|scroller| !scroll_chain.contains(&scroller))
+        {
+            routing_context.borrow_mut().forget_wheel_latch_of_gesture(gesture_id);
+            let mut listener_context = listener_context.borrow_mut();
+            listener_context.forget_wheel_latch_of_gesture(gesture_id);
+            listener_context.request_rendering_update();
         }
 
         let has_latch = routing_context.borrow().has_wheel_latch_for_gesture(Some(gesture_id));
@@ -728,10 +755,12 @@ impl CompositorCore {
             .forget_page_let_wheel_gesture_through(gesture_id);
         // The listener scrolls by itself, so the next step of the gesture is routed afresh.
         if let Some(routing_context_id) = self.routing_context_of_wheel_gesture(listener_context_id, gesture_id) {
-            self.context_if_present(routing_context_id)
+            let mut routing_context = self
+                .context_if_present(routing_context_id)
                 .expect("routing context exists")
-                .borrow_mut()
-                .forget_wheel_latch_of_gesture(gesture_id);
+                .borrow_mut();
+            routing_context.set_wheel_gesture_needs_dispatch_after_replay(gesture_id, false);
+            routing_context.forget_wheel_latch_of_gesture(gesture_id);
         }
     }
 }

@@ -103,6 +103,7 @@ struct Gesture {
     id: u64,
     identity: WheelGestureIdentity,
     wheel_event_listener_context: Option<CompositorContextId>,
+    needs_dispatch_after_replay: bool,
     // Summed per axis, whatever the direction.
     delta_left_to_the_page: FloatPoint,
 }
@@ -149,6 +150,10 @@ impl WheelGestureRouting {
         self.routing_refusal = Some(InputRoutingDecision::StaleWheelEventListeners);
     }
 
+    pub fn wheel_event_listener_state_generation(&self) -> u64 {
+        self.wheel_event_listener_state_generation
+    }
+
     pub fn routing_refusal(&self) -> Option<InputRoutingDecision> {
         self.routing_refusal
     }
@@ -191,6 +196,7 @@ impl WheelGestureRouting {
                 id: self.id_allocator.allocate_wheel_gesture_id(),
                 identity: WheelGestureIdentity::started_by(position, phase, event.modifiers.0, now),
                 wheel_event_listener_context: None,
+                needs_dispatch_after_replay: false,
                 delta_left_to_the_page: FloatPoint::default(),
             });
             self.gesture_had_wheel_event_with_delta = false;
@@ -214,6 +220,20 @@ impl WheelGestureRouting {
     // same id, so a context nested in another one can tell the gestures of the containing context from its own.
     pub fn gesture_id(&self) -> Option<u64> {
         Some(self.gesture.as_ref()?.id)
+    }
+
+    pub fn wheel_gesture_needs_dispatch_after_replay(&self) -> bool {
+        self.gesture
+            .as_ref()
+            .is_some_and(|gesture| gesture.needs_dispatch_after_replay)
+    }
+
+    pub fn set_wheel_gesture_needs_dispatch_after_replay(&mut self, gesture_id: u64, needs_dispatch: bool) {
+        if let Some(gesture) = self.gesture.as_mut()
+            && gesture.id == gesture_id
+        {
+            gesture.needs_dispatch_after_replay = needs_dispatch;
+        }
     }
 
     // The context whose page dispatches the wheel events of the gesture: the innermost one under the pointer as the
