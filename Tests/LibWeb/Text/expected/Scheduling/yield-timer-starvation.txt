@@ -1,1 +1,2 @@
-timer ran before the yield chain completed: true
+continuations overtook the timer: true
+timer ran within the overtake limit: true
