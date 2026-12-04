@@ -10,9 +10,11 @@ body { margin: 0; }
 .separate { width: 100px; font: 16px/20px sans-serif; color: transparent; }
 .separate .masked { mask: linear-gradient(black, black) top left / 100px 20px no-repeat; }
 .separate .child { height: 20px; }
+.percentage { mask: linear-gradient(black 40%, transparent 40%) top left / 100% 50% no-repeat; }
 </style>
 <div class="columns"><span class="repeat"><span class="child"></span></span></div>
 <div class="columns"><span class="end"><span class="child"></span></span></div>
 <div class="columns"><span class="end clone"><span class="child"></span></span></div>
 <div class="columns"><span><span class="child"></span></span></div>
 <div class="separate"><span class="masked"><span class="child"></span>text<span class="child"></span></span></div>
+<div class="columns"><span class="percentage"><span class="child"></span></span></div>
