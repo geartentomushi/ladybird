@@ -1224,6 +1224,18 @@ pub(crate) struct FloatBand {
     pub(crate) right_intrusion: Option<CssPixels>,
 }
 
+fn first_true_in_retry_range(mut first: i32, mut last: i32, predicate: impl Fn(i32) -> bool) -> i32 {
+    while first < last {
+        let middle = first.midpoint(last).min(last - 1);
+        if predicate(middle) {
+            last = middle;
+        } else {
+            first = middle + 1;
+        }
+    }
+    first
+}
+
 impl FloatBand {
     /// The first band of a flow, which starts above every position in the flow and which no float touches until one is
     /// placed at its start.
@@ -3028,6 +3040,129 @@ impl<'pass> BlockFormattingContext<'pass> {
                     && shape.bounds.bottom() > start
                     && (shape.rounded_retry_boundaries().is_some() || shape.next_path_boundary_after(start).is_some())
             })
+    }
+
+    pub(super) fn sweep_path_retry(
+        &self,
+        rect: FfiCssPixelRect,
+        [first, last]: [CssPixels; 2],
+        height: CssPixels,
+        max_intrusion: CssPixels,
+        fits: impl Fn(CssPixels) -> bool,
+    ) -> Option<CssPixels> {
+        let bands = self.line_wrap_bands.borrow();
+        let bands = bands.as_ref()?;
+        if first >= bands.shaped_margin_box_block_end {
+            return None;
+        }
+        let last = last.min(bands.shaped_margin_box_block_end);
+        let end = last + height;
+        let ordinary = Self::merge_bands(&bands.bands, first, end);
+        if ordinary.left_intrusion.is_some() || ordinary.right_intrusion.is_some() {
+            return None;
+        }
+        let mut has_gradient = false;
+        bands.gradient_indices_in_band(
+            first,
+            end,
+            |scope| self.gradient_band_delta(scope),
+            |_, _| has_gradient = true,
+        );
+        if has_gradient {
+            return None;
+        }
+        // Leave clipped or staggered paths, overlapping floats on the same side, and opposing rounded intrusions
+        // (including the near-cancel shape-margin case) to the original retry.
+        let floats = self.floats.borrow();
+        let mut shapes = [None, None];
+        for index in bands.contour_float_indices_after(first, self.margin_states.borrow().len() == 1) {
+            let (side, shape) = self.positioned_contour(&floats[index]);
+            if shape.reaches_line(first, end) && shapes[usize::from(side == FloatSide::Right)].replace(shape).is_some()
+            {
+                return None;
+            }
+        }
+        if shapes.iter().all(Option::is_none) {
+            return None;
+        }
+        let projections = shapes
+            .iter()
+            .enumerate()
+            .filter_map(|(side, shape)| Some((side, shape.as_ref()?)))
+            .map(|(side, shape)| {
+                let on_left = side == 0;
+                let edge = if on_left { rect.x } else { rect.x + rect.width };
+                Some((side, shape.sliding_edges(edge, [first, end], height, on_left)?))
+            })
+            .collect::<Option<Vec<_>>>()?;
+        drop(floats);
+        let mut events = vec![first.raw_value(), last.raw_value().checked_add(1)?];
+        for (_, projection) in &projections {
+            projection.collect_events(first, last, &mut events);
+        }
+        events.sort_unstable();
+        for event in events.windows(2) {
+            let (lo, hi) = (event[0], event[1] - 1);
+            let edges = |at| {
+                let mut edges = [[CssPixels::default(); 2]; 2];
+                for (side, projection) in &projections {
+                    projection.include_edges(CssPixels::from_raw(lo), CssPixels::from_raw(at), &mut edges[*side]);
+                }
+                edges
+            };
+            let mut switches = [lo, hi + 1, hi + 1, hi + 1];
+            let first_edges = edges(lo);
+            let last_edges = if lo == hi { first_edges } else { edges(hi) };
+            // Each side is the max of its increasing and decreasing
+            // envelopes, which can exchange dominance at most once here.
+            for side in 0..2 {
+                if first_edges[side][1] >= first_edges[side][0] || last_edges[side][1] < last_edges[side][0] {
+                    continue;
+                }
+                let increasing_dominates = |at| {
+                    let [decreasing, increasing] = edges(at)[side];
+                    increasing >= decreasing
+                };
+                switches[1 + side] = first_true_in_retry_range(lo + 1, hi, increasing_dominates);
+            }
+            switches.sort_unstable();
+            for interval in switches.windows(2) {
+                let (start, end) = (interval[0], interval[1] - 1);
+                if start > end {
+                    continue;
+                }
+                let start_edges = if start == lo { first_edges } else { edges(start) };
+                let end_edges = if end == hi { last_edges } else { edges(end) };
+                let direction = |side| {
+                    let [decreasing, increasing]: [CssPixels; 2] = start_edges[side];
+                    let [end_decreasing, end_increasing]: [CssPixels; 2] = end_edges[side];
+                    let from = decreasing.max(increasing);
+                    let to = end_decreasing.max(end_increasing);
+                    from.cmp(&to)
+                };
+                let available = |values: [[CssPixels; 2]; 2]| {
+                    let [left, right] = values.map(|[a, b]| a.max(b));
+                    left + right <= max_intrusion
+                };
+                let candidate = if available(start_edges) {
+                    start
+                } else if direction(0).is_lt() && direction(1).is_gt() || direction(0).is_gt() && direction(1).is_lt() {
+                    // Separately rounded opposing edges do not have a monotone sum.
+                    return None;
+                } else if available(end_edges) {
+                    first_true_in_retry_range(start + 1, end, |at| available(edges(at)))
+                } else {
+                    continue;
+                };
+                for at in candidate..=candidate.saturating_add(2).min(end) {
+                    let offset = CssPixels::from_raw(at);
+                    if fits(offset) {
+                        return Some(offset);
+                    }
+                }
+            }
+        }
+        None
     }
 
     fn next_band_block_start_after(bands: &[FloatBand], block_offset_in_root: CssPixels) -> Option<CssPixels> {

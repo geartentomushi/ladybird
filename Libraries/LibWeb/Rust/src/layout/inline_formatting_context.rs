@@ -2216,31 +2216,59 @@ impl<'context> InlineFormattingContext<'context> {
         width: CssPixels,
     ) -> Option<CssPixels> {
         let origin = self.content_box_position_in_bfc_root().y;
-        if !self
-            .parent
-            .curved_float_reaches_line(origin + current, origin + current + height)
-        {
-            return None;
-        }
-        let mut first = i64::from(current.raw_value());
-        let mut last = i64::from(boundary.raw_value()) - 1;
-        let fits = |raw| {
-            let available = self.available_space_for_line(CssPixels::from_raw(raw as i32), height);
+        let fits = |offset| {
+            let available = self.available_space_for_line(offset, height);
             matches!(available, AvailableSize::Definite(size) if size > CssPixels::default() && size >= width)
         };
-        if first >= last || fits(first) || !fits(last) {
-            return None;
-        }
-        // Keep a known fitting offset; the fixed-point range bounds the search to at most 32 probes.
-        while last - first > 1 {
-            let middle = first.midpoint(last);
-            if fits(middle) {
-                last = middle;
-            } else {
-                first = middle;
+        let mut current_fits = None;
+        let mut legacy = || {
+            if !self
+                .parent
+                .curved_float_reaches_line(origin + current, origin + current + height)
+            {
+                return None;
             }
+            let mut first = i64::from(current.raw_value());
+            let mut last = i64::from(boundary.raw_value()) - 1;
+            let fits_raw = |at| fits(CssPixels::from_raw(at as i32));
+            if first >= last || *current_fits.get_or_insert_with(|| fits(current)) || !fits_raw(last) {
+                return None;
+            }
+            while last - first > 1 {
+                let middle = first.midpoint(last);
+                if fits_raw(middle) {
+                    last = middle;
+                } else {
+                    first = middle;
+                }
+            }
+            Some(CssPixels::from_raw(last as i32))
+        };
+        let legacy = legacy();
+        let AvailableSize::Definite(inline_size) = self.input.available_space.inline_size else {
+            return legacy;
+        };
+        let unit = CssPixels::from_raw(1);
+        let first = current + unit;
+        let last = legacy.unwrap_or(boundary) - unit;
+        let required = width.max(unit);
+        if first > last
+            || height <= CssPixels::default()
+            || required > inline_size
+            || current_fits.unwrap_or_else(|| fits(current))
+        {
+            return legacy;
         }
-        Some(CssPixels::from_raw(last as i32))
+        self.parent
+            .sweep_path_retry(
+                self.containing_block_rect_for_float_intrusions(),
+                [origin + first, origin + last],
+                height,
+                inline_size - required,
+                |offset| fits(offset - origin),
+            )
+            .map(|offset| offset - origin)
+            .or(legacy)
     }
 
     /// Lays out the contents of `node`, which starts out with the cells `cells`, and returns the baselines of its

@@ -13,7 +13,7 @@ use crate::paint_enums::WindingRule;
 use geometry::PathGeometry;
 pub use geometry::PathVerb;
 pub use measure::PathVertex;
-pub use projection::PathProjection;
+pub use projection::{PathProjection, SlidingEdge};
 
 mod arcs;
 mod curves;

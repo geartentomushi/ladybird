@@ -21,7 +21,7 @@ use crate::painting::visual_context::node_values::{border_radius_pair, border_ra
 use libgfx_rust::WindingRule;
 use libgfx_rust::color::Color;
 use libgfx_rust::image_frame::{AlphaRowIndex, ImageFrameHandle};
-use libgfx_rust::path::{Path, PathProjection};
+use libgfx_rust::path::{Path, PathProjection, SlidingEdge};
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, Weak};
@@ -36,6 +36,44 @@ type ProjectionQuery = PointerKey<Arc<TrackedGradientProjection>, [i32; 4]>;
 
 #[derive(Default)]
 pub(super) struct GradientLineEdges(super::HashMap<ProjectionQuery, Option<(CssPixels, CssPixels)>>);
+
+pub(super) struct SlidingFloatEdges<'a> {
+    edges: Vec<SlidingEdge<'a>>,
+    inline_shift: CssPixels,
+    block_origin: CssPixels,
+}
+
+impl SlidingFloatEdges<'_> {
+    pub(super) fn collect_events(&self, first: CssPixels, last: CssPixels, events: &mut Vec<i32>) {
+        let scale = 1.0 / CssPixels::from_raw(1).to_double();
+        let origin = f64::from(self.block_origin.raw_value());
+        for event in self.edges.iter().flat_map(SlidingEdge::events) {
+            let at = (event * scale + origin).floor() as i32;
+            // Include the event itself and the first layout unit strictly after it.
+            for start in [at, at.saturating_add(1)] {
+                if start > first.raw_value() && start <= last.raw_value() && !events.contains(&start) {
+                    events.push(start);
+                }
+            }
+        }
+    }
+
+    pub(super) fn include_edges(&self, first: CssPixels, at: CssPixels, [decreasing, increasing]: &mut [CssPixels; 2]) {
+        let first = (first - self.block_origin).to_double();
+        let at = (at - self.block_origin).to_double();
+        for edge in &self.edges {
+            if let Some(value) = edge.at(at) {
+                let intrusion = CssPixels::nearest_value_for(value) + self.inline_shift;
+                let target = if edge.increasing(first) {
+                    &mut *increasing
+                } else {
+                    &mut *decreasing
+                };
+                *target = (*target).max(intrusion);
+            }
+        }
+    }
+}
 
 #[derive(Debug, PartialEq)]
 enum Contour {
@@ -330,6 +368,43 @@ impl Shape {
             clamp(rect.bottom() - br),
             self.bounds.bottom(),
         ])
+    }
+
+    pub(super) fn sliding_edges(
+        &self,
+        inline_edge: CssPixels,
+        band: [CssPixels; 2],
+        height: CssPixels,
+        right_edge: bool,
+    ) -> Option<SlidingFloatEdges<'_>> {
+        let Some(Contour::Path {
+            projection: ContourProjection::Path(projection),
+            inline_clip_from_origin,
+            inline_origin_from_bounds,
+            block_origin_from_bounds,
+        }) = self.contour.as_deref()
+        else {
+            return None;
+        };
+        let block_origin = self.bounds.y + *block_origin_from_bounds;
+        let inline_origin = self.bounds.x + *inline_origin_from_bounds;
+        let edges = projection.sliding_edges(
+            inline_clip_from_origin.map(CssPixels::to_double),
+            [self.bounds.y, self.bounds.bottom()].map(|value| (value - block_origin).to_double()),
+            band.map(|value| (value - block_origin).to_double()),
+            height.to_double(),
+            right_edge,
+        )?;
+        let inline_shift = if right_edge {
+            inline_origin - inline_edge
+        } else {
+            inline_edge - inline_origin
+        };
+        Some(SlidingFloatEdges {
+            edges,
+            inline_shift,
+            block_origin,
+        })
     }
 
     pub(super) fn next_path_boundary_after(&self, block_offset: CssPixels) -> Option<CssPixels> {

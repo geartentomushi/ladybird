@@ -209,6 +209,12 @@ Status tags:
 - **Scope**: Raster `url()` images and non-repeating gradients. See PR #104 for SVG images and PR #114 for repeating gradients.
 - **Memory limit**: Equivalent alpha thresholds share an index. If a frame cannot fit another index within its shared budget, text wraps around the float's margin box as it would for an unavailable image.
 
+### [Find narrow gaps between float contours](https://github.com/geartentomushi/ladybird/compare/master...devin/1796358266-shape-outside-line-retry-gap) *(Active; PR pending)*
+- **Issue**: Text could skip a fitting gap between curved float lobes even though the full line height fit.
+- **Why it existed**: A line retry assumed that a contour interval with a blocked last position was blocked throughout.
+- **Fix**: For paths whose pieces share a block span, sweep path-piece events and the left and right envelope switches, then search the combined intrusion when it is monotone. Float placement and clearance still use the margin box.
+- **Limitations**: Clipped paths, staggered path pieces, overlapping floats on the same side, and opposite-direction rounded intrusions use the previous retry. The near-cancel case (two opposing 10,000px contours with a 0.015625px shape margin) can still skip a fitting gap, just as on master.
+
 ### [PR #86](https://github.com/geartentomushi/ladybird/pull/86) — Apply shape-margin to float wrapping *(Active)*
 - **Issue**: `shape-margin` was parsed but did not affect text wrapping.
 - **Why it existed**: Float layout queried only the original shape contour.

@@ -115,6 +115,57 @@ struct Piece {
     subtree_margin_dominated: bool,
 }
 
+/// The signed outer edge of one monotone piece over a translating line band.
+pub struct SlidingEdge<'a> {
+    piece: &'a Piece,
+    margin: f64,
+    height: f64,
+    clip: [f64; 2],
+    block_clip: [f64; 2],
+    right_edge: bool,
+    extremum: f64,
+}
+
+impl SlidingEdge<'_> {
+    pub fn events(&self) -> [f64; 4] {
+        let (low, high) = self.piece.y_range();
+        [
+            (low - self.margin).max(self.block_clip[0]) - self.height,
+            self.extremum - self.height,
+            high + self.margin,
+            self.block_clip[1],
+        ]
+    }
+
+    pub fn increasing(&self, start: f64) -> bool {
+        // A band moving toward the piece's outermost center can only gain
+        // reach. Once it contains that center, the extent stays constant
+        // until the band moves past it.
+        (start + self.height).min(self.block_clip[1]) < self.extremum
+    }
+
+    pub fn at(&self, start: f64) -> Option<f64> {
+        let end = (start + self.height).min(self.block_clip[1]);
+        let start = start.max(self.block_clip[0]);
+        let (low, high) = self.piece.y_range();
+        if start >= end || low >= end + self.margin || high <= start - self.margin {
+            return None;
+        }
+        let (left, right) = if self.margin == 0.0 {
+            let a = self.piece.x_at(low.max(start));
+            let b = self.piece.x_at(high.min(end));
+            (a.min(b), a.max(b))
+        } else {
+            self.piece.offset_edges(start, end, self.margin)
+        };
+        Some(if self.right_edge {
+            right.min(self.clip[1])
+        } else {
+            -left.max(self.clip[0])
+        })
+    }
+}
+
 fn disk_inline_reach(margin: f64, distance: f64) -> f64 {
     let distance = distance.min(margin);
     ((margin - distance) * (margin + distance)).sqrt()
@@ -340,6 +391,66 @@ impl PathProjection {
         &self.boundaries
     }
 
+    pub fn sliding_edges(
+        &self,
+        clip: [f64; 2],
+        block_clip: [f64; 2],
+        band: [f64; 2],
+        height: f64,
+        right_edge: bool,
+    ) -> Option<Vec<SlidingEdge<'_>>> {
+        let [left, right] = if self.margin == 0.0 {
+            [self.bounds[0], self.bounds[2]]
+        } else {
+            self.control_inline
+        };
+        if clip[0] > left || right > clip[1] {
+            return None;
+        }
+        let [start, end] = band;
+        let mut edges = Vec::new();
+        Self::for_each_overlapping_piece(
+            &self.pieces,
+            start.max(block_clip[0]) - self.margin,
+            end.min(block_clip[1]) + self.margin,
+            &mut |piece| {
+                let (low, high) = piece.y_range();
+                if (self.margin == 0.0 && low == high) || piece.margin_dominated {
+                    return;
+                }
+                let sign = if right_edge { 1.0 } else { -1.0 };
+                let extremum = if (piece.last.x - piece.first.x) * sign * (piece.last.y - piece.first.y) > 0.0 {
+                    high
+                } else {
+                    low
+                };
+                edges.push(SlidingEdge {
+                    piece,
+                    margin: self.margin,
+                    height,
+                    clip,
+                    block_clip,
+                    right_edge,
+                    extremum,
+                });
+            },
+        );
+        // A common block span gives the whole path a fixed number of event
+        // rows, even when many pieces overlap. Do not rescan arbitrary
+        // combinations of staggered pieces at each event.
+        let span = edges.iter().find_map(|edge| {
+            let (low, high) = edge.piece.y_range();
+            (low != high).then_some((low, high))
+        })?;
+        if edges.iter().any(|edge| {
+            let (low, high) = edge.piece.y_range();
+            (low, high) != span && !(low == high && (low == span.0 || low == span.1))
+        }) {
+            return None;
+        }
+        Some(edges)
+    }
+
     fn index_piece_ranges(pieces: &mut [Piece]) {
         let middle = pieces.len() / 2;
         let (lower, rest) = pieces.split_at_mut(middle);
@@ -360,7 +471,7 @@ impl PathProjection {
         }
     }
 
-    fn for_each_overlapping_piece(pieces: &[Piece], start: f64, end: f64, visit: &mut impl FnMut(&Piece)) {
+    fn for_each_overlapping_piece<'a>(pieces: &'a [Piece], start: f64, end: f64, visit: &mut impl FnMut(&'a Piece)) {
         let (lower, rest) = pieces.split_at(pieces.len() / 2);
         let Some((piece, upper)) = rest.split_first() else {
             return;
@@ -602,6 +713,32 @@ impl PathProjection {
 mod tests {
     use super::*;
     use crate::geometry::FloatPoint;
+
+    #[test]
+    fn sliding_piece_envelopes_match_path_projection_with_margin() {
+        let mut path = Path::new();
+        path.move_to(FloatPoint { x: 0.0, y: 0.0 });
+        path.line_to(FloatPoint { x: 140.0, y: 0.0 });
+        path.quadratic_bezier_curve_to(FloatPoint { x: 60.0, y: 50.0 }, FloatPoint { x: 60.0, y: 100.0 });
+        path.line_to(FloatPoint { x: 0.0, y: 100.0 });
+        path.close();
+        let clip = [0.0, 160.0];
+        let block_clip = [0.0, 140.0];
+        for margin in [0.0, 1.0 / 64.0, 8.0] {
+            let projection = PathProjection::with_margin(&path, WindingRule::Nonzero, 0.0, 140.0, margin).unwrap();
+            let edges = projection
+                .sliding_edges(clip, block_clip, block_clip, 1.0, true)
+                .unwrap();
+            for i in 0..(140 * 64) {
+                let start = f64::from(i) / 64.0;
+                let outer = edges.iter().filter_map(|edge| edge.at(start)).max_by(f64::total_cmp);
+                let expected = projection
+                    .inline_edges(clip[0], clip[1], start, start + 1.0)
+                    .map(|(_, right)| right);
+                assert_eq!(outer, expected, "start={start}, margin={margin}");
+            }
+        }
+    }
 
     #[test]
     fn inline_projection_finds_the_extremes_of_full_height_stripes() {
