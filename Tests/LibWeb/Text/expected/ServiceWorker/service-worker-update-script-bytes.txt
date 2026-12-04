@@ -10,3 +10,6 @@ classic import: updated reply 2
 classic import CSP: initial reply 1
 classic import CSP: identical bytes kept worker true
 classic import CSP: updated reply NetworkError
+classic import COEP: initial reply 1
+classic import COEP: identical bytes kept worker true
+classic import COEP: updated reply NetworkError

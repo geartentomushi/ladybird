@@ -16,17 +16,29 @@ def main(request, response):
         stash.put(token, version)
     if request.GET.first(b"type") == b"module" and b"dependency" not in request.GET:
         return b'import "./service-worker-update-script-bytes.py?token=' + token + b'&type=module&dependency";'
-    if request.GET.first(b"type") in (b"classic import", b"classic import CSP") and b"dependency" not in request.GET:
-        if request.GET.first(b"type") == b"classic import CSP":
-            if version == 2:
+    script_type = request.GET.first(b"type")
+    if script_type in (b"classic import CSP", b"classic import COEP"):
+        if b"dependency" not in request.GET:
+            dependency_url = b"./service-worker-update-script-bytes.py"
+            if script_type == b"classic import COEP":
+                response.headers.set(b"Cross-Origin-Embedder-Policy", b"require-corp")
+                dependency_url = request.GET.first(b"dependencyURL")
+            elif version == 2:
                 response.headers.set(b"Content-Security-Policy", b"script-src 'none'")
             return (
-                b'try { importScripts("./service-worker-update-script-bytes.py?token='
+                b'try { importScripts("'
+                + dependency_url
+                + b"?token="
                 + token
-                + b'&type=classic%20import%20CSP&dependency"); }'
+                + b"&type="
+                + script_type.replace(b" ", b"%20")
+                + b'&dependency"); }'
                 b"catch (error) { self.oninstall = event => event.waitUntil(self.skipWaiting());"
                 b"self.onmessage = event => event.ports[0].postMessage(error.name); }"
             )
+        if script_type == b"classic import COEP" and version == 1:
+            response.headers.set(b"Cross-Origin-Resource-Policy", b"cross-origin")
+    if script_type == b"classic import" and b"dependency" not in request.GET:
         return (
             b'importScripts("./service-worker-update-script-bytes.py?token='
             + token

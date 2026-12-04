@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
+#include <LibFetch/Fetch/Fetching/Checks.h>
 #include <LibFetch/Fetch/Fetching/EngineFetching.h>
 #include <LibGC/Heap.h>
 #include <LibJS/Runtime/Array.h>
@@ -208,6 +209,8 @@ void ServiceWorkerGlobalScope::fetch_script(NonnullRefPtr<Fetch::Infrastructure:
         auto response = Fetch::Infrastructure::Response::create();
         response->set_url_list(resource.response_urls);
         response->set_header_list(HTTP::HeaderList::create(resource.headers));
+        // Stored opaque responses are classic imports fetched with same-origin credentials mode.
+        response->set_request_includes_credentials(!resource.opaque);
         if (allow_install_time_fetch) {
             request->set_client(HTML::relevant_settings_object(*this).address());
             Fetch::Fetching::populate_request_from_client(*request, Fetch::Fetching::resolve_fetch_client(*request));
@@ -225,6 +228,10 @@ void ServiceWorkerGlobalScope::fetch_script(NonnullRefPtr<Fetch::Infrastructure:
                         return false;
                 }
                 if (request->current_url() != *response->url())
+                    return false;
+
+                auto const& embedder_policy = request->policy_container().get<NonnullRefPtr<HTML::PolicyContainer const>>()->embedder_policy;
+                if (resource.opaque && Fetch::Fetching::cross_origin_resource_policy_check(request->origin().get<URL::Origin>(), embedder_policy, *response) == Fetch::Infrastructure::RequestOrResponseBlocking::Blocked)
                     return false;
 
                 return Fetch::Fetching::check_response_security(*request, *response, report_violation);
