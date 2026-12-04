@@ -153,9 +153,12 @@ impl RetainedState {
         while batch.status != FontSizeRecascadeStatus::Complete {
             let index = batch.next_index;
             let zoom = zooms[index];
-            let parent_zoom = index.checked_sub(1).map_or(1.0, |parent| zooms[parent]);
+            let parent_zoom = index
+                .checked_sub(1)
+                .filter(|&parent| applies_zoom_at(parent))
+                .map_or(1.0, |parent| zooms[parent]);
             let applies_zoom = applies_zoom_at(index);
-            let own_zoom = if applies_zoom { zoom / parent_zoom } else { 1.0 };
+            let own_zoom = if applies_zoom { zoom } else { 1.0 } / parent_zoom;
             let inherited_size = batch.current_size * own_zoom;
             let root_zoom = if !applies_zoom {
                 1.0
@@ -275,8 +278,11 @@ impl RetainedState {
                 zoom: if applies_zoom { zoom } else { 1.0 },
             };
             // The ancestor's container-relative font size resolves against its own containers.
-            self.container_unit_bases_with(records, *ancestor_node, false)
-                .apply_to(&mut context);
+            let mut bases = self.container_unit_bases_with(records, *ancestor_node, false);
+            if !applies_zoom {
+                bases = self.svg_viewport_unit_bases(records, bases);
+            }
+            bases.apply_to(&mut context);
             batch = recascade_font_size_batch(
                 views.len(),
                 value_at,
@@ -410,6 +416,9 @@ impl RetainedState {
         // NB: Include the originating element when selecting a pseudo-element's query containers.
         let container_unit_bases = (store.container_unit_mask(self) != 0)
             .then(|| self.container_unit_bases_with(records, subject.target.node(), subject.target.is_pseudo()));
+        let svg_viewport_unit_bases = container_unit_bases
+            .filter(|_| subject.facts & bridge::element_adjustment_fact::IS_SVG_ELEMENT != 0)
+            .map(|bases| self.svg_viewport_unit_bases(records, bases));
         let document_base_url = &self.document_resource_contexts.document_base_url;
         let store = store.view(self);
         use crate::css::css_pixels::CssPixels;
@@ -518,11 +527,14 @@ impl RetainedState {
         let snapshot = match &parent_view {
             Some(parent_view) => {
                 let parent_longhands = parent_view.longhands();
-                Some(crate::css::style_compute::ParentSnapshot::from_view(
+                let mut snapshot = crate::css::style_compute::ParentSnapshot::from_view(
                     parent_longhands,
                     parent_view.animated_overlay,
                     parent_font_metrics_depend_on_viewport_metrics,
-                ))
+                );
+                snapshot.uses_svg_user_units =
+                    parent.is_some_and(|node| self.projection.adjustment_facts(node) & fact::IS_SVG_ELEMENT != 0);
+                Some(snapshot)
             }
             None => None,
         };
@@ -648,6 +660,7 @@ impl RetainedState {
                 selected,
                 phase,
                 length,
+                svg_viewport_unit_bases.as_ref(),
                 input_line_height_metrics,
                 results,
                 effective_color_scheme,

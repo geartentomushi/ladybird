@@ -3543,27 +3543,38 @@ impl<'pass> SvgFormattingContext<'pass> {
             }
         }
 
+        let viewport_zoom = if kind == NodeKind::SVGSVGBox && self.run.box_ == run.box_ {
+            self.style(self.run.box_).effective_zoom()
+        } else {
+            1.0
+        };
         if box_establishes_viewport {
             // FIXME: This should allow just one of width or height to be specified.
             // E.g. We should be able to layout <svg width="100%"> where height is unspecified/auto.
             // The initial value for preserveAspectRatio is xMidYMid meet.
-            let viewport_transform = active_view_box.map_or_else(FfiAffineTransform::default, |view_box| {
-                view_box_transform(
-                    attributes.preserve_aspect_ratio_align,
-                    attributes.preserve_aspect_ratio_meet_or_slice,
-                    view_box,
-                    (cells.content_inline_size(), cells.content_block_size()),
-                )
-            });
+            let viewport_transform = active_view_box.map_or_else(
+                || FfiAffineTransform::default().scaled(viewport_zoom, viewport_zoom),
+                |view_box| {
+                    view_box_transform(
+                        attributes.preserve_aspect_ratio_align,
+                        attributes.preserve_aspect_ratio_meet_or_slice,
+                        view_box,
+                        (cells.content_inline_size(), cells.content_block_size()),
+                    )
+                },
+            );
             self.set_svg_viewport_transform(self.run.box_, viewport_transform);
         }
 
-        self.viewport_width = active_view_box.map_or(cells.content_inline_size(), |view_box| {
-            CssPixels::nearest_value_for(view_box.width)
-        });
-        self.viewport_height = active_view_box.map_or(cells.content_block_size(), |view_box| {
-            CssPixels::nearest_value_for(view_box.height)
-        });
+        let to_user_units = |size: CssPixels| size.scaled(f64::from(viewport_zoom).recip());
+        self.viewport_width = active_view_box.map_or_else(
+            || to_user_units(cells.content_inline_size()),
+            |view_box| CssPixels::nearest_value_for(view_box.width),
+        );
+        self.viewport_height = active_view_box.map_or_else(
+            || to_user_units(cells.content_block_size()),
+            |view_box| CssPixels::nearest_value_for(view_box.height),
+        );
         let viewport_user_rect = FloatRect::new(
             active_view_box.map_or(0.0, |view_box| view_box.min_x as f32),
             active_view_box.map_or(0.0, |view_box| view_box.min_y as f32),
@@ -3644,8 +3655,9 @@ impl<'pass> SvgFormattingContext<'pass> {
                 width: style.width().to_px(self.viewport_width),
                 height: style.height().to_px(self.viewport_height),
             };
-            child_cells.set_content_inline_size(rect.width);
-            child_cells.set_content_block_size(rect.height);
+            let css_zoom = style.effective_zoom();
+            child_cells.set_content_inline_size(rect.width.scaled(f64::from(css_zoom)));
+            child_cells.set_content_block_size(rect.height.scaled(f64::from(css_zoom)));
 
             let child_input = LayoutInput {
                 available_space: AvailableSpace {
@@ -3670,14 +3682,12 @@ impl<'pass> SvgFormattingContext<'pass> {
                 laid_out.result().is_some(),
                 "SVG foreign object did not create an independent formatting context"
             );
-            // Masks and clips may use this offset for objectBoundingBox units.
-            self.place_laid_out_child(
-                child,
-                laid_out.placed_child(),
-                rect.x,
-                rect.y,
-                laid_out.into_fragment_arrival(run),
-            );
+            // CSS inside foreignObject already lays out at effective zoom. Keep the foreignObject itself in SVG user
+            // units (including its clip and masks), and convert only the space its CSS descendants paint into.
+            let mut placed_child = laid_out.placed_child();
+            placed_child.geometry.cells.set_content_inline_size(rect.width);
+            placed_child.geometry.cells.set_content_block_size(rect.height);
+            self.place_laid_out_child(child, placed_child, rect.x, rect.y, laid_out.into_fragment_arrival(run));
             let rect = rect.to_float_rect();
             self.layout_mask_resources(run, child, rect);
             if let Some(clip) = self.first_child_of_kind(child, NodeKind::SVGClipBox) {

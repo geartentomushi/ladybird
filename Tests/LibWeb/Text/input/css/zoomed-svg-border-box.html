@@ -1,0 +1,11 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<svg style="zoom: 2; box-sizing: border-box; width: 100px; height: 50px; padding: 10px; border: 10px solid">
+    <rect width="100%" height="100%"/>
+</svg>
+<script>
+    test(() => {
+        const { width, height } = document.querySelector("rect").getBoundingClientRect();
+        println(`${width}x${height}`);
+    });
+</script>

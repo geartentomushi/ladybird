@@ -7,7 +7,7 @@
 use super::box_build::PaintableVisualContextAssignment;
 use super::scroll_state::NO_SCROLL_STATE_SLOT;
 use super::*;
-use crate::layout::node_data::NodeSlotId;
+use crate::layout::node_data::{NodeKind, NodeSlotId};
 use crate::painting::host::FfiVisualContextTreeInputs;
 use crate::painting::paint_read::PaintRead;
 use crate::painting::paintable_geometry;
@@ -52,6 +52,26 @@ pub(crate) fn svg_viewport_transform_of(
     slot: NodeSlotId,
 ) -> Option<AffineTransform> {
     crate::painting::paintable_geometry::committed_svg_viewport_transform(layout_arena, slot).map(Into::into)
+}
+
+pub(crate) fn foreign_object_content_transform_data(
+    arena: &impl PaintRead,
+    slot: NodeSlotId,
+    pixel_ratio: f64,
+) -> Option<TransformData> {
+    if arena.node_kind_if_live(slot) != Some(NodeKind::SVGForeignObjectBox) {
+        return None;
+    }
+    let zoom = arena.node_style_if_live(slot)?.effective_zoom();
+    if zoom == 1.0 {
+        return None;
+    }
+    let scale = zoom.recip();
+    let origin = paintable_geometry::absolute_rect(arena, slot).location();
+    let transform = AffineTransform::identity()
+        .scaled(scale, scale)
+        .translated(-origin.x.to_float(), -origin.y.to_float());
+    Some(compute_svg_viewport_transform_data(arena, slot, transform, pixel_ratio))
 }
 
 pub(crate) struct BoxFacts {

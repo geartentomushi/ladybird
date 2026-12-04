@@ -738,6 +738,8 @@ Optional<StyleProperty> CSSStyleProperties::get_direct_property(PropertyNameAndI
         if (!maybe_layout_node.has_value())
             return {};
         auto* layout_node = *maybe_layout_node;
+        bool const line_height_uses_svg_user_units = property_id == PropertyID::LineHeight
+            && !abstract_element.pseudo_element().has_value() && abstract_element.element().is_svg_element();
 
         // FIXME: Somehow get custom properties if there's no layout node.
         if (property_name_and_id.is_custom_property()) {
@@ -816,7 +818,7 @@ Optional<StyleProperty> CSSStyleProperties::get_direct_property(PropertyNameAndI
                 .property_id = property_id,
                 .value = unscaled_by_zoom(property_id,
                     StyleValue::adopt_rust_style_value_data(StyleValueFFI::rust_resolved_value_of_style(&resolved_value_style, to_underlying(property_id))),
-                    computed_values->effective_zoom()),
+                    line_height_uses_svg_user_units ? 1.0 : computed_values->effective_zoom()),
             };
         }
 
@@ -825,7 +827,8 @@ Optional<StyleProperty> CSSStyleProperties::get_direct_property(PropertyNameAndI
             return {};
         return StyleProperty {
             .property_id = property_id,
-            .value = unscaled_by_zoom(property_id, value.release_nonnull(), effective_zoom_of(layout_node->inherited_set_values())),
+            .value = unscaled_by_zoom(property_id, value.release_nonnull(),
+                line_height_uses_svg_user_units ? 1.0 : effective_zoom_of(layout_node->inherited_set_values())),
         };
     }
 

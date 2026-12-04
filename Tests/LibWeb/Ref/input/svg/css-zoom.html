@@ -1,0 +1,21 @@
+<!doctype html>
+<link rel="match" href="../../expected/svg/css-zoom-ref.html">
+<style>
+    body { margin: 0; }
+    svg { display: block; background: red; }
+    .zoom { zoom: 2; }
+</style>
+<svg class="zoom" width="80" height="50">
+    <rect width="50%" height="100%" fill="green"/>
+    <foreignObject x="50%" width="50%" height="100%">
+        <div style="width:40px;height:50px;background:lime"></div>
+    </foreignObject>
+</svg>
+<div class="zoom">
+    <svg style="width:80px;height:50px" viewBox="0 0 160 100">
+        <rect width="50%" height="100%" fill="green"/>
+        <foreignObject x="50%" width="50%" height="100%">
+            <div style="width:80px;height:100px;background:lime"></div>
+        </foreignObject>
+    </svg>
+</div>

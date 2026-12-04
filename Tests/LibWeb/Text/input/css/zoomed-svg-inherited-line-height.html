@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<style>
+    #explicit::before { content: "x"; font-size: 8px; line-height: 10px; }
+    #explicit::after { content: "y"; }
+    #explicit::backdrop { zoom: 2; width: 20px; }
+</style>
+<div style="zoom: 2; line-height: 10px">
+    <svg style="width: 5lh; height: 20px"><text id="child">x</text></svg>
+    <svg id="explicit" style="width: 5lh; height: 20px; line-height: 10px"></svg>
+    <svg id="hidden" style="display: none"></svg>
+</div>
+<script>
+    test(() => {
+        for (const svg of document.querySelectorAll("svg:not(#hidden)"))
+            println(`${svg.getBoundingClientRect().width}: ${getComputedStyle(svg).lineHeight}`);
+        println(getComputedStyle(document.getElementById("child")).lineHeight);
+        println(getComputedStyle(document.getElementById("hidden")).lineHeight);
+        const explicit = document.getElementById("explicit");
+        println(getComputedStyle(explicit, "::before").lineHeight);
+        println(getComputedStyle(explicit, "::before").fontSize);
+        println(getComputedStyle(explicit, "::after").lineHeight);
+        println(getComputedStyle(explicit, "::backdrop").width);
+    });
+</script>

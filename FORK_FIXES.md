@@ -128,6 +128,11 @@ Status tags:
 
 ## Layout & Rendering
 
+### [PR #148](https://github.com/geartentomushi/ladybird/pull/148) — Scale SVG viewports under CSS zoom *(Active)*
+- **Issue**: SVG shapes stayed too small under CSS zoom, including in two CSS masking tests.
+- **Why it existed**: SVG lengths stayed in user units, but the viewport did not apply CSS zoom to those units.
+- **Fix**: Size the outer SVG box in zoomed CSS pixels and map SVG user units through its viewport. Convert embedded HTML back to SVG user units so its CSS zoom is not applied twice.
+
 ### [PR #147](https://github.com/geartentomushi/ladybird/pull/147) — Keep the corners of thin SVG rectangle strokes *(Active)*
 - **Issue**: A 1px stroked SVG rectangle, such as a frame drawn around content, had faint gray corners instead of solid square ones.
 - **Why it existed**: Skia draws an anti-aliased stroke no wider than a device pixel as a hairline, which has no joins, so each corner pixel was only three quarters covered.

@@ -917,10 +917,13 @@ pub(crate) fn recascade_font_size_batch<'a>(
         // NB: Keep the size before this ancestor for a batch that must retry this index with font metrics.
         let inherited_size = current_size;
         let zoom = effective_zoom_at(index);
-        let parent_zoom = index.checked_sub(1).map_or(1.0, &effective_zoom_at);
+        let parent_zoom = index
+            .checked_sub(1)
+            .filter(|&parent| applies_zoom_at(parent))
+            .map_or(1.0, &effective_zoom_at);
         let applies_zoom = applies_zoom_at(index);
-        let own_zoom = if applies_zoom { zoom / parent_zoom } else { 1.0 };
         let length_zoom = if applies_zoom { zoom } else { 1.0 };
+        let own_zoom = length_zoom / parent_zoom;
         let root_metric_zoom = if applies_zoom { zoom / root_zoom } else { 1.0 };
         current_size *= own_zoom;
         let zoomed_default_size = default_size.to_double() * length_zoom;
@@ -2779,6 +2782,7 @@ pub(crate) struct ParentSnapshot<'a> {
     inherited_value_overlay: Option<&'a AnimatedOverlay>,
     stored_animated_overlay: Option<&'a AnimatedOverlay>,
     font_metrics_depend_on_viewport_metrics: bool,
+    pub(crate) uses_svg_user_units: bool,
     highlight_colors_authored: bool,
     highlight_color_is_current_color: bool,
 }
@@ -2796,6 +2800,7 @@ impl<'a> ParentSnapshot<'a> {
             inherited_value_overlay: stored_animated_overlay,
             stored_animated_overlay,
             font_metrics_depend_on_viewport_metrics,
+            uses_svg_user_units: false,
             highlight_colors_authored: longhands.dependency_flags() & HIGHLIGHT_COLORS_AUTHORED != 0,
             highlight_color_is_current_color: longhands.dependency_flags() & HIGHLIGHT_COLOR_IS_CURRENT_COLOR != 0,
         }
@@ -2845,6 +2850,7 @@ pub(crate) fn parent_snapshot_of_view<'a>(
         inherited_value_overlay: animated_overlay,
         stored_animated_overlay: view.animated_overlay,
         font_metrics_depend_on_viewport_metrics: view.dependency_flags & (1 << 1) != 0,
+        uses_svg_user_units: false,
         highlight_colors_authored: view.dependency_flags & HIGHLIGHT_COLORS_AUTHORED != 0,
         highlight_color_is_current_color: view.dependency_flags & HIGHLIGHT_COLOR_IS_CURRENT_COLOR != 0,
     }
@@ -3140,7 +3146,7 @@ struct DriveZoom {
     parent_effective_zoom: f64,
     zoom: f64,
     root_effective_zoom: f64,
-    /// FIXME: Zoom SVG content as a whole, instead of leaving the lengths of SVG elements unzoomed.
+    /// SVG user-space lengths stay unzoomed; its viewport transform applies zoom to them.
     applies_to_lengths: bool,
 }
 
@@ -3190,25 +3196,28 @@ impl DriveZoom {
         inherited: bool,
         font_metrics_are_parents: bool,
     ) -> FfiLengthResolutionContext {
-        let scaled = |metrics: FfiFontMetrics, factor: f64| FfiFontMetrics {
-            font_size: metrics.font_size * factor,
-            x_height: metrics.x_height * factor,
-            cap_height: metrics.cap_height * factor,
-            zero_advance: metrics.zero_advance * factor,
-            line_height: metrics.line_height * factor,
-        };
         let mut context = *context;
         let own_zoom = self.own_zoom();
         context.zoom = if inherited { own_zoom } else { self.effective_zoom() };
         if font_metrics_are_parents && own_zoom != 1.0 {
-            context.font_metrics = scaled(context.font_metrics, own_zoom);
+            context.font_metrics = scale_font_metrics(context.font_metrics, own_zoom);
         }
         // NB: The root font metrics are those of the document element, zoomed by its effective zoom.
         let root_zoom = self.effective_zoom() / self.root_effective_zoom;
         if root_zoom != 1.0 {
-            context.root_font_metrics = scaled(context.root_font_metrics, root_zoom);
+            context.root_font_metrics = scale_font_metrics(context.root_font_metrics, root_zoom);
         }
         context
+    }
+}
+
+fn scale_font_metrics(metrics: FfiFontMetrics, factor: f64) -> FfiFontMetrics {
+    FfiFontMetrics {
+        font_size: metrics.font_size * factor,
+        x_height: metrics.x_height * factor,
+        cap_height: metrics.cap_height * factor,
+        zero_advance: metrics.zero_advance * factor,
+        line_height: metrics.line_height * factor,
     }
 }
 
@@ -3324,6 +3333,7 @@ pub(crate) unsafe fn drive_property_computation(
     computed_property_words: Option<&[u64]>,
     phase: u8,
     length_resolution_context: Option<&FfiLengthResolutionContext>,
+    svg_viewport_unit_bases: Option<&crate::css::style::ContainerUnitBases>,
     input_line_height_metrics: Option<&FfiInputLineHeightMetrics>,
     results: &mut LonghandDriverResults,
     effective_color_scheme: &mut i16,
@@ -3387,6 +3397,17 @@ pub(crate) unsafe fn drive_property_computation(
             1.0
         },
         applies_to_lengths: !environment.box_type_input.is_svg_element,
+    };
+    let font_zoom_at_boundary = if snapshot.is_some_and(|snapshot| snapshot.uses_svg_user_units) {
+        if environment.box_type_input.is_svg_element {
+            1.0
+        } else {
+            zoom.parent_effective_zoom
+        }
+    } else if environment.box_type_input.is_svg_element {
+        zoom.parent_effective_zoom.recip()
+    } else {
+        1.0
     };
     let mut pending_overflow_x_store: Option<ComputedStoreEntry> = None;
     let mut pending_effective_color_scheme: i16 = -1;
@@ -3472,6 +3493,27 @@ pub(crate) unsafe fn drive_property_computation(
             cascaded_property_id = store.property_with_higher_priority(property_id, counterpart_property_id);
         }
 
+        zoom.applies_to_lengths = !environment.box_type_input.is_svg_element
+            || (environment.box_type_input.has_svg_css_box
+                && matches!(
+                    inherited_property_id,
+                    prop::WIDTH
+                        | prop::HEIGHT
+                        | prop::MIN_WIDTH
+                        | prop::MAX_WIDTH
+                        | prop::MIN_HEIGHT
+                        | prop::MAX_HEIGHT
+                        | prop::BORDER_TOP_WIDTH
+                        | prop::BORDER_RIGHT_WIDTH
+                        | prop::BORDER_BOTTOM_WIDTH
+                        | prop::BORDER_LEFT_WIDTH
+                        | prop::PADDING_TOP
+                        | prop::PADDING_RIGHT
+                        | prop::PADDING_BOTTOM
+                        | prop::PADDING_LEFT
+                        | prop::TRANSFORM
+                ));
+
         let mut value: Option<&RetainedStyleValueData> = None;
         let mut source_slot = -1;
         let mut has_style_sheet_context = false;
@@ -3503,10 +3545,11 @@ pub(crate) unsafe fn drive_property_computation(
             && (!has_winning_declaration || new_font_size_includes_cascaded_value)
         {
             // NB: The recascade walks the ancestors. The inherited result still takes this element's own zoom.
-            if zoom.length_zoom() != 1.0 {
+            let inherited_font_zoom = zoom.length_zoom() * font_zoom_at_boundary;
+            if inherited_font_zoom != 1.0 {
                 let recascaded = writer.get(property_id).and_then(|value| {
                     if let StyleValueData::Length { value, unit } = value.data() {
-                        Some((value * zoom.length_zoom(), *unit))
+                        Some((value * inherited_font_zoom, *unit))
                     } else {
                         None
                     }
@@ -3602,18 +3645,36 @@ pub(crate) unsafe fn drive_property_computation(
         // NB: The lengths an element inherits are zoomed by its parent's effective zoom, so an element with a zoom of
         //     its own computes them again, zoomed by its own zoom. The lengths of an initial value are zoomed by the
         //     element's effective zoom as they compute. A drive that resolves no lengths has nothing to zoom.
+        let inherited_font_metric_scale = if matches!(inherited_property_id, prop::FONT_SIZE | prop::LINE_HEIGHT)
+            && inherit_fetch_attempted
+            && !use_initial
+        {
+            font_zoom_at_boundary
+        } else {
+            1.0
+        };
         let zooms_value = length_resolution_context.is_some()
             && if use_initial {
                 zoom.length_effective_zoom() != 1.0
             } else {
-                zoom.length_zoom() != 1.0 && inherit_fetch_attempted
+                zoom.length_zoom() * inherited_font_metric_scale != 1.0 && inherit_fetch_attempted
             };
         let requires_computation = property_requires_computation_level(property_id) >= required_level || zooms_value;
 
         let mut zoomed_length_resolution_context;
+        let font_scale = if phase == LONGHAND_DRIVE_PHASE_FONT {
+            font_zoom_at_boundary
+        } else if environment.box_type_input.has_svg_css_box && zoom.applies_to_lengths {
+            zoom.effective_zoom()
+        } else {
+            1.0
+        };
         let length_resolution_context = match length_resolution_context {
             Some(context)
                 if !zoom.is_identity()
+                    || font_scale != 1.0
+                    || inherited_font_metric_scale != 1.0
+                    || (!zoom.applies_to_lengths && svg_viewport_unit_bases.is_some())
                     || computed_writing_mode.is_some_and(|writing_mode| {
                         context.subject_inline_axis_is_horizontal != (writing_mode == writing_mode::HORIZONTAL_TB)
                     }) =>
@@ -3627,6 +3688,16 @@ pub(crate) unsafe fn drive_property_computation(
                         phase == LONGHAND_DRIVE_PHASE_FONT,
                     )
                 };
+                if !zoom.applies_to_lengths
+                    && let Some(bases) = svg_viewport_unit_bases
+                {
+                    bases.apply_to(&mut zoomed_length_resolution_context);
+                }
+                if font_scale != 1.0 {
+                    zoomed_length_resolution_context.font_metrics =
+                        scale_font_metrics(zoomed_length_resolution_context.font_metrics, font_scale);
+                }
+                zoomed_length_resolution_context.zoom *= inherited_font_metric_scale;
                 if let Some(writing_mode) = computed_writing_mode {
                     zoomed_length_resolution_context.subject_inline_axis_is_horizontal =
                         writing_mode == writing_mode::HORIZONTAL_TB;
@@ -4005,7 +4076,7 @@ pub(crate) unsafe fn drive_property_computation(
                                     // https://drafts.csswg.org/css-viewport/#zoom-property
                                     // NB: The parent's font-size is zoomed by its effective zoom already, so it takes
                                     //     the element's own zoom alone.
-                                    Some((*value * zoom.length_zoom(), math_depth))
+                                    Some((*value * zoom.length_zoom() * font_zoom_at_boundary, math_depth))
                                 }
                                 _ => None,
                             },
@@ -6366,6 +6437,7 @@ unsafe fn create_document_style_record(
             writing_mode: crate::css::css_enums::writing_mode::HORIZONTAL_TB,
             parent_writing_mode: crate::css::css_enums::writing_mode::HORIZONTAL_TB,
             is_svg_element: false,
+            has_svg_css_box: false,
             parent_display: FfiDisplay::block(),
             is_wbr_element: false,
             disallow_display_contents: false,
@@ -6427,6 +6499,7 @@ unsafe fn create_document_style_record(
                     None,
                     phase,
                     length_resolution_context,
+                    None,
                     None,
                     &mut results,
                     &mut effective_color_scheme,
@@ -6654,6 +6727,7 @@ pub(crate) fn compute_animation_keyframe_longhands(
                         Some(&selected_longhands),
                         phase,
                         length_resolution_context,
+                        None,
                         None,
                         &mut results,
                         &mut effective_color_scheme,
