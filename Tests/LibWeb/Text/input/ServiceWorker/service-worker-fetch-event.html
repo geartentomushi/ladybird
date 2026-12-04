@@ -7,6 +7,7 @@
         const directory = `/service-worker-fetch-event-${runId}`;
         const javascript = { "Content-Type": "text/javascript", "Cache-Control": "no-store" };
         const html = { "Content-Type": "text/html", "Cache-Control": "no-store" };
+        const replacementPNG = "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAD0lEQVR4nGNgaGAAIQgFAA4OAgFhGn2EAAAAAElFTkSuQmCC";
 
         const workerScript = `
             self.addEventListener("fetch", event => {
@@ -47,6 +48,10 @@
                     event.respondWith(Response.redirect(new URL("passthrough", url)));
                 if (url.pathname.endsWith("/image.svg"))
                     event.respondWith(Promise.reject(new Error("unexpected interception")));
+                if (url.pathname.endsWith("/object.png"))
+                    event.respondWith(new Response(Uint8Array.from(atob("${replacementPNG}"), c => c.charCodeAt(0)), {
+                        headers: { "Content-Type": "image/png" },
+                    }));
                 if (url.pathname.endsWith("/forwarded"))
                     event.respondWith(fetch(new URL("passthrough", url)));
                 if (url.pathname.endsWith("/cached-forward")) {
@@ -77,6 +82,12 @@
             body: "from cache",
         }));
         cachedSource.hostname = imageURL.hostname;
+        const objectImageURL = await server.createEcho("GET", `${directory}/object.png`, {
+            status: 200,
+            headers: { "Content-Type": "image/png", "Cache-Control": "no-store" },
+            body: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+            body_encoding: "base64",
+        });
         const scope = new URL(".", passthroughURL).href;
         const sibling = name => new URL(name, passthroughURL).href;
 
@@ -148,6 +159,21 @@
                     document.body.appendChild(object);
                 });
                 results.push("object image: " + objectEvent);
+                const rasterObject = document.createElement("object");
+                rasterObject.type = "image/png";
+                rasterObject.data = "${objectImageURL}";
+                const rasterObjectEvent = await new Promise(resolve => {
+                    rasterObject.onload = rasterObject.onerror = event => resolve(event.type);
+                    document.body.appendChild(rasterObject);
+                });
+                results.push("raster object image: " + rasterObjectEvent + " " + rasterObject.offsetWidth + "x" + rasterObject.offsetHeight);
+                const imageAfterObject = new Image();
+                await new Promise(resolve => {
+                    imageAfterObject.onload = imageAfterObject.onerror = resolve;
+                    imageAfterObject.src = "${objectImageURL}";
+                    document.body.appendChild(imageAfterObject);
+                });
+                results.push("img after object: " + imageAfterObject.naturalWidth + "x" + imageAfterObject.naturalHeight);
                 const passthrough = await fetch("${passthroughURL}");
                 results.push(\`no respondWith(): \${passthrough.status} "\${await passthrough.text()}"\`);
                 parent.postMessage(results, "*");
