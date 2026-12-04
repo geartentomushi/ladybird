@@ -11,23 +11,30 @@
             headers: { ...headers, "Access-Control-Allow-Origin": "*" },
             body: "export const reply = 'redirected dependency ran';",
         }));
-        const redirect = await server.createEcho("GET", moduleScope + "redirect.js", {
+        const redirect = new URL(await server.createEcho("GET", moduleScope + "redirect.js", {
             status: 302,
             headers: { Location: httpsOrigin + target.pathname, "Access-Control-Allow-Origin": "*", "Cache-Control": "no-store" },
-        });
+        }), httpsOrigin);
+        redirect.protocol = "https:";
+        redirect.port = internals.getHttpsEchoServerPort();
         const moduleScript = new URL(await server.createEcho("GET", moduleScope + "worker.js", {
             status: 200,
             headers: { ...headers, "Content-Security-Policy": "upgrade-insecure-requests; script-src https:" },
             body: `
-                import { reply } from ${JSON.stringify(redirect)};
+                import { reply } from ${JSON.stringify(redirect.href)};
                 self.onactivate = event => event.waitUntil(clients.claim());
-                self.onmessage = event => event.ports[0].postMessage(reply);
+                let messages = 0;
+                self.onmessage = event => event.ports[0].postMessage(reply + ": message #" + ++messages);
             `,
         }));
         const scope = `/upgraded-import-${uniqueID()}/`;
-        const dependency = new URL(await server.createEcho("GET", scope + "import.js", {
+        const classicTarget = new URL(await server.createEcho("GET", scope + "target.js", {
             status: 200, headers, body: "let messages = 0;",
-        }), httpsOrigin);
+        }));
+        const dependency = new URL(await server.createEcho("GET", scope + "import.js", {
+            status: 302,
+            headers: { Location: httpsOrigin + classicTarget.pathname, "Cache-Control": "no-store" },
+        }));
         dependency.protocol = "http:";
         dependency.port = internals.getHttpsEchoServerPort();
         const script = await server.createEcho("GET", scope + "worker.js", {
@@ -39,65 +46,54 @@
                 self.onmessage = event => event.ports[0].postMessage(++messages);
             `,
         });
-        const page = await server.createEcho("GET", scope + "page.html", {
-            status: 200, headers: { "Content-Type": "text/html" },
-            body: `<!doctype html><script>
+        async function restart(scope, workerPath, type, label = type, origin = httpsOrigin) {
+            const restartPath = `/restart-owner-${uniqueID()}.html`;
+            const body = `<!doctype html><script>
                 (async () => {
                     const container = navigator.serviceWorker;
-                    const reloaded = sessionStorage.reloaded === location.pathname;
-                    if (!reloaded) {
-                        const moduleRegistration = await container.register(${JSON.stringify(moduleScript.pathname)}, { type: "module" });
-                        const moduleWorker = moduleRegistration.installing;
-                        await new Promise((resolve, reject) => {
-                            const check = () => {
-                                if (moduleWorker.state === "activated") resolve();
-                                if (moduleWorker.state === "redundant") reject(new Error("module worker became redundant"));
-                            };
-                            moduleWorker.addEventListener("statechange", check);
-                            check();
-                        });
-                        const moduleChannel = new MessageChannel();
-                        const moduleReply = new Promise(resolve => moduleChannel.port1.onmessage = event => resolve(event.data));
-                        moduleWorker.postMessage(null, [moduleChannel.port2]);
-                        parent.postMessage({ moduleReply: await moduleReply }, "*");
-                        await moduleRegistration.unregister();
-                        const claimed = new Promise(resolve => container.oncontrollerchange = resolve);
-                        await container.register(${JSON.stringify(new URL(script).pathname)});
-                        await claimed;
-                    }
-                    const ready = container.controller;
+                    const reloaded = new URLSearchParams(location.search).has("restart");
+                    const workerPath = ${JSON.stringify(workerPath)};
+                    const registration = reloaded
+                        ? await container.getRegistration(new URL(".", new URL(workerPath, location.href)))
+                        : await container.register(workerPath, { type: ${JSON.stringify(type)} });
+                    const ready = registration.active ?? registration.installing ?? registration.waiting;
                     if (ready.state !== "activated")
                         await new Promise(resolve => ready.onstatechange = () => ready.state === "activated" && resolve());
                     const { port1, port2 } = new MessageChannel();
                     const reply = new Promise(resolve => port1.onmessage = event => resolve(event.data));
                     ready.postMessage(null, [port2]);
                     parent.postMessage({ reloaded, reply: await reply }, "*");
-                    if (!reloaded) {
-                        sessionStorage.reloaded = location.pathname;
-                        location.reload();
-                    }
                 })().catch(error => parent.postMessage({ error: String(error) }, "*"));
-            <\/script>`,
-        });
-        const frame = document.createElement("iframe");
-        const completed = new Promise(resolve => window.addEventListener("message", function onMessage(event) {
-            if (event.source !== frame.contentWindow)
-                return;
-            const { moduleReply, reloaded, reply, error } = event.data;
-            if (moduleReply !== undefined) {
-                println(moduleReply);
-                return;
-            }
-            println(error ?? `upgraded import, reloaded=${reloaded}: message #${reply}`);
-            if (error || reloaded) {
-                window.removeEventListener("message", onMessage);
-                resolve();
-            }
-        }));
-        frame.src = httpsOrigin + new URL(page).pathname;
-        document.body.append(frame);
-        await Promise.race([completed, timeout(5000).then(() => println("reply timed out"))]);
-        const requests = await fetch(server.recordedRequestCountURL(dependency));
+            <\/script>`;
+            const pageOptions = { status: 200, headers: { "Content-Type": "text/html" }, body };
+            const firstPage = new URL(await server.createEcho("GET", scope + "owner.html", pageOptions));
+            const restartPage = new URL(await server.createEcho("GET", restartPath, pageOptions));
+            const frame = document.createElement("iframe");
+            let onMessage;
+            const completed = new Promise(resolve => {
+                onMessage = event => {
+                    if (event.source !== frame.contentWindow)
+                        return;
+                    const { reloaded, reply, error } = event.data;
+                    println(error ?? `${label}, reloaded=${reloaded}: ${reply}`);
+                    if (error || reloaded)
+                        resolve();
+                    else
+                        frame.src = origin + restartPage.pathname + "?restart";
+                };
+                window.addEventListener("message", onMessage);
+            });
+            frame.src = origin + firstPage.pathname;
+            document.body.append(frame);
+            await Promise.race([completed, timeout(5000).then(() => println("reply timed out"))]);
+            window.removeEventListener("message", onMessage);
+            frame.remove();
+        }
+        await restart(moduleScope, moduleScript.pathname, "module");
+        await restart(scope, new URL(script).pathname, "classic");
+        const moduleRequests = await fetch(server.recordedRequestCountURL(target));
+        println(`redirected dependency network requests: ${await moduleRequests.json()}`);
+        const requests = await fetch(server.recordedRequestCountURL(classicTarget));
         println(`upgraded dependency network requests: ${await requests.json()}`);
     });
 </script>
