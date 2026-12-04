@@ -60,7 +60,10 @@ void ListOfAvailableImages::remove(Key const& key)
 
 void ListOfAvailableImages::remove_entries_for_origin(URL::Origin const& origin)
 {
-    m_images.remove_all_matching([&](auto const& key, auto const&) {
+    m_images.remove_all_matching([&](auto const& key, auto const& entry) {
+        auto const& response_origin = entry->image_data->response_origin();
+        if (response_origin.has_value() && response_origin->is_same_origin(origin))
+            return true;
         auto url = DOMURL::parse(key.url);
         return url.has_value() && url->origin().is_same_origin(origin);
     });

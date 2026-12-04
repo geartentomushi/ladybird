@@ -30,5 +30,28 @@
         await loadImage();
         println("requests after clearing: " + await requestCount());
         println("original still displayed: " + original.naturalWidth);
+
+        const otherOriginURL = url => {
+            const result = new URL(url);
+            result.hostname = "127.0.0.1";
+            return result.href;
+        };
+        const redirectedImageURL = await server.createEcho("GET", `/clear-site-data-image-redirect-${id}`, {
+            status: 302,
+            headers: { Location: otherOriginURL(imageURL), "Cache-Control": "no-store" },
+        });
+        const loadRedirectedImage = async () => {
+            const image = document.body.appendChild(new Image());
+            image.src = redirectedImageURL;
+            await image.decode();
+            return image;
+        };
+        await loadRedirectedImage();
+        await loadRedirectedImage();
+        const redirectCount = async () => (await fetch(server.recordedRequestCountURL(redirectedImageURL), { cache: "no-store" })).json();
+        println("redirect requests before clearing: " + await redirectCount());
+        await fetch(otherOriginURL(clearURL), { mode: "no-cors", credentials: "include" });
+        await loadRedirectedImage();
+        println("redirect requests after clearing: " + await redirectCount());
     });
 </script>

@@ -55,6 +55,7 @@ public:
     virtual ~SharedResourceRequest() override;
 
     URL::URL const& url() const { return m_key.url; }
+    Optional<URL::Origin> const& response_origin() const { return m_response_origin; }
     Key const& key() const { return m_key; }
     Optional<String> const& image_mime_type() const { return m_image_mime_type; }
     [[nodiscard]] bool can_be_shared() const { return m_can_be_shared; }
@@ -130,6 +131,7 @@ private:
     bool m_fetch_has_user_without_callbacks { false };
 
     Optional<String> m_image_mime_type;
+    Optional<URL::Origin> m_response_origin;
 
     GC::Ref<Page> m_page;
 
