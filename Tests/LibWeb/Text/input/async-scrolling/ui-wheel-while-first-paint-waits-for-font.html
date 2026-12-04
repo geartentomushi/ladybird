@@ -5,6 +5,7 @@
     @font-face { font-family: Probe; src: url("../../../Assets/NotoSansEthiopic.woff2"); font-display: swap; }
     body { margin: 0; height: 3000px; }
     body.use-font { font-family: Probe, monospace; }
+    p { position: absolute; top: 60px; left: 80px; width: 100px; height: 30px; margin: 0; }
 </style>
 <a href="?replacement">Navigate</a>
 <p>ሀሀሀሀ</p>
@@ -20,8 +21,9 @@
         let wheelEvents = 0;
         let fontStatusAtWheel;
         let framePublishedAtWheel;
+        const paragraph = document.querySelector("p");
         internals.beginInputTrace();
-        addEventListener("wheel", () => {
+        paragraph.addEventListener("wheel", () => {
             ++wheelEvents;
             framePublishedAtWheel = internals.compositorScrollState().document === document;
             document.body.className = "use-font";
@@ -36,7 +38,7 @@
                 await nextTask();
             }
             println(`first scroll waited for a frame: ${internals.takeInputTrace().some(event => event.decision === "scroller-in-other-document")}`);
-            addEventListener("wheel", event => {
+            paragraph.addEventListener("wheel", event => {
                 ++wheelEvents;
                 event.preventDefault();
                 println(`second wheel was canceled: ${event.defaultPrevented}`);
@@ -50,6 +52,7 @@
         println(`frame published during wheel: ${framePublishedAtWheel}`);
         println(`font status after first paint: ${[...document.fonts][0].status}`);
         println(`scrollY after first paint: ${scrollY}`);
+        println(`pointer still over first target: ${document.elementFromPoint(100, 75) === paragraph}`);
         await internals.wheelThroughUIProcess(100, 75, 0, 50, true, "ongoing");
         println(`scrollY after second wheel: ${scrollY}`);
         println(`wheel events: ${wheelEvents}`);
