@@ -41,12 +41,12 @@ public:
     void report_death_to_owner();
     void report_service_worker_lifecycle_step_result_to_owner(u64 request_id, bool succeeded);
     void report_service_worker_fetch_event_result_to_owner(u64 request_id, RefPtr<Web::Fetch::Infrastructure::Response>);
-    void hand_fetch_to_owners_service_worker(NonnullRefPtr<Web::Fetch::Infrastructure::Request>, String client_id, bool is_worker_script_fetch, u64 fetch_id);
+    void hand_fetch_to_owners_service_worker(NonnullRefPtr<Web::Fetch::Infrastructure::Request>, String client_id, bool is_worker_script_fetch, NonnullRefPtr<Web::ServiceWorker::FetchEventAbortSignal>, u64 fetch_id);
 
     virtual void terminate() override;
 
     virtual void run_service_worker_lifecycle_step(Web::HTML::ServiceWorkerLifecycleStep, u64 request_id) override;
-    virtual void dispatch_service_worker_fetch_event(NonnullRefPtr<Web::Fetch::Infrastructure::Request>, String client_id, u64 request_id) override;
+    virtual void dispatch_service_worker_fetch_event(NonnullRefPtr<Web::Fetch::Infrastructure::Request>, String client_id, NonnullRefPtr<Web::ServiceWorker::FetchEventAbortSignal>, u64 request_id) override;
     virtual void rtc_transform_init(u64 transform_id, Web::HTML::SerializedTransferRecord options_record) override;
     virtual void rtc_transform_teardown(u64 transform_id) override;
     virtual void rtc_transform_encoded_frame(u64 transform_id, Web::WebRTC::EncodedFrame) override;

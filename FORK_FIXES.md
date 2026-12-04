@@ -114,6 +114,11 @@ Status tags:
 - **Why it existed**: The reused Window still used its initial `about:blank` URL when looking up a service worker.
 - **Fix**: Use the loaded page's creation URL when reusing the Window for an HTTP(S) navigation. Fresh `about:blank` frames are unchanged.
 
+### [PR #144](https://github.com/geartentomushi/ladybird/pull/144) — Abort fetches forwarded by service workers *(Active)*
+- **Issue**: A service worker could keep fetching a request that the page had already canceled.
+- **Why it existed**: The signal on the request the worker received was not connected to the page's fetch.
+- **Fix**: Send cancellation and its reason to the worker so forwarding the same request honors the page's abort.
+
 ---
 
 ## Layout & Rendering

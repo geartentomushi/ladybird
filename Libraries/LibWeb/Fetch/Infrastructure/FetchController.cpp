@@ -20,6 +20,7 @@
 #include <LibWeb/HTML/StructuredSerialize.h>
 #include <LibWeb/Page/Page.h>
 #include <LibWeb/Page/RenderingStats.h>
+#include <LibWeb/ServiceWorker/FetchEventAbortSignal.h>
 #include <LibWeb/ServiceWorker/ServiceWorkerRecord.h>
 #include <LibWeb/WebDriver/BiDi/Network.h>
 #include <LibWeb/WebIDL/DOMException.h>
@@ -44,6 +45,8 @@ FetchController::FetchController(FetchControllerRegistry& registry)
     , m_control_block(FetchControlBlock::create())
 {
 }
+
+FetchController::~FetchController() = default;
 
 GC::Ref<FetchController> FetchController::create(FetchControllerRegistry& registry)
 {
@@ -227,6 +230,39 @@ NonnullRefPtr<FetchTimingInfo> FetchController::extract_full_timing_info() const
     return full_timing_info.release_nonnull();
 }
 
+void FetchController::add_service_worker_fetch_abort_signal(NonnullRefPtr<ServiceWorker::FetchEventAbortSignal> signal)
+{
+    if (state() == State::Aborted || state() == State::Terminated) {
+        signal->abort(m_serialized_abort_reason);
+        return;
+    }
+    m_service_worker_fetch_abort_signals.append(move(signal));
+}
+
+// https://fetch.spec.whatwg.org/#deserialize-a-serialized-abort-reason
+JS::Value deserialize_serialized_abort_reason(JS::Object& global_object, Optional<HTML::IPCSerializationRecord> const& abort_reason)
+{
+    JS::Realm& realm = HTML::relevant_realm(global_object);
+
+    // 1. Let fallbackError be an "AbortError" DOMException.
+    auto fallback_error = WebIDL::AbortError::create(realm, "Fetch was aborted"_utf16);
+    auto fallback_error_value = throw_completion(realm, fallback_error).value();
+
+    // 2. Let deserializedError be fallbackError.
+    JS::Value deserialized_error = fallback_error_value;
+
+    // 3. If abortReason is non-null, then set deserializedError to StructuredDeserialize(abortReason, realm).
+    //    If that threw an exception or returned undefined, then set deserializedError to fallbackError.
+    if (abort_reason.has_value()) {
+        auto deserialized_error_or_exception = HTML::structured_deserialize(realm.vm(), *abort_reason, realm);
+        if (!deserialized_error_or_exception.is_exception() && !deserialized_error_or_exception.value().is_undefined())
+            deserialized_error = deserialized_error_or_exception.value();
+    }
+
+    // 4. Return deserializedError.
+    return deserialized_error;
+}
+
 // https://fetch.spec.whatwg.org/#fetch-controller-abort
 void FetchController::abort(JS::Realm& realm, Optional<JS::Value> error)
 {
@@ -339,6 +375,12 @@ void FetchController::stop_request()
     m_awaited_end_of_body.clear();
     if (auto channel = exchange(m_service_worker_body_channel, nullptr))
         channel->cancel();
+
+    auto service_worker_abort_signals = move(m_service_worker_fetch_abort_signals);
+    if (state() == State::Aborted || state() == State::Terminated) {
+        for (auto& signal : service_worker_abort_signals)
+            signal->abort(m_serialized_abort_reason);
+    }
 
     if (!m_started_fetch.has_value())
         return;

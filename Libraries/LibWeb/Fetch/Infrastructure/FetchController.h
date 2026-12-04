@@ -30,6 +30,12 @@
 #include <LibWeb/HTML/StructuredSerializeTypes.h>
 #include <LibWeb/ServiceWorker/ServiceWorkerRecord.h>
 
+namespace Web::ServiceWorker {
+
+class FetchEventAbortSignal;
+
+}
+
 namespace Web::Fetch::Infrastructure {
 
 // https://fetch.spec.whatwg.org/#fetch-controller
@@ -40,6 +46,7 @@ class WEB_API FetchController : public JS::Cell {
 public:
     using State = FetchControlBlock::State;
 
+    virtual ~FetchController() override;
     [[nodiscard]] static GC::Ref<FetchController> create(FetchControllerRegistry&);
 
     [[nodiscard]] FetchControllerToken token() const { return m_token; }
@@ -114,6 +121,7 @@ public:
     // Resumes HTTP fetch with the response of the service worker that handled the fetch, or null to fetch from the
     // network.
     void resolve_service_worker_fetch(RefPtr<Fetch::Infrastructure::Response>);
+    void add_service_worker_fetch_abort_signal(NonnullRefPtr<ServiceWorker::FetchEventAbortSignal>);
     [[nodiscard]] bool is_service_worker_body(Engine::FetchByteChannel const& channel) const { return m_service_worker_body_channel.ptr() == &channel; }
 
     // The network observation of the request the controller's fetch params were created with.
@@ -225,6 +233,7 @@ private:
     bool m_preload_reports_timing { false };
     RefPtr<ServiceWorker::ServiceWorkerRecord> m_service_worker_to_handle_fetch;
     RefPtr<Engine::FetchByteChannel> m_service_worker_body_channel;
+    Vector<NonnullRefPtr<ServiceWorker::FetchEventAbortSignal>> m_service_worker_fetch_abort_signals;
     String m_service_worker_client_id;
     bool m_hands_fetch_to_owners_service_worker { false };
     bool m_is_dedicated_worker_script_fetch { false };
@@ -241,6 +250,8 @@ private:
     // AD-HOC: Run when the fetch is stopped, for whatever was waiting on its response.
     GC::Ptr<GC::Function<void()>> m_stop_steps;
 };
+
+JS::Value deserialize_serialized_abort_reason(JS::Object&, Optional<HTML::IPCSerializationRecord> const&);
 
 class FetchControllerHolder : public JS::Cell {
     GC_CELL(FetchControllerHolder, JS::Cell);

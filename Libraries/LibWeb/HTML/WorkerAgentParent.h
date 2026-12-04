@@ -40,7 +40,7 @@ public:
     // Replies with whether a service worker controls the dedicated worker, and with that service worker's response or
     // null for the fetch to go on to the network.
     using DedicatedWorkerFetchReply = Function<void(bool is_controlled, RefPtr<Fetch::Infrastructure::Response>)>;
-    static WEB_API void handle_fetch_of_dedicated_worker(WorkerAgentOwnerToken, NonnullRefPtr<Fetch::Infrastructure::Request>, String client_id, bool is_worker_script_fetch, DedicatedWorkerFetchReply);
+    static WEB_API void handle_fetch_of_dedicated_worker(WorkerAgentOwnerToken, NonnullRefPtr<Fetch::Infrastructure::Request>, String client_id, bool is_worker_script_fetch, NonnullRefPtr<ServiceWorker::FetchEventAbortSignal>, DedicatedWorkerFetchReply);
     static WEB_API void did_write_rtc_transform_encoded_frame(WorkerAgentOwnerToken, u64 transform_id, WebRTC::EncodedFrame);
 
     void terminate();
@@ -48,7 +48,7 @@ public:
 
     // Fails the step if the service worker's script fails to load or run, or the worker goes away.
     void run_service_worker_lifecycle_step(ServiceWorkerLifecycleStep, GC::Ref<GC::Function<void(bool succeeded)>> on_complete);
-    void dispatch_service_worker_fetch_event(NonnullRefPtr<Fetch::Infrastructure::Request>, String client_id, GC::Ref<GC::Function<void(RefPtr<Fetch::Infrastructure::Response>)>> on_response);
+    void dispatch_service_worker_fetch_event(NonnullRefPtr<Fetch::Infrastructure::Request>, String client_id, NonnullRefPtr<ServiceWorker::FetchEventAbortSignal>, GC::Ref<GC::Function<void(RefPtr<Fetch::Infrastructure::Response>)>> on_response);
 
 protected:
     virtual void visit_edges(Cell::Visitor&) override;

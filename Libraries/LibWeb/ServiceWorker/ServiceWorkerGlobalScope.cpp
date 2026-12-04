@@ -23,6 +23,7 @@
 #include <LibWeb/ServiceWorker/ExtendableEvent.h>
 #include <LibWeb/ServiceWorker/ExtendableMessageEvent.h>
 #include <LibWeb/ServiceWorker/FetchEvent.h>
+#include <LibWeb/ServiceWorker/FetchEventAbortSignal.h>
 #include <LibWeb/ServiceWorker/Job.h>
 #include <LibWeb/ServiceWorker/ServiceWorker.h>
 #include <LibWeb/ServiceWorker/ServiceWorkerGlobalScope.h>
@@ -264,17 +265,19 @@ void ServiceWorkerGlobalScope::run_lifecycle_step(HTML::ServiceWorkerLifecycleSt
 }
 
 // https://w3c.github.io/ServiceWorker/#handle-fetch (step 24)
-void ServiceWorkerGlobalScope::dispatch_fetch_event(NonnullRefPtr<Fetch::Infrastructure::Request> request, String client_id, GC::Ref<GC::Function<void(RefPtr<Fetch::Infrastructure::Response>)>> on_response)
+void ServiceWorkerGlobalScope::dispatch_fetch_event(NonnullRefPtr<Fetch::Infrastructure::Request> request, String client_id, NonnullRefPtr<FetchEventAbortSignal> abort_signal, GC::Ref<GC::Function<void(RefPtr<Fetch::Infrastructure::Response>)>> on_response)
 {
     // Queue a task task to run the following substeps:
     // FIXME: Use the handle fetch task source.
-    HTML::queue_global_task(HTML::Task::Source::Networking, realm().global_object(), GC::create_function(GC::Heap::the(), GC::captures(*this, request, client_id, on_response), [](ServiceWorkerGlobalScope& self, NonnullRefPtr<Fetch::Infrastructure::Request>& request, String& client_id, GC::Ref<GC::Function<void(RefPtr<Fetch::Infrastructure::Response>)>>& on_response) {
+    HTML::queue_global_task(HTML::Task::Source::Networking, realm().global_object(), GC::create_function(GC::Heap::the(), GC::captures(*this, request, client_id, abort_signal, on_response), [](ServiceWorkerGlobalScope& self, NonnullRefPtr<Fetch::Infrastructure::Request>& request, String& client_id, NonnullRefPtr<FetchEventAbortSignal>& abort_signal, GC::Ref<GC::Function<void(RefPtr<Fetch::Infrastructure::Response>)>>& on_response) {
         auto& realm = self.realm();
         HTML::TemporaryExecutionContext context { realm, HTML::TemporaryExecutionContext::CallbacksEnabled::Yes };
 
         // 1. Let requestObject be the result of creating a Request object, given requestForServiceWorker, a new Headers
         //    object's guard which is "immutable", and workerRealm.
-        auto request_object = Fetch::Request::create(request, Fetch::Headers::Guard::Immutable, DOM::AbortSignal::create());
+        auto signal = DOM::AbortSignal::create();
+        abort_signal->follow(*signal, self);
+        auto request_object = Fetch::Request::create(request, Fetch::Headers::Guard::Immutable, signal);
 
         // 2. Initialize e's type attribute to fetch, its cancelable attribute to true, its request attribute to
         //    requestObject, and its clientId attribute to client's id.

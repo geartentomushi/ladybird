@@ -1,0 +1,6 @@
+Page fetch rejected with the same reason object: true
+Worker signal aborted: true
+Worker abort events: 1
+Worker abort reason: page canceled the request
+Forwarded fetch result: page canceled the request
+Forwarded network requests: 0
