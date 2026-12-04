@@ -52,15 +52,13 @@ WebIDL::ExceptionOr<void> ServiceWorker::post_message(JS::Realm& realm, JS::Valu
     //     2. Queue a task on the DOM manipulation task source to run the following steps:
     //         ...
     //         7. Dispatch e at destination.
+    auto serialized = TRY(HTML::structured_serialize_with_transfer(realm, message, transfer.span()));
     if (m_state != ServiceWorkerState::Redundant && m_service_worker_record) {
         if (m_service_worker_record->state == ServiceWorkerState::Activated)
             m_service_worker_record->run_if_needed(*m_relevant_settings_object);
         if (m_service_worker_record->state == ServiceWorkerState::Activated
             && (!m_service_worker_record->agent || !m_service_worker_record->agent->dedicated_worker_thread_link()))
             return WebIDL::NetworkError::create("The installed service worker could not be started"_utf16);
-    }
-    auto serialized = TRY(HTML::structured_serialize_with_transfer(realm, message, transfer.span()));
-    if (m_state != ServiceWorkerState::Redundant && m_service_worker_record) {
         if (auto& agent = m_service_worker_record->agent; agent && agent->dedicated_worker_thread_link()) {
             // The spec uses the incumbent settings object, but Chrome and Firefox use the receiver's
             // relevant settings object (WPT: service-workers/service-worker/navigate-window.https.html).
