@@ -1287,6 +1287,7 @@ EventResult EventHandler::handle_mousewheel(CSSPixelPoint visual_viewport_positi
     }
 
     auto dispatch_result = EventResult::Accepted;
+    auto const wheel_listener_generation = document->wheel_event_listener_state_generation();
     // A step that moves along no axis, as a touchpad sends when fingers come to rest on it or lift off, is no wheel
     // rotation, so no wheel event goes to the page for it. A page could otherwise take one for the start of a scroll,
     // and handle the pinch that follows it as if it were part of that scroll.
@@ -1342,6 +1343,7 @@ EventResult EventHandler::handle_mousewheel(CSSPixelPoint visual_viewport_positi
         .wheel_delta_precision = wheel_delta_precision,
         .scroll_gesture_phase = scroll_gesture_phase,
         .scroll_chain = scroll_chain_start ? wheel_scroll_chain_from(*scroll_chain_start) : Vector<Web::AsyncScrollNodeStableID> {},
+        .listener_generation_when_dispatched = {},
     };
     auto answer = m_navigable->compositor_context().wheel_event_let_through(step, operation_tracking);
     if (answer.routing_decision == InputRoutingDecision::ScrollerInOtherDocument) {
@@ -1351,6 +1353,7 @@ EventResult EventHandler::handle_mousewheel(CSSPixelPoint visual_viewport_positi
             m_navigable->take_recording_in_flight_in(HTML::LocalNavigable::TakeIn::Wait);
             answer = m_navigable->compositor_context().wheel_event_let_through(step, operation_tracking);
         } else if (m_navigable->needs_repaint() && document->font_computer().should_defer_initial_paint()) {
+            step.listener_generation_when_dispatched = wheel_listener_generation;
             m_wheel_steps_waiting_for_first_frame.append(move(step));
         }
     }

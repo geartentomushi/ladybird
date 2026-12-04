@@ -592,13 +592,47 @@ impl CompositorCore {
         }
 
         let gesture_id = let_through.wheel_gesture_mark.gesture_id;
+        let listeners_changed_since_dispatch = let_through
+            .listener_generation_when_dispatched
+            .is_some_and(|generation| generation != listener_context.borrow().wheel_event_listener_state_generation());
         // A step that moves along no axis goes to the page as no wheel event, so the page had no say in letting it through,
         // and it decides nothing for the steps after it.
-        if !let_through.delta_in_css_pixels.is_zero() {
+        if !listeners_changed_since_dispatch && !let_through.delta_in_css_pixels.is_zero() {
             listener_context
                 .borrow_mut()
                 .note_page_let_wheel_gesture_through(gesture_id);
         }
+        let answer = self.apply_wheel_event_the_page_let_through(
+            listener_context_id,
+            listener_context,
+            let_through,
+            operation_tracking,
+            page_client,
+            now,
+        );
+        if listeners_changed_since_dispatch
+            && let Some(context_id) = self.routing_context_of_wheel_gesture(listener_context_id, gesture_id)
+        {
+            // The replay defaults this step only. The next one must hit-test current blocking listener regions.
+            self.context_if_present(context_id)
+                .expect("routing context exists")
+                .borrow_mut()
+                .forget_wheel_latch_of_gesture(gesture_id);
+        }
+        answer
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn apply_wheel_event_the_page_let_through(
+        &self,
+        listener_context_id: CompositorContextId,
+        listener_context: &RefCell<ContextState>,
+        let_through: &WheelStepLetThrough,
+        operation_tracking: AsyncScrollOperationTracking,
+        page_client: WebContentClientId,
+        now: MonotonicTime,
+    ) -> WheelEventAnswer {
+        let gesture_id = let_through.wheel_gesture_mark.gesture_id;
         let step = WheelStep {
             position: let_through.position,
             delta_in_css_pixels: let_through.delta_in_css_pixels,

@@ -149,6 +149,10 @@ impl WheelGestureRouting {
         self.routing_refusal = Some(InputRoutingDecision::StaleWheelEventListeners);
     }
 
+    pub fn wheel_event_listener_state_generation(&self) -> u64 {
+        self.wheel_event_listener_state_generation
+    }
+
     pub fn routing_refusal(&self) -> Option<InputRoutingDecision> {
         self.routing_refusal
     }

@@ -1,4 +1,8 @@
+first scroll waited for a frame: true
 font status during wheel: loading
+frame published during wheel: false
 font status after first paint: loaded
 scrollY after first paint: 50
-wheel events: 1
+second wheel was canceled: true
+scrollY after second wheel: 50
+wheel events: 2

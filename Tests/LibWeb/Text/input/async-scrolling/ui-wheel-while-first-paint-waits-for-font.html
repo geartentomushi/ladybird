@@ -19,12 +19,15 @@
         }
         let wheelEvents = 0;
         let fontStatusAtWheel;
+        let framePublishedAtWheel;
+        internals.beginInputTrace();
         addEventListener("wheel", () => {
             ++wheelEvents;
+            framePublishedAtWheel = internals.compositorScrollState().document === document;
             document.body.className = "use-font";
             document.body.offsetHeight;
             fontStatusAtWheel = [...document.fonts][0].status;
-        }, { passive: true });
+        }, { once: true, passive: true });
         try {
             let handled = false;
             internals.wheelThroughUIProcess(100, 75, 0, 50, true, "ongoing").then(() => handled = true);
@@ -32,14 +35,23 @@
                 internals.injectRenderingOpportunity(performance.now());
                 await nextTask();
             }
+            println(`first scroll waited for a frame: ${internals.takeInputTrace().some(event => event.decision === "scroller-in-other-document")}`);
+            addEventListener("wheel", event => {
+                ++wheelEvents;
+                event.preventDefault();
+                println(`second wheel was canceled: ${event.defaultPrevented}`);
+            }, { once: true, passive: false });
         } finally {
             internals.setManualRenderingOpportunities(false);
         }
         await document.fonts.ready;
         await twoFramesLanded();
         println(`font status during wheel: ${fontStatusAtWheel}`);
+        println(`frame published during wheel: ${framePublishedAtWheel}`);
         println(`font status after first paint: ${[...document.fonts][0].status}`);
         println(`scrollY after first paint: ${scrollY}`);
+        await internals.wheelThroughUIProcess(100, 75, 0, 50, true, "ongoing");
+        println(`scrollY after second wheel: ${scrollY}`);
         println(`wheel events: ${wheelEvents}`);
     });
 </script>
