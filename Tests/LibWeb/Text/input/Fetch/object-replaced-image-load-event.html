@@ -4,6 +4,7 @@
     promiseTest(async () => {
         const server = httpTestServer();
         const token = uniqueID();
+        const replacementToken = uniqueID();
         const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
         const imageResponse = {
             status: 200,
@@ -12,24 +13,31 @@
             body_encoding: "base64",
         };
         const held = await server.createEcho("GET", "/held.png", { ...imageResponse, wait_for_unblock: token });
-        const replacement = await server.createEcho("GET", "/replacement.png", imageResponse);
-        const initial = new URL(server.getStaticURL("Text/input/Fetch/resources/object-replaced-image.py"));
-        initial.searchParams.set("held", new URL(held).pathname);
-        initial.searchParams.set("png", png);
+        const replacement = await server.createEcho("GET", "/replacement.png", { ...imageResponse, wait_for_unblock: replacementToken });
+        const imageURL = heldURL => {
+            const url = new URL(server.getStaticURL("Text/input/Fetch/resources/object-replaced-image.py"));
+            url.searchParams.set("held", new URL(heldURL).pathname);
+            url.searchParams.set("png", png);
+            return url.href;
+        };
         const frame = document.createElement("iframe");
         const loaded = new Promise(resolve => frame.onload = resolve);
-        frame.srcdoc = `<!DOCTYPE html><object data="${initial.href.replaceAll("&", "&amp;")}"></object>`;
+        frame.srcdoc = `<!DOCTYPE html><object data="${imageURL(held).replaceAll("&", "&amp;")}"></object>`;
         document.body.append(frame);
         try {
             await server.waitForRequest(held);
             const object = frame.contentDocument.querySelector("object");
             const replacementLoaded = new Promise(resolve => object.onload = resolve);
-            object.data = replacement;
-            await replacementLoaded;
+            object.data = imageURL(replacement);
+            await server.waitForRequest(replacement);
             await internals.gcAsync();
+            println(await Promise.race([loaded.then(() => "frame loaded early"), timeout(100).then(() => "frame still waiting")]));
+            await fetch(`${server.baseURL}/unblock/${replacementToken}`);
+            await replacementLoaded;
             println(await Promise.race([loaded.then(() => "frame loaded"), timeout(1500).then(() => "frame load timed out")]));
         } finally {
             await fetch(`${server.baseURL}/unblock/${token}`);
+            await fetch(`${server.baseURL}/unblock/${replacementToken}`);
             frame.remove();
         }
     });
