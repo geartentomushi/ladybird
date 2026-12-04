@@ -1,0 +1,10 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<svg id="font" style="zoom: 2; width: 10em; height: 20px; font-size: 10px"></svg>
+<svg id="absolute" style="zoom: 2; width: 100px; height: 20px; font-size: 10px"></svg>
+<script>
+    test(() => {
+        println(document.getElementById("font").getBoundingClientRect().width);
+        println(document.getElementById("absolute").getBoundingClientRect().width);
+    });
+</script>

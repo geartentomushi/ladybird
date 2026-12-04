@@ -3647,15 +3647,17 @@ pub(crate) unsafe fn drive_property_computation(
         let requires_computation = property_requires_computation_level(property_id) >= required_level || zooms_value;
 
         let mut zoomed_length_resolution_context;
-        let parent_font_scale = if phase == LONGHAND_DRIVE_PHASE_FONT {
+        let font_scale = if phase == LONGHAND_DRIVE_PHASE_FONT {
             font_zoom_at_boundary
+        } else if environment.box_type_input.has_svg_css_box && zoom.applies_to_lengths {
+            zoom.effective_zoom()
         } else {
             1.0
         };
         let length_resolution_context = match length_resolution_context {
             Some(context)
                 if !zoom.is_identity()
-                    || parent_font_scale != 1.0
+                    || font_scale != 1.0
                     || computed_writing_mode.is_some_and(|writing_mode| {
                         context.subject_inline_axis_is_horizontal != (writing_mode == writing_mode::HORIZONTAL_TB)
                     }) =>
@@ -3669,11 +3671,11 @@ pub(crate) unsafe fn drive_property_computation(
                         phase == LONGHAND_DRIVE_PHASE_FONT,
                     )
                 };
-                if parent_font_scale != 1.0 {
+                if font_scale != 1.0 {
                     zoomed_length_resolution_context.font_metrics =
-                        scale_font_metrics(zoomed_length_resolution_context.font_metrics, parent_font_scale);
+                        scale_font_metrics(zoomed_length_resolution_context.font_metrics, font_scale);
                     if inherited_property_id == prop::FONT_SIZE && inherit_fetch_attempted && !use_initial {
-                        zoomed_length_resolution_context.zoom *= parent_font_scale;
+                        zoomed_length_resolution_context.zoom *= font_scale;
                     }
                 }
                 if let Some(writing_mode) = computed_writing_mode {
