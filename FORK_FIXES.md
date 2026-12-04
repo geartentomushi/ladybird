@@ -687,3 +687,8 @@ Status tags:
 - **Issue**: Fork Linux CI failed during CMake configure whenever `ffmpeg.org` returned a transient SSL connect error while downloading system FFmpeg header archives.
 - **Why it existed**: `download_file_multisource` passed `EXPECTED_HASH` to `file(DOWNLOAD ...)`, which caused CMake to emit a configure-failing error on a failed download even when the `web.archive.org` fallback succeeded. In addition, `Build/caches/FFmpegHeaders` was not cached in GitHub Actions, so every Linux CI run re-downloaded all three archives.
 - **Fix**: Verify the SHA-256 with `file(SHA256 ...)` after `file(DOWNLOAD ...)` succeeds so fallback URLs work cleanly, and cache `Build/caches/FFmpegHeaders` in `.github/actions/build/action.yml` keyed on `Meta/CMake/system_ffmpeg_headers.cmake`.
+
+### [PR #TBD](https://github.com/geartentomushi/ladybird/pull/TBD) — Give a service worker's `fetch(event.request)` of a navigation an opaque redirect *(Active)*
+- **Issue**: When a service worker passed a navigation's request on with `fetch(event.request)` and the server answered with a redirect, the worker never got a response, so the navigation hung.
+- **Why it existed**: The request keeps its `navigate` mode, and Ladybird took every `navigate`-mode fetch for the navigation itself, holding the redirect for the browser to follow instead of handing it to the script.
+- **Fix**: Only the navigation's own fetch holds on to the redirect now. A script's fetch of a `navigate` request gets an `opaqueredirect` response, as in other browsers, which the worker can return so the navigation follows it.
