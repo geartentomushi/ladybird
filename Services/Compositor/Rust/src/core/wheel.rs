@@ -683,6 +683,9 @@ impl CompositorCore {
                 .is_some_and(|scroller| !scroll_chain.contains(&scroller))
         {
             routing_context.borrow_mut().forget_wheel_latch_of_gesture(gesture_id);
+            let mut listener_context = listener_context.borrow_mut();
+            listener_context.forget_wheel_latch_of_gesture(gesture_id);
+            listener_context.request_rendering_update();
         }
 
         let has_latch = routing_context.borrow().has_wheel_latch_for_gesture(Some(gesture_id));
