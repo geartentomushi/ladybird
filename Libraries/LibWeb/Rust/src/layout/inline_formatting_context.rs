@@ -4898,6 +4898,10 @@ impl<'context> InlineFormattingContext<'context> {
             .map(|fragment| fragment.layout_node)
             .collect();
         let next_line_start = data.line_boxes.get(stop).map(|line| line.start);
+        if stop > 0 && data.line_boxes.get(stop).is_some_and(|line| line.has_block_level_box) {
+            let markers = std::mem::take(&mut data.line_boxes[stop].static_position_markers);
+            data.line_boxes[stop - 1].static_position_markers.extend(markers);
+        }
         data.line_boxes.truncate(stop);
         drop(data);
         (dropped_atomic_inlines, next_line_start)

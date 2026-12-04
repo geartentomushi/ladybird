@@ -1,0 +1,17 @@
+<!DOCTYPE html>
+<script src="include.js"></script>
+<style>
+    body { margin: 0; font: 10px/16px SerenitySans; }
+    #columns { columns: 2; width: 210px; height: 40px; column-gap: 10px; column-fill: auto; position: relative; }
+    #abs { position: absolute; width: 5px; height: 5px; background: blue; }
+    #block { display: block; height: 30px; break-inside: avoid; }
+</style>
+<div id="columns"><span>Earlier<br><span id="abs"></span><span id="block"></span></span></div>
+<script>
+    test(() => {
+        for (const id of ["abs", "block"]) {
+            for (const rect of document.getElementById(id).getClientRects())
+                println(`${id}: ${rect.x},${rect.y} ${rect.width}x${rect.height}`);
+        }
+    });
+</script>
