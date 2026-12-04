@@ -5,9 +5,16 @@
  */
 
 async function hasCompletedSuites(github, repo, runId) {
-    const jobs = await github.paginate(github.rest.actions.listJobsForWorkflowRun, {
-        ...repo, run_id: runId, per_page: 100,
+    const attempts = await github.paginate(github.rest.actions.listJobsForWorkflowRun, {
+        ...repo, run_id: runId, filter: "all", per_page: 100,
     });
+    const latestByName = new Map();
+    for (const job of attempts) {
+        const latest = latestByName.get(job.name);
+        if (!latest || job.run_attempt > latest.run_attempt)
+            latestByName.set(job.name, job);
+    }
+    const jobs = [...latestByName.values()];
     const wpt = jobs.filter(job => /^wpt \(\d+\)$/.test(job.name));
     return wpt.length > 0 && wpt.every(job => job.conclusion === "success")
         && jobs.some(job => job.name === "test262" && job.conclusion === "success")

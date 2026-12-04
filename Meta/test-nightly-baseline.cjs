@@ -26,6 +26,7 @@ function run(id, overrides = {}) {
 function suiteJobs(overrides = {}) {
     return ["wpt (1)", "wpt (2)", "test262", "sites", "summary"].map(name => ({
         name,
+        run_attempt: 1,
         conclusion: overrides[name] || "success",
     }));
 }
@@ -36,6 +37,7 @@ function github(pages, artifacts, jobs = {}) {
     return {
         paginate: Object.assign(async (method, parameters) => {
             assert.equal(method, listJobsForWorkflowRun);
+            assert.equal(parameters.filter, "all");
             return method(parameters);
         }, {
             async *iterator(method, parameters) {
@@ -108,4 +110,22 @@ test("skips a retained summary when a required suite did not finish", async () =
         1: suiteJobs({ sites: "skipped", summary: "failure" }),
     });
     assert.equal(await findBaselineRun(client, repo, 5), eligible);
+});
+
+test("uses the latest attempt of each suite after partial reruns", async () => {
+    const eligible = run(1, { conclusion: "failure" });
+    const client = github([[run(2), eligible]], {
+        2: requiredArtifacts, 1: requiredArtifacts,
+    }, {
+        2: [
+            { name: "wpt (2)", run_attempt: 2, conclusion: "failure" },
+            ...suiteJobs(),
+        ],
+        1: [
+            ...suiteJobs({ "wpt (2)": "failure" }),
+            { name: "wpt (2)", run_attempt: 2, conclusion: "success" },
+            { name: "summary", run_attempt: 3, conclusion: "failure" },
+        ],
+    });
+    assert.equal(await findBaselineRun(client, repo, 3), eligible);
 });
