@@ -16,7 +16,7 @@ use crate::painting::paintable_data::{
     FfiPixelBox, PIECE_EDGE_BOTTOM, PIECE_EDGE_LEFT, PIECE_EDGE_RIGHT, PIECE_EDGE_TOP,
 };
 use crate::painting::record::paint::background_resolution::{
-    BackgroundPaintInputs, body_background_is_propagated_to_root, resolve_inline_mask_layers,
+    BackgroundPaintInputs, body_background_is_propagated_to_root, resolve_clipped_box_mask_layers,
 };
 use crate::painting::record::paint::border::{
     ALL_PIECE_EDGES, paint_box_borders, present_css_border_widths, style_borders_data,
@@ -56,7 +56,7 @@ pub(crate) fn paint_mask_layers<O: Observer>(recorder: &mut PaintRecorder<'_, O>
         crate::painting::paintable_geometry::committed_border(source, paintable),
     );
     let paint_piece_mask = |recorder: &mut PaintRecorder<'_, O>, rect, radii, edges, piece_rect| {
-        let resolved = resolve_inline_mask_layers(recorder, paintable, style, rect, edges);
+        let resolved = resolve_clipped_box_mask_layers(recorder, paintable, style, rect, edges);
         let clip = recorder.converter.rounded_device_rect(piece_rect);
         let inputs = BackgroundPaintInputs {
             resolved,

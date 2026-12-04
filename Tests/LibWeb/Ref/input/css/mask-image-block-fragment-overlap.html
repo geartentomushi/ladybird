@@ -1,0 +1,18 @@
+<!DOCTYPE html>
+<link rel="match" href="../../expected/css/mask-image-block-fragment-overlap-ref.html">
+<style>
+body { margin: 0; }
+.columns { columns: 2; column-gap: 10px; width: 210px; height: 30px; column-fill: auto; }
+.target {
+    width: 150px;
+    height: 50px;
+    background: green;
+    mask: linear-gradient(black, black) left top / 100% 15px no-repeat intersect, linear-gradient(black, black);
+}
+.target > :first-child { height: 30px; }
+.target > :last-child { height: 20px; break-before: column; }
+.add { mask: linear-gradient(black, black) left top / 100% 15px no-repeat,
+             linear-gradient(black, black) left 30px / 100% 15px no-repeat; }
+</style>
+<div class="columns"><div class="target"><div></div><div></div></div></div>
+<div class="columns"><div class="target add"><div></div><div></div></div></div>
