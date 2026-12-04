@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<script src="../HTML/frame-in-flight/frame-in-flight.js"></script>
+<style>
+    @font-face { font-family: Probe; src: url("../../../Assets/NotoSansEthiopic.woff2"); font-display: swap; }
+    body { margin: 0; height: 3000px; }
+    body.use-font { font-family: Probe, monospace; }
+</style>
+<a href="?replacement">Navigate</a>
+<p>ሀሀሀሀ</p>
+<script>
+    promiseTest(async () => {
+        if (!location.search) {
+            await twoFramesLanded();
+            internals.setManualRenderingOpportunities(true);
+            document.querySelector("a").click();
+            await new Promise(() => {});
+            return;
+        }
+        let wheelEvents = 0;
+        let fontStatusAtWheel;
+        addEventListener("wheel", () => {
+            ++wheelEvents;
+            document.body.className = "use-font";
+            document.body.offsetHeight;
+            fontStatusAtWheel = [...document.fonts][0].status;
+        }, { passive: true });
+        try {
+            let handled = false;
+            internals.wheelThroughUIProcess(100, 75, 0, 50, true, "ongoing").then(() => handled = true);
+            while (!handled) {
+                internals.injectRenderingOpportunity(performance.now());
+                await nextTask();
+            }
+        } finally {
+            internals.setManualRenderingOpportunities(false);
+        }
+        await document.fonts.ready;
+        await twoFramesLanded();
+        println(`font status during wheel: ${fontStatusAtWheel}`);
+        println(`font status after first paint: ${[...document.fonts][0].status}`);
+        println(`scrollY after first paint: ${scrollY}`);
+        println(`wheel events: ${wheelEvents}`);
+    });
+</script>

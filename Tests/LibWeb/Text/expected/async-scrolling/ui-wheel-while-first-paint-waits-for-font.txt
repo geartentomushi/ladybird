@@ -1,0 +1,4 @@
+font status during wheel: loading
+font status after first paint: loaded
+scrollY after first paint: 50
+wheel events: 1

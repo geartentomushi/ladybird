@@ -103,6 +103,7 @@ public:
     };
     // Call once a frame landed, or presented nothing.
     void note_frame_landed(FramePlacement);
+    void retry_wheel_steps_waiting_for_first_frame();
     // Call where the hover may be stale (see EventLoop::note_hover_may_be_stale). Answers whether it still is: a
     // frame to come shows what it waits for.
     bool update_hover_where_the_pointer_rests(HTML::HoverUpdatePoint);
@@ -418,6 +419,7 @@ private:
         bool gesture_handed_to_nested_navigable { false };
     };
     Optional<WheelEventTargetLatch> m_wheel_event_target_latch;
+    Vector<Compositing::WheelStepLetThrough> m_wheel_steps_waiting_for_first_frame;
 };
 
 }

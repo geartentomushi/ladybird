@@ -7198,6 +7198,7 @@ void LocalNavigable::finish_recording_in_flight(RecordingInFlight& in_flight, La
         return Web::EventHandler::FramePlacement::Unchanged;
     }();
     event_handler().note_frame_landed(frame_placement);
+    event_handler().retry_wheel_steps_waiting_for_first_frame();
 }
 
 void LocalNavigable::record_rendering_invalidation()

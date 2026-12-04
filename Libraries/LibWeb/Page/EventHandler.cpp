@@ -19,6 +19,7 @@
 #include <LibUnicode/CharacterTypes.h>
 #include <LibUnicode/Segmenter.h>
 #include <LibWeb/CSS/ComputedValues.h>
+#include <LibWeb/CSS/FontComputer.h>
 #include <LibWeb/CSS/StyleComputer.h>
 #include <LibWeb/CSS/StyleEngineInput.h>
 #include <LibWeb/CSS/VisualViewport.h>
@@ -1349,6 +1350,8 @@ EventResult EventHandler::handle_mousewheel(CSSPixelPoint visual_viewport_positi
             || m_navigable->has_recording_in_flight()) {
             m_navigable->take_recording_in_flight_in(HTML::LocalNavigable::TakeIn::Wait);
             answer = m_navigable->compositor_context().wheel_event_let_through(step, operation_tracking);
+        } else if (m_navigable->needs_repaint() && document->font_computer().should_defer_initial_paint()) {
+            m_wheel_steps_waiting_for_first_frame.append(move(step));
         }
     }
     record_input_routing(answer.routing_decision.value_or(InputRoutingDecision::NoAnswerFromCompositor), answer.routed_scroller, {}, InputTraceStage::CompositorForMainThread);
@@ -1562,6 +1565,17 @@ void EventHandler::note_frame_landed(FramePlacement frame_placement)
 {
     if (frame_placement == FramePlacement::Changed)
         note_hover_may_be_stale();
+}
+
+void EventHandler::retry_wheel_steps_waiting_for_first_frame()
+{
+    if (m_wheel_steps_waiting_for_first_frame.is_empty())
+        return;
+    auto steps = move(m_wheel_steps_waiting_for_first_frame);
+    auto& context = m_navigable->compositor_context();
+    for (auto const& step : steps)
+        context.wheel_event_let_through(step, Compositing::AsyncScrollOperationTracking::No);
+    m_navigable->adopt_pending_async_scroll_offsets(Compositing::AsyncScrollUpdateFreshness::FromCompositor);
 }
 
 void EventHandler::note_hover_may_be_stale()
@@ -6223,6 +6237,7 @@ void EventHandler::reset_hover_for_document_replacement(Badge<HTML::LocalNavigab
     m_effective_legacy_mouse_pointer_type = PointerType::Mouse;
     m_native_mouse_hover_target = nullptr;
     m_wheel_event_target_latch.clear();
+    m_wheel_steps_waiting_for_first_frame.clear();
     // A capture in the outgoing document ends with it, with no lostpointercapture event into that document.
     m_mouse_pointer.pending_capture_target = nullptr;
     m_mouse_pointer.capture_target = nullptr;

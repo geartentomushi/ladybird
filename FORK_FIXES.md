@@ -121,7 +121,7 @@ Status tags:
 ### Keep the first wheel scroll after navigation *(Active; PR pending)*
 - **Issue**: A wheel gesture immediately after navigation could dispatch a wheel event without scrolling the newly loaded page.
 - **Why it existed**: The active document changed before its first display list reached the compositor, whose scroll tree still described the previous document.
-- **Fix**: Invalidate asynchronous wheel routing on document replacement and, if the compositor is still waiting for the new document's scroll tree, publish its frame before retrying the uncanceled wheel default action.
+- **Fix**: Invalidate asynchronous wheel routing when the new document becomes active, even if the old one has already unloaded. Retry the uncanceled wheel default action once the new frame is published, including when cached fonts defer the first paint.
 
 ### Balance paragraphs that fit within a line clamp *(Active; PR pending)*
 - **Issue**: A paragraph that fit within its line clamp still skipped `text-wrap: balance`, even when the clamp did not hide text or add an ellipsis.
