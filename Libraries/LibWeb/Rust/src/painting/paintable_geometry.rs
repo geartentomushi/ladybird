@@ -491,6 +491,13 @@ pub(crate) fn unbroken_border_box_size(arena: &impl GeometryRead, slot: NodeSlot
     }
 }
 
+pub(crate) fn committed_fragment_margin(arena: &impl GeometryRead, slot: NodeSlotId, index: usize) -> FfiPixelBox {
+    if index == 0 {
+        return committed_margin(arena, slot);
+    }
+    with_later_box_fragment(arena, slot, index, |fragment| fragment.link.placement.margins().into()).unwrap_or_default()
+}
+
 pub(crate) fn committed_fragment_padding(arena: &impl GeometryRead, slot: NodeSlotId, index: usize) -> FfiPixelBox {
     if index == 0 {
         return committed_padding(arena, slot);

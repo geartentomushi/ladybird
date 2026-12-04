@@ -202,7 +202,7 @@ fn interrupting_block(
         paintable_geometry::absolute_fragment_border_box_rect(arena, fragment.layout_node, child_fragment);
     // NOTE: For an in-flow box, the insets are its relative offset, and zero unless it's relatively positioned.
     let relative_offset = paintable_geometry::committed_inset(arena, fragment.layout_node);
-    let margin = paintable_geometry::committed_margin(arena, fragment.layout_node);
+    let margin = paintable_geometry::committed_fragment_margin(arena, fragment.layout_node, child_fragment);
     let line_root_content_size = paintable_geometry::committed_content_size(arena, line_root);
     Some(InterruptingBlock {
         border_box_rect,
