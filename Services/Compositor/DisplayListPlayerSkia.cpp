@@ -1296,17 +1296,27 @@ void DisplayListPlayerSkia::play_command(StrokePath const& command)
     auto dash_array = inline_objects<float>(command.dash_array);
     paint.setPathEffect(SkDashPathEffect::Make({ dash_array.data(), dash_array.size() }, command.dash_offset));
 
+    auto& canvas = surface().canvas();
+
     // NB: Skia draws an anti-aliased path stroke no wider than a device pixel as a hairline, which has no joins, so
     //     the corners of a thin rectangle come out partially covered. Its rectangle drawing keeps the mitered
     //     corners, which a miter limit below sqrt(2) would turn into bevels.
+    auto stroke_is_at_most_one_device_pixel_wide = [&] {
+        auto const& matrix = canvas.getTotalMatrix();
+        if (matrix.hasPerspective())
+            return false;
+        SkPoint widths[2] = { { command.thickness, 0 }, { 0, command.thickness } };
+        matrix.mapVectors(widths);
+        return widths[0].length() <= 1 && widths[1].length() <= 1;
+    };
     SkRect rect;
     bool is_closed = false;
     if (command.join_style == Gfx::JoinStyle::Miter && command.miter_limit >= AK::Sqrt2<float> && dash_array.is_empty()
-        && path.isRect(&rect, &is_closed) && is_closed) {
-        surface().canvas().drawRect(rect, paint);
+        && path.isRect(&rect, &is_closed) && is_closed && stroke_is_at_most_one_device_pixel_wide()) {
+        canvas.drawRect(rect, paint);
         return;
     }
-    surface().canvas().drawPath(path, paint);
+    canvas.drawPath(path, paint);
 }
 
 void DisplayListPlayerSkia::play_command(DrawEllipse const& command)
