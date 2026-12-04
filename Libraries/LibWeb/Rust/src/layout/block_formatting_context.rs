@@ -7466,9 +7466,9 @@ impl<'pass> BlockFormattingContext<'pass> {
             let block_end = content_block_end + outcome.border_box_bottom();
             if fragmentainer.exceeds(block_end) {
                 fragmentainer.note_space_shortage(block_end);
-                if state.fragmentainer_had_content_before_child
-                    && (!is_breakable || fragmentainer.exceeds(content_block_end))
-                {
+                // The box finished its contents. If only its block-end decoration overflows, there is no valid
+                // break between that decoration and the contents; prefer a break before the box to overflow.
+                if state.fragmentainer_had_content_before_child {
                     let earlier_break = state
                         .last_child_allowing_break_before
                         .filter(|_| break_before_is_avoided);
