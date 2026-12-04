@@ -225,7 +225,9 @@ static void select_service_worker_for_non_subresource_request(Infrastructure::Fe
     // 7. If request’s destination is not "report", set reservedClient’s active service worker to registration’s active
     //    worker.
     // NB: The agent that holds reservedClient sets its active service worker to the worker picked here.
-    controller.set_service_worker_to_handle_fetch(registration->active_worker(), move(client_id), reserved_client->id);
+    // AD-HOC: A navigation's FetchEvent has an empty clientId, as WPT's fetch-event.https.html has it. The document it
+    //         makes is named by resultingClientId.
+    controller.set_service_worker_to_handle_fetch(registration->active_worker(), {}, reserved_client->id);
     fetch_params.set_has_service_worker_to_handle_fetch(true);
 }
 
