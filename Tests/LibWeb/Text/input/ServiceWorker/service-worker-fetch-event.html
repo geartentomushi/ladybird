@@ -43,6 +43,8 @@
                     event.preventDefault();
                 if (url.pathname.endsWith("/opaque-image"))
                     event.respondWith(fetch(url.searchParams.get("src"), { mode: "no-cors" }));
+                if (url.pathname.endsWith("/manual-redirect"))
+                    event.respondWith(Response.redirect(new URL("passthrough", url)));
                 if (url.pathname.endsWith("/forwarded"))
                     event.respondWith(fetch(new URL("passthrough", url)));
                 if (url.pathname.endsWith("/used-body")) {
@@ -109,7 +111,12 @@
                 const image = new Image();
                 image.src = "${sibling("opaque-image")}?src=" + encodeURIComponent("${crossOriginImageURL}");
                 await new Promise(resolve => { image.onload = image.onerror = resolve; });
-                results.push("opaque body sizes: " + sizes(await timingFor(image.src)));
+                const opaqueTiming = await timingFor(image.src);
+                results.push("opaque body sizes: " + sizes(opaqueTiming) + ", connectStart: " + opaqueTiming.connectStart);
+                const manualRedirectURL = "${sibling("manual-redirect")}";
+                const manualRedirect = await fetch(manualRedirectURL, { redirect: "manual" });
+                const manualRedirectTiming = await timingFor(manualRedirectURL);
+                results.push(manualRedirect.type + " body sizes: " + sizes(manualRedirectTiming) + ", connectStart: " + manualRedirectTiming.connectStart);
                 results.push(\`opaque image from respondWith(): \${image.naturalWidth}x\${image.naturalHeight}\`);
                 const passthrough = await fetch("${passthroughURL}");
                 results.push(\`no respondWith(): \${passthrough.status} "\${await passthrough.text()}"\`);

@@ -14,6 +14,7 @@ forwarded body sizes: 16/16
 forwarded connection timestamps equal fetchStart: true, workerStart reported: true
 empty body sizes: 0/0
 rejected body sizes: 0/0
-opaque body sizes: 0/0
+opaque body sizes: 0/0, connectStart: 0
+opaqueredirect body sizes: 0/0, connectStart: 0
 opaque image from respondWith(): 7x3
 no respondWith(): 200 "from the network"

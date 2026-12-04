@@ -639,6 +639,10 @@ void run_main_fetch_parallel_steps(Engine::MainFetchInput input, NonnullRefPtr<E
             internal_response->set_navigation_timing_allow_values_list(request->navigation_timing_allow_values_list());
 
         // 19. If request’s timing allow failed flag is unset, then set internalResponse’s timing allow passed flag.
+        // AD-HOC: The outer fetch skips the TAO check for service worker responses but must still hide
+        //         timing details if the final response is opaque or an opaque redirect.
+        if (internal_response->is_service_worker_response() && response->is_cors_cross_origin())
+            request->set_timing_allow_failed(true);
         if (!request->timing_allow_failed())
             internal_response->set_timing_allow_passed(true);
 
@@ -1204,11 +1208,6 @@ NonnullRefPtr<PendingResponse> http_fetch(Infrastructure::FetchParams const& fet
             response->set_timing_allow_passed(false);
             // AD-HOC: The outer fetch must not report whether the service worker's fetch used its HTTP cache.
             response->set_cache_state({});
-
-            // AD-HOC: The outer fetch does not run the TAO check on a service worker response. Still hide the
-            //         timing details of an opaque response, even if the worker's fetch passed its own TAO check.
-            if (response->is_cors_cross_origin())
-                request->set_timing_allow_failed(true);
         } else if (fetch_params.has_service_worker_to_handle_fetch()) {
             return wait_for_service_worker(fetch_params, move(request_for_service_worker), service_worker_start_time, make_cors_preflight);
         }
