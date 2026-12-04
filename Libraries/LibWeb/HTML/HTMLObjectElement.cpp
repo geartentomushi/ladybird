@@ -532,27 +532,27 @@ void HTMLObjectElement::load_image()
         return;
     }
 
-    m_document_load_event_delayer_for_resource_load.empend(document());
-
     auto request = HTML::create_potential_CORS_request(*url, Fetch::Infrastructure::Request::Destination::Image, HTML::CORSSettingAttribute::NoCORS);
     request->set_client(document().relevant_settings_object().address());
     request->set_service_workers_mode(Fetch::Infrastructure::Request::ServiceWorkersMode::None);
+    if (m_image_request_callbacks.has_value())
+        m_resource_request->remove_callbacks(m_image_request_callbacks.release_value());
     m_resource_request = SharedResourceRequest::create_unshared(document(), *request);
     // An image representation has a box only once the new request has image data.
     CSS::record_element_box_kind(*this);
     CSS::record_element_replaced_content_input(*this);
-    m_resource_request->add_callbacks(
+    m_image_request_callbacks = m_resource_request->add_removable_callbacks(
         GC::create_function(GC::Heap::the(), GC::captures(*this), [](auto& self) {
+            self.m_image_request_callbacks.clear();
             CSS::record_element_replaced_content_input(self);
             self.run_object_representation_completed_steps(Representation::Image);
-            self.m_document_load_event_delayer_for_resource_load.take_last();
         }),
         GC::create_function(GC::Heap::the(), GC::captures(*this), [](auto& self) {
+            self.m_image_request_callbacks.clear();
             self.run_object_representation_fallback_steps();
-            self.m_document_load_event_delayer_for_resource_load.take_last();
         }),
         GC::create_function(GC::Heap::the(), GC::captures(*this), [](auto& self) {
-            self.m_document_load_event_delayer_for_resource_load.take_last();
+            self.m_image_request_callbacks.clear();
         }));
 
     m_resource_request->fetch_resource(move(request));
