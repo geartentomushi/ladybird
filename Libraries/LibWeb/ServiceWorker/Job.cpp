@@ -500,7 +500,9 @@ static void install(GC::Ref<Job> job, GC::Ref<UpdateAlgorithmState> state)
     // 2. Let newestWorker be the result of running Get Newest Worker algorithm passing registration as its argument.
     // NB: The Update algorithm got the newest worker before it created worker.
 
-    // 3. Let redundantWorker be null.
+    // 3. Set registration’s update via cache mode to job’s update via cache mode.
+    registration.set_update_via_cache(job->update_via_cache);
+
     // 4. Run the Update Registration State algorithm passing registration, "installing" and worker as the arguments.
     update_registration_state(event_loop, registration, RegistrationWorkerSlot::Installing, worker);
 
@@ -645,11 +647,10 @@ static void update(JS::VM& vm, GC::Ref<Job> job)
         request->header_list()->append(HTTP::Header::isomorphic_encode("Service-Worker"sv, "script"sv));
 
         // 2. Set request’s cache mode to "no-cache" if any of the following are true:
-        //  - registration’s update via cache mode is not "all".
+        //  - job’s update via cache mode is not "all".
         //  - job’s force bypass cache flag is set.
         //  - newestWorker is not null and registration is stale.
-        if (registration.update_via_cache() == ServiceWorkerUpdateViaCache::None
-            || (top_level == HTML::TopLevelModule::Yes && registration.update_via_cache() != ServiceWorkerUpdateViaCache::All)
+        if (job->update_via_cache != ServiceWorkerUpdateViaCache::All
             || job->force_cache_bypass
             || (newest_worker != nullptr && registration.is_stale())) {
             request->set_cache_mode(HTTP::CacheMode::NoCache);
@@ -911,7 +912,7 @@ static void update(JS::VM& vm, GC::Ref<Job> job)
         // 15. Let runResult be the result of running the Run Service Worker algorithm with worker and forceBypassCache.
         worker->registration_snapshot = HTML::ServiceWorkerRegistrationSnapshot {
             .scope_url = registration.scope_url(),
-            .update_via_cache = registration.update_via_cache(),
+            .update_via_cache = job->update_via_cache,
             .script_resources = move(state->updated_resource_map()),
         };
         worker->registration = registration.make_weak_ptr();
