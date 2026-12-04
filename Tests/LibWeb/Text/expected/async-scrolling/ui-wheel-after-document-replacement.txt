@@ -1,0 +1,2 @@
+scrollY in the replacement document: 50
+wheel event was cancelable: true
