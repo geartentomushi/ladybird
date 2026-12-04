@@ -1,4 +1,6 @@
 <!DOCTYPE html>
+<meta name="variant" content="?cancel">
+<meta name="variant" content="?continue">
 <script src="../include.js"></script>
 <script src="../HTML/frame-in-flight/frame-in-flight.js"></script>
 <style>
@@ -11,10 +13,15 @@
 <p>ሀሀሀሀ</p>
 <script>
     promiseTest(async () => {
-        if (!location.search) {
+        const params = new URLSearchParams(location.search);
+        const cancel = params.has("cancel");
+        if (!params.has("replacement")) {
             await twoFramesLanded();
             internals.setManualRenderingOpportunities(true);
-            document.querySelector("a").click();
+            const link = document.querySelector("a");
+            params.set("replacement", "");
+            link.search = params.toString();
+            link.click();
             await new Promise(() => {});
             return;
         }
@@ -38,11 +45,20 @@
                 await nextTask();
             }
             println(`first scroll waited for a frame: ${internals.takeInputTrace().some(event => event.decision === "scroller-in-other-document")}`);
-            paragraph.addEventListener("wheel", event => {
+            function onContinuation(event) {
                 ++wheelEvents;
-                event.preventDefault();
-                println(`second wheel was canceled: ${event.defaultPrevented}`);
-            }, { once: true, passive: false });
+                if (wheelEvents === 2) {
+                    if (cancel)
+                        event.preventDefault();
+                    println(`second wheel was canceled: ${event.defaultPrevented}`);
+                    if (!cancel)
+                        println(`second wheel was cancelable: ${event.cancelable}`);
+                } else {
+                    println(`third wheel was cancelable: ${event.cancelable}`);
+                    paragraph.removeEventListener("wheel", onContinuation);
+                }
+            }
+            paragraph.addEventListener("wheel", onContinuation, { once: cancel, passive: false });
         } finally {
             internals.setManualRenderingOpportunities(false);
         }
@@ -55,6 +71,10 @@
         println(`pointer still over first target: ${document.elementFromPoint(100, 75) === paragraph}`);
         await internals.wheelThroughUIProcess(100, 75, 0, 50, true, "ongoing");
         println(`scrollY after second wheel: ${scrollY}`);
+        if (!cancel) {
+            await internals.wheelThroughUIProcess(100, 75, 0, 50, true, "ongoing");
+            println(`scrollY after third wheel: ${scrollY}`);
+        }
         println(`wheel events: ${wheelEvents}`);
     });
 </script>

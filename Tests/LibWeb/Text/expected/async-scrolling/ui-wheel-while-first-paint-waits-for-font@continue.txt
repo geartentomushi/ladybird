@@ -1,0 +1,12 @@
+first scroll waited for a frame: true
+font status during wheel: loading
+frame published during wheel: false
+font status after first paint: loaded
+scrollY after first paint: 50
+pointer still over first target: false
+second wheel was canceled: false
+second wheel was cancelable: true
+scrollY after second wheel: 100
+third wheel was cancelable: false
+scrollY after third wheel: 150
+wheel events: 3
