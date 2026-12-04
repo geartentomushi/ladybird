@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<script src="include.js"></script>
+<style>
+    body { margin: 0; font: 10px/16px SerenitySans; }
+    .columns { columns: 2; width: 210px; height: 40px; column-gap: 10px; column-fill: auto; }
+    .block { display: block; height: 30px; margin-top: 5px; break-inside: avoid; }
+    #no-break { height: 10px; }
+</style>
+<div class="columns"><div style="height: 32px"></div><span><span id="moves-line-root" class="block"></span></span></div>
+<div class="columns"><span>Earlier<br><span id="moves-block" class="block"></span></span></div>
+<div class="columns"><span>Earlier<br><span id="no-break" class="block"></span></span></div>
+<script>
+    test(() => {
+        for (const block of document.querySelectorAll(".block")) {
+            const top = block.closest(".columns").getBoundingClientRect().top;
+            for (const rect of block.getClientRects())
+                println(`${block.id}: ${rect.x},${rect.y - top} ${rect.width}x${rect.height}`);
+        }
+    });
+</script>

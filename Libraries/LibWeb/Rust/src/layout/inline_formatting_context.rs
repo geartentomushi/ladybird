@@ -3474,7 +3474,8 @@ impl<'context> InlineFormattingContext<'context> {
                     !collapses_where_line_can_break || !goes_on_past_item(box_)
                 });
             }
-            if let Some(offset_in_node) = pending_resume_offset.take()
+            let resume_offset = pending_resume_offset.take();
+            if let Some(offset_in_node) = resume_offset
                 && item.type_ == inline_level_iterator::ItemType::Text
                 && offset_in_node > item.offset_in_node
             {
@@ -3719,6 +3720,7 @@ impl<'context> InlineFormattingContext<'context> {
                             FfiCssPixelPoint::default()
                         },
                         fragments_lines,
+                        resume_offset.is_some() && continuation.is_none(),
                         continuation,
                     );
                     self.margins_collapse_through_interrupting_blocks

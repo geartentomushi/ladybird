@@ -5648,7 +5648,6 @@ impl<'pass> BlockFormattingContext<'pass> {
             if is_in_flow_candidate {
                 self.discard_block_start_margin_of_next_child.set(
                     discards_block_start_margin
-                        && !facts.children_are_inline()
                         && self.cells_laid_out_here(sized_child).border_top() == CssPixels::default()
                         && self.cells_laid_out_here(sized_child).padding_top() == CssPixels::default(),
                 );
@@ -8633,6 +8632,7 @@ impl<'pass> BlockFormattingContext<'pass> {
         is_after_clamp_point: bool,
         offset_from_relatively_positioned_inline_ancestors: FfiCssPixelPoint,
         fragments_lines: bool,
+        resumes_before_block: bool,
         continuation: Option<std::rc::Rc<fragmentation::BlockBreakToken>>,
     ) -> InterruptionOutcome {
         let line_index = line_builder.line_index_for_block_level_box();
@@ -8652,7 +8652,12 @@ impl<'pass> BlockFormattingContext<'pass> {
         let break_mode_outside = self.break_mode.get();
         if fragments_lines {
             self.pending_continuation_token.replace(continuation);
+            if resumes_before_block {
+                self.margin_state_mut().reset();
+                self.discard_block_start_margin_of_next_child.set(true);
+            }
             if line_box_precedes_block {
+                self.discard_block_start_margin_of_next_child.set(false);
                 self.fragmentainer_has_content.set(true);
             }
         } else {
