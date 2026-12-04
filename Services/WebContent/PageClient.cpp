@@ -425,6 +425,8 @@ void PageClient::create_navigation_params(Web::HTML::NavigationPopulationRequest
     auto navigable_id = request.navigable_id;
     auto navigation_id = request.navigation_id;
     auto* navigable = as_if<Web::HTML::LocalNavigable>(page().navigable_with_id(navigable_id).ptr());
+    if (navigable && request.skips_service_workers && navigable->create_navigation_params_again_without_service_workers(request))
+        return;
     if (!navigable || !navigable->resume_navigation_params_creation(navigation_id, move(request)))
         client().async_did_finish_navigation_params_creation(m_id, navigable_id, navigation_id, {});
 }

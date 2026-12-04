@@ -58,6 +58,9 @@ struct NavigationPopulationRequest {
     Bindings::NavigationHistoryBehavior history_handling;
     UserNavigationInvolvement user_involvement;
     Utf16String navigation_id;
+    // Set when the UI process fetches the navigation again from the network, having refused the response a service
+    // worker made for it.
+    bool skips_service_workers { false };
 };
 
 // The result of running population through step 4. The UI process applies the redirect

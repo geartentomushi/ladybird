@@ -60,6 +60,9 @@ struct NavigationRequestDescriptor {
 
     // Whether the navigation bypassed the HTTP cache, which the new Document's own fetches then do while it loads.
     HTTP::CacheMode cache_mode { HTTP::CacheMode::Default };
+
+    // Whether the navigation was fetched without service workers, so that none controls the new Document.
+    bool skips_service_workers { false };
 };
 
 struct NavigationResponseBodyHandle {

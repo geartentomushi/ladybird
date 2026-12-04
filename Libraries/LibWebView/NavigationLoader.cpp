@@ -582,6 +582,17 @@ bool NavigationLoader::made_by_a_service_worker() const
     return navigation_params && navigation_params->response.handled_by_service_worker;
 }
 
+// AD-HOC: When the UI process refuses a body a service worker made, the navigation is fetched again without service
+//         workers, so that it loads from the network as it would have had the worker not answered it.
+RefPtr<NavigationLoader> NavigationLoader::create_loader_fetching_from_network() const
+{
+    if (!made_by_a_service_worker() || m_request.skips_service_workers)
+        return {};
+    auto request = m_request_before_population;
+    request.skips_service_workers = true;
+    return create(move(request), m_may_read_local_file);
+}
+
 void NavigationLoader::set_response_body_callbacks(Requests::Request& request)
 {
     auto weak_this = make_weak_ptr();

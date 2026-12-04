@@ -70,6 +70,7 @@ ErrorOr<void> encode(Encoder& encoder, Web::HTML::NavigationRequestDescriptor co
     TRY(encoder.encode(request.text_directive_user_activation));
     TRY(encoder.encode(request.browsing_context_group_has_multiple_contexts));
     TRY(encoder.encode(request.cache_mode));
+    TRY(encoder.encode(request.skips_service_workers));
     return {};
 }
 
@@ -87,6 +88,7 @@ ErrorOr<Web::HTML::NavigationRequestDescriptor> decode(Decoder& decoder)
         .text_directive_user_activation = TRY(decoder.decode<bool>()),
         .browsing_context_group_has_multiple_contexts = TRY(decoder.decode<bool>()),
         .cache_mode = TRY(decoder.decode<HTTP::CacheMode>()),
+        .skips_service_workers = TRY(decoder.decode<bool>()),
     };
 }
 

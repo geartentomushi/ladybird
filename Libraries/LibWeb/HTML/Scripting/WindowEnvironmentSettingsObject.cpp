@@ -38,7 +38,7 @@ void WindowEnvironmentSettingsObject::visit_edges(JS::Cell::Visitor& visitor)
 }
 
 // https://html.spec.whatwg.org/multipage/window-object.html#set-up-a-window-environment-settings-object
-void WindowEnvironmentSettingsObject::setup(Page& page, URL::URL const& creation_url, NonnullOwnPtr<JS::ExecutionContext> execution_context, GC::Ptr<Environment> reserved_environment, URL::URL top_level_creation_url, URL::Origin top_level_origin, Optional<u64> agent_cluster_id, CrossOriginIsolationMode agent_cluster_cross_origin_isolation_mode, Optional<EnvironmentId> environment_id)
+void WindowEnvironmentSettingsObject::setup(Page& page, URL::URL const& creation_url, NonnullOwnPtr<JS::ExecutionContext> execution_context, GC::Ptr<Environment> reserved_environment, URL::URL top_level_creation_url, URL::Origin top_level_origin, Optional<u64> agent_cluster_id, CrossOriginIsolationMode agent_cluster_cross_origin_isolation_mode, Optional<EnvironmentId> environment_id, bool may_be_controlled)
 {
     // 1. Let realm be the value of execution context's Realm component.
     auto realm = execution_context->realm();
@@ -84,8 +84,9 @@ void WindowEnvironmentSettingsObject::setup(Page& page, URL::URL const& creation
 
     // AD-HOC: Navigations do not run handle fetch yet, which is where a client normally gets its active service worker.
     //         Until they do, a new environment whose creation URL matches a registration with an active worker is
-    //         controlled by that worker, as the navigation's reserved client would have been.
-    if (!settings_object->active_service_worker) {
+    //         controlled by that worker, as the navigation's reserved client would have been. One whose navigation
+    //         was fetched without service workers is not.
+    if (may_be_controlled && !settings_object->active_service_worker) {
         if (auto storage_key = StorageAPI::obtain_a_storage_key(creation_url.origin()); storage_key.has_value()) {
             if (auto registration = ServiceWorker::Registration::match(*storage_key, creation_url); registration.has_value()) {
                 auto* active_worker = registration->active_worker();
