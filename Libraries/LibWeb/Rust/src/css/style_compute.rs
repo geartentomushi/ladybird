@@ -3502,6 +3502,14 @@ pub(crate) unsafe fn drive_property_computation(
                         | prop::MAX_WIDTH
                         | prop::MIN_HEIGHT
                         | prop::MAX_HEIGHT
+                        | prop::BORDER_TOP_WIDTH
+                        | prop::BORDER_RIGHT_WIDTH
+                        | prop::BORDER_BOTTOM_WIDTH
+                        | prop::BORDER_LEFT_WIDTH
+                        | prop::PADDING_TOP
+                        | prop::PADDING_RIGHT
+                        | prop::PADDING_BOTTOM
+                        | prop::PADDING_LEFT
                         | prop::TRANSFORM
                 ));
 
