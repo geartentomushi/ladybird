@@ -1,7 +1,0 @@
-frame published during first wheel: false
-font status during first wheel: loading
-first wheel waited for a frame: true
-scroll offsets after replay: 50, 0
-continuation was cancelable: true
-scroll offsets after continuation: 50, 50
-scroll offsets after third step: 50, 100
