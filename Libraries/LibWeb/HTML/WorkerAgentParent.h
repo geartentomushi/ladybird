@@ -46,6 +46,7 @@ public:
     static WEB_API void claim_service_worker_clients(WorkerAgentOwnerToken);
     static WEB_API void request_service_worker_skip_waiting(WorkerAgentOwnerToken);
     static WEB_API void store_service_worker_script_resource(WorkerAgentOwnerToken, ServiceWorkerScriptResource);
+    static Vector<NonnullRefPtr<ServiceWorker::Registration>> live_service_worker_registrations_for_origin(URL::Origin const&);
     void service_worker_message_queued();
     static WEB_API void service_worker_message_finished(WorkerAgentOwnerToken);
     static WEB_API void post_message_to_service_worker_client(WorkerAgentOwnerToken, EnvironmentId const&, SerializedTransferRecord);

@@ -355,6 +355,20 @@ void WorkerAgentParent::store_service_worker_script_resource(WorkerAgentOwnerTok
         worker->registration_snapshot->script_resources.append(move(resource));
 }
 
+Vector<NonnullRefPtr<ServiceWorker::Registration>> WorkerAgentParent::live_service_worker_registrations_for_origin(URL::Origin const& origin)
+{
+    Vector<NonnullRefPtr<ServiceWorker::Registration>> registrations;
+    for (auto const& entry : worker_agent_parents()) {
+        auto const& agent = *entry.value;
+        if (agent.m_agent_type != AgentType::ServiceWorker || !agent.m_url.origin().is_same_origin(origin))
+            continue;
+        auto* worker = static_cast<ServiceWorker::ServiceWorker&>(*agent.m_worker_event_target).service_worker_record();
+        if (auto registration = worker ? worker->registration.strong_ref() : nullptr)
+            registrations.append(registration.release_nonnull());
+    }
+    return registrations;
+}
+
 bool WorkerAgentParent::keeps_service_worker_alive_after_owner_discard() const
 {
     if (m_agent_type != AgentType::ServiceWorker)

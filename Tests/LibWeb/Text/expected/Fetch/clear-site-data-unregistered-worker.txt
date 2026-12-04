@@ -1,3 +1,7 @@
+event-only worker message: holding
+event-only worker unregistered: true
+event-only worker before clearing: activated
+event-only worker after clearing: redundant
 unregistered: true
 controller retained: true
 fetch before clearing: worker

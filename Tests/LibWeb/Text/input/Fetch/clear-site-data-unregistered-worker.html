@@ -27,6 +27,25 @@
         const clearURL = await server.createEcho("GET", "/clear-site-data-unregistered-worker", {
             status: 200, headers: { "Clear-Site-Data": '"storage"' }, body: "cleared",
         });
+        async function holdMessage(worker) {
+            const { port1, port2 } = new MessageChannel();
+            const holding = new Promise(resolve => port1.onmessage = event => resolve(event.data));
+            worker.postMessage("hold", [port2]);
+            const result = await holding;
+            port1.close();
+            return result;
+        }
+
+        const eventOnlyRegistration = await navigator.serviceWorker.register(workerURL);
+        await waitForCondition(() => eventOnlyRegistration.active?.state === "activated");
+        const eventOnlyWorker = eventOnlyRegistration.active;
+        println("event-only worker message: " + await holdMessage(eventOnlyWorker));
+        println("event-only worker unregistered: " + await eventOnlyRegistration.unregister());
+        println("event-only worker before clearing: " + eventOnlyWorker.state);
+        await fetch(clearURL, { cache: "no-store" });
+        await waitForCondition(() => eventOnlyWorker.state === "redundant", 40);
+        println("event-only worker after clearing: " + eventOnlyWorker.state);
+
         const registration = await navigator.serviceWorker.register(workerURL);
         await waitForCondition(() => registration.active?.state === "activated");
         const frame = document.createElement("iframe");
@@ -44,15 +63,11 @@
         println("controller retained: " + (container.controller === controller));
         println("fetch before clearing: " + await (await client.fetch(resourceURL)).text());
 
-        const { port1, port2 } = new MessageChannel();
-        const holding = new Promise(resolve => port1.onmessage = event => resolve(event.data));
-        controller.postMessage("hold", [port2]);
-        println("message event: " + await holding);
-        port1.close();
+        println("message event: " + await holdMessage(controller));
 
         let controllerChanges = 0;
         container.oncontrollerchange = () => ++controllerChanges;
-        await fetch(clearURL);
+        await fetch(clearURL, { cache: "no-store" });
         println("controller after clearing: " + container.controller);
         println("fetch after clearing: " + await (await client.fetch(resourceURL)).text());
         if (container.controller === null)

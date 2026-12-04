@@ -1071,6 +1071,10 @@ void unregister_for_site_data_clear(HTML::EventLoop& event_loop, URL::Origin con
         registrations.append(*registration);
         Registration::remove(*storage_key, registration->scope_url());
     }
+    for (auto& registration : HTML::WorkerAgentParent::live_service_worker_registrations_for_origin(origin)) {
+        if (registration->storage_key() == *storage_key && !registrations.contains_slow(registration))
+            registrations.append(move(registration));
+    }
 
     event_loop.for_each_related_environment_settings_object([&](HTML::EnvironmentSettingsObject& settings) {
         auto* active_worker = settings.active_service_worker();
