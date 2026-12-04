@@ -61,6 +61,13 @@ GC::Ref<SharedResourceRequest> SharedResourceRequest::get_or_create(DOM::Documen
     return get_or_create(document, { request.url(), request.mode(), request.credentials_mode(), request.integrity_metadata(), request.referrer_policy(), apply_image_orientation });
 }
 
+GC::Ref<SharedResourceRequest> SharedResourceRequest::create_unshared(DOM::Document& document, Fetch::Infrastructure::Request const& request)
+{
+    auto resource = GC::Heap::the().allocate<SharedResourceRequest>(document.page(), Key { request.url(), request.mode(), request.credentials_mode(), request.integrity_metadata(), request.referrer_policy() }, document);
+    resource->m_can_be_shared = false;
+    return resource;
+}
+
 GC::Ref<SharedResourceRequest> SharedResourceRequest::create_from_image_response_body(DOM::Document& document, URL::URL const& url, Fetch::Infrastructure::Body const& body, bool is_cors_cross_origin, GC::Ptr<GC::Function<void()>> on_body_read)
 {
     using Request = Fetch::Infrastructure::Request;
