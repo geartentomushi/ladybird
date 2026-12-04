@@ -38,12 +38,10 @@
             fontStatusAtWheel = [...document.fonts][0].status;
         }, { once: true, passive: true });
         try {
-            let handled = false;
-            internals.wheelThroughUIProcess(100, 75, 0, 50, true, "ongoing").then(() => handled = true);
-            while (!handled) {
-                internals.injectRenderingOpportunity(performance.now());
-                await nextTask();
-            }
+            // A discrete input event drains the queued wheel without publishing a frame.
+            const wheel = internals.wheelThroughUIProcess(100, 75, 0, 50, true, "ongoing");
+            internals.sendKeyThroughUIProcess("Escape");
+            await wheel;
             println(`first scroll waited for a frame: ${internals.takeInputTrace().some(event => event.decision === "scroller-in-other-document")}`);
             function onContinuation(event) {
                 ++wheelEvents;

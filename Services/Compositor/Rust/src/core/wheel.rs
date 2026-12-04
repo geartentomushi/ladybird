@@ -647,6 +647,7 @@ impl CompositorCore {
         }
         let routing_context = routing_context.unwrap();
         let routing_context_id = routing_context_id.unwrap();
+        let needs_dispatch_after_replay = routing_context.borrow().wheel_gesture_needs_dispatch_after_replay();
 
         {
             let mut routing_context = routing_context.borrow_mut();
@@ -672,6 +673,16 @@ impl CompositorCore {
             {
                 routing_context.borrow_mut().forget_wheel_latch_of_gesture(gesture_id);
             }
+        }
+        if needs_dispatch_after_replay
+            && !scroll_chain.is_empty()
+            && routing_context.borrow().nested_context_of_wheel_latch() == Some(listener_context_id)
+            && listener_context
+                .borrow()
+                .wheel_latched_scroller()
+                .is_some_and(|scroller| !scroll_chain.contains(&scroller))
+        {
+            routing_context.borrow_mut().forget_wheel_latch_of_gesture(gesture_id);
         }
 
         let has_latch = routing_context.borrow().has_wheel_latch_for_gesture(Some(gesture_id));
