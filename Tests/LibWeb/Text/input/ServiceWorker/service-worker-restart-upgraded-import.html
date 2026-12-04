@@ -85,7 +85,15 @@
             });
             frame.src = origin + firstPage.pathname;
             document.body.append(frame);
-            await Promise.race([completed, timeout(5000).then(() => println("reply timed out"))]);
+            let replyTimer;
+            const timedOut = new Promise(resolve => {
+                replyTimer = setTimeout(() => {
+                    println("reply timed out");
+                    resolve();
+                }, 5000);
+            });
+            await Promise.race([completed, timedOut]);
+            clearTimeout(replyTimer);
             window.removeEventListener("message", onMessage);
             frame.remove();
         }
