@@ -25,6 +25,10 @@
                     event.respondWith(page("intercepted navigation", event));
                 if (url.pathname.endsWith("/redirect.html"))
                     event.respondWith(Response.redirect(new URL("target.html", url).href, 302));
+                if (url.pathname.endsWith("/fetched.html"))
+                    event.respondWith(fetch(new Request(event.request.url, { mode: "same-origin", redirect: "manual" })));
+                if (url.pathname.endsWith("/other-file.html"))
+                    event.respondWith(fetch("fetched.html"));
                 if (url.pathname.endsWith("/target.html"))
                     event.respondWith(page("redirect target", event));
             });
@@ -36,6 +40,7 @@
             parent.postMessage("${label}: controller " + (controller ? controller.state : controller), "*");
         <\/script>`;
         const networkPageURL = await server.createEcho("GET", `${directory}/scope/network.html`, { status: 200, headers: html, body: reportingPage("network fallback") });
+        const fetchedURL = await server.createEcho("GET", `${directory}/scope/fetched.html`, { status: 200, headers: html, body: reportingPage("fetched by worker") });
         const outOfScopeURL = await server.createEcho("GET", `${directory}/out-of-scope.html`, { status: 200, headers: html, body: reportingPage("out of scope") });
         const targetURL = new URL("target.html", scope).href;
         const redirectURL = await server.createEcho("GET", `${directory}/scope/redirect.html`, { status: 302, headers: { "Location": targetURL, "Cache-Control": "no-store" }, body: "" });
@@ -47,7 +52,7 @@
 
         const iframe = document.createElement("iframe");
         const navigate = url => new Promise(resolve => {
-            window.addEventListener("message", event => resolve(event.data), { once: true });
+            window.addEventListener("message", event => { let a; try { a = "access " + iframe.contentWindow.location.pathname.split("/").pop(); } catch (e) { a = "access " + e.name; } resolve(event.data + " | " + a); }, { once: true });
             if (iframe.isConnected) {
                 iframe.src = url;
             } else {
@@ -61,6 +66,8 @@
         println(await navigate(outOfScopeURL));
         println(await navigate(new URL("page.html", scope).href));
         println(await navigate(networkPageURL));
+        println(await navigate(fetchedURL));
+        println(await navigate(new URL("other-file.html", scope).href));
         println(await navigate(redirectURL));
         println(await navigate(outOfScopeURL));
         println(await navigate(new URL("page.html?again", scope).href));

@@ -1,7 +1,9 @@
 registered
-out of scope: controller null
-intercepted navigation: controller activated, navigate manual iframe, resultingClientId set
-network fallback: controller activated
-redirect target: controller activated, navigate manual iframe, resultingClientId set
-out of scope: controller null
-intercepted navigation: controller activated, navigate manual iframe, resultingClientId set
+out of scope: controller null | access out-of-scope.html
+intercepted navigation: controller activated, navigate manual iframe, resultingClientId set | access page.html
+network fallback: controller activated | access network.html
+fetched by worker: controller activated | access fetched.html
+fetched by worker: controller activated | access fetched.html
+redirect target: controller activated, navigate manual iframe, resultingClientId set | access target.html
+out of scope: controller null | access out-of-scope.html
+intercepted navigation: controller activated, navigate manual iframe, resultingClientId set | access page.html
