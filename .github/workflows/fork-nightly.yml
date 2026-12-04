@@ -225,34 +225,29 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       actions: read
+      contents: read
     outputs:
       run-id: ${{ steps.baseline.outputs.run-id }}
-      has-runtime: ${{ steps.baseline.outputs.has-runtime }}
     steps:
-      - name: Find last successful nightly with a retained baseline
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Test nightly baseline selection
+        run: node --test Meta/test-nightly-baseline.cjs
+
+      - name: Find latest completed nightly with a retained baseline
         id: baseline
         uses: actions/github-script@v9
         with:
           script: |
-            const repo = context.repo;
-            const { data: { workflow_runs } } = await github.rest.actions.listWorkflowRuns({
-              ...repo, workflow_id: "fork-nightly.yml", branch: "master", status: "success", per_page: 30,
-            });
-            for (const run of workflow_runs) {
-              if (run.event !== "schedule" && run.event !== "workflow_dispatch") continue;
-              if (run.head_repository?.full_name !== process.env.GITHUB_REPOSITORY) continue;
-              if (run.run_number >= context.runNumber) continue;
-              const { data: { artifacts } } = await github.rest.actions.listWorkflowRunArtifacts({
-                ...repo, run_id: run.id, name: "nightly-summary",
-              });
-              if (artifacts.some(artifact => !artifact.expired)) {
-                core.setOutput("run-id", String(run.id));
-                const { data: { artifacts: runtimes } } = await github.rest.actions.listWorkflowRunArtifacts({
-                  ...repo, run_id: run.id, name: "nightly-runtime",
-                });
-                core.setOutput("has-runtime", runtimes.some(artifact => !artifact.expired));
-                break;
-              }
+            const { findBaselineRun } = require("./Meta/nightly_baseline.cjs");
+            const run = await findBaselineRun(github, context.repo, context.runNumber);
+            if (run) {
+              core.info(`Comparison baseline: ${run.html_url}`);
+              core.setOutput("run-id", String(run.id));
+            } else {
+              core.info("No previous nightly has completed suites and both a retained summary and runtime.");
             }
 
   wpt-confirmation:
@@ -302,7 +297,7 @@ jobs:
           path: wpt-candidate
 
       - name: Download baseline WPT runtime
-        if: steps.candidate-runtime.outcome == 'success' && needs.baseline.outputs.has-runtime == 'true'
+        if: steps.candidate-runtime.outcome == 'success'
         id: baseline-runtime
         continue-on-error: true
         uses: actions/download-artifact@v8
