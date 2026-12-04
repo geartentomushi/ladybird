@@ -97,6 +97,20 @@ bool RequestServerSiteBindings::may_use_cookies_under(int client_id, Utf16String
     return any_of(m_sites, [&](Site const& site) { return site.top_level_site == top_level_site; });
 }
 
+bool RequestServerSiteBindings::may_have_cached_responses_in(Utf16String const& partition) const
+{
+    auto view = partition.utf16_view();
+    auto first_separator = view.find_code_point_offset(u' ');
+    auto last_separator = view.find_last_code_point_offset(u' ');
+    if (!first_separator.has_value() || first_separator == last_separator)
+        return false;
+    auto top_level_site = view.substring_view(0, *first_separator);
+    auto frame_site = view.substring_view(*first_separator + 1, *last_separator - *first_separator - 1);
+    return any_of(m_sites, [&](Site const& site) {
+        return site.frame_site.has_value() && site.top_level_site.utf16_view() == top_level_site && site.frame_site->utf16_view() == frame_site;
+    });
+}
+
 ErrorOr<void> RequestServerSiteBindings::reconnect_lost_clients(RequestServerInstance& instance, HashTable<int> const& lost_client_ids)
 {
     // A process whose session is gone has nothing left to fetch for.

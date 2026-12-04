@@ -2531,8 +2531,15 @@ void Application::configure_request_server_control_client(Requests::RequestContr
 
         auto completion = adopt_ref(*new ClearSiteDataCompletion(move(on_complete)));
         WebContentClient::for_each_client([&](WebContentClient& client) {
-            if (&client.session() == session.ptr() && client.is_open())
-                client.clear_site_data(origin, clear_site_storage, clear_cache_partition, [completion] { (void)completion; });
+            if (&client.session() != session.ptr() || !client.is_open())
+                return IterationDecision::Continue;
+
+            auto clear_client_storage = clear_site_storage && client.has_hosted_document_of_origin(origin);
+            Optional<Utf16String> client_cache_partition;
+            if (clear_cache_partition.has_value() && client.request_server_site_bindings().may_have_cached_responses_in(*clear_cache_partition))
+                client_cache_partition = clear_cache_partition;
+            if (clear_client_storage || client_cache_partition.has_value())
+                client.clear_site_data(origin, clear_client_storage, client_cache_partition, [completion] { (void)completion; });
             return IterationDecision::Continue;
         });
     };

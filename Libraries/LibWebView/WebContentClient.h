@@ -157,6 +157,7 @@ public:
     // its site, so it only joins origin-keyed tabs of its origin, in a process that has not hosted iframes of those
     // other origins. The user may let the tabs of all origins of a site share processes, which then go by site.
     void note_hosted_document(CanonicalDocument const&);
+    bool has_hosted_document_of_origin(URL::Origin const& origin) const { return m_hosted_document_origins.contains(origin); }
     bool has_hosted_only_tabs_like(CanonicalDocument const&) const;
     bool has_hosted_only_tabs_unlike(CanonicalDocument const&) const;
     void register_embedded_page(Web::PageId page_id, CanonicalTraversable&);
@@ -298,6 +299,7 @@ private:
     IsPrivate m_is_private { IsPrivate::No };
     RefPtr<BrowsingSession> m_session;
     RequestServerSiteBindings m_request_server_site_bindings;
+    HashTable<URL::Origin> m_hosted_document_origins;
     bool m_requested_close { false };
     bool m_rejected_ipc { false };
     bool m_exceeded_memory_limit { false };
