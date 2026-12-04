@@ -1,0 +1,34 @@
+<!doctype html>
+<script src="../include.js"></script>
+<script>
+    promiseTest(async () => {
+        const server = httpTestServer();
+        const id = uniqueID();
+        const imagePath = `/clear-site-data-image-${id}.svg`;
+        const imageURL = await server.createEcho("GET", imagePath, {
+            status: 200,
+            headers: { "Content-Type": "image/svg+xml", "Cache-Control": "max-age=3600" },
+            body: '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"/>',
+        });
+        const clearURL = await server.createEcho("GET", `/clear-site-data-cache-${id}`, {
+            status: 200,
+            headers: { "Clear-Site-Data": '"cache"', "Cache-Control": "no-store" },
+            body: "response",
+        });
+        const loadImage = async () => {
+            const image = document.body.appendChild(new Image());
+            image.src = imageURL;
+            await image.decode();
+            return image;
+        };
+        const original = await loadImage();
+        println("original: " + original.naturalWidth);
+        const requestCount = async () => (await fetch(server.recordedRequestCountURL(imageURL), { cache: "no-store" })).json();
+        await loadImage();
+        println("requests before clearing: " + await requestCount());
+        await fetch(clearURL);
+        await loadImage();
+        println("requests after clearing: " + await requestCount());
+        println("original still displayed: " + original.naturalWidth);
+    });
+</script>
