@@ -147,6 +147,7 @@ public:
     // A process that has hosted local file content may read local files. Site isolation gives such content processes
     // of its own, which host nothing else.
     bool has_hosted_local_file_content() const { return m_has_hosted_local_file_content; }
+    Optional<Utf16String> const& site_of_hosted_documents() const { return m_site_of_hosted_documents; }
     void set_has_hosted_local_file_content() { m_has_hosted_local_file_content = true; }
     // The WebUI whose documents the process has hosted, whose channel the process may have. Site isolation gives such
     // documents processes of their own, which host nothing else.

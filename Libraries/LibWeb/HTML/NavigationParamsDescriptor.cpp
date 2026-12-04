@@ -53,7 +53,7 @@ static NavigationRequestDescriptor create_navigation_request_descriptor(Fetch::I
     };
 }
 
-static NavigationResponseDescriptor create_navigation_response_descriptor(Fetch::Infrastructure::ResponseView const& response, Fetch::Infrastructure::Request const* request, Fetch::Infrastructure::FetchTimingInfo const* timing_info)
+static NavigationResponseDescriptor create_navigation_response_descriptor(Fetch::Infrastructure::ResponseView const& response, Fetch::Infrastructure::Request const* request, Fetch::Infrastructure::FetchTimingInfo const* timing_info, bool handled_by_service_worker)
 {
     Vector<HTTP::Header> headers;
     headers.ensure_capacity(response.header_list()->headers().size());
@@ -88,6 +88,7 @@ static NavigationResponseDescriptor create_navigation_response_descriptor(Fetch:
         .navigation_timing_allow_values_list = response.navigation_timing_allow_values_list(),
         .redirect_taint = response.redirect_taint(),
         .body = move(body),
+        .handled_by_service_worker = handled_by_service_worker,
         .webdriver_bidi_network_response = network_response.has_value() ? JsonValue(network_response.release_value()) : JsonValue {},
     };
 }
@@ -140,7 +141,7 @@ static NavigationParamsDescriptor create_navigation_params_descriptor(Navigation
         .id = params.id,
         .navigable_id = params.navigable->id(),
         .request = move(request),
-        .response = create_navigation_response_descriptor(*params.response, params.request.ptr(), params.fetch_controller ? params.fetch_controller->full_timing_info().ptr() : params.fetch_timing_info.ptr()),
+        .response = create_navigation_response_descriptor(*params.response, params.request.ptr(), params.fetch_controller ? params.fetch_controller->full_timing_info().ptr() : params.fetch_timing_info.ptr(), params.fetch_controller && params.fetch_controller->service_worker_to_handle_fetch()),
         .fetch_timing_info = move(fetch_timing_info),
         .coop_enforcement_result = params.coop_enforcement_result,
         .reserved_environment = move(reserved_environment),

@@ -1,0 +1,71 @@
+<!doctype html>
+<script src="../include.js"></script>
+<script>
+    promiseTest(async () => {
+        const server = httpTestServer();
+        const runId = uniqueID();
+        const directory = `/service-worker-navigation-fetch-event-${runId}`;
+        const javascript = { "Content-Type": "text/javascript", "Cache-Control": "no-store" };
+        const html = { "Content-Type": "text/html", "Cache-Control": "no-store" };
+
+        const workerScript = `
+            const page = (label, event) => {
+                const info = event.request.mode + " " + event.request.redirect + " " + event.request.destination
+                    + ", resultingClientId " + (event.resultingClientId ? "set" : "empty")
+                    + (event.resultingClientId === event.clientId ? " (same as clientId)" : "");
+                const body = "<!doctype html><script>const controller = navigator.serviceWorker.controller;"
+                    + "parent.postMessage(" + JSON.stringify(label + ": controller ") + " + (controller ? controller.state : controller) + "
+                    + JSON.stringify(", " + info) + ", '*');<\\/script>";
+                return new Response(body, { headers: { "Content-Type": "text/html" } });
+            };
+
+            self.addEventListener("fetch", event => {
+                const url = new URL(event.request.url);
+                if (url.pathname.endsWith("/page.html"))
+                    event.respondWith(page("intercepted navigation", event));
+                if (url.pathname.endsWith("/redirect.html"))
+                    event.respondWith(Response.redirect(new URL("target.html", url).href, 302));
+                if (url.pathname.endsWith("/target.html"))
+                    event.respondWith(page("redirect target", event));
+            });
+        `;
+        const scriptURL = await server.createEcho("GET", `${directory}/scope/service-worker.js`, { status: 200, headers: javascript, body: workerScript });
+        const scope = new URL(".", scriptURL).href;
+        const reportingPage = label => `<!doctype html><script>
+            const controller = navigator.serviceWorker.controller;
+            parent.postMessage("${label}: controller " + (controller ? controller.state : controller), "*");
+        <\/script>`;
+        const networkPageURL = await server.createEcho("GET", `${directory}/scope/network.html`, { status: 200, headers: html, body: reportingPage("network fallback") });
+        const outOfScopeURL = await server.createEcho("GET", `${directory}/out-of-scope.html`, { status: 200, headers: html, body: reportingPage("out of scope") });
+        const targetURL = new URL("target.html", scope).href;
+        const redirectURL = await server.createEcho("GET", `${directory}/scope/redirect.html`, { status: 302, headers: { "Location": targetURL, "Cache-Control": "no-store" }, body: "" });
+
+        const registration = await navigator.serviceWorker.register(scriptURL, { scope });
+        const worker = registration.installing || registration.waiting || registration.active;
+        if (worker.state !== "activated")
+            await new Promise(resolve => worker.addEventListener("statechange", () => worker.state === "activated" && resolve()));
+
+        const iframe = document.createElement("iframe");
+        const navigate = url => new Promise(resolve => {
+            window.addEventListener("message", event => resolve(event.data), { once: true });
+            if (iframe.isConnected) {
+                iframe.src = url;
+            } else {
+                iframe.src = url;
+                document.body.appendChild(iframe);
+            }
+        });
+
+        println("registered");
+        // NB: The iframe first leaves its initial about:blank document, whose window a same-origin load would reuse.
+        println(await navigate(outOfScopeURL));
+        println(await navigate(new URL("page.html", scope).href));
+        println(await navigate(networkPageURL));
+        println(await navigate(redirectURL));
+        println(await navigate(outOfScopeURL));
+        println(await navigate(new URL("page.html?again", scope).href));
+
+        iframe.remove();
+        await registration.unregister();
+    });
+</script>

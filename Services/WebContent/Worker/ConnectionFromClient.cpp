@@ -374,17 +374,17 @@ void ConnectionFromClient::broadcast_channel_message(Web::HTML::BroadcastChannel
     Web::HTML::deliver_broadcast_channel_message_locally(move(message));
 }
 
-void ConnectionFromClient::dispatch_service_worker_fetch_event(NonnullRefPtr<Web::Fetch::Infrastructure::Request> request, String client_id, u64 request_id)
+void ConnectionFromClient::dispatch_service_worker_fetch_event(NonnullRefPtr<Web::Fetch::Infrastructure::Request> request, String client_id, String resulting_client_id, u64 request_id)
 {
     if (!m_worker_host || !m_worker_host->script_has_run()) {
         // The service worker's fetch event listeners are only added once its script has run.
-        m_pending_service_worker_fetch_events.append([this, request = move(request), client_id = move(client_id), request_id] mutable {
-            dispatch_service_worker_fetch_event(move(request), move(client_id), request_id);
+        m_pending_service_worker_fetch_events.append([this, request = move(request), client_id = move(client_id), resulting_client_id = move(resulting_client_id), request_id] mutable {
+            dispatch_service_worker_fetch_event(move(request), move(client_id), move(resulting_client_id), request_id);
         });
         return;
     }
 
-    m_worker_host->dispatch_service_worker_fetch_event(move(request), move(client_id), GC::create_function(GC::Heap::the(), GC::captures(m_dedicated_worker_thread_link, request_id), [](auto& link, auto& request_id, RefPtr<Web::Fetch::Infrastructure::Response> response) {
+    m_worker_host->dispatch_service_worker_fetch_event(move(request), move(client_id), move(resulting_client_id), GC::create_function(GC::Heap::the(), GC::captures(m_dedicated_worker_thread_link, request_id), [](auto& link, auto& request_id, RefPtr<Web::Fetch::Infrastructure::Response> response) {
         if (link)
             link->report_service_worker_fetch_event_result_to_owner(request_id, move(response));
     }));

@@ -1,0 +1,7 @@
+registered
+out of scope: controller null
+intercepted navigation: controller activated, navigate manual iframe, resultingClientId set
+network fallback: controller activated
+redirect target: controller activated, navigate manual iframe, resultingClientId set
+out of scope: controller null
+intercepted navigation: controller activated, navigate manual iframe, resultingClientId set

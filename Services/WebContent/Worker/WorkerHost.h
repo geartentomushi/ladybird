@@ -37,7 +37,7 @@ public:
     void connect_shared_worker(Web::HTML::TransferDataEncoder message_port_data, Web::HTML::SerializedEnvironmentSettingsObject);
 
     void run_service_worker_lifecycle_step(Web::HTML::ServiceWorkerLifecycleStep, GC::Ref<GC::Function<void(bool succeeded)>> on_complete);
-    void dispatch_service_worker_fetch_event(NonnullRefPtr<Web::Fetch::Infrastructure::Request>, String client_id, GC::Ref<GC::Function<void(RefPtr<Web::Fetch::Infrastructure::Response>)>> on_response);
+    void dispatch_service_worker_fetch_event(NonnullRefPtr<Web::Fetch::Infrastructure::Request>, String client_id, String resulting_client_id, GC::Ref<GC::Function<void(RefPtr<Web::Fetch::Infrastructure::Response>)>> on_response);
 
     void terminate();
     void run_closing_steps();

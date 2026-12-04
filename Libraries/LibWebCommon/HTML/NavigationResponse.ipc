@@ -14,5 +14,6 @@ struct Web::HTML::NavigationResponseDescriptor {
     Vector<Vector<String>> navigation_timing_allow_values_list;
     Web::Fetch::Infrastructure::RedirectTaint redirect_taint;
     Web::HTML::NavigationResponseBody body;
+    bool handled_by_service_worker;
     JsonValue webdriver_bidi_network_response;
 }

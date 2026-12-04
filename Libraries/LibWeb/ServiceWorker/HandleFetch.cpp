@@ -50,7 +50,14 @@ void handle_fetch(GC::Ref<Fetch::Infrastructure::FetchController> controller, No
         return;
     }
 
-    active_worker->agent->dispatch_service_worker_fetch_event(copy_of_request_for_another_thread(request), controller->service_worker_client_id(), on_response);
+    auto request_for_worker = copy_of_request_for_another_thread(request);
+
+    // AD-HOC: A request that followed redirects reaches the worker as a request for the URL the redirects led to, which
+    //         is what the worker's event.request.url reports in other engines and what WPT's navigation-redirect tests
+    //         expect, rather than the request's first URL.
+    if (request_for_worker->url_list().size() > 1)
+        request_for_worker->set_url_list({ request_for_worker->current_url() });
+    active_worker->agent->dispatch_service_worker_fetch_event(move(request_for_worker), controller->service_worker_client_id(), controller->service_worker_resulting_client_id(), on_response);
 }
 
 }

@@ -424,7 +424,7 @@ void NavigationLoader::acquire_response_body(WebContentClient const& population_
         }
     }
     if (!body_handle) {
-        did_acquire(!reports_an_http_response_of_its_own());
+        did_acquire(!reports_an_http_response_of_its_own() || reports_a_service_worker_response_of_its_own_site(population_worker));
         return;
     }
     if (!response_body_was_fetched_by(*body_handle, population_worker)) {
@@ -554,6 +554,30 @@ bool NavigationLoader::reports_an_http_response_of_its_own() const
     if (reported_bytes != provided.body.bytes())
         return true;
     return !reported_urls_match_the_response_url(response_url);
+}
+
+// AD-HOC: A service worker can make the response to a navigation it handles, and the process it answers reports that
+//         response with the body the worker made. The body is accepted only from a process that has hosted documents
+//         of the response's site alone: such a process can already run whatever it likes as that site, so a made-up
+//         body gives it nothing more. The document must then be created in that same process.
+bool NavigationLoader::reports_a_service_worker_response_of_its_own_site(WebContentClient const& population_worker) const
+{
+    if (!made_by_a_service_worker())
+        return false;
+    auto const& navigation_params = m_result->navigation_params.get<Web::HTML::NavigationParamsDescriptor>();
+    auto const& response_url = navigation_params.response.url_list.is_empty() ? m_request.history_entry.url : navigation_params.response.url_list.last();
+    if (!reported_urls_match_the_response_url(response_url))
+        return false;
+    auto site = URL::Site::serialize_for_partitioning(response_url.origin());
+    return site.has_value() && population_worker.site_of_hosted_documents() == site;
+}
+
+bool NavigationLoader::made_by_a_service_worker() const
+{
+    if (!m_result.has_value() || response_body_handle(*m_result))
+        return false;
+    auto const* navigation_params = m_result->navigation_params.get_pointer<Web::HTML::NavigationParamsDescriptor>();
+    return navigation_params && navigation_params->response.handled_by_service_worker;
 }
 
 void NavigationLoader::set_response_body_callbacks(Requests::Request& request)

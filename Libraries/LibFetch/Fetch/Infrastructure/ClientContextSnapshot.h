@@ -123,6 +123,7 @@ struct ReservedClientContext {
     IsSecureContext is_secure_context { IsSecureContext::No };
     // A reserved client that is a settings object holds its settings object context.
     Variant<Environment, SettingsObjectContext> kind;
+    String id;
 };
 
 // A request's reserved client context as it was when the reserved client was set.

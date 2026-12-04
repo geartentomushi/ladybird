@@ -58,7 +58,7 @@ public:
 
     // Runs handle fetch's steps on the worker for request: calls on_response with null for the fetch to go on to the
     // network, or with the worker's response.
-    void dispatch_fetch_event(NonnullRefPtr<Fetch::Infrastructure::Request>, String client_id, GC::Ref<GC::Function<void(RefPtr<Fetch::Infrastructure::Response>)>> on_response);
+    void dispatch_fetch_event(NonnullRefPtr<Fetch::Infrastructure::Request>, String client_id, String resulting_client_id, GC::Ref<GC::Function<void(RefPtr<Fetch::Infrastructure::Response>)>> on_response);
 
 protected:
     explicit ServiceWorkerGlobalScope(GC::Ref<Web::Page>);

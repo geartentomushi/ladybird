@@ -95,6 +95,9 @@ struct NavigationResponseDescriptor {
 
     NavigationResponseBody body;
 
+    // Whether a service worker handled the fetch, so the body may be one the worker made rather than RequestServer.
+    bool handled_by_service_worker { false };
+
     JsonValue webdriver_bidi_network_response;
 };
 

@@ -72,6 +72,8 @@
 #include <LibWeb/Page/Page.h>
 #include <LibWeb/Page/RenderingStats.h>
 #include <LibWeb/ResourceTiming/PerformanceResourceTiming.h>
+#include <LibWeb/ServiceWorker/Registration.h>
+#include <LibWeb/StorageAPI/StorageKey.h>
 #include <LibWeb/Streams/ReadableStream.h>
 #include <LibWeb/Streams/ReadableStreamDefaultReader.h>
 #include <LibWeb/Streams/TransformStream.h>
@@ -160,6 +162,71 @@ static GC::Ptr<Infrastructure::Body> create_body_view(JS::Realm& realm, Infrastr
     auto length = body->length();
     response.set_body(Infrastructure::ResponseBody { Infrastructure::ResponseBody::ReadThroughStream {}, length });
     return create_body_from_channel(realm, nullptr, move(channel));
+}
+
+// https://w3c.github.io/ServiceWorker/#handle-fetch
+// AD-HOC: HTTP fetch runs handle fetch for a navigation request whose URL a registration matches, which only this agent
+//         knows. A request with a body goes on to the network, since its body is not teed over to the worker yet. This
+//         runs as the fetch starts and again for each manual redirect, whose request URL is new.
+static void select_service_worker_for_non_subresource_request(Infrastructure::FetchController& controller, Infrastructure::FetchParams const& fetch_params, Infrastructure::Request const& request, String client_id)
+{
+    controller.set_service_worker_to_handle_fetch(nullptr, client_id);
+    fetch_params.set_has_service_worker_to_handle_fetch(false);
+
+    if (request.service_workers_mode() != Infrastructure::Request::ServiceWorkersMode::All || !request.body().has<Empty>())
+        return;
+
+    // 7. If request’s destination is either "embed" or "object", then return null.
+    auto destination = request.destination();
+    if (destination == Infrastructure::Request::Destination::Embed || destination == Infrastructure::Request::Destination::Object)
+        return;
+
+    // 8. Else if request is a non-subresource request, then:
+    // AD-HOC: Only navigations are handled so far. A worker's script goes on to the network.
+    if (!request.is_navigation_request())
+        return;
+
+    // 3. Assert reservedClient is not null.
+    auto const& reserved_client = request.reserved_client_snapshot();
+    if (!reserved_client)
+        return;
+
+    // 1. If reservedClient is not null and is an environment settings object, then:
+    if (reserved_client->kind.has<Infrastructure::SettingsObjectContext>()) {
+        // 1. If reservedClient is not a secure context, return null.
+        if (reserved_client->is_secure_context == Infrastructure::ReservedClientContext::IsSecureContext::No)
+            return;
+    }
+    // Else:
+    else {
+        // 1. If request’s url is not a potentially trustworthy URL, return null.
+        if (SecureContexts::is_url_potentially_trustworthy(request.current_url()) == SecureContexts::Trustworthiness::NotTrustworthy)
+            return;
+    }
+
+    // 2. FIXME: If request is a navigation request and the navigation triggering it was initiated with a shift+reload
+    //           or equivalent, return null.
+
+    // 4. Let storage key be the result of running obtain a storage key given reservedClient.
+    // NB: reservedClient's origin is not known before the response. It is the origin of its creation URL, which is
+    //     request's current URL.
+    auto storage_key = StorageAPI::obtain_a_storage_key(request.current_url().origin());
+    if (!storage_key.has_value())
+        return;
+
+    // 5. Set registration to the result of running Match Service Worker Registration given storage key and request’s
+    //    url.
+    auto registration = ServiceWorker::Registration::match(*storage_key, request.current_url());
+
+    // 6. If registration is null or registration’s active worker is null, return null.
+    if (!registration.has_value() || !registration->active_worker())
+        return;
+
+    // 7. If request’s destination is not "report", set reservedClient’s active service worker to registration’s active
+    //    worker.
+    // NB: The agent that holds reservedClient sets its active service worker to the worker picked here.
+    controller.set_service_worker_to_handle_fetch(registration->active_worker(), move(client_id), reserved_client->id);
+    fetch_params.set_has_service_worker_to_handle_fetch(true);
 }
 
 // https://fetch.spec.whatwg.org/#concept-fetch
@@ -259,6 +326,8 @@ GC::Ref<Infrastructure::FetchController> fetch(JS::Realm& realm, Infrastructure:
         && request.body().has<Empty>()) {
         controller->set_service_worker_to_handle_fetch(local_client->active_service_worker, local_client->id.to_string());
         fetch_params->set_has_service_worker_to_handle_fetch(true);
+    } else if (!request.is_subresource_request()) {
+        select_service_worker_for_non_subresource_request(*controller, *fetch_params, request, local_client ? local_client->id.to_string() : String {});
     }
     // AD-HOC: A dedicated worker runs on a thread of its owner's agent, which alone knows the service worker
     //         registrations. So handle fetch runs there for the worker's script, picking the service worker that then
@@ -542,6 +611,10 @@ void finish_fetch_response_handover(GC::Ref<Infrastructure::FetchController> con
                 return;
             }
             VERIFY(steps.get<Recursive>() == Recursive::No);
+
+            // NB: HTTP fetch runs handle fetch again for the redirect's URL.
+            if (fetch_params->request()->is_navigation_request())
+                select_service_worker_for_non_subresource_request(*controller, *fetch_params, *fetch_params->request(), controller->service_worker_client_id());
 
             // 22. Return the result of running main fetch given fetchParams and recursive.
             auto& realm = controller->realm();

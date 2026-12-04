@@ -151,10 +151,10 @@ void DedicatedWorkerThreadLink::hand_fetch_to_owners_service_worker(NonnullRefPt
     });
 }
 
-void DedicatedWorkerThreadLink::dispatch_service_worker_fetch_event(NonnullRefPtr<Web::Fetch::Infrastructure::Request> request, String client_id, u64 request_id)
+void DedicatedWorkerThreadLink::dispatch_service_worker_fetch_event(NonnullRefPtr<Web::Fetch::Infrastructure::Request> request, String client_id, String resulting_client_id, u64 request_id)
 {
-    post_to_worker([request = move(request), client_id = move(client_id), request_id](ConnectionFromClient& connection) mutable {
-        connection.dispatch_service_worker_fetch_event(move(request), move(client_id), request_id);
+    post_to_worker([request = move(request), client_id = move(client_id), resulting_client_id = move(resulting_client_id), request_id](ConnectionFromClient& connection) mutable {
+        connection.dispatch_service_worker_fetch_event(move(request), move(client_id), move(resulting_client_id), request_id);
     });
 }
 
