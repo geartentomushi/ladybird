@@ -129,6 +129,14 @@ runs:
         path: ${{ github.workspace }}/Build/caches/WasmSpecTests
         key: wasm-spec-test-suite | ${{ hashFiles('Meta/CMake/wasm_spec_tests.cmake') }}
 
+    - name: Restore the system FFmpeg headers
+      id: 'ffmpeg-headers-cache'
+      if: ${{ inputs.use_caches == 'true' && inputs.os == 'Linux' }}
+      uses: actions/cache/restore@v6.1.0
+      with:
+        path: ${{ github.workspace }}/Build/caches/FFmpegHeaders
+        key: ffmpeg-headers | ${{ hashFiles('Meta/CMake/system_ffmpeg_headers.cmake') }}
+
     - name: Set dynamic environment variables
       if: ${{ inputs.os != 'Windows' }}
       shell: bash
@@ -193,6 +201,13 @@ runs:
       with:
         path: ${{ github.workspace }}/Build/caches/WasmSpecTests
         key: ${{ steps.wasm-spec-tests-cache.outputs.cache-primary-key }}
+
+    - name: Save the system FFmpeg headers
+      if: ${{ github.ref == 'refs/heads/master' && inputs.use_caches == 'true' && inputs.os == 'Linux' && steps.ffmpeg-headers-cache.outputs.cache-hit != 'true' }}
+      uses: actions/cache/save@v6.1.0
+      with:
+        path: ${{ github.workspace }}/Build/caches/FFmpegHeaders
+        key: ${{ steps.ffmpeg-headers-cache.outputs.cache-primary-key }}
 
     - name: Save Caches
       if: ${{ inputs.use_caches == 'true' }}

@@ -623,3 +623,8 @@ Status tags:
 - **Issue**: GitHub did not start the fork's 2026-12-02 nightly at 03:17 UTC, so it had to be started manually.
 - **Why it existed**: No scheduled run was created even though the workflow was active and present on `master`. GitHub has not exposed why the event did not fire.
 - **Fix**: After a 30-minute grace period, `Fork Nightly Catch-up` looks for a nightly run for the latest slot and starts one if missing. The check runs hourly when GitHub emits schedule events, on pushes to `master`, and on manual dispatch. If GitHub stops emitting all schedule events, catch-up still needs a push or manual dispatch to run.
+
+### [PR #138](https://github.com/geartentomushi/ladybird/pull/138) — Fix FFmpeg header download fallback and cache in Linux CI *(Active)*
+- **Issue**: Fork Linux CI failed during CMake configure whenever `ffmpeg.org` returned a transient SSL connect error while downloading system FFmpeg header archives.
+- **Why it existed**: `download_file_multisource` passed `EXPECTED_HASH` to `file(DOWNLOAD ...)`, which caused CMake to emit a configure-failing error on a failed download even when the `web.archive.org` fallback succeeded. In addition, `Build/caches/FFmpegHeaders` was not cached in GitHub Actions, so every Linux CI run re-downloaded all three archives.
+- **Fix**: Verify the SHA-256 with `file(SHA256 ...)` after `file(DOWNLOAD ...)` succeeds so fallback URLs work cleanly, and cache `Build/caches/FFmpegHeaders` in `.github/actions/build/action.yml` keyed on `Meta/CMake/system_ffmpeg_headers.cmake`.
