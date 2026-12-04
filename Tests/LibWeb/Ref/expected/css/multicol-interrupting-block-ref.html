@@ -4,12 +4,13 @@ body { margin: 0; font: 10px/10px sans-serif; }
 .columns { columns: 2; column-gap: 10px; width: 210px; height: 40px; column-fill: auto; orphans: 1; widows: 1; }
 .balanced { height: auto; column-fill: balance; }
 .child { height: 50px; background: green; }
+.mask-control { width: 20px; margin-left: 80px; }
 .avoid { height: 35px; break-inside: avoid; }
 .float { float: left; width: 20px; height: 20px; background: blue; }
 .beside-float { margin-left: 20px; }
 </style>
 <div class="columns"><div>Before</div><div class="child"></div><div>After</div></div>
-<div class="columns"><div class="child"></div></div>
+<div class="columns"><div class="child mask-control"></div></div>
 <div class="columns"><div>Before</div><div class="child avoid"></div></div>
 <div class="columns"><div class="float"></div><div class="child beside-float"></div></div>
 <div class="columns balanced"><div class="child"></div></div>

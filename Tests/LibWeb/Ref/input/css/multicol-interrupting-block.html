@@ -8,7 +8,7 @@ body { margin: 0; font: 10px/10px sans-serif; }
 .avoid { height: 35px; break-inside: avoid; }
 .float { float: left; width: 20px; height: 20px; background: blue; }
 .beside-float { margin-left: 20px; }
-.masked { mask-image: linear-gradient(black, black); }
+.masked { mask: linear-gradient(black, black) right top / 20px 100% no-repeat; }
 </style>
 <div class="columns"><span>Before<span class="child"></span>After</span></div>
 <div class="columns"><span class="masked"><span class="child"></span></span></div>
