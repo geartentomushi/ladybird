@@ -1068,7 +1068,7 @@ pub(super) fn mask_layer_presence(layout_arena: &impl PaintRead, slot: NodeSlotI
                 root,
                 &side,
                 slot,
-                |rect| area.unite(rect),
+                |rect, _| area.unite(rect),
             );
         }
         // NB: mask-border-outset can extend the mask border image area beyond the border box.

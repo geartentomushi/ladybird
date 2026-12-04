@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<style>
+body { margin: 0; }
+.row { position: relative; width: 210px; height: 40px; }
+.first, .second { position: absolute; top: 0; width: 100px; background: green; }
+.first { left: 0; height: 40px; }
+.second { left: 110px; height: 10px; }
+.repeat div { background: linear-gradient(to right, green 8px, transparent 8px) 0 0 / 24px 100%; }
+.end div { width: 30px; }
+.end .first { top: 15px; left: 70px; height: 25px; }
+.end .second { left: 180px; }
+.clone .first { left: 70px; }
+.clone .second { left: 180px; }
+.clone div { width: 30px; }
+.separate { height: 60px; }
+.separate .first, .separate .second { left: 0; height: 20px; }
+.separate .second { top: 40px; }
+.percentage .first { height: 10px; }
+.band div { height: 5px; }
+</style>
+<div class="row repeat"><div class="first"></div><div class="second"></div></div>
+<div class="row end"><div class="first"></div><div class="second"></div></div>
+<div class="row clone"><div class="first"></div><div class="second"></div></div>
+<div class="row"><div class="first"></div><div class="second"></div></div>
+<div class="row separate"><div class="first"></div><div class="second"></div></div>
+<div class="row percentage"><div class="first"></div></div>
+<div class="row band"><div class="first"></div></div>

@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<link rel="match" href="../../expected/css/mask-image-interrupting-block-fragment-positioning-ref.html">
+<style>
+body { margin: 0; }
+.columns { columns: 2; column-gap: 10px; width: 210px; height: 40px; column-fill: auto; }
+.child { display: block; height: 50px; background: green; }
+.repeat { mask: linear-gradient(to right, black 8px, transparent 8px) 0 0 / 24px 100%; }
+.end { mask: linear-gradient(black, black) right bottom / 30px 35px no-repeat; }
+.clone { box-decoration-break: clone; mask-position: right top; mask-size: 30px 100%; }
+.separate { width: 100px; font: 16px/20px sans-serif; color: transparent; }
+.separate .masked { mask: linear-gradient(black, black) top left / 100px 20px no-repeat; }
+.separate .child { height: 20px; }
+.percentage { mask: linear-gradient(black 40%, transparent 40%) top left / 100% 50% no-repeat; }
+.band { mask: linear-gradient(black, black) top left / 100% 5px no-repeat; }
+.band .sibling { height: 20px; background: blue; }
+</style>
+<div class="columns"><span class="repeat"><span class="child"></span></span></div>
+<div class="columns"><span class="end"><span class="child"></span></span></div>
+<div class="columns"><span class="end clone"><span class="child"></span></span></div>
+<div class="columns"><span><span class="child"></span></span></div>
+<div class="separate"><span class="masked"><span class="child"></span>text<span class="child"></span></span></div>
+<div class="columns"><span class="percentage"><span class="child"></span></span></div>
+<div class="columns"><span class="band"><span class="child"></span><span class="child sibling"></span></span></div>

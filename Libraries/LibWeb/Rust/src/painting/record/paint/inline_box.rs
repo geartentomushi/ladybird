@@ -8,6 +8,7 @@ use crate::painting::paint_read::{GeometryRead, PaintRead};
 use crate::painting::record::trace::Observer;
 
 use crate::css::css_pixels::{CssPixelRect, CssPixels};
+use crate::layout::geometry::Frame;
 use crate::layout::node_data::NodeSlotId;
 use crate::painting::display_list::builder::PendingInlineClip;
 use crate::painting::inline_box_geometry::for_each_interrupting_block_rect;
@@ -104,9 +105,56 @@ pub(crate) fn paint_mask_layers<O: Observer>(recorder: &mut PaintRecorder<'_, O>
         };
         paint_piece_mask(recorder, rect, radii, edges, piece_rect);
     }
-    for_each_interrupting_block_rect(source, root, &side, paintable, |rect| {
-        paint_piece_mask(recorder, rect, Default::default(), Default::default(), rect);
+    let mut bands = smallvec::SmallVec::<[CssPixelRect; 1]>::new();
+    let frame = Frame::of(style.writing_mode());
+    let band_sizes = |band: CssPixelRect| {
+        if frame.is_physical() {
+            (band.width, band.height)
+        } else {
+            (band.height, band.width)
+        }
+    };
+    let paint_band_group = |recorder: &mut PaintRecorder<'_, O>, bands: &mut smallvec::SmallVec<[CssPixelRect; 1]>| {
+        let mut inline_size = CssPixels::default();
+        let mut block_size = CssPixels::default();
+        for &band in bands.iter() {
+            let (inline, block) = band_sizes(band);
+            inline_size = inline_size.max(inline);
+            block_size += block;
+        }
+        let mut block_offset = CssPixels::default();
+        for band in bands.drain(..) {
+            let (band_inline_size, band_block_size) = band_sizes(band);
+            let inline_shift = if style.inline_axis_is_reverse() {
+                band_inline_size - inline_size
+            } else {
+                CssPixels::default()
+            };
+            let block_shift = if frame.vertical_axis_is_reversed() {
+                block_offset + band_block_size - block_size
+            } else {
+                -block_offset
+            };
+            let positioning_area = if frame.is_physical() {
+                CssPixelRect::new(band.x + inline_shift, band.y + block_shift, inline_size, block_size)
+            } else {
+                CssPixelRect::new(band.x + block_shift, band.y + inline_shift, block_size, inline_size)
+            };
+            paint_piece_mask(recorder, positioning_area, Default::default(), Default::default(), band);
+            block_offset += band_block_size;
+        }
+    };
+    for_each_interrupting_block_rect(source, root, &side, paintable, |rect, continues_previous_band| {
+        if !slice {
+            paint_piece_mask(recorder, rect, Default::default(), Default::default(), rect);
+            return;
+        }
+        if !continues_previous_band {
+            paint_band_group(recorder, &mut bands);
+        }
+        bands.push(rect);
     });
+    paint_band_group(recorder, &mut bands);
 }
 
 pub(crate) fn paint<O: Observer>(recorder: &mut PaintRecorder<'_, O>, paintable: NodeSlotId, phase: PaintPhase) {
