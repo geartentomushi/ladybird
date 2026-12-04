@@ -95,5 +95,32 @@
         println(`redirected dependency network requests: ${await moduleRequests.json()}`);
         const requests = await fetch(server.recordedRequestCountURL(classicTarget));
         println(`upgraded dependency network requests: ${await requests.json()}`);
+
+        const hstsHost = uniqueLocalhostHostname("sw-hsts");
+        const hstsOrigin = `https://${hstsHost}:${internals.getHttpsEchoServerPort()}`;
+        const hstsScope = `/hsts-import-${uniqueID()}/`;
+        const hstsDependency = new URL(await server.createEcho("GET", hstsScope + "import.js", {
+            status: 200, headers, body: "export let messages = 0;",
+        }));
+        const hstsScript = new URL(await server.createEcho("GET", hstsScope + "worker.js", {
+            status: 200,
+            headers,
+            body: `
+                import "${hstsOrigin.replace("https:", "http:")}${hstsDependency.pathname}";
+                self.onactivate = event => event.waitUntil(clients.claim());
+                let messages = 0;
+                self.onmessage = event => event.ports[0].postMessage(++messages);
+            `,
+        }));
+        internals.setHSTSPolicy(hstsHost, 31536000, false);
+        try {
+            if (!await internals.isKnownHSTSHost(hstsHost))
+                throw new Error("HSTS policy was not installed");
+            await restart(hstsScope, hstsScript.pathname, "module", "HSTS module", hstsOrigin);
+            const hstsRequests = await fetch(server.recordedRequestCountURL(hstsDependency));
+            println(`HSTS dependency network requests: ${await hstsRequests.json()}`);
+        } finally {
+            internals.setHSTSPolicy(hstsHost, 0, false);
+        }
     });
 </script>
