@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<input id="focusable">
+<script src="../include.js"></script>
+<script>
+    promiseTest(async () => {
+        await new Promise(resolve => window.addEventListener("load", () => setTimeout(resolve, 0)));
+
+        const focusable = document.getElementById("focusable");
+
+        // Case 1: Handler rejects, focus reset fires blur, blur starts nested intercepted navigations.
+        focusable.focus();
+        let navCount = 0;
+        let nestedResult = null;
+        let nestedResolve = null;
+        const events = [];
+
+        const blurDone = new Promise(resolve => {
+            focusable.addEventListener("blur", () => {
+                events.push("blur-1");
+                navigation.navigate("#2").finished.catch(() => {});
+                nestedResult = navigation.navigate("#3");
+                resolve();
+            }, { once: true });
+        });
+
+        const onNavigateError = event => events.push(`navigateerror:${event.error.message}`);
+        const onNavigateSuccess = () => events.push("navigatesuccess");
+        navigation.addEventListener("navigateerror", onNavigateError);
+        navigation.addEventListener("navigatesuccess", onNavigateSuccess);
+
+        const onNavigate1 = event => {
+            navCount++;
+            if (navCount === 1) {
+                event.intercept({
+                    handler() {
+                        return Promise.reject(new Error("boom"));
+                    }
+                });
+            } else {
+                event.intercept({
+                    handler() {
+                        return new Promise(resolve => {
+                            nestedResolve = resolve;
+                        });
+                    }
+                });
+            }
+        };
+        navigation.addEventListener("navigate", onNavigate1);
+
+        const firstResult = navigation.navigate("#1");
+        const firstFinished = await firstResult.finished.then(() => "fulfilled", error => `rejected:${error.message}`);
+        await blurDone;
+
+        const nestedTransition = navigation.transition;
+        println(`case1 firstFinished: ${firstFinished}`);
+        println(`case1 nestedTransition alive: ${nestedTransition !== null}`);
+
+        nestedResolve();
+        await nestedResult.finished;
+        await nestedTransition.finished;
+        println(`case1 final hash: ${location.hash}`);
+        println(`case1 events: ${events.join(", ")}`);
+
+        navigation.removeEventListener("navigate", onNavigate1);
+
+        // Case 2: Handler fulfills, focus reset fires blur, blur starts a nested intercepted navigation.
+        focusable.focus();
+        let nav2Count = 0;
+        let nested2Result = null;
+        let nested2Resolve = null;
+
+        const blur2Done = new Promise(resolve => {
+            focusable.addEventListener("blur", () => {
+                nested2Result = navigation.navigate("#5");
+                resolve();
+            }, { once: true });
+        });
+
+        const onNavigate2 = event => {
+            nav2Count++;
+            if (nav2Count === 1) {
+                event.intercept({ handler: () => Promise.resolve() });
+            } else {
+                event.intercept({
+                    handler() {
+                        return new Promise(resolve => {
+                            nested2Resolve = resolve;
+                        });
+                    }
+                });
+            }
+        };
+        navigation.addEventListener("navigate", onNavigate2);
+
+        const okResult = navigation.navigate("#4");
+        await okResult.finished;
+        await blur2Done;
+
+        const nested2Transition = navigation.transition;
+        let nested2FinishedEarly = false;
+        nested2Transition.finished.then(() => {
+            nested2FinishedEarly = true;
+        });
+        await Promise.resolve();
+        println(`case2 nestedTransition alive: ${nested2Transition !== null}`);
+        println(`case2 nestedTransition finished early: ${nested2FinishedEarly}`);
+
+        nested2Resolve();
+        await nested2Result.finished;
+        await nested2Transition.finished;
+        println(`case2 final hash: ${location.hash}`);
+
+        navigation.removeEventListener("navigate", onNavigate2);
+        navigation.removeEventListener("navigateerror", onNavigateError);
+        navigation.removeEventListener("navigatesuccess", onNavigateSuccess);
+    });
+</script>

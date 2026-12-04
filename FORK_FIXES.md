@@ -504,6 +504,11 @@ Status tags:
 
 ## Loading, Compatibility & Web APIs
 
+### [PR #142](https://github.com/geartentomushi/ladybird/pull/142) — Avoid crashing when a nested navigation starts during focus reset *(Active)*
+- **Issue**: Pages where a failing `navigation` intercept handler resets focus and a `blur` listener starts another intercepted navigation crashed `WebContent` on `VERIFY(event == m_ongoing_navigate_event)` (reproduced by WPT `/css/css-navigation/tentative/navigation-source-nested-navigation.html`).
+- **Why it existed**: `Navigation::process_navigate_event_handler_failure` called `event->finish(false)` before clearing `m_ongoing_navigate_event`, and then ran `abort_a_navigate_event`, which unconditionally cleared `m_ongoing_navigate_event`, rejected `m_ongoing_api_method_tracker`, and rejected/cleared `m_transition` — clobbering the newly started nested navigation's state. The success path similarly resolved and cleared `m_transition` without checking whether a nested navigation had replaced it.
+- **Fix**: Cleared `m_ongoing_navigate_event`, settled the failed navigation's API method tracker, and captured its `NavigationTransition` before `event->finish(false)`, and made `abort_a_navigate_event` and the commit success steps settle only their own navigation's `m_ongoing_navigate_event`, tracker, and `m_transition`.
+
 ### PR #TBD — Implement `scheduler.postTask` *(Active)*
 - **Issue**: Pages and workers could not schedule JavaScript work with `scheduler.postTask`.
 - **Why it existed**: LibWeb did not expose the Prioritized Task Scheduling API.
