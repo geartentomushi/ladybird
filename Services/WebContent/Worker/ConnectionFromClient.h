@@ -67,7 +67,7 @@ public:
     ErrorOr<NonnullOwnPtr<IPC::Transport>> request_image_decoder_transport();
 
     void run_service_worker_lifecycle_step(Web::HTML::ServiceWorkerLifecycleStep, u64 request_id);
-    void dispatch_service_worker_fetch_event(NonnullRefPtr<Web::Fetch::Infrastructure::Request>, String client_id, NonnullRefPtr<Web::ServiceWorker::FetchEventAbortSignal>, u64 request_id);
+    void dispatch_service_worker_fetch_event(NonnullRefPtr<Web::Fetch::Infrastructure::Request>, String client_id, String resulting_client_id, NonnullRefPtr<Web::ServiceWorker::FetchEventAbortSignal>, u64 request_id);
 
     void rtc_transform_init(u64 transform_id, Web::HTML::SerializedTransferRecord options_record);
     void rtc_transform_teardown(u64 transform_id);

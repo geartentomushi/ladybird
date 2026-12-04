@@ -407,6 +407,10 @@ bool WebContentPage::continue_navigation_population_in_selected_process(Web::HTM
     }
     auto host = host_or_error.release_value().page;
 
+    // A body a service worker made is only trusted to become a document of the process that reported it.
+    if (navigation->loader()->made_by_a_service_worker() && &host->client() != &client())
+        return false;
+
     // Obtaining the page can replace the tab's process, whose change callbacks can end the navigation.
     navigation = navigable->navigation_with_id(navigation_id);
     if (!navigation || !navigation->state.has<CanonicalNavigation::AcquiringResponseBody>())

@@ -116,6 +116,9 @@ public:
     static bool response_body_belongs_to_another_process(Web::HTML::NavigationPopulationResult const&, WebContentClient const&);
     static void discard(WebContentClient const& population_worker, Web::HTML::NavigationPopulationResult&);
 
+    // Whether the response body is one a service worker made in the process that reported it.
+    bool made_by_a_service_worker() const;
+
 private:
     NavigationLoader(Web::HTML::NavigationPopulationRequest request, MayReadLocalFile may_read_local_file)
         : m_request(move(request))
@@ -135,6 +138,7 @@ private:
     bool response_may_be_shown_in_the_pdf_viewer() const;
     bool reported_urls_match_the_response_url(URL::URL const&) const;
     bool reports_an_http_response_of_its_own() const;
+    bool reports_a_service_worker_response_of_its_own_site(WebContentClient const& population_worker) const;
     void did_acquire(bool succeeded);
     void set_response_body_callbacks(Requests::Request&);
     void did_designate_response_body_adopter();

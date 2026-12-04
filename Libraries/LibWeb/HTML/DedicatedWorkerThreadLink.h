@@ -37,7 +37,7 @@ public:
     // Replies once the step is done, with whether it succeeded.
     virtual void run_service_worker_lifecycle_step(ServiceWorkerLifecycleStep, u64 request_id) = 0;
     // Replies with the service worker's response to the request, or with null for the fetch to go on to the network.
-    virtual void dispatch_service_worker_fetch_event(NonnullRefPtr<Fetch::Infrastructure::Request>, String client_id, NonnullRefPtr<ServiceWorker::FetchEventAbortSignal>, u64 request_id) = 0;
+    virtual void dispatch_service_worker_fetch_event(NonnullRefPtr<Fetch::Infrastructure::Request>, String client_id, String resulting_client_id, NonnullRefPtr<ServiceWorker::FetchEventAbortSignal>, u64 request_id) = 0;
 
     virtual void rtc_transform_init(u64 transform_id, SerializedTransferRecord options_record) = 0;
     virtual void rtc_transform_teardown(u64 transform_id) = 0;

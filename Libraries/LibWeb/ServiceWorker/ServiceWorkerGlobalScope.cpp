@@ -265,11 +265,11 @@ void ServiceWorkerGlobalScope::run_lifecycle_step(HTML::ServiceWorkerLifecycleSt
 }
 
 // https://w3c.github.io/ServiceWorker/#handle-fetch (step 24)
-void ServiceWorkerGlobalScope::dispatch_fetch_event(NonnullRefPtr<Fetch::Infrastructure::Request> request, String client_id, NonnullRefPtr<FetchEventAbortSignal> abort_signal, GC::Ref<GC::Function<void(RefPtr<Fetch::Infrastructure::Response>)>> on_response)
+void ServiceWorkerGlobalScope::dispatch_fetch_event(NonnullRefPtr<Fetch::Infrastructure::Request> request, String client_id, String resulting_client_id, NonnullRefPtr<FetchEventAbortSignal> abort_signal, GC::Ref<GC::Function<void(RefPtr<Fetch::Infrastructure::Response>)>> on_response)
 {
     // Queue a task task to run the following substeps:
     // FIXME: Use the handle fetch task source.
-    HTML::queue_global_task(HTML::Task::Source::Networking, realm().global_object(), GC::create_function(GC::Heap::the(), GC::captures(*this, request, client_id, abort_signal, on_response), [](ServiceWorkerGlobalScope& self, NonnullRefPtr<Fetch::Infrastructure::Request>& request, String& client_id, NonnullRefPtr<FetchEventAbortSignal>& abort_signal, GC::Ref<GC::Function<void(RefPtr<Fetch::Infrastructure::Response>)>>& on_response) {
+    HTML::queue_global_task(HTML::Task::Source::Networking, realm().global_object(), GC::create_function(GC::Heap::the(), GC::captures(*this, request, client_id, resulting_client_id, abort_signal, on_response), [](ServiceWorkerGlobalScope& self, NonnullRefPtr<Fetch::Infrastructure::Request>& request, String& client_id, String& resulting_client_id, NonnullRefPtr<FetchEventAbortSignal>& abort_signal, GC::Ref<GC::Function<void(RefPtr<Fetch::Infrastructure::Response>)>>& on_response) {
         auto& realm = self.realm();
         HTML::TemporaryExecutionContext context { realm, HTML::TemporaryExecutionContext::CallbacksEnabled::Yes };
 
@@ -280,9 +280,10 @@ void ServiceWorkerGlobalScope::dispatch_fetch_event(NonnullRefPtr<Fetch::Infrast
         auto request_object = Fetch::Request::create(request, Fetch::Headers::Guard::Immutable, signal);
 
         // 2. Initialize e's type attribute to fetch, its cancelable attribute to true, its request attribute to
-        //    requestObject, and its clientId attribute to client's id.
-        // FIXME: Set resultingClientId and replacesClientId, once navigation requests are handled.
-        auto event = FetchEvent::create(realm, EventNames::fetch, { .request = request_object, .client_id = move(client_id), .resulting_client_id = {}, .replaces_client_id = {} });
+        //    requestObject, its clientId attribute to client's id, and its resultingClientId attribute to reservedClient's
+        //    id if request is a non-subresource request.
+        // FIXME: Set replacesClientId.
+        auto event = FetchEvent::create(realm, EventNames::fetch, { .request = request_object, .client_id = move(client_id), .resulting_client_id = move(resulting_client_id), .replaces_client_id = {} });
         event->set_cancelable(true);
         event->set_is_trusted(true);
 
