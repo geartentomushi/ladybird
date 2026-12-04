@@ -180,6 +180,7 @@ void FetchController::resolve_service_worker_fetch(RefPtr<Fetch::Infrastructure:
     }
     if (!m_started_fetch.has_value())
         return;
+    m_service_worker_responded = response;
     m_started_fetch->fetch_executor->post(Engine::Command::ServiceWorkerFetchResolved { .fetch_id = m_started_fetch->fetch_id, .response = move(response) });
 }
 

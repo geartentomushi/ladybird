@@ -105,6 +105,7 @@ public:
     [[nodiscard]] RefPtr<ServiceWorker::ServiceWorkerRecord> const& service_worker_to_handle_fetch() const { return m_service_worker_to_handle_fetch; }
     [[nodiscard]] String const& service_worker_client_id() const { return m_service_worker_client_id; }
     [[nodiscard]] String const& service_worker_resulting_client_id() const { return m_service_worker_resulting_client_id; }
+    [[nodiscard]] bool service_worker_responded() const { return m_service_worker_responded; }
     void set_service_worker_to_handle_fetch(RefPtr<ServiceWorker::ServiceWorkerRecord> worker, String client_id, String resulting_client_id = {})
     {
         m_service_worker_to_handle_fetch = move(worker);
@@ -242,6 +243,7 @@ private:
     bool m_hands_fetch_to_owners_service_worker { false };
     bool m_is_dedicated_worker_script_fetch { false };
     String m_service_worker_resulting_client_id;
+    bool m_service_worker_responded { false };
 
     struct StartedFetch {
         Engine::FetchId fetch_id;

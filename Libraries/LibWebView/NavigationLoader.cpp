@@ -564,12 +564,14 @@ bool NavigationLoader::reports_a_service_worker_response_of_its_own_site(WebCont
 {
     if (!made_by_a_service_worker())
         return false;
-    auto const& navigation_params = m_result->navigation_params.get<Web::HTML::NavigationParamsDescriptor>();
-    auto const& response_url = navigation_params.response.url_list.is_empty() ? m_request.history_entry.url : navigation_params.response.url_list.last();
-    if (!reported_urls_match_the_response_url(response_url))
+    // NB: The worker may answer with a response to another URL than the one it was asked for, of its own site too.
+    auto const& site = population_worker.site_of_hosted_documents();
+    if (!site.has_value())
         return false;
-    auto site = URL::Site::serialize_for_partitioning(response_url.origin());
-    return site.has_value() && population_worker.site_of_hosted_documents() == site;
+    auto const& navigation_params = m_result->navigation_params.get<Web::HTML::NavigationParamsDescriptor>();
+    return !any_reported_url(m_request.history_entry.url, &navigation_params, [&](URL::URL const& url) {
+        return URL::Site::serialize_for_partitioning(url.origin()) != site;
+    });
 }
 
 bool NavigationLoader::made_by_a_service_worker() const

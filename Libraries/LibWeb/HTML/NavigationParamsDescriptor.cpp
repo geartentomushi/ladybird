@@ -61,7 +61,9 @@ static NavigationResponseDescriptor create_navigation_response_descriptor(Fetch:
         headers.unchecked_append(header);
 
     NavigationResponseBody body;
-    if (auto const& network_transport = response.network_transport(); network_transport.has_value()) {
+    // NB: A response a service worker gave may stream from the worker's own RequestServer request, which this process
+    //     cannot hand over, so its body is sent as bytes instead.
+    if (auto const& network_transport = response.network_transport(); network_transport.has_value() && !handled_by_service_worker) {
         auto const& lease = network_transport->handle->transfer_lease();
         VERIFY(lease.has_value());
         body = NavigationResponseBodyHandle {
@@ -75,6 +77,10 @@ static NavigationResponseDescriptor create_navigation_response_descriptor(Fetch:
         if (auto source = response.body_source(); source.has_value())
             body = MUST(source->copy_to_byte_buffer());
     }
+
+    // NB: A service worker can answer a navigation with a response whose body is null, which loads as an empty document.
+    if (handled_by_service_worker && body.has<Empty>() && !response.body())
+        body = ByteBuffer {};
 
     auto network_response = request && timing_info && response.network_transport().has_value() ? WebDriver::BiDi::network_response_for_navigation(*request, *timing_info, *response.record()) : Optional<JsonObject> {};
     return {
@@ -141,7 +147,7 @@ static NavigationParamsDescriptor create_navigation_params_descriptor(Navigation
         .id = params.id,
         .navigable_id = params.navigable->id(),
         .request = move(request),
-        .response = create_navigation_response_descriptor(*params.response, params.request.ptr(), params.fetch_controller ? params.fetch_controller->full_timing_info().ptr() : params.fetch_timing_info.ptr(), params.fetch_controller && params.fetch_controller->service_worker_to_handle_fetch()),
+        .response = create_navigation_response_descriptor(*params.response, params.request.ptr(), params.fetch_controller ? params.fetch_controller->full_timing_info().ptr() : params.fetch_timing_info.ptr(), params.fetch_controller && params.fetch_controller->service_worker_responded()),
         .fetch_timing_info = move(fetch_timing_info),
         .coop_enforcement_result = params.coop_enforcement_result,
         .reserved_environment = move(reserved_environment),
@@ -188,7 +194,8 @@ void create_navigation_params_descriptor(JS::Realm& realm, NavigationParamsVaria
 
     // A request that another client adopted has no lease to hand over.
     auto const& network_transport = navigation_params->response->network_transport();
-    if (network_transport.has_value() && !network_transport->handle->transfer_lease().has_value()) {
+    auto handled_by_service_worker = navigation_params->fetch_controller && navigation_params->fetch_controller->service_worker_responded();
+    if (network_transport.has_value() && !handled_by_service_worker && !network_transport->handle->transfer_lease().has_value()) {
         stop_body_delivery(navigation_params->body_delivery());
         completion_steps->function()(NavigationParamsNullOrError { "Unable to transfer response body"_utf16 });
         return;
