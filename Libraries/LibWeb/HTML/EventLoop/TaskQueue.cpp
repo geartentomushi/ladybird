@@ -17,6 +17,7 @@ GC_DEFINE_ALLOCATOR(TaskQueue);
 
 static constexpr u8 user_visible_continuation_priority = 3;
 static constexpr u8 user_blocking_continuation_priority = 5;
+static constexpr unsigned max_continuation_overtakes = 8;
 
 TaskQueue::TaskQueue(HTML::EventLoop& event_loop)
     : m_event_loop(event_loop)
@@ -106,11 +107,14 @@ GC::Ptr<Task> TaskQueue::take_first_runnable()
 
         if (is_runnable_now(task)) {
             auto* selected = &task;
-            bool behind_other_source = task.source() != Task::Source::PostedTask;
-            if (!behind_other_source || task.source() == Task::Source::TimerTask) {
+            Task const* first_other_source = task.source() != Task::Source::PostedTask ? &task : nullptr;
+            auto reached_overtake_limit = [&](Task const& older_task) {
+                return older_task.id() == m_overtaken_task_id && m_continuation_overtakes >= max_continuation_overtakes;
+            };
+            if (!first_other_source || (task.source() == Task::Source::TimerTask && !reached_overtake_limit(task))) {
                 // https://wicg.github.io/scheduling-apis/#select-the-next-scheduler-task-queue-from-all-schedulers
                 // Choose the highest priority runnable scheduler task, keeping the oldest on ties.
-                auto priority = behind_other_source ? 0 : task.scheduler_priority();
+                auto priority = first_other_source ? 0 : task.scheduler_priority();
                 auto* selected_before_other_source = selected;
                 u8 highest_blocked_priority = 0;
                 auto next = it;
@@ -121,23 +125,35 @@ GC::Ptr<Task> TaskQueue::take_first_runnable()
                     if (!is_runnable_now(candidate))
                         continue;
                     if (candidate.source() != Task::Source::PostedTask) {
-                        behind_other_source = true;
+                        if (!first_other_source) {
+                            first_other_source = &candidate;
+                            if (reached_overtake_limit(candidate))
+                                break;
+                        }
                         continue;
                     }
                     auto candidate_priority = candidate.scheduler_priority();
-                    if (behind_other_source && candidate_priority != user_visible_continuation_priority && candidate_priority != user_blocking_continuation_priority) {
+                    if (first_other_source && candidate_priority != user_visible_continuation_priority && candidate_priority != user_blocking_continuation_priority) {
                         highest_blocked_priority = max(highest_blocked_priority, candidate_priority);
                         continue;
                     }
                     if (candidate_priority > priority) {
                         selected = &candidate;
                         priority = candidate_priority;
-                        if (!behind_other_source)
+                        if (!first_other_source)
                             selected_before_other_source = selected;
                     }
                 }
                 if (highest_blocked_priority > priority)
                     selected = selected_before_other_source;
+                if (selected != selected_before_other_source) {
+                    VERIFY(first_other_source);
+                    if (m_overtaken_task_id != first_other_source->id()) {
+                        m_overtaken_task_id = first_other_source->id();
+                        m_continuation_overtakes = 0;
+                    }
+                    ++m_continuation_overtakes;
+                }
             }
             if (m_last_added_task.ptr() == selected)
                 m_last_added_task = {};

@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<script>
+    asyncTest(async done => {
+        const yieldCount = 32;
+        let completedYields = 0;
+        const chain = new Promise(resolve => setTimeout(async () => {
+            for (let i = 0; i < yieldCount; ++i) {
+                await scheduler.yield();
+                ++completedYields;
+            }
+            resolve();
+        }, 0));
+        const timer = new Promise(resolve => setTimeout(() => resolve(completedYields), 0));
+
+        println(`timer ran before the yield chain completed: ${await timer < yieldCount}`);
+        await chain;
+        done();
+    });
+</script>
