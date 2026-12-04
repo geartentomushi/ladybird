@@ -1,0 +1,54 @@
+<!doctype html>
+<script src="../include.js"></script>
+<script>
+    promiseTest(async () => {
+        const server = httpTestServer();
+        const scope = `/clear-site-data-unregistered-${uniqueID()}/`;
+        const workerURL = await server.createEcho("GET", `${scope}worker.js`, {
+            status: 200,
+            headers: { "Content-Type": "text/javascript" },
+            body: `
+                addEventListener("fetch", event => {
+                    if (new URL(event.request.url).pathname.endsWith("/resource"))
+                        event.respondWith(new Response("worker"));
+                });
+            `,
+        });
+        const clientURL = await server.createEcho("GET", `${scope}client.html`, {
+            status: 200, headers: { "Content-Type": "text/html" }, body: "<!doctype html>",
+        });
+        const resourceURL = await server.createEcho("GET", `${scope}resource`, {
+            status: 200, headers: { "Content-Type": "text/plain" }, body: "network",
+        });
+        const clearURL = await server.createEcho("GET", "/clear-site-data-unregistered-worker", {
+            status: 200, headers: { "Clear-Site-Data": '"storage"' }, body: "cleared",
+        });
+        const registration = await navigator.serviceWorker.register(workerURL);
+        await waitForCondition(() => registration.active?.state === "activated");
+        const frame = document.createElement("iframe");
+        const loaded = new Promise(resolve => frame.onload = resolve);
+        frame.src = clientURL;
+        document.body.append(frame);
+        await loaded;
+
+        const client = frame.contentWindow;
+        const container = client.navigator.serviceWorker;
+        const controller = container.controller;
+        if (!controller)
+            throw new Error("Expected an active controller");
+        println("unregistered: " + await registration.unregister());
+        println("controller retained: " + (container.controller === controller));
+        println("fetch before clearing: " + await (await client.fetch(resourceURL)).text());
+
+        let controllerChanges = 0;
+        container.oncontrollerchange = () => ++controllerChanges;
+        await fetch(clearURL);
+        println("controller after clearing: " + container.controller);
+        println("fetch after clearing: " + await (await client.fetch(resourceURL)).text());
+        if (container.controller === null)
+            await waitForCondition(() => controllerChanges && controller.state === "redundant");
+        println("controller changes: " + controllerChanges);
+        println("worker state: " + controller.state);
+        frame.remove();
+    });
+</script>

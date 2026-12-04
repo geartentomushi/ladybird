@@ -1066,27 +1066,33 @@ void unregister_for_site_data_clear(HTML::EventLoop& event_loop, URL::Origin con
     if (!storage_key.has_value())
         return;
 
-    for (auto* entry : Registration::for_storage_key(*storage_key)) {
-        NonnullRefPtr registration { *entry };
+    Vector<NonnullRefPtr<Registration>> registrations;
+    for (auto* registration : Registration::for_storage_key(*storage_key)) {
+        registrations.append(*registration);
         Registration::remove(*storage_key, registration->scope_url());
+    }
 
-        if (auto* active_worker = registration->active_worker()) {
-            event_loop.for_each_related_environment_settings_object([&](HTML::EnvironmentSettingsObject& settings) {
-                if (settings.active_service_worker() != active_worker)
-                    return;
-                settings.clear_active_service_worker();
+    event_loop.for_each_related_environment_settings_object([&](HTML::EnvironmentSettingsObject& settings) {
+        auto* active_worker = settings.active_service_worker();
+        auto registration = active_worker ? active_worker->registration.strong_ref() : nullptr;
+        if (!registration || registration->storage_key() != *storage_key)
+            return;
 
-                auto* window = HTML::window_from_global_object(settings.global_object());
-                if (!window)
-                    return;
-                auto container = window->navigator()->service_worker();
-                HTML::queue_a_task(HTML::Task::Source::DOMManipulation, event_loop, nullptr, GC::create_function(GC::Heap::the(), GC::captures(GC::Ref { settings }, container), [](auto& settings, auto& container) {
-                    HTML::TemporaryExecutionContext const context(settings->realm(), HTML::TemporaryExecutionContext::CallbacksEnabled::Yes);
-                    container->dispatch_event(DOM::Event::create(HTML::EventNames::controllerchange, HighResolutionTime::current_high_resolution_time(settings->global_object())));
-                }));
-            });
-        }
+        if (!registrations.contains_slow(NonnullRefPtr { *registration }))
+            registrations.append(*registration);
+        settings.clear_active_service_worker();
 
+        auto* window = HTML::window_from_global_object(settings.global_object());
+        if (!window)
+            return;
+        auto container = window->navigator()->service_worker();
+        HTML::queue_a_task(HTML::Task::Source::DOMManipulation, event_loop, nullptr, GC::create_function(GC::Heap::the(), GC::captures(GC::Ref { settings }, container), [](auto& settings, auto& container) {
+            HTML::TemporaryExecutionContext const context(settings->realm(), HTML::TemporaryExecutionContext::CallbacksEnabled::Yes);
+            container->dispatch_event(DOM::Event::create(HTML::EventNames::controllerchange, HighResolutionTime::current_high_resolution_time(settings->global_object())));
+        }));
+    });
+
+    for (auto& registration : registrations) {
         for (auto* worker : { registration->installing_worker(), registration->waiting_worker(), registration->active_worker() }) {
             if (worker && worker->agent)
                 exchange(worker->agent, {})->terminate_for_site_data_clear();

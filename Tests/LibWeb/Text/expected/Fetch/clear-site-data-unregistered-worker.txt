@@ -1,0 +1,7 @@
+unregistered: true
+controller retained: true
+fetch before clearing: worker
+controller after clearing: null
+fetch after clearing: network
+controller changes: 1
+worker state: redundant
