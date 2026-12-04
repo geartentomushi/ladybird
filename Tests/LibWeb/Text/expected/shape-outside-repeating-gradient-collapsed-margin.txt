@@ -1,0 +1,2 @@
+Collapsed margin: 37px
+Indexed line bands matching flat scan: 256/256
