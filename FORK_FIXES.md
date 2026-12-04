@@ -623,3 +623,8 @@ Status tags:
 - **Issue**: GitHub did not start the fork's 2026-12-02 nightly at 03:17 UTC, so it had to be started manually.
 - **Why it existed**: No scheduled run was created even though the workflow was active and present on `master`. GitHub has not exposed why the event did not fire.
 - **Fix**: After a 30-minute grace period, `Fork Nightly Catch-up` looks for a nightly run for the latest slot and starts one if missing. The check runs hourly when GitHub emits schedule events, on pushes to `master`, and on manual dispatch. If GitHub stops emitting all schedule events, catch-up still needs a push or manual dispatch to run.
+
+### [PR #TBD](https://github.com/geartentomushi/ladybird/pull/TBD) — Give a service worker's `fetch(event.request)` of a navigation an opaque redirect *(Active)*
+- **Issue**: When a service worker passed a navigation's request on with `fetch(event.request)` and the server answered with a redirect, the worker never got a response, so the navigation hung.
+- **Why it existed**: The request keeps its `navigate` mode, and Ladybird took every `navigate`-mode fetch for the navigation itself, holding the redirect for the browser to follow instead of handing it to the script.
+- **Fix**: Only the navigation's own fetch holds on to the redirect now. A script's fetch of a `navigate` request gets an `opaqueredirect` response, as in other browsers, which the worker can return so the navigation follows it.
