@@ -41,10 +41,20 @@
         const eventOnlyWorker = eventOnlyRegistration.active;
         println("event-only worker message: " + await holdMessage(eventOnlyWorker));
         println("event-only worker unregistered: " + await eventOnlyRegistration.unregister());
+
+        const sameScopeRegistration = await navigator.serviceWorker.register(workerURL, { scope: eventOnlyRegistration.scope });
+        await waitForCondition(() => sameScopeRegistration.active?.state === "activated");
+        const sameScopeWorker = sameScopeRegistration.active;
+        println("distinct registrations share scope: " +
+            (sameScopeRegistration !== eventOnlyRegistration && sameScopeRegistration.scope === eventOnlyRegistration.scope));
+        println("second event-only worker message: " + await holdMessage(sameScopeWorker));
+        println("second event-only worker unregistered: " + await sameScopeRegistration.unregister());
         println("event-only worker before clearing: " + eventOnlyWorker.state);
+        println("second event-only worker before clearing: " + sameScopeWorker.state);
         await fetch(clearURL, { cache: "no-store" });
-        await waitForCondition(() => eventOnlyWorker.state === "redundant", 40);
+        await waitForCondition(() => eventOnlyWorker.state === "redundant" && sameScopeWorker.state === "redundant");
         println("event-only worker after clearing: " + eventOnlyWorker.state);
+        println("second event-only worker after clearing: " + sameScopeWorker.state);
 
         const registration = await navigator.serviceWorker.register(workerURL);
         await waitForCondition(() => registration.active?.state === "activated");
