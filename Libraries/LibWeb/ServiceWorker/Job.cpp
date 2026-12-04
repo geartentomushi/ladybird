@@ -610,7 +610,7 @@ static void check_classic_imports(GC::Ref<Job> job, GC::Ref<UpdateAlgorithmState
     }
 
     auto& realm = job->client->realm();
-    bool const bypass_cache = state->registration().update_via_cache() == ServiceWorkerUpdateViaCache::None || state->force_bypass_cache();
+    bool const bypass_cache = job->update_via_cache == ServiceWorkerUpdateViaCache::None || state->force_bypass_cache();
     auto complete_one = GC::create_function<void()>(realm.heap(), GC::captures(urls.size(), script, on_complete), [](size_t& remaining, auto& script, auto& on_complete) {
         if (--remaining == 0)
             on_complete->function()(script);
