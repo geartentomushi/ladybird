@@ -4,6 +4,16 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
+async function hasCompletedSuites(github, repo, runId) {
+    const jobs = await github.paginate(github.rest.actions.listJobsForWorkflowRun, {
+        ...repo, run_id: runId, per_page: 100,
+    });
+    const wpt = jobs.filter(job => /^wpt \(\d+\)$/.test(job.name));
+    return wpt.length > 0 && wpt.every(job => job.conclusion === "success")
+        && jobs.some(job => job.name === "test262" && job.conclusion === "success")
+        && jobs.some(job => job.name === "sites" && ["success", "skipped"].includes(job.conclusion));
+}
+
 async function findBaselineRun(github, repo, runNumber) {
     const runs = github.paginate.iterator(github.rest.actions.listWorkflowRuns, {
         ...repo, workflow_id: "fork-nightly.yml", branch: "master", status: "completed", per_page: 30,
@@ -22,7 +32,8 @@ async function findBaselineRun(github, repo, runNumber) {
                 return artifacts.some(artifact => !artifact.expired);
             }
 
-            if (await hasArtifact("nightly-summary") && await hasArtifact("nightly-runtime"))
+            if (await hasArtifact("nightly-summary") && await hasArtifact("nightly-runtime")
+                && await hasCompletedSuites(github, repo, run.id))
                 return run;
         }
     }

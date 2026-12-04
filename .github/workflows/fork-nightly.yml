@@ -247,7 +247,7 @@ jobs:
               core.info(`Comparison baseline: ${run.html_url}`);
               core.setOutput("run-id", String(run.id));
             } else {
-              core.info("No previous nightly has both a retained summary and runtime.");
+              core.info("No previous nightly has completed suites and both a retained summary and runtime.");
             }
 
   wpt-confirmation:

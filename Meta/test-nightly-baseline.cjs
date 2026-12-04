@@ -23,10 +23,21 @@ function run(id, overrides = {}) {
     };
 }
 
-function github(pages, artifacts) {
+function suiteJobs(overrides = {}) {
+    return ["wpt (1)", "wpt (2)", "test262", "sites", "summary"].map(name => ({
+        name,
+        conclusion: overrides[name] || "success",
+    }));
+}
+
+function github(pages, artifacts, jobs = {}) {
     const listWorkflowRuns = () => {};
+    const listJobsForWorkflowRun = ({ run_id }) => jobs[run_id] || suiteJobs();
     return {
-        paginate: {
+        paginate: Object.assign(async (method, parameters) => {
+            assert.equal(method, listJobsForWorkflowRun);
+            return method(parameters);
+        }, {
             async *iterator(method, parameters) {
                 assert.equal(method, listWorkflowRuns);
                 assert.equal(parameters.workflow_id, "fork-nightly.yml");
@@ -35,10 +46,11 @@ function github(pages, artifacts) {
                 for (const page of pages)
                     yield { data: page.filter(run => run.status === parameters.status) };
             },
-        },
+        }),
         rest: {
             actions: {
                 listWorkflowRuns,
+                listJobsForWorkflowRun,
                 async listWorkflowRunArtifacts({ run_id, name }) {
                     assert.ok(Object.hasOwn(artifacts, run_id), `Unexpected artifact lookup for run ${run_id}`);
                     const expired = artifacts[run_id][name];
@@ -83,4 +95,17 @@ test("skips ineligible runs and searches further pages for both artifacts on one
 test("does not use a run without a live summary and runtime", async () => {
     const client = github([[run(1)]], { 1: { "nightly-summary": true, "nightly-runtime": false } });
     assert.equal(await findBaselineRun(client, repo, 2), undefined);
+});
+
+test("skips a retained summary when a required suite did not finish", async () => {
+    const eligible = run(1, { conclusion: "failure" });
+    const client = github([[run(4), run(3), run(2), eligible]], {
+        4: requiredArtifacts, 3: requiredArtifacts, 2: requiredArtifacts, 1: requiredArtifacts,
+    }, {
+        4: suiteJobs({ "wpt (2)": "failure" }),
+        3: suiteJobs({ test262: "failure" }),
+        2: suiteJobs({ sites: "failure" }),
+        1: suiteJobs({ sites: "skipped", summary: "failure" }),
+    });
+    assert.equal(await findBaselineRun(client, repo, 5), eligible);
 });
