@@ -568,6 +568,7 @@ impl<O: Observer> PaintRecorder<'_, O> {
                 border::ALL_PIECE_EDGES,
             );
             let clip = self.converter.rounded_device_rect(fragment_rect);
+            let isolate = resolved.layers.len() > 1;
             let inputs = background_resolution::BackgroundPaintInputs {
                 resolved,
                 border_radii,
@@ -576,7 +577,20 @@ impl<O: Observer> PaintRecorder<'_, O> {
                 visible_device_rect: Some(clip),
             };
             self.record_with_inline_clips(&[PendingInlineClip::intersecting_device_rect(clip)], |this| {
+                let group = isolate.then(|| this.recorder.begin_isolated_group());
                 background::paint_resolved_background(this, paintable, &inputs);
+                if let Some(group) = group {
+                    let bounds = this
+                        .recorder
+                        .ambient_inline_transform()
+                        .map_or(clip.to_float(), |transform| transform.map_rect(clip.to_float()));
+                    this.recorder.finish_isolated_group(
+                        group,
+                        bounds,
+                        CompositingAndBlendingOperator::Normal,
+                        MaskKind::Alpha,
+                    );
+                }
             });
         }
     }
