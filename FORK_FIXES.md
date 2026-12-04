@@ -689,6 +689,6 @@ Status tags:
 - **Fix**: Verify the SHA-256 with `file(SHA256 ...)` after `file(DOWNLOAD ...)` succeeds so fallback URLs work cleanly, and cache `Build/caches/FFmpegHeaders` in `.github/actions/build/action.yml` keyed on `Meta/CMake/system_ffmpeg_headers.cmake`.
 
 ### [PR #149](https://github.com/geartentomushi/ladybird/pull/149) — Give a service worker's `fetch(event.request)` of a navigation an opaque redirect *(Active)*
-- **Issue**: When a service worker passed a navigation's request on with `fetch(event.request)` and the server answered with a redirect, the worker never got a response, so the navigation hung.
-- **Why it existed**: The request keeps its `navigate` mode, and Ladybird took every `navigate`-mode fetch for the navigation itself, holding the redirect for the browser to follow instead of handing it to the script.
+- **Issue**: When a service worker passed a navigation's request on with `fetch(event.request)` and the server answered with a redirect, the worker got a `basic` response instead of the `opaqueredirect` response Chrome, Firefox and WPT expect, so it could not hand the redirect back for the navigation to follow.
+- **Why it existed**: The request keeps its `navigate` mode, and Ladybird took every `navigate`-mode fetch for the navigation itself, taking the redirect over for the browser instead of handing the script an opaque redirect.
 - **Fix**: Only the navigation's own fetch holds on to the redirect now. A script's fetch of a `navigate` request gets an `opaqueredirect` response, as in other browsers, which the worker can return so the navigation follows it.
