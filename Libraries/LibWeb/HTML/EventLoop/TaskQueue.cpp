@@ -111,6 +111,7 @@ GC::Ptr<Task> TaskQueue::take_first_runnable()
                 // https://wicg.github.io/scheduling-apis/#select-the-next-scheduler-task-queue-from-all-schedulers
                 // Choose the highest priority runnable scheduler task, keeping the oldest on ties.
                 auto priority = behind_other_source ? 0 : task.scheduler_priority();
+                auto* selected_before_other_source = selected;
                 u8 highest_blocked_priority = 0;
                 auto next = it;
                 for (++next; priority != user_blocking_continuation_priority && next != m_tasks.end(); ++next) {
@@ -131,10 +132,12 @@ GC::Ptr<Task> TaskQueue::take_first_runnable()
                     if (candidate_priority > priority) {
                         selected = &candidate;
                         priority = candidate_priority;
+                        if (!behind_other_source)
+                            selected_before_other_source = selected;
                     }
                 }
                 if (highest_blocked_priority > priority)
-                    selected = &task;
+                    selected = selected_before_other_source;
             }
             if (m_last_added_task.ptr() == selected)
                 m_last_added_task = {};
