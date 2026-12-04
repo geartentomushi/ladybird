@@ -4,8 +4,27 @@
     promiseTest(async () => {
         const server = httpTestServer();
         const httpsOrigin = `https://localhost:${internals.getHttpsEchoServerPort()}`;
-        const scope = `/upgraded-import-${uniqueID()}/`;
         const headers = { "Content-Type": "text/javascript", "Cache-Control": "no-store" };
+        const moduleScope = `/upgraded-module-import-${uniqueID()}/`;
+        const target = new URL(await server.createEcho("GET", moduleScope + "target.js", {
+            status: 200,
+            headers: { ...headers, "Access-Control-Allow-Origin": "*" },
+            body: "export const reply = 'redirected dependency ran';",
+        }));
+        const redirect = await server.createEcho("GET", moduleScope + "redirect.js", {
+            status: 302,
+            headers: { Location: httpsOrigin + target.pathname, "Access-Control-Allow-Origin": "*", "Cache-Control": "no-store" },
+        });
+        const moduleScript = new URL(await server.createEcho("GET", moduleScope + "worker.js", {
+            status: 200,
+            headers: { ...headers, "Content-Security-Policy": "upgrade-insecure-requests; script-src https:" },
+            body: `
+                import { reply } from ${JSON.stringify(redirect)};
+                self.onactivate = event => event.waitUntil(clients.claim());
+                self.onmessage = event => event.ports[0].postMessage(reply);
+            `,
+        }));
+        const scope = `/upgraded-import-${uniqueID()}/`;
         const dependency = new URL(await server.createEcho("GET", scope + "import.js", {
             status: 200, headers, body: "let messages = 0;",
         }), httpsOrigin);
@@ -27,6 +46,21 @@
                     const container = navigator.serviceWorker;
                     const reloaded = sessionStorage.reloaded === location.pathname;
                     if (!reloaded) {
+                        const moduleRegistration = await container.register(${JSON.stringify(moduleScript.pathname)}, { type: "module" });
+                        const moduleWorker = moduleRegistration.installing;
+                        await new Promise((resolve, reject) => {
+                            const check = () => {
+                                if (moduleWorker.state === "activated") resolve();
+                                if (moduleWorker.state === "redundant") reject(new Error("module worker became redundant"));
+                            };
+                            moduleWorker.addEventListener("statechange", check);
+                            check();
+                        });
+                        const moduleChannel = new MessageChannel();
+                        const moduleReply = new Promise(resolve => moduleChannel.port1.onmessage = event => resolve(event.data));
+                        moduleWorker.postMessage(null, [moduleChannel.port2]);
+                        parent.postMessage({ moduleReply: await moduleReply }, "*");
+                        await moduleRegistration.unregister();
                         const claimed = new Promise(resolve => container.oncontrollerchange = resolve);
                         await container.register(${JSON.stringify(new URL(script).pathname)});
                         await claimed;
@@ -49,7 +83,11 @@
         const completed = new Promise(resolve => window.addEventListener("message", function onMessage(event) {
             if (event.source !== frame.contentWindow)
                 return;
-            const { reloaded, reply, error } = event.data;
+            const { moduleReply, reloaded, reply, error } = event.data;
+            if (moduleReply !== undefined) {
+                println(moduleReply);
+                return;
+            }
             println(error ?? `upgraded import, reloaded=${reloaded}: message #${reply}`);
             if (error || reloaded) {
                 window.removeEventListener("message", onMessage);

@@ -211,14 +211,25 @@ void ServiceWorkerGlobalScope::fetch_script(NonnullRefPtr<Fetch::Infrastructure:
         if (allow_install_time_fetch) {
             request->set_client(HTML::relevant_settings_object(*this).address());
             Fetch::Fetching::populate_request_from_client(*request, Fetch::Fetching::resolve_fetch_client(*request));
-            auto original_url = request->url();
-            auto report_violation = ContentSecurityPolicy::violation_reporter_for_request(realm, request);
-            auto request_allowed = Fetch::Fetching::upgrade_and_check_request_security(*request, report_violation);
-            if (resource.response_urls.size() > 1)
-                request->set_redirect_count(resource.response_urls.size() - 1);
-            if (!request_allowed || resource.response_urls.is_empty()
-                || (request->url() != original_url && request->url() != resource.response_urls.first())
-                || !Fetch::Fetching::check_response_security(*request, *response, report_violation)) {
+            auto is_allowed = [&] {
+                auto report_violation = ContentSecurityPolicy::violation_reporter_for_request(realm, request);
+                if (!response->url().has_value() || !Fetch::Fetching::upgrade_and_check_request_security(*request, report_violation))
+                    return false;
+
+                // The snapshot is keyed by the requested URL, but the bytes came from the final response URL.
+                // Follow the stored redirect chain under the worker's policy without fetching it again.
+                for (size_t i = 1; i < resource.response_urls.size(); ++i) {
+                    request->url_list().append(resource.response_urls[i]);
+                    request->set_redirect_count(i);
+                    if (!Fetch::Fetching::upgrade_and_check_request_security(*request, report_violation))
+                        return false;
+                }
+                if (request->current_url() != *response->url())
+                    return false;
+
+                return Fetch::Fetching::check_response_security(*request, *response, report_violation);
+            };
+            if (!is_allowed()) {
                 on_response->function()(Fetch::Infrastructure::ResponseView::network_error("Stored service worker import was blocked"_string), Empty {});
                 return;
             }
