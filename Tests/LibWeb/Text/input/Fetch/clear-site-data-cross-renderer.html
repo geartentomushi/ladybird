@@ -1,0 +1,70 @@
+<!doctype html>
+<script src="../include.js"></script>
+<script>
+    promiseTest(async () => {
+        const server = httpTestServer();
+        const id = uniqueID();
+        const channel = new BroadcastChannel(`clear-site-data-${id}`);
+        const nextMessage = () => new Promise(resolve => channel.onmessage = event => resolve(event.data));
+        const imageURL = await server.createEcho("GET", `/clear-site-data-peer-image-${id}.svg`, {
+            status: 200,
+            headers: { "Content-Type": "image/svg+xml", "Cache-Control": "max-age=3600" },
+            body: '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"/>',
+        });
+        const clearURL = await server.createEcho("GET", `/clear-site-data-peer-cache-${id}`, {
+            status: 200,
+            headers: { "Clear-Site-Data": '"cache"', "Cache-Control": "no-store" },
+            body: "response",
+        });
+        const peerURL = await server.createEcho("GET", `/clear-site-data-peer-${id}`, {
+            status: 200,
+            headers: {
+                "Content-Type": "text/html",
+                "Cross-Origin-Opener-Policy": "same-origin",
+                "Cross-Origin-Embedder-Policy": "require-corp",
+            },
+            body: `<!doctype html><body><script>
+                const channel = new BroadcastChannel(${JSON.stringify(channel.name)});
+                const load = async () => {
+                    const image = document.body.appendChild(new Image());
+                    image.src = ${JSON.stringify(imageURL)};
+                    await image.decode();
+                };
+                channel.onmessage = async event => {
+                    if (event.data === "close") {
+                        window.close();
+                        return;
+                    }
+                    await load();
+                    channel.postMessage("loaded");
+                };
+                load().then(() => channel.postMessage(crossOriginIsolated));
+            <\/script>`,
+        });
+        const trampolineURL = new URL(await server.createEcho("GET", `/clear-site-data-trampoline-${id}`, {
+            status: 200,
+            headers: { "Content-Type": "text/html" },
+            body: `<!doctype html><script>location.replace(${JSON.stringify(peerURL)});<\/script>`,
+        }));
+        trampolineURL.hostname = uniqueLocalhostHostname("clear-site-data-trampoline");
+        const ready = nextMessage();
+        window.open(trampolineURL, "_blank", "noopener");
+        try {
+            println("peer is cross-origin isolated: " + await ready);
+            const reload = async () => {
+                const loaded = nextMessage();
+                channel.postMessage("load");
+                await loaded;
+            };
+            const requestCount = async () => (await fetch(server.recordedRequestCountURL(imageURL), { cache: "no-store" })).json();
+            await reload();
+            println("peer image requests before clearing: " + await requestCount());
+            await fetch(clearURL);
+            await reload();
+            println("peer image requests after clearing: " + await requestCount());
+        } finally {
+            channel.postMessage("close");
+            channel.close();
+        }
+    });
+</script>

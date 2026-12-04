@@ -1,0 +1,3 @@
+peer is cross-origin isolated: true
+peer image requests before clearing: 1
+peer image requests after clearing: 2
