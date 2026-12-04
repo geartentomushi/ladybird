@@ -1,0 +1,74 @@
+<!doctype html>
+<script src="../include.js"></script>
+<script>
+    promiseTest(async () => {
+        const server = httpTestServer();
+        const directory = `/service-worker-follow-redirect-${uniqueID()}`;
+        const javascript = { "Content-Type": "text/javascript", "Cache-Control": "no-store" };
+        const html = { "Content-Type": "text/html", "Cache-Control": "no-store" };
+        const scriptURL = await server.createEcho("GET", `${directory}/worker.js`, {
+            status: 200,
+            headers: javascript,
+            body: `
+                self.addEventListener("fetch", event => {
+                    const url = new URL(event.request.url);
+                    if (url.pathname.endsWith("/start"))
+                        event.respondWith(Response.redirect(new URL("next", url)));
+                    else if (url.pathname.endsWith("/next"))
+                        event.respondWith(Response.redirect(new URL("target", url)));
+                });
+            `,
+        });
+        const firstPageURL = await server.createEcho("GET", `${directory}/first.html`, {
+            status: 200,
+            headers: html,
+            body: "<!doctype html>",
+        });
+        await server.createEcho("GET", `${directory}/target`, {
+            status: 200,
+            headers: { "Content-Type": "text/plain", "Cache-Control": "no-store" },
+            body: "from the network",
+        });
+        const pageURL = await server.createEcho("GET", `${directory}/page.html`, {
+            status: 200,
+            headers: html,
+            body: `<!doctype html><script>
+                (async () => {
+                    try {
+                        const response = await fetch("start", { redirect: "follow" });
+                        const atTarget = response.url === new URL("target", location.href).href;
+                        parent.postMessage([
+                            "status: " + response.status,
+                            "redirected: " + response.redirected,
+                            "at target URL: " + atTarget,
+                            "body: " + await response.text(),
+                        ], "*");
+                    } catch (error) {
+                        parent.postMessage([String(error)], "*");
+                    }
+                })();
+            <\/script>`,
+        });
+
+        const registration = await navigator.serviceWorker.register(scriptURL);
+        const worker = registration.installing || registration.waiting || registration.active;
+        if (worker.state !== "activated")
+            await new Promise(resolve => worker.addEventListener("statechange", () => worker.state === "activated" && resolve()));
+
+        const iframe = document.createElement("iframe");
+        try {
+            await new Promise(resolve => {
+                iframe.onload = resolve;
+                iframe.src = firstPageURL;
+                document.body.appendChild(iframe);
+            });
+            const result = new Promise(resolve => window.addEventListener("message", event => resolve(event.data), { once: true }));
+            iframe.src = pageURL;
+            for (const line of await result)
+                println(line);
+        } finally {
+            iframe.remove();
+            await registration.unregister();
+        }
+    });
+</script>

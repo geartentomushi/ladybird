@@ -1,0 +1,4 @@
+status: 200
+redirected: true
+at target URL: true
+body: from the network

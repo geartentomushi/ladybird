@@ -1170,6 +1170,8 @@ static NonnullRefPtr<PendingResponse> wait_for_service_worker(Infrastructure::Fe
             pending_response->resolve(move(response));
         });
     });
+    // AD-HOC: A fetch event exposes the current hop as its request's starting URL.
+    request_for_service_worker->set_url(request_for_service_worker->current_url());
     engine_record.event_sink().handle_event(Engine::Event::HandleFetch { move(request_for_service_worker) });
     return pending_response;
 }
