@@ -147,6 +147,7 @@ Status tags:
 - **Issue**: A block inside an inline overran its column instead of continuing in the next column, even without a mask.
 - **Why it existed**: Layout disallowed fragmentation in blocks that interrupted inline content, and its line break tokens could not resume a child block.
 - **Fix**: Carry an interrupted block's continuation with its inline item position once its line is kept. Resolve mask coverage from the child fragment in the same column.
+- **Verification**: In `multicol-unbreakable-own-line-root`, Chrome and Firefox both place two blocks in each of three columns, while the old Ladybird expectation put all six blocks in one column. The new expectation uses the three-column placement. The remaining masked raster mismatch in `mask-image-ib-split-2.html` is separate: with masks disabled, the test and reference render identically.
 
 ### Trim trailing spaces across inline borders *(Active; PR pending)*
 - **Issue**: A collapsible space before an inline border could remain at the end of a line.

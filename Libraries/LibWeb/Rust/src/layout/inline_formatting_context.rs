@@ -4838,7 +4838,10 @@ impl<'context> InlineFormattingContext<'context> {
             self.parent
                 .note_line_for_fragmentation(unbreakable_block_size, block_end, true);
         }
-        if stop < line_count {
+        let breaks_after_block = self.line_data().line_boxes[..stop]
+            .last()
+            .is_some_and(|line| line.has_block_level_box);
+        if stop < line_count && !breaks_after_block {
             let content_lines: Vec<_> = self
                 .line_data()
                 .line_boxes
