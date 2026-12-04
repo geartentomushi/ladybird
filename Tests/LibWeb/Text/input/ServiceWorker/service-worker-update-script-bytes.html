@@ -19,12 +19,12 @@
             const options = { type, scope: server.echoURL(scope) };
             const pageURL = await server.createEcho("GET", scope + "page.html", {
                 status: 200,
-                headers: { "Content-Type": "text/html" },
+                headers: { "Content-Type": "text/html", "Referrer-Policy": "unsafe-url" },
                 body: "<!doctype html>",
             });
             const navigate = async () => {
                 const frame = document.createElement("iframe");
-                frame.src = pageURL;
+                frame.src = pageURL + "?private=page";
                 const load = new Promise(resolve => frame.onload = resolve);
                 document.body.append(frame);
                 await load;
@@ -36,9 +36,20 @@
                 await waitForCondition(() => registration.active?.state === "activated");
                 const original = registration.active;
                 println(`${label}: initial reply ${await reply(original)}`);
+                if (label === "classic import CSP")
+                    await fetch(workerURL + "&referrer=reset");
                 frames.push(await navigate());
                 await navigator.serviceWorker.register(workerURL, options);
                 println(`${label}: identical bytes kept worker ${registration.active === original && !registration.installing && !registration.waiting}`);
+                if (label === "classic import CSP") {
+                    let referrer = "no request";
+                    for (let attempt = 0; attempt < 100 && referrer === "no request"; ++attempt) {
+                        referrer = await (await fetch(workerURL + "&referrer=read")).text();
+                        if (referrer === "no request")
+                            await timeout(20);
+                    }
+                    println(`classic import update: ${referrer}`);
+                }
                 await fetch(workerURL + "&change");
                 frames.push(await navigate());
                 const activated = await waitForCondition(() => registration.active !== original && registration.active?.state === "activated", 200, 20);

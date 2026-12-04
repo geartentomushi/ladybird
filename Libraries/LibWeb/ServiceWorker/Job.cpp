@@ -628,6 +628,7 @@ static void check_classic_imports(GC::Ref<Job> job, GC::Ref<UpdateAlgorithmState
         auto request = Fetch::Infrastructure::Request::create();
         request->set_url(url);
         request->set_client(job->client->address());
+        request->set_referrer(Fetch::Infrastructure::Request::Referrer::NoReferrer);
         request->set_destination(Fetch::Infrastructure::Request::Destination::Script);
         request->set_parser_metadata(Fetch::Infrastructure::Request::ParserMetadata::NotParserInserted);
         request->set_use_url_credentials(true);

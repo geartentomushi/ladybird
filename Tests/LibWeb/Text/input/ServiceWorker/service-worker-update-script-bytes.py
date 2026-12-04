@@ -10,10 +10,15 @@ def main(request, response):
     response.headers.set(b"Content-Type", b"text/javascript")
     response.headers.set(b"Service-Worker-Allowed", b"/")
     with stash.lock:
-        version = stash.take(token) or 1
+        version, referrer = stash.take(token) or (1, b"no request")
+        if b"referrer" in request.GET:
+            stash.put(token, (version, b"no request" if request.GET.first(b"referrer") == b"reset" else referrer))
+            return referrer
         if b"change" in request.GET:
             version = 2
-        stash.put(token, version)
+        if request.GET.first(b"type") == b"classic import CSP" and b"dependency" in request.GET:
+            referrer = request.headers.get(b"Referer", b"no referrer")
+        stash.put(token, (version, referrer))
     if request.GET.first(b"type") == b"module" and b"dependency" not in request.GET:
         return b'import "./service-worker-update-script-bytes.py?token=' + token + b'&type=module&dependency";'
     script_type = request.GET.first(b"type")
@@ -25,6 +30,8 @@ def main(request, response):
                 dependency_url = request.GET.first(b"dependencyURL")
             elif version == 2:
                 response.headers.set(b"Content-Security-Policy", b"script-src 'none'")
+            if script_type == b"classic import CSP":
+                response.headers.set(b"Referrer-Policy", b"no-referrer")
             return (
                 b'try { importScripts("'
                 + dependency_url
@@ -38,6 +45,7 @@ def main(request, response):
             )
         if script_type == b"classic import COEP" and version == 1:
             response.headers.set(b"Cross-Origin-Resource-Policy", b"cross-origin")
+        version = 1
     if script_type == b"classic import" and b"dependency" not in request.GET:
         return (
             b'importScripts("./service-worker-update-script-bytes.py?token='
