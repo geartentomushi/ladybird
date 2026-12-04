@@ -976,7 +976,7 @@ pub(crate) fn resolve_background_layers<'a, O: Observer>(
     )
 }
 
-pub(crate) fn resolve_inline_mask_layers<'a, O: Observer>(
+pub(crate) fn resolve_clipped_box_mask_layers<'a, O: Observer>(
     recorder: &PaintRecorder<'_, O>,
     paintable: NodeSlotId,
     style: ComputedValuesView<'a>,

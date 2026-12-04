@@ -4,11 +4,15 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
+use crate::css::css_pixels::{CssPixelRect, CssPixels};
+use crate::layout::geometry::{Frame, Side};
 use crate::layout::node_data::{NodeKind, NodeSlotId};
 use crate::painting::display_list::builder::PendingInlineClip;
 use crate::painting::display_list::commands::ContextRef;
 use crate::painting::display_list::recorder::{IsolatedGroupEffects, OpenRecorderGroup};
 use crate::painting::paint_read::{GeometryRead, PaintRead};
+use crate::painting::paintable_data::FfiPixelBox;
+use crate::painting::paintable_geometry;
 use crate::painting::record::order_tree::ProducerKind;
 use crate::painting::record::trace::{Action, Observer, Operation};
 use crate::painting::record::{PaintPhase, PaintRecorder};
@@ -395,6 +399,23 @@ impl<O: Observer> PaintRecorder<'_, O> {
             style,
             effect_rect,
         );
+        let mask = style.mask();
+        if !is_svg
+            && !is_root_element
+            && layout_arena
+                .node_kind_if_live(paintable)
+                .is_some_and(crate::layout::node_facts::kind_is_box)
+            && paintable_geometry::fragment_count(layout_arena, paintable) > 1
+            && !crate::painting::style_queries::has_unclipped_mask_layer(mask)
+            && !crate::painting::style_queries::mask_references_fragment_url(mask)
+            && !crate::painting::style_queries::mask_border_has_image(mask)
+            && resolved.layered_mask_bounds.is_none()
+        {
+            let suspended_force_dark = self.recorder.suspend_force_dark();
+            self.paint_fragmented_box_mask(paintable, style);
+            self.recorder.restore_force_dark(suspended_force_dark);
+            return;
+        }
         // SVG ignores a single unavailable mask image, but an unavailable layer still contributes
         // transparent black when it is composited with other layers.
         if is_svg && matches!(resolved.layers.as_slice(), [layer] if layer.image_is_unavailable) {
@@ -449,6 +470,115 @@ impl<O: Observer> PaintRecorder<'_, O> {
             self.paint_mask_border(paintable, style);
         }
         self.recorder.restore_force_dark(suspended_force_dark);
+    }
+
+    fn paint_fragmented_box_mask(
+        &mut self,
+        paintable: NodeSlotId,
+        style: crate::css::computed_value_views::ComputedValuesView<'_>,
+    ) {
+        use crate::painting::record::paint::{background, background_resolution, border};
+        let source = self.source;
+        let frame = Frame::of(style.writing_mode());
+        let slice = style.misc_layout().box_decoration_break == crate::css::css_enums::box_decoration_break::SLICE;
+        let rects = paintable_geometry::absolute_border_box_rects_of_fragments(source, paintable);
+        let sides = |index| {
+            (
+                paintable_geometry::committed_fragment_padding(source, paintable, index),
+                paintable_geometry::committed_fragment_border(source, paintable, index),
+            )
+        };
+        let sizes = |rect: CssPixelRect| {
+            if frame.is_physical() {
+                (rect.width, rect.height)
+            } else {
+                (rect.height, rect.width)
+            }
+        };
+        let (inline_size, block_size, slice_edges) = if slice {
+            let (inline_size, block_size) = rects.iter().copied().map(sizes).fold(
+                (CssPixels::default(), CssPixels::default()),
+                |(max_inline, total_block), (inline, block)| (max_inline.max(inline), total_block + block),
+            );
+            let (first_padding, first_border) = sides(0);
+            let (last_padding, last_border) = sides(rects.len() - 1);
+            let with_block_end = |mut first: FfiPixelBox, last: FfiPixelBox| {
+                match frame.physical_side(Side::Bottom) {
+                    Side::Top => first.top = last.top,
+                    Side::Right => first.right = last.right,
+                    Side::Bottom => first.bottom = last.bottom,
+                    Side::Left => first.left = last.left,
+                }
+                first
+            };
+            (
+                inline_size,
+                block_size,
+                (
+                    with_block_end(first_padding, last_padding),
+                    with_block_end(first_border, last_border),
+                ),
+            )
+        } else {
+            Default::default()
+        };
+        let mut block_offset = CssPixels::default();
+        for (index, fragment_rect) in rects.into_iter().enumerate() {
+            let (fragment_inline, fragment_block) = sizes(fragment_rect);
+            let (positioning_rect, edges) = if slice {
+                let inline_shift = if style.inline_axis_is_reverse() {
+                    fragment_inline - inline_size
+                } else {
+                    CssPixels::default()
+                };
+                let block_shift = if frame.vertical_axis_is_reversed() {
+                    block_offset + fragment_block - block_size
+                } else {
+                    -block_offset
+                };
+                let rect = if frame.is_physical() {
+                    CssPixelRect::new(
+                        fragment_rect.x + inline_shift,
+                        fragment_rect.y + block_shift,
+                        inline_size,
+                        block_size,
+                    )
+                } else {
+                    CssPixelRect::new(
+                        fragment_rect.x + block_shift,
+                        fragment_rect.y + inline_shift,
+                        block_size,
+                        inline_size,
+                    )
+                };
+                (rect, slice_edges)
+            } else {
+                (fragment_rect, sides(index))
+            };
+            block_offset += fragment_block;
+            if fragment_rect.is_empty() {
+                continue;
+            }
+            let resolved =
+                background_resolution::resolve_clipped_box_mask_layers(self, paintable, style, positioning_rect, edges);
+            let border_radii = crate::painting::visual_context::node_values::piece_border_radii_data(
+                style,
+                positioning_rect.width,
+                positioning_rect.height,
+                border::ALL_PIECE_EDGES,
+            );
+            let clip = self.converter.rounded_device_rect(fragment_rect);
+            let inputs = background_resolution::BackgroundPaintInputs {
+                resolved,
+                border_radii,
+                image_rendering: crate::css::css_enums::image_rendering::AUTO,
+                is_root_element: false,
+                visible_device_rect: Some(clip),
+            };
+            self.record_with_inline_clips(&[PendingInlineClip::intersecting_device_rect(clip)], |this| {
+                background::paint_resolved_background(this, paintable, &inputs);
+            });
+        }
     }
 
     // https://drafts.csswg.org/css-masking-1/#masking-with-the-mask-border-image

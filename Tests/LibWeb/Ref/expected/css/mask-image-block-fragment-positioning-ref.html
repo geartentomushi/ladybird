@@ -1,0 +1,16 @@
+<!DOCTYPE html>
+<style>
+body { margin: 0; }
+.row { position: relative; width: 210px; height: 30px; }
+.slice { position: absolute; width: 100px; height: 30px; overflow: hidden; }
+.second { left: 110px; height: 20px; }
+.target { height: 50px; background: green; }
+.bottom .target { mask: linear-gradient(black, black) right bottom / 18px 26px no-repeat; }
+.repeat .target { mask: linear-gradient(black 5px, transparent 5px) left top / 100% 11px repeat; }
+.second .target { margin-top: -30px; }
+.clone .target { height: 100%; margin-top: 0; }
+</style>
+<div class="row bottom"><div class="slice"><div class="target"></div></div><div class="slice second"><div class="target"></div></div></div>
+<div class="row repeat"><div class="slice"><div class="target"></div></div><div class="slice second"><div class="target"></div></div></div>
+<div class="row bottom clone"><div class="slice"><div class="target"></div></div><div class="slice second"><div class="target"></div></div></div>
+<div class="row"><div class="slice"><div class="target"></div></div><div class="slice second"><div class="target"></div></div></div>

@@ -1,0 +1,16 @@
+<!DOCTYPE html>
+<link rel="match" href="../../expected/css/mask-image-block-fragment-positioning-ref.html">
+<style>
+body { margin: 0; }
+.columns { columns: 2; column-gap: 10px; width: 210px; height: 30px; column-fill: auto; }
+.target { height: 50px; background: green; }
+.bottom { mask: linear-gradient(black, black) right bottom / 18px 26px no-repeat; }
+.repeat { mask: linear-gradient(black 5px, transparent 5px) left top / 100% 11px repeat; }
+.clone { box-decoration-break: clone; }
+.force > div:first-child { height: 30px; }
+.force > div:last-child { height: 20px; break-before: column; }
+</style>
+<div class="columns"><div class="target bottom force"><div></div><div></div></div></div>
+<div class="columns"><div class="target repeat"></div></div>
+<div class="columns"><div class="target bottom clone force"><div></div><div></div></div></div>
+<div class="columns"><div class="target"></div></div>

@@ -169,6 +169,10 @@ Status tags:
 - **Why it existed**: Layout prevented breaks after the contents of any block with an image mask, even if it had no contents.
 - **Fix**: Allow an empty masked block to use the existing continuation for remaining box height. The mask still uses the union of its fragment border boxes.
 
+### Preserve CSS image mask positioning across block fragments *(Active; PR pending)*
+- **Issue**: A masked block split across columns positioned its mask against the rectangle enclosing both columns, including the gap.
+- **Fix**: Lay out the sliced mask over the block's fragments in flow order and clip to each fragment. With `box-decoration-break: clone`, position the mask independently on each fragment.
+
 ### Trim trailing spaces across inline borders *(Active; PR pending)*
 - **Issue**: A collapsible space before an inline border could remain at the end of a line.
 - **Why it existed**: Edge-only fragments without a bidi position stopped the trailing-whitespace scan.
