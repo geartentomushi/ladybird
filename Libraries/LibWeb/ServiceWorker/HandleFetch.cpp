@@ -142,7 +142,22 @@ void handle_fetch(GC::Ref<Fetch::Infrastructure::FetchController> controller, No
         return;
     }
 
-    active_worker->agent->dispatch_service_worker_fetch_event(copy_of_request_for_another_thread(request), controller->service_worker_client_id(), move(abort_signal), on_response);
+    // AD-HOC: Main fetch can change a navigation's URL after its worker was picked (an HSTS upgrade, say), and a
+    //         worker only handles navigations to its own origin, so any other goes on to the network.
+    if (request->is_navigation_request() && !active_worker->script_url.origin().is_same_origin(request->current_url().origin())) {
+        controller->resolve_service_worker_fetch(nullptr);
+        return;
+    }
+
+    auto request_for_worker = copy_of_request_for_another_thread(request);
+
+    // AD-HOC: A navigation that followed redirects reaches the worker as a request for the URL the redirects led to, as
+    //         in other engines. Its redirect mode is "manual", so a response to a forwarded event.request must not list
+    //         the earlier hops, which the request keeps only for its SameSite and Fetch Metadata checks.
+    if (request_for_worker->is_navigation_request())
+        request_for_worker->move_earlier_hops_out_of_url_list();
+
+    active_worker->agent->dispatch_service_worker_fetch_event(move(request_for_worker), controller->service_worker_client_id(), controller->service_worker_resulting_client_id(), move(abort_signal), on_response);
 }
 
 }

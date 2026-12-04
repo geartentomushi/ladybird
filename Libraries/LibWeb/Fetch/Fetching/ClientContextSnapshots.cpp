@@ -225,6 +225,7 @@ NonnullRefPtr<Infrastructure::ReservedClientContextSnapshot const> snapshot_rese
         .environment = reserved_client.serialized_environment(),
         .is_secure_context = HTML::is_secure_context(reserved_client) ? Context::IsSecureContext::Yes : Context::IsSecureContext::No,
         .kind = reserved_client_kind(reserved_client),
+        .id = reserved_client.id.to_string(),
     });
 }
 

@@ -570,7 +570,8 @@ WebIDL::ExceptionOr<GC::Ref<Document>> Document::create_and_initialize(Type type
             top_level_origin,
             agent_cluster_id,
             agent_cluster_cross_origin_isolation_mode,
-            navigation_params.environment_id);
+            navigation_params.environment_id,
+            !navigation_params.request || navigation_params.request->service_workers_mode() != Fetch::Infrastructure::Request::ServiceWorkersMode::None);
     }
 
     // NB: The UI process selects the window's agent even when an initial about:blank Window is reused.

@@ -104,10 +104,14 @@ public:
     // The active service worker of the request's client, which runs handle fetch for the fetch's request.
     [[nodiscard]] RefPtr<ServiceWorker::ServiceWorkerRecord> const& service_worker_to_handle_fetch() const { return m_service_worker_to_handle_fetch; }
     [[nodiscard]] String const& service_worker_client_id() const { return m_service_worker_client_id; }
-    void set_service_worker_to_handle_fetch(RefPtr<ServiceWorker::ServiceWorkerRecord> worker, String client_id)
+    [[nodiscard]] String const& service_worker_resulting_client_id() const { return m_service_worker_resulting_client_id; }
+    [[nodiscard]] bool service_worker_responded() const { return m_service_worker_responded; }
+    void set_service_worker_to_handle_fetch(RefPtr<ServiceWorker::ServiceWorkerRecord> worker, String client_id, String resulting_client_id = {})
     {
         m_service_worker_to_handle_fetch = move(worker);
         m_service_worker_client_id = move(client_id);
+        m_service_worker_resulting_client_id = move(resulting_client_id);
+        m_service_worker_responded = false;
     }
     // Whether the service worker that handles the fetch is one the agent of a dedicated worker's owner picks and asks.
     [[nodiscard]] bool hands_fetch_to_owners_service_worker() const { return m_hands_fetch_to_owners_service_worker; }
@@ -239,6 +243,8 @@ private:
     String m_service_worker_client_id;
     bool m_hands_fetch_to_owners_service_worker { false };
     bool m_is_dedicated_worker_script_fetch { false };
+    String m_service_worker_resulting_client_id;
+    bool m_service_worker_responded { false };
 
     struct StartedFetch {
         Engine::FetchId fetch_id;

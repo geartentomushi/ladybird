@@ -50,10 +50,11 @@ static NavigationRequestDescriptor create_navigation_request_descriptor(Fetch::I
         .text_directive_user_activation = request.text_directive_user_activation(),
         .browsing_context_group_has_multiple_contexts = request.browsing_context_group_has_multiple_contexts(),
         .cache_mode = request.cache_mode(),
+        .skips_service_workers = request.service_workers_mode() == Fetch::Infrastructure::Request::ServiceWorkersMode::None,
     };
 }
 
-static NavigationResponseDescriptor create_navigation_response_descriptor(Fetch::Infrastructure::ResponseView const& response, Fetch::Infrastructure::Request const* request, Fetch::Infrastructure::FetchTimingInfo const* timing_info)
+static NavigationResponseDescriptor create_navigation_response_descriptor(Fetch::Infrastructure::ResponseView const& response, Fetch::Infrastructure::Request const* request, Fetch::Infrastructure::FetchTimingInfo const* timing_info, bool handled_by_service_worker)
 {
     Vector<HTTP::Header> headers;
     headers.ensure_capacity(response.header_list()->headers().size());
@@ -61,7 +62,9 @@ static NavigationResponseDescriptor create_navigation_response_descriptor(Fetch:
         headers.unchecked_append(header);
 
     NavigationResponseBody body;
-    if (auto const& network_transport = response.network_transport(); network_transport.has_value()) {
+    // NB: A response a service worker gave may stream from the worker's own RequestServer request, which this process
+    //     cannot hand over, so its body is sent as bytes instead.
+    if (auto const& network_transport = response.network_transport(); network_transport.has_value() && !handled_by_service_worker) {
         auto const& lease = network_transport->handle->transfer_lease();
         VERIFY(lease.has_value());
         body = NavigationResponseBodyHandle {
@@ -76,6 +79,10 @@ static NavigationResponseDescriptor create_navigation_response_descriptor(Fetch:
             body = MUST(source->copy_to_byte_buffer());
     }
 
+    // NB: A service worker can answer a navigation with a response whose body is null, which loads as an empty document.
+    if (handled_by_service_worker && body.has<Empty>() && !response.body())
+        body = ByteBuffer {};
+
     auto network_response = request && timing_info && response.network_transport().has_value() ? WebDriver::BiDi::network_response_for_navigation(*request, *timing_info, *response.record()) : Optional<JsonObject> {};
     return {
         .url_list = response.url_list(),
@@ -88,6 +95,7 @@ static NavigationResponseDescriptor create_navigation_response_descriptor(Fetch:
         .navigation_timing_allow_values_list = response.navigation_timing_allow_values_list(),
         .redirect_taint = response.redirect_taint(),
         .body = move(body),
+        .handled_by_service_worker = handled_by_service_worker,
         .webdriver_bidi_network_response = network_response.has_value() ? JsonValue(network_response.release_value()) : JsonValue {},
     };
 }
@@ -140,7 +148,7 @@ static NavigationParamsDescriptor create_navigation_params_descriptor(Navigation
         .id = params.id,
         .navigable_id = params.navigable->id(),
         .request = move(request),
-        .response = create_navigation_response_descriptor(*params.response, params.request.ptr(), params.fetch_controller ? params.fetch_controller->full_timing_info().ptr() : params.fetch_timing_info.ptr()),
+        .response = create_navigation_response_descriptor(*params.response, params.request.ptr(), params.fetch_controller ? params.fetch_controller->full_timing_info().ptr() : params.fetch_timing_info.ptr(), params.fetch_controller && params.fetch_controller->service_worker_responded()),
         .fetch_timing_info = move(fetch_timing_info),
         .coop_enforcement_result = params.coop_enforcement_result,
         .reserved_environment = move(reserved_environment),
@@ -187,7 +195,8 @@ void create_navigation_params_descriptor(JS::Realm& realm, NavigationParamsVaria
 
     // A request that another client adopted has no lease to hand over.
     auto const& network_transport = navigation_params->response->network_transport();
-    if (network_transport.has_value() && !network_transport->handle->transfer_lease().has_value()) {
+    auto handled_by_service_worker = navigation_params->fetch_controller && navigation_params->fetch_controller->service_worker_responded();
+    if (network_transport.has_value() && !handled_by_service_worker && !network_transport->handle->transfer_lease().has_value()) {
         stop_body_delivery(navigation_params->body_delivery());
         completion_steps->function()(NavigationParamsNullOrError { "Unable to transfer response body"_utf16 });
         return;
@@ -229,6 +238,8 @@ static RefPtr<Fetch::Infrastructure::Request> create_navigation_request_from_des
     request->set_text_directive_user_activation(descriptor->text_directive_user_activation);
     request->set_browsing_context_group_has_multiple_contexts(descriptor->browsing_context_group_has_multiple_contexts);
     request->set_cache_mode(descriptor->cache_mode);
+    if (descriptor->skips_service_workers)
+        request->set_service_workers_mode(Fetch::Infrastructure::Request::ServiceWorkersMode::None);
     return request;
 }
 

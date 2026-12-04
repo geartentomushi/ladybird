@@ -1,0 +1,18 @@
+registered
+out of scope: controller null | access out-of-scope.html
+intercepted navigation: controller activated, navigate manual iframe, clientId empty, resultingClientId set | access page.html
+network fallback: controller activated | access network.html
+fetched by worker: controller activated | access fetched.html
+fetched by worker: controller activated | access other-file.html
+redirect target: controller activated, navigate manual iframe, clientId empty, resultingClientId set | access target.html
+forwarded by worker: controller activated | access forwarded.html
+worker forwarded 1 navigation(s)
+worker forwarded after a cross-site hop: controller activated | access forwarded-after-cross-site-hop.html
+forwarded after a cross-site hop, Sec-Fetch-Site: cross-site
+redirect target: controller activated, navigate manual iframe, clientId empty, resultingClientId set | access target.html
+streamed redirect body cancelled
+out of scope: controller null | access out-of-scope.html
+out of scope: controller null | access out-of-scope.html
+loaded no-location.html, body "redirect without a location"
+out of scope: controller null | access out-of-scope.html
+intercepted navigation: controller activated, navigate manual iframe, clientId empty, resultingClientId set | access page.html

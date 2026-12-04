@@ -96,6 +96,8 @@ void CanonicalDocument::set_host(RefPtr<WebContentPage> host)
         m_host->client().request_server_site_bindings().bind_sites_of(*this);
         if (auto site = URL::Site::serialize_for_partitioning(m_origin); site.has_value())
             m_host->client().did_host_document_of_site(site.release_value());
+        if (!m_origin.is_opaque())
+            m_host->client().did_host_document_of_origin(m_origin);
         m_host->client().note_hosted_document(*this);
     }
 }

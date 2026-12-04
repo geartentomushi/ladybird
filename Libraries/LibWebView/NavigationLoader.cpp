@@ -424,7 +424,7 @@ void NavigationLoader::acquire_response_body(WebContentClient const& population_
         }
     }
     if (!body_handle) {
-        did_acquire(!reports_an_http_response_of_its_own());
+        did_acquire(!reports_an_http_response_of_its_own() || reports_a_service_worker_response_of_its_own_site(population_worker));
         return;
     }
     if (!response_body_was_fetched_by(*body_handle, population_worker)) {
@@ -554,6 +554,49 @@ bool NavigationLoader::reports_an_http_response_of_its_own() const
     if (reported_bytes != provided.body.bytes())
         return true;
     return !reported_urls_match_the_response_url(response_url);
+}
+
+// AD-HOC: A service worker can make the response to a navigation it handles, and the process it answers reports that
+//         response with the body the worker made. The body is accepted only from a process that has hosted documents
+//         of the response's site alone, among them documents of each origin the response is reported for: such a
+//         process can already run whatever it likes as those origins, so a made-up body gives it nothing more. An
+//         origin of the site it has not hosted may be kept apart from it, for instance as an origin-keyed agent
+//         cluster, so a body of that origin is not accepted. The document must then be created in that same process.
+bool NavigationLoader::reports_a_service_worker_response_of_its_own_site(WebContentClient const& population_worker) const
+{
+    if (!made_by_a_service_worker())
+        return false;
+    // NB: The worker may answer with a response to another URL than the one it was asked for, of its own site too.
+    auto const& site = population_worker.site_of_hosted_documents();
+    if (!site.has_value())
+        return false;
+    auto const& navigation_params = m_result->navigation_params.get<Web::HTML::NavigationParamsDescriptor>();
+    return !any_reported_url(m_request.history_entry.url, &navigation_params, [&](URL::URL const& url) {
+        auto origin = url.origin();
+        return URL::Site::serialize_for_partitioning(origin) != site || !population_worker.has_hosted_a_document_of_origin(origin);
+    });
+}
+
+bool NavigationLoader::made_by_a_service_worker() const
+{
+    if (!m_result.has_value() || response_body_handle(*m_result))
+        return false;
+    auto const* navigation_params = m_result->navigation_params.get_pointer<Web::HTML::NavigationParamsDescriptor>();
+    return navigation_params && navigation_params->response.handled_by_service_worker;
+}
+
+// AD-HOC: When the UI process refuses a body a service worker made, the navigation is fetched again without service
+//         workers, so that it loads from the network as it would have had the worker not answered it. A POST navigation
+//         is not fetched again, as its form submission may already have reached the server.
+RefPtr<NavigationLoader> NavigationLoader::create_loader_fetching_from_network() const
+{
+    if (!made_by_a_service_worker() || m_request.skips_service_workers)
+        return {};
+    if (m_request_before_population.history_entry.document_state.resource.has<Web::HTML::POSTResource>())
+        return {};
+    auto request = m_request_before_population;
+    request.skips_service_workers = true;
+    return create(move(request), m_may_read_local_file);
 }
 
 void NavigationLoader::set_response_body_callbacks(Requests::Request& request)

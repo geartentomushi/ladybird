@@ -155,12 +155,13 @@ void FetchEngineRecord::open_redirect_continuation(NetworkTransportHandle* netwo
 {
     ASSERT(is_on_owner_thread());
     VERIFY(!m_redirect_continuation.has_value());
+    auto unowned_body = network_transport ? nullptr : response_body_channel(response.ptr());
     m_manual_redirect_response = move(response);
 
     ContinuationId continuation_id { s_next_continuation_id.fetch_add(1) };
     if (auto* records = m_records.ptr())
         records->did_offer_continuation({}, continuation_id);
-    m_redirect_continuation = RedirectContinuation { continuation_id, network_transport };
+    m_redirect_continuation = RedirectContinuation { continuation_id, network_transport, move(unowned_body) };
     if (m_stopped)
         abandon_redirect();
 }
@@ -209,6 +210,8 @@ void FetchEngineRecord::close_redirect_continuation()
     auto continuation = m_redirect_continuation.release_value();
     if (auto network_transport = continuation.network_transport.strong_ref())
         network_transport->release_transfer_lease();
+    if (continuation.unowned_body)
+        continuation.unowned_body->cancel();
     stop_body_transport();
 }
 

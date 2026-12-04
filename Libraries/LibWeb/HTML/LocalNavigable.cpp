@@ -2262,6 +2262,21 @@ static void perform_navigation_params_fetch(JS::Realm& realm, GC::Ref<Navigation
             state_holder->redirected_url = state_holder->current_url;
         }
 
+        // AD-HOC: A service worker can answer a navigation with an opaque-redirect filtered response, whose status is 0
+        //         and whose header list is empty. The navigation goes on with its internal response, the redirect the
+        //         worker was given: it follows its Location like the redirect fetch does, or loads it when it has none,
+        //         as other browsers and WPT have it. One it loads must have currentURL's origin, since the document
+        //         gets currentURL as its URL and the response's URL decides its origin.
+        if (state_holder->response->type() == Fetch::Infrastructure::Response::Type::OpaqueRedirect) {
+            auto internal_response = state_holder->response->unsafe_response();
+            auto location_url = internal_response->location_url({});
+            auto is_loaded_as_document = location_url.is_error() || !location_url.value().has_value();
+            if (is_loaded_as_document && (!internal_response->url().has_value() || !internal_response->url()->origin().is_same_origin(state_holder->current_url.origin())))
+                state_holder->response = Fetch::Infrastructure::ResponseView::network_error("Service worker answered a navigation with a redirect of another origin that has no location"_string);
+            else
+                state_holder->response = internal_response;
+        }
+
         // 8. If request's body is null, then set entry's document state's resource to null.
         if (state_holder->request->body().template has<Empty>()) {
             state_holder->resource_cleared = true;
@@ -2414,6 +2429,7 @@ static void create_navigation_params_by_fetching(
     UserNavigationInvolvement user_involvement,
     Optional<Utf16String> navigation_id,
     Bindings::NavigationTimingType navigation_timing_type,
+    bool skips_service_workers,
     GC::Ref<GC::Function<void(GC::Ref<InternalNavigationResult>)>> completion_steps)
 {
     VERIFY(navigable->active_window());
@@ -2557,6 +2573,18 @@ static void create_navigation_params_by_fetching(
             || (request->cache_mode() == HTTP::CacheMode::ForceCache && container_cache_mode == HTTP::CacheMode::Reload))
             request->set_cache_mode(container_cache_mode);
     }
+
+    // AD-HOC: These navigations are fetched without service workers, and so no service worker controls the documents
+    //         they create:
+    //         - A reload that bypasses the HTTP cache. Handle Fetch gives it no service worker, as the navigation
+    //           was initiated with shift+reload or equivalent.
+    //         - A navigation of a navigable sandboxed into an opaque origin, which no registration's storage key can
+    //           match. WPT's sandboxed-iframe-fetch-event has the worker see no such request and no such client.
+    //         - A navigation that the UI process fetches again, having refused the response a service worker made.
+    if (skips_service_workers
+        || (request->reload_navigation() && request->cache_mode() == HTTP::CacheMode::Reload)
+        || has_flag(target_snapshot_params.sandboxing_flags, SandboxingFlagSet::SandboxedOrigin))
+        request->set_service_workers_mode(Fetch::Infrastructure::Request::ServiceWorkersMode::None);
 
     // 9. If sourceSnapshotParams's has transient activation is true, then set request's user-activation to true.
     if (source_snapshot_params->has_transient_activation)
@@ -2795,6 +2823,7 @@ static void create_navigation_params_for_population(
     ContentSecurityPolicy::Directives::Directive::NavigationType csp_navigation_type,
     Bindings::NavigationTimingType navigation_timing_type,
     bool allow_POST,
+    bool skips_service_workers,
     GC::Ref<NavigationParamsCreationCompletion> completion_steps)
 {
     // Helper to wrap a NavigationParamsVariant in an InternalNavigationResult with no redirect mutations.
@@ -2835,6 +2864,7 @@ static void create_navigation_params_for_population(
                 user_involvement,
                 navigation_id,
                 navigation_timing_type,
+                skips_service_workers,
                 completion_steps);
         }
         // 3. Otherwise, if entry's URL's scheme is not a fetch scheme, then set navigationParams to a new non-fetch
@@ -2923,6 +2953,7 @@ void LocalNavigable::populate_session_history_entry_document(NavigationPopulatio
         request.csp_navigation_type,
         navigation_timing_type,
         allow_POST,
+        request.skips_service_workers,
         received_navigation_params);
 }
 
@@ -3386,6 +3417,7 @@ void LocalNavigable::create_navigation_params_for_navigation(NavigationPopulatio
         request.csp_navigation_type,
         navigation_timing_type,
         true,
+        request.skips_service_workers,
         received_navigation_params);
 }
 
@@ -3968,6 +4000,16 @@ bool LocalNavigable::resume_navigation_params_creation(Utf16String const& naviga
 
     auto source_snapshot_params = create_source_snapshot_params_from_navigation_source_snapshot(relevant_realm(*active_window()), request->source_snapshot_params);
     create_navigation_params_for_navigation(request.release_value(), source_snapshot_params, NullOrError {}, Bindings::NavigationTimingType::Navigate);
+    return true;
+}
+
+// NB: The UI process asks for the ongoing navigation's params again when it refused the body a service worker made.
+bool LocalNavigable::create_navigation_params_again_without_service_workers(NavigationPopulationRequest request)
+{
+    if (!request.skips_service_workers || has_been_destroyed() || !active_window() || ongoing_navigation() != request.navigation_id)
+        return false;
+    auto source_snapshot_params = create_source_snapshot_params_from_navigation_source_snapshot(relevant_realm(*active_window()), request.source_snapshot_params);
+    create_navigation_params_for_navigation(move(request), source_snapshot_params, NullOrError {}, Bindings::NavigationTimingType::Navigate);
     return true;
 }
 

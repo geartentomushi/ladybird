@@ -405,7 +405,15 @@ bool WebContentPage::continue_navigation_population_in_selected_process(Web::HTM
         warnln("Unable to obtain a page to populate the navigation's document: {}", host_or_error.error());
         return false;
     }
-    auto host = host_or_error.release_value().page;
+    auto page_to_populate_document = host_or_error.release_value();
+    auto host = page_to_populate_document.page;
+
+    // A body a service worker made is only trusted to become a document of the process that reported it.
+    if (navigation->loader()->made_by_a_service_worker() && &host->client() != &client()) {
+        if (page_to_populate_document.document)
+            navigable->abandon_populated_document(history_entry->document_state, *page_to_populate_document.document);
+        return false;
+    }
 
     // Obtaining the page can replace the tab's process, whose change callbacks can end the navigation.
     navigation = navigable->navigation_with_id(navigation_id);
@@ -450,6 +458,30 @@ bool WebContentPage::continue_navigation_population_in_selected_process(Web::HTM
     };
     // Wait for the destination RequestServer to acknowledge the import before the host adopts it.
     weak_loader->move_response_body_to(host->client().request_server_site_bindings(), move(finish_handoff));
+    return true;
+}
+
+// A body a service worker made that cannot become the navigation's document is dropped, and the navigation is fetched
+// again from the network by the same process.
+bool WebContentPage::fetch_navigation_again_without_service_workers(Web::HTML::CrossProcessId navigable_id, Utf16String const& navigation_id)
+{
+    auto navigable = population_worker_navigable(navigable_id);
+    if (!navigable.has_value())
+        return false;
+    auto navigation = navigable->navigation_with_id(navigation_id);
+    auto* acquiring = navigation ? navigation->state.get_pointer<CanonicalNavigation::AcquiringResponseBody>() : nullptr;
+    if (!acquiring || navigation->worker() != this)
+        return false;
+    auto loader = acquiring->loader->create_loader_fetching_from_network();
+    if (!loader)
+        return false;
+    if (navigation->history_entry->update_from_descriptor(Web::HTML::create_session_history_entry_descriptor(loader->request().history_entry, 0)).is_error())
+        return false;
+    auto refused_result = acquiring->loader->take_result();
+    NavigationLoader::discard(client(), refused_result);
+    navigation->url = navigation->history_entry->url;
+    navigation->state = CanonicalNavigation::CreatingNavigationParams { *loader };
+    async_create_navigation_params(loader->request());
     return true;
 }
 
@@ -3392,6 +3424,8 @@ void WebContentPage::did_finish_navigation_params_creation(Web::HTML::CrossProce
         if (!page->is_open())
             return;
         if (succeeded && page->continue_navigation_population_in_selected_process(navigable_id, navigation_id))
+            return;
+        if (page->fetch_navigation_again_without_service_workers(navigable_id, navigation_id))
             return;
         if (auto navigable = page->population_worker_navigable(navigable_id); navigable.has_value())
             navigable->did_cancel_navigation(navigation_id);
