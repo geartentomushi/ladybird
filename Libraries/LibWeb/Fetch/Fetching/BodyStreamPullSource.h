@@ -64,6 +64,7 @@ public:
     // Waits for the channel to end, and while the HTML event loop is paused for its bytes too.
     void watch_channel();
     void set_end_of_body_steps(GC::Ref<GC::Function<void()>> steps) { m_end_of_body_steps = steps; }
+    void set_transport_completion_steps(GC::Ptr<GC::Function<void()>> steps) { m_transport_completion_steps = steps; }
 
     // Reads the resource header once the channel buffers it or ends, leaving its bytes in the channel. It is read
     // before any byte is taken from the channel.
@@ -95,6 +96,7 @@ private:
 
     GC::Ptr<WebIDL::Promise> m_pending_pull_promise;
     GC::Ptr<GC::Function<void()>> m_end_of_body_steps;
+    GC::Ptr<GC::Function<void()>> m_transport_completion_steps;
     Optional<Engine::WakeTicket> m_end_ticket;
     Optional<Engine::WakeTicket> m_pull_ticket;
     Optional<Engine::WakeTicket> m_push_ticket;

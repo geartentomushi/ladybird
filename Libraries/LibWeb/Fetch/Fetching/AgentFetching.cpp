@@ -702,7 +702,11 @@ void finish_fetch_response_handover(GC::Ref<Infrastructure::FetchController> con
         auto const& handle = delivery.body.get<Engine::Delivered<Engine::NonNullLocalBodyHandle>>().handle();
         auto const* channel = handle.get_pointer<NonnullRefPtr<Engine::FetchByteChannel>>();
         auto delivery_id = channel ? (*channel)->delivery_id() : Optional<Engine::DeliveryId> {};
-        if (delivery_id.has_value())
+        if (service_worker_pull_source && network_completion_steps) {
+            service_worker_pull_source->set_transport_completion_steps(GC::create_function(GC::Heap::the(), GC::captures(network_completion_steps), [](auto& steps) {
+                steps->function()(HighResolutionTime::unsafe_shared_current_time());
+            }));
+        } else if (delivery_id.has_value())
             controller->when_body_ends(*delivery_id, network_completion_steps);
         else if (network_completion_steps)
             network_completion_steps->function()(HighResolutionTime::unsafe_shared_current_time());

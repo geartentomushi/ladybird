@@ -132,6 +132,7 @@ void BodyStreamPullSource::visit_edges(Visitor& visitor)
     visitor.visit(m_stream);
     visitor.visit(m_pending_pull_promise);
     visitor.visit(m_end_of_body_steps);
+    visitor.visit(m_transport_completion_steps);
     visitor.visit(m_on_resource_header);
 }
 
@@ -321,6 +322,8 @@ void BodyStreamPullSource::settle_stream(Engine::FetchByteChannel::TakeResult co
         [](Engine::FetchByteChannel::ConsumerCancelled) { },
         [](Engine::FetchByteChannel::Transferred) { },
         [&](Engine::FetchByteChannel::Closed) {
+            if (auto steps = exchange(m_transport_completion_steps, nullptr))
+                steps->function()();
             // 2. Otherwise, if the bytes transmission for response’s message body is done normally and stream is
             //    readable, then close stream, and abort these in-parallel steps.
             // AD-HOC: Closing stream while buffer still holds bytes would lose them, so stream closes once they have

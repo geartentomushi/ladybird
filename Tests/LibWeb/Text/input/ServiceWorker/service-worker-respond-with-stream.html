@@ -9,6 +9,7 @@
         const worker = `
             let streamController;
             let failingController;
+            let timingController;
             const cancelled = new Map();
             self.addEventListener("fetch", event => {
                 switch (new URL(event.request.url).search) {
@@ -46,6 +47,18 @@
                                 controller.enqueue("not bytes");
                             },
                         })));
+                        break;
+                    case "?unread-timing":
+                        event.respondWith(new Response(new ReadableStream({
+                            start(controller) {
+                                timingController = controller;
+                                controller.enqueue(new TextEncoder().encode("timed body"));
+                            },
+                        })));
+                        break;
+                    case "?finish-timing":
+                        timingController.close();
+                        event.respondWith(new Response(null, { status: 204 }));
                         break;
                     case "?discard": {
                         let onCancel;
@@ -127,6 +140,14 @@
                         new Promise(resolve => setTimeout(() => resolve("worker did not observe discard"), 500)),
                     ]);
                     results.push(discarded);
+
+                    const timedURL = new URL("?unread-timing", location.href).href;
+                    const timedResponse = await fetch(timedURL);
+                    await fetch("?finish-timing");
+                    for (let i = 0; i < 50 && !performance.getEntriesByName(timedURL).length; ++i)
+                        await new Promise(resolve => setTimeout(resolve, 10));
+                    results.push("timing before read: " + (performance.getEntriesByName(timedURL).length === 1));
+                    results.push("timed body: " + await timedResponse.text());
 
                     const cancel = await fetch("?cancel");
                     await cancel.body.cancel();
