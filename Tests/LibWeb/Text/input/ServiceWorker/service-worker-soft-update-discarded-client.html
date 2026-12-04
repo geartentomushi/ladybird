@@ -4,12 +4,7 @@
     promiseTest(async () => {
         const server = httpTestServer();
         const scope = `/service-worker-soft-update-discarded-${uniqueID()}/`;
-        const workerURL = await server.createEcho("GET", `${scope}worker.js`, {
-            status: 200,
-            headers: { "Content-Type": "text/javascript", "Cache-Control": "no-store" },
-            body: "",
-            delay_ms: 1000,
-        });
+        const workerURL = `${server.getStaticURL("Text/input/ServiceWorker/service-worker-soft-update-gate.py")}?token=${crypto.randomUUID()}`;
         const pageURL = await server.createEcho("GET", `${scope}page.html`, {
             status: 200,
             headers: { "Content-Type": "text/html" },
@@ -25,17 +20,22 @@
         }
 
         const owner = await openClient();
-        const registration = await owner.contentWindow.navigator.serviceWorker.register(workerURL);
+        const container = owner.contentWindow.navigator.serviceWorker;
+        const options = { scope: server.echoURL(scope) };
+        const registration = await container.register(workerURL, options);
         await waitForCondition(() => registration.active?.state === "activated");
-        const firstClient = await openClient();
-        const countURL = server.recordedRequestCountURL(workerURL);
-        while (await (await fetch(countURL)).json() < 2)
-            await timeout(10);
+        const blocker = container.register(workerURL, { ...options, updateViaCache: "none" });
+        try {
+            while (!(await fetch(`${workerURL}&held`)).ok)
+                await timeout(10);
 
-        const secondClient = await openClient();
-        secondClient.remove();
+            const client = await openClient();
+            client.remove();
+        } finally {
+            await fetch(`${workerURL}&release`);
+        }
+        await blocker;
         println("unregistered after discarding a controlled client: " +
             await Promise.race([registration.unregister(), timeout(5000).then(() => "timed out")]));
-        firstClient.remove();
     });
 </script>
