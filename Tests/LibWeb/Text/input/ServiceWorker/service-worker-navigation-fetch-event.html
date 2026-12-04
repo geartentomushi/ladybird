@@ -29,6 +29,10 @@
                     event.respondWith(fetch(new Request(event.request.url, { mode: "same-origin", redirect: "manual" })));
                 if (url.pathname.endsWith("/other-file.html"))
                     event.respondWith(fetch("fetched.html"));
+                if (url.pathname.endsWith("/redirect-out.html"))
+                    event.respondWith(Response.redirect(new URL("../out-of-scope.html", url).href, 302));
+                if (url.pathname.endsWith("/network-redirect-out.html") || url.pathname.endsWith("/no-location.html"))
+                    event.respondWith(fetch(new Request(event.request.url, { redirect: "manual" })));
                 if (url.pathname.endsWith("/target.html"))
                     event.respondWith(page("redirect target", event));
             });
@@ -44,6 +48,9 @@
         const outOfScopeURL = await server.createEcho("GET", `${directory}/out-of-scope.html`, { status: 200, headers: html, body: reportingPage("out of scope") });
         const targetURL = new URL("target.html", scope).href;
         const redirectURL = await server.createEcho("GET", `${directory}/scope/redirect.html`, { status: 302, headers: { "Location": targetURL, "Cache-Control": "no-store" }, body: "" });
+
+        const networkRedirectOutURL = await server.createEcho("GET", `${directory}/scope/network-redirect-out.html`, { status: 302, headers: { "Location": outOfScopeURL, "Cache-Control": "no-store" }, body: "" });
+        const noLocationURL = await server.createEcho("GET", `${directory}/scope/no-location.html`, { status: 302, headers: { ...html, "Cache-Control": "no-store" }, body: "redirect without a location" });
 
         const registration = await navigator.serviceWorker.register(scriptURL, { scope });
         const worker = registration.installing || registration.waiting || registration.active;
@@ -61,6 +68,19 @@
             }
         });
 
+        const load = url => new Promise(resolve => {
+            // NB: The load event of the previous document can still be on its way.
+            const onLoad = () => {
+                const name = iframe.contentWindow.location.pathname.split("/").pop();
+                if (!url.endsWith(name))
+                    return;
+                iframe.removeEventListener("load", onLoad);
+                resolve("loaded " + name + ", body " + JSON.stringify(iframe.contentDocument.body?.textContent ?? null));
+            };
+            iframe.addEventListener("load", onLoad);
+            iframe.src = url;
+        });
+
         println("registered");
         // NB: The iframe first leaves its initial about:blank document, whose window a same-origin load would reuse.
         println(await navigate(outOfScopeURL));
@@ -69,6 +89,9 @@
         println(await navigate(fetchedURL));
         println(await navigate(new URL("other-file.html", scope).href));
         println(await navigate(redirectURL));
+        println(await navigate(new URL("redirect-out.html", scope).href));
+        println(await navigate(networkRedirectOutURL));
+        println(await load(noLocationURL));
         println(await navigate(outOfScopeURL));
         println(await navigate(new URL("page.html?again", scope).href));
 
