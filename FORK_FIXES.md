@@ -113,6 +113,11 @@ Status tags:
 
 ## Layout & Rendering
 
+### [PR #143](https://github.com/geartentomushi/ladybird/pull/143) — Reject misplaced spaces in SVG view fragments *(Active)*
+- **Issue**: An SVG image could zoom to a view specified by a malformed `svgView()` fragment instead of showing its default view.
+- **Why it existed**: The fragment parser trimmed whitespace where the SVG grammar does not allow it.
+- **Fix**: Match the fragment syntax without trimming, while still allowing whitespace in parameters where their own rules permit it.
+
 ### Balance paragraphs that fit within a line clamp *(Active; PR pending)*
 - **Issue**: A paragraph that fit within its line clamp still skipped `text-wrap: balance`, even when the clamp did not hide text or add an ellipsis.
 - **Why it existed**: Line-break optimization was disabled whenever a clamp was active.

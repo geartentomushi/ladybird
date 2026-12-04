@@ -140,9 +140,8 @@ static Optional<Optional<ViewBox>> view_box_of_view_specification(Utf16View frag
     constexpr auto prefix = u"svgView("sv;
     if (!fragment.starts_with(prefix) || !fragment.ends_with(u")"sv))
         return {};
-    // "Spaces are allowed in fragment specifications."
-    auto attributes = fragment.substring_view(prefix.length_in_code_units(), fragment.length_in_code_units() - prefix.length_in_code_units() - 1)
-                          .trim_ascii_whitespace();
+    // Whitespace is allowed only inside parameters, where their grammar permits it.
+    auto attributes = fragment.substring_view(prefix.length_in_code_units(), fragment.length_in_code_units() - prefix.length_in_code_units() - 1);
     if (attributes.is_empty())
         return {};
 
@@ -155,13 +154,12 @@ static Optional<Optional<ViewBox>> view_box_of_view_specification(Utf16View frag
     bool has_zoom_and_pan = false;
     bool is_valid = true;
     attributes.for_each_split_view(';', SplitBehavior::KeepEmpty, [&](Utf16View attribute) {
-        attribute = attribute.trim_ascii_whitespace();
         auto open_paren = attribute.find_code_unit_offset('(');
         if (!open_paren.has_value() || *open_paren == 0 || !attribute.ends_with(u")"sv)) {
             is_valid = false;
             return IterationDecision::Break;
         }
-        auto name = attribute.substring_view(0, *open_paren).trim_ascii_whitespace();
+        auto name = attribute.substring_view(0, *open_paren);
         auto value = attribute.substring_view(*open_paren + 1, attribute.length_in_code_units() - *open_paren - 2);
         auto take = [&](bool& seen, bool value_parses) {
             if (seen || !value_parses)
@@ -176,8 +174,7 @@ static Optional<Optional<ViewBox>> view_box_of_view_specification(Utf16View frag
         } else if (name == u"transform"sv) {
             take(has_transform, parse_transform(value).has_value());
         } else if (name == u"zoomAndPan"sv) {
-            auto keyword = value.trim_ascii_whitespace();
-            take(has_zoom_and_pan, keyword == u"disable"sv || keyword == u"magnify"sv);
+            take(has_zoom_and_pan, value == u"disable"sv || value == u"magnify"sv);
         } else {
             is_valid = false;
         }
