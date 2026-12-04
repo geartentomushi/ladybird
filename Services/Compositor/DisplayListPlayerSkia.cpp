@@ -5,6 +5,7 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
+#include <AK/Math.h>
 #include <AK/NeverDestroyed.h>
 #include <AK/StringHash.h>
 #include <AK/TemporaryChange.h>
@@ -1276,6 +1277,17 @@ void DisplayListPlayerSkia::play_command(FillPath const& command)
     surface().canvas().drawPath(path, paint);
 }
 
+static bool has_single_contour(SkPath const& path)
+{
+    auto verbs = path.verbs();
+    size_t contour_count = 0;
+    for (size_t i = 0; i + 1 < verbs.size(); ++i) {
+        if (verbs[i] == SkPathVerb::kMove && verbs[i + 1] != SkPathVerb::kMove)
+            ++contour_count;
+    }
+    return contour_count == 1;
+}
+
 void DisplayListPlayerSkia::play_command(StrokePath const& command)
 {
     auto path = path_from_data(command.path_data);
@@ -1294,7 +1306,30 @@ void DisplayListPlayerSkia::play_command(StrokePath const& command)
     paint.setStrokeMiter(command.miter_limit);
     auto dash_array = inline_objects<float>(command.dash_array);
     paint.setPathEffect(SkDashPathEffect::Make({ dash_array.data(), dash_array.size() }, command.dash_offset));
-    surface().canvas().drawPath(path, paint);
+
+    auto& canvas = surface().canvas();
+
+    // NB: Skia draws an anti-aliased path stroke no wider than a device pixel as a hairline, which has no joins, so
+    //     the corner pixels of a thin rectangle are only partly covered. Its rectangle drawing keeps the mitered
+    //     corners, which a miter limit below sqrt(2) would turn into bevels. isRect() ignores other contours, such
+    //     as capped dots, so only a path with a single contour is drawn this way.
+    auto stroke_is_at_most_one_device_pixel_wide = [&] {
+        auto const& matrix = canvas.getTotalMatrix();
+        if (matrix.hasPerspective())
+            return false;
+        SkPoint widths[2] = { { command.thickness, 0 }, { 0, command.thickness } };
+        matrix.mapVectors(widths);
+        return widths[0].length() <= 1 && widths[1].length() <= 1;
+    };
+    SkRect rect;
+    bool is_closed = false;
+    if (command.should_anti_alias == Gfx::ShouldAntiAlias::Yes && command.join_style == Gfx::JoinStyle::Miter
+        && command.miter_limit >= AK::Sqrt2<float> && dash_array.is_empty() && has_single_contour(path)
+        && path.isRect(&rect, &is_closed) && is_closed && stroke_is_at_most_one_device_pixel_wide()) {
+        canvas.drawRect(rect, paint);
+        return;
+    }
+    canvas.drawPath(path, paint);
 }
 
 void DisplayListPlayerSkia::play_command(DrawEllipse const& command)
