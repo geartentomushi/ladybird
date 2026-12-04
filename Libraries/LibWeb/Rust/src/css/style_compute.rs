@@ -3649,7 +3649,8 @@ pub(crate) unsafe fn drive_property_computation(
                 zoom.length_effective_zoom() != 1.0
             } else {
                 (zoom.length_zoom() != 1.0
-                    || (inherited_property_id == prop::FONT_SIZE && font_zoom_at_boundary != 1.0))
+                    || (matches!(inherited_property_id, prop::FONT_SIZE | prop::LINE_HEIGHT)
+                        && font_zoom_at_boundary != 1.0))
                     && inherit_fetch_attempted
             };
         let requires_computation = property_requires_computation_level(property_id) >= required_level || zooms_value;
@@ -3682,9 +3683,12 @@ pub(crate) unsafe fn drive_property_computation(
                 if font_scale != 1.0 {
                     zoomed_length_resolution_context.font_metrics =
                         scale_font_metrics(zoomed_length_resolution_context.font_metrics, font_scale);
-                    if inherited_property_id == prop::FONT_SIZE && inherit_fetch_attempted && !use_initial {
-                        zoomed_length_resolution_context.zoom *= font_scale;
-                    }
+                }
+                if matches!(inherited_property_id, prop::FONT_SIZE | prop::LINE_HEIGHT)
+                    && inherit_fetch_attempted
+                    && !use_initial
+                {
+                    zoomed_length_resolution_context.zoom *= font_zoom_at_boundary;
                 }
                 if let Some(writing_mode) = computed_writing_mode {
                     zoomed_length_resolution_context.subject_inline_axis_is_horizontal =
