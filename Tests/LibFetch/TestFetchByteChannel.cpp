@@ -191,6 +191,7 @@ TEST_CASE(copied_writes_share_one_chunk)
 TEST_CASE(copied_and_adopted_writes_keep_their_order)
 {
     ChannelHarness harness;
+    EXPECT_EQ(harness.channel->total_byte_count(), 0u);
     EXPECT_EQ(harness.channel->write_copy("one "sv.bytes()), WriteResult::Accepted);
     EXPECT_EQ(harness.channel->write(bytes_of("two "sv)), WriteResult::Accepted);
     EXPECT_EQ(harness.channel->write_copy("three"sv.bytes()), WriteResult::Accepted);
@@ -203,6 +204,7 @@ TEST_CASE(copied_and_adopted_writes_keep_their_order)
     EXPECT_EQ(harness.channel->write_copy(" four"sv.bytes()), WriteResult::Accepted);
     auto rest = harness.channel->take_all();
     EXPECT_EQ(flatten(rest), "o three four"sv);
+    EXPECT_EQ(harness.channel->total_byte_count(), 18u);
 }
 
 TEST_CASE(copied_writes_spend_credit_like_adopted_ones)
@@ -598,6 +600,7 @@ TEST_CASE(error_discards_buffered_bytes_immediately)
     EXPECT_EQ(result.buffered_byte_count, 0u);
     EXPECT(result.state.has<Errored>());
     EXPECT_EQ(StringView { result.state.get<Errored>().message }, "connection reset"sv);
+    EXPECT_EQ(harness.channel->total_byte_count(), 15u);
 }
 
 TEST_CASE(every_ending_wakes_a_waiter)

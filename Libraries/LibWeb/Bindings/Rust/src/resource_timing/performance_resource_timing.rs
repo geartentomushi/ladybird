@@ -17,7 +17,7 @@ use crate::bindings::environment_settings_object::relevant_settings_object;
 use crate::bindings::interface::{Inherits, Ref, Wrappable, allocate};
 use crate::bindings::lent_string::LentUtf16FlyString;
 use crate::bindings::{CallContext, WebIdlResult};
-use crate::fetch::infrastructure::fetch_timing_info::CppFetchTimingInfo;
+use crate::fetch::infrastructure::fetch_timing_info::{CppFetchTimingInfo, FetchTimingInfo};
 use crate::performance_timeline::performance_entry::{AnyPerformanceEntry, PerformanceEntry};
 use crate::performance_timeline::performance_timeline::PerformanceTimeline;
 use crate::server_timing::performance_server_timing::{PerformanceServerTiming, parse_a_server_timing_header_field};
@@ -234,15 +234,23 @@ impl PerformanceResourceTiming {
         ))
     }
 
+    fn connection_timing_fallback(&self, timing_info: &FetchTimingInfo) -> f64 {
+        // A service worker response has no client-side connection. Opaque timing info also
+        // has no connection, but has a zero worker start and must continue to return zero.
+        if timing_info.final_service_worker_start_time == 0.0 {
+            return 0.0;
+        }
+        convert_fetch_timestamp(timing_info.post_redirect_start_time, self.time_origin)
+    }
+
     // https://w3c.github.io/resource-timing/#dom-performanceresourcetiming-domainlookupstart
     pub(crate) fn domain_lookup_start(&self, _: &mut CallContext) -> WebIdlResult<f64> {
         // The domainLookupStart getter steps are to convert fetch timestamp for this's timing info's final connection
         // timing info's domain lookup start time and the relevant global object for this. See Recording connection timing
         // info for more info.
-        // NOTE: "final connection timing info" can be null, e.g. if this is the timing of a cross-origin resource and
-        //       the Timing-Allow-Origin check fails. We return 0.0 in this case.
-        let Some(connection_timing_info) = self.timing_info.read().final_connection_timing_info() else {
-            return Ok(0.0);
+        let timing_info = self.timing_info.read();
+        let Some(connection_timing_info) = timing_info.final_connection_timing_info() else {
+            return Ok(self.connection_timing_fallback(&timing_info));
         };
 
         Ok(convert_fetch_timestamp(
@@ -256,10 +264,9 @@ impl PerformanceResourceTiming {
         // The domainLookupEnd getter steps are to convert fetch timestamp for this's timing info's final connection timing
         // info's domain lookup end time and the relevant global object for this. See Recording connection timing info for
         // more info.
-        // NOTE: "final connection timing info" can be null, e.g. if this is the timing of a cross-origin resource and
-        //       the Timing-Allow-Origin check fails. We return 0.0 in this case.
-        let Some(connection_timing_info) = self.timing_info.read().final_connection_timing_info() else {
-            return Ok(0.0);
+        let timing_info = self.timing_info.read();
+        let Some(connection_timing_info) = timing_info.final_connection_timing_info() else {
+            return Ok(self.connection_timing_fallback(&timing_info));
         };
 
         Ok(convert_fetch_timestamp(
@@ -273,10 +280,9 @@ impl PerformanceResourceTiming {
         // The connectStart getter steps are to convert fetch timestamp for this's timing info's final connection timing
         // info's connection start time and the relevant global object for this. See Recording connection timing info for
         // more info.
-        // NOTE: "final connection timing info" can be null, e.g. if this is the timing of a cross-origin resource and
-        //       the Timing-Allow-Origin check fails. We return 0.0 in this case.
-        let Some(connection_timing_info) = self.timing_info.read().final_connection_timing_info() else {
-            return Ok(0.0);
+        let timing_info = self.timing_info.read();
+        let Some(connection_timing_info) = timing_info.final_connection_timing_info() else {
+            return Ok(self.connection_timing_fallback(&timing_info));
         };
 
         Ok(convert_fetch_timestamp(
@@ -290,10 +296,9 @@ impl PerformanceResourceTiming {
         // The connectEnd getter steps are to convert fetch timestamp for this's timing info's final connection timing
         // info's connection end time and the relevant global object for this. See Recording connection timing info for
         // more info.
-        // NOTE: "final connection timing info" can be null, e.g. if this is the timing of a cross-origin resource and
-        //       the Timing-Allow-Origin check fails. We return 0.0 in this case.
-        let Some(connection_timing_info) = self.timing_info.read().final_connection_timing_info() else {
-            return Ok(0.0);
+        let timing_info = self.timing_info.read();
+        let Some(connection_timing_info) = timing_info.final_connection_timing_info() else {
+            return Ok(self.connection_timing_fallback(&timing_info));
         };
 
         Ok(convert_fetch_timestamp(
@@ -307,10 +312,9 @@ impl PerformanceResourceTiming {
         // The secureConnectionStart getter steps are to convert fetch timestamp for this's timing info's final connection
         // timing info's secure connection start time and the relevant global object for this. See Recording connection
         // timing info for more info.
-        // NOTE: "final connection timing info" can be null, e.g. if this is the timing of a cross-origin resource and
-        //       the Timing-Allow-Origin check fails. We return 0.0 in this case.
-        let Some(connection_timing_info) = self.timing_info.read().final_connection_timing_info() else {
-            return Ok(0.0);
+        let timing_info = self.timing_info.read();
+        let Some(connection_timing_info) = timing_info.final_connection_timing_info() else {
+            return Ok(self.connection_timing_fallback(&timing_info));
         };
 
         Ok(convert_fetch_timestamp(

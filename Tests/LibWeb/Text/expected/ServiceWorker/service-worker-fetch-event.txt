@@ -2,6 +2,7 @@ FetchEvent outside a service worker: ReferenceError
 uncontrolled page's fetch intercepted: false
 controller: ServiceWorker activated
 intercepted: 201 Made Up worker "GET ?q=1 from a client"
+intercepted body sizes: 22/22
 respondWith() a promise: "after a timeout"
 respondWith() twice: "first, then respondWith() throws InvalidStateError"
 rejected: TypeError
@@ -9,5 +10,10 @@ not-a-response: TypeError
 used-body: TypeError
 canceled: TypeError
 respondWith(fetch()): 200 "from the network"
+forwarded body sizes: 16/16
+forwarded connection timestamps equal fetchStart: true, workerStart reported: true
+empty body sizes: 0/0
+rejected body sizes: 0/0
+opaque body sizes: 0/0
 opaque image from respondWith(): 7x3
 no respondWith(): 200 "from the network"

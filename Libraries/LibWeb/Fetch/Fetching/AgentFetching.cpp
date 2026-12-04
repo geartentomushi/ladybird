@@ -558,10 +558,17 @@ void finish_fetch_response_handover(GC::Ref<Infrastructure::FetchController> con
     //         error too, which allows reportTiming to work without asserting, and still produces useful timing data
     //         for failed fetches.
     auto timing_reported = RefCountedFlag::create(false);
-    auto setup_report_timing_steps = GC::create_function(GC::Heap::the(), GC::captures(response_view->record(), request, controller, agent_timing_info, timing_reported), [](auto& response, auto& request, auto& controller, auto& timing_info, auto& timing_reported, HighResolutionTime::DOMHighResTimeStamp unsafe_end_time) {
+    RefPtr<Engine::FetchByteChannel> service_worker_body_channel;
+    if (!response.is_cors_cross_origin() && response.unsafe_response()->is_service_worker_response()) {
+        if (auto const* delivered = delivery.body.get_pointer<Engine::Delivered<Engine::NonNullLocalBodyHandle>>()) {
+            if (auto const* channel = delivered->handle().get_pointer<NonnullRefPtr<Engine::FetchByteChannel>>())
+                service_worker_body_channel = *channel;
+        }
+    }
+    auto setup_report_timing_steps = GC::create_function(GC::Heap::the(), GC::captures(response_view->record(), request, controller, agent_timing_info, timing_reported, service_worker_body_channel), [](auto& response, auto& request, auto& controller, auto& timing_info, auto& timing_reported, auto& service_worker_body_channel, HighResolutionTime::DOMHighResTimeStamp unsafe_end_time) {
         // 2. Set fetchParams’s controller’s report timing steps to the following steps given a global object global:
         NonnullRefPtr control_block = controller->control_block();
-        controller->set_report_timing_steps(GC::create_function(GC::Heap::the(), GC::captures(response, request, control_block, timing_info, unsafe_end_time, timing_reported), [](auto& response, auto& request, auto& control_block, auto& timing_info, auto& unsafe_end_time, auto& timing_reported, JS::Object& global) {
+        controller->set_report_timing_steps(GC::create_function(GC::Heap::the(), GC::captures(response, request, control_block, timing_info, unsafe_end_time, timing_reported, service_worker_body_channel), [](auto& response, auto& request, auto& control_block, auto& timing_info, auto& unsafe_end_time, auto& timing_reported, auto& service_worker_body_channel, JS::Object& global) {
             // NB: Network completion and consuming the response body can both request a timing report.
             if (timing_reported->value())
                 return;
@@ -586,6 +593,8 @@ void finish_fetch_response_handover(GC::Ref<Infrastructure::FetchController> con
 
             // 4. Let bodyInfo be response’s body info.
             auto body_info = response->body_info();
+            if (service_worker_body_channel)
+                body_info.encoded_size = body_info.decoded_size = service_worker_body_channel->total_byte_count();
 
             // 5. If response’s timing allow passed flag is not set, then set timingInfo to the result of creating an
             //    opaque timing info for timingInfo, set bodyInfo to a new response body info, and set cacheState to
