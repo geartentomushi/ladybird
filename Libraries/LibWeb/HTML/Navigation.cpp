@@ -794,6 +794,11 @@ void Navigation::abort_a_navigate_event(GC::Ref<NavigateEvent> event, GC::Ref<We
 // https://html.spec.whatwg.org/multipage/nav-history-apis.html#abort-a-navigateevent
 void Navigation::abort_a_navigate_event(GC::Ref<NavigateEvent> event, JS::Value reason_value)
 {
+    abort_a_navigate_event_internal(event, reason_value, m_ongoing_api_method_tracker);
+}
+
+void Navigation::abort_a_navigate_event_internal(GC::Ref<NavigateEvent> event, JS::Value reason_value, GC::Ptr<NavigationAPIMethodTracker> api_method_tracker)
+{
     auto& realm = window().principal_realm();
 
     // 1. Let navigation be event's relevant global object's navigation API.
@@ -804,7 +809,8 @@ void Navigation::abort_a_navigate_event(GC::Ref<NavigateEvent> event, JS::Value 
     TemporaryExecutionContext execution_context { window().principal_realm(), TemporaryExecutionContext::CallbacksEnabled::Yes };
 
     // 2. Set navigation's ongoing navigate event to null.
-    m_ongoing_navigate_event = nullptr;
+    if (m_ongoing_navigate_event == event)
+        m_ongoing_navigate_event = nullptr;
 
     // AD-HOC: An aborted intercepted traverse must not be resumed. See https://github.com/whatwg/html/issues/12362.
     if (auto operation_id = event->resume_traversal_operation_id(); operation_id.has_value())
@@ -815,8 +821,8 @@ void Navigation::abort_a_navigate_event(GC::Ref<NavigateEvent> event, JS::Value 
     // AD-HOC: This runs before signaling abort, since an abort handler can start a new navigation. Its inner navigate
     //         event firing algorithm asserts that no API method tracker is ongoing, and leaving this one in place would
     //         reject the new navigation's tracker instead.
-    if (m_ongoing_api_method_tracker)
-        reject_the_finished_promise(*m_ongoing_api_method_tracker, reason_value);
+    if (api_method_tracker)
+        reject_the_finished_promise(*api_method_tracker, reason_value);
 
     // 3. Signal abort on event's abort controller given reason.
     event->abort_controller()->abort(realm, reason_value);
@@ -829,17 +835,19 @@ void Navigation::abort_a_navigate_event(GC::Ref<NavigateEvent> event, JS::Value 
     dispatch_event(create_error_event(realm, EventNames::navigateerror, {}, error_info));
 
     // 7. If navigation's transition is null, then return.
-    if (!m_transition)
+    auto transition = event->transition();
+    if (!transition)
         return;
 
     // 8. Reject navigation's transition's committed promise with reason.
-    WebIDL::reject_promise(m_transition->committed(), reason_value);
+    WebIDL::reject_promise(transition->committed(), reason_value);
 
     // 9. Reject navigation's transition's finished promise with reason.
-    WebIDL::reject_promise(m_transition->finished(), reason_value);
+    WebIDL::reject_promise(transition->finished(), reason_value);
 
     // 10. Set navigation's transition to null.
-    m_transition = nullptr;
+    if (m_transition == transition)
+        m_transition = nullptr;
 }
 
 // https://html.spec.whatwg.org/multipage/nav-history-apis.html#navigation-api-method-tracker-clean-up
@@ -971,6 +979,8 @@ void Navigation::run_the_navigate_event_intercept_commit_handler_steps(GC::Ref<N
             // 4. Set navigation's ongoing navigate event to null.
             self.m_ongoing_navigate_event = nullptr;
 
+            auto transition = event->transition();
+
             // 6. If apiMethodTracker is non-null, then resolve the finished promise for apiMethodTracker.
             // AD-HOC: This runs before finishing the event, since resetting the focus can start a new navigation
             //         from a blur handler, and its inner navigate event firing algorithm asserts that no API method
@@ -988,11 +998,12 @@ void Navigation::run_the_navigate_event_intercept_commit_handler_steps(GC::Ref<N
                 HighResolutionTime::current_high_resolution_time(relevant_global_object(window))));
 
             // 8. If navigation's transition is not null, then resolve navigation's transition's finished promise with undefined.
-            if (self.m_transition != nullptr)
-                WebIDL::resolve_promise(self.m_transition->finished());
+            if (transition != nullptr)
+                WebIDL::resolve_promise(transition->finished());
 
             // 9. Set navigation's transition to null.
-            self.m_transition = nullptr; }),
+            if (self.m_transition == transition)
+                self.m_transition = nullptr; }),
         // and the following failure step given reason: process navigate event handler failure given event and reason.
         GC::create_function(GC::Heap::the(), GC::captures(event, *this), [](auto& event, auto& self, JS::Value reason) {
             self.process_navigate_event_handler_failure(event, reason);
@@ -1013,8 +1024,10 @@ void Navigation::process_navigate_event_handler_failure(GC::Ref<NavigateEvent> e
     // 3. Assert: event is event's relevant global object's navigation API's ongoing navigate event.
     VERIFY(event == m_ongoing_navigate_event);
 
-    // AD-HOC: Settle the ongoing API method tracker before finishing the event, see the navigate event intercept
-    //         commit handler steps.
+    // AD-HOC: Clear the ongoing navigate event and settle the ongoing API method tracker before finishing the event,
+    //         since resetting the focus can start a new navigation from a blur handler and replace these members
+    //         before abort_a_navigate_event_internal runs.
+    m_ongoing_navigate_event = nullptr;
     if (m_ongoing_api_method_tracker)
         reject_the_finished_promise(*m_ongoing_api_method_tracker, reason);
 
@@ -1023,7 +1036,7 @@ void Navigation::process_navigate_event_handler_failure(GC::Ref<NavigateEvent> e
         event->finish(false);
 
     // 5. Abort event given reason.
-    abort_a_navigate_event(event, reason);
+    abort_a_navigate_event_internal(event, reason, nullptr);
 }
 
 // https://html.spec.whatwg.org/multipage/nav-history-apis.html#inner-navigate-event-firing-algorithm
@@ -1258,6 +1271,7 @@ bool Navigation::inner_navigate_event_firing_algorithm(
         //    committed promise: a new promise created in navigation's relevant realm
         //    finished promise: a new promise created in navigation's relevant realm
         m_transition = NavigationTransition::create(navigation_type, *from_nhe, event->destination(), WebIDL::create_promise_for(window), WebIDL::create_promise_for(window));
+        event->set_transition(m_transition);
 
         // 4. Mark as handled navigation's transition's finished promise.
         // NOTE: See the discussion about other finished promises to understand why this is done.

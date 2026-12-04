@@ -42,6 +42,7 @@ class FormData;
 namespace Web::HTML {
 
 class NavigationDestination;
+class NavigationTransition;
 class Window;
 
 // https://html.spec.whatwg.org/multipage/nav-history-apis.html#navigationintercepthandler
@@ -121,6 +122,7 @@ public:
     Optional<StorageSerializationRecord> classic_history_api_state() const { return m_classic_history_api_state; }
     bool has_started_navigate_event_intercept_commit_handler_steps() const { return m_has_started_navigate_event_intercept_commit_handler_steps; }
     Optional<CrossProcessId> resume_traversal_operation_id() const { return m_resume_traversal_operation_id; }
+    GC::Ptr<NavigationTransition> transition() const { return m_transition; }
 
     void set_abort_controller(GC::Ref<DOM::AbortController> c) { m_abort_controller = c; }
     void set_interception_state(InterceptionState s) { m_interception_state = s; }
@@ -129,6 +131,7 @@ public:
     void set_info(JS::Value info) { m_info = info; }
     void set_has_started_navigate_event_intercept_commit_handler_steps() { m_has_started_navigate_event_intercept_commit_handler_steps = true; }
     void set_resume_traversal_operation_id(CrossProcessId id) { m_resume_traversal_operation_id = id; }
+    void set_transition(GC::Ptr<NavigationTransition> transition) { m_transition = transition; }
 
     void finish(bool did_fulfill);
 
@@ -154,6 +157,9 @@ private:
 
     // The history operation resuming this intercepted traverse, which is revoked if the event is aborted first.
     Optional<CrossProcessId> m_resume_traversal_operation_id;
+
+    // The NavigationTransition created for this intercepted NavigateEvent, if any.
+    GC::Ptr<NavigationTransition> m_transition { nullptr };
 
     // https://html.spec.whatwg.org/multipage/nav-history-apis.html#concept-navigateevent-navigation-precommit-handler-list
     Vector<NavigationPrecommitHandler> m_navigation_precommit_handler_list;
