@@ -537,7 +537,6 @@ void HTMLObjectElement::load_image()
     auto request = HTML::create_potential_CORS_request(*url, Fetch::Infrastructure::Request::Destination::Image, HTML::CORSSettingAttribute::NoCORS);
     request->set_client(document().relevant_settings_object().address());
     request->set_service_workers_mode(Fetch::Infrastructure::Request::ServiceWorkersMode::None);
-    request->set_cache_mode(HTTP::CacheMode::NoStore);
     if (m_image_request_callbacks.has_value())
         m_resource_request->remove_callbacks(m_image_request_callbacks.release_value());
     m_image_load_event_delayer = DOM::DocumentLoadEventDelayer { document() };

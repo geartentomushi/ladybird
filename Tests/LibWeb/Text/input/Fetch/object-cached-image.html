@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<script>
+    promiseTest(async () => {
+        const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+        const url = new URL(httpTestServer().getStaticURL("Text/input/Fetch/resources/object-replaced-image.py"));
+        url.searchParams.set("cached", uniqueID());
+        url.searchParams.set("png", png);
+        const server = httpTestServer();
+        const page = await server.createEcho("GET", "/object-cached-image.html", {
+            status: 200,
+            headers: { "Content-Type": "text/html" },
+            body: `<!doctype html><script>
+                (async () => {
+                    const url = ${JSON.stringify(url.href)};
+                    await (await fetch(url)).arrayBuffer();
+                    const object = document.createElement("object");
+                    object.type = "image/png";
+                    object.data = url;
+                    object.onload = object.onerror = event =>
+                        parent.postMessage(event.type + " " + object.offsetWidth + "x" + object.offsetHeight, "*");
+                    document.body.append(object);
+                })();
+            <\/script>`,
+        });
+        const frame = document.createElement("iframe");
+        const result = new Promise(resolve => window.addEventListener("message", event => resolve(event.data), { once: true }));
+        frame.src = page;
+        document.body.append(frame);
+        println("cached object image: " + await result);
+    });
+</script>
