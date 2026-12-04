@@ -558,8 +558,10 @@ bool NavigationLoader::reports_an_http_response_of_its_own() const
 
 // AD-HOC: A service worker can make the response to a navigation it handles, and the process it answers reports that
 //         response with the body the worker made. The body is accepted only from a process that has hosted documents
-//         of the response's site alone: such a process can already run whatever it likes as that site, so a made-up
-//         body gives it nothing more. The document must then be created in that same process.
+//         of the response's site alone, among them documents of each origin the response is reported for: such a
+//         process can already run whatever it likes as those origins, so a made-up body gives it nothing more. An
+//         origin of the site it has not hosted may be kept apart from it, for instance as an origin-keyed agent
+//         cluster, so a body of that origin is not accepted. The document must then be created in that same process.
 bool NavigationLoader::reports_a_service_worker_response_of_its_own_site(WebContentClient const& population_worker) const
 {
     if (!made_by_a_service_worker())
@@ -570,7 +572,8 @@ bool NavigationLoader::reports_a_service_worker_response_of_its_own_site(WebCont
         return false;
     auto const& navigation_params = m_result->navigation_params.get<Web::HTML::NavigationParamsDescriptor>();
     return !any_reported_url(m_request.history_entry.url, &navigation_params, [&](URL::URL const& url) {
-        return URL::Site::serialize_for_partitioning(url.origin()) != site;
+        auto origin = url.origin();
+        return URL::Site::serialize_for_partitioning(origin) != site || !population_worker.has_hosted_a_document_of_origin(origin);
     });
 }
 
