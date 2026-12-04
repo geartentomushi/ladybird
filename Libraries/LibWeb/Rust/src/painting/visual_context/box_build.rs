@@ -551,7 +551,7 @@ pub(crate) fn build_box_visual_context_nodes<Arena: PaintableRowsRead>(
     // Positioned descendants that escape into a viewport-establishing containing block lay
     // out in the box's own coordinate space, not the viewport's user units, so they hang
     // above the viewport transform node.
-    let state_for_positioned_descendants = PositioningContext {
+    let mut state_for_positioned_descendants = PositioningContext {
         spatial: state_for_descendants.spatial,
         clip: state_for_descendants.clip,
         nearest_scroll_like_node: nearest_scroll_like_node_for_descendants,
@@ -568,6 +568,14 @@ pub(crate) fn build_box_visual_context_nodes<Arena: PaintableRowsRead>(
         descendants_flatten_inherited_transform = false;
         state_for_descendants =
             sink.append_spatial_node_under(state_for_descendants, SpatialData::Transform(viewport_transform_data));
+    } else if let Some(mut content_transform) =
+        super::build::foreign_object_content_transform_data(layout_arena, slot, env.pixel_ratio)
+    {
+        content_transform.flattens_inherited_transform = descendants_flatten_inherited_transform;
+        descendants_flatten_inherited_transform = false;
+        state_for_descendants =
+            sink.append_spatial_node_under(state_for_descendants, SpatialData::Transform(content_transform));
+        state_for_positioned_descendants.spatial = state_for_descendants.spatial;
     }
 
     assignment.accumulated_visual_context_for_descendants = state_for_descendants;

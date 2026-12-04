@@ -165,6 +165,7 @@ fn element_adjustment_input() -> FfiBoxTypeTransformationInput {
         writing_mode: crate::css::css_enums::writing_mode::HORIZONTAL_TB,
         parent_writing_mode: crate::css::css_enums::writing_mode::HORIZONTAL_TB,
         is_svg_element: false,
+        has_svg_css_box: false,
         parent_display: FfiDisplay::block(),
         is_wbr_element: false,
         disallow_display_contents: false,

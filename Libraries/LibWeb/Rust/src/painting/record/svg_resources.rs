@@ -17,7 +17,7 @@ use crate::painting::record::order_tree::ProducerKind;
 use crate::painting::record::trace::{Action, Observer, Operation};
 use crate::painting::record::{PaintPhase, PaintRecorder};
 use crate::painting::visual_context::build::{
-    BoxFacts, compute_svg_viewport_transform_data, svg_viewport_transform_of,
+    BoxFacts, compute_svg_viewport_transform_data, foreign_object_content_transform_data, svg_viewport_transform_of,
 };
 use crate::painting::visual_context::node_values::border_radii_data;
 use crate::painting::visual_context::{ClipData, EffectNodeData, EffectNodeIndex, MaskData, MaskLayerOrigin};
@@ -799,6 +799,13 @@ impl<O: Observer> PaintRecorder<'_, O> {
             descendants_to_enclosing_space = multiply_affine(
                 descendants_to_enclosing_space,
                 affine_of_matrix(viewport_transform_data.matrix),
+            );
+        } else if let Some(content_transform) =
+            foreign_object_content_transform_data(self.source, svg_box, self.inputs.device_pixels_per_css_pixel)
+        {
+            descendants_to_enclosing_space = multiply_affine(
+                descendants_to_enclosing_space,
+                affine_of_matrix(content_transform.matrix),
             );
         }
         self.recorder

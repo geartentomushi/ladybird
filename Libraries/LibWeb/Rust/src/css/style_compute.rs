@@ -3140,7 +3140,7 @@ struct DriveZoom {
     parent_effective_zoom: f64,
     zoom: f64,
     root_effective_zoom: f64,
-    /// FIXME: Zoom SVG content as a whole, instead of leaving the lengths of SVG elements unzoomed.
+    /// SVG user-space lengths stay unzoomed; its viewport transform applies zoom to them.
     applies_to_lengths: bool,
 }
 
@@ -3471,6 +3471,19 @@ pub(crate) unsafe fn drive_property_computation(
             };
             cascaded_property_id = store.property_with_higher_priority(property_id, counterpart_property_id);
         }
+
+        zoom.applies_to_lengths = !environment.box_type_input.is_svg_element
+            || (environment.box_type_input.has_svg_css_box
+                && matches!(
+                    inherited_property_id,
+                    prop::WIDTH
+                        | prop::HEIGHT
+                        | prop::MIN_WIDTH
+                        | prop::MAX_WIDTH
+                        | prop::MIN_HEIGHT
+                        | prop::MAX_HEIGHT
+                        | prop::TRANSFORM
+                ));
 
         let mut value: Option<&RetainedStyleValueData> = None;
         let mut source_slot = -1;
@@ -6366,6 +6379,7 @@ unsafe fn create_document_style_record(
             writing_mode: crate::css::css_enums::writing_mode::HORIZONTAL_TB,
             parent_writing_mode: crate::css::css_enums::writing_mode::HORIZONTAL_TB,
             is_svg_element: false,
+            has_svg_css_box: false,
             parent_display: FfiDisplay::block(),
             is_wbr_element: false,
             disallow_display_contents: false,
