@@ -8,6 +8,7 @@ use crate::css::css_pixels::{CssPixelRect, CssPixels};
 use crate::layout::inline_content::InlineBoxPieceRecord;
 use crate::layout::node_data::{NodeFlag, NodeKind, NodeSlotId};
 use crate::layout::node_facts::{self, NodeShape};
+use crate::painting::inline_box_geometry::interrupting_child_fragment_index;
 use crate::painting::node_painting;
 use crate::painting::paint_read::{PaintRead, PaintRow};
 use crate::painting::paintable_geometry;
@@ -188,10 +189,20 @@ fn interrupting_block(
         }
         ancestor = arena.node(ancestor)?.parent();
     }
-    let border_box_rect = paintable_geometry::absolute_border_box_rect(arena, fragment.layout_node);
+    let is_column_line = paintable_geometry::committed_multicol_layout_data(arena, line_root)
+        .is_some_and(|data| data.column_offset_for_line(piece.line_index).is_some());
+    let child_fragment = interrupting_child_fragment_index(
+        arena,
+        &root_side,
+        fragment.layout_node,
+        piece.line_index,
+        is_column_line,
+    )?;
+    let border_box_rect =
+        paintable_geometry::absolute_fragment_border_box_rect(arena, fragment.layout_node, child_fragment);
     // NOTE: For an in-flow box, the insets are its relative offset, and zero unless it's relatively positioned.
     let relative_offset = paintable_geometry::committed_inset(arena, fragment.layout_node);
-    let margin = paintable_geometry::committed_margin(arena, fragment.layout_node);
+    let margin = paintable_geometry::committed_fragment_margin(arena, fragment.layout_node, child_fragment);
     let line_root_content_size = paintable_geometry::committed_content_size(arena, line_root);
     Some(InterruptingBlock {
         border_box_rect,

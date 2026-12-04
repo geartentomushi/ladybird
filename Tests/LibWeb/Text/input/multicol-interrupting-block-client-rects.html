@@ -1,0 +1,14 @@
+<!DOCTYPE html>
+<script src="include.js"></script>
+<style>
+    body { margin: 0; font: 10px/16px SerenitySans; }
+    #columns { columns: 2; width: 210px; height: 40px; column-gap: 10px; column-fill: auto; }
+    #block { display: block; height: 50px; margin: 3px 0 5px; }
+</style>
+<div id="columns"><span id="inline">A<span id="block"></span></span></div>
+<script>
+    test(() => {
+        for (const rect of Array.from(document.getElementById("inline").getClientRects()).slice(1))
+            println(`${rect.x},${rect.y} ${rect.width}x${rect.height}`);
+    });
+</script>

@@ -79,6 +79,7 @@ pub(crate) enum TextOverflowOrigin {
 /// What a line its block container interrupted for a block-level box keeps of the box, as the layout of the box left it.
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) struct BlockLevelBoxOnLine {
+    pub(crate) can_break_inside: bool,
     /// The offset of the content box of the box in its containing block.
     pub(crate) content_offset: FfiCssPixelPoint,
     /// The sizes and box sides of the box.

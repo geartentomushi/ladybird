@@ -1,0 +1,17 @@
+<!DOCTYPE html>
+<script src="include.js"></script>
+<style>
+    body { margin: 0; }
+    #columns { columns: 2; width: 210px; height: 40px; column-gap: 10px; column-fill: auto; }
+    .block { display: block; height: 30px; break-inside: avoid; }
+    .float { float: left; width: 20px; height: 10px; }
+</style>
+<div id="columns"><span><span class="block"><span><span id="first" class="float"></span></span></span><span class="block"><span><span id="second" class="float"></span></span></span></span></div>
+<script>
+    test(() => {
+        for (const id of ["first", "second"]) {
+            for (const rect of document.getElementById(id).getClientRects())
+                println(`${id}: ${rect.x},${rect.y} ${rect.width}x${rect.height}`);
+        }
+    });
+</script>

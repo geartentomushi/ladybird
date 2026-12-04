@@ -31,6 +31,43 @@ fn interrupting_block_for_piece<'a>(
     })
 }
 
+pub(crate) fn interrupting_child_fragment_index(
+    arena: &impl GeometryRead,
+    side: &CommittedSideData,
+    child_node: NodeSlotId,
+    line_index: u32,
+    is_column_line: bool,
+) -> Option<usize> {
+    let child = arena.committed_side_data(child_node);
+    if child.box_fragments().is_empty() {
+        return Some(0);
+    }
+    let line = side.lines().get(line_index as usize)?;
+    let is_first = child.containing_block_fragment == line.box_fragment
+        && arena.with_committed_fragment_link(child_node, |link| {
+            link.is_some_and(|link| link.placement.containing_line_box_index() == Some(line_index))
+        });
+    if is_first {
+        return Some(0);
+    }
+    let child_line_index = if is_column_line {
+        line_index
+    } else {
+        line_index
+            - side
+                .lines()
+                .partition_point(|line_box| line_box.box_fragment < line.box_fragment) as u32
+    };
+    child
+        .box_fragments()
+        .iter()
+        .position(|fragment| {
+            fragment.containing_block_fragment == line.box_fragment
+                && fragment.link.placement.containing_line_box_index() == Some(child_line_index)
+        })
+        .map(|index| index + 1)
+}
+
 /// The anonymous block fragments between the inline's ordinary line pieces.
 pub(crate) fn for_each_interrupting_block_rect(
     arena: &impl GeometryRead,
@@ -41,19 +78,43 @@ pub(crate) fn for_each_interrupting_block_rect(
 ) {
     let mut run = None;
     let mut root_fragment = None;
+    let multicol = paintable_geometry::committed_multicol_layout_data(arena, root);
     for &index in side.inline_box_piece_indices(inline) {
         let piece = &side.inline_box_pieces()[index as usize];
         if let Some(fragment) = interrupting_block_for_piece(arena, side, piece) {
             let line = &side.lines()[piece.line_index as usize];
-            if root_fragment != Some(line.box_fragment) {
+            let column_inline_offset = multicol
+                .as_ref()
+                .and_then(|data| data.column_offset_for_line(piece.line_index));
+            let fragmentainer = (line.box_fragment, column_inline_offset);
+            if root_fragment != Some(fragmentainer) {
                 if let Some(rect) = run.take() {
                     visit(rect);
                 }
-                root_fragment = Some(line.box_fragment);
+                root_fragment = Some(fragmentainer);
             }
-            let mut rect = paintable_geometry::first_fragment_border_box_rect(arena, fragment.layout_node);
-            let root_rect = paintable_geometry::absolute_fragment_rect(arena, root, line.box_fragment as usize);
+            let Some(child_fragment) = interrupting_child_fragment_index(
+                arena,
+                side,
+                fragment.layout_node,
+                piece.line_index,
+                column_inline_offset.is_some(),
+            ) else {
+                continue;
+            };
+            let mut rect =
+                paintable_geometry::absolute_fragment_border_box_rect(arena, fragment.layout_node, child_fragment);
+            let mut root_rect = paintable_geometry::absolute_fragment_rect(arena, root, line.box_fragment as usize);
             let frame = Frame::of(line.writing_mode);
+            if let (Some(offset), Some(multicol)) = (column_inline_offset, &multicol) {
+                if frame.is_physical() {
+                    root_rect.x += offset;
+                    root_rect.width = multicol.geometry.inline_size;
+                } else {
+                    root_rect.y += offset;
+                    root_rect.height = multicol.geometry.inline_size;
+                }
+            }
             // The placeholder starts at the block fragment before the inline's relative offset is applied.
             let (fragment_x, fragment_y) = fragment.offset();
             if frame.is_physical() {

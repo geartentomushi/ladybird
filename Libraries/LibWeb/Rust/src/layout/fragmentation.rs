@@ -163,14 +163,30 @@ pub(crate) struct ColumnRow {
 pub(crate) struct MulticolLayoutData {
     pub(crate) geometry: ColumnGeometry,
     pub(crate) rows: Vec<ColumnRow>,
+    pub(crate) line_column_offsets: Vec<(u32, CssPixels)>,
+}
+
+impl MulticolLayoutData {
+    pub(crate) fn column_offset_for_line(&self, line_index: u32) -> Option<CssPixels> {
+        let index = self
+            .line_column_offsets
+            .partition_point(|&(first_line, _)| first_line <= line_index);
+        index.checked_sub(1).map(|index| self.line_column_offsets[index].1)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum BlockResume {
-    BeforeChild { child: Node, after_forced_break: bool },
+    BeforeChild {
+        child: Node,
+        after_forced_break: bool,
+    },
     InsideChild(Rc<BlockBreakToken>),
     AfterChildren,
-    AtLine(LinePosition),
+    AtLine {
+        position: LinePosition,
+        child: Option<Rc<BlockBreakToken>>,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -199,7 +215,7 @@ impl BlockResume {
         match self {
             BlockResume::BeforeChild { child, .. } => Some(*child),
             BlockResume::InsideChild(token) => Some(token.node),
-            BlockResume::AfterChildren | BlockResume::AtLine(_) => None,
+            BlockResume::AfterChildren | BlockResume::AtLine { .. } => None,
         }
     }
 }
@@ -209,7 +225,8 @@ impl BlockBreakToken {
         match &self.resume {
             BlockResume::BeforeChild { after_forced_break, .. } => *after_forced_break,
             BlockResume::InsideChild(token) => token.follows_forced_break(),
-            BlockResume::AfterChildren | BlockResume::AtLine(_) => false,
+            BlockResume::AtLine { child, .. } => child.as_ref().is_some_and(|token| token.follows_forced_break()),
+            BlockResume::AfterChildren => false,
         }
     }
 }
@@ -218,6 +235,7 @@ impl BlockBreakToken {
 pub(crate) struct LineRootFragmentation {
     pub(crate) block_size: Option<CssPixels>,
     pub(crate) resume: Option<LinePosition>,
+    pub(crate) interrupting_child: Option<Rc<BlockBreakToken>>,
     pub(crate) deferred_floats: Vec<Node>,
     pub(crate) fragmentainer_had_content: bool,
     pub(crate) break_before_is_avoided: bool,

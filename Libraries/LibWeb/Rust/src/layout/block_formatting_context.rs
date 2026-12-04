@@ -66,6 +66,7 @@ struct BlockLevelBoxOutcome {
     /// A rendered legend, which its fieldset places once it knows the fieldset's block-start border. Boxed, as the
     /// outcome of every block-level box carries it through deeply nested layout.
     deferred_legend: Option<Box<DeferredLegend>>,
+    deferred_interruption: Option<Box<DeferredInterruption>>,
 }
 
 /// A rendered legend laid out in its fieldset's flow, which the fieldset places later: where the flow would put the
@@ -74,6 +75,38 @@ struct DeferredLegend {
     flow_position: geometry::LogicalOffset,
     placed_child: formatting_context::PlacedChild,
     fragment_arrival: Option<fragment_tree::RunRootFragment>,
+}
+
+pub(crate) struct DeferredInterruption {
+    pub(crate) node: Node,
+    line: used_values::LineBoxFragmentCoordinate,
+    position: FfiCssPixelPoint,
+    placed_child: formatting_context::PlacedChild,
+    fragment_arrival: Option<fragment_tree::RunRootFragment>,
+}
+
+impl DeferredInterruption {
+    pub(crate) fn finish(self, run: &FormattingContextRun<'_>, keep: bool) {
+        if keep {
+            formatting_context::place_child(
+                run,
+                self.node,
+                self.placed_child,
+                self.position,
+                Some(self.line),
+                self.fragment_arrival,
+            );
+        } else if let Some(fragments) = run.fragments {
+            fragments.discard_unplaced_subtree(self.node, None);
+        }
+    }
+}
+
+pub(crate) struct InterruptionOutcome {
+    pub(crate) line_index: usize,
+    pub(crate) collapses_through: bool,
+    pub(crate) continuation: Option<std::rc::Rc<fragmentation::BlockBreakToken>>,
+    pub(crate) placement: Option<Box<DeferredInterruption>>,
 }
 
 impl BlockLevelBoxOutcome {
@@ -111,6 +144,7 @@ struct BrokenInside {
 #[derive(Clone, Copy)]
 pub(crate) struct InterruptedInlineContent {
     line: Option<used_values::LineBoxFragmentCoordinate>,
+    defer_placement: bool,
     offset_from_relatively_positioned_inline_ancestors: FfiCssPixelPoint,
 }
 
@@ -198,6 +232,7 @@ struct LaidOutBlockLevelBox {
     /// See [`BlockLevelBoxOutcome::collapsed_margin_after_clearance`].
     collapsed_margin_after_clearance: Option<CssPixels>,
     deferred_legend: Option<Box<DeferredLegend>>,
+    deferred_interruption: Option<Box<DeferredInterruption>>,
 }
 
 impl LaidOutBlockLevelBox {
@@ -214,6 +249,7 @@ impl LaidOutBlockLevelBox {
             margin_box_block_end: None,
             collapsed_margin_after_clearance: None,
             deferred_legend: None,
+            deferred_interruption: None,
         }
     }
 }
@@ -4931,6 +4967,7 @@ impl<'pass> BlockFormattingContext<'pass> {
             margin_box_block_end: laid_out.margin_box_block_end,
             collapsed_margin_after_clearance: laid_out.collapsed_margin_after_clearance,
             deferred_legend: laid_out.deferred_legend,
+            deferred_interruption: laid_out.deferred_interruption,
         };
         if self.keeps_column_box_layouts() && !self.facts(node).is_floating() {
             self.note_column_content_block_end(
@@ -5084,23 +5121,31 @@ impl<'pass> BlockFormattingContext<'pass> {
             });
         }
 
-        if let Some(placed_child) = self.place_child_if_its_layout_ahead_stands(
-            sized_child,
-            block_container,
-            containing_block_position_in_root,
-            fragment_facts,
-        ) {
+        let defers_placement = interrupted_inline_content.is_some_and(|content| content.defer_placement);
+        if !defers_placement
+            && let Some(placed_child) = self.place_child_if_its_layout_ahead_stands(
+                sized_child,
+                block_container,
+                containing_block_position_in_root,
+                fragment_facts,
+            )
+        {
             return Some(placed_child);
         }
-        let mut in_flow_reuse = match self.probe_in_flow_reuse(
-            node,
-            block_container.node,
-            block_container_inline_size,
-            input.clone(),
-            containing_line_box_fragment,
-            containing_block_position_in_root,
-            continuation.is_some(),
-        ) {
+        let reuse = if defers_placement {
+            InFlowReuse::Ineligible
+        } else {
+            self.probe_in_flow_reuse(
+                node,
+                block_container.node,
+                block_container_inline_size,
+                input.clone(),
+                containing_line_box_fragment,
+                containing_block_position_in_root,
+                continuation.is_some(),
+            )
+        };
+        let mut in_flow_reuse = match reuse {
             InFlowReuse::Hit { entry, fragment } => {
                 let in_open_top_margin_group = self.margin_state().has_open_top_margin_group();
                 let reused = self.reuse_in_flow_child(
@@ -5603,7 +5648,6 @@ impl<'pass> BlockFormattingContext<'pass> {
             if is_in_flow_candidate {
                 self.discard_block_start_margin_of_next_child.set(
                     discards_block_start_margin
-                        && !facts.children_are_inline()
                         && self.cells_laid_out_here(sized_child).border_top() == CssPixels::default()
                         && self.cells_laid_out_here(sized_child).padding_top() == CssPixels::default(),
                 );
@@ -5913,7 +5957,22 @@ impl<'pass> BlockFormattingContext<'pass> {
                 self.facts(node).has_quirky_block_end_margin(),
             ));
         let mut deferred_legend = None;
+        let mut deferred_interruption = None;
         let mut placed = match pending_position {
+            Some(position)
+                if let Some(interruption) = interrupted_inline_content
+                    && interruption.defer_placement
+                    && let Some(line) = interruption.line =>
+            {
+                deferred_interruption = Some(Box::new(DeferredInterruption {
+                    node,
+                    line,
+                    position,
+                    placed_child,
+                    fragment_arrival: fragment_arrival_of_child_with_own_formatting_context,
+                }));
+                None
+            }
             Some(position) => formatting_context::place_child(
                 &self.run,
                 node,
@@ -5994,6 +6053,7 @@ impl<'pass> BlockFormattingContext<'pass> {
             margin_box_block_end: Some(margin_box_block_end),
             collapsed_margin_after_clearance: margins_after_clearance.map(CollapsedMargins::collapsed_margin),
             deferred_legend,
+            deferred_interruption,
         }
     }
 
@@ -7295,7 +7355,7 @@ impl<'pass> BlockFormattingContext<'pass> {
                 debug_assert_eq!(*resume_child, child);
                 state.resume = None;
             }
-            Some(fragmentation::BlockResume::AfterChildren | fragmentation::BlockResume::AtLine(_)) => {
+            Some(fragmentation::BlockResume::AfterChildren | fragmentation::BlockResume::AtLine { .. }) => {
                 return FragmentationStep::Stop;
             }
             Some(fragmentation::BlockResume::InsideChild(token)) => {
@@ -7405,9 +7465,9 @@ impl<'pass> BlockFormattingContext<'pass> {
             let block_end = content_block_end + outcome.border_box_bottom();
             if fragmentainer.exceeds(block_end) {
                 fragmentainer.note_space_shortage(block_end);
-                if state.fragmentainer_had_content_before_child
-                    && (!is_breakable || fragmentainer.exceeds(content_block_end))
-                {
+                // The box finished its contents. If only its block-end decoration overflows, there is no valid
+                // break between that decoration and the contents; prefer a break before the box to overflow.
+                if state.fragmentainer_had_content_before_child {
                     let earlier_break = state
                         .last_child_allowing_break_before
                         .filter(|_| break_before_is_avoided);
@@ -7595,14 +7655,17 @@ impl<'pass> BlockFormattingContext<'pass> {
                 .borrow_mut()
                 .take_if(|token| token.node == line_root)
         };
-        let resume = match incoming.as_deref().map(|token| &token.resume) {
-            Some(fragmentation::BlockResume::AtLine(position)) => Some(*position),
-            Some(fragmentation::BlockResume::AfterChildren) => Some(fragmentation::LinePosition::AFTER_LAST_LINE),
-            _ => None,
+        let (resume, interrupting_child) = match incoming.as_deref().map(|token| &token.resume) {
+            Some(fragmentation::BlockResume::AtLine { position, child }) => (Some(*position), child.clone()),
+            Some(fragmentation::BlockResume::AfterChildren) => {
+                (Some(fragmentation::LinePosition::AFTER_LAST_LINE), None)
+            }
+            _ => (None, None),
         };
         Some(fragmentation::LineRootFragmentation {
             block_size: fragmentainer.block_size,
             resume,
+            interrupting_child,
             deferred_floats: incoming
                 .as_ref()
                 .map_or_else(Vec::new, |token| token.deferred_floats.clone()),
@@ -7613,14 +7676,16 @@ impl<'pass> BlockFormattingContext<'pass> {
 
     pub(crate) fn note_line_for_fragmentation(
         &self,
-        line_block_size: CssPixels,
+        unbreakable_block_size: Option<CssPixels>,
         line_block_end_in_root: CssPixels,
         is_kept: bool,
     ) {
         let Some(fragmentainer) = self.run.fragmentainer.as_ref() else {
             return;
         };
-        fragmentainer.note_unbreakable_block_size(line_block_size);
+        if let Some(block_size) = unbreakable_block_size {
+            fragmentainer.note_unbreakable_block_size(block_size);
+        }
         if fragmentainer.exceeds(line_block_end_in_root) {
             fragmentainer.note_space_shortage(line_block_end_in_root);
         }
@@ -7677,6 +7742,13 @@ impl<'pass> BlockFormattingContext<'pass> {
         }
     }
 
+    pub(crate) fn is_early_break_target(&self, node: Node) -> bool {
+        self.run
+            .fragmentainer
+            .as_ref()
+            .is_some_and(|fragmentainer| fragmentainer.early_break_before == Some(node))
+    }
+
     /// Stops the fragmentainer before the line of `line_root` that starts at `line_start`. The break token of a line
     /// root other than the root is returned, for the layout of the line root to break it with.
     #[must_use]
@@ -7685,12 +7757,16 @@ impl<'pass> BlockFormattingContext<'pass> {
         line_root: Node,
         line_start: fragmentation::LinePosition,
         deferred_floats: Vec<Node>,
+        interrupting_child: Option<std::rc::Rc<fragmentation::BlockBreakToken>>,
     ) -> Option<std::rc::Rc<fragmentation::BlockBreakToken>> {
         let fragmentainer = self.run.fragmentainer.as_ref()?;
         let token = std::rc::Rc::new(fragmentation::BlockBreakToken {
             node: line_root,
             consumed_block_size: CssPixels::default(),
-            resume: fragmentation::BlockResume::AtLine(line_start),
+            resume: fragmentation::BlockResume::AtLine {
+                position: line_start,
+                child: interrupting_child,
+            },
             deferred_floats,
         });
         if line_root == self.run.box_ {
@@ -7807,6 +7883,7 @@ impl<'pass> BlockFormattingContext<'pass> {
         let mut baselines = formatting_context::DerivedBaselines::default();
         let mut root_line_count = 0;
         let mut root_line_data_of_columns = Vec::new();
+        let mut line_column_offsets = Vec::new();
         let mut rows = Vec::new();
         let mut row_block_offset = CssPixels::default();
         let mut incoming = None;
@@ -7868,6 +7945,9 @@ impl<'pass> BlockFormattingContext<'pass> {
                     consumed_block_size
                 });
                 if let Some(line_data) = root_line_data {
+                    if !line_data.lines.is_empty() {
+                        line_column_offsets.push((root_line_count as u32, origin.x));
+                    }
                     root_line_count += line_data.lines.len();
                     root_line_data_of_columns.push((line_data, origin));
                 }
@@ -7942,6 +8022,7 @@ impl<'pass> BlockFormattingContext<'pass> {
             .set(Some(std::sync::Arc::new(fragmentation::MulticolLayoutData {
                 geometry,
                 rows,
+                line_column_offsets,
             })));
         self.multicol_automatic_content_block_size.set(Some(row_block_offset));
         self.record_derived_baselines_of_root_box(baselines);
@@ -8538,8 +8619,7 @@ impl<'pass> BlockFormattingContext<'pass> {
         }
     }
 
-    /// Lays out `node`, a block-level box that interrupts the lines of `containing_block`, and returns whether margins
-    /// collapse through it.
+    /// Lays out a block-level box that interrupts the lines of `containing_block`.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn layout_interrupting_block_inside_inline_context(
         &self,
@@ -8551,7 +8631,10 @@ impl<'pass> BlockFormattingContext<'pass> {
         line_builder: &mut line_builder::LineBuilder<'_, '_>,
         is_after_clamp_point: bool,
         offset_from_relatively_positioned_inline_ancestors: FfiCssPixelPoint,
-    ) -> bool {
+        fragments_lines: bool,
+        resumes_before_block: bool,
+        continuation: Option<std::rc::Rc<fragmentation::BlockBreakToken>>,
+    ) -> InterruptionOutcome {
         let line_index = line_builder.line_index_for_block_level_box();
         // NB: The outside marker line goes to the first line box in the contents of its list item. A line before this
         // block holding content is past that; otherwise the block's own contents may hold it.
@@ -8566,7 +8649,20 @@ impl<'pass> BlockFormattingContext<'pass> {
         if is_after_clamp_point {
             self.laying_out_invisible_line_clamp_content.set(true);
         }
-        let break_mode_outside = self.break_mode.replace(BreakMode::NoBreaks);
+        let break_mode_outside = self.break_mode.get();
+        if fragments_lines {
+            self.pending_continuation_token.replace(continuation);
+            if resumes_before_block {
+                self.margin_state_mut().reset();
+                self.discard_block_start_margin_of_next_child.set(true);
+            }
+            if line_box_precedes_block {
+                self.discard_block_start_margin_of_next_child.set(false);
+                self.fragmentainer_has_content.set(true);
+            }
+        } else {
+            self.break_mode.set(BreakMode::NoBreaks);
+        }
         let outcome = self.layout_block_level_box(
             run,
             node,
@@ -8577,6 +8673,7 @@ impl<'pass> BlockFormattingContext<'pass> {
                 line: (!is_after_clamp_point).then_some(used_values::LineBoxFragmentCoordinate {
                     line_box_index: line_index,
                 }),
+                defer_placement: fragments_lines,
                 offset_from_relatively_positioned_inline_ancestors,
             }),
         );
@@ -8609,6 +8706,8 @@ impl<'pass> BlockFormattingContext<'pass> {
             block_bottom,
             block_end_margin,
             line_box::BlockLevelBoxOnLine {
+                can_break_inside: outcome.can_break_inside
+                    && !fragmentation::avoids_column_break_inside(self.style(node).break_inside()),
                 content_offset: outcome.content_offset,
                 cells: outcome.cells,
                 baselines: formatting_context::baselines_of_block_level_box_on_line(
@@ -8620,7 +8719,12 @@ impl<'pass> BlockFormattingContext<'pass> {
                 ),
             },
         );
-        outcome.collapses_through
+        InterruptionOutcome {
+            line_index,
+            collapses_through: outcome.collapses_through,
+            continuation: outcome.broken_inside.map(|broken| broken.token),
+            placement: outcome.deferred_interruption,
+        }
     }
 
     /// Resolves the block size of a float that has no run of its own, sized at the inline size its block formatting
@@ -8994,9 +9098,24 @@ impl<'pass> BlockFormattingContext<'pass> {
         true
     }
 
-    pub(crate) fn retain_inline_floats(&self, first: usize, kept: &HashSet<Node>) {
+    pub(crate) fn retain_inline_floats(&self, first: usize, kept: &HashSet<Node>, kept_interruptions: &HashSet<Node>) {
         let mut floats = self.take_floating_boxes_from(first);
-        floats.retain(|float| kept.contains(&float.box_));
+        floats.retain(|float| {
+            if kept.contains(&float.box_) {
+                return true;
+            }
+            let mut node = float.box_;
+            while !node.is_invalid() && !kept_interruptions.is_empty() {
+                if kept_interruptions.contains(&node) {
+                    return true;
+                }
+                if node == self.run.box_ {
+                    break;
+                }
+                node = self.run.pass.parent(node);
+            }
+            false
+        });
         self.append_floating_boxes(floats);
     }
 
