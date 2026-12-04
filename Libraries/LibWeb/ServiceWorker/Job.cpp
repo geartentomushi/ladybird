@@ -593,6 +593,59 @@ static GC::Ref<Fetch::Infrastructure::FetchController> fetch_job_script(Job cons
     return fetch_controller;
 }
 
+static void check_classic_imports(GC::Ref<Job> job, GC::Ref<UpdateAlgorithmState> state, GC::Ref<HTML::Script> script, HTML::OnFetchScriptComplete on_complete)
+{
+    auto const* newest_worker = state->newest_worker();
+    Vector<URL::URL> urls;
+    for (auto const& resource : newest_worker->registration_snapshot->script_resources) {
+        if (resource.request_url != job->script_url && !urls.contains_slow(resource.request_url))
+            urls.append(resource.request_url);
+    }
+    if (urls.is_empty()) {
+        on_complete->function()(script);
+        return;
+    }
+
+    auto& realm = job->client->realm();
+    bool const bypass_cache = job->update_via_cache == ServiceWorkerUpdateViaCache::None || job->force_cache_bypass || state->registration().is_stale();
+    auto complete_one = GC::create_function<void()>(realm.heap(), GC::captures(urls.size(), script, on_complete), [](size_t& remaining, auto& script, auto& on_complete) {
+        if (--remaining == 0)
+            on_complete->function()(script);
+    });
+    for (auto const& url : urls) {
+        auto request = Fetch::Infrastructure::Request::create();
+        request->set_url(url);
+        request->set_client(job->client->address());
+        request->set_destination(Fetch::Infrastructure::Request::Destination::Script);
+        request->set_parser_metadata(Fetch::Infrastructure::Request::ParserMetadata::NotParserInserted);
+        request->set_use_url_credentials(true);
+        request->set_service_workers_mode(Fetch::Infrastructure::Request::ServiceWorkersMode::None);
+        if (bypass_cache)
+            request->set_cache_mode(HTTP::CacheMode::NoCache);
+
+        auto consume_body = ScriptFetchConsumeBody::create(GC::create_function<Fetch::Infrastructure::FetchAlgorithms::ProcessResponseConsumeBodyFunction::FunctionType>(realm.heap(), GC::captures(state, url, complete_one), [](auto& state, auto& url, auto& complete_one, GC::Ref<Fetch::Infrastructure::ResponseView> response, Fetch::Infrastructure::FetchAlgorithms::BodyBytes body) {
+            auto unfiltered = response->unsafe_response();
+            if (unfiltered->cache_state() != Fetch::Infrastructure::Response::CacheState::Local)
+                state->registration().set_last_update_check_time(MonotonicTime::now());
+            auto mime_type = Fetch::Infrastructure::extract_mime_type(unfiltered->header_list());
+            if (auto* bytes = body.template get_pointer<Core::ImmutableBytes>(); bytes && Fetch::Infrastructure::is_ok_status(unfiltered->status()) && mime_type.has_value() && mime_type->is_javascript()) {
+                auto const& installed = state->newest_worker()->registration_snapshot->script_resources;
+                if (!installed.contains([&](auto const& resource) { return resource.request_url == url && resource.body.span() == bytes->bytes(); }))
+                    state->set_has_updated_resources(true);
+                state->updated_resource_map().append({
+                    .request_url = url,
+                    .response_urls = unfiltered->url_list(),
+                    .headers = unfiltered->header_list()->headers(),
+                    .body = MUST(ByteBuffer::copy(bytes->bytes())),
+                    .opaque = response->is_cors_cross_origin(),
+                });
+            }
+            complete_one->function()();
+        }));
+        (void)fetch_job_script(*job, *request, Fetch::Infrastructure::FetchAlgorithms::Input { Fetch::Engine::BodyIntent::ConsumeForCallback }, consume_body);
+    }
+}
+
 // https://w3c.github.io/ServiceWorker/#update-algorithm
 static void update(JS::VM& vm, GC::Ref<Job> job)
 {
@@ -800,32 +853,6 @@ static void update(JS::VM& vm, GC::Ref<Job> job)
                 state->set_has_updated_resources(true);
             }
 
-            // 21. If hasUpdatedResources is false and newestWorker’s classic scripts imported flag is set, then:
-            if (!state->has_updated_resources()) {
-                VERIFY(newest_worker);
-                if (newest_worker->classic_scripts_imported) {
-                    // 1. For each importUrl → storedResponse of newestWorker’s script resource map:
-                    if (false) {
-                        // FIXME: 1. If importUrl is url, then continue.
-                        // FIXME: 2. Let importRequest be a new request whose url is importUrl, client is job’s client, destination is "script", parser metadata
-                        //    is "not parser-inserted", and whose use-URL-credentials flag is set.
-                        // FIXME: 3. Set importRequest’s cache mode to "no-cache" if any of the following are true:
-                        //     * registration’s update via cache mode is "none".
-                        //     * job’s force bypass cache flag is set.
-                        //     * registration is stale.
-                        // FIXME: 4. Let fetchedResponse be the result of fetching importRequest.
-                        // FIXME: 5. Set updatedResourceMap[importRequest’s url] to fetchedResponse.
-                        // FIXME: 6. Set fetchedResponse to fetchedResponse’s unsafe response.
-                        // FIXME: 7. If fetchedResponse’s cache state is not "local", set registration’s last update check time to the current time.
-                        // FIXME: 8. If fetchedResponse is a bad import script response, continue.
-                        // NOTE: Bad responses for importScripts() are ignored for the purpose of the byte-to-byte check. Only good responses for the incumbent worker
-                        //       and good responses for the potential update worker are considered. See issue #1374 for some rationale
-                        // FIXME: 9. If fetchedResponse’s body is not byte-for-byte identical with storedResponse’s unsafe response’s body, set hasUpdatedResources to true.
-                        // NOTE: The control does not break the loop in this step to continue with all the imported scripts to populate the cache.
-                    }
-                }
-            }
-
             // 22. Asynchronously complete these steps with response.
             process_response_completion_result->value = WebIDL::ExceptionOr<void> {};
         });
@@ -952,7 +979,14 @@ static void update(JS::VM& vm, GC::Ref<Job> job)
         // 1. Fetch a classic worker script given job’s serialized script url, job’s client, "serviceworker", and the to-be-created environment settings object for this service worker.
         // FIXME: Credentials mode
         // FIXME: Use a 'stub' service worker ESO as the fetch "environment"
-        (void)HTML::fetch_classic_worker_script(job->script_url, GC::Ref { *job->client }, Fetch::Infrastructure::Request::Destination::ServiceWorker, *job->client, perform_the_fetch_hook, on_fetch_complete);
+        (void)HTML::fetch_classic_worker_script(job->script_url, GC::Ref { *job->client }, Fetch::Infrastructure::Request::Destination::ServiceWorker, *job->client, perform_the_fetch_hook,
+            HTML::create_on_fetch_script_complete(job->heap(), GC::captures(job, state, on_fetch_complete), [](auto& job, auto& state, auto& on_fetch_complete, GC::Ptr<HTML::Script> script) {
+                if (script && !state->has_updated_resources()) {
+                    check_classic_imports(job, state, *script, on_fetch_complete);
+                    return;
+                }
+                on_fetch_complete->function()(script);
+            }));
         break;
     case WorkerType::Module:
         // 2. Fetch a module worker script graph given job’s serialized script url, job’s client, "serviceworker", "omit", and the to-be-created environment settings object for this service worker.

@@ -9,10 +9,10 @@
             worker.postMessage(null, [port2]);
             return await message;
         }
-        for (const type of ["classic", "module"]) {
+        for (const [label, type] of [["classic", "classic"], ["module", "module"], ["classic import", "classic"]]) {
             const workerURL = server.getStaticURL("Text/input/ServiceWorker/service-worker-update-script-bytes.py") +
-                `?token=${crypto.randomUUID()}&type=${type}`;
-            const scope = `/${type}/`;
+                `?token=${crypto.randomUUID()}&type=${encodeURIComponent(label)}`;
+            const scope = `/update-script-bytes-${uniqueID()}/`;
             const options = { type, scope: server.echoURL(scope) };
             const pageURL = await server.createEcho("GET", scope + "page.html", {
                 status: 200,
@@ -32,14 +32,14 @@
             try {
                 await waitForCondition(() => registration.active?.state === "activated");
                 const original = registration.active;
-                println(`${type}: initial reply ${await reply(original)}`);
+                println(`${label}: initial reply ${await reply(original)}`);
                 frames.push(await navigate());
                 await navigator.serviceWorker.register(workerURL, options);
-                println(`${type}: identical bytes kept worker ${registration.active === original && !registration.installing && !registration.waiting}`);
+                println(`${label}: identical bytes kept worker ${registration.active === original && !registration.installing && !registration.waiting}`);
                 await fetch(workerURL + "&change");
                 frames.push(await navigate());
                 const activated = await waitForCondition(() => registration.active !== original && registration.active?.state === "activated", 200, 20);
-                println(`${type}: updated reply ${activated ? await reply(registration.active) : "timed out"}`);
+                println(`${label}: updated reply ${activated ? await reply(registration.active) : "timed out"}`);
             } finally {
                 frames.forEach(frame => frame.remove());
                 await registration.unregister();

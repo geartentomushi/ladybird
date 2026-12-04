@@ -16,6 +16,8 @@ def main(request, response):
         stash.put(token, version)
     if request.GET.first(b"type") == b"module" and b"dependency" not in request.GET:
         return b'import "./service-worker-update-script-bytes.py?token=' + token + b'&type=module&dependency";'
+    if request.GET.first(b"type") == b"classic import" and b"dependency" not in request.GET:
+        return b'importScripts("./service-worker-update-script-bytes.py?token=' + token + b'&type=classic%20import&dependency");'
     return (
         b"self.oninstall = event => event.waitUntil(self.skipWaiting());"
         b"self.onmessage = event => event.ports[0].postMessage(%d);" % version

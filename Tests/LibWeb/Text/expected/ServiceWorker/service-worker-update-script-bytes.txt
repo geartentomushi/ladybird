@@ -4,3 +4,6 @@ classic: updated reply 2
 module: initial reply 1
 module: identical bytes kept worker true
 module: updated reply 2
+classic import: initial reply 1
+classic import: identical bytes kept worker true
+classic import: updated reply 2
