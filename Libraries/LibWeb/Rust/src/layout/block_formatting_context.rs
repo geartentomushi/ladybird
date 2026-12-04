@@ -9098,13 +9098,23 @@ impl<'pass> BlockFormattingContext<'pass> {
         true
     }
 
-    pub(crate) fn retain_inline_floats(&self, first: usize, kept: &HashSet<Node>, kept_interruptions: &[Node]) {
+    pub(crate) fn retain_inline_floats(&self, first: usize, kept: &HashSet<Node>, kept_interruptions: &HashSet<Node>) {
         let mut floats = self.take_floating_boxes_from(first);
         floats.retain(|float| {
-            kept.contains(&float.box_)
-                || kept_interruptions
-                    .iter()
-                    .any(|&node| self.is_ancestor_of(node, float.box_))
+            if kept.contains(&float.box_) {
+                return true;
+            }
+            let mut node = float.box_;
+            while !node.is_invalid() && !kept_interruptions.is_empty() {
+                if kept_interruptions.contains(&node) {
+                    return true;
+                }
+                if node == self.run.box_ {
+                    break;
+                }
+                node = self.run.pass.parent(node);
+            }
+            false
         });
         self.append_floating_boxes(floats);
     }

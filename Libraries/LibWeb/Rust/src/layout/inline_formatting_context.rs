@@ -4436,11 +4436,11 @@ impl<'context> InlineFormattingContext<'context> {
         }
         if lines_are_fragmented {
             let kept_line_count = self.line_data().line_boxes.len();
-            let mut kept_interruptions = Vec::new();
+            let mut kept_interruptions = HashSet::default();
             for (line_index, placement) in interrupting_blocks {
                 let kept = line_index < kept_line_count;
                 if kept {
-                    kept_interruptions.push(placement.node);
+                    kept_interruptions.insert(placement.node);
                 }
                 placement.finish(self.run, kept);
             }
