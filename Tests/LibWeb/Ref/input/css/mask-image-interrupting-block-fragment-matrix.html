@@ -20,6 +20,7 @@ for (const [setting, children] of [
     ["columns short", '<span class="first"></span><span class="second"></span>'],
     ["columns", '<span class="first"></span><span class="second"></span>'],
     ["columns", '<span class="first"></span>'],
+    ["columns short", '<span class="first"></span><br><span class="second"></span>'],
 ]) {
     for (const mask of ["top", "bottom", "right", "percent"])
         document.body.insertAdjacentHTML("beforeend", `<div class="cell"><div class="${setting}"><span class="${mask}">${children}</span></div></div>`);

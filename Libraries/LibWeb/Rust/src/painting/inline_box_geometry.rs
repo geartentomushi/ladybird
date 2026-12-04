@@ -79,9 +79,22 @@ pub(crate) fn for_each_interrupting_block_rect(
     let mut run = None;
     let mut root_fragment = None;
     let mut continues_previous_band = false;
+    let mut previous_line_index = None;
     let multicol = paintable_geometry::committed_multicol_layout_data(arena, root);
     for &index in side.inline_box_piece_indices(inline) {
         let piece = &side.inline_box_pieces()[index as usize];
+        let line_index = piece.line_index as usize;
+        if let Some(previous) = previous_line_index
+            && side.lines()[previous..line_index]
+                .iter()
+                .any(|line| line.forced_break.is_some())
+        {
+            if let Some(rect) = run.take() {
+                visit(rect, continues_previous_band);
+            }
+            continues_previous_band = false;
+        }
+        previous_line_index = Some(line_index);
         if let Some(fragment) = interrupting_block_for_piece(arena, side, piece) {
             let line = &side.lines()[piece.line_index as usize];
             let column_inline_offset = multicol

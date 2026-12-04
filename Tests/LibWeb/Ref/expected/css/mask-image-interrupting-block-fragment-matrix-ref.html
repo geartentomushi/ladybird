@@ -28,6 +28,11 @@ const cells = [
     [[110, 3, 100, 7]],
     [[94, 16, 6, 19]],
     [[0, 0, 100, 10]],
+    // Fragmented blocks separated by a line break: top, bottom, right, percentage.
+    [[0, 0, 100, 5], [110, 30, 100, 5, 1]],
+    [[110, 3, 100, 7], [220, 3, 100, 7, 1]],
+    [[94, 16, 6, 19], [204, 31, 6, 9, 1], [314, 0, 6, 10, 1]],
+    [[0, 0, 100, 10], [110, 30, 100, 4, 1]],
 ];
 for (const rectangles of cells) {
     const cell = document.createElement("div");
