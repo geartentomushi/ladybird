@@ -4,8 +4,6 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
-use std::collections::HashMap;
-
 use crate::painting::paint_read::{GeometryRead, PaintRead};
 use crate::painting::record::trace::Observer;
 
@@ -106,21 +104,29 @@ pub(crate) fn paint_mask_layers<O: Observer>(recorder: &mut PaintRecorder<'_, O>
         };
         paint_piece_mask(recorder, rect, radii, edges, piece_rect);
     }
-    let mut bands = smallvec::SmallVec::<[(Option<NodeSlotId>, CssPixelRect); 1]>::new();
-    let mut positioning_areas = HashMap::<NodeSlotId, CssPixelRect>::new();
-    for_each_interrupting_block_rect(source, root, &side, paintable, slice, |child, rect| {
-        bands.push((child, rect));
-        if let Some(child) = child {
-            positioning_areas
-                .entry(child)
-                .and_modify(|area| area.unite(rect))
-                .or_insert(rect);
+    let mut bands = smallvec::SmallVec::<[CssPixelRect; 1]>::new();
+    let paint_band_group = |recorder: &mut PaintRecorder<'_, O>, bands: &mut smallvec::SmallVec<[CssPixelRect; 1]>| {
+        let Some(positioning_area) = bands.iter().copied().reduce(|mut area, rect| {
+            area.unite(rect);
+            area
+        }) else {
+            return;
+        };
+        for band in bands.drain(..) {
+            paint_piece_mask(recorder, positioning_area, Default::default(), Default::default(), band);
         }
+    };
+    for_each_interrupting_block_rect(source, root, &side, paintable, |rect, continues_previous_band| {
+        if !slice {
+            paint_piece_mask(recorder, rect, Default::default(), Default::default(), rect);
+            return;
+        }
+        if !continues_previous_band {
+            paint_band_group(recorder, &mut bands);
+        }
+        bands.push(rect);
     });
-    for (child, band) in bands {
-        let positioning_area = child.map_or(band, |child| positioning_areas[&child]);
-        paint_piece_mask(recorder, positioning_area, Default::default(), Default::default(), band);
-    }
+    paint_band_group(recorder, &mut bands);
 }
 
 pub(crate) fn paint<O: Observer>(recorder: &mut PaintRecorder<'_, O>, paintable: NodeSlotId, phase: PaintPhase) {
