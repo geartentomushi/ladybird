@@ -3682,7 +3682,9 @@ pub(crate) unsafe fn drive_property_computation(
                         phase == LONGHAND_DRIVE_PHASE_FONT,
                     )
                 };
-                if !zoom.applies_to_lengths && let Some(bases) = svg_viewport_unit_bases {
+                if !zoom.applies_to_lengths
+                    && let Some(bases) = svg_viewport_unit_bases
+                {
                     bases.apply_to(&mut zoomed_length_resolution_context);
                 }
                 if font_scale != 1.0 {
