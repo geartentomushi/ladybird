@@ -174,6 +174,24 @@
                     document.body.appendChild(imageAfterObject);
                 });
                 results.push("img after object: " + imageAfterObject.naturalWidth + "x" + imageAfterObject.naturalHeight);
+                const preloadedImageURL = "${objectImageURL}?preload";
+                const preload = document.createElement("link");
+                preload.rel = "preload";
+                preload.as = "image";
+                preload.href = preloadedImageURL;
+                const preloadEvent = await new Promise(resolve => {
+                    preload.onload = preload.onerror = event => resolve(event.type);
+                    document.head.appendChild(preload);
+                });
+                results.push("image preload: " + preloadEvent);
+                const preloadedObject = document.createElement("object");
+                preloadedObject.type = "image/png";
+                preloadedObject.data = preloadedImageURL;
+                const preloadedObjectEvent = await new Promise(resolve => {
+                    preloadedObject.onload = preloadedObject.onerror = event => resolve(event.type);
+                    document.body.appendChild(preloadedObject);
+                });
+                results.push("object after image preload: " + preloadedObjectEvent + " " + preloadedObject.offsetWidth + "x" + preloadedObject.offsetHeight);
                 const passthrough = await fetch("${passthroughURL}");
                 results.push(\`no respondWith(): \${passthrough.status} "\${await passthrough.text()}"\`);
                 parent.postMessage(results, "*");

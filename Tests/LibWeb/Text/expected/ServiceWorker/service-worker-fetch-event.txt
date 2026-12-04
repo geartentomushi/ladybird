@@ -23,4 +23,6 @@ opaque image from respondWith(): 7x3
 object image: load
 raster object image: load 1x1
 img after object: 2x2
+image preload: load
+object after image preload: load 1x1
 no respondWith(): 200 "from the network"

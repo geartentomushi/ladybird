@@ -352,8 +352,10 @@ GC::Ref<Infrastructure::FetchController> fetch(JS::Realm& realm, Infrastructure:
 
     // 11. If all of the following conditions are true:
     if (
+        // AD-HOC: Document preloads can be served by a service worker.
+        request.service_workers_mode() == Infrastructure::Request::ServiceWorkersMode::All
         // - request’s URL’s scheme is an HTTP(S) scheme
-        Infrastructure::is_http_or_https_scheme(request.url().scheme())
+        && Infrastructure::is_http_or_https_scheme(request.url().scheme())
         // - request’s mode is "same-origin", "cors", or "no-cors"
         && (request.mode() == Infrastructure::Request::Mode::SameOrigin || request.mode() == Infrastructure::Request::Mode::CORS || request.mode() == Infrastructure::Request::Mode::NoCORS)
         // - request’s client is not null, and request’s client’s global object is a Window object
