@@ -518,6 +518,9 @@ WebIDL::ExceptionOr<GC::Ref<Document>> Document::create_and_initialize(Type type
     if (browsing_context->active_document()->is_initial_about_blank()
         && browsing_context->active_document()->origin().is_same_origin_domain(navigation_params.origin)) {
         window = browsing_context->active_window();
+        // INTEROP: Use the loaded document's creation URL for service worker scope matching.
+        if (creation_url->scheme().is_one_of("http"sv, "https"sv))
+            HTML::relevant_settings_object(*window).creation_url = *creation_url;
     }
     // 7. Otherwise:
     else {

@@ -8,6 +8,7 @@
 #include <AK/NeverDestroyed.h>
 #include <LibGC/Heap.h>
 #include <LibJS/Runtime/Array.h>
+#include <LibJS/Runtime/Promise.h>
 #include <LibJS/Runtime/Realm.h>
 #include <LibWeb/Bindings/Wrappable.h>
 #include <LibWeb/Bindings/WrapperWorld.h>
@@ -130,17 +131,17 @@ GC::Ref<WebIDL::Promise> ServiceWorkerContainer::ready()
     auto& cache = ready_promise_cache_for(*this);
 
     // 1. If this’s ready promise is null, then set this’s ready promise to a new promise.
-    if (auto ready_promise = cache.get(wrapper_world))
-        return *ready_promise;
-
-    auto ready_promise = WebIDL::create_promise_for(m_service_worker_client);
-    cache.set(wrapper_world, ready_promise);
+    auto ready_promise = cache.get(wrapper_world);
+    if (!ready_promise) {
+        ready_promise = WebIDL::create_promise_for(m_service_worker_client);
+        cache.set(wrapper_world, ready_promise);
+    }
 
     // 2. Let readyPromise be this’s ready promise.
-    start_ready_promise_steps(ready_promise);
+    start_ready_promise_steps(*ready_promise);
 
     // 4. Return readyPromise.
-    return ready_promise;
+    return *ready_promise;
 }
 
 // https://w3c.github.io/ServiceWorker/#navigator-service-worker-register
@@ -367,6 +368,9 @@ void ServiceWorkerContainer::start_register(JS::Realm& realm, Optional<URL::URL>
 void ServiceWorkerContainer::start_ready_promise_steps(GC::Ref<WebIDL::Promise> ready_promise)
 {
     // 3. If readyPromise is pending, run the following substeps in parallel:
+    if (as<JS::Promise>(*ready_promise->promise()).state() != JS::Promise::State::Pending)
+        return;
+
     Platform::EventLoopPlugin::the().deferred_invoke(GC::create_function(GC::Heap::the(), GC::captures(*this, ready_promise), [](auto& self, auto& ready_promise) {
         // 1. Let client be this’s service worker client.
         auto client = self.m_service_worker_client;
