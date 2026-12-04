@@ -11,5 +11,6 @@ narrow: 45, 10
 tiny-margin: 80.75, 4908.078125
 large-margin: 91.5, 48.828125
 both-margin: 91.25, 49.109375
+block-clipped: 80.75, 49.0625
 near-cancel: 0, 10000.015625
 near-cancel-inside: 2863.453125, 4725.875

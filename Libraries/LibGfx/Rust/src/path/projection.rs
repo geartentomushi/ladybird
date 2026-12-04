@@ -456,7 +456,10 @@ impl PathProjection {
                 });
             },
         );
-        (!edges.is_empty()).then_some(edges)
+        edges
+            .iter()
+            .any(|edge| edge.piece.first.y != edge.piece.last.y)
+            .then_some(edges)
     }
 
     fn index_piece_ranges(pieces: &mut [Piece]) {
@@ -746,19 +749,26 @@ mod tests {
         path.line_to(FloatPoint { x: 0.0, y: 100.0 });
         path.close();
         let clip = [0.0, 160.0];
-        let block_clip = [0.0, 140.0];
         for margin in [0.0, 1.0 / 64.0, 8.0] {
             let projection = PathProjection::with_margin(&path, WindingRule::Nonzero, 0.0, 140.0, margin).unwrap();
-            let edges = projection
-                .sliding_edges(clip, block_clip, block_clip, 1.0, true)
-                .unwrap();
-            for i in 0..(140 * 64) {
-                let start = f64::from(i) / 64.0;
-                let outer = edges.iter().filter_map(|edge| edge.at(start)).max_by(f64::total_cmp);
-                let expected = projection
-                    .inline_edges(clip[0], clip[1], start, start + 1.0)
-                    .map(|(_, right)| right);
-                assert_eq!(outer, expected, "start={start}, margin={margin}");
+            for block_clip in [[0.0, 140.0], [20.0, 75.0]] {
+                let edges = projection
+                    .sliding_edges(clip, block_clip, [0.0, 140.0], 1.0, true)
+                    .unwrap();
+                for i in 0..(140 * 64) {
+                    let start = f64::from(i) / 64.0;
+                    let outer = edges.iter().filter_map(|edge| edge.at(start)).max_by(f64::total_cmp);
+                    let clipped_start = start.max(block_clip[0]);
+                    let clipped_end = (start + 1.0).min(block_clip[1]);
+                    let expected = (clipped_start < clipped_end)
+                        .then(|| projection.inline_edges(clip[0], clip[1], clipped_start, clipped_end))
+                        .flatten()
+                        .map(|(_, right)| right);
+                    assert_eq!(
+                        outer, expected,
+                        "start={start}, margin={margin}, block_clip={block_clip:?}"
+                    );
+                }
             }
         }
     }
