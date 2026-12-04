@@ -1,7 +1,9 @@
 <!DOCTYPE html>
 <script src="../include.js"></script>
 <style>
-    #explicit::before { content: "x"; line-height: 10px; }
+    #explicit::before { content: "x"; font-size: 8px; line-height: 10px; }
+    #explicit::after { content: "y"; }
+    #explicit::backdrop { zoom: 2; width: 20px; }
 </style>
 <div style="zoom: 2; line-height: 10px">
     <svg style="width: 5lh; height: 20px"><text id="child">x</text></svg>
@@ -14,6 +16,10 @@
             println(`${svg.getBoundingClientRect().width}: ${getComputedStyle(svg).lineHeight}`);
         println(getComputedStyle(document.getElementById("child")).lineHeight);
         println(getComputedStyle(document.getElementById("hidden")).lineHeight);
-        println(getComputedStyle(document.getElementById("explicit"), "::before").lineHeight);
+        const explicit = document.getElementById("explicit");
+        println(getComputedStyle(explicit, "::before").lineHeight);
+        println(getComputedStyle(explicit, "::before").fontSize);
+        println(getComputedStyle(explicit, "::after").lineHeight);
+        println(getComputedStyle(explicit, "::backdrop").width);
     });
 </script>

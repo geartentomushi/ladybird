@@ -2873,7 +2873,6 @@ const PSEUDO_ELEMENT_ADJUSTMENT_FACTS: u32 = {
         | fact::IS_MATHML_MTABLE
         | fact::IS_MATHML_MTR
         | fact::IS_MATHML_MTD
-        | fact::IS_SVG_ELEMENT
         | fact::IS_TH
         | fact::HAS_ANIMATIONS
 };

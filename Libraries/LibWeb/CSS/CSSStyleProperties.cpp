@@ -738,7 +738,8 @@ Optional<StyleProperty> CSSStyleProperties::get_direct_property(PropertyNameAndI
         if (!maybe_layout_node.has_value())
             return {};
         auto* layout_node = *maybe_layout_node;
-        bool const line_height_uses_svg_user_units = property_id == PropertyID::LineHeight && abstract_element.element().is_svg_element();
+        bool const line_height_uses_svg_user_units = property_id == PropertyID::LineHeight
+            && !abstract_element.pseudo_element().has_value() && abstract_element.element().is_svg_element();
 
         // FIXME: Somehow get custom properties if there's no layout node.
         if (property_name_and_id.is_custom_property()) {
