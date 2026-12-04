@@ -7,6 +7,7 @@
 #include <AK/HashMap.h>
 #include <AK/NeverDestroyed.h>
 #include <LibGC/Root.h>
+#include <LibGC/WeakInlines.h>
 #include <LibJS/Runtime/Error.h>
 #include <LibWeb/Fetch/Fetching/BodyStreamPullSource.h>
 #include <LibWeb/Fetch/Infrastructure/FetchController.h>
@@ -33,25 +34,50 @@ public:
 
     BodyStreamWakeToken allocate_token() { return BodyStreamWakeToken { m_next_token++ }; }
 
-    void arm(BodyStreamWakeToken token, BodyStreamPullSource& source)
+    void arm(BodyStreamWakeToken token, BodyStreamPullSource& source, bool keep_alive)
     {
-        m_armed_sources.ensure(token, [&] { return GC::make_root(source); });
+        m_armed_sources.ensure(token, [&] { return GC::Weak<BodyStreamPullSource> { source }; });
+        if (keep_alive)
+            m_rooted_sources.ensure(token, [&] { return GC::make_root(source); });
     }
-    void disarm(BodyStreamWakeToken token) { m_armed_sources.remove(token); }
-    void disarm_all() { m_armed_sources.clear(); }
+    void disarm(BodyStreamWakeToken token)
+    {
+        m_rooted_sources.remove(token);
+        m_armed_sources.remove(token);
+    }
+    void disarm_all()
+    {
+        m_rooted_sources.clear();
+        m_armed_sources.clear();
+    }
 
     void notify(BodyStreamWakeToken token, Engine::WakeTicket ticket)
     {
-        auto source = m_armed_sources.take(token);
+        auto source = m_armed_sources.get(token);
         if (!source.has_value())
             return;
-        if ((*source)->on_wake(ticket) == BodyStreamPullSource::WakeResult::StillAwaited)
-            m_armed_sources.set(token, source.release_value());
+        auto live_source = source->ptr();
+        if (!live_source) {
+            disarm(token);
+            return;
+        }
+        auto rooted_source = GC::make_root(*live_source);
+        switch (rooted_source->on_wake(ticket)) {
+        case BodyStreamPullSource::WakeResult::Consumed:
+            disarm(token);
+            break;
+        case BodyStreamPullSource::WakeResult::WatchingOnly:
+            m_rooted_sources.remove(token);
+            break;
+        case BodyStreamPullSource::WakeResult::StillAwaited:
+            break;
+        }
     }
 
 private:
     u64 m_next_token { 1 };
-    HashMap<BodyStreamWakeToken, GC::Root<BodyStreamPullSource>> m_armed_sources;
+    HashMap<BodyStreamWakeToken, GC::Weak<BodyStreamPullSource>> m_armed_sources;
+    HashMap<BodyStreamWakeToken, GC::Root<BodyStreamPullSource>> m_rooted_sources;
 };
 
 void disarm_all_body_stream_wakes()
@@ -77,16 +103,26 @@ void BodyStreamWakeSink::wake(Engine::WakeTicket ticket)
     });
 }
 
-BodyStreamPullSource::BodyStreamPullSource(JS::Realm& realm, GC::Ptr<Infrastructure::FetchController> fetch_controller, GC::Ref<Streams::ReadableStream> stream, NonnullRefPtr<Engine::FetchByteChannel> channel, BodyStreamWakeSink const& wake_sink)
+BodyStreamPullSource::BodyStreamPullSource(JS::Realm& realm, GC::Ptr<Infrastructure::FetchController> fetch_controller, GC::Ref<Streams::ReadableStream> stream, NonnullRefPtr<Engine::FetchByteChannel> channel, BodyStreamWakeSink const& wake_sink, bool is_service_worker_body)
     : m_realm(realm)
     , m_fetch_controller(fetch_controller)
     , m_stream(stream)
     , m_channel(move(channel))
     , m_registry_token(wake_sink.registry_token())
+    , m_is_service_worker_body(is_service_worker_body)
 {
 }
 
 BodyStreamPullSource::~BodyStreamPullSource() = default;
+
+void BodyStreamPullSource::finalize()
+{
+    if (m_is_service_worker_body) {
+        BodyStreamWakeRegistry::the().disarm(m_registry_token);
+        m_channel->cancel();
+    }
+    Base::finalize();
+}
 
 void BodyStreamPullSource::visit_edges(Visitor& visitor)
 {
@@ -183,7 +219,7 @@ void BodyStreamPullSource::on_resource_header_wake(Engine::WakeTicket ticket)
 
 Engine::WakeTicket BodyStreamPullSource::arm_waiter(Engine::FetchByteChannel::WakeOn wake_on)
 {
-    BodyStreamWakeRegistry::the().arm(m_registry_token, *this);
+    BodyStreamWakeRegistry::the().arm(m_registry_token, *this, !m_is_service_worker_body || !wake_on.has<Engine::FetchByteChannel::EndOnly>());
     return m_channel->arm_waiter(wake_on);
 }
 
@@ -203,9 +239,10 @@ BodyStreamPullSource::WakeResult BodyStreamPullSource::on_wake(Engine::WakeTicke
         on_resource_header_wake(ticket);
     }
 
-    // The source stays rooted while any of its waiters is still owed a wake.
-    if (m_end_ticket.has_value() || m_pull_ticket.has_value() || m_push_ticket.has_value() || m_resource_header_ticket.has_value())
+    if (m_pull_ticket.has_value() || m_push_ticket.has_value() || m_resource_header_ticket.has_value())
         return WakeResult::StillAwaited;
+    if (m_end_ticket.has_value())
+        return m_is_service_worker_body ? WakeResult::WatchingOnly : WakeResult::StillAwaited;
     return WakeResult::Consumed;
 }
 
@@ -372,9 +409,11 @@ GC::Ref<Infrastructure::Body> create_body_from_channel(JS::Realm& realm, GC::Ptr
 
     // 10. Let stream be a new ReadableStream.
     auto stream = Streams::ReadableStream::create(realm);
-    auto pull_source = GC::Heap::the().allocate<BodyStreamPullSource>(realm, fetch_controller, stream, move(channel), *wake_sink);
-    if (service_worker_pull_source)
+    auto pull_source = GC::Heap::the().allocate<BodyStreamPullSource>(realm, fetch_controller, stream, move(channel), *wake_sink, service_worker_pull_source != nullptr);
+    if (service_worker_pull_source) {
         *service_worker_pull_source = pull_source;
+        stream->retain_while_awaiting_reader_closed();
+    }
 
     // 11. Let pullAlgorithm be the following steps:
     auto pull_algorithm = GC::create_function(GC::Heap::the(), GC::captures(pull_source), [](GC::Ref<BodyStreamPullSource> pull_source) {

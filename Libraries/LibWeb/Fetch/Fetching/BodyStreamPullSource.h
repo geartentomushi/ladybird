@@ -48,7 +48,7 @@ class BodyStreamPullSource final : public JS::Cell {
     GC_DECLARE_ALLOCATOR(BodyStreamPullSource);
 
 public:
-    BodyStreamPullSource(JS::Realm&, GC::Ptr<Infrastructure::FetchController>, GC::Ref<Streams::ReadableStream>, NonnullRefPtr<Engine::FetchByteChannel>, BodyStreamWakeSink const&);
+    BodyStreamPullSource(JS::Realm&, GC::Ptr<Infrastructure::FetchController>, GC::Ref<Streams::ReadableStream>, NonnullRefPtr<Engine::FetchByteChannel>, BodyStreamWakeSink const&, bool is_service_worker_body);
     virtual ~BodyStreamPullSource() override;
 
     GC::Ref<WebIDL::Promise> pull();
@@ -56,6 +56,7 @@ public:
 
     enum class WakeResult : u8 {
         Consumed,
+        WatchingOnly,
         StillAwaited,
     };
     WakeResult on_wake(Engine::WakeTicket);
@@ -70,6 +71,7 @@ public:
 
 private:
     virtual void visit_edges(Visitor& visitor) override;
+    virtual void finalize() override;
 
     Engine::WakeTicket arm_waiter(Engine::FetchByteChannel::WakeOn);
     void on_pull_wake();
@@ -89,6 +91,7 @@ private:
     GC::Ref<Streams::ReadableStream> m_stream;
     NonnullRefPtr<Engine::FetchByteChannel> m_channel;
     BodyStreamWakeToken const m_registry_token { 0 };
+    bool const m_is_service_worker_body;
 
     GC::Ptr<WebIDL::Promise> m_pending_pull_promise;
     GC::Ptr<GC::Function<void()>> m_end_of_body_steps;

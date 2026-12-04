@@ -47,6 +47,20 @@
                             },
                         })));
                         break;
+                    case "?discard": {
+                        let onCancel;
+                        cancelled.set("discard", new Promise(resolve => onCancel = resolve));
+                        event.respondWith(new Response(new ReadableStream({
+                            start(controller) {
+                                controller.enqueue(new Uint8Array(2 * 1024 * 1024));
+                            },
+                            cancel: onCancel,
+                        })));
+                        break;
+                    }
+                    case "?check-discard":
+                        event.respondWith(cancelled.get("discard").then(() => new Response("worker observed discard")));
+                        break;
                     case "?cancel":
                     case "?abort": {
                         let onCancel;
@@ -94,15 +108,25 @@
                         results.push("invalid chunk: " + error.name);
                     }
 
-                    const failing = await fetch("?error-with-buffered-bytes");
-                    const failingReader = failing.body.getReader();
-                    const failure = failingReader.closed.then(() => "closed", error => error.name);
+                    const failedReaderClosed = (await fetch("?error-with-buffered-bytes")).body.getReader().closed;
                     await new Promise(resolve => setTimeout(resolve, 100));
+                    await internals.gcAsync();
                     await fetch("?fail");
                     results.push("unread body error: " + await Promise.race([
-                        failure,
+                        failedReaderClosed.then(() => "closed", error => error.name),
                         new Promise(resolve => setTimeout(() => resolve("pending"), 500)),
                     ]));
+
+                    await (async () => { await fetch("?discard"); })();
+                    for (let i = 0; i < 10; ++i) {
+                        await new Promise(resolve => setTimeout(resolve, 0));
+                        await internals.gcAsync();
+                    }
+                    const discarded = await Promise.race([
+                        fetch("?check-discard").then(response => response.text()),
+                        new Promise(resolve => setTimeout(() => resolve("worker did not observe discard"), 500)),
+                    ]);
+                    results.push(discarded);
 
                     const cancel = await fetch("?cancel");
                     await cancel.body.cancel();

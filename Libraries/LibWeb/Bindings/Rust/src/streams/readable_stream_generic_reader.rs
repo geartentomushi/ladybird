@@ -14,7 +14,7 @@ use libjs_rust::api::{Gc, Realm, Trace, Value, Vm};
 use crate::bindings::interface::{Ref, with_temporary_execution_context};
 use crate::bindings::promise::{
     WebIdlPromise, create_promise, create_rejected_promise, create_rejected_promise_from_exception,
-    create_resolved_promise, exception_value, mark_promise_as_handled, promise_realm, reject_promise,
+    create_resolved_promise, exception_value, mark_promise_as_handled, promise_realm, react_to_promise, reject_promise,
 };
 use crate::bindings::{CallContext, Exception, WebIdlResult};
 use crate::streams::readable_byte_stream_controller::ReadableByteStreamController;
@@ -133,7 +133,13 @@ pub(crate) fn readable_stream_reader_generic_initialize(
         // 3. If stream.[[state]] is "readable",
         ReadableStreamState::Readable => {
             // 1. Set reader.[[closedPromise]] to a new promise.
-            generic.set_closed_promise(create_promise(vm, cx.realm()));
+            let promise = create_promise(vm, cx.realm());
+            generic.set_closed_promise(promise);
+            if stream.retain_while_awaiting_reader_closed.get() {
+                // The promise can outlive the reader; its reactions keep the native body alive until settlement.
+                let settle = |_: &CallContext, _: Ref<ReadableStream>, _: Value| Ok(Value::UNDEFINED);
+                react_to_promise(vm, promise, stream, Some(settle), Some(settle));
+            }
         }
         // 4. Otherwise, if stream.[[state]] is "closed",
         ReadableStreamState::Closed => {

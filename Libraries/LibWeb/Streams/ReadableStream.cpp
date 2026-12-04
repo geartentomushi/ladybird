@@ -22,6 +22,7 @@ extern "C" {
 
 // Defined in Bindings/Rust/src/streams/exports.rs.
 void* web_rust_readable_stream_create(JSVM*, void* realm);
+void web_rust_readable_stream_retain_while_awaiting_reader_closed(void* stream);
 void web_rust_readable_stream_set_up_with_byte_reading_support(JSVM*, void* realm, void* stream, PullAlgorithm* pull_algorithm, CancelAlgorithm* cancel_algorithm, double high_water_mark);
 u8 web_rust_readable_stream_state(void* stream);
 bool web_rust_readable_stream_is_locked(void* stream);
@@ -87,6 +88,11 @@ void ReadableStream::set_up_with_byte_reading_support(JS::Realm& realm, GC::Ptr<
 bool ReadableStream::is_readable_byte_stream() const
 {
     return web_rust_readable_stream_is_readable_byte_stream(const_cast<ReadableStream*>(this));
+}
+
+void ReadableStream::retain_while_awaiting_reader_closed()
+{
+    web_rust_readable_stream_retain_while_awaiting_reader_closed(this);
 }
 
 bool ReadableStream::is_readable() const
