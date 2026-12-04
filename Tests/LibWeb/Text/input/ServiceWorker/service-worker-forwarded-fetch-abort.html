@@ -12,6 +12,7 @@
             body: `
                 const channel = new BroadcastChannel(${JSON.stringify(directory)});
                 let release;
+                let completedSignal;
                 self.addEventListener("fetch", event => {
                     const path = new URL(event.request.url).pathname;
                     if (path.endsWith("/forwarded")) {
@@ -40,6 +41,21 @@
                     } else if (path.endsWith("/release")) {
                         release();
                         event.respondWith(new Response());
+                    } else if (path.endsWith("/completed")) {
+                        completedSignal = event.request.signal;
+                        event.respondWith(new Response("completed"));
+                    } else if (path.endsWith("/in-flight")) {
+                        event.respondWith((async () => {
+                            try {
+                                await fetch(event.request);
+                                channel.postMessage("Forwarded fetch resolved");
+                            } catch (error) {
+                                channel.postMessage("In-flight forwarded fetch rejected: " + error.name);
+                            }
+                            return new Response();
+                        })());
+                    } else if (path.endsWith("/completed-state")) {
+                        event.respondWith(new Response(String(completedSignal.aborted)));
                     }
                 });
             `,
@@ -53,6 +69,13 @@
             status: 200,
             headers: html,
             body: "<!doctype html>",
+        });
+        const unblockToken = uniqueID();
+        const inFlightURL = await server.createEcho("GET", `${directory}/in-flight`, {
+            status: 200,
+            headers: html,
+            body: "from the network",
+            wait_for_unblock: unblockToken,
         });
         const scope = new URL(".", scriptURL).href;
         const registration = await navigator.serviceWorker.register(scriptURL, { scope });
@@ -87,6 +110,21 @@
         for (const line of await workerResult)
             println(line);
         println("Forwarded network requests: " + await (await fetch(server.recordedRequestCountURL(forwardedURL))).json());
+
+        const reusedController = new AbortController();
+        const options = { signal: reusedController.signal };
+        println("First fetch with reused controller: " + await (await iframe.contentWindow.fetch(new URL("completed", scope), options)).text());
+        const inFlightWorkerResult = nextMessage();
+        try {
+            const inFlightPageResult = iframe.contentWindow.fetch(inFlightURL, options).catch(error => error.name);
+            await server.waitForRequest(inFlightURL);
+            reusedController.abort();
+            println("In-flight page fetch rejected: " + await inFlightPageResult);
+            println(await inFlightWorkerResult);
+            println("Completed worker signal aborted: " + await (await iframe.contentWindow.fetch(new URL("completed-state", scope))).text());
+        } finally {
+            await fetch(`${server.baseURL}/unblock/${unblockToken}`);
+        }
 
         channel.close();
         iframe.remove();

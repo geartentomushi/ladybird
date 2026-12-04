@@ -4,3 +4,7 @@ Worker abort events: 1
 Worker abort reason: page canceled the request
 Forwarded fetch result: page canceled the request
 Forwarded network requests: 0
+First fetch with reused controller: completed
+In-flight page fetch rejected: AbortError
+In-flight forwarded fetch rejected: AbortError
+Completed worker signal aborted: false

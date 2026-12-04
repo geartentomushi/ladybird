@@ -213,6 +213,7 @@ void FetchController::did_end_fetch()
 {
     m_fetch_ended = true;
     m_awaited_end_of_body.clear();
+    m_service_worker_fetch_abort_signals.clear();
 
     VERIFY(m_started_fetch.has_value());
     if (auto* registry = m_registry.ptr())

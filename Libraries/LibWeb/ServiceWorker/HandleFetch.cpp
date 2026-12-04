@@ -83,29 +83,39 @@ void FetchEventAbortSignal::abort(Optional<HTML::IPCSerializationRecord> const& 
         m_target.release_value().post_abort(exchange(m_reason, {}));
 }
 
+static void signal_fetch_event_abort(DOM::AbortSignal& signal, ServiceWorkerGlobalScope& scope, Optional<IPC::MessageDataType> reason)
+{
+    auto& realm = scope.realm();
+    Optional<HTML::IPCSerializationRecord> record;
+    if (reason.has_value())
+        record = HTML::IPCSerializationRecord { reason.release_value() };
+    signal.signal_abort(Fetch::Infrastructure::deserialize_serialized_abort_reason(realm.global_object(), record), realm.global_object());
+}
+
 void FetchEventAbortSignal::follow(DOM::AbortSignal& signal, ServiceWorkerGlobalScope& scope)
 {
     static thread_local u64 next_token = 0;
     auto token = next_token++;
     auto step = GC::create_function(GC::Heap::the(), GC::captures(signal, scope), [](auto& signal, auto& scope, SerializedReason reason) {
         HTML::queue_global_task(HTML::Task::Source::Networking, scope.realm().global_object(), GC::create_function(GC::Heap::the(), GC::captures(signal, scope, move(reason)), [](auto& signal, auto& scope, auto& reason) {
-            auto& realm = scope.realm();
-            HTML::TemporaryExecutionContext context { realm, HTML::TemporaryExecutionContext::CallbacksEnabled::Yes };
-            Optional<HTML::IPCSerializationRecord> record;
-            if (reason.has_value())
-                record = HTML::IPCSerializationRecord { reason.release_value() };
-            signal.signal_abort(Fetch::Infrastructure::deserialize_serialized_abort_reason(realm.global_object(), record), realm.global_object());
+            HTML::TemporaryExecutionContext context { scope.realm(), HTML::TemporaryExecutionContext::CallbacksEnabled::Yes };
+            signal_fetch_event_abort(signal, scope, move(reason));
         }));
     });
     fetch_event_abort_steps().set(token, GC::make_root(step));
 
-    Target target { Core::EventLoop::current_weak(), token };
-    MutexLocker locker(m_mutex);
-    if (m_aborted) {
-        target.post_abort(exchange(m_reason, {}));
-        return;
+    SerializedReason reason;
+    {
+        MutexLocker locker(m_mutex);
+        if (!m_aborted) {
+            m_target = Target { Core::EventLoop::current_weak(), token };
+            return;
+        }
+        reason = exchange(m_reason, {});
     }
-    m_target = move(target);
+
+    fetch_event_abort_steps().remove(token);
+    signal_fetch_event_abort(signal, scope, move(reason));
 }
 
 // https://w3c.github.io/ServiceWorker/#handle-fetch
