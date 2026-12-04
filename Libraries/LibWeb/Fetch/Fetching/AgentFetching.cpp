@@ -204,8 +204,11 @@ static void select_service_worker_for_non_subresource_request(Infrastructure::Fe
             return;
     }
 
-    // 2. FIXME: If request is a navigation request and the navigation triggering it was initiated with a shift+reload
-    //           or equivalent, return null.
+    // 2. If request is a navigation request and the navigation triggering it was initiated with a shift+reload or
+    //    equivalent, return null.
+    // NB: Only a reload that bypasses the HTTP cache gives a navigation request the "reload" cache mode.
+    if (request.reload_navigation() && request.cache_mode() == HTTP::CacheMode::Reload)
+        return;
 
     // 4. Let storage key be the result of running obtain a storage key given reservedClient.
     // NB: reservedClient's origin is not known before the response. It is the origin of its creation URL, which is
