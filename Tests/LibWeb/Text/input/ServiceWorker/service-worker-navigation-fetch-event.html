@@ -38,6 +38,8 @@
                     event.respondWith(Response.redirect(new URL("target.html", url).href, 302));
                 if (url.pathname.endsWith("/fetched.html"))
                     event.respondWith(fetch(new Request(event.request.url, { mode: "same-origin", redirect: "manual" })));
+                if (url.pathname.endsWith("/forwarded.html"))
+                    event.respondWith(fetch(event.request));
                 if (url.pathname.endsWith("/other-file.html"))
                     event.respondWith(fetch("fetched.html"));
                 if (url.pathname.endsWith("/redirect-out.html"))
@@ -60,6 +62,8 @@
         const targetURL = new URL("target.html", scope).href;
         const redirectURL = await server.createEcho("GET", `${directory}/scope/redirect.html`, { status: 302, headers: { "Location": targetURL, "Cache-Control": "no-store" }, body: "" });
 
+        const forwardedURL = await server.createEcho("GET", `${directory}/scope/forwarded.html`, { status: 200, headers: html, body: reportingPage("forwarded by worker") });
+        const redirectToForwardedURL = await server.createEcho("GET", `${directory}/scope/redirect-to-forwarded.html`, { status: 302, headers: { "Location": forwardedURL, "Cache-Control": "no-store" }, body: "" });
         const networkRedirectOutURL = await server.createEcho("GET", `${directory}/scope/network-redirect-out.html`, { status: 302, headers: { "Location": outOfScopeURL, "Cache-Control": "no-store" }, body: "" });
         const noLocationURL = await server.createEcho("GET", `${directory}/scope/no-location.html`, { status: 302, headers: { ...html, "Cache-Control": "no-store" }, body: "redirect without a location" });
 
@@ -100,6 +104,7 @@
         println(await navigate(fetchedURL));
         println(await navigate(new URL("other-file.html", scope).href));
         println(await navigate(redirectURL));
+        println(await navigate(redirectToForwardedURL));
         println(await navigate(new URL("streamed-redirect.html", scope).href));
         const askWorker = () => new Promise(resolve => {
             navigator.serviceWorker.addEventListener("message", event => resolve(event.data), { once: true });
