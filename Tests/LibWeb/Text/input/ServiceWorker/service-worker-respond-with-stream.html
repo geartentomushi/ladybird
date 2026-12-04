@@ -121,16 +121,6 @@
                         results.push("invalid chunk: " + error.name);
                     }
 
-                    const failedReaderClosedChain = await (async () => {
-                        const reader = (await fetch("?error-with-buffered-bytes")).body.getReader();
-                        return { result: reader.closed.then(() => "closed", error => error.name).then(value => value) };
-                    })();
-                    await internals.gcAsync();
-                    await fetch("?fail");
-                    results.push("chained body error: " + await Promise.race([
-                        failedReaderClosedChain.result,
-                        new Promise(resolve => setTimeout(() => resolve("pending"), 500)),
-                    ]));
                     const failedReaderClosed = (await fetch("?error-with-buffered-bytes")).body.getReader().closed;
                     await new Promise(resolve => setTimeout(resolve, 100));
                     await internals.gcAsync();

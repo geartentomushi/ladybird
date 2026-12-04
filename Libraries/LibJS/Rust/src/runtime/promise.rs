@@ -16,7 +16,7 @@ use crate::gc::defer_gc::DeferGc;
 use crate::gc::gc_ref_cell::GcRefCell;
 use crate::gc::heap_function::create_heap_function;
 use crate::interpreter::vm::Vm;
-use crate::layout::cell::{CellHeader, Gc};
+use crate::layout::cell::Gc;
 use crate::layout::object::Object;
 use crate::layout::value::Value;
 use crate::runtime::abstract_operations::call_function_object;
@@ -256,8 +256,6 @@ pub struct Promise {
     fulfill_reactions: GcRefCell<Vec<Gc<PromiseReaction>>>, // [[PromiseFulfillReactions]]
     #[gc(owned = "only the mutator changes the reactions, and only the promise's destructor frees them")]
     reject_reactions: GcRefCell<Vec<Gc<PromiseReaction>>>, // [[PromiseRejectReactions]]
-    #[gc(owned = "only the mutator changes these dependencies")]
-    keep_alive_until_settled: GcRefCell<Vec<Gc<CellHeader>>>,
 }
 
 define_cell!(
@@ -272,7 +270,6 @@ impl ExternalMemorySize for Promise {
     fn external_memory_size(&self) -> usize {
         self.fulfill_reactions.borrow().capacity() * size_of::<Gc<PromiseReaction>>()
             + self.reject_reactions.borrow().capacity() * size_of::<Gc<PromiseReaction>>()
-            + self.keep_alive_until_settled.borrow().capacity() * size_of::<Gc<CellHeader>>()
     }
 }
 
@@ -313,18 +310,11 @@ impl Promise {
             result: Cell::new(Value::UNDEFINED),
             fulfill_reactions: GcRefCell::new(Vec::new()),
             reject_reactions: GcRefCell::new(Vec::new()),
-            keep_alive_until_settled: GcRefCell::new(Vec::new()),
         }
     }
 
     pub fn as_gc(&self) -> Gc<Promise> {
         Gc::from_ref(self)
-    }
-
-    pub fn keep_alive_until_settled(&self, vm: &Vm, object: Gc<CellHeader>) {
-        if !self.is_settled() {
-            self.keep_alive_until_settled.borrow_mut(vm).push(object);
-        }
     }
 
     pub fn state(&self) -> PromiseState {
@@ -548,7 +538,6 @@ impl Promise {
 
         // 6. Set promise.[[PromiseState]] to fulfilled.
         self.state.set(PromiseState::Fulfilled);
-        drop(self.keep_alive_until_settled.replace(Vec::new()));
 
         // 7. Perform TriggerPromiseReactions(reactions, value).
         self.trigger_reactions(vm);
@@ -577,7 +566,6 @@ impl Promise {
 
         // 6. Set promise.[[PromiseState]] to rejected.
         self.state.set(PromiseState::Rejected);
-        drop(self.keep_alive_until_settled.replace(Vec::new()));
 
         // 7. If promise.[[PromiseIsHandled]] is false, perform HostPromiseRejectionTracker(promise, "reject").
         if !self.is_handled.get() {
@@ -669,15 +657,6 @@ impl Promise {
         match self.state.get() {
             // 9. If promise.[[PromiseState]] is pending, then
             PromiseState::Pending => {
-                // A host-backed promise must remain live if only its reaction's result is reachable.
-                if !self.keep_alive_until_settled.borrow().is_empty()
-                    && let Some(result) =
-                        result_capability.and_then(|capability| capability.promise().downcast::<Promise>())
-                    && result != self.as_gc()
-                {
-                    result.keep_alive_until_settled(vm, self.as_gc().upcast());
-                }
-
                 // a. Append fulfillReaction as the last element of the List that is promise.[[PromiseFulfillReactions]].
                 let fulfill_reaction = create_fulfill_reaction();
                 self.fulfill_reactions.borrow_mut(vm).push(fulfill_reaction);
