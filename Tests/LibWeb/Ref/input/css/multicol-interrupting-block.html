@@ -1,0 +1,17 @@
+<!DOCTYPE html>
+<link rel="match" href="../../expected/css/multicol-interrupting-block-ref.html">
+<style>
+body { margin: 0; font: 10px/10px sans-serif; }
+.columns { columns: 2; column-gap: 10px; width: 210px; height: 40px; column-fill: auto; orphans: 1; widows: 1; }
+.balanced { height: auto; column-fill: balance; }
+.child { display: block; height: 50px; background: green; }
+.avoid { height: 35px; break-inside: avoid; }
+.float { float: left; width: 20px; height: 20px; background: blue; }
+.beside-float { margin-left: 20px; }
+.masked { mask-image: linear-gradient(black, black); }
+</style>
+<div class="columns"><span>Before<span class="child"></span>After</span></div>
+<div class="columns"><span class="masked"><span class="child"></span></span></div>
+<div class="columns"><span>Before<span class="child avoid"></span></span></div>
+<div class="columns"><div class="float"></div><span><span class="child beside-float"></span></span></div>
+<div class="columns balanced"><span><span class="child"></span></span></div>

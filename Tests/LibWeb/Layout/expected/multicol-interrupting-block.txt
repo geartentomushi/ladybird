@@ -1,0 +1,11 @@
+Viewport <#document> at [0,0] [0+0+0 800 0+0+0] [0+0+0 600 0+0+0] [BFC] children: not-inline
+  BlockContainer <html> at [0,0] [0+0+0 800 0+0+0] [0+0+0 30 0+0+0] [BFC] children: not-inline
+    BlockContainer <body> at [0,0] [0+0+0 800 0+0+0] [0+0+0 30 0+0+0] children: not-inline
+      BlockContainer <div.columns> at [0,0] [0+0+0 210 0+0+590] [0+0+0 30 0+0+0] [BFC] children: inline
+        InlineNode <span> at [0,0] [0+0+0 0 0+0+0] [0+0+0 0 0+0+0]
+          frag 0 from BlockContainer start: 0, length: 0, rect: [0,0 100x30] baseline: 0
+          frag 0 from BlockContainer start: 0, length: 0, rect: [110,0 100x20] baseline: 0
+          BlockContainer <span.child> at [0,0] [0+0+0 100 0+0+0] [0+0+0 30 0+0+0] fragment at [110,0] [100 20] children: not-inline
+
+SC for Viewport<#document> [0,0 800x600] (z-index: auto)
+ SC for BlockContainer<HTML> [0,0 800x30] (z-index: auto)

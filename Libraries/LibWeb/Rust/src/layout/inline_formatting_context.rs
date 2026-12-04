@@ -1699,6 +1699,7 @@ pub(crate) struct InlineFormattingContext<'context> {
     placed_atomic_inlines: RefCell<HashMap<Node, formatting_context::PlacedChild>>,
     /// The break token of the containing block, once the fragmentainer stops before one of its lines.
     fragmentainer_stop_token: RefCell<Option<std::rc::Rc<fragmentation::BlockBreakToken>>>,
+    interrupting_child_to_resume: RefCell<Option<std::rc::Rc<fragmentation::BlockBreakToken>>>,
     lines_are_unbreakable: Cell<bool>,
     fragments_lines: Cell<bool>,
     positioned_floats: RefCell<Vec<(usize, block_formatting_context::PositionedFloat)>>,
@@ -1751,6 +1752,7 @@ impl<'context> InlineFormattingContext<'context> {
             atomic_inline_fragment_arrivals: RefCell::new(HashMap::default()),
             placed_atomic_inlines: RefCell::new(HashMap::default()),
             fragmentainer_stop_token: RefCell::new(None),
+            interrupting_child_to_resume: RefCell::new(None),
             lines_are_unbreakable: Cell::new(false),
             fragments_lines: Cell::new(false),
             positioned_floats: RefCell::new(Vec::new()),
@@ -3348,6 +3350,8 @@ impl<'context> InlineFormattingContext<'context> {
         let mut state_at_clamp_point = None;
         let mut items_after_clamp_point = Vec::new();
         let mut stopped_at_line_limit = false;
+        let mut interrupting_blocks = Vec::new();
+        let mut interrupted_at = None;
         let mut needs_float_fitting = !float_fit_trial;
         loop {
             if float_fit_trial && line_builder.float_refit().is_some() {
@@ -3684,7 +3688,12 @@ impl<'context> InlineFormattingContext<'context> {
                         break;
                     }
                     let relative_insets = self.relative_insets_of_inline_ancestors(self.pass.parent(item.node));
-                    let collapses_through = self.parent.layout_interrupting_block_inside_inline_context(
+                    let fragments_lines = self.fragments_lines.get();
+                    let continuation = self
+                        .interrupting_child_to_resume
+                        .borrow_mut()
+                        .take_if(|token| token.node == item.node);
+                    let outcome = self.parent.layout_interrupting_block_inside_inline_context(
                         self.run,
                         item.node,
                         self.block_container,
@@ -3700,11 +3709,32 @@ impl<'context> InlineFormattingContext<'context> {
                         } else {
                             FfiCssPixelPoint::default()
                         },
+                        fragments_lines,
+                        continuation,
                     );
                     self.margins_collapse_through_interrupting_blocks
                         .borrow_mut()
-                        .insert(item.node, collapses_through);
+                        .insert(item.node, outcome.collapses_through);
                     line_builder.add_struts_of_inline_boxes_around(item.node, CssPixels::default());
+                    if fragments_lines {
+                        let position = fragmentation::LinePosition {
+                            item_index,
+                            offset_in_node: item.offset_in_node,
+                        };
+                        self.line_data_mut().line_boxes[outcome.line_index].start = position;
+                        if let Some(placement) = outcome.placement {
+                            interrupting_blocks.push((outcome.line_index, placement));
+                        }
+                        if let Some(continuation) = outcome.continuation {
+                            interrupted_at = Some((outcome.line_index, position, continuation));
+                            break;
+                        }
+                        let next_line = &mut self.line_data_mut().line_boxes[outcome.line_index + 1];
+                        next_line.start = fragmentation::LinePosition {
+                            item_index: item_index + 1,
+                            offset_in_node: 0,
+                        };
+                    }
                 }
                 inline_level_iterator::ItemType::AbsolutelyPositionedElement => {
                     if !self.facts(item.node).is_box() {
@@ -3928,7 +3958,8 @@ impl<'context> InlineFormattingContext<'context> {
                 }
             }
         }
-        if iterator.items().is_empty()
+        if interrupted_at.is_none()
+            && iterator.items().is_empty()
             && !line_limit
                 .as_ref()
                 .is_some_and(|limit| limit.clamp_probe_is_past_budget(self))
@@ -3956,6 +3987,8 @@ impl<'context> InlineFormattingContext<'context> {
             items_after_clamp_point,
             stopped_at_line_limit,
             consumed_item_nodes,
+            interrupting_blocks,
+            interrupted_at,
         }
     }
 
@@ -4033,13 +4066,12 @@ impl<'context> InlineFormattingContext<'context> {
         self.fragmented_inlines_in_pre_order = iterator.fragmented_inlines_in_pre_order(self);
         let fragmentation = self.parent.line_root_fragmentation(self.containing_block);
         let resume = fragmentation.as_ref().and_then(|fragmentation| fragmentation.resume);
-        self.fragments_lines.set(
-            fragmentation.is_some()
-                && !self.parent.has_line_clamp()
-                && iterator
-                    .items()
-                    .iter()
-                    .all(|item| item.type_ != inline_level_iterator::ItemType::BlockLevelBox),
+        self.fragments_lines
+            .set(fragmentation.is_some() && !self.parent.has_line_clamp());
+        self.interrupting_child_to_resume.replace(
+            fragmentation
+                .as_ref()
+                .and_then(|state| state.interrupting_child.clone()),
         );
         let optimizes_line_breaks = self.can_optimize_line_breaks(&iterator, fragmentation.as_ref());
         // NB: A reused first line box keeps the outside marker it was laid out with.
@@ -4087,7 +4119,10 @@ impl<'context> InlineFormattingContext<'context> {
                     && !item.is_collapsible_whitespace
             };
             match after.first() {
-                Some(item) if pending_resume_offset.is_some_and(|offset| offset > item.offset_in_node) => {
+                Some(item)
+                    if self.interrupting_child_to_resume.borrow().is_some()
+                        || pending_resume_offset.is_some_and(|offset| offset > item.offset_in_node) =>
+                {
                     self.fragmented_inline_ancestors(item.node)
                 }
                 _ if resume.is_some() => match (before.iter().rev().find(left_fragment), after.iter().find(has_node)) {
@@ -4191,6 +4226,8 @@ impl<'context> InlineFormattingContext<'context> {
             items_after_clamp_point,
             stopped_at_line_limit,
             consumed_item_nodes,
+            interrupting_blocks,
+            interrupted_at,
         } = self.break_items_into_lines(
             &mut iterator,
             &mut line_builder,
@@ -4332,13 +4369,24 @@ impl<'context> InlineFormattingContext<'context> {
         }
         let mut lines_are_fragmented = false;
         let mut kept_lines_end = None;
+        let mut interrupting_child = None;
         if let Some(fragmentation) = fragmentation {
             let breakable = self.fragments_lines.get();
             let dropped_atomic_inlines = if breakable {
                 lines_are_fragmented = true;
                 let (dropped_atomic_inlines, next_line_start) =
-                    self.keep_lines_of_fragmentainer(&fragmentation, stopped_at_line_limit);
+                    self.keep_lines_of_fragmentainer(&fragmentation, stopped_at_line_limit || interrupted_at.is_some());
                 kept_lines_end = next_line_start;
+                if let Some((line_index, position, continuation)) = interrupted_at
+                    && line_index < self.line_data().line_boxes.len()
+                {
+                    kept_lines_end = Some(position);
+                    self.inline_boxes_continued_in_next_fragment
+                        .replace(self.fragmented_inline_ancestors(continuation.node));
+                    interrupting_child = Some(continuation);
+                } else if kept_lines_end == fragmentation.resume {
+                    interrupting_child = fragmentation.interrupting_child;
+                }
                 dropped_atomic_inlines
             } else {
                 let lines_block_end_in_root = self.content_box_position_in_bfc_root().y
@@ -4353,16 +4401,17 @@ impl<'context> InlineFormattingContext<'context> {
                 self.lines_are_unbreakable.set(true);
                 Vec::new()
             };
-            let unconsumed_atomic_inlines: Vec<Node> = if stopped_at_line_limit && !shares_items {
-                iterator
-                    .items()
-                    .iter()
-                    .filter(|item| item.type_ == inline_level_iterator::ItemType::Element)
-                    .map(|item| item.node)
-                    .collect()
-            } else {
-                Vec::new()
-            };
+            let unconsumed_atomic_inlines: Vec<Node> =
+                if (stopped_at_line_limit || kept_lines_end.is_some()) && !shares_items {
+                    iterator
+                        .items()
+                        .iter()
+                        .filter(|item| item.type_ == inline_level_iterator::ItemType::Element)
+                        .map(|item| item.node)
+                        .collect()
+                } else {
+                    Vec::new()
+                };
             if self.run.fragments.is_some() {
                 for &node in &skipped_atomic_inlines {
                     self.discard_unplaced_atomic_inline(node);
@@ -4377,6 +4426,15 @@ impl<'context> InlineFormattingContext<'context> {
                 .note_unfragmented_line_root(self.containing_block, lines_block_end_in_root);
         }
         if lines_are_fragmented {
+            let kept_line_count = self.line_data().line_boxes.len();
+            let mut kept_interruptions = Vec::new();
+            for (line_index, placement) in interrupting_blocks {
+                let kept = line_index < kept_line_count;
+                if kept {
+                    kept_interruptions.push(placement.node);
+                }
+                placement.finish(self.run, kept);
+            }
             let stop = kept_lines_end.unwrap_or(fragmentation::LinePosition::AFTER_LAST_LINE);
             let positioned_floats = self.positioned_floats.take();
             let kept: HashSet<_> = positioned_floats
@@ -4384,7 +4442,8 @@ impl<'context> InlineFormattingContext<'context> {
                 .filter(|(index, _)| *index < stop.item_index)
                 .map(|(_, positioned)| positioned.laid_out_float.node)
                 .collect();
-            self.parent.retain_inline_floats(floating_box_count_before_lines, &kept);
+            self.parent
+                .retain_inline_floats(floating_box_count_before_lines, &kept, &kept_interruptions);
             for (index, positioned) in positioned_floats {
                 let node = positioned.laid_out_float.node;
                 if index < stop.item_index {
@@ -4409,9 +4468,9 @@ impl<'context> InlineFormattingContext<'context> {
                 .map(|(_, node)| node)
                 .collect();
             if kept_lines_end.is_some() || !deferred.is_empty() {
-                let stop_token = self
-                    .parent
-                    .break_line_root_before_line(self.containing_block, stop, deferred);
+                let stop_token =
+                    self.parent
+                        .break_line_root_before_line(self.containing_block, stop, deferred, interrupting_child);
                 self.fragmentainer_stop_token.replace(stop_token);
             }
         }
@@ -4749,10 +4808,11 @@ impl<'context> InlineFormattingContext<'context> {
         let root_block_offset = self.content_box_position_in_bfc_root().y;
         let mut stop = line_count;
         for index in 0..line_count {
-            let (block_start, block_end, is_empty) = {
+            let (unbreakable_block_size, block_end, is_empty) = {
                 let line = &self.line_data().line_boxes[index];
                 (
-                    root_block_offset + line.block_start,
+                    (!line.block_level_box.is_some_and(|block| block.can_break_inside))
+                        .then_some(line.block_end - line.block_start),
                     root_block_offset + line.block_end,
                     !line.counts_toward_widows_and_orphans(),
                 )
@@ -4765,7 +4825,7 @@ impl<'context> InlineFormattingContext<'context> {
                 .is_some_and(|block_size| block_end > block_size);
             if exceeds && index > 0 {
                 self.parent
-                    .note_line_for_fragmentation(block_end - block_start, block_end, false);
+                    .note_line_for_fragmentation(unbreakable_block_size, block_end, false);
                 stop = index;
                 break;
             }
@@ -4776,7 +4836,7 @@ impl<'context> InlineFormattingContext<'context> {
                 self.parent.note_overflowing_content();
             }
             self.parent
-                .note_line_for_fragmentation(block_end - block_start, block_end, true);
+                .note_line_for_fragmentation(unbreakable_block_size, block_end, true);
         }
         if stop < line_count {
             let content_lines: Vec<_> = self
@@ -4977,6 +5037,12 @@ struct BrokenLines<'builder, 'context> {
     items_after_clamp_point: Vec<(inline_level_iterator::ItemType, Node)>,
     stopped_at_line_limit: bool,
     consumed_item_nodes: Option<Vec<(usize, Node)>>,
+    interrupting_blocks: Vec<(usize, Box<super::block_formatting_context::DeferredInterruption>)>,
+    interrupted_at: Option<(
+        usize,
+        fragmentation::LinePosition,
+        std::rc::Rc<fragmentation::BlockBreakToken>,
+    )>,
 }
 
 struct LineBuildingState<'builder, 'context> {

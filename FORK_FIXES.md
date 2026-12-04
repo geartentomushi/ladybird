@@ -143,6 +143,11 @@ Status tags:
 - **Why it existed**: The inline's block-interruption placeholders were excluded from mask painting and their block geometry was absent from the mask bounds.
 - **Fix**: Include the interrupting blocks in the mask bounds and record coverage on their anonymous block fragments as well as the inline's ordinary line pieces. This does not change column continuation layout.
 
+### Continue blocks inside inlines across columns *(Active; PR pending)*
+- **Issue**: A block inside an inline overran its column instead of continuing in the next column, even without a mask.
+- **Why it existed**: Layout disallowed fragmentation in blocks that interrupted inline content, and its line break tokens could not resume a child block.
+- **Fix**: Carry an interrupted block's continuation with its inline item position once its line is kept. Resolve mask coverage from the child fragment in the same column.
+
 ### Trim trailing spaces across inline borders *(Active; PR pending)*
 - **Issue**: A collapsible space before an inline border could remain at the end of a line.
 - **Why it existed**: Edge-only fragments without a bidi position stopped the trailing-whitespace scan.
