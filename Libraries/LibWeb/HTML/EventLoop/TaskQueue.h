@@ -40,6 +40,7 @@ private:
     virtual void visit_edges(Visitor&) override;
 
     bool is_runnable_now(Task const&) const;
+    void remove(Task::Queue&, Task&);
     void remove_without_running(Task::Queue&, Task&);
     void run_discard_steps();
 
@@ -49,6 +50,7 @@ private:
     Task::Queue m_idle_tasks;
     GC::Ptr<HTML::Task const> m_last_added_task;
     Vector<GC::Ref<HTML::Task>> m_discarded_tasks;
+    size_t m_queued_posted_task_count { 0 };
     TaskID m_overtaken_task_id {};
     unsigned m_continuation_overtakes { 0 };
     bool m_discards_further_tasks { false };
