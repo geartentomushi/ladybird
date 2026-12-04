@@ -1,0 +1,14 @@
+<!DOCTYPE html>
+<script src="include.js"></script>
+<style>
+    body { margin: 0; font: 10px/16px SerenitySans; }
+    #columns { columns: 2; width: 210px; height: 40px; column-gap: 10px; column-fill: auto; orphans: 1; widows: 1; }
+    #block { display: block; }
+</style>
+<div id="columns"><div style="height: 32px"></div><span><span id="block">TEXT<br>NEXT</span></span></div>
+<script>
+    test(() => {
+        for (const rect of document.getElementById("block").getClientRects())
+            println(`${rect.x},${rect.y} ${rect.width}x${rect.height}`);
+    });
+</script>

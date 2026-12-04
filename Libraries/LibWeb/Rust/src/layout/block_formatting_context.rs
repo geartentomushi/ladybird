@@ -7743,6 +7743,13 @@ impl<'pass> BlockFormattingContext<'pass> {
         }
     }
 
+    pub(crate) fn is_early_break_target(&self, node: Node) -> bool {
+        self.run
+            .fragmentainer
+            .as_ref()
+            .is_some_and(|fragmentainer| fragmentainer.early_break_before == Some(node))
+    }
+
     /// Stops the fragmentainer before the line of `line_root` that starts at `line_start`. The break token of a line
     /// root other than the root is returned, for the layout of the line root to break it with.
     #[must_use]

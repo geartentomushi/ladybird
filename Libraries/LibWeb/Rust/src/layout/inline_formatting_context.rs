@@ -3689,6 +3689,15 @@ impl<'context> InlineFormattingContext<'context> {
                     }
                     let relative_insets = self.relative_insets_of_inline_ancestors(self.pass.parent(item.node));
                     let fragments_lines = self.fragments_lines.get();
+                    let position = fragmentation::LinePosition {
+                        item_index,
+                        offset_in_node: item.offset_in_node,
+                    };
+                    if fragments_lines && self.parent.is_early_break_target(item.node) {
+                        let line_index = line_builder.line_index_for_block_level_box();
+                        interrupted_at = Some((line_index, position, None));
+                        break;
+                    }
                     let continuation = self
                         .interrupting_child_to_resume
                         .borrow_mut()
@@ -3717,16 +3726,12 @@ impl<'context> InlineFormattingContext<'context> {
                         .insert(item.node, outcome.collapses_through);
                     line_builder.add_struts_of_inline_boxes_around(item.node, CssPixels::default());
                     if fragments_lines {
-                        let position = fragmentation::LinePosition {
-                            item_index,
-                            offset_in_node: item.offset_in_node,
-                        };
                         self.line_data_mut().line_boxes[outcome.line_index].start = position;
                         if let Some(placement) = outcome.placement {
                             interrupting_blocks.push((outcome.line_index, placement));
                         }
                         if let Some(continuation) = outcome.continuation {
-                            interrupted_at = Some((outcome.line_index, position, continuation));
+                            interrupted_at = Some((outcome.line_index, position, Some(continuation)));
                             break;
                         }
                         let next_line = &mut self.line_data_mut().line_boxes[outcome.line_index + 1];
@@ -4381,9 +4386,11 @@ impl<'context> InlineFormattingContext<'context> {
                     && line_index < self.line_data().line_boxes.len()
                 {
                     kept_lines_end = Some(position);
-                    self.inline_boxes_continued_in_next_fragment
-                        .replace(self.fragmented_inline_ancestors(continuation.node));
-                    interrupting_child = Some(continuation);
+                    if let Some(continuation) = &continuation {
+                        self.inline_boxes_continued_in_next_fragment
+                            .replace(self.fragmented_inline_ancestors(continuation.node));
+                    }
+                    interrupting_child = continuation;
                 } else if kept_lines_end == fragmentation.resume {
                     interrupting_child = fragmentation.interrupting_child;
                 }
@@ -5048,7 +5055,7 @@ struct BrokenLines<'builder, 'context> {
     interrupted_at: Option<(
         usize,
         fragmentation::LinePosition,
-        std::rc::Rc<fragmentation::BlockBreakToken>,
+        Option<std::rc::Rc<fragmentation::BlockBreakToken>>,
     )>,
 }
 
