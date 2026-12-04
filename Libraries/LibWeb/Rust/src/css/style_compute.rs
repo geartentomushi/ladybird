@@ -3645,14 +3645,19 @@ pub(crate) unsafe fn drive_property_computation(
         // NB: The lengths an element inherits are zoomed by its parent's effective zoom, so an element with a zoom of
         //     its own computes them again, zoomed by its own zoom. The lengths of an initial value are zoomed by the
         //     element's effective zoom as they compute. A drive that resolves no lengths has nothing to zoom.
+        let inherited_font_metric_scale = if matches!(inherited_property_id, prop::FONT_SIZE | prop::LINE_HEIGHT)
+            && inherit_fetch_attempted
+            && !use_initial
+        {
+            font_zoom_at_boundary
+        } else {
+            1.0
+        };
         let zooms_value = length_resolution_context.is_some()
             && if use_initial {
                 zoom.length_effective_zoom() != 1.0
             } else {
-                (zoom.length_zoom() != 1.0
-                    || (matches!(inherited_property_id, prop::FONT_SIZE | prop::LINE_HEIGHT)
-                        && font_zoom_at_boundary != 1.0))
-                    && inherit_fetch_attempted
+                zoom.length_zoom() * inherited_font_metric_scale != 1.0 && inherit_fetch_attempted
             };
         let requires_computation = property_requires_computation_level(property_id) >= required_level || zooms_value;
 
@@ -3668,6 +3673,7 @@ pub(crate) unsafe fn drive_property_computation(
             Some(context)
                 if !zoom.is_identity()
                     || font_scale != 1.0
+                    || inherited_font_metric_scale != 1.0
                     || (!zoom.applies_to_lengths && svg_viewport_unit_bases.is_some())
                     || computed_writing_mode.is_some_and(|writing_mode| {
                         context.subject_inline_axis_is_horizontal != (writing_mode == writing_mode::HORIZONTAL_TB)
@@ -3691,12 +3697,7 @@ pub(crate) unsafe fn drive_property_computation(
                     zoomed_length_resolution_context.font_metrics =
                         scale_font_metrics(zoomed_length_resolution_context.font_metrics, font_scale);
                 }
-                if matches!(inherited_property_id, prop::FONT_SIZE | prop::LINE_HEIGHT)
-                    && inherit_fetch_attempted
-                    && !use_initial
-                {
-                    zoomed_length_resolution_context.zoom *= font_zoom_at_boundary;
-                }
+                zoomed_length_resolution_context.zoom *= inherited_font_metric_scale;
                 if let Some(writing_mode) = computed_writing_mode {
                     zoomed_length_resolution_context.subject_inline_axis_is_horizontal =
                         writing_mode == writing_mode::HORIZONTAL_TB;
