@@ -41,6 +41,7 @@ public:
     void report_death_to_owner();
     void report_service_worker_lifecycle_step_result_to_owner(u64 request_id, bool succeeded);
     void report_service_worker_fetch_event_result_to_owner(u64 request_id, RefPtr<Web::Fetch::Infrastructure::Response>);
+    void hand_fetch_to_owners_service_worker(NonnullRefPtr<Web::Fetch::Infrastructure::Request>, String client_id, bool is_worker_script_fetch, u64 fetch_id);
 
     virtual void terminate() override;
 

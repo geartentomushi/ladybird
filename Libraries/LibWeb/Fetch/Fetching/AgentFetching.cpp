@@ -56,6 +56,7 @@
 #include <LibWeb/Fetch/Infrastructure/HTTP/ResponseView.h>
 #include <LibWeb/Fetch/Infrastructure/Task.h>
 #include <LibWeb/FileAPI/BlobURLStore.h>
+#include <LibWeb/HTML/DedicatedWorkerGlobalScope.h>
 #include <LibWeb/HTML/EventLoop/EventLoop.h>
 #include <LibWeb/HTML/LocalNavigable.h>
 #include <LibWeb/HTML/PreloadEntry.h>
@@ -82,6 +83,12 @@
 #include <LibWebCommon/SecureContexts/AbstractOperations.h>
 
 namespace Web::Fetch::Fetching {
+
+static bool is_dedicated_worker_global_object(JS::Object& global_object)
+{
+    auto* worker_global_scope = Bindings::worker_global_scope_from_global_object(global_object);
+    return worker_global_scope && is<HTML::DedicatedWorkerGlobalScope>(*worker_global_scope);
+}
 
 // AD-HOC: Reads one chunk of a response body's readable byte stream and forwards it into another readable byte stream,
 //         running processResponseEndOfBody once the stream has no more chunks. See finish_fetch_response_handover().
@@ -252,6 +259,23 @@ GC::Ref<Infrastructure::FetchController> fetch(JS::Realm& realm, Infrastructure:
         && request.body().has<Empty>()) {
         controller->set_service_worker_to_handle_fetch(local_client->active_service_worker, local_client->id.to_string());
         fetch_params->set_has_service_worker_to_handle_fetch(true);
+    }
+    // AD-HOC: A dedicated worker runs on a thread of its owner's agent, which alone knows the service worker
+    //         registrations. So handle fetch runs there for the worker's script, picking the service worker that then
+    //         controls the worker, and for the subresource requests of a worker that one controls. Only the worker's
+    //         script, followed through its redirects, has a reserved client; a module worker's imports do not.
+    else if (request.service_workers_mode() == Infrastructure::Request::ServiceWorkersMode::All && request.body().has<Empty>()) {
+        auto& page_client = Bindings::principal_host_defined_page(realm).client();
+        if (page_client.can_hand_fetches_to_owners_service_worker()) {
+            if (!local_client && request.destination() == Infrastructure::Request::Destination::Worker && request.reserved_client_snapshot()) {
+                controller->hand_fetch_to_owners_service_worker({}, true);
+                fetch_params->set_has_service_worker_to_handle_fetch(true);
+            } else if (local_client && is_dedicated_worker_global_object(local_client->global_object())
+                && request.is_subresource_request() && page_client.is_controlled_by_owners_service_worker()) {
+                controller->hand_fetch_to_owners_service_worker(local_client->id.to_string(), false);
+                fetch_params->set_has_service_worker_to_handle_fetch(true);
+            }
+        }
     }
 
     // 11. If all of the following conditions are true:

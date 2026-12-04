@@ -180,6 +180,33 @@ RefPtr<Web::HTML::DedicatedWorkerThreadLink> PageHost::start_dedicated_worker(We
     return move(started_thread.value().link);
 }
 
+bool PageHost::can_hand_fetches_to_owners_service_worker() const
+{
+    return m_client.dedicated_worker_thread_link();
+}
+
+void PageHost::hand_fetch_to_owners_service_worker(NonnullRefPtr<Web::Fetch::Infrastructure::Request> request, String client_id, bool is_worker_script_fetch, GC::Ref<GC::Function<void(RefPtr<Web::Fetch::Infrastructure::Response>)>> on_response)
+{
+    auto* link = m_client.dedicated_worker_thread_link();
+    if (!link) {
+        on_response->function()(nullptr);
+        return;
+    }
+    auto fetch_id = m_next_fetch_handed_to_owner_id++;
+    m_fetches_handed_to_owner.set(fetch_id, { on_response, is_worker_script_fetch });
+    link->hand_fetch_to_owners_service_worker(move(request), move(client_id), is_worker_script_fetch, fetch_id);
+}
+
+void PageHost::did_handle_fetch_in_owner(u64 fetch_id, bool is_controlled, RefPtr<Web::Fetch::Infrastructure::Response> response)
+{
+    auto fetch = m_fetches_handed_to_owner.take(fetch_id);
+    if (!fetch.has_value())
+        return;
+    if (fetch->is_worker_script_fetch)
+        m_is_controlled_by_owners_service_worker = is_controlled;
+    fetch->on_response->function()(move(response));
+}
+
 void PageHost::ensure_compositor_host()
 {
     if (m_compositor_host)
@@ -225,6 +252,8 @@ void PageHost::visit_edges(JS::Cell::Visitor& visitor)
 {
     Base::visit_edges(visitor);
     visitor.visit(m_page);
+    for (auto& fetch : m_fetches_handed_to_owner)
+        visitor.visit(fetch.value.on_response);
 }
 
 }

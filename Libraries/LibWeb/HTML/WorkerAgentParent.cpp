@@ -27,6 +27,9 @@
 #include <LibWeb/HTML/WorkerGlobalScope.h>
 #include <LibWeb/HighResolutionTime/TimeOrigin.h>
 #include <LibWeb/Page/Page.h>
+#include <LibWeb/ServiceWorker/Registration.h>
+#include <LibWeb/ServiceWorker/ServiceWorkerRecord.h>
+#include <LibWeb/StorageAPI/StorageKey.h>
 #include <LibWebCommon/ContentSecurityPolicy/Directives/Names.h>
 #include <LibWebCommon/HTML/PolicyContainers.h>
 
@@ -245,6 +248,61 @@ void WorkerAgentParent::did_finish_service_worker_fetch_event(WorkerAgentOwnerTo
         on_response.value()->function()(move(response));
 }
 
+// https://w3c.github.io/ServiceWorker/#handle-fetch
+// NB: The steps of handle fetch that pick the service worker for a dedicated worker's script, which then controls the
+//     worker, run here, in the agent of the worker's owner.
+void WorkerAgentParent::handle_fetch_of_dedicated_worker(WorkerAgentOwnerToken owner_token, NonnullRefPtr<Fetch::Infrastructure::Request> request, String client_id, bool is_worker_script_fetch, DedicatedWorkerFetchReply reply)
+{
+    auto entry = worker_agent_parents().find(owner_token);
+    if (entry == worker_agent_parents().end()) {
+        reply(false, nullptr);
+        return;
+    }
+    auto& parent = *entry->value;
+
+    if (is_worker_script_fetch) {
+        // NB: A worker's script is same origin with its owner, whose registrations are the ones to match.
+        if (!request->current_url().origin().is_same_origin(parent.m_outside_settings->origin())) {
+            reply(parent.m_dedicated_worker_service_worker, nullptr);
+            return;
+        }
+
+        // NB: The client of a worker's script fetch is the worker's outside settings.
+        client_id = parent.m_outside_settings->id.to_string();
+        parent.m_dedicated_worker_service_worker = nullptr;
+
+        // 6. If reservedClient is not a secure context, return null.
+        // NB: A dedicated worker is a secure context when its owner is.
+        if (is_secure_context(*parent.m_outside_settings)) {
+            // 8. Let storage key be the result of running obtain a storage key given request's URL's origin.
+            auto storage_key = StorageAPI::obtain_a_storage_key(request->current_url().origin());
+
+            // 9. Set registration to the result of running Match Service Worker Registration given storage key and
+            //    request's URL.
+            auto registration = storage_key.has_value() ? ServiceWorker::Registration::match(*storage_key, request->current_url()) : Optional<ServiceWorker::Registration&> {};
+
+            // 10. If registration is null or registration's active worker is null, return null.
+            // 11. If request's destination is not "report", set reservedClient's active service worker to registration's
+            //     active worker.
+            if (registration.has_value())
+                parent.m_dedicated_worker_service_worker = registration->active_worker();
+        }
+    }
+
+    RefPtr service_worker = parent.m_dedicated_worker_service_worker;
+    if (!service_worker || !service_worker->agent || service_worker->state != ServiceWorker::ServiceWorkerState::Activated) {
+        reply(service_worker, nullptr);
+        return;
+    }
+
+    auto fetch_id = parent.m_next_dedicated_worker_fetch_id++;
+    parent.m_pending_dedicated_worker_fetches.set(fetch_id, move(reply));
+    service_worker->agent->dispatch_service_worker_fetch_event(move(request), move(client_id), GC::create_function(GC::Heap::the(), GC::captures(parent, fetch_id), [](WorkerAgentParent& parent, u64& fetch_id, RefPtr<Fetch::Infrastructure::Response> response) {
+        if (auto reply = parent.m_pending_dedicated_worker_fetches.take(fetch_id); reply.has_value())
+            reply.value()(true, move(response));
+    }));
+}
+
 void WorkerAgentParent::dispatch_service_worker_fetch_event(NonnullRefPtr<Fetch::Infrastructure::Request> request, String client_id, GC::Ref<GC::Function<void(RefPtr<Fetch::Infrastructure::Response>)>> on_response)
 {
     VERIFY(m_agent_type == AgentType::ServiceWorker);
@@ -298,6 +356,7 @@ void WorkerAgentParent::forget_agent()
     m_outside_settings->remove_owned_worker_agent(*this);
     fail_pending_service_worker_lifecycle_steps();
     fall_back_pending_service_worker_fetch_events();
+    m_pending_dedicated_worker_fetches.clear();
 }
 
 void WorkerAgentParent::dispatch_error_event()

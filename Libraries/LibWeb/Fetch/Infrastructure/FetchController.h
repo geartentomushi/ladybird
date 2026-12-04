@@ -102,6 +102,15 @@ public:
         m_service_worker_to_handle_fetch = move(worker);
         m_service_worker_client_id = move(client_id);
     }
+    // Whether the service worker that handles the fetch is one the agent of a dedicated worker's owner picks and asks.
+    [[nodiscard]] bool hands_fetch_to_owners_service_worker() const { return m_hands_fetch_to_owners_service_worker; }
+    [[nodiscard]] bool is_dedicated_worker_script_fetch() const { return m_is_dedicated_worker_script_fetch; }
+    void hand_fetch_to_owners_service_worker(String client_id, bool is_dedicated_worker_script_fetch)
+    {
+        m_service_worker_client_id = move(client_id);
+        m_hands_fetch_to_owners_service_worker = true;
+        m_is_dedicated_worker_script_fetch = is_dedicated_worker_script_fetch;
+    }
     // Resumes HTTP fetch with the response of the service worker that handled the fetch, or null to fetch from the
     // network.
     void resolve_service_worker_fetch(RefPtr<Fetch::Infrastructure::Response>);
@@ -217,6 +226,8 @@ private:
     RefPtr<ServiceWorker::ServiceWorkerRecord> m_service_worker_to_handle_fetch;
     RefPtr<Engine::FetchByteChannel> m_service_worker_body_channel;
     String m_service_worker_client_id;
+    bool m_hands_fetch_to_owners_service_worker { false };
+    bool m_is_dedicated_worker_script_fetch { false };
 
     struct StartedFetch {
         Engine::FetchId fetch_id;

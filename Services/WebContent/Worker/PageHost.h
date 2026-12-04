@@ -51,6 +51,10 @@ public:
     virtual void page_did_remove_blob_url_entries(Web::HTML::EnvironmentSettingsObject const&, Vector<Utf16String> const& urls) override;
     virtual Optional<Web::FileAPI::SerializedBlobURLEntry> page_did_request_blob_url_entry(Utf16String const& url, Optional<URL::BlobURLEntry::Token> token) override;
     virtual RefPtr<Web::HTML::DedicatedWorkerThreadLink> start_dedicated_worker(Web::HTML::WorkerAgentStartRequest&&) override;
+    virtual bool can_hand_fetches_to_owners_service_worker() const override;
+    virtual bool is_controlled_by_owners_service_worker() const override { return m_is_controlled_by_owners_service_worker; }
+    virtual void hand_fetch_to_owners_service_worker(NonnullRefPtr<Web::Fetch::Infrastructure::Request>, String client_id, bool is_worker_script_fetch, GC::Ref<GC::Function<void(RefPtr<Web::Fetch::Infrastructure::Response>)>> on_response) override;
+    void did_handle_fetch_in_owner(u64 fetch_id, bool is_controlled, RefPtr<Web::Fetch::Infrastructure::Response>);
     virtual bool supports_compositor() const override { return true; }
     virtual void ensure_compositor_host() override;
     virtual Web::Compositor::CompositorHost* compositor_host() override { return m_compositor_host.ptr(); }
@@ -75,6 +79,14 @@ private:
     void setup_palette();
 
     ConnectionFromClient& m_client;
+
+    struct FetchHandedToOwner {
+        GC::Ref<GC::Function<void(RefPtr<Web::Fetch::Infrastructure::Response>)>> on_response;
+        bool is_worker_script_fetch { false };
+    };
+    HashMap<u64, FetchHandedToOwner> m_fetches_handed_to_owner;
+    u64 m_next_fetch_handed_to_owner_id { 1 };
+    bool m_is_controlled_by_owners_service_worker { false };
     OwnPtr<Web::Compositor::CompositorHost> m_compositor_host;
     GC::Ref<Web::Page> m_page;
     RefPtr<Gfx::PaletteImpl> m_palette_impl;
