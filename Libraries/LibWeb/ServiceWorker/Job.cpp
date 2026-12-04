@@ -173,13 +173,14 @@ class UpdateAlgorithmState : public JS::Cell {
     GC_DECLARE_ALLOCATOR(UpdateAlgorithmState);
 
 public:
-    static GC::Ref<UpdateAlgorithmState> create(Registration& registration, ServiceWorkerRecord* newest_worker)
+    static GC::Ref<UpdateAlgorithmState> create(Registration& registration, ServiceWorkerRecord* newest_worker, bool force_bypass_cache = false)
     {
-        return GC::Heap::the().allocate<UpdateAlgorithmState>(registration, newest_worker);
+        return GC::Heap::the().allocate<UpdateAlgorithmState>(registration, newest_worker, force_bypass_cache);
     }
 
     Registration& registration() const { return *m_registration; }
     ServiceWorkerRecord* newest_worker() const { return m_newest_worker.ptr(); }
+    bool force_bypass_cache() const { return m_force_bypass_cache; }
 
     Vector<HTML::ServiceWorkerScriptResource>& updated_resource_map() { return m_map; }
     bool has_updated_resources() const { return m_has_updated_resources; }
@@ -194,9 +195,10 @@ public:
     }
 
 private:
-    UpdateAlgorithmState(Registration& registration, ServiceWorkerRecord* newest_worker)
+    UpdateAlgorithmState(Registration& registration, ServiceWorkerRecord* newest_worker, bool force_bypass_cache)
         : m_registration(registration)
         , m_newest_worker(newest_worker)
+        , m_force_bypass_cache(force_bypass_cache)
     {
     }
 
@@ -210,6 +212,7 @@ private:
     //     reach them through this state.
     NonnullRefPtr<Registration> m_registration;
     RefPtr<ServiceWorkerRecord> m_newest_worker;
+    bool m_force_bypass_cache;
     Vector<HTML::ServiceWorkerScriptResource> m_map;
     bool m_has_updated_resources { false };
 
@@ -607,7 +610,7 @@ static void check_classic_imports(GC::Ref<Job> job, GC::Ref<UpdateAlgorithmState
     }
 
     auto& realm = job->client->realm();
-    bool const bypass_cache = job->update_via_cache == ServiceWorkerUpdateViaCache::None || job->force_cache_bypass || state->registration().is_stale();
+    bool const bypass_cache = state->registration().update_via_cache() == ServiceWorkerUpdateViaCache::None || state->force_bypass_cache();
     auto complete_one = GC::create_function<void()>(realm.heap(), GC::captures(urls.size(), script, on_complete), [](size_t& remaining, auto& script, auto& on_complete) {
         if (--remaining == 0)
             on_complete->function()(script);
@@ -684,7 +687,8 @@ static void update(JS::VM& vm, GC::Ref<Job> job)
 
     // 5. Let hasUpdatedResources be false.
     // 6. Let updatedResourceMap be an ordered map where the keys are URLs and the values are responses.
-    auto state = UpdateAlgorithmState::create(*registration, newest_worker);
+    bool const force_bypass_cache = job->force_cache_bypass || (newest_worker && registration->is_stale());
+    auto state = UpdateAlgorithmState::create(*registration, newest_worker, force_bypass_cache);
 
     // Fetch time, with a few caveats:
     // - The spec says to use the 'to be created environment settings object for this service worker'
@@ -692,9 +696,6 @@ static void update(JS::VM& vm, GC::Ref<Job> job)
 
     // To perform the fetch hook given request, run the following steps:
     HTML::PerformTheFetchHook perform_the_fetch_hook = GC::create_function(GC::Heap::the(), GC::captures(job, state), [](auto& job, auto& state, NonnullRefPtr<Fetch::Infrastructure::Request> request, HTML::TopLevelModule top_level, GC::Ref<ScriptFetchConsumeBody::Steps> process_custom_fetch_response) -> WebIDL::ExceptionOr<void> {
-        auto& registration = state->registration();
-        auto* newest_worker = state->newest_worker();
-
         // 1. Append `Service-Worker`/`script` to request’s header list.
         // Note: See https://w3c.github.io/ServiceWorker/#service-worker
         request->header_list()->append(HTTP::Header::isomorphic_encode("Service-Worker"sv, "script"sv));
@@ -703,9 +704,7 @@ static void update(JS::VM& vm, GC::Ref<Job> job)
         //  - job’s update via cache mode is not "all".
         //  - job’s force bypass cache flag is set.
         //  - newestWorker is not null and registration is stale.
-        if (job->update_via_cache != ServiceWorkerUpdateViaCache::All
-            || job->force_cache_bypass
-            || (newest_worker != nullptr && registration.is_stale())) {
+        if (job->update_via_cache != ServiceWorkerUpdateViaCache::All || state->force_bypass_cache()) {
             request->set_cache_mode(HTTP::CacheMode::NoCache);
         }
 
