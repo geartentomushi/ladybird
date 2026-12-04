@@ -97,5 +97,7 @@
         frame.src = httpsOrigin + new URL(page).pathname;
         document.body.append(frame);
         await Promise.race([completed, timeout(5000).then(() => println("reply timed out"))]);
+        const requests = await fetch(server.recordedRequestCountURL(dependency));
+        println(`upgraded dependency network requests: ${await requests.json()}`);
     });
 </script>

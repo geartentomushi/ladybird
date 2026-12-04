@@ -1,3 +1,4 @@
 redirected dependency ran
 upgraded import, reloaded=false: message #1
 upgraded import, reloaded=true: message #1
+upgraded dependency network requests: 1
