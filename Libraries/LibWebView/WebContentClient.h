@@ -261,7 +261,11 @@ private:
     virtual void clear_storage_area(Web::StorageAPI::StorageAreaId, String url) override;
     virtual void did_clear_site_data(u64 request_id) override;
 
-    HashMap<u64, Function<void()>> m_pending_site_storage_clears;
+    struct PendingSiteStorageClear {
+        Function<void()> on_complete;
+        NonnullRefPtr<Core::Timer> deadline;
+    };
+    HashMap<u64, PendingSiteStorageClear> m_pending_site_storage_clears;
     u64 m_next_site_storage_clear_id { 0 };
 
     // StorageAreaListener: what the registry tells this process about the areas it mirrors.

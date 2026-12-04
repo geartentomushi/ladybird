@@ -706,8 +706,10 @@ void WebContentClient::did_lose_process()
     auto requested_close = m_requested_close;
 
     auto pending_site_storage_clears = move(m_pending_site_storage_clears);
-    for (auto& [_, on_complete] : pending_site_storage_clears)
-        on_complete();
+    for (auto& [_, pending] : pending_site_storage_clears) {
+        pending.deadline->stop();
+        pending.on_complete();
+    }
 
     struct LostPage {
         NonnullRefPtr<WebContentPage> page;
@@ -967,14 +969,21 @@ void WebContentClient::remove_storage_item(Web::StorageAPI::StorageAreaId area_i
 void WebContentClient::clear_site_data(URL::Origin const& origin, bool clear_storage, Optional<Utf16String> const& clear_cache_partition, Function<void()> on_complete)
 {
     auto request_id = m_next_site_storage_clear_id++;
-    m_pending_site_storage_clears.set(request_id, move(on_complete));
+    auto deadline = Core::Timer::create_single_shot(AK::Duration::from_seconds(5), [weak_self = make_weak_ptr<WebContentClient>(), request_id] {
+        if (auto self = weak_self.strong_ref())
+            self->did_clear_site_data(request_id);
+    });
+    deadline->start();
+    m_pending_site_storage_clears.set(request_id, { move(on_complete), move(deadline) });
     async_clear_site_data(request_id, origin, clear_storage, clear_cache_partition);
 }
 
 void WebContentClient::did_clear_site_data(u64 request_id)
 {
-    if (auto on_complete = m_pending_site_storage_clears.take(request_id); on_complete.has_value())
-        (*on_complete)();
+    if (auto pending = m_pending_site_storage_clears.take(request_id); pending.has_value()) {
+        pending->deadline->stop();
+        pending->on_complete();
+    }
 }
 
 void WebContentClient::clear_storage_area(Web::StorageAPI::StorageAreaId area_id, String url)
