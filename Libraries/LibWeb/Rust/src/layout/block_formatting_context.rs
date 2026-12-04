@@ -7877,6 +7877,7 @@ impl<'pass> BlockFormattingContext<'pass> {
         let mut baselines = formatting_context::DerivedBaselines::default();
         let mut root_line_count = 0;
         let mut root_line_data_of_columns = Vec::new();
+        let mut line_column_offsets = Vec::new();
         let mut rows = Vec::new();
         let mut row_block_offset = CssPixels::default();
         let mut incoming = None;
@@ -7938,6 +7939,9 @@ impl<'pass> BlockFormattingContext<'pass> {
                     consumed_block_size
                 });
                 if let Some(line_data) = root_line_data {
+                    if !line_data.lines.is_empty() {
+                        line_column_offsets.push((root_line_count as u32, origin.x));
+                    }
                     root_line_count += line_data.lines.len();
                     root_line_data_of_columns.push((line_data, origin));
                 }
@@ -8005,13 +8009,14 @@ impl<'pass> BlockFormattingContext<'pass> {
         self.margin_state_mut().reset();
         if !root_line_data_of_columns.is_empty() {
             *self.root_lines.borrow_mut() = used_values::LineDataState::Finished(
-                inline_content::InlineContent::concatenate_columns(&root_line_data_of_columns),
+                inline_content::InlineContent::concatenate_translated(&root_line_data_of_columns),
             );
         }
         self.multicol_layout_data
             .set(Some(std::sync::Arc::new(fragmentation::MulticolLayoutData {
                 geometry,
                 rows,
+                line_column_offsets,
             })));
         self.multicol_automatic_content_block_size.set(Some(row_block_offset));
         self.record_derived_baselines_of_root_box(baselines);

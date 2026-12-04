@@ -219,7 +219,6 @@ pub struct LineRecord {
     pub forced_break: Option<ForcedBreakPosition>,
     pub has_block_level_box: bool,
     pub box_fragment: u32,
-    pub(crate) column_inline_offset: Option<CssPixels>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -810,19 +809,6 @@ impl InlineContent {
         Self::combine(&contents)
     }
 
-    pub(crate) fn concatenate_columns(
-        contents: &[(std::sync::Arc<InlineContent>, used_values::FfiCssPixelPoint)],
-    ) -> std::sync::Arc<InlineContent> {
-        let mut combined = Self::concatenate_translated(contents);
-        let mut lines = std::sync::Arc::make_mut(&mut combined).lines.iter_mut();
-        for (content, offset) in contents {
-            for line in lines.by_ref().take(content.lines.len()) {
-                line.column_inline_offset = Some(offset.x);
-            }
-        }
-        combined
-    }
-
     fn combine(contents: &[(&InlineContent, u32, used_values::FfiCssPixelPoint)]) -> std::sync::Arc<InlineContent> {
         let interleaves = contents.iter().any(|(content, ..)| !content.items.is_empty());
         let mut combined = InlineContent {
@@ -988,9 +974,6 @@ impl InlineContent {
             line.block_start += offset.y;
             line.block_end += offset.y;
             line.next_line_block_offset += offset.y;
-            if let Some(column_inline_offset) = &mut line.column_inline_offset {
-                *column_inline_offset += offset.x;
-            }
             line
         }));
         if let Some(source) = &content.hanging_space_overflow {

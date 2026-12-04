@@ -163,6 +163,16 @@ pub(crate) struct ColumnRow {
 pub(crate) struct MulticolLayoutData {
     pub(crate) geometry: ColumnGeometry,
     pub(crate) rows: Vec<ColumnRow>,
+    pub(crate) line_column_offsets: Vec<(u32, CssPixels)>,
+}
+
+impl MulticolLayoutData {
+    pub(crate) fn column_offset_for_line(&self, line_index: u32) -> Option<CssPixels> {
+        let index = self
+            .line_column_offsets
+            .partition_point(|&(first_line, _)| first_line <= line_index);
+        index.checked_sub(1).map(|index| self.line_column_offsets[index].1)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
