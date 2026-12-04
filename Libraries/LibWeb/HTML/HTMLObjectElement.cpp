@@ -555,6 +555,7 @@ void HTMLObjectElement::load_image()
     if (m_resource_request->needs_fetching()) {
         auto request = HTML::create_potential_CORS_request(*url, Fetch::Infrastructure::Request::Destination::Image, HTML::CORSSettingAttribute::NoCORS);
         request->set_client(document().relevant_settings_object().address());
+        request->set_service_workers_mode(Fetch::Infrastructure::Request::ServiceWorkersMode::None);
         m_resource_request->fetch_resource(request);
     }
 }

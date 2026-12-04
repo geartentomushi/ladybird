@@ -45,6 +45,8 @@
                     event.respondWith(fetch(url.searchParams.get("src"), { mode: "no-cors" }));
                 if (url.pathname.endsWith("/manual-redirect"))
                     event.respondWith(Response.redirect(new URL("passthrough", url)));
+                if (url.pathname.endsWith("/image.svg"))
+                    event.respondWith(Promise.reject(new Error("unexpected interception")));
                 if (url.pathname.endsWith("/forwarded"))
                     event.respondWith(fetch(new URL("passthrough", url)));
                 if (url.pathname.endsWith("/cached-forward")) {
@@ -138,6 +140,14 @@
                 const manualRedirectTiming = await timingFor(manualRedirectURL);
                 results.push(manualRedirect.type + " body sizes: " + sizes(manualRedirectTiming) + ", connectStart: " + manualRedirectTiming.connectStart);
                 results.push(\`opaque image from respondWith(): \${image.naturalWidth}x\${image.naturalHeight}\`);
+                const object = document.createElement("object");
+                object.type = "image/svg+xml";
+                object.data = "${sibling("image.svg")}";
+                const objectEvent = await new Promise(resolve => {
+                    object.onload = object.onerror = event => resolve(event.type);
+                    document.body.appendChild(object);
+                });
+                results.push("object image: " + objectEvent);
                 const passthrough = await fetch("${passthroughURL}");
                 results.push(\`no respondWith(): \${passthrough.status} "\${await passthrough.text()}"\`);
                 parent.postMessage(results, "*");

@@ -20,4 +20,5 @@ rejected body sizes: 0/0
 opaque body sizes: 0/0, connectStart: 0
 opaqueredirect body sizes: 0/0, connectStart: 0
 opaque image from respondWith(): 7x3
+object image: load
 no respondWith(): 200 "from the network"
