@@ -299,6 +299,8 @@ public:
     [[nodiscard]] Vector<URL::URL>& url_list() { return m_url_list; }
     void set_url_list(Vector<URL::URL> url_list) { m_url_list = move(url_list); }
     void copy_url_state_from(Request const&);
+    void move_earlier_hops_out_of_url_list();
+    [[nodiscard]] Vector<URL::URL> url_list_including_earlier_hops() const;
 
     [[nodiscard]] u8 redirect_count() const { return m_redirect_count; }
     void set_redirect_count(u8 redirect_count) { m_redirect_count = redirect_count; }
@@ -565,6 +567,10 @@ private:
     // A request has an associated URL list (a list of one or more URLs). Unless stated otherwise, it is a list
     // containing a copy of request’s URL.
     Vector<URL::URL> m_url_list;
+
+    // AD-HOC: The URLs a redirected navigation went through before it reached a service worker. The worker's request
+    //         no longer lists them, but their sites still count for SameSite cookies and Fetch Metadata.
+    Vector<URL::URL> m_earlier_hops;
 
     // https://fetch.spec.whatwg.org/#concept-request-redirect-count
     // A request has an associated redirect count. Unless stated otherwise, it is zero.

@@ -75,6 +75,7 @@ URL::URL const& Request::current_url() const
 void Request::set_url(URL::URL url)
 {
     m_associated_url.clear();
+    m_earlier_hops.clear();
     if (!m_url_list.is_empty())
         m_url_list.clear();
     m_url_list.append(move(url));
@@ -90,6 +91,24 @@ void Request::copy_url_state_from(Request const& request)
 {
     m_url_list = request.m_url_list;
     m_associated_url = request.m_associated_url;
+    m_earlier_hops = request.m_earlier_hops;
+}
+
+void Request::move_earlier_hops_out_of_url_list()
+{
+    if (m_url_list.size() <= 1)
+        return;
+    auto current = m_url_list.take_last();
+    m_earlier_hops.extend(move(m_url_list));
+    m_url_list = { move(current) };
+    m_associated_url.clear();
+}
+
+Vector<URL::URL> Request::url_list_including_earlier_hops() const
+{
+    Vector<URL::URL> urls = m_earlier_hops;
+    urls.extend(m_url_list);
+    return urls;
 }
 
 void Request::set_policy_container(PolicyContainerType policy_container)
@@ -123,7 +142,7 @@ HTTP::Cookie::SameSiteStatus Request::same_site_status() const
 
     // AD-HOC: Check every URL of the redirect chain, not only the current one, as tested by cookies/samesite.
     auto const& site_for_cookies = m_client_snapshot->site_for_cookies;
-    for (auto const& url : url_list()) {
+    for (auto const& url : url_list_including_earlier_hops()) {
         if (!url.origin().is_same_site(site_for_cookies))
             return SameSiteStatus::CrossSite;
     }
@@ -200,7 +219,8 @@ RedirectTaint Request::redirect_taint() const
     auto taint = RedirectTaint::SameOrigin;
 
     // 4. For each url of request’s URL list:
-    for (auto const& url : m_url_list) {
+    auto urls = url_list_including_earlier_hops();
+    for (auto const& url : urls) {
         // 1. If lastURL is null, then set lastURL to url and continue.
         if (!last_url.has_value()) {
             last_url = url;
