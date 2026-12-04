@@ -115,6 +115,66 @@ struct Piece {
     subtree_margin_dominated: bool,
 }
 
+/// The signed outer edge of one monotone piece over a translating line band.
+pub struct SlidingEdge<'a> {
+    piece: &'a Piece,
+    margin: f64,
+    height: f64,
+    clip: [f64; 2],
+    block_clip: [f64; 2],
+    right_edge: bool,
+    extremum: f64,
+}
+
+impl SlidingEdge<'_> {
+    pub fn inline_upper_bound(&self) -> f64 {
+        let [a, b] = [self.piece.first.x, self.piece.last.x];
+        if self.right_edge {
+            (a.max(b) + self.margin).min(self.clip[1])
+        } else {
+            -(a.min(b) - self.margin).max(self.clip[0])
+        }
+    }
+
+    pub fn events(&self) -> [f64; 4] {
+        let (low, high) = self.piece.y_range();
+        [
+            (low - self.margin).max(self.block_clip[0]) - self.height,
+            self.extremum - self.height,
+            high + self.margin,
+            self.block_clip[1],
+        ]
+    }
+
+    pub fn increasing(&self, start: f64) -> bool {
+        // A band moving toward the piece's outermost center can only gain
+        // reach. Once it contains that center, the extent stays constant
+        // until the band moves past it.
+        (start + self.height).min(self.block_clip[1]) < self.extremum
+    }
+
+    pub fn at(&self, start: f64) -> Option<f64> {
+        let end = (start + self.height).min(self.block_clip[1]);
+        let start = start.max(self.block_clip[0]);
+        let (low, high) = self.piece.y_range();
+        if start >= end || low >= end + self.margin || high <= start - self.margin {
+            return None;
+        }
+        let (left, right) = if self.margin == 0.0 {
+            let a = self.piece.x_at(low.max(start));
+            let b = self.piece.x_at(high.min(end));
+            (a.min(b), a.max(b))
+        } else {
+            self.piece.offset_edges(start, end, self.margin)
+        };
+        Some(if self.right_edge {
+            right.min(self.clip[1])
+        } else {
+            -left.max(self.clip[0])
+        })
+    }
+}
+
 fn disk_inline_reach(margin: f64, distance: f64) -> f64 {
     let distance = distance.min(margin);
     ((margin - distance) * (margin + distance)).sqrt()
@@ -193,6 +253,27 @@ impl Piece {
     }
 }
 
+fn participates_in_sliding_edges(piece: &Piece, margin: f64) -> bool {
+    !piece.margin_dominated && (margin != 0.0 || piece.first.y != piece.last.y)
+}
+
+fn can_sweep_sliding_edges(pieces: &[Piece], margin: f64) -> bool {
+    const MAX_SLIDING_PIECES: usize = 32;
+    if pieces.len() > MAX_SLIDING_PIECES {
+        return false;
+    }
+    let spans = || {
+        pieces
+            .iter()
+            .filter(|piece| participates_in_sliding_edges(piece, margin))
+            .map(Piece::y_range)
+    };
+    let Some(span) = spans().find(|&(low, high)| low != high) else {
+        return false;
+    };
+    spans().all(|(low, high)| (low, high) == span || low == high && (low == span.0 || low == span.1))
+}
+
 /// The projection of a path's fill and edges in a horizontal slice.
 #[derive(Debug, PartialEq)]
 pub struct PathProjection {
@@ -202,6 +283,7 @@ pub struct PathProjection {
     control_inline: [f64; 2],
     fill_rule: WindingRule,
     margin: f64,
+    can_sweep_sliding_edges: bool,
 }
 
 impl PathProjection {
@@ -322,6 +404,8 @@ impl PathProjection {
         // can be pruned even when a long edge starts before the queried slice.
         pieces.sort_unstable_by(|a, b| a.y_range().0.total_cmp(&b.y_range().0));
         Self::index_piece_ranges(&mut pieces);
+        // A common span bounds the number of sweep events, even with many overlapping pieces.
+        let can_sweep_sliding_edges = can_sweep_sliding_edges(&pieces, margin);
         Some(Self {
             pieces,
             boundaries,
@@ -329,6 +413,7 @@ impl PathProjection {
             control_inline,
             fill_rule,
             margin,
+            can_sweep_sliding_edges,
         })
     }
 
@@ -338,6 +423,62 @@ impl PathProjection {
 
     pub fn block_boundaries(&self) -> &[f64] {
         &self.boundaries
+    }
+
+    pub fn allows_sliding_edges(&self, clip: [f64; 2]) -> bool {
+        let [left, right] = if self.margin == 0.0 {
+            [self.bounds[0], self.bounds[2]]
+        } else {
+            self.control_inline
+        };
+        self.can_sweep_sliding_edges && clip[0] <= left && right <= clip[1]
+    }
+
+    pub fn sliding_edges(
+        &self,
+        clip: [f64; 2],
+        block_clip: [f64; 2],
+        band: [f64; 2],
+        height: f64,
+        right_edge: bool,
+    ) -> Option<Vec<SlidingEdge<'_>>> {
+        if !self.allows_sliding_edges(clip) {
+            return None;
+        }
+        let [start, end] = band;
+        let mut edges = Vec::new();
+        Self::for_each_overlapping_piece(
+            &self.pieces,
+            start.max(block_clip[0]) - self.margin,
+            end.min(block_clip[1]) + self.margin,
+            &mut |piece| {
+                if !participates_in_sliding_edges(piece, self.margin) {
+                    return;
+                }
+                let (low, high) = piece.y_range();
+                let sign = if right_edge { 1.0 } else { -1.0 };
+                let extremum = if (piece.last.x - piece.first.x) * sign * (piece.last.y - piece.first.y) > 0.0 {
+                    high
+                } else {
+                    low
+                };
+                edges.push(SlidingEdge {
+                    piece,
+                    margin: self.margin,
+                    height,
+                    clip,
+                    block_clip,
+                    right_edge,
+                    extremum,
+                });
+            },
+        );
+        if !edges.iter().any(|edge| edge.piece.first.y != edge.piece.last.y) {
+            return None;
+        }
+        // The block index excludes non-overlapping pieces before ordering the remaining edges by reach.
+        edges.sort_unstable_by(|a, b| b.inline_upper_bound().total_cmp(&a.inline_upper_bound()));
+        Some(edges)
     }
 
     fn index_piece_ranges(pieces: &mut [Piece]) {
@@ -360,7 +501,7 @@ impl PathProjection {
         }
     }
 
-    fn for_each_overlapping_piece(pieces: &[Piece], start: f64, end: f64, visit: &mut impl FnMut(&Piece)) {
+    fn for_each_overlapping_piece<'a>(pieces: &'a [Piece], start: f64, end: f64, visit: &mut impl FnMut(&'a Piece)) {
         let (lower, rest) = pieces.split_at(pieces.len() / 2);
         let Some((piece, upper)) = rest.split_first() else {
             return;
@@ -602,6 +743,71 @@ impl PathProjection {
 mod tests {
     use super::*;
     use crate::geometry::FloatPoint;
+
+    #[test]
+    fn staggered_projection_is_ineligible_even_if_only_one_span_overlaps() {
+        let mut path = Path::new();
+        for (x, y) in [(0.0, 0.0), (30.0, 10.0)] {
+            path.move_to(FloatPoint { x, y });
+            path.line_to(FloatPoint { x: x + 20.0, y });
+            path.line_to(FloatPoint { x, y: 100.0 });
+            path.close();
+        }
+        let clip = [0.0, 100.0];
+        let projection = PathProjection::new(&path, WindingRule::Nonzero, 0.0, 100.0).unwrap();
+        assert!(projection.sliding_edges(clip, clip, [0.0, 5.0], 1.0, true).is_none());
+        assert!(projection.sliding_edges(clip, clip, [0.0, 100.0], 1.0, true).is_none());
+    }
+
+    #[test]
+    fn common_span_projection_with_many_edges_is_ineligible() {
+        let mut path = Path::new();
+        for stripe in 0..9 {
+            let x = (stripe * 2) as f32;
+            path.move_to(FloatPoint { x, y: 0.0 });
+            path.line_to(FloatPoint { x: x + 1.0, y: 0.0 });
+            path.line_to(FloatPoint { x: x + 1.0, y: 100.0 });
+            path.line_to(FloatPoint { x, y: 100.0 });
+            path.close();
+        }
+        let clip = [0.0, 100.0];
+        let projection = PathProjection::new(&path, WindingRule::Nonzero, 0.0, 100.0).unwrap();
+        assert!(projection.sliding_edges(clip, clip, clip, 1.0, true).is_none());
+        assert_eq!(projection.inline_edges(0.0, 100.0, 1.0, 2.0), Some((0.0, 17.0)));
+    }
+
+    #[test]
+    fn sliding_piece_envelopes_match_path_projection_with_margin() {
+        let mut path = Path::new();
+        path.move_to(FloatPoint { x: 0.0, y: 0.0 });
+        path.line_to(FloatPoint { x: 140.0, y: 0.0 });
+        path.quadratic_bezier_curve_to(FloatPoint { x: 60.0, y: 50.0 }, FloatPoint { x: 60.0, y: 100.0 });
+        path.line_to(FloatPoint { x: 0.0, y: 100.0 });
+        path.close();
+        let clip = [0.0, 160.0];
+        for margin in [0.0, 1.0 / 64.0, 8.0] {
+            let projection = PathProjection::with_margin(&path, WindingRule::Nonzero, 0.0, 140.0, margin).unwrap();
+            for block_clip in [[0.0, 140.0], [20.0, 75.0]] {
+                let edges = projection
+                    .sliding_edges(clip, block_clip, [0.0, 140.0], 1.0, true)
+                    .unwrap();
+                for i in 0..(140 * 64) {
+                    let start = f64::from(i) / 64.0;
+                    let outer = edges.iter().filter_map(|edge| edge.at(start)).max_by(f64::total_cmp);
+                    let clipped_start = start.max(block_clip[0]);
+                    let clipped_end = (start + 1.0).min(block_clip[1]);
+                    let expected = (clipped_start < clipped_end)
+                        .then(|| projection.inline_edges(clip[0], clip[1], clipped_start, clipped_end))
+                        .flatten()
+                        .map(|(_, right)| right);
+                    assert_eq!(
+                        outer, expected,
+                        "start={start}, margin={margin}, block_clip={block_clip:?}"
+                    );
+                }
+            }
+        }
+    }
 
     #[test]
     fn inline_projection_finds_the_extremes_of_full_height_stripes() {
