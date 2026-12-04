@@ -1,0 +1,12 @@
+<!DOCTYPE html>
+<style>
+body { margin: 0; }
+.columns { columns: 2; column-gap: 10px; width: 210px; height: 30px; column-fill: auto; }
+.child { height: 50px; background: green; }
+.masked { mask-image: linear-gradient(black, black); }
+.mask-border { mask-border: linear-gradient(black, black) 1 fill / 1px; }
+</style>
+<div class="columns"><div class="child"></div></div>
+<div class="columns"><div class="child masked"></div></div>
+<div class="columns"><div class="child masked"><div></div></div></div>
+<div class="columns"><div class="child mask-border"></div></div>

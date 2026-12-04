@@ -8007,9 +8007,9 @@ impl<'pass> BlockFormattingContext<'pass> {
             && !facts.is_fieldset_box()
             && !facts.is_table_wrapper()
             && !facts.node_has_size_containment()
-            && !facts
-                .computed_values_view_if_styled()
-                .is_some_and(fragmentation::effects_need_unbroken_box)
+            && !facts.computed_values_view_if_styled().is_some_and(|style| {
+                fragmentation::effects_need_unbroken_box(style, !self.run.pass.first_child(node).is_invalid())
+            })
     }
 
     fn unbreakable_content_floor(&self, node: Node, children: Option<&ChildrenSummary>) -> CssPixels {
