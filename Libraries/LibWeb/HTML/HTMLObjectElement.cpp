@@ -97,6 +97,8 @@ void HTMLObjectElement::adopted_from(DOM::Document& old_document)
         delayer = DOM::DocumentLoadEventDelayer { document() };
     for (auto& delayer : m_document_load_event_delayer_for_resource_load)
         delayer = DOM::DocumentLoadEventDelayer { document() };
+    if (m_image_load_event_delayer.has_value())
+        *m_image_load_event_delayer = DOM::DocumentLoadEventDelayer { document() };
 }
 
 void HTMLObjectElement::attribute_changed(Utf16FlyString const& name, Optional<Utf16String> const& old_value, Optional<Utf16String> const& value, Optional<Utf16FlyString> const& namespace_)
@@ -537,6 +539,7 @@ void HTMLObjectElement::load_image()
     request->set_service_workers_mode(Fetch::Infrastructure::Request::ServiceWorkersMode::None);
     if (m_image_request_callbacks.has_value())
         m_resource_request->remove_callbacks(m_image_request_callbacks.release_value());
+    m_image_load_event_delayer = DOM::DocumentLoadEventDelayer { document() };
     m_resource_request = SharedResourceRequest::create_unshared(document(), *request);
     // An image representation has a box only once the new request has image data.
     CSS::record_element_box_kind(*this);
@@ -546,14 +549,18 @@ void HTMLObjectElement::load_image()
             self.m_image_request_callbacks.clear();
             CSS::record_element_replaced_content_input(self);
             self.run_object_representation_completed_steps(Representation::Image);
+            self.m_image_load_event_delayer.clear();
         }),
         GC::create_function(GC::Heap::the(), GC::captures(*this), [](auto& self) {
             self.m_image_request_callbacks.clear();
             self.run_object_representation_fallback_steps();
+            self.m_image_load_event_delayer.clear();
         }),
         GC::create_function(GC::Heap::the(), GC::captures(*this), [](auto& self) {
             self.m_image_request_callbacks.clear();
-        }));
+            self.m_image_load_event_delayer.clear();
+        }),
+        SharedResourceRequest::DelaysLoadEvent::No);
 
     m_resource_request->fetch_resource(move(request));
 }

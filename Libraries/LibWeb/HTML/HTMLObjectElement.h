@@ -87,6 +87,7 @@ private:
 
     GC::Ptr<SharedResourceRequest> m_resource_request;
     Optional<u64> m_image_request_callbacks;
+    Optional<DOM::DocumentLoadEventDelayer> m_image_load_event_delayer;
 
     GC::Ptr<DOM::DocumentObserver> m_document_observer;
 
