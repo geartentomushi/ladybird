@@ -330,16 +330,13 @@ GC::Ref<Infrastructure::FetchController> fetch(JS::Realm& realm, Infrastructure:
         && request.body().has<Empty>()) {
         controller->set_service_worker_to_handle_fetch(local_client->active_service_worker, local_client->id.to_string());
         fetch_params->set_has_service_worker_to_handle_fetch(true);
-    } else if (!request.is_subresource_request()) {
-        select_service_worker_for_non_subresource_request(*controller, *fetch_params, request, local_client ? local_client->id.to_string() : String {});
     }
     // AD-HOC: A dedicated worker runs on a thread of its owner's agent, which alone knows the service worker
     //         registrations. So handle fetch runs there for the worker's script, picking the service worker that then
     //         controls the worker, and for the subresource requests of a worker that one controls. Only the worker's
     //         script, followed through its redirects, has a reserved client; a module worker's imports do not.
-    else if (request.service_workers_mode() == Infrastructure::Request::ServiceWorkersMode::All && request.body().has<Empty>()) {
-        auto& page_client = Bindings::principal_host_defined_page(realm).client();
-        if (page_client.can_hand_fetches_to_owners_service_worker()) {
+    else if (auto& page_client = Bindings::principal_host_defined_page(realm).client(); page_client.can_hand_fetches_to_owners_service_worker()) {
+        if (request.service_workers_mode() == Infrastructure::Request::ServiceWorkersMode::All && request.body().has<Empty>()) {
             if (!local_client && request.destination() == Infrastructure::Request::Destination::Worker && request.reserved_client_snapshot()) {
                 controller->hand_fetch_to_owners_service_worker({}, true);
                 fetch_params->set_has_service_worker_to_handle_fetch(true);
@@ -349,6 +346,8 @@ GC::Ref<Infrastructure::FetchController> fetch(JS::Realm& realm, Infrastructure:
                 fetch_params->set_has_service_worker_to_handle_fetch(true);
             }
         }
+    } else if (!request.is_subresource_request()) {
+        select_service_worker_for_non_subresource_request(*controller, *fetch_params, request, local_client ? local_client->id.to_string() : String {});
     }
 
     // 11. If all of the following conditions are true:
