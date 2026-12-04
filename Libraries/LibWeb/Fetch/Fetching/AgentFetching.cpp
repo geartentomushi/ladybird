@@ -1013,7 +1013,7 @@ void clear_http_memory_cache_for_origin(Utf16String const& partition, URL::Origi
         auto* window = HTML::window_from_global_object(settings.global_object());
         if (!window)
             return;
-        auto key = Infrastructure::determine_the_network_partition_key(settings);
+        auto key = determine_the_network_partition_key(settings);
         auto document_partition = key.has_value() ? key->disk_cache_partition() : OptionalNone {};
         if (document_partition.has_value() && related_partitions.contains_slow(*document_partition))
             window->associated_document().clear_image_caches_for_origin(origin);
