@@ -82,10 +82,10 @@ void WindowEnvironmentSettingsObject::setup(Page& page, URL::URL const& creation
     settings_object->top_level_creation_url = move(top_level_creation_url);
     settings_object->top_level_origin = move(top_level_origin);
 
-    // AD-HOC: Navigations do not run handle fetch yet, which is where a client normally gets its active service worker.
-    //         Until they do, a new environment whose creation URL matches a registration with an active worker is
-    //         controlled by that worker, as the navigation's reserved client would have been. One whose navigation
-    //         was fetched without service workers is not.
+    // AD-HOC: Handle fetch gives the navigation's reserved client its active service worker, but that client stays in
+    //         the process that fetched the navigation, and only its id reaches the new environment. So a new environment
+    //         whose creation URL matches a registration with an active worker is controlled by that worker, as the
+    //         reserved client would have been. One whose navigation was fetched without service workers is not.
     if (may_be_controlled && !settings_object->active_service_worker) {
         if (auto storage_key = StorageAPI::obtain_a_storage_key(creation_url.origin()); storage_key.has_value()) {
             if (auto registration = ServiceWorker::Registration::match(*storage_key, creation_url); registration.has_value()) {

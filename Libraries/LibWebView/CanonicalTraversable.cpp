@@ -1453,7 +1453,7 @@ void CanonicalTraversable::did_fail_history_navigation_population(HistoryOperati
     operation.algorithm->changing_navigable_job_completed(changing_navigable, Web::HTML::ChangingNavigableHistoryStepJobDisposition::Skipped);
 }
 
-// A body a service worker made that can't become the entry's document is dropped, and the process running the job
+// A body a service worker made that cannot become the entry's document is dropped, and the process running the job
 // fetches the entry again from the network.
 bool CanonicalTraversable::fetch_history_navigation_again_without_service_workers(HistoryOperation& operation, ChangingNavigable& changing_navigable, NavigationLoader& refused_loader)
 {

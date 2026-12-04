@@ -118,7 +118,7 @@ public:
 
     // Whether the response body is one a service worker made in the process that reported it.
     bool made_by_a_service_worker() const;
-    // A loader to fetch the navigation again from the network, in place of a body a service worker made that can't be
+    // A loader to fetch the navigation again from the network, in place of a body a service worker made that cannot be
     // used, or null if the response is not one.
     RefPtr<NavigationLoader> create_loader_fetching_from_network() const;
 
