@@ -1439,7 +1439,9 @@ void CanonicalTraversable::did_finish_history_navigation_params_creation(WebCont
         if (!changing_navigable)
             return;
         if (!succeeded) {
-            did_fail_history_navigation_population(*operation, *changing_navigable);
+            auto* acquiring = changing_navigable->population.get_pointer<ChangingNavigable::AcquiringResponseBody>();
+            if (!acquiring || !fetch_history_navigation_again_without_service_workers(*operation, *changing_navigable, *acquiring->loader))
+                did_fail_history_navigation_population(*operation, *changing_navigable);
             return;
         }
         continue_history_navigation_population(*operation, *changing_navigable);
@@ -1449,6 +1451,25 @@ void CanonicalTraversable::did_finish_history_navigation_params_creation(WebCont
 void CanonicalTraversable::did_fail_history_navigation_population(HistoryOperation& operation, ChangingNavigable& changing_navigable)
 {
     operation.algorithm->changing_navigable_job_completed(changing_navigable, Web::HTML::ChangingNavigableHistoryStepJobDisposition::Skipped);
+}
+
+// A body a service worker made that can't become the entry's document is dropped, and the process running the job
+// fetches the entry again from the network.
+bool CanonicalTraversable::fetch_history_navigation_again_without_service_workers(HistoryOperation& operation, ChangingNavigable& changing_navigable, NavigationLoader& refused_loader)
+{
+    auto loader = refused_loader.create_loader_fetching_from_network();
+    if (!loader)
+        return false;
+    NonnullRefPtr<WebContentPage> source_page = changing_job_endpoint(changing_navigable);
+    if (!source_page->is_open())
+        return false;
+    auto refused_result = refused_loader.take_result();
+    NavigationLoader::discard(source_page->client(), refused_result);
+    auto allow_POST = changing_navigable.target_entry_reload_pending || !source_page->hosts_active_document_of(changing_navigable.navigable());
+    changing_navigable.population = ChangingNavigable::CreatingNavigationParams { *loader };
+    source_page->owe_reply({ OwedReply::Kind::ChangingJob, operation.operation_id, changing_navigable.id });
+    source_page->async_create_history_navigation_params(operation.operation_id, loader->request(), allow_POST);
+    return true;
 }
 
 void CanonicalTraversable::continue_history_navigation_population(HistoryOperation& operation, ChangingNavigable& changing_navigable)
@@ -1485,7 +1506,8 @@ void CanonicalTraversable::continue_history_navigation_population(HistoryOperati
     if (loader->made_by_a_service_worker() && &host.page->client() != &job_page->client()) {
         if (host.document)
             navigable->abandon_populated_document(target_entry->document_state, *host.document);
-        did_fail_history_navigation_population(operation, changing_navigable);
+        if (!fetch_history_navigation_again_without_service_workers(operation, changing_navigable, *loader))
+            did_fail_history_navigation_population(operation, changing_navigable);
         return;
     }
     if (host.document)

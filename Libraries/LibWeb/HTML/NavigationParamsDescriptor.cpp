@@ -50,6 +50,7 @@ static NavigationRequestDescriptor create_navigation_request_descriptor(Fetch::I
         .text_directive_user_activation = request.text_directive_user_activation(),
         .browsing_context_group_has_multiple_contexts = request.browsing_context_group_has_multiple_contexts(),
         .cache_mode = request.cache_mode(),
+        .skips_service_workers = request.service_workers_mode() == Fetch::Infrastructure::Request::ServiceWorkersMode::None,
     };
 }
 
@@ -237,6 +238,8 @@ static RefPtr<Fetch::Infrastructure::Request> create_navigation_request_from_des
     request->set_text_directive_user_activation(descriptor->text_directive_user_activation);
     request->set_browsing_context_group_has_multiple_contexts(descriptor->browsing_context_group_has_multiple_contexts);
     request->set_cache_mode(descriptor->cache_mode);
+    if (descriptor->skips_service_workers)
+        request->set_service_workers_mode(Fetch::Infrastructure::Request::ServiceWorkersMode::None);
     return request;
 }
 

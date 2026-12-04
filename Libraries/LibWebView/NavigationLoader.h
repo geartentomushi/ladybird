@@ -118,10 +118,14 @@ public:
 
     // Whether the response body is one a service worker made in the process that reported it.
     bool made_by_a_service_worker() const;
+    // A loader to fetch the navigation again from the network, in place of a body a service worker made that can't be
+    // used, or null if the response is not one.
+    RefPtr<NavigationLoader> create_loader_fetching_from_network() const;
 
 private:
     NavigationLoader(Web::HTML::NavigationPopulationRequest request, MayReadLocalFile may_read_local_file)
         : m_request(move(request))
+        , m_request_before_population(m_request)
         , m_requested_url(m_request.history_entry.url)
         , m_may_read_local_file(may_read_local_file)
     {
@@ -145,6 +149,8 @@ private:
     void release_response_body();
 
     Web::HTML::NavigationPopulationRequest m_request;
+    // The request as it was before the process that fetched the response reported its redirects.
+    Web::HTML::NavigationPopulationRequest m_request_before_population;
     // The URL the request was made for, before the process that fetched the response reported where it ended up.
     URL::URL m_requested_url;
     MayReadLocalFile m_may_read_local_file { MayReadLocalFile::No };

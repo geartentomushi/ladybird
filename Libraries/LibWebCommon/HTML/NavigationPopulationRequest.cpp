@@ -217,6 +217,7 @@ ErrorOr<void> encode(Encoder& encoder, Web::HTML::NavigationPopulationRequest co
     TRY(encoder.encode(request.history_handling));
     TRY(encoder.encode(request.user_involvement));
     TRY(encoder.encode(request.navigation_id));
+    TRY(encoder.encode(request.skips_service_workers));
     return {};
 }
 
@@ -235,6 +236,7 @@ ErrorOr<Web::HTML::NavigationPopulationRequest> decode(Decoder& decoder)
         .history_handling = TRY(decoder.decode<Web::Bindings::NavigationHistoryBehavior>()),
         .user_involvement = TRY(decoder.decode<Web::HTML::UserNavigationInvolvement>()),
         .navigation_id = TRY(decoder.decode<Utf16String>()),
+        .skips_service_workers = TRY(decoder.decode<bool>()),
     };
 }
 
