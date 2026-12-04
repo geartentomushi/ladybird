@@ -41,6 +41,8 @@
                     event.respondWith(Response.redirect(new URL("target.html", url).href, 302));
                 if (url.pathname.endsWith("/fetched.html"))
                     event.respondWith(fetch(new Request(event.request.url, { mode: "same-origin", redirect: "manual" })));
+                if (url.pathname.endsWith("/forwarded-after-cross-site-hop.html"))
+                    event.respondWith(fetch(event.request));
                 if (url.pathname.endsWith("/forwarded.html")) {
                     ++forwardedNavigations;
                     event.respondWith(fetch(event.request));
@@ -69,6 +71,9 @@
 
         const forwardedURL = await server.createEcho("GET", `${directory}/scope/forwarded.html`, { status: 200, headers: html, body: reportingPage("forwarded by worker") });
         const redirectToForwardedURL = await server.createEcho("GET", `${directory}/scope/redirect-to-forwarded.html`, { status: 302, headers: { "Location": forwardedURL, "Cache-Control": "no-store" }, body: "" });
+        const forwardedAfterCrossSiteHopURL = await server.createEcho("GET", `${directory}/scope/forwarded-after-cross-site-hop.html`, { status: 200, headers: html, body: reportingPage("forwarded after a cross-site hop") });
+        const crossSiteHopURL = new URL(await server.createEcho("GET", `${directory}/cross-site-hop.html`, { status: 302, headers: { "Location": forwardedAfterCrossSiteHopURL, "Cache-Control": "no-store" }, body: "" }));
+        crossSiteHopURL.hostname = "127.0.0.1";
         const networkRedirectOutURL = await server.createEcho("GET", `${directory}/scope/network-redirect-out.html`, { status: 302, headers: { "Location": outOfScopeURL, "Cache-Control": "no-store" }, body: "" });
         const noLocationURL = await server.createEcho("GET", `${directory}/scope/no-location.html`, { status: 302, headers: { ...html, "Cache-Control": "no-store" }, body: "redirect without a location" });
 
@@ -115,6 +120,10 @@
             registration.active.postMessage(question);
         });
         println(await askWorker("forwarded"));
+        println(await navigate(crossSiteHopURL.href));
+        const recorded = await fetch(server.recordedRequestHeadersURL(forwardedAfterCrossSiteHopURL));
+        const headers = recorded.ok ? await recorded.json() : null;
+        println(`forwarded after a cross-site hop, Sec-Fetch-Site: ${headers?.["Sec-Fetch-Site"]?.[0]}`);
         println(await navigate(new URL("streamed-redirect.html", scope).href));
         let answer;
         for (let attempt = 0; attempt < 50; ++attempt) {
