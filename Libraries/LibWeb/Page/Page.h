@@ -1182,6 +1182,13 @@ public:
     virtual RefPtr<HTML::DedicatedWorkerThreadLink> start_dedicated_worker([[maybe_unused]] HTML::WorkerAgentStartRequest&& request) { return {}; }
     virtual void close_worker_agent([[maybe_unused]] HTML::WorkerAgentId agent_id, [[maybe_unused]] HTML::WorkerAgentOwnerToken owner_token) { }
 
+    // A dedicated worker runs on a thread of its owner's agent, which alone knows the service worker registrations. It
+    // hands its fetches over to that agent, which picks the service worker and asks it. The reply comes on the worker's
+    // thread, with the response to use or null for the fetch to go on to the network.
+    virtual bool can_hand_fetches_to_owners_service_worker() const { return false; }
+    virtual bool is_controlled_by_owners_service_worker() const { return false; }
+    virtual void hand_fetch_to_owners_service_worker([[maybe_unused]] NonnullRefPtr<Fetch::Infrastructure::Request> request, [[maybe_unused]] String client_id, [[maybe_unused]] bool is_worker_script_fetch, GC::Ref<GC::Function<void(RefPtr<Fetch::Infrastructure::Response>)>> on_response) { on_response->function()(nullptr); }
+
     virtual void page_did_mutate_dom([[maybe_unused]] Utf16FlyString const& type, [[maybe_unused]] DOM::Node const& target, [[maybe_unused]] DOM::NodeList& added_nodes, [[maybe_unused]] DOM::NodeList& removed_nodes, [[maybe_unused]] GC::Ptr<DOM::Node> previous_sibling, [[maybe_unused]] GC::Ptr<DOM::Node> next_sibling, [[maybe_unused]] Optional<Utf16FlyString> const& attribute_name) { }
     virtual void flush_pending_dom_mutations() { }
     virtual void page_did_change_accessibility_tree() { }

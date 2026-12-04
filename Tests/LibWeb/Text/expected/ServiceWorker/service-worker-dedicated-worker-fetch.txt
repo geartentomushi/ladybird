@@ -1,0 +1,2 @@
+made-up script ran, its fetch saw a client id of its own
+network script ran, its fetch saw a client id of its own

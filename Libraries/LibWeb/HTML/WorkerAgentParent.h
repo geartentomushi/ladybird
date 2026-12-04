@@ -36,6 +36,11 @@ public:
     static WEB_API void did_worker_agent_die(WorkerAgentOwnerToken);
     static WEB_API void did_finish_service_worker_lifecycle_step(WorkerAgentOwnerToken, u64 request_id, bool succeeded);
     static WEB_API void did_finish_service_worker_fetch_event(WorkerAgentOwnerToken, u64 request_id, RefPtr<Fetch::Infrastructure::Response>);
+
+    // Replies with whether a service worker controls the dedicated worker, and with that service worker's response or
+    // null for the fetch to go on to the network.
+    using DedicatedWorkerFetchReply = Function<void(bool is_controlled, RefPtr<Fetch::Infrastructure::Response>)>;
+    static WEB_API void handle_fetch_of_dedicated_worker(WorkerAgentOwnerToken, NonnullRefPtr<Fetch::Infrastructure::Request>, String client_id, bool is_worker_script_fetch, DedicatedWorkerFetchReply);
     static WEB_API void did_write_rtc_transform_encoded_frame(WorkerAgentOwnerToken, u64 transform_id, WebRTC::EncodedFrame);
 
     void terminate();
@@ -96,6 +101,9 @@ private:
     u64 m_next_service_worker_lifecycle_step_id { 1 };
     HashMap<u64, GC::Ref<GC::Function<void(RefPtr<Fetch::Infrastructure::Response>)>>> m_pending_service_worker_fetch_events;
     u64 m_next_service_worker_fetch_event_id { 1 };
+    RefPtr<ServiceWorker::ServiceWorkerRecord> m_dedicated_worker_service_worker;
+    HashMap<u64, DedicatedWorkerFetchReply> m_pending_dedicated_worker_fetches;
+    u64 m_next_dedicated_worker_fetch_id { 1 };
 };
 
 }
