@@ -1799,7 +1799,7 @@ void DisplayListPlayerSkia::push_mask(ReplayMask const& mask, ReplayLayer const*
             paint.setAlphaf(backdrop->opacity);
         if (backdrop->blend_mode != Gfx::CompositingAndBlendingOperator::Normal)
             paint.setBlender(Gfx::to_skia_blender(backdrop->blend_mode));
-        else
+        else if (backdrop->opacity == 1.0f)
             paint.setBlender(masked_backdrop_source_over_blender());
         canvas.saveLayer(SkCanvas::SaveLayerRec(nullptr, &paint, backdrop_image_filter(*backdrop, true).get(), 0));
         return;
