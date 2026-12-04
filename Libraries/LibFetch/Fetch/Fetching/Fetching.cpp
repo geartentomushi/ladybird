@@ -1250,7 +1250,10 @@ NonnullRefPtr<PendingResponse> http_fetch(Infrastructure::FetchParams const& fet
                 // - request’s redirect mode is not "manual" and response’s type is "opaqueredirect"
                 || (request->redirect_mode() != Infrastructure::Request::RedirectMode::Manual && response->type() == Infrastructure::Response::Type::OpaqueRedirect)
                 // - request’s redirect mode is not "follow" and response’s URL list has more than one item.
-                || (request->redirect_mode() != Infrastructure::Request::RedirectMode::Follow && response->url_list().size() > 1)) {
+                // AD-HOC: Unless the response's URL list is the navigation's own redirect chain, which a worker that
+                //         forwards event.request gets back without following any redirect of its own.
+                || (request->redirect_mode() != Infrastructure::Request::RedirectMode::Follow && response->url_list().size() > 1
+                    && !(request->is_navigation_request() && response->url_list() == request->url_list()))) {
                 // then return a network error.
                 return PendingResponse::create(fetch_params, Infrastructure::Response::network_error("Invalid request/response state combination"_string));
             }
