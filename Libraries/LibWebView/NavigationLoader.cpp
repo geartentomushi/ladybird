@@ -583,10 +583,13 @@ bool NavigationLoader::made_by_a_service_worker() const
 }
 
 // AD-HOC: When the UI process refuses a body a service worker made, the navigation is fetched again without service
-//         workers, so that it loads from the network as it would have had the worker not answered it.
+//         workers, so that it loads from the network as it would have had the worker not answered it. A POST navigation
+//         is not fetched again, as its form submission may already have reached the server.
 RefPtr<NavigationLoader> NavigationLoader::create_loader_fetching_from_network() const
 {
     if (!made_by_a_service_worker() || m_request.skips_service_workers)
+        return {};
+    if (m_request_before_population.history_entry.document_state.resource.has<Web::HTML::POSTResource>())
         return {};
     auto request = m_request_before_population;
     request.skips_service_workers = true;
