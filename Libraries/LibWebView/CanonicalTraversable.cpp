@@ -1481,6 +1481,13 @@ void CanonicalTraversable::continue_history_navigation_population(HistoryOperati
         return;
     }
     auto host = host_or_error.release_value();
+    // A body a service worker made is only trusted to become a document of the process that reported it.
+    if (loader->made_by_a_service_worker() && &host.page->client() != &job_page->client()) {
+        if (host.document)
+            navigable->abandon_populated_document(target_entry->document_state, *host.document);
+        did_fail_history_navigation_population(operation, changing_navigable);
+        return;
+    }
     if (host.document)
         changing_navigable.populated_document = host.document;
     endpoint = host.page;
