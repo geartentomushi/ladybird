@@ -94,7 +94,7 @@ Status tags:
 - **Why it existed**: Fetches never went to the service worker; `FetchEvent` and the "handle fetch" step were missing, and pages were never linked to their active worker.
 - **Fix**: Pages in a registration's scope now get its active worker as `controller`, and their subresource fetches are sent to the worker as a `FetchEvent`; a `respondWith()` answer is used, otherwise the request goes to the network as before.
 
-### [PR link pending](https://github.com/geartentomushi/ladybird/pull/PR_NUMBER) — Stream service worker `respondWith()` bodies *(Active)*
+### [PR #129](https://github.com/geartentomushi/ladybird/pull/129) — Stream service worker `respondWith()` bodies *(Active)*
 - **Issue**: A page could not read any of a service worker's response until the entire body was ready, so streams that stayed open could make the page hang.
 - **Why it existed**: Ladybird buffered the whole body before sending the response to the page.
 - **Fix**: Send the response headers first and stream the body as the page reads it. Report bad chunks as read errors and tell the worker when the page cancels or aborts.
