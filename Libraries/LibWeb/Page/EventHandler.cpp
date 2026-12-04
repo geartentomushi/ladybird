@@ -1343,6 +1343,14 @@ EventResult EventHandler::handle_mousewheel(CSSPixelPoint visual_viewport_positi
         .scroll_chain = scroll_chain_start ? wheel_scroll_chain_from(*scroll_chain_start) : Vector<Web::AsyncScrollNodeStableID> {},
     };
     auto answer = m_navigable->compositor_context().wheel_event_let_through(step, operation_tracking);
+    if (answer.routing_decision == InputRoutingDecision::ScrollerInOtherDocument) {
+        // An uncanceled wheel can reach the new document before its first frame reaches the compositor.
+        if (m_navigable->paint_next_frame_if_needed(DOM::UpdateLayoutReason::EventHandlerHandleMouseWheel, HTML::LocalNavigable::LayOutFirst::No)
+            || m_navigable->has_recording_in_flight()) {
+            m_navigable->take_recording_in_flight_in(HTML::LocalNavigable::TakeIn::Wait);
+            answer = m_navigable->compositor_context().wheel_event_let_through(step, operation_tracking);
+        }
+    }
     record_input_routing(answer.routing_decision.value_or(InputRoutingDecision::NoAnswerFromCompositor), answer.routed_scroller, {}, InputTraceStage::CompositorForMainThread);
     follow_operation_of(answer);
     // The compositor scrolled by the step a moment ago.
