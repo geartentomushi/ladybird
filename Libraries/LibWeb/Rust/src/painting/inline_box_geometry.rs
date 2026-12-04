@@ -49,25 +49,23 @@ pub(crate) fn for_each_interrupting_block_rect(
                 root_fragment = Some(line.box_fragment);
             }
             let mut rect = paintable_geometry::first_fragment_border_box_rect(arena, fragment.layout_node);
-            let available_inline_size = line.original_available_inline_size.to_px_or_zero();
+            let root_rect = paintable_geometry::absolute_fragment_rect(arena, root, line.box_fragment as usize);
             // The placeholder starts at the block fragment before the inline's relative offset is applied.
             let (fragment_x, fragment_y) = fragment.offset();
             if line.writing_mode == crate::css::css_enums::writing_mode::HORIZONTAL_TB {
-                if available_inline_size > rect.width {
-                    let x = paintable_geometry::absolute_line_root_position(arena, root, piece.line_index as usize).x
-                        + (piece.border_box_rect.x - fragment_x);
+                if root_rect.width > rect.width {
+                    let x = root_rect.x + (piece.border_box_rect.x - fragment_x);
                     rect.unite_horizontally(CssPixelRect {
                         x,
-                        width: available_inline_size,
+                        width: root_rect.width,
                         ..rect
                     });
                 }
-            } else if available_inline_size > rect.height {
-                let y = paintable_geometry::absolute_line_root_position(arena, root, piece.line_index as usize).y
-                    + (piece.border_box_rect.y - fragment_y);
+            } else if root_rect.height > rect.height {
+                let y = root_rect.y + (piece.border_box_rect.y - fragment_y);
                 rect.unite_vertically(CssPixelRect {
                     y,
-                    height: available_inline_size,
+                    height: root_rect.height,
                     ..rect
                 });
             }
