@@ -22,6 +22,7 @@
 #    include <LibWebView/Utilities.h>
 #endif
 #include <AK/Random.h>
+#include <AK/Time.h>
 #include <LibCore/EventLoop.h>
 #include <LibCore/Process.h>
 #include <LibCore/System.h>
@@ -37,6 +38,47 @@ namespace WebDriver {
 
 static HashMap<String, NonnullRefPtr<Session>> s_sessions;
 static HashMap<String, NonnullRefPtr<Session>> s_http_sessions;
+
+// Every browser this WebDriver launches shares its profile, and a browser that is still exiting holds the profile's
+// databases. So a session is closed only once its browser is gone, and the next session's browser can open them.
+static constexpr auto BROWSER_EXIT_TIMEOUT = AK::Duration::from_seconds(5);
+
+static void wait_for_browser_process_to_exit([[maybe_unused]] Core::Process const& browser_process)
+{
+    // FIXME: Wait for the browser to exit on Windows as well.
+#if !defined(AK_OS_WINDOWS)
+    auto pid = browser_process.pid();
+    auto deadline = MonotonicTime::now() + BROWSER_EXIT_TIMEOUT;
+
+    while (true) {
+        auto result = Core::System::waitpid(pid, WNOHANG);
+        if (result.is_error()) {
+            if (result.error().code() == EINTR)
+                continue;
+            // NB: ECHILD means the browser was reaped already, or it is not our child to wait for.
+            if (result.error().code() != ECHILD)
+                dbgln("Unable to wait for the browser process to exit: {}", result.error());
+            return;
+        }
+        if (result.value().pid == pid)
+            return;
+        if (MonotonicTime::now() >= deadline)
+            break;
+        usleep(10'000);
+    }
+
+    dbgln("The browser process did not exit within {} ms, so it is killed", BROWSER_EXIT_TIMEOUT.to_milliseconds());
+    if (auto result = Core::Process::terminate_process(pid, Core::Process::TerminationMode::Forceful); result.is_error()) {
+        dbgln("Unable to kill the browser process: {}", result.error());
+        return;
+    }
+    while (true) {
+        auto result = Core::System::waitpid(pid);
+        if (!result.is_error() || result.error().code() != EINTR)
+            return;
+    }
+#endif
+}
 
 // The session whose browser is starting, until it is appended to the active sessions or closed.
 static RefPtr<Session> s_session_being_created;
@@ -444,6 +486,8 @@ void Session::close()
             result.is_error() && result.error().code() != ESRCH) {
             dbgln("Unable to terminate the browser process: {}", result.error());
         }
+        wait_for_browser_process_to_exit(*m_browser_process);
+        m_browser_process.clear();
     }
 
 #if defined(AK_OS_MACOS)

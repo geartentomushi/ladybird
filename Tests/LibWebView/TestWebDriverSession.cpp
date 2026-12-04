@@ -79,18 +79,19 @@ struct SessionTest {
         return condition();
     }
 
-    bool browser_exited()
+    // NB: Closing a session waits for its browser to exit and reaps it, so it must be gone already, with no status
+    //     left for us to read.
+    bool browser_was_reaped()
     {
-        auto deadline = MonotonicTime::now() + AK::Duration::from_seconds(5);
-        while (MonotonicTime::now() < deadline) {
-            int status = 0;
-            if (waitpid(browser_pid, &status, WNOHANG) == browser_pid) {
-                browser_pid = -1;
-                return WIFSIGNALED(status) && WTERMSIG(status) == SIGTERM;
-            }
-            usleep(1000);
-        }
-        return false;
+        int status = 0;
+        auto pid = waitpid(browser_pid, &status, WNOHANG);
+        if (pid == browser_pid)
+            browser_pid = -1;
+        if (pid != -1 || errno != ECHILD)
+            return false;
+        auto reaped = kill(browser_pid, 0) < 0 && errno == ESRCH;
+        browser_pid = -1;
+        return reaped;
     }
 
     Core::EventLoop event_loop;
@@ -112,11 +113,14 @@ TEST_CASE(shutdown_closes_a_session_whose_browser_has_not_connected)
     promise = nullptr;
 
     EXPECT(WebDriver::Session::has_pending_http_session_creation());
+    auto close_start = MonotonicTime::now();
     WebDriver::Session::close_all();
+    // NB: A browser that ignored SIGTERM would only be killed once the session gave up waiting after 5 seconds.
+    EXPECT(MonotonicTime::now() - close_start < AK::Duration::from_seconds(5));
     EXPECT(rejected);
     EXPECT(!WebDriver::Session::has_pending_http_session_creation());
     EXPECT(!test.weak_client);
-    EXPECT(test.browser_exited());
+    EXPECT(test.browser_was_reaped());
 }
 
 TEST_CASE(browser_connection_loss_during_startup_releases_the_session)
