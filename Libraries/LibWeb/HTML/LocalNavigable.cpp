@@ -2262,6 +2262,14 @@ static void perform_navigation_params_fetch(JS::Realm& realm, GC::Ref<Navigation
             state_holder->redirected_url = state_holder->current_url;
         }
 
+        // AD-HOC: A service worker can answer a navigation with an opaque-redirect filtered response, whose status is 0
+        //         and whose header list is empty. The navigation goes on with its internal response, the redirect the
+        //         worker was given: it follows its Location like the redirect fetch does, or loads it when it has none,
+        //         as other browsers and WPT have it. The internal response keeps its own URL, so its body never loads as
+        //         a document of another origin.
+        if (state_holder->response->type() == Fetch::Infrastructure::Response::Type::OpaqueRedirect)
+            state_holder->response = state_holder->response->unsafe_response();
+
         // 8. If request's body is null, then set entry's document state's resource to null.
         if (state_holder->request->body().template has<Empty>()) {
             state_holder->resource_cleared = true;

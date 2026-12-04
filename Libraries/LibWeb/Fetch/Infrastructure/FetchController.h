@@ -111,6 +111,7 @@ public:
         m_service_worker_to_handle_fetch = move(worker);
         m_service_worker_client_id = move(client_id);
         m_service_worker_resulting_client_id = move(resulting_client_id);
+        m_service_worker_responded = false;
     }
     // Whether the service worker that handles the fetch is one the agent of a dedicated worker's owner picks and asks.
     [[nodiscard]] bool hands_fetch_to_owners_service_worker() const { return m_hands_fetch_to_owners_service_worker; }

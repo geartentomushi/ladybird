@@ -1254,6 +1254,11 @@ NonnullRefPtr<PendingResponse> http_fetch(Infrastructure::FetchParams const& fet
                 // then return a network error.
                 return PendingResponse::create(fetch_params, Infrastructure::Response::network_error("Invalid request/response state combination"_string));
             }
+
+            // AD-HOC: A document a service worker's response creates has the URL the navigation asked for, not that of
+            //         the request the worker made for the response, as other browsers and WPT have it.
+            if (request->is_navigation_request() && response->type() != Infrastructure::Response::Type::OpaqueRedirect)
+                response->set_url_list({ request->current_url() });
         }
     }
 
@@ -1400,8 +1405,10 @@ NonnullRefPtr<PendingResponse> http_fetch(Infrastructure::FetchParams const& fet
 
                     auto* engine_record = fetch_params->engine_record();
                     VERIFY(engine_record);
+                    // NB: A service worker's response streams from a request of the worker's own, whose transport the
+                    //     redirect's continuation does not own.
                     auto const& network_transport = internal_response->network_transport();
-                    auto* network_transport_handle = network_transport.has_value() ? network_transport->handle.ptr() : nullptr;
+                    auto* network_transport_handle = response_was_null && network_transport.has_value() ? network_transport->handle.ptr() : nullptr;
                     engine_record->open_redirect_continuation(network_transport_handle, *response);
                 }
                 // 2. Otherwise, set response to an opaque-redirect filtered response whose internal response is
