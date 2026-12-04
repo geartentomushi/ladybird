@@ -26,6 +26,13 @@
                     event.source.postMessage(event.source.url);
                     return;
                 }
+                if (event.data.blobURL) {
+                    event.waitUntil((async () => {
+                        const windows = await clients.matchAll({ includeUncontrolled: true });
+                        event.source.postMessage(windows.some(client => client.url === event.data.blobURL));
+                    })());
+                    return;
+                }
                 event.waitUntil((async () => {
                     const windows = await clients.matchAll({ includeUncontrolled: true });
                     const parent = windows.find(client => client.id === event.source.id);
@@ -86,6 +93,21 @@
         const crossRealmReply = new Promise(resolve => frameContainer.onmessage = resolve);
         ServiceWorker.prototype.postMessage.call(frameContainer.controller, "cross-realm");
         println(`cross-realm message source: ${(await crossRealmReply).data === childURL}`);
+
+        const blobURL = URL.createObjectURL(new Blob(["<!doctype html>"], { type: "text/html" }));
+        const blobFrame = document.createElement("iframe");
+        document.body.append(blobFrame);
+        blobFrame.contentWindow.initialWindowMarker = true;
+        const loadedBlob = new Promise(resolve => blobFrame.onload = resolve);
+        blobFrame.src = blobURL;
+        await loadedBlob;
+        println(`blob navigation reuses window: ${blobFrame.contentWindow.initialWindowMarker === true}`);
+        println(`blob controller: ${blobFrame.contentWindow.navigator.serviceWorker.controller}`);
+        const blobReply = new Promise(resolve => navigator.serviceWorker.onmessage = resolve);
+        worker.postMessage({ blobURL });
+        println(`blob client URL matches: ${(await blobReply).data}`);
+        blobFrame.remove();
+        URL.revokeObjectURL(blobURL);
         await registration.unregister();
     });
 </script>

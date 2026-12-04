@@ -13,3 +13,6 @@ reply origin: true
 nested destination: nested reply
 nested source: true
 cross-realm message source: true
+blob navigation reuses window: true
+blob controller: null
+blob client URL matches: true
