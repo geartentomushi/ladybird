@@ -41,6 +41,8 @@
     #large-margin b { width: 108.5px; }
     #both-margin b { width: 117.5px; }
     #block-clipped i { height: 75px; }
+    #collapsed-margin .outer { margin-top: 20px; }
+    #collapsed-margin .inner { margin-top: 30px; }
     .near-cancel { width: 12000px; }
     .near-cancel i {
         width: 6000px;
@@ -69,6 +71,7 @@
 <section id="large-margin"><i></i><b></b></section>
 <section id="both-margin" class="both"><i></i><i></i><b></b></section>
 <section id="block-clipped"><i></i><b></b></section>
+<section id="collapsed-margin"><div class="outer"><div class="inner"><i></i></div></div><div><b></b></div></section>
 <section id="near-cancel" class="near-cancel"><i></i><i></i><b></b></section>
 <section id="near-cancel-inside" class="near-cancel"><i></i><i></i><code></code><b></b></section>
 <script>
@@ -76,6 +79,8 @@
         for (const section of document.querySelectorAll("section")) {
             const box = section.getBoundingClientRect();
             const line = section.querySelector("b").getBoundingClientRect();
+            if (section.id === "collapsed-margin")
+                println("collapsed-margin float: " + (section.querySelector("i").getBoundingClientRect().top - box.top));
             println(section.id + ": " + (line.left - box.left) + ", " + (line.top - box.top));
         }
     });
