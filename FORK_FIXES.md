@@ -108,7 +108,7 @@ Status tags:
 
 ## Layout & Rendering
 
-### Reject misplaced spaces in SVG view fragments *(Active; PR pending)*
+### [PR #143](https://github.com/geartentomushi/ladybird/pull/143) — Reject misplaced spaces in SVG view fragments *(Active)*
 - **Issue**: An SVG image could zoom to a view specified by a malformed `svgView()` fragment instead of showing its default view.
 - **Why it existed**: The fragment parser trimmed whitespace where the SVG grammar does not allow it.
 - **Fix**: Match the fragment syntax without trimming, while still allowing whitespace in parameters where their own rules permit it.
