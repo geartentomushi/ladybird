@@ -79,6 +79,7 @@ private:
     RefPtr<HTML::DedicatedWorkerThreadLink> m_thread_link;
     Vector<HTML::ServiceWorkerScriptResource> m_script_resources;
     bool m_restarting { false };
+    bool m_force_bypass_cache { false };
     enum class ClientRequest { Get,
         MatchAll,
         Void };

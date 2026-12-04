@@ -39,6 +39,7 @@ struct ServiceWorkerRegistrationSnapshot {
     URL::URL scope_url;
     Bindings::ServiceWorkerUpdateViaCache update_via_cache { Bindings::ServiceWorkerUpdateViaCache::Imports };
     bool initially_active { false };
+    bool force_bypass_cache { false };
     Vector<ServiceWorkerScriptResource> script_resources;
 };
 

@@ -4,16 +4,13 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
-#include <LibFetch/Fetch/Fetching/Checks.h>
-#include <LibFetch/Fetch/Fetching/EngineFetching.h>
+#include <LibFetch/Fetch/Infrastructure/HTTP/MIME.h>
 #include <LibGC/Heap.h>
 #include <LibJS/Runtime/Array.h>
 #include <LibWeb/Bindings/WrapperWorld.h>
-#include <LibWeb/ContentSecurityPolicy/BlockingAlgorithms.h>
 #include <LibWeb/CookieStore/CookieStore.h>
 #include <LibWeb/DOM/AbortSignal.h>
 #include <LibWeb/DOM/EventTarget.h>
-#include <LibWeb/Fetch/Fetching/ClientContextSnapshots.h>
 #include <LibWeb/Fetch/Fetching/Fetching.h>
 #include <LibWeb/Fetch/Headers.h>
 #include <LibWeb/Fetch/Infrastructure/FetchAlgorithms.h>
@@ -187,6 +184,7 @@ void ServiceWorkerGlobalScope::set_up_service_worker(HTML::ServiceWorkerRegistra
     m_thread_link = move(thread_link);
     m_script_resources = registration.script_resources;
     m_restarting = registration.initially_active;
+    m_force_bypass_cache = registration.force_bypass_cache;
     auto storage_key = StorageAPI::obtain_a_storage_key(HTML::relevant_settings_object(*this));
     VERIFY(storage_key.has_value());
     m_registration = Registration::set(storage_key.release_value(), registration.scope_url, registration.update_via_cache);
@@ -200,6 +198,7 @@ void ServiceWorkerGlobalScope::set_up_service_worker(HTML::ServiceWorkerRegistra
     }
 }
 
+// https://w3c.github.io/ServiceWorker/#importscripts
 void ServiceWorkerGlobalScope::fetch_script(NonnullRefPtr<Fetch::Infrastructure::Request> request, HTML::ProcessCustomFetchResponse on_response, bool allow_install_time_fetch)
 {
     auto& realm = this->realm();
@@ -209,65 +208,40 @@ void ServiceWorkerGlobalScope::fetch_script(NonnullRefPtr<Fetch::Infrastructure:
         auto response = Fetch::Infrastructure::Response::create();
         response->set_url_list(resource.response_urls);
         response->set_header_list(HTTP::HeaderList::create(resource.headers));
-        // Stored opaque responses are classic imports fetched with same-origin credentials mode.
-        response->set_request_includes_credentials(!resource.opaque);
-        if (allow_install_time_fetch) {
-            request->set_client(HTML::relevant_settings_object(*this).address());
-            Fetch::Fetching::populate_request_from_client(*request, Fetch::Fetching::resolve_fetch_client(*request));
-            auto is_allowed = [&] {
-                auto report_violation = ContentSecurityPolicy::violation_reporter_for_request(realm, request);
-                if (!response->url().has_value() || !Fetch::Fetching::upgrade_and_check_request_security(*request, report_violation))
-                    return false;
-
-                // The snapshot is keyed by the requested URL, but the bytes came from the final response URL.
-                // Follow the stored redirect chain under the worker's policy without fetching it again.
-                for (size_t i = 1; i < resource.response_urls.size(); ++i) {
-                    request->url_list().append(resource.response_urls[i]);
-                    request->set_redirect_count(i);
-                    if (!Fetch::Fetching::upgrade_and_check_request_security(*request, report_violation))
-                        return false;
-                }
-                if (request->current_url() != *response->url())
-                    return false;
-
-                auto const& embedder_policy = request->policy_container().get<NonnullRefPtr<HTML::PolicyContainer const>>()->embedder_policy;
-                if (resource.opaque && Fetch::Fetching::cross_origin_resource_policy_check(request->origin().get<URL::Origin>(), embedder_policy, *response) == Fetch::Infrastructure::RequestOrResponseBlocking::Blocked)
-                    return false;
-
-                return Fetch::Fetching::check_response_security(*request, *response, report_violation);
-            };
-            if (!is_allowed()) {
-                on_response->function()(Fetch::Infrastructure::ResponseView::network_error("Stored service worker import was blocked"_string), Empty {});
-                return;
-            }
-        }
         if (resource.opaque)
             response = Fetch::Infrastructure::OpaqueFilteredResponse::create(move(response));
         on_response->function()(Fetch::Infrastructure::ResponseView::create(response, nullptr),
             Core::ImmutableBytes::adopt(resource.body));
         return;
     }
-    if (m_restarting || !allow_install_time_fetch) {
+    if (m_restarting || !allow_install_time_fetch || type() == WorkerType::Module
+        || (m_service_worker->state != ServiceWorkerState::Parsed && m_service_worker->state != ServiceWorkerState::Installing)) {
         on_response->function()(Fetch::Infrastructure::ResponseView::network_error("Installed service worker script resource is missing"_string), Empty {});
         return;
     }
 
     request->set_service_workers_mode(Fetch::Infrastructure::Request::ServiceWorkersMode::None);
+    if (m_registration->update_via_cache() == Bindings::ServiceWorkerUpdateViaCache::None || m_force_bypass_cache || m_registration->is_stale())
+        request->set_cache_mode(HTTP::CacheMode::NoCache);
     Fetch::Infrastructure::FetchAlgorithms::Input algorithms { Fetch::Engine::BodyIntent::ConsumeForCallback };
     algorithms.process_response_consume_body = GC::create_function(heap(), GC::captures(*this, request->url(), on_response), [](auto& scope, auto& request_url, auto& on_response, GC::Ref<Fetch::Infrastructure::ResponseView> response, Fetch::Infrastructure::FetchAlgorithms::BodyBytes body) {
         auto unfiltered = response->unsafe_response();
-        if (auto* bytes = body.template get_pointer<Core::ImmutableBytes>(); bytes && Fetch::Infrastructure::is_ok_status(unfiltered->status())) {
-            HTML::ServiceWorkerScriptResource resource {
-                .request_url = request_url,
-                .response_urls = unfiltered->url_list(),
-                .headers = unfiltered->header_list()->headers(),
-                .body = MUST(ByteBuffer::copy(bytes->bytes())),
-                .opaque = response->is_cors_cross_origin(),
-            };
-            scope.m_script_resources.append(resource);
-            if (scope.m_thread_link)
-                scope.m_thread_link->store_service_worker_script_resource(move(resource));
+        auto mime_type = Fetch::Infrastructure::extract_mime_type(unfiltered->header_list());
+        auto* bytes = body.template get_pointer<Core::ImmutableBytes>();
+        if (!bytes || !Fetch::Infrastructure::is_ok_status(unfiltered->status()) || !mime_type.has_value() || !mime_type->is_javascript()) {
+            on_response->function()(Fetch::Infrastructure::ResponseView::network_error("Invalid service worker import response"_string), Empty {});
+            return;
         }
+        HTML::ServiceWorkerScriptResource resource {
+            .request_url = request_url,
+            .response_urls = unfiltered->url_list(),
+            .headers = unfiltered->header_list()->headers(),
+            .body = MUST(ByteBuffer::copy(bytes->bytes())),
+            .opaque = response->is_cors_cross_origin(),
+        };
+        scope.m_script_resources.append(resource);
+        if (scope.m_thread_link)
+            scope.m_thread_link->store_service_worker_script_resource(move(resource));
         on_response->function()(response, move(body));
     });
     Fetch::Fetching::fetch(realm, request, Fetch::Infrastructure::FetchAlgorithms::create(move(algorithms)));

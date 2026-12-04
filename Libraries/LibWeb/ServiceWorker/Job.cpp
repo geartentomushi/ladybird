@@ -22,6 +22,7 @@
 #include <LibWeb/Fetch/Response.h>
 #include <LibWeb/HTML/EventLoop/EventLoop.h>
 #include <LibWeb/HTML/EventNames.h>
+#include <LibWeb/HTML/PolicyContainerFromFetchResponse.h>
 #include <LibWeb/HTML/Scripting/ClassicScript.h>
 #include <LibWeb/HTML/Scripting/Environments.h>
 #include <LibWeb/HTML/Scripting/Fetching.h>
@@ -38,6 +39,7 @@
 #include <LibWeb/ServiceWorker/ServiceWorkerContainer.h>
 #include <LibWeb/ServiceWorker/ServiceWorkerRegistration.h>
 #include <LibWeb/WebIDL/Promise.h>
+#include <LibWebCommon/HTML/PolicyContainers.h>
 #include <LibWebCommon/SecureContexts/AbstractOperations.h>
 
 namespace Web::ServiceWorker {
@@ -183,6 +185,12 @@ public:
     bool force_bypass_cache() const { return m_force_bypass_cache; }
 
     Vector<HTML::ServiceWorkerScriptResource>& updated_resource_map() { return m_map; }
+    HTML::PolicyContainer const& policy_container() const
+    {
+        VERIFY(m_policy_container);
+        return *m_policy_container;
+    }
+    void set_policy_container(NonnullRefPtr<HTML::PolicyContainer> policy_container) { m_policy_container = move(policy_container); }
     bool has_updated_resources() const { return m_has_updated_resources; }
     void set_has_updated_resources(bool b) { m_has_updated_resources = b; }
 
@@ -214,6 +222,7 @@ private:
     RefPtr<ServiceWorkerRecord> m_newest_worker;
     bool m_force_bypass_cache;
     Vector<HTML::ServiceWorkerScriptResource> m_map;
+    RefPtr<HTML::PolicyContainer const> m_policy_container;
     bool m_has_updated_resources { false };
 
     // NB: The service worker the Update algorithm creates, and the event loop of the client that runs it.
@@ -633,15 +642,13 @@ static void check_classic_imports(GC::Ref<Job> job, GC::Ref<UpdateAlgorithmState
             auto mime_type = Fetch::Infrastructure::extract_mime_type(unfiltered->header_list());
             if (auto* bytes = body.template get_pointer<Core::ImmutableBytes>(); bytes && Fetch::Infrastructure::is_ok_status(unfiltered->status()) && mime_type.has_value() && mime_type->is_javascript()) {
                 auto const& installed = state->newest_worker()->registration_snapshot->script_resources;
-                if (!installed.contains([&](auto const& resource) { return resource.request_url == url && resource.body.span() == bytes->bytes(); }))
+                if (!installed.contains([&](auto const& resource) {
+                        return resource.request_url == url
+                            && resource.response_urls == unfiltered->url_list()
+                            && resource.body.span() == bytes->bytes()
+                            && HTTP::HeaderList::create(resource.headers)->get("Cross-Origin-Resource-Policy"sv) == unfiltered->header_list()->get("Cross-Origin-Resource-Policy"sv);
+                    }))
                     state->set_has_updated_resources(true);
-                state->updated_resource_map().append({
-                    .request_url = url,
-                    .response_urls = unfiltered->url_list(),
-                    .headers = unfiltered->header_list()->headers(),
-                    .body = MUST(ByteBuffer::copy(bytes->bytes())),
-                    .opaque = response->is_cors_cross_origin(),
-                });
             }
             complete_one->function()();
         }));
@@ -704,7 +711,10 @@ static void update(JS::VM& vm, GC::Ref<Job> job)
         //  - job’s update via cache mode is not "all".
         //  - job’s force bypass cache flag is set.
         //  - newestWorker is not null and registration is stale.
-        if (job->update_via_cache != ServiceWorkerUpdateViaCache::All || state->force_bypass_cache()) {
+        auto const bypass_cache = top_level == HTML::TopLevelModule::Yes
+            ? job->update_via_cache != ServiceWorkerUpdateViaCache::All
+            : job->update_via_cache == ServiceWorkerUpdateViaCache::None;
+        if (bypass_cache || state->force_bypass_cache()) {
             request->set_cache_mode(HTTP::CacheMode::NoCache);
         }
 
@@ -712,13 +722,22 @@ static void update(JS::VM& vm, GC::Ref<Job> job)
         request->set_service_workers_mode(Fetch::Infrastructure::Request::ServiceWorkersMode::None);
 
         Web::Fetch::Infrastructure::FetchAlgorithms::Input fetch_algorithms_input { Web::Fetch::Engine::BodyIntent::ConsumeForCallback };
-        auto consume_body = ScriptFetchConsumeBody::create(GC::create_function(GC::Heap::the(), GC::captures(state, request->url(), process_custom_fetch_response), [](auto& state, auto& url, auto& process_custom_fetch_response, GC::Ref<Fetch::Infrastructure::ResponseView> response, Fetch::Infrastructure::FetchAlgorithms::BodyBytes body) {
+        auto consume_body = ScriptFetchConsumeBody::create(GC::create_function(GC::Heap::the(), GC::captures(state, request->url(), top_level, process_custom_fetch_response), [](auto& state, auto& url, auto& top_level, auto& process_custom_fetch_response, GC::Ref<Fetch::Infrastructure::ResponseView> response, Fetch::Infrastructure::FetchAlgorithms::BodyBytes body) {
             auto unfiltered = response->unsafe_response();
             if (auto* bytes = body.template get_pointer<Core::ImmutableBytes>(); bytes && Fetch::Infrastructure::is_ok_status(unfiltered->status())) {
                 auto* newest_worker = state->newest_worker();
                 if (!newest_worker || !newest_worker->registration_snapshot.has_value()
                     || !newest_worker->registration_snapshot->script_resources.contains([&](auto const& resource) {
-                           return resource.request_url == url && resource.body.span() == bytes->bytes();
+                           if (resource.request_url != url || resource.response_urls != unfiltered->url_list() || resource.body.span() != bytes->bytes())
+                               return false;
+                           if (top_level == HTML::TopLevelModule::No)
+                               return true;
+                           auto installed_headers = HTTP::HeaderList::create(resource.headers);
+                           for (auto name : { "Content-Security-Policy"sv, "Content-Security-Policy-Report-Only"sv, "Cross-Origin-Embedder-Policy"sv, "Cross-Origin-Embedder-Policy-Report-Only"sv, "Referrer-Policy"sv }) {
+                               if (installed_headers->get(name) != unfiltered->header_list()->get(name))
+                                   return false;
+                           }
+                           return true;
                        }))
                     state->set_has_updated_resources(true);
                 state->updated_resource_map().append({
@@ -735,6 +754,7 @@ static void update(JS::VM& vm, GC::Ref<Job> job)
         // 4. If the isTopLevel flag is unset, then return the result of fetching request.
         // FIXME: Needs spec issue, this wording is confusing and contradicts the way perform the fetch hook is used in `run a worker`
         if (top_level == HTML::TopLevelModule::No) {
+            request->set_policy_container(state->policy_container().clone());
             (void)fetch_job_script(*job, *request, move(fetch_algorithms_input), consume_body);
             return {};
         }
@@ -776,7 +796,10 @@ static void update(JS::VM& vm, GC::Ref<Job> job)
                 service_worker_allowed = TextCodec::isomorphic_decode_to_utf16(*service_worker_allowed_bytes);
 
             // 10. Set policyContainer to the result of creating a policy container from a fetch response given response.
-            // FIXME: CSP not implemented yet
+            auto policy_container = HTML::create_a_policy_container_from_a_fetch_response(response, job->client);
+            auto owner_policy = job->client->policy_container();
+            policy_container->inherit_insecure_requests_policy(owner_policy->insecure_requests_policy(), owner_policy->upgrade_insecure_navigations_set());
+            state->set_policy_container(move(policy_container));
 
             // 11. Let scopeURL be registration’s scope url.
             auto const& scope_url = registration.scope_url();
@@ -939,6 +962,7 @@ static void update(JS::VM& vm, GC::Ref<Job> job)
         worker->registration_snapshot = HTML::ServiceWorkerRegistrationSnapshot {
             .scope_url = registration.scope_url(),
             .update_via_cache = job->update_via_cache,
+            .force_bypass_cache = state->force_bypass_cache(),
             .script_resources = move(state->updated_resource_map()),
         };
         worker->registration = registration.make_weak_ptr();
