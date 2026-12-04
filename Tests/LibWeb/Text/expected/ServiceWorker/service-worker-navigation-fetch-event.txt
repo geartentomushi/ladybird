@@ -7,7 +7,7 @@ fetched by worker: controller activated | access other-file.html
 redirect target: controller activated, navigate manual iframe, clientId empty, resultingClientId set | access target.html
 forwarded by worker: controller activated | access forwarded.html
 worker forwarded 1 navigation(s)
-forwarded after a cross-site hop: controller activated | access forwarded-after-cross-site-hop.html
+worker forwarded after a cross-site hop: controller activated | access forwarded-after-cross-site-hop.html
 forwarded after a cross-site hop, Sec-Fetch-Site: cross-site
 redirect target: controller activated, navigate manual iframe, clientId empty, resultingClientId set | access target.html
 streamed redirect body cancelled

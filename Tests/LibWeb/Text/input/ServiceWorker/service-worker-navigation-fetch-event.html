@@ -42,7 +42,8 @@
                 if (url.pathname.endsWith("/fetched.html"))
                     event.respondWith(fetch(new Request(event.request.url, { mode: "same-origin", redirect: "manual" })));
                 if (url.pathname.endsWith("/forwarded-after-cross-site-hop.html"))
-                    event.respondWith(fetch(event.request));
+                    event.respondWith(fetch(event.request).then(response => response.text()).then(body => new Response(
+                        body.replace("forwarded after", "worker forwarded after"), { headers: { "Content-Type": "text/html" } })));
                 if (url.pathname.endsWith("/forwarded.html")) {
                     ++forwardedNavigations;
                     event.respondWith(fetch(event.request));
