@@ -244,6 +244,23 @@ impl Piece {
     }
 }
 
+fn participates_in_sliding_edges(piece: &Piece, margin: f64) -> bool {
+    !piece.margin_dominated && (margin != 0.0 || piece.first.y != piece.last.y)
+}
+
+fn pieces_share_sliding_span(pieces: &[Piece], margin: f64) -> bool {
+    let spans = || {
+        pieces
+            .iter()
+            .filter(|piece| participates_in_sliding_edges(piece, margin))
+            .map(Piece::y_range)
+    };
+    let Some(span) = spans().find(|&(low, high)| low != high) else {
+        return false;
+    };
+    spans().all(|(low, high)| (low, high) == span || low == high && (low == span.0 || low == span.1))
+}
+
 /// The projection of a path's fill and edges in a horizontal slice.
 #[derive(Debug, PartialEq)]
 pub struct PathProjection {
@@ -253,6 +270,7 @@ pub struct PathProjection {
     control_inline: [f64; 2],
     fill_rule: WindingRule,
     margin: f64,
+    has_common_sliding_span: bool,
 }
 
 impl PathProjection {
@@ -373,6 +391,8 @@ impl PathProjection {
         // can be pruned even when a long edge starts before the queried slice.
         pieces.sort_unstable_by(|a, b| a.y_range().0.total_cmp(&b.y_range().0));
         Self::index_piece_ranges(&mut pieces);
+        // A common span bounds the number of sweep events, even with many overlapping pieces.
+        let has_common_sliding_span = pieces_share_sliding_span(&pieces, margin);
         Some(Self {
             pieces,
             boundaries,
@@ -380,6 +400,7 @@ impl PathProjection {
             control_inline,
             fill_rule,
             margin,
+            has_common_sliding_span,
         })
     }
 
@@ -404,7 +425,7 @@ impl PathProjection {
         } else {
             self.control_inline
         };
-        if clip[0] > left || right > clip[1] {
+        if !self.has_common_sliding_span || clip[0] > left || right > clip[1] {
             return None;
         }
         let [start, end] = band;
@@ -414,10 +435,10 @@ impl PathProjection {
             start.max(block_clip[0]) - self.margin,
             end.min(block_clip[1]) + self.margin,
             &mut |piece| {
-                let (low, high) = piece.y_range();
-                if (self.margin == 0.0 && low == high) || piece.margin_dominated {
+                if !participates_in_sliding_edges(piece, self.margin) {
                     return;
                 }
+                let (low, high) = piece.y_range();
                 let sign = if right_edge { 1.0 } else { -1.0 };
                 let extremum = if (piece.last.x - piece.first.x) * sign * (piece.last.y - piece.first.y) > 0.0 {
                     high
@@ -435,20 +456,7 @@ impl PathProjection {
                 });
             },
         );
-        // A common block span gives the whole path a fixed number of event
-        // rows, even when many pieces overlap. Do not rescan arbitrary
-        // combinations of staggered pieces at each event.
-        let span = edges.iter().find_map(|edge| {
-            let (low, high) = edge.piece.y_range();
-            (low != high).then_some((low, high))
-        })?;
-        if edges.iter().any(|edge| {
-            let (low, high) = edge.piece.y_range();
-            (low, high) != span && !(low == high && (low == span.0 || low == span.1))
-        }) {
-            return None;
-        }
-        Some(edges)
+        (!edges.is_empty()).then_some(edges)
     }
 
     fn index_piece_ranges(pieces: &mut [Piece]) {
@@ -713,6 +721,21 @@ impl PathProjection {
 mod tests {
     use super::*;
     use crate::geometry::FloatPoint;
+
+    #[test]
+    fn staggered_projection_is_ineligible_even_if_only_one_span_overlaps() {
+        let mut path = Path::new();
+        for (x, y) in [(0.0, 0.0), (30.0, 10.0)] {
+            path.move_to(FloatPoint { x, y });
+            path.line_to(FloatPoint { x: x + 20.0, y });
+            path.line_to(FloatPoint { x, y: 100.0 });
+            path.close();
+        }
+        let clip = [0.0, 100.0];
+        let projection = PathProjection::new(&path, WindingRule::Nonzero, 0.0, 100.0).unwrap();
+        assert!(projection.sliding_edges(clip, clip, [0.0, 5.0], 1.0, true).is_none());
+        assert!(projection.sliding_edges(clip, clip, [0.0, 100.0], 1.0, true).is_none());
+    }
 
     #[test]
     fn sliding_piece_envelopes_match_path_projection_with_margin() {
