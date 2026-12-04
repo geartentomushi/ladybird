@@ -188,7 +188,7 @@ Status tags:
 - **Why it existed**: Chunking relied on the default Unicode boundaries, which can keep consecutive separators together.
 - **Fix**: Add soft wrap opportunities after breakable Unicode space separators, including across inline boundaries. Keep their advances and preserve the rules for non-breaking separators.
 
-### [PR #114](https://github.com/geartentomushi/ladybird/pull/114) — Wrap text around repeating gradient alpha contours *(Active; PR pending)*
+### [PR #114](https://github.com/geartentomushi/ladybird/pull/114) — Wrap text around repeating gradient alpha contours *(Active)*
 - **Issue**: Repeating linear, radial, and conic gradients did not shape text around floats.
 - **Fix**: Project the repeated analytic bands above `shape-image-threshold` and expand the contour by `shape-margin`. Apply the work cap independently to each float: live floats with matching resolved parameters share a projection, and an over-budget contour falls back to margin-box wrapping without affecting other floats.
 
