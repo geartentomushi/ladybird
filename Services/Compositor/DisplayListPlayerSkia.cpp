@@ -1299,7 +1299,7 @@ void DisplayListPlayerSkia::play_command(StrokePath const& command)
     auto& canvas = surface().canvas();
 
     // NB: Skia draws an anti-aliased path stroke no wider than a device pixel as a hairline, which has no joins, so
-    //     the corners of a thin rectangle come out partially covered. Its rectangle drawing keeps the mitered
+    //     the corner pixels of a thin rectangle are only partly covered. Its rectangle drawing keeps the mitered
     //     corners, which a miter limit below sqrt(2) would turn into bevels.
     auto stroke_is_at_most_one_device_pixel_wide = [&] {
         auto const& matrix = canvas.getTotalMatrix();
@@ -1311,7 +1311,8 @@ void DisplayListPlayerSkia::play_command(StrokePath const& command)
     };
     SkRect rect;
     bool is_closed = false;
-    if (command.join_style == Gfx::JoinStyle::Miter && command.miter_limit >= AK::Sqrt2<float> && dash_array.is_empty()
+    if (command.should_anti_alias == Gfx::ShouldAntiAlias::Yes && command.join_style == Gfx::JoinStyle::Miter
+        && command.miter_limit >= AK::Sqrt2<float> && dash_array.is_empty()
         && path.isRect(&rect, &is_closed) && is_closed && stroke_is_at_most_one_device_pixel_wide()) {
         canvas.drawRect(rect, paint);
         return;
