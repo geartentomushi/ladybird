@@ -163,6 +163,7 @@ public:
     ServiceWorker::ServiceWorkerRecord* active_service_worker() const { return m_active_service_worker.ptr(); }
     ServiceWorker::Registration const* controlling_registration() const { return m_controlling_registration.ptr(); }
     void set_active_service_worker(ServiceWorker::Registration&, ServiceWorker::ServiceWorkerRecord&);
+    void clear_active_service_worker();
 
     [[nodiscard]] bool discarded() const { return m_discarded; }
     void set_discarded(bool b) { m_discarded = b; }

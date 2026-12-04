@@ -141,6 +141,12 @@ void EnvironmentSettingsObject::set_active_service_worker(ServiceWorker::Registr
         ServiceWorker::client_stopped_using_registration(responsible_event_loop(), *previous_registration);
 }
 
+void EnvironmentSettingsObject::clear_active_service_worker()
+{
+    m_active_service_worker = nullptr;
+    m_controlling_registration = nullptr;
+}
+
 void EnvironmentSettingsObject::discard_environment()
 {
     // https://w3c.github.io/ServiceWorker/#ref-for-environment-discarding-steps

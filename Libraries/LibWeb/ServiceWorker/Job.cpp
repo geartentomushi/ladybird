@@ -22,6 +22,7 @@
 #include <LibWeb/Fetch/Response.h>
 #include <LibWeb/HTML/EventLoop/EventLoop.h>
 #include <LibWeb/HTML/EventNames.h>
+#include <LibWeb/HTML/Navigator.h>
 #include <LibWeb/HTML/PolicyContainerFromFetchResponse.h>
 #include <LibWeb/HTML/Scripting/ClassicScript.h>
 #include <LibWeb/HTML/Scripting/Environments.h>
@@ -30,6 +31,7 @@
 #include <LibWeb/HTML/Scripting/ModuleScript.h>
 #include <LibWeb/HTML/Scripting/Script.h>
 #include <LibWeb/HTML/Scripting/TemporaryExecutionContext.h>
+#include <LibWeb/HTML/Window.h>
 #include <LibWeb/HTML/WorkerAgentParent.h>
 #include <LibWeb/HighResolutionTime/TimeOrigin.h>
 #include <LibWeb/ServiceWorker/EventNames.h>
@@ -1070,9 +1072,9 @@ void unregister_for_site_data_clear(HTML::EventLoop& event_loop, URL::Origin con
 
         if (auto* active_worker = registration->active_worker()) {
             event_loop.for_each_related_environment_settings_object([&](HTML::EnvironmentSettingsObject& settings) {
-                if (settings.active_service_worker.ptr() != active_worker)
+                if (settings.active_service_worker() != active_worker)
                     return;
-                settings.active_service_worker = nullptr;
+                settings.clear_active_service_worker();
 
                 auto* window = HTML::window_from_global_object(settings.global_object());
                 if (!window)
