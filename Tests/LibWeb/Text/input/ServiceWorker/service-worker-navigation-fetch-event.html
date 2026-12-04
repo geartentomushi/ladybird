@@ -108,7 +108,7 @@
         let answer;
         for (let attempt = 0; attempt < 50; ++attempt) {
             answer = await askWorker();
-            if (answer.endsWith(" cancelled"))
+            if (answer === "streamed redirect body cancelled")
                 break;
             await new Promise(resolve => setTimeout(resolve, 20));
         }
