@@ -119,6 +119,7 @@ FetchByteChannel::WriteResult FetchByteChannel::write_bytes(Variant<Core::Immuta
             if (size > 0) {
                 // 12. Append bytes to buffer.
                 m_buffered_byte_count += size;
+                m_total_byte_count += size;
                 bytes.visit(
                     [&](Core::ImmutableBytes& chunk) {
                         seal_copied_tail_locked();
@@ -136,6 +137,12 @@ FetchByteChannel::WriteResult FetchByteChannel::write_bytes(Variant<Core::Immuta
     }
     dispatch(notifications);
     return result;
+}
+
+u64 FetchByteChannel::total_byte_count() const
+{
+    MutexLocker locker { m_mutex };
+    return m_total_byte_count;
 }
 
 void FetchByteChannel::seal_copied_tail_locked()

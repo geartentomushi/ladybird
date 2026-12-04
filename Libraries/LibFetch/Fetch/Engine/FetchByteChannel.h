@@ -16,6 +16,7 @@
 #include <LibCore/ImmutableBytes.h>
 #include <LibFetch/Export.h>
 #include <LibFetch/Fetch/Engine/Ids.h>
+#include <LibGC/HoldsNoCellEdges.h>
 
 namespace Web::Fetch::Engine {
 
@@ -46,6 +47,8 @@ public:
 // https://fetch.spec.whatwg.org/#concept-http-network-fetch
 class FETCH_API FetchByteChannel final : public AtomicRefCounted<FetchByteChannel> {
 public:
+    GC_HOLDS_NO_CELL_EDGES;
+
     struct Watermarks {
         u64 low { 0 };
         u64 high { 0 };
@@ -90,6 +93,7 @@ public:
     WriteResult write_copy(ReadonlyBytes);
     TerminateResult close();
     TerminateResult error(Errored);
+    [[nodiscard]] u64 total_byte_count() const;
 
     // The bytes of a transport that delivers slices of one whole body. The first handed over while the channel is open
     // is kept until it errors, is cancelled or is transferred.
@@ -183,6 +187,7 @@ private:
     // The write_copy() bytes that follow the last chunk.
     ByteBuffer m_copied_tail;
     u64 m_buffered_byte_count { 0 };
+    u64 m_total_byte_count { 0 };
     u64 m_outstanding_transport_credit { 0 };
     State m_state { Open {} };
     bool m_transport_ended { false };

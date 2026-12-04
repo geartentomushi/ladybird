@@ -33,6 +33,8 @@
                 }
                 if (url.pathname.endsWith("/async"))
                     event.respondWith(new Promise(resolve => setTimeout(() => resolve(new Response("after a timeout")), 10)));
+                if (url.pathname.endsWith("/empty"))
+                    event.respondWith(new Response(null, { status: 204 }));
                 if (url.pathname.endsWith("/rejected"))
                     event.respondWith(Promise.reject(new Error("rejected")));
                 if (url.pathname.endsWith("/not-a-response"))
@@ -41,8 +43,17 @@
                     event.preventDefault();
                 if (url.pathname.endsWith("/opaque-image"))
                     event.respondWith(fetch(url.searchParams.get("src"), { mode: "no-cors" }));
+                if (url.pathname.endsWith("/manual-redirect"))
+                    event.respondWith(Response.redirect(new URL("passthrough", url)));
                 if (url.pathname.endsWith("/forwarded"))
                     event.respondWith(fetch(new URL("passthrough", url)));
+                if (url.pathname.endsWith("/cached-forward")) {
+                    event.respondWith((async () => {
+                        const source = url.searchParams.get("src");
+                        await (await fetch(source)).arrayBuffer();
+                        return fetch(source, { cache: "force-cache" });
+                    })());
+                }
                 if (url.pathname.endsWith("/used-body")) {
                     const response = new Response("used");
                     event.respondWith(response.text().then(() => response));
@@ -58,16 +69,35 @@
         }));
         imageURL.hostname = uniqueLocalhostHostname("cross-origin");
         const crossOriginImageURL = imageURL.href;
+        const cachedSource = new URL(await server.createEcho("GET", `${directory}/cached-source`, {
+            status: 200,
+            headers: { "Content-Type": "text/plain", "Cache-Control": "max-age=3600", "Access-Control-Allow-Origin": "*" },
+            body: "from cache",
+        }));
+        cachedSource.hostname = imageURL.hostname;
         const scope = new URL(".", passthroughURL).href;
         const sibling = name => new URL(name, passthroughURL).href;
 
         const controlledPage = `<!doctype html><script>
             (async () => {
                 const results = [];
+                const timingFor = url => new Promise(resolve => {
+                    const observer = new PerformanceObserver(list => {
+                        const entry = list.getEntriesByName(url, "resource")[0];
+                        if (entry) {
+                            observer.disconnect();
+                            resolve(entry);
+                        }
+                    });
+                    observer.observe({ type: "resource", buffered: true });
+                });
+                const sizes = entry => entry.encodedBodySize + "/" + entry.decodedBodySize;
                 const controller = navigator.serviceWorker.controller;
                 results.push(\`controller: \${controller ? controller.constructor.name + " " + controller.state : controller}\`);
                 const intercepted = await fetch("${sibling("intercepted")}?q=1");
                 results.push(\`intercepted: \${intercepted.status} \${intercepted.statusText} \${intercepted.headers.get("X-From")} "\${await intercepted.text()}"\`);
+                const interceptedTiming = await timingFor("${sibling("intercepted")}?q=1");
+                results.push("intercepted body sizes: " + sizes(interceptedTiming));
                 const delayed = await fetch("${sibling("async")}");
                 results.push(\`respondWith() a promise: "\${await delayed.text()}"\`);
                 const twice = await fetch("${sibling("twice")}");
@@ -82,9 +112,31 @@
                 }
                 const forwarded = await fetch("${sibling("forwarded")}");
                 results.push(\`respondWith(fetch()): \${forwarded.status} "\${await forwarded.text()}"\`);
+                const forwardedTiming = await timingFor("${sibling("forwarded")}");
+                results.push("forwarded body sizes: " + sizes(forwardedTiming));
+                results.push("forwarded connection timestamps equal fetchStart: " +
+                    ["domainLookupStart", "domainLookupEnd", "connectStart", "connectEnd", "secureConnectionStart"]
+                        .every(name => forwardedTiming[name] === forwardedTiming.fetchStart) +
+                    ", workerStart reported: " + (forwardedTiming.workerStart > 0));
+                const cachedForwardURL = "${sibling("cached-forward")}?src=" + encodeURIComponent("${cachedSource.href}");
+                const cachedForward = await fetch(cachedForwardURL);
+                results.push("cached forwarded response: " + await cachedForward.text());
+                const cachedTiming = await timingFor(cachedForwardURL);
+                const sourceRequests = await (await fetch("${server.recordedRequestCountURL(cachedSource.href)}")).json();
+                results.push("cached source network requests: " + sourceRequests);
+                results.push("cached forward deliveryType: " + JSON.stringify(cachedTiming.deliveryType) + ", transferSize: " + cachedTiming.transferSize);
+                await fetch("${sibling("empty")}");
+                results.push("empty body sizes: " + sizes(await timingFor("${sibling("empty")}")));
+                results.push("rejected body sizes: " + sizes(await timingFor("${sibling("rejected")}")));
                 const image = new Image();
                 image.src = "${sibling("opaque-image")}?src=" + encodeURIComponent("${crossOriginImageURL}");
                 await new Promise(resolve => { image.onload = image.onerror = resolve; });
+                const opaqueTiming = await timingFor(image.src);
+                results.push("opaque body sizes: " + sizes(opaqueTiming) + ", connectStart: " + opaqueTiming.connectStart);
+                const manualRedirectURL = "${sibling("manual-redirect")}";
+                const manualRedirect = await fetch(manualRedirectURL, { redirect: "manual" });
+                const manualRedirectTiming = await timingFor(manualRedirectURL);
+                results.push(manualRedirect.type + " body sizes: " + sizes(manualRedirectTiming) + ", connectStart: " + manualRedirectTiming.connectStart);
                 results.push(\`opaque image from respondWith(): \${image.naturalWidth}x\${image.naturalHeight}\`);
                 const passthrough = await fetch("${passthroughURL}");
                 results.push(\`no respondWith(): \${passthrough.status} "\${await passthrough.text()}"\`);

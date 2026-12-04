@@ -89,6 +89,11 @@ Status tags:
 - **Why it existed**: The `Clients` interface and `claim()` algorithm were missing from `LibWeb/ServiceWorker`.
 - **Fix**: Added `Clients` on `ServiceWorkerGlobalScope` and implemented `clients.claim()`.
 
+### Report Resource Timing for service worker responses *(Active; PR pending)*
+- **Issue**: Responses from `respondWith()` could report zero body sizes and connection timestamps that did not match `fetchStart`.
+- **Why it existed**: The outer fetch did not measure the body returned by the service worker, and Resource Timing returned zero when the outer fetch had no connection.
+- **Fix**: Report the bytes delivered by the service worker for both body sizes, keep opaque body sizes at zero, and use the outer fetch's `fetchStart` for its connection timestamps without exposing the worker's network timing.
+
 ### [PR #116](https://github.com/geartentomushi/ladybird/pull/116) — Intercept fetches of controlled pages with `FetchEvent` *(Active)*
 - **Issue**: A service worker could not answer a page's requests (offline pages, cached assets), and `navigator.serviceWorker.controller` was always `null` even on pages the worker controls.
 - **Why it existed**: Fetches never went to the service worker; `FetchEvent` and the "handle fetch" step were missing, and pages were never linked to their active worker.

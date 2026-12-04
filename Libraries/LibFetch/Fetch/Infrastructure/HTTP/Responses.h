@@ -140,6 +140,8 @@ public:
     [[nodiscard]] bool is_cors_cross_origin() const;
 
     // Non-standard
+    [[nodiscard]] bool is_service_worker_response() const { return m_is_service_worker_response; }
+    void set_is_service_worker_response() { m_is_service_worker_response = true; }
     [[nodiscard]] Optional<String> const& network_error_message() const { return m_network_error_message; }
     MonotonicTime monotonic_response_time() const { return m_monotonic_response_time; }
     [[nodiscard]] virtual Optional<NetworkTransport> const& network_transport() const { return m_network_transport; }
@@ -221,6 +223,7 @@ private:
     RedirectTaint m_redirect_taint { RedirectTaint::SameOrigin };
 
     // Non-standard
+    bool m_is_service_worker_response { false };
     ByteString m_method;
     MonotonicTime m_monotonic_response_time;
 

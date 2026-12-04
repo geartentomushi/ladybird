@@ -639,6 +639,10 @@ void run_main_fetch_parallel_steps(Engine::MainFetchInput input, NonnullRefPtr<E
             internal_response->set_navigation_timing_allow_values_list(request->navigation_timing_allow_values_list());
 
         // 19. If request’s timing allow failed flag is unset, then set internalResponse’s timing allow passed flag.
+        // AD-HOC: The outer fetch skips the TAO check for service worker responses but must still hide
+        //         timing details if the final response is opaque or an opaque redirect.
+        if (internal_response->is_service_worker_response() && response->is_cors_cross_origin())
+            request->set_timing_allow_failed(true);
         if (!request->timing_allow_failed())
             internal_response->set_timing_allow_passed(true);
 
@@ -678,6 +682,17 @@ void run_main_fetch_parallel_steps(Engine::MainFetchInput input, NonnullRefPtr<E
         // NOTE: This standardizes the error handling for servers that violate HTTP.
         if (!response->is_network_error() && (request->method().is_one_of("HEAD"sv, "CONNECT"sv) || Infrastructure::is_null_body_status(internal_response->status())))
             internal_response->set_body({});
+
+        // AD-HOC: Report the bytes the service worker returned, not the sizes from its own fetch.
+        //         A channel-backed body is measured when reporting timing, after the body has ended.
+        if (internal_response->is_service_worker_response()) {
+            u64 size = 0;
+            if (auto body = response->body(); body.has_value()) {
+                if (auto source = body->source(); source.has_value())
+                    size = source->size();
+            }
+            internal_response->set_body_sizes(size, size);
+        }
 
         // 23. If request’s integrity metadata is not the empty string, then:
         if (!request->integrity_metadata().is_empty()) {
@@ -790,6 +805,7 @@ void fetch_response_handover(Infrastructure::FetchParams const& fetch_params, In
     //    The user agent may decide to expose `Server-Timing` headers to non-secure contexts requests as well.
     // NOTE: Using response’s internal response is safe as exposing `Server-Timing` header data is guarded through the
     //       `Timing-Allow-Origin` header.
+    // AD-HOC: A service worker response skips the TAO check. Do not expose headers hidden by its response filter.
     // INTEROP: A navigation's reserved client describes its destination context. Use it so entry-point navigations
     //          collect timing headers even without an initiating client.
     auto request_environment = determine_the_environment(fetch_params.request());
@@ -797,7 +813,9 @@ void fetch_response_handover(Infrastructure::FetchParams const& fetch_params, In
         [](Empty) { return false; },
         [](auto const& environment) { return environment->is_secure_context == Infrastructure::ClientContext::IsSecureContext::Yes; });
     if (!response.is_network_error() && is_secure_context) {
-        if (auto server_timing_headers = response.unsafe_response()->header_list()->get_decode_and_split("Server-Timing"sv); server_timing_headers.has_value())
+        auto internal_response = response.unsafe_response();
+        auto const& header_list = internal_response->is_service_worker_response() ? response.header_list() : internal_response->header_list();
+        if (auto server_timing_headers = header_list->get_decode_and_split("Server-Timing"sv); server_timing_headers.has_value())
             timing_info->set_server_timing_headers(server_timing_headers.release_value());
     }
 
@@ -1186,18 +1204,10 @@ NonnullRefPtr<PendingResponse> http_fetch(Infrastructure::FetchParams const& fet
         if (auto service_worker_response = fetch_params.take_service_worker_response()) {
             response = move(service_worker_response);
             service_worker_start_time = fetch_params.service_worker_start_time();
-
-            // AD-HOC: The TAO check runs on responses from the network only, and passes on request's response tainting.
-            //         A service worker could then hand a cross-origin response's timing information to its client, so
-            //         an opaque or CORS response from it keeps its timing information only if it allows request's origin.
-            if (auto type = response->type(); type != Infrastructure::Response::Type::Basic && type != Infrastructure::Response::Type::Default) {
-                auto values = response->header_list()->get_decode_and_split("Timing-Allow-Origin"sv);
-                auto timing_allowed = type == Infrastructure::Response::Type::CORS
-                    && values.has_value()
-                    && (values->contains_slow("*"sv) || values->contains_slow(request->serialize_origin()));
-                if (!timing_allowed)
-                    request->set_timing_allow_failed(true);
-            }
+            response->unsafe_response()->set_is_service_worker_response();
+            response->set_timing_allow_passed(false);
+            // AD-HOC: The outer fetch must not report whether the service worker's fetch used its HTTP cache.
+            response->set_cache_state({});
         } else if (fetch_params.has_service_worker_to_handle_fetch()) {
             return wait_for_service_worker(fetch_params, move(request_for_service_worker), service_worker_start_time, make_cors_preflight);
         }
