@@ -1,0 +1,12 @@
+<!doctype html>
+<link rel="match" href="../../expected/css/mask-image-block-in-inline-sideways-ref.html">
+<style>
+    body { margin: 0; }
+    article { position: absolute; width: 60px; height: 160px; writing-mode: sideways-lr; }
+    span { mask: linear-gradient(black, black) bottom / 100% 20px no-repeat; }
+    section { width: 20px; height: 80px; background: green; }
+    article + article { left: 100px; }
+    article + article span { position: relative; top: 30px; }
+</style>
+<article><span><section></section></span></article>
+<article><span><section></section></span></article>

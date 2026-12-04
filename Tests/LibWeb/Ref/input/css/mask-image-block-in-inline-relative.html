@@ -1,0 +1,12 @@
+<!doctype html>
+<link rel="match" href="../../expected/css/mask-image-block-in-inline-relative-ref.html">
+<style>
+    body { margin: 0; width: 160px; }
+    span {
+        position: relative;
+        left: 30px;
+        mask: linear-gradient(black, black) left / 20px 100% no-repeat;
+    }
+    section { width: 80px; height: 20px; background: green; }
+</style>
+<span><section></section></span>

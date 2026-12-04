@@ -8,9 +8,88 @@
 //! content holds.
 
 use crate::css::css_pixels::{CssPixelPoint, CssPixelRect};
+use crate::layout::geometry::Frame;
+use crate::layout::inline_content::{FragmentRecord, InlineBoxPieceRecord};
 use crate::layout::node_data::NodeSlotId;
 use crate::painting::paint_read::GeometryRead;
+use crate::painting::paintable_data::CommittedSideData;
 use crate::painting::paintable_geometry;
+
+fn interrupting_block_for_piece<'a>(
+    arena: &impl GeometryRead,
+    side: &'a CommittedSideData,
+    piece: &InlineBoxPieceRecord,
+) -> Option<&'a FragmentRecord> {
+    if !piece.is_geometry_only_placeholder || !side.lines().get(piece.line_index as usize)?.has_block_level_box {
+        return None;
+    }
+    piece.fragment_indices().find_map(|index| {
+        let fragment = side.fragments().get(index as usize)?;
+        arena
+            .paintable_row_is_populated(fragment.layout_node)
+            .then_some(fragment)
+    })
+}
+
+/// The anonymous block fragments between the inline's ordinary line pieces.
+pub(crate) fn for_each_interrupting_block_rect(
+    arena: &impl GeometryRead,
+    root: NodeSlotId,
+    side: &CommittedSideData,
+    inline: NodeSlotId,
+    mut visit: impl FnMut(CssPixelRect),
+) {
+    let mut run = None;
+    let mut root_fragment = None;
+    for &index in side.inline_box_piece_indices(inline) {
+        let piece = &side.inline_box_pieces()[index as usize];
+        if let Some(fragment) = interrupting_block_for_piece(arena, side, piece) {
+            let line = &side.lines()[piece.line_index as usize];
+            if root_fragment != Some(line.box_fragment) {
+                if let Some(rect) = run.take() {
+                    visit(rect);
+                }
+                root_fragment = Some(line.box_fragment);
+            }
+            let mut rect = paintable_geometry::first_fragment_border_box_rect(arena, fragment.layout_node);
+            let root_rect = paintable_geometry::absolute_fragment_rect(arena, root, line.box_fragment as usize);
+            let frame = Frame::of(line.writing_mode);
+            // The placeholder starts at the block fragment before the inline's relative offset is applied.
+            let (fragment_x, fragment_y) = fragment.offset();
+            if frame.is_physical() {
+                if root_rect.width > rect.width {
+                    let x = root_rect.x + (piece.border_box_rect.x - fragment_x);
+                    rect.unite_horizontally(CssPixelRect {
+                        x,
+                        width: root_rect.width,
+                        ..rect
+                    });
+                }
+            } else if root_rect.height > rect.height {
+                let fragment_start = if frame.horizontal_axis_is_reversed() {
+                    fragment_y + fragment.size().1
+                } else {
+                    fragment_y
+                };
+                let y = root_rect.y + (piece.border_box_rect.y - fragment_start);
+                rect.unite_vertically(CssPixelRect {
+                    y,
+                    height: root_rect.height,
+                    ..rect
+                });
+            }
+            unite(&mut run, rect);
+        } else if !piece.is_geometry_only_placeholder
+            && !CssPixelRect::from(piece.border_box_rect).is_empty()
+            && let Some(rect) = run.take()
+        {
+            visit(rect);
+        }
+    }
+    if let Some(rect) = run {
+        visit(rect);
+    }
+}
 
 /// The rects an inline box's pieces unite to, relative to the content box of its line root's fragment that holds the
 /// box.

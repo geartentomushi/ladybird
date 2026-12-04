@@ -138,6 +138,11 @@ Status tags:
 - **Why it existed**: The image loader decoded the SVG document but mask painting did not distinguish the referenced resource from the image.
 - **Fix**: Record the referenced mask in the decoded SVG document and composite its coverage as a mask layer. Other SVG fragments still use ordinary image rendering.
 
+### Paint CSS image masks on block-in-inline pieces *(Active; PR pending)*
+- **Issue**: A clipped CSS image mask on an inline could hide its in-flow block children completely.
+- **Why it existed**: The inline's block-interruption placeholders were excluded from mask painting and their block geometry was absent from the mask bounds.
+- **Fix**: Include the interrupting blocks in the mask bounds and record coverage on their anonymous block fragments as well as the inline's ordinary line pieces. This does not change column continuation layout.
+
 ### Trim trailing spaces across inline borders *(Active; PR pending)*
 - **Issue**: A collapsible space before an inline border could remain at the end of a line.
 - **Why it existed**: Edge-only fragments without a bidi position stopped the trailing-whitespace scan.

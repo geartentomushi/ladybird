@@ -1,0 +1,10 @@
+<!doctype html>
+<link rel="match" href="../../expected/css/mask-image-block-in-inline-ref.html">
+<style>
+    body { margin: 0; font: 20px/20px sans-serif; }
+    .masked { mask-image: linear-gradient(black, black); }
+    .bar { display: inline-block; vertical-align: middle; width: 20px; height: 10px; background: green; }
+    section { margin: 5px 0; width: 100px; height: 20px; background: green; }
+    aside { display: inline; }
+</style>
+<div><span class="masked"><span class="bar"></span><aside><section></section></aside><span class="bar"></span></span></div>
