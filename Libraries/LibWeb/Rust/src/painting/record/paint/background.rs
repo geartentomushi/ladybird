@@ -39,7 +39,7 @@ use libgfx_rust::{
     WindingRule, multiply_affine,
 };
 
-const MAX_DIRECT_GRADIENT_TILES: f64 = 1000.0;
+const MAX_DIRECT_IMAGE_TILES: f64 = 1000.0;
 
 fn unrounded_device_rect(converter: DevicePixelConverter, rect: CssPixelRect) -> FloatRect {
     let scale = converter.device_pixels_per_css_pixel() as f32;
@@ -1103,7 +1103,20 @@ fn paint_image_layer_in_current_space<O: Observer>(
             .into_iter()
             .all(|value| (value.to_double() * scale).fract() == 0.0)
     };
-    if (layer.clip_rect.is_some() || (fragment_clip.is_some() && has_pixel_aligned_tiles()))
+    let exceeds_fragment_tile_budget = || {
+        let count = |end: CssPixels, start: CssPixels, step: CssPixels, repeats: bool| {
+            if repeats && step > zero {
+                ((end - start).to_double() / step.to_double()).ceil().max(0.0)
+            } else {
+                1.0
+            }
+        };
+        count(tile_walk_rect.right(), walk_x, x_step, repeat_x)
+            * count(tile_walk_rect.bottom(), walk_y, y_step, repeat_y)
+            > MAX_DIRECT_IMAGE_TILES
+    };
+    if (layer.clip_rect.is_some()
+        || (fragment_clip.is_some() && (has_pixel_aligned_tiles() || exceeds_fragment_tile_budget())))
         && (repeat_x_has_gap || repeat_y_has_gap)
         && let crate::painting::image_content::ImageContent::Raster(Some(frame)) = &facts.content
     {
@@ -1437,7 +1450,7 @@ fn paint_image_layer_in_current_space<O: Observer>(
             }
         }
     } else if let Some(gradient) = &resolved_gradient
-        && (tile_count > MAX_DIRECT_GRADIENT_TILES
+        && (tile_count > MAX_DIRECT_IMAGE_TILES
             || (repeat_x && css_clip_rect.width.to_double() >= 2.0 * image_rect.width.to_double())
             || (repeat_y && css_clip_rect.height.to_double() >= 2.0 * image_rect.height.to_double()))
         && let Some(tile_size) = cached_gradient_tile_size(
@@ -1561,7 +1574,7 @@ fn cached_gradient_tile_size(size: IntSize, tile_count: f64) -> Option<IntSize> 
         height: size.height.max(1),
     };
     // Preserve the fallback for enormous tile counts: recording every tile can overflow the display list.
-    if tile_count > MAX_DIRECT_GRADIENT_TILES {
+    if tile_count > MAX_DIRECT_IMAGE_TILES {
         return Some(size);
     }
     // Keep large gradients analytic instead of allocating a large bitmap just to repeat them a few times.
