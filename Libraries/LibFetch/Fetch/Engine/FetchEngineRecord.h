@@ -220,6 +220,7 @@ private:
     };
     Optional<NetworkInterception> m_network_interception;
     Function<void(RefPtr<Infrastructure::Response>)> m_service_worker_wait;
+    RefPtr<FetchByteChannel> m_undelivered_service_worker_body;
 
     bool m_stopped { false };
 

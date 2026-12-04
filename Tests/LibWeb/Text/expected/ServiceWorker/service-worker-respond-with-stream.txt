@@ -1,0 +1,8 @@
+status before stream closed: 201
+first byte before stream closed: 42
+remaining bytes: 2097152, correct: true
+status with invalid chunk: 200
+invalid chunk: TypeError
+worker observed cancel
+aborted read: AbortError
+worker observed abort

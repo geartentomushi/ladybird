@@ -1,0 +1,125 @@
+<!doctype html>
+<script src="../include.js"></script>
+<script>
+    promiseTest(async () => {
+        const server = httpTestServer();
+        const directory = `/service-worker-stream-${uniqueID()}`;
+        const javascript = { "Content-Type": "text/javascript", "Cache-Control": "no-store" };
+        const html = { "Content-Type": "text/html", "Cache-Control": "no-store" };
+        const worker = `
+            let streamController;
+            const cancelled = new Map();
+            self.addEventListener("fetch", event => {
+                switch (new URL(event.request.url).search) {
+                    case "?stream":
+                        event.respondWith(new Response(new ReadableStream({
+                            start(controller) {
+                                streamController = controller;
+                                controller.enqueue(new Uint8Array([42]));
+                            },
+                        }), { status: 201 }));
+                        break;
+                    case "?finish": {
+                        const tail = new Uint8Array(2 * 1024 * 1024);
+                        tail.fill(17);
+                        streamController.enqueue(tail);
+                        streamController.close();
+                        event.respondWith(new Response(null, { status: 204 }));
+                        break;
+                    }
+                    case "?bad-chunk":
+                        event.respondWith(new Response(new ReadableStream({
+                            start(controller) {
+                                controller.enqueue("not bytes");
+                            },
+                        })));
+                        break;
+                    case "?cancel":
+                    case "?abort": {
+                        let onCancel;
+                        const kind = new URL(event.request.url).search.slice(1);
+                        cancelled.set(kind, new Promise(resolve => onCancel = resolve));
+                        event.respondWith(new Response(new ReadableStream({ cancel: onCancel })));
+                        break;
+                    }
+                    case "?check-cancel":
+                        event.respondWith(cancelled.get("cancel").then(() => new Response("worker observed cancel")));
+                        break;
+                    case "?check-abort":
+                        event.respondWith(cancelled.get("abort").then(() => new Response("worker observed abort")));
+                        break;
+                }
+            });
+        `;
+        const page = `<!doctype html><script>
+            (async () => {
+                const results = [];
+                try {
+                    const response = await fetch("?stream");
+                    results.push("status before stream closed: " + response.status);
+                    const reader = response.body.getReader();
+                    const first = await reader.read();
+                    results.push("first byte before stream closed: " + first.value[0]);
+                    await fetch("?finish");
+                    let bytes = 0;
+                    let correct = true;
+                    while (bytes < 2 * 1024 * 1024) {
+                        const { value, done } = await reader.read();
+                        if (done)
+                            break;
+                        bytes += value.length;
+                        correct &&= value.every(byte => byte === 17);
+                    }
+                    await reader.closed;
+                    results.push("remaining bytes: " + bytes + ", correct: " + correct);
+
+                    const invalid = await fetch("?bad-chunk");
+                    results.push("status with invalid chunk: " + invalid.status);
+                    try {
+                        await invalid.body.getReader().read();
+                    } catch (error) {
+                        results.push("invalid chunk: " + error.name);
+                    }
+
+                    const cancel = await fetch("?cancel");
+                    await cancel.body.cancel();
+                    results.push(await (await fetch("?check-cancel")).text());
+                    const abort = new AbortController();
+                    const aborted = await fetch("?abort", { signal: abort.signal });
+                    const pending = aborted.body.getReader().read();
+                    abort.abort();
+                    try {
+                        await pending;
+                    } catch (error) {
+                        results.push("aborted read: " + error.name);
+                    }
+                    results.push(await (await fetch("?check-abort")).text());
+                } catch (error) {
+                    results.push(String(error));
+                }
+                parent.postMessage(results, "*");
+            })();
+        <\/script>`;
+        const scriptURL = await server.createEcho("GET", `${directory}/worker.js`, { status: 200, headers: javascript, body: worker });
+        const firstPageURL = await server.createEcho("GET", `${directory}/first.html`, { status: 200, headers: html, body: "<!doctype html>" });
+        const pageURL = await server.createEcho("GET", `${directory}/page.html`, { status: 200, headers: html, body: page });
+        const registration = await navigator.serviceWorker.register(scriptURL);
+        const serviceWorker = registration.installing || registration.waiting || registration.active;
+        if (serviceWorker.state !== "activated")
+            await new Promise(resolve => serviceWorker.addEventListener("statechange", () => serviceWorker.state === "activated" && resolve()));
+
+        const iframe = document.createElement("iframe");
+        await new Promise(resolve => {
+            iframe.onload = resolve;
+            iframe.src = firstPageURL;
+            document.body.appendChild(iframe);
+        });
+        const results = new Promise(resolve => window.addEventListener("message", event => resolve(event.data), { once: true }));
+        iframe.src = pageURL;
+        for (const line of await results)
+            println(line);
+
+        iframe.remove();
+        await registration.unregister();
+    });
+</script>

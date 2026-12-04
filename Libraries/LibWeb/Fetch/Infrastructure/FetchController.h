@@ -105,6 +105,7 @@ public:
     // Resumes HTTP fetch with the response of the service worker that handled the fetch, or null to fetch from the
     // network.
     void resolve_service_worker_fetch(RefPtr<Fetch::Infrastructure::Response>);
+    [[nodiscard]] bool is_service_worker_body(Engine::FetchByteChannel const& channel) const { return m_service_worker_body_channel.ptr() == &channel; }
 
     // The network observation of the request the controller's fetch params were created with.
     [[nodiscard]] RefPtr<NetworkObservation> const& network_observation() const { return m_network_observation; }
@@ -214,6 +215,7 @@ private:
     bool m_is_keepalive { false };
     bool m_preload_reports_timing { false };
     RefPtr<ServiceWorker::ServiceWorkerRecord> m_service_worker_to_handle_fetch;
+    RefPtr<Engine::FetchByteChannel> m_service_worker_body_channel;
     String m_service_worker_client_id;
 
     struct StartedFetch {

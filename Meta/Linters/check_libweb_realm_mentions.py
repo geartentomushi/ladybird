@@ -113,7 +113,7 @@ ALLOWED_REALM_MENTIONS = {
     ),
     "ServiceWorker": (
         16,
-        64,
+        63,
         "service worker jobs, caches, and container promises still materialize results in selected realms; "
         "ExtendableEvent, ExtendableMessageEvent and FetchEvent operate in the service worker's realm; "
         "ServiceWorker::post_message and ServiceWorkerRegistration::unregister use the caller's realm",

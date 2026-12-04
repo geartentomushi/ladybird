@@ -771,7 +771,11 @@ void finish_fetch_response_handover(GC::Ref<Infrastructure::FetchController> con
                     return reader->cancel(reason);
                 });
 
-                forwarded_stream->set_up_with_byte_reading_support(realm, pull_algorithm, cancel_algorithm);
+                auto const& handle = delivery.body.get<Engine::Delivered<Engine::NonNullLocalBodyHandle>>().handle();
+                auto const* channel = handle.get_pointer<NonnullRefPtr<Engine::FetchByteChannel>>();
+                // Keep one read ahead for service worker bodies so a late close reaches reader.closed without another read.
+                auto high_water_mark = channel && controller->is_service_worker_body(**channel) ? 1 : 0;
+                forwarded_stream->set_up_with_byte_reading_support(realm, pull_algorithm, cancel_algorithm, high_water_mark);
                 body_view->set_stream(forwarded_stream);
             } else {
                 // 1. Let transformStream be a new TransformStream.

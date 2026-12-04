@@ -16,6 +16,17 @@ static Atomic<u64> s_next_delivery_id { 1 };
 static Atomic<u64> s_next_continuation_id { 1 };
 static Atomic<u64> s_next_cors_preflight_id { 1 };
 
+static RefPtr<FetchByteChannel> response_body_channel(Infrastructure::Response const* response)
+{
+    if (response) {
+        if (auto body = response->unsafe_response()->body(); body.has_value()) {
+            if (auto const* channel = body->bytes().get_pointer<NonnullRefPtr<FetchByteChannel>>())
+                return *channel;
+        }
+    }
+    return {};
+}
+
 FetchEngineRecord::FetchEngineRecord(FetchEngineRecords& records, FetchId fetch_id, NonnullOwnPtr<EngineEventSink> event_sink, NonnullRefPtr<NetworkActivityObservers const> network_activity_observers)
     : m_records(records)
     , m_fetch_id(fetch_id)
@@ -26,6 +37,8 @@ FetchEngineRecord::FetchEngineRecord(FetchEngineRecords& records, FetchId fetch_
 
 FetchEngineRecord::~FetchEngineRecord()
 {
+    if (m_undelivered_service_worker_body)
+        m_undelivered_service_worker_body->cancel();
     if (auto* records = m_records.ptr())
         records->remove({}, m_fetch_id);
 }
@@ -39,6 +52,8 @@ void FetchEngineRecord::set_body_transport(FetchBodyDeliveryGate::Transport& tra
 void FetchEngineRecord::stop_body_transport()
 {
     ASSERT(is_on_owner_thread());
+    if (auto channel = exchange(m_undelivered_service_worker_body, nullptr))
+        channel->cancel();
     if (auto transport = exchange(m_body_transport, nullptr).strong_ref())
         transport->stop();
 }
@@ -131,6 +146,8 @@ void FetchEngineRecord::add_network_transport(NetworkTransportHandle& handle, Fe
 void FetchEngineRecord::deliver_body(FetchByteChannel& channel)
 {
     ASSERT(is_on_owner_thread());
+    if (m_undelivered_service_worker_body.ptr() == &channel)
+        m_undelivered_service_worker_body = nullptr;
     channel.set_delivery_id_unless_closed(DeliveryId { s_next_delivery_id.fetch_add(1) });
 }
 
@@ -314,8 +331,14 @@ void FetchEngineRecord::wait_for_service_worker(Function<void(RefPtr<Infrastruct
 bool FetchEngineRecord::resolve_service_worker_wait(RefPtr<Infrastructure::Response> response)
 {
     ASSERT(is_on_owner_thread());
-    if (!m_service_worker_wait)
+    auto channel = response_body_channel(response.ptr());
+    if (!m_service_worker_wait) {
+        if (channel)
+            channel->cancel();
         return false;
+    }
+    VERIFY(!m_undelivered_service_worker_body);
+    m_undelivered_service_worker_body = move(channel);
     auto resume = exchange(m_service_worker_wait, nullptr);
     resume(move(response));
     return true;
@@ -331,6 +354,8 @@ void FetchEngineRecord::did_end_load()
 
 void FetchEngineRecord::set_main_fetch_ended()
 {
+    if (auto channel = exchange(m_undelivered_service_worker_body, nullptr))
+        channel->cancel();
     m_main_fetch = MainFetchEnded {};
     if (m_preload_wait_resolution.has<PreloadWaitResolvedEarly>())
         m_preload_wait_resolution = PreloadWaitResolved {};
@@ -559,12 +584,16 @@ void FetchEngineRecords::resolve_service_worker_wait(FetchId fetch_id, RefPtr<In
     }
 
     auto found_record = m_records.get(fetch_id);
-    if (!found_record.has_value())
+    if (!found_record.has_value()) {
+        if (auto channel = response_body_channel(response.ptr()))
+            channel->cancel();
         return;
+    }
+
     if (response && !response->is_network_error()) {
         auto body = response->unsafe_response()->body();
-        if (body.has_value() && !body->holds_all_its_bytes()) {
-            m_agent->misbehaved("The agent resolved a service worker wait with a response whose body is not all its bytes"sv);
+        if (body.has_value() && body->bytes().has<Infrastructure::ResponseBody::ReadThroughStream>()) {
+            m_agent->misbehaved("The agent resolved a service worker wait with a response whose body is not transferable"sv);
             return;
         }
     }
