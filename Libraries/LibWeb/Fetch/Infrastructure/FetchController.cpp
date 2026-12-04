@@ -174,6 +174,7 @@ void FetchController::resolve_service_worker_fetch(RefPtr<Fetch::Infrastructure:
                     return;
                 }
                 m_service_worker_body_channel = *channel;
+                m_service_worker_body_ended = false;
             }
         }
     }
@@ -209,11 +210,21 @@ void FetchController::did_end_body(Engine::Event::EndOfBody const& end_of_body)
         awaited.steps->function()(end_of_body.end_time);
 }
 
+void FetchController::did_end_service_worker_body(Engine::FetchByteChannel const& channel)
+{
+    if (!is_service_worker_body(channel))
+        return;
+    m_service_worker_body_ended = true;
+    if (m_fetch_ended)
+        m_service_worker_fetch_abort_signals.clear();
+}
+
 void FetchController::did_end_fetch()
 {
     m_fetch_ended = true;
     m_awaited_end_of_body.clear();
-    m_service_worker_fetch_abort_signals.clear();
+    if (!m_service_worker_body_channel || !m_service_worker_body_channel->delivery_id().has_value() || m_service_worker_body_ended)
+        m_service_worker_fetch_abort_signals.clear();
 
     VERIFY(m_started_fetch.has_value());
     if (auto* registry = m_registry.ptr())

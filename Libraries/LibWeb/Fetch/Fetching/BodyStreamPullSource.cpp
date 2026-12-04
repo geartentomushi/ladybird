@@ -262,6 +262,8 @@ void BodyStreamPullSource::on_push_wake()
 // A pending pull or the push while paused carries the body's end itself.
 void BodyStreamPullSource::on_end_wake()
 {
+    if (m_fetch_controller)
+        m_fetch_controller->did_end_service_worker_body(*m_channel);
     if (m_detached || m_pending_pull_promise || m_push_ticket.has_value())
         return;
     settle_without_reading();
@@ -280,6 +282,8 @@ void BodyStreamPullSource::settle_without_reading()
 // https://fetch.spec.whatwg.org/#concept-http-network-fetch
 void BodyStreamPullSource::settle_stream(Engine::FetchByteChannel::TakeResult const& result)
 {
+    if (m_fetch_controller && !result.state.has<Engine::FetchByteChannel::Open>())
+        m_fetch_controller->did_end_service_worker_body(*m_channel);
     result.state.visit(
         [](Engine::FetchByteChannel::Open) { },
         [](Engine::FetchByteChannel::ConsumerCancelled) { },

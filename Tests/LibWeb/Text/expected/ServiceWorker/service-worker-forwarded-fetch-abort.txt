@@ -8,3 +8,7 @@ First fetch with reused controller: completed
 In-flight page fetch rejected: AbortError
 In-flight forwarded fetch rejected: AbortError
 Completed worker signal aborted: false
+Page received first chunk: s
+Page stream read rejected: AbortError
+Streamed worker signal aborted: true
+Streamed worker body read: AbortError

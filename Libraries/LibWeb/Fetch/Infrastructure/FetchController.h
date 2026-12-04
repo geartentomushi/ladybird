@@ -123,6 +123,7 @@ public:
     void resolve_service_worker_fetch(RefPtr<Fetch::Infrastructure::Response>);
     void add_service_worker_fetch_abort_signal(NonnullRefPtr<ServiceWorker::FetchEventAbortSignal>);
     [[nodiscard]] bool is_service_worker_body(Engine::FetchByteChannel const& channel) const { return m_service_worker_body_channel.ptr() == &channel; }
+    void did_end_service_worker_body(Engine::FetchByteChannel const&);
 
     // The network observation of the request the controller's fetch params were created with.
     [[nodiscard]] RefPtr<NetworkObservation> const& network_observation() const { return m_network_observation; }
@@ -233,6 +234,7 @@ private:
     bool m_preload_reports_timing { false };
     RefPtr<ServiceWorker::ServiceWorkerRecord> m_service_worker_to_handle_fetch;
     RefPtr<Engine::FetchByteChannel> m_service_worker_body_channel;
+    bool m_service_worker_body_ended { false };
     Vector<NonnullRefPtr<ServiceWorker::FetchEventAbortSignal>> m_service_worker_fetch_abort_signals;
     String m_service_worker_client_id;
     bool m_hands_fetch_to_owners_service_worker { false };
