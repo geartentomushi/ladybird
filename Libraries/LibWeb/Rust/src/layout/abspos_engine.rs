@@ -587,6 +587,14 @@ impl AbsposEngine<'_> {
             }
             node = ancestor;
         }
+        let adjustment = crate::painting::visual_context::refresh::anchor_scroll_adjustment(
+            &arena.paintable_rows(),
+            &arena.paint_state().visual_context,
+            anchor,
+            scrollport,
+        );
+        offset.x -= adjustment.x;
+        offset.y -= adjustment.y;
         self.pass.frame.offset_from_physical(offset)
     }
 

@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<style>
+    .container { position: relative; width: 200px; height: 200px; }
+    .scroller { height: 100%; overflow: auto; scrollbar-width: none; }
+    .anchor {
+        anchor-name: --target;
+        width: 30px;
+        height: 20px;
+        margin-top: 120px;
+    }
+    #anchor { position: sticky; top: 100px; }
+    #chained-source { anchor-name: --source; }
+    #intermediate {
+        position: absolute;
+        position-anchor: --source;
+        anchor-name: --intermediate;
+        top: anchor(top);
+        left: anchor(left);
+        width: 30px;
+        height: 20px;
+    }
+    .popup {
+        position: absolute;
+        position-anchor: --target;
+        left: anchor(left);
+        bottom: anchor(top);
+        width: 30px;
+        height: 60px;
+        position-try-fallbacks: flip-block;
+    }
+    #chained-popup { position-anchor: --intermediate; }
+</style>
+<div class="container" id="container">
+    <div class="scroller" id="scroller">
+        <div class="anchor" id="anchor"></div>
+        <div style="height: 400px"></div>
+    </div>
+    <div class="popup" id="popup"></div>
+</div>
+<div class="container" id="chained-container">
+    <div class="scroller" id="chained-scroller">
+        <div class="anchor" id="chained-source"></div>
+        <div style="height: 400px"></div>
+    </div>
+    <div id="intermediate"></div>
+    <div class="popup" id="chained-popup"></div>
+</div>
+<script>
+    asyncTest(async done => {
+        const relativeTop = box => box.getBoundingClientRect().top - box.closest(".container").getBoundingClientRect().top;
+        const chainedScroller = document.getElementById("chained-scroller");
+        const chainedPopup = document.getElementById("chained-popup");
+        await animationFrame();
+        println(`initial popup top: ${relativeTop(popup)}`);
+        println(`initial chained popup top: ${relativeTop(chainedPopup)}`);
+        scroller.scrollTop = 80;
+        chainedScroller.scrollTop = 80;
+        await animationFrame();
+        await animationFrame();
+        println(`sticky anchor top: ${relativeTop(anchor)}`);
+        println(`popup still above: ${relativeTop(popup)}`);
+        println(`chained anchor top: ${relativeTop(intermediate)}`);
+        println(`chained popup flips below: ${relativeTop(chainedPopup)}`);
+        done();
+    });
+</script>

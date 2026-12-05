@@ -310,3 +310,80 @@ pub(crate) fn refresh_scroll_state(layout_arena: &impl PaintableRowsRead, scroll
         }
     }
 }
+
+/// The non-scroll-container movement of a laid-out anchor relative to the position option's containing block.
+pub(crate) fn anchor_scroll_adjustment(
+    arena: &impl PaintableRowsRead,
+    state: &super::VisualContextState,
+    anchor: NodeSlotId,
+    containing_block: NodeSlotId,
+) -> CssPixelPoint {
+    use super::{VISUAL_VIEWPORT_NODE_INDEX, device_offset_for_index};
+
+    let (Some(tree), Some(inputs)) = (state.tree.as_deref(), state.last_tree_inputs) else {
+        return CssPixelPoint::default();
+    };
+    if !arena.paintable_row_is_populated(anchor) || !arena.paintable_row_is_populated(containing_block) {
+        return CssPixelPoint::default();
+    }
+    let anchor_spatial = arena.paintable_data(anchor).accumulated_visual_context.spatial;
+    let block_spatial = arena
+        .paintable_data(containing_block)
+        .accumulated_visual_context
+        .spatial;
+    let movement_nodes = |mut spatial: super::SpatialNodeIndex| {
+        let mut nodes = Vec::new();
+        while spatial != VISUAL_VIEWPORT_NODE_INDEX {
+            let Some(node) = tree.spatial_nodes.get(spatial.0 as usize) else {
+                break;
+            };
+            match node.data {
+                SpatialData::Sticky(_) | SpatialData::AnchorScrollShift(_) => nodes.push(spatial),
+                SpatialData::Dead => break,
+                _ => {}
+            }
+            spatial = node.parent;
+        }
+        nodes
+    };
+    let mut anchor_nodes = movement_nodes(anchor_spatial);
+    let mut block_nodes = movement_nodes(block_spatial);
+    while !anchor_nodes.is_empty() && anchor_nodes.last() == block_nodes.last() {
+        anchor_nodes.pop();
+        block_nodes.pop();
+    }
+    if anchor_nodes.is_empty() && block_nodes.is_empty() {
+        return CssPixelPoint::default();
+    }
+    let scale = inputs.device_pixels_per_css_pixel;
+    let mut offsets = vec![FloatPoint::default(); tree.spatial_nodes.len()];
+    for (index, node) in tree.spatial_nodes.iter().enumerate() {
+        if let SpatialData::Scroll(scroll) = node.data {
+            let offset = arena.row_scroll_offset(scroll.owner_paintable);
+            offsets[index] = FloatPoint {
+                x: -offset.x.to_float() * scale as f32,
+                y: -offset.y.to_float() * scale as f32,
+            };
+        }
+    }
+    tree.resolve_sticky_offsets_in_place(&mut offsets);
+    let sum = |nodes: Vec<super::SpatialNodeIndex>| {
+        nodes.into_iter().fold(FloatPoint::default(), |sum, index| {
+            let offset = match tree.spatial_nodes[index.0 as usize].data {
+                SpatialData::Sticky(_) => device_offset_for_index(&offsets, index),
+                SpatialData::AnchorScrollShift(shift) => shift.masked_offset(&offsets),
+                _ => unreachable!(),
+            };
+            FloatPoint {
+                x: sum.x + offset.x,
+                y: sum.y + offset.y,
+            }
+        })
+    };
+    let anchor = sum(anchor_nodes);
+    let block = sum(block_nodes);
+    CssPixelPoint::new(
+        CssPixels::nearest_value_for(f64::from(anchor.x - block.x) / scale),
+        CssPixels::nearest_value_for(f64::from(anchor.y - block.y) / scale),
+    )
+}
