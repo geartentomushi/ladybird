@@ -158,11 +158,12 @@ pub(super) fn can_fragment_in_columns(pass: &LayoutPass<'_>, entry: &abspos_inpu
     let style = StyleValues::for_node(pass, node);
     let containing_style = StyleValues::for_node(pass, entry.containing_block());
     let anchor = style.anchor();
+    let marker = facts.list_item_marker();
     !facts.is_fixed_position()
         && !facts.is_replaced_box()
         && !facts.lays_out_in_columns()
         && !facts.uses_button_layout()
-        && !facts.is_list_item_box()
+        && (marker.is_invalid() || NodeFacts::new(pass, marker).list_marker_is_inside())
         && style.display().is_flow_inside()
         && style.overflow_x() == overflow::VISIBLE
         && style.overflow_y() == overflow::VISIBLE
