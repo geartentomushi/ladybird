@@ -1,0 +1,12 @@
+none: specified=none; computed=none
+dot: specified=dot; computed=dot
+circle filled: specified=filled circle; computed=circle
+open: specified=open; computed=open circle
+"*": specified="*"; computed="*"
+filled open: false
+dot circle: false
+open "*": false
+none sesame: false
+vertical parent: open sesame
+horizontal child inherits: open sesame
+horizontal parent after change: open circle
