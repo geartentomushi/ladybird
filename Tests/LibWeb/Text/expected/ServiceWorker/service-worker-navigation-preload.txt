@@ -5,4 +5,6 @@ Lazy preload body
 Preload rejected: AbortError
 First preload chunk: first
 Preload stream rejected: AbortError
+waitUntil preload: Fallback body
+Fallback body
 No preload

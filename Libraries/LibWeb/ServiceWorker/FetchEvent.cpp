@@ -377,8 +377,7 @@ void FetchEvent::wait_for_response(OnResponse on_response)
     // If e's respond-with entered flag is unset: reject eventHandled with a "NetworkError" DOMException, and HTTP
     // fetch goes on without the service worker.
     if (!m_respond_with_entered) {
-        if (auto cleanup = exchange(m_preload_cleanup, nullptr))
-            cleanup->function()();
+        finish_preload();
         HTML::TemporaryExecutionContext context { *m_realm, HTML::TemporaryExecutionContext::CallbacksEnabled::Yes };
         WebIDL::reject_promise(*m_realm, m_handled, WebIDL::NetworkError::create("The service worker did not respond"_utf16));
 

@@ -6,6 +6,7 @@
         const directory = "/service-worker-navigation-preload-" + uniqueID();
         const unblockToken = uniqueID();
         const streamToken = uniqueID();
+        const fallbackToken = uniqueID();
         const headers = { "Content-Type": "text/html", "Cache-Control": "no-store" };
         const script = await server.createEcho("GET", directory + "/scope/worker.js", {
             status: 200,
@@ -20,6 +21,13 @@
                 });
                 self.addEventListener("fetch", event => {
                     const path = new URL(event.request.url).pathname;
+                    if (path.endsWith("/fallback.html")) {
+                        event.waitUntil(event.preloadResponse.then(
+                            async response => abortPort.postMessage("waitUntil preload: " + await response.text()),
+                            error => abortPort.postMessage("waitUntil preload rejected: " + error.name)));
+                        abortPort.postMessage("Fallback event dispatched");
+                        return;
+                    }
                     if (path.endsWith("/lazy.html")) {
                         event.respondWith(new Response(new ReadableStream({
                             async pull(controller) {
@@ -79,6 +87,9 @@
         }));
         cancelledStream.search = `?chunks=5&chunk_unblock_tokens=${streamToken}`;
         const disabled = await server.createEcho("GET", directory + "/scope/disabled.html", { status: 200, headers, body: "Unexpected network load" });
+        const fallback = await server.createEcho("GET", directory + "/scope/fallback.html", {
+            status: 200, headers, body: "Fallback body", wait_for_unblock: fallbackToken,
+        });
 
         const registration = await navigator.serviceWorker.register(script);
         const worker = registration.installing || registration.waiting || registration.active;
@@ -137,6 +148,17 @@
             println(await requireMessage(rejected, "the open preload body to abort"));
         } finally {
             await fetch(`${server.baseURL}/unblock/${streamToken}`);
+        }
+        try {
+            const dispatched = nextMessage();
+            const fallbackBody = navigate(fallback);
+            await requireMessage(dispatched, "the fallback fetch event");
+            const preloadBody = nextMessage();
+            await fetch(`${server.baseURL}/unblock/${fallbackToken}`);
+            println(await requireMessage(preloadBody, "waitUntil to consume the preload"));
+            println(await fallbackBody);
+        } finally {
+            await fetch(`${server.baseURL}/unblock/${fallbackToken}`);
             channel.port1.close();
         }
 
