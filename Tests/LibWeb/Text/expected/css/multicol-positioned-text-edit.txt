@@ -1,0 +1,2 @@
+Second fragment before text edit: 100
+Second fragment after text edit: 100

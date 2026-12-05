@@ -252,6 +252,7 @@ pub(super) fn layout_column_abspos(
             resolved_anchor_insets: None,
             resolved_anchor_sizes: Default::default(),
             position_option: None,
+            placed_in_columns: true,
             frame: run.pass.frame,
         }
         .without_static_position_in_axes_placed_by_own_insets();
@@ -3713,6 +3714,7 @@ impl<'pass> AbsposEngine<'pass> {
             resolved_anchor_insets: resolved,
             resolved_anchor_sizes,
             position_option: None,
+            placed_in_columns: false,
             frame: self.pass.frame,
         }
         .without_static_position_in_axes_placed_by_own_insets();

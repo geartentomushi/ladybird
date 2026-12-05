@@ -146,7 +146,10 @@ impl LayoutNodeArena {
         if node_facts::has_flag(data, NodeFlag::IsDocumentElement) {
             return false;
         }
-        if self.saved_abspos_layout_inputs(node).is_none() {
+        let Some(inputs) = self.saved_abspos_layout_inputs(node) else {
+            return false;
+        };
+        if inputs.placed_in_columns {
             return false;
         }
 
@@ -641,6 +644,7 @@ impl LayoutNodeArena {
             resolved_anchor_insets: None,
             resolved_anchor_sizes: Default::default(),
             position_option: Default::default(),
+            placed_in_columns: false,
             frame: crate::layout::geometry::Frame::PHYSICAL,
         })
     }

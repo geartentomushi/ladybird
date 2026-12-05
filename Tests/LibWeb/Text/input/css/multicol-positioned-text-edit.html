@@ -1,0 +1,23 @@
+<!doctype html>
+<script src="../include.js"></script>
+<div id="columns" style="columns: 3; column-gap: 0; column-fill: auto; width: 300px; height: 100px">
+  <div style="position: relative; height: 200px">
+    <div style="position: absolute; top: 60px; left: 0; width: 50px; height: 100px">
+      <div id="text" style="height: 30px; break-inside: avoid">one</div>
+      <div id="tail" style="height: 30px; break-inside: avoid">two</div>
+    </div>
+  </div>
+</div>
+<script>
+  asyncTest(done => {
+    const x = () => tail.getBoundingClientRect().x - columns.getBoundingClientRect().x;
+    const before = x();
+    document.getElementById("text").firstChild.data = "changed";
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      const after = x();
+      println(`Second fragment before text edit: ${before}`);
+      println(`Second fragment after text edit: ${after}`);
+      done();
+    }));
+  });
+</script>
