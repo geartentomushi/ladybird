@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<script src="include.js"></script>
+<style>
+    body { margin: 0; }
+    .columns { columns: 2; column-gap: 0; width: 100px; }
+    .fixed { column-fill: auto; height: 100px; }
+    .flex { display: flex; flex-direction: column; }
+    #limit { columns: 999; width: 999px; height: 2px; }
+</style>
+<div id="balanced" class="columns">
+    <div class="flex"><div style="height: 200px"></div></div>
+</div>
+<div id="border-box" class="columns fixed">
+    <div class="flex" style="box-sizing: border-box; height: 175px; padding-top: 25px">
+        <div style="height: 150px"></div>
+    </div>
+</div>
+<div id="end-decoration" class="columns fixed">
+    <div class="flex" style="height: 180px; padding-bottom: 20px; border-bottom: 10px solid">
+        <div style="height: 180px"></div>
+    </div>
+</div>
+<div id="limit" class="columns fixed">
+    <div class="flex"><div style="height: 2px"></div><div style="height: 2002px"></div></div>
+</div>
+<script>
+    test(() => {
+        for (const id of ["balanced", "border-box", "end-decoration", "limit"]) {
+            const columns = document.getElementById(id);
+            const origin = columns.getBoundingClientRect();
+            const flex = columns.firstElementChild;
+            println(id + " column height: " + origin.height);
+            for (const box of [flex, ...flex.children]) {
+                const rects = [...box.getClientRects()];
+                const sample = rects.length > 10 ? [rects[0], rects.at(-1)] : rects;
+                println(rects.length + " rects: " + sample.map(r =>
+                    `${r.x - origin.x},${r.y - origin.y} ${r.width}x${r.height}`).join(" | "));
+            }
+        }
+    });
+</script>

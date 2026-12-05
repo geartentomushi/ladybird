@@ -4462,10 +4462,6 @@ impl<'pass> FlexFormattingContext<'pass> {
             && remaining_content > CssPixels::default()
             && remaining_content <= available
             && remaining_content + end_decoration > available;
-        if incoming.is_none() && remaining_content <= available && !breaks_before_end_decoration {
-            return false;
-        }
-
         let zero = CssPixels::default();
         let inline_size = self.container_cells.content_inline_size();
         let item_count = self.flex_items.len();
@@ -4488,6 +4484,10 @@ impl<'pass> FlexFormattingContext<'pass> {
             items_block_end += cells.content_block_size;
         }
         if items_block_end > block_size {
+            return false;
+        }
+        fragmentainer.outcome_mut().has_breakable_column_flex_items = true;
+        if incoming.is_none() && remaining_content <= available && !breaks_before_end_decoration {
             return false;
         }
 

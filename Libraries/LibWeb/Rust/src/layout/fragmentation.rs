@@ -284,6 +284,7 @@ impl ColumnBoxLayouts {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct FragmentainerOutcome {
     pub(crate) outgoing: Option<Rc<BlockBreakToken>>,
+    pub(super) has_breakable_column_flex_items: bool,
     pub(crate) needs_early_break_before: Option<Node>,
     pub(crate) minimal_space_shortage: Option<CssPixels>,
     pub(crate) tallest_unbreakable_block_size: CssPixels,

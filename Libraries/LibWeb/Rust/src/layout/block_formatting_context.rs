@@ -219,6 +219,7 @@ impl LaidOutBox {
 /// What the layout of a block-level box the parent flow holds leaves for its outcome.
 struct LaidOutBlockLevelBox {
     broken_inside: Option<BrokenInside>,
+    has_breakable_column_flex_items: bool,
     has_unbreakable_lines: bool,
     collapses_through: bool,
     /// The box as its layout left it: as a run of its own handed it back, or as this flow laid it out in cells its
@@ -242,6 +243,7 @@ impl LaidOutBlockLevelBox {
     fn of_box(laid_out_box: LaidOutBox, fragment_facts: run_state::FragmentFactsDecidedByParent) -> Self {
         Self {
             broken_inside: None,
+            has_breakable_column_flex_items: false,
             has_unbreakable_lines: false,
             collapses_through: false,
             laid_out_box,
@@ -286,6 +288,7 @@ struct UnplacedBlockLevelBox {
     own_top_margin_group_of_contents: Option<TopMarginGroup>,
     depends_on_percentage_block_size: bool,
     has_unbreakable_lines: bool,
+    has_breakable_column_flex_items: bool,
     broken_token_of_box: Option<std::rc::Rc<fragmentation::BlockBreakToken>>,
     fragment_facts: run_state::FragmentFactsDecidedByParent,
     /// Whether placing the box introduced clearance.
@@ -5189,7 +5192,8 @@ impl<'pass> BlockFormattingContext<'pass> {
             collapses_through: laid_out.collapses_through,
             is_invisible_for_line_clamp: laid_out.fragment_facts.show.is_invisible_for_line_clamp,
             can_break_inside: self.box_can_break_inside(node, laid_out.has_unbreakable_lines)
-                || self.empty_flex_container_can_break_inside(node),
+                || self.empty_flex_container_can_break_inside(node)
+                || laid_out.has_breakable_column_flex_items,
             broken_inside: laid_out.broken_inside,
             baselines_in_containing_block,
             margin_box_block_end: laid_out.margin_box_block_end,
@@ -5536,7 +5540,7 @@ impl<'pass> BlockFormattingContext<'pass> {
     ) -> (
         formatting_context::ChildLayout,
         Option<(CssPixels, CssPixels)>,
-        Option<std::rc::Rc<fragmentation::BlockBreakToken>>,
+        Option<fragmentation::FragmentainerOutcome>,
     ) {
         let node = sized_child.node;
         let available_space = input.available_space;
@@ -5591,7 +5595,7 @@ impl<'pass> BlockFormattingContext<'pass> {
             {
                 let block_start = containing_block_rect_in_root_now.y + placement.content_block_offset;
                 let available = fragmentainer.block_size.map(|size| size - block_start);
-                if available.map_or(continuation.is_some(), |size| size > CssPixels::default()) {
+                if available.is_none_or(|size| size > CssPixels::default()) {
                     let space = fragmentainer.for_child(available, continuation.cloned());
                     let mut cells = self.metrics_of(sized_child);
                     if let Some(fragmentation::BlockResume::InColumnFlex {
@@ -5617,7 +5621,7 @@ impl<'pass> BlockFormattingContext<'pass> {
                     {
                         fragmentainer.note_space_shortage(block_size + shortage);
                     }
-                    break (layout, pre_run_table_border_box, outcome.outgoing);
+                    break (layout, pre_run_table_border_box, Some(outcome));
                 }
             }
             let layout = self.layout_inside(run, sized_child, block_container, inside_layout_input, true);
@@ -5840,6 +5844,7 @@ impl<'pass> BlockFormattingContext<'pass> {
         // NB: A child its own run laid out is placed as that run handed it back, and any other with its cells here.
         let mut child_handed_back_by_its_run = None;
         let mut column_flex_break = None;
+        let mut has_breakable_column_flex_items = false;
         let mut laid_out_box_handed_back_by_its_run = None;
         let mut own_top_margin_group_of_contents = None;
         if has_independent_formatting_context {
@@ -5850,7 +5855,7 @@ impl<'pass> BlockFormattingContext<'pass> {
                 && node_facts::node_is_fieldset_content_wrapper(facts.data(), facts.computed_values_view_if_styled()))
             .then_some(input.containing_block_constraints.percentage_basis_block_size)
             .flatten();
-            let (layout, pre_run_table_border_box, flex_break) = self
+            let (layout, pre_run_table_border_box, flex_outcome) = self
                 .lay_out_child_with_own_formatting_context_past_floats(
                     run,
                     sized_child,
@@ -5865,7 +5870,10 @@ impl<'pass> BlockFormattingContext<'pass> {
                     pending_position.is_some(),
                     continuation.as_ref(),
                 );
-            column_flex_break = flex_break;
+            if let Some(outcome) = flex_outcome {
+                column_flex_break = outcome.outgoing;
+                has_breakable_column_flex_items = outcome.has_breakable_column_flex_items;
+            }
             if let Some(position) = pending_position.as_mut() {
                 *position = FfiCssPixelPoint {
                     x: placement.content_inline_offset,
@@ -6232,6 +6240,7 @@ impl<'pass> BlockFormattingContext<'pass> {
             own_top_margin_group_of_contents,
             depends_on_percentage_block_size,
             has_unbreakable_lines,
+            has_breakable_column_flex_items,
             broken_token_of_box,
             fragment_facts,
             introduced_clearance,
@@ -6260,6 +6269,7 @@ impl<'pass> BlockFormattingContext<'pass> {
             own_top_margin_group_of_contents,
             depends_on_percentage_block_size,
             has_unbreakable_lines,
+            has_breakable_column_flex_items,
             broken_token_of_box,
             fragment_facts,
             introduced_clearance,
@@ -6378,6 +6388,7 @@ impl<'pass> BlockFormattingContext<'pass> {
         LaidOutBlockLevelBox {
             broken_inside,
             has_unbreakable_lines,
+            has_breakable_column_flex_items,
             collapses_through,
             laid_out_box: laid_out_box_handed_back_by_its_run.unwrap_or_else(|| {
                 Self::laid_out_box_of_box_laid_out_here(
