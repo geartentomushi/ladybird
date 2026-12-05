@@ -1,0 +1,17 @@
+<!doctype html>
+<script src="../include.js"></script>
+<div id="columns" style="columns: 3; column-gap: 0; column-fill: auto; width: 300px; height: 100px">
+  <div style="position: relative; height: 200px">
+    <div style="position: absolute; top: 0; left: 0; width: 50px">
+      <div style="height: 30px"></div>
+      <div id="tail" style="break-before: column; height: 30px"></div>
+    </div>
+  </div>
+</div>
+<script>
+  test(() => {
+    const origin = columns.getBoundingClientRect();
+    const rect = tail.getBoundingClientRect();
+    println(`After forced break: ${rect.x - origin.x}, ${rect.y - origin.y}`);
+  });
+</script>

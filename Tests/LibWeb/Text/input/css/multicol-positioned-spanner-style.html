@@ -1,0 +1,20 @@
+<!doctype html>
+<script src="../include.js"></script>
+<div id="columns" style="columns: 3; column-gap: 0; column-fill: auto; width: 300px; height: 100px">
+  <div style="position: relative; height: 200px">
+    <div style="position: absolute; top: 60px; left: 0; width: 50px; height: 120px">
+      <div style="height: 30px; break-inside: avoid"></div>
+      <div id="span" style="height: 30px; break-inside: avoid; column-span: all"></div>
+      <div id="tail" style="height: 30px; break-inside: avoid"></div>
+    </div>
+  </div>
+</div>
+<script>
+  test(() => {
+    const origin = columns.getBoundingClientRect();
+    for (const id of ["span", "tail"]) {
+      const rect = document.getElementById(id).getBoundingClientRect();
+      println(`${id}: ${rect.x - origin.x}, ${rect.y - origin.y}, ${rect.width}, ${rect.height}`);
+    }
+  });
+</script>

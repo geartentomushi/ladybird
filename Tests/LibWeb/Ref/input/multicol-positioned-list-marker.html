@@ -1,0 +1,10 @@
+<!doctype html>
+<link rel="match" href="../expected/multicol-positioned-list-marker.html">
+<style>
+  .columns { columns: 3; column-gap: 0; column-fill: auto; width: 300px; height: 100px }
+  .container { position: relative; height: 200px }
+  .item { display: list-item; list-style-type: decimal; position: absolute; top: 0; left: 30px }
+</style>
+<div class="columns"><div class="container">
+  <div class="item"><div>first</div><div style="break-before: column">second</div></div>
+</div></div>
