@@ -992,6 +992,10 @@ impl LayoutRoundAnswer {
             self.clamped_scroll_offsets = pending.prepare(arena, None).clamped_scroll_offsets;
         }
         if !self.commits.is_empty() {
+            if anchors.is_empty() {
+                arena.scroll_anchor_style_changes.clear();
+                arena.scroll_anchor_out_of_flow_changes.clear();
+            }
             let rows = arena.paintable_rows();
             let pending: Vec<_> = anchors
                 .into_iter()
@@ -1003,9 +1007,9 @@ impl LayoutRoundAnswer {
             self.clamped_scroll_offsets
                 .retain(|(slot, _)| !pending.iter().any(|(_, pending_slot)| slot == pending_slot));
             arena.pending_scroll_anchors = pending.into_iter().map(|(snapshot, _)| snapshot).collect();
-            self.has_pending_scroll_anchors = !arena.pending_scroll_anchors.is_empty();
-            arena.scroll_anchor_style_changes.clear();
-            arena.scroll_anchor_out_of_flow_changes.clear();
+            self.has_pending_scroll_anchors = !arena.pending_scroll_anchors.is_empty()
+                || !arena.scroll_anchor_style_changes.is_empty()
+                || !arena.scroll_anchor_out_of_flow_changes.is_empty();
         }
     }
 

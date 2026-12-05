@@ -274,7 +274,8 @@ enum class InvalidateLayoutTreeReason {
     X(ViewTimelineSource, false)                    \
     X(ViewTransitionCapture, false)                 \
     X(ViewTransitionPseudoElementStyles, false)     \
-    X(WindowScroll, false)
+    X(WindowScroll, false)                          \
+    X(WindowScrollY, true)
 
 enum class UpdateLayoutReason {
 #define ENUMERATE_UPDATE_LAYOUT_REASON(e, reads_layout_geometry) e,

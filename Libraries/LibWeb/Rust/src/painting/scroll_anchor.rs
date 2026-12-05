@@ -5,7 +5,7 @@
  */
 
 use crate::css::computed_value_views::ComputedValuesView;
-use crate::css::css_enums::{positioning, writing_mode};
+use crate::css::css_enums::{overflow_anchor, positioning, writing_mode};
 use crate::css::css_pixels::{CssPixelPoint, CssPixelRect, CssPixels};
 use crate::css::style::tree::StyleNodeID;
 use crate::layout::LayoutNodeArena;
@@ -61,17 +61,21 @@ pub(crate) fn capture(arena: &LayoutNodeArena, focused_editable: Option<StyleNod
                 Scroller::Viewport => style_queries::document_element_box_under(&rows, scroller)?,
                 Scroller::Element(_) => scroller,
             };
+            let style = rows.node_style_if_live(scroller_style)?;
             if !style_queries::is_scroll_container(&rows, scroller)
-                || rows.node_style_if_live(scroller_style)?.writing_mode() != writing_mode::HORIZONTAL_TB
+                || style.writing_mode() != writing_mode::HORIZONTAL_TB
+                || style.misc_interaction().overflow_anchor == overflow_anchor::NONE
                 || scroll_snap::snap_axes_of_scroll_container(&rows, scroller).y
             {
                 return None;
             }
             let scrollport = paintable_geometry::absolute_padding_box_rect(&rows, scroller);
             let viewing_region = scrollport.translated_by(offset);
-            if let Some(pending) = arena.pending_scroll_anchors.iter().find(|pending| {
-                pending.scroller == scroller_identity && pending.offset == offset
-            }) {
+            if let Some(pending) = arena
+                .pending_scroll_anchors
+                .iter()
+                .find(|pending| pending.scroller == scroller_identity && pending.offset == offset)
+            {
                 return Some(*pending);
             }
             let preferred = focused_editable.map(|element| arena.bound_row(element)).filter(|&row| {
@@ -79,10 +83,6 @@ pub(crate) fn capture(arena: &LayoutNodeArena, focused_editable: Option<StyleNod
                     && belongs_to_scroller(&rows, scroller, row)
             });
             let (anchor, rect) = select_anchor(arena, &rows, scroller, preferred, viewing_region)?;
-            let anchor_row = arena.bound_row(anchor);
-            if has_suppression_trigger(arena, &rows, scroller, anchor_row) {
-                return None;
-            }
             Some(AnchorSnapshot {
                 scroller: scroller_identity,
                 anchor,
@@ -169,7 +169,8 @@ fn has_suppression_trigger(
 fn excludes_subtree(rows: &impl PaintRead, scroller: NodeSlotId, node: NodeSlotId) -> bool {
     rows.node_style_if_live(node).is_some_and(|style| {
         let position = node_facts::node_position(Some(style));
-        matches!(position, positioning::FIXED | positioning::STICKY)
+        style.misc_interaction().overflow_anchor == overflow_anchor::NONE
+            || matches!(position, positioning::FIXED | positioning::STICKY)
             || (position == positioning::ABSOLUTE
                 && rows
                     .node_containing_block_if_live(node)

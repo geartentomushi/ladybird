@@ -22,10 +22,13 @@ pub unsafe extern "C" fn render_state_flush_scroll_anchor_adjustments(host: &Doc
             let arena = state.arena_mut();
             let snapshots = std::mem::take(&mut arena.pending_scroll_anchors);
             let rows = arena.paintable_rows();
-            snapshots
+            let adjustments = snapshots
                 .into_iter()
                 .filter_map(|snapshot| snapshot.adjustment(arena, &rows))
-                .collect::<Vec<_>>()
+                .collect::<Vec<_>>();
+            arena.scroll_anchor_style_changes.clear();
+            arena.scroll_anchor_out_of_flow_changes.clear();
+            adjustments
         });
         if let Some(geometry_host) = host.host_tables().geometry_host.get() {
             for adjustment in adjustments {
