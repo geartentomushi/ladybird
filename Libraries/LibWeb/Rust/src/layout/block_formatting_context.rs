@@ -5183,7 +5183,8 @@ impl<'pass> BlockFormattingContext<'pass> {
             content_baselines,
             collapses_through: laid_out.collapses_through,
             is_invisible_for_line_clamp: laid_out.fragment_facts.show.is_invisible_for_line_clamp,
-            can_break_inside: self.box_can_break_inside(node, laid_out.has_unbreakable_lines),
+            can_break_inside: self.box_can_break_inside(node, laid_out.has_unbreakable_lines)
+                || self.empty_flex_container_can_break_inside(node),
             broken_inside: laid_out.broken_inside,
             baselines_in_containing_block,
             margin_box_block_end: laid_out.margin_box_block_end,
@@ -5736,7 +5737,10 @@ impl<'pass> BlockFormattingContext<'pass> {
             );
         }
 
-        if continuation.is_some() && self.cells_laid_out_here(sized_child).has_definite_block_size() {
+        if continuation.is_some()
+            && !has_independent_formatting_context
+            && self.cells_laid_out_here(sized_child).has_definite_block_size()
+        {
             let used = self.cells_laid_out_here(sized_child);
             used.set_content_block_size(
                 (used.content_block_size() - continuation_inner_size_excess).max(CssPixels::default()),
@@ -5967,7 +5971,9 @@ impl<'pass> BlockFormattingContext<'pass> {
             );
         }
 
-        if let Some(continuation) = &continuation {
+        if let Some(continuation) = &continuation
+            && !has_independent_formatting_context
+        {
             self.size_continuation(
                 sized_child,
                 continuation.consumed_block_size,
@@ -5982,12 +5988,17 @@ impl<'pass> BlockFormattingContext<'pass> {
             .as_ref()
             .is_some_and(ChildrenSummary::has_unbreakable_lines);
         let mut broken_token_of_box = None;
-        if let Some(fragmentainer) = self.run.fragmentainer.as_ref() {
-            let content_block_start_in_root = pending_position.map(|position| {
+        let content_block_start_in_root = || {
+            pending_position.map(|position| {
                 containing_block_position_in_root.y
                     + self.block_offset_adjustment_from_pending_ancestor_block_start_margins(node)
                     + position.y
-            });
+            })
+        };
+        if let Some(fragmentainer) = self.run.fragmentainer.as_ref()
+            && !has_independent_formatting_context
+        {
+            let content_block_start_in_root = content_block_start_in_root();
             let stop_token_of_children = summary_of_children_laid_out_in_this_flow
                 .as_mut()
                 .and_then(|summary| summary.fragmentainer_stop_token.take());
@@ -6048,6 +6059,27 @@ impl<'pass> BlockFormattingContext<'pass> {
                     + used.content_block_size();
                 broken_token_of_box = Some(token);
             }
+        } else if let Some(fragmentainer) = self.run.fragmentainer.as_ref()
+            && is_in_flow_candidate
+            && self.empty_flex_container_can_break_inside(node)
+            && let Some(content_block_start_in_root) = content_block_start_in_root()
+            && let Some(laid_out) = laid_out_box_handed_back_by_its_run.as_mut()
+            && let Some(child) = child_handed_back_by_its_run.as_mut()
+        {
+            broken_token_of_box = self.fragment_empty_flex_container(
+                fragmentainer,
+                node,
+                &mut laid_out.cells,
+                content_block_start_in_root,
+                if discards_block_start_margin {
+                    CssPixels::default()
+                } else {
+                    margin_top
+                },
+                continuation.as_deref(),
+            );
+            child.geometry.cells = laid_out.cells;
+            fragment_facts.breaks.continues_in_next = broken_token_of_box.is_some();
         }
 
         self.break_mode.set(break_mode_outside);
@@ -6257,8 +6289,7 @@ impl<'pass> BlockFormattingContext<'pass> {
             token,
             block_end_of_content: summary_of_children_laid_out_in_this_flow
                 .as_ref()
-                .expect("a box breaks inside the children laid out in this flow")
-                .block_end_of_content(),
+                .map_or(metrics.content_block_size(), ChildrenSummary::block_end_of_content),
         });
         LaidOutBlockLevelBox {
             broken_inside,
@@ -7577,7 +7608,11 @@ impl<'pass> BlockFormattingContext<'pass> {
                 debug_assert_eq!(*resume_child, child);
                 state.resume = None;
             }
-            Some(fragmentation::BlockResume::AfterChildren | fragmentation::BlockResume::AtLine { .. }) => {
+            Some(
+                fragmentation::BlockResume::AfterChildren
+                | fragmentation::BlockResume::InEmptyFlexContainer { .. }
+                | fragmentation::BlockResume::AtLine { .. },
+            ) => {
                 return FragmentationStep::Stop;
             }
             Some(fragmentation::BlockResume::InsideChild(token)) => {
@@ -8010,6 +8045,62 @@ impl<'pass> BlockFormattingContext<'pass> {
             && !facts.computed_values_view_if_styled().is_some_and(|style| {
                 fragmentation::effects_need_unbroken_box(style, !self.run.pass.first_child(node).is_invalid())
             })
+    }
+
+    fn empty_flex_container_can_break_inside(&self, node: Node) -> bool {
+        let facts = self.facts(node);
+        self.run.fragmentainer.is_some()
+            && self.run.pass.first_child(node).is_invalid()
+            && formatting_context::formatting_context_type_created_by_box(facts)
+                == Some(formatting_context::FormattingContextType::Flex)
+            && !facts.node_has_size_containment()
+            && !facts
+                .computed_values_view_if_styled()
+                .is_some_and(|style| fragmentation::effects_need_unbroken_box(style, false))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn fragment_empty_flex_container(
+        &self,
+        fragmentainer: &fragmentation::Fragmentainer<'_>,
+        node: Node,
+        cells: &mut used_values::RootInputCells,
+        content_block_start: CssPixels,
+        pending_block_start_margin: CssPixels,
+        continuation: Option<&fragmentation::BlockBreakToken>,
+    ) -> Option<std::rc::Rc<fragmentation::BlockBreakToken>> {
+        if let Some(token) = continuation {
+            let fragmentation::BlockResume::InEmptyFlexContainer { remaining_block_size } = token.resume else {
+                unreachable!("an empty flex container only continues its own box");
+            };
+            cells.set_content_block_size(remaining_block_size);
+        }
+        let block_size = fragmentainer.block_size.filter(|_| self.allows_unforced_breaks())?;
+        let border_box_start = content_block_start - cells.border_box_top(false);
+        if border_box_start >= block_size {
+            // An unforced break in the margin truncates it, even if the column contains no other boxes.
+            if border_box_start - pending_block_start_margin < block_size {
+                fragmentainer.request_early_break_before(node);
+            }
+            return None;
+        }
+        let remaining_space = block_size - content_block_start;
+        if remaining_space < CssPixels::default() || remaining_space >= cells.content_block_size {
+            return None;
+        }
+        fragmentainer.note_space_shortage(content_block_start + cells.content_block_size);
+        let remaining_block_size = cells.content_block_size - remaining_space;
+        cells.set_content_block_size(remaining_space);
+        cells.padding_bottom = CssPixels::default();
+        cells.border_bottom = CssPixels::default();
+        cells.margin_bottom = CssPixels::default();
+        Some(std::rc::Rc::new(fragmentation::BlockBreakToken {
+            node,
+            consumed_block_size: continuation.map_or(CssPixels::default(), |token| token.consumed_block_size)
+                + remaining_space,
+            resume: fragmentation::BlockResume::InEmptyFlexContainer { remaining_block_size },
+            deferred_floats: Vec::new(),
+        }))
     }
 
     fn unbreakable_content_floor(&self, node: Node, children: Option<&ChildrenSummary>) -> CssPixels {

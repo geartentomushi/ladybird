@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<script src="include.js"></script>
+<style>
+    body { margin: 0; }
+    .columns { columns: 4; column-gap: 0; width: 100px; height: 100px; }
+    .flex { display: flex; }
+    .decorated { padding: 5px; border: 3px solid; }
+</style>
+<div class="columns">
+    <div id="first" class="flex decorated" style="box-sizing: border-box; height: 150px"></div>
+    <div id="second" class="flex decorated" style="height: 234px"></div>
+</div>
+<div class="columns">
+    <div id="margin" class="flex" style="height: 400px; margin-top: 200px"></div>
+</div>
+<script>
+    test(() => {
+        for (const id of ["first", "second", "margin"]) {
+            const element = document.getElementById(id);
+            const origin = element.parentElement.getBoundingClientRect();
+            const fragments = Array.from(element.getClientRects()).map(rect => `${rect.x - origin.x},${rect.y - origin.y} ${rect.height}`);
+            println(`${id}: ${fragments.join(" | ")}`);
+        }
+    });
+</script>
