@@ -595,11 +595,20 @@ static void install(GC::Ref<Job> job, GC::Ref<UpdateAlgorithmState> state)
     }));
 }
 
+static GC::Ptr<HTML::EnvironmentSettingsObject> script_policy_client(Job const& job)
+{
+    // Soft Update has no client in the spec; the navigation only hosts the fetch.
+    return job.job_promise ? job.client : nullptr;
+}
+
 static GC::Ref<Fetch::Infrastructure::FetchController> fetch_job_script(Job const& job, Fetch::Infrastructure::Request& request, Fetch::Infrastructure::FetchAlgorithms::Input fetch_algorithms_input, GC::Ref<ScriptFetchConsumeBody> consume_body)
 {
     fetch_algorithms_input.process_response_consume_body = GC::create_function(GC::Heap::the(), GC::captures(consume_body), [](auto& consume_body, GC::Ref<Fetch::Infrastructure::ResponseView> response, Fetch::Infrastructure::FetchAlgorithms::BodyBytes body_bytes) {
         consume_body->run(response, move(body_bytes));
     });
+
+    if (!script_policy_client(job) && request.policy_container().has<Fetch::Infrastructure::Request::PolicyContainer>())
+        request.set_policy_container(HTML::PolicyContainer::create());
 
     // FIXME: Soft-Update has no client
     auto& realm = job.client->realm();
@@ -762,9 +771,8 @@ static void update(JS::VM& vm, GC::Ref<Job> job)
         // FIXME: Needs spec issue, this wording is confusing and contradicts the way perform the fetch hook is used in `run a worker`
         if (top_level == HTML::TopLevelModule::No) {
             auto policy_container = state->policy_container().clone();
-            // Soft Update has no client in the spec; the navigation only hosts the fetch.
-            if (job->job_promise) {
-                auto client_policy_container = job->client->policy_container();
+            if (auto client = script_policy_client(*job)) {
+                auto client_policy_container = client->policy_container();
                 for (auto const& policy : client_policy_container->csp_list.policies())
                     policy_container->csp_list.enforce_policy(policy);
             }
@@ -811,8 +819,10 @@ static void update(JS::VM& vm, GC::Ref<Job> job)
 
             // 10. Set policyContainer to the result of creating a policy container from a fetch response given response.
             auto policy_container = HTML::create_a_policy_container_from_a_fetch_response(response, job->client);
-            auto owner_policy = job->client->policy_container();
-            policy_container->inherit_insecure_requests_policy(owner_policy->insecure_requests_policy(), owner_policy->upgrade_insecure_navigations_set());
+            if (auto client = script_policy_client(*job)) {
+                auto owner_policy = client->policy_container();
+                policy_container->inherit_insecure_requests_policy(owner_policy->insecure_requests_policy(), owner_policy->upgrade_insecure_navigations_set());
+            }
             state->set_policy_container(move(policy_container));
 
             // 11. Let scopeURL be registration’s scope url.

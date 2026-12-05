@@ -9,12 +9,20 @@
             worker.postMessage(null, [port2]);
             return await message;
         }
-        for (const [label, type] of [["classic", "classic"], ["module", "module"], ["module soft update CSP", "module"], ["classic import", "classic"], ["classic import CSP", "classic"], ["classic import COEP", "classic"]]) {
+        for (const [label, type, policy] of [
+            ["classic", "classic"],
+            ["module", "module"],
+            ["module soft update CSP", "module", "worker-src 'self'"],
+            ["module soft update entry CSP", "module", "worker-src 'none'"],
+            ["classic import", "classic"],
+            ["classic import CSP", "classic"],
+            ["classic import COEP", "classic"],
+        ]) {
             const fixtureURL = server.getStaticURL("Text/input/ServiceWorker/service-worker-update-script-bytes.py");
             const dependencyURL = new URL(fixtureURL);
             dependencyURL.hostname = "127.0.0.1";
             const workerURL = fixtureURL +
-                `?token=${crypto.randomUUID()}&type=${encodeURIComponent(label)}&dependencyURL=${encodeURIComponent(dependencyURL.href)}`;
+                `?token=${crypto.randomUUID()}&type=${encodeURIComponent(policy ? "module soft update CSP" : label)}&dependencyURL=${encodeURIComponent(dependencyURL.href)}`;
             const scope = `/update-script-bytes-${uniqueID()}/`;
             const options = { type, scope: server.echoURL(scope) };
             const pageURL = await server.createEcho("GET", scope + "page.html", {
@@ -22,7 +30,7 @@
                 headers: {
                     "Content-Type": "text/html",
                     "Referrer-Policy": "unsafe-url",
-                    ...(label === "module soft update CSP" ? { "Content-Security-Policy": "worker-src 'self'" } : {}),
+                    ...(policy ? { "Content-Security-Policy": policy } : {}),
                 },
                 body: "<!doctype html>",
             });
