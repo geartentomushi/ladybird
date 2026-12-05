@@ -11,3 +11,5 @@ interior-both second: 50,60 50x40
 interior-zero flex: 0,0 50x100 | 50,0 50x100
 interior-zero first: 0,0 50x40
 interior-zero second: 50,100 50x0
+margin-only flex: 0,0 50x100 | 50,0 50x100 | 100,0 50x100 | 150,0 50x100 | 200,0 50x100
+margin-only item: 50,60 50x40 | 100,0 50x100 | 150,0 50x100 | 200,0 50x100
