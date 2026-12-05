@@ -1714,7 +1714,7 @@ pub(crate) struct InlineFormattingContext<'context> {
     /// The floats among the lines laid out ahead of them, to balance the lines.
     floats_laid_out_ahead_of_lines: RefCell<HashMap<Node, block_formatting_context::FloatLaidOutAheadOfItsPosition>>,
     text_box_trim_sides: TextBoxTrimSides,
-    /// The formatted line laid out last, and how far text-box-trim moves its block-end edge up if it's the last one.
+    /// The latest formatted line and how far text-box-trim moves its block-end edge up if it is the last one.
     text_box_trim_end_of_latest_formatted_line: Cell<Option<(usize, CssPixels)>>,
 }
 
