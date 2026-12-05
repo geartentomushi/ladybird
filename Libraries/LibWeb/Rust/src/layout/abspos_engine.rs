@@ -376,6 +376,17 @@ impl<'pass> AbsposEngine<'pass> {
         let style = self.style(node);
         let fits_fragmented_contents = sizing_context::is_plain_auto(style.height())
             && (style.inset_top().is_auto() || style.inset_bottom().is_auto());
+        let max_height = style.max_height();
+        let content_size_limit = (!max_height.is_auto()
+            && !self
+                .sizing()
+                .should_treat_max_block_size_as_none(node, available_space.block_size, constraints))
+        .then(|| {
+            let sized = sizing_context::SizedBox::of_own_metrics(node, &metrics, self.pass.frame);
+            self.sizing()
+                .calculate_inner_block_size(sized, available_space, max_height, constraints)
+                .max(metrics.content_block_size)
+        });
         let offset = self.used_abspos_content_offset(node, &inputs, &metrics, used_insets);
         let block_start = placement.block_size * placement.containing_block_column
             + placement.containing_block_offset.y
@@ -501,6 +512,9 @@ impl<'pass> AbsposEngine<'pass> {
             } else {
                 remaining
             };
+            let content_block_size = content_size_limit.map_or(content_block_size, |limit| {
+                content_block_size.min((limit - consumed).max(CssPixels::default()))
+            });
             cells.set_content_block_size(content_block_size);
             run.pass.receive_residue(fragment.layout.residue);
             let geometry = fragment_tree::FragmentGeometry {
