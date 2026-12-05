@@ -544,6 +544,7 @@ impl AbsposEngine<'_> {
         anchor_box: Node,
         entry_containing_block_geometry: &ContainingBlockGeometry,
         entry_coordinate_space_box: Node,
+        compensates_for_scroll: bool,
     ) -> CssPixelRect {
         let (rect, coordinate_space_box) = self
             .fragments
@@ -553,6 +554,7 @@ impl AbsposEngine<'_> {
             self.translation_between_payload_resting_spaces(coordinate_space_box, entry_coordinate_space_box);
         let scroll_offset = self
             .position_option_scrollport
+            .filter(|_| compensates_for_scroll)
             .map_or_else(FfiCssPixelPoint::default, |scrollport| {
                 self.anchor_scroll_offset_in_scrollport(anchor_box, scrollport)
             });
@@ -706,13 +708,7 @@ impl AbsposEngine<'_> {
         is_horizontal_axis: bool,
         state: &mut AnchorResolutionState,
     ) {
-        if state.default_anchor_box.is_invalid() {
-            return;
-        }
-        if anchor_box != state.default_anchor_box
-            && self.nearest_scroll_container_ancestor(anchor_box)
-                != self.nearest_scroll_container_ancestor(state.default_anchor_box)
-        {
+        if !self.anchor_reference_compensates_for_scroll(anchor_box, state.default_anchor_box) {
             return;
         }
         if is_horizontal_axis {
@@ -720,6 +716,13 @@ impl AbsposEngine<'_> {
         } else {
             state.compensates_for_vertical_scroll = true;
         }
+    }
+
+    fn anchor_reference_compensates_for_scroll(&self, anchor_box: Node, default_anchor_box: Node) -> bool {
+        !default_anchor_box.is_invalid()
+            && (anchor_box == default_anchor_box
+                || self.nearest_scroll_container_ancestor(anchor_box)
+                    == self.nearest_scroll_container_ancestor(default_anchor_box))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1033,7 +1036,7 @@ impl AbsposEngine<'_> {
         let Some(anchor_box) = self.default_anchor(positioned_box) else {
             return;
         };
-        let anchor_rect = self.anchor_rect(anchor_box, containing_block_geometry, entry_coordinate_space_box);
+        let anchor_rect = self.anchor_rect(anchor_box, containing_block_geometry, entry_coordinate_space_box, true);
         // NB: The containing block rect is relative to the containing block's content box, while anchor_rect() is
         //     relative to its padding box.
         let anchor_centered = |anchor_start: CssPixels, anchor_size| abspos_inputs::AxisPlacement {
@@ -1132,7 +1135,7 @@ impl AbsposEngine<'_> {
         .in_frame(self.pass.frame);
 
         let anchor_box = self.default_anchor(positioned_box)?;
-        let anchor_rect = self.anchor_rect(anchor_box, containing_block_geometry, entry_coordinate_space_box);
+        let anchor_rect = self.anchor_rect(anchor_box, containing_block_geometry, entry_coordinate_space_box, true);
 
         // anchor_rect() is padding-box-relative, while containing_block_info.rect is content-box-relative. Normalize
         // them before comparing their edges.
@@ -1542,10 +1545,14 @@ unsafe extern "C" fn resolve_anchor_non_math_function(context: *mut c_void, shel
     if engine.facts(context.positioned_box).is_absolutely_positioned()
         && let Some(anchor_box) = anchor_box
     {
+        // SAFETY: The state pointer is live for this synchronous resolver.
+        let default_anchor_box = unsafe { (*context.resolution_state).default_anchor_box };
         let rect = engine.anchor_rect(
             anchor_box,
             &context.containing_block_geometry,
             context.entry_coordinate_space_box,
+            engine.position_option_scrollport.is_some()
+                && engine.anchor_reference_compensates_for_scroll(anchor_box, default_anchor_box),
         );
         // SAFETY: As above.
         let resolved = match unsafe { &*shell.cast::<StyleValueData>() } {
