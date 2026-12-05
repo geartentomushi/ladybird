@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<style>
+    .container {
+        position: relative;
+        width: 320px;
+        height: 320px;
+        direction: rtl;
+    }
+    .vertical { writing-mode: vertical-rl; }
+    .ltr { direction: ltr; }
+    .inline-container { position: relative; direction: ltr; unicode-bidi: isolate; }
+    .inline-sizer { display: inline-block; width: 320px; }
+    .box {
+        position: absolute;
+        width: 80px;
+        height: 80px;
+    }
+    .horizontal-insets { left: 160px; right: 160px; top: 0; }
+    .vertical-insets { top: 160px; bottom: 160px; right: 0; }
+</style>
+<div class="container">
+    <div class="box horizontal-insets vertical ltr" id="horizontal"></div>
+</div>
+<div class="container vertical">
+    <div class="box vertical-insets" id="vertical"></div>
+    <div class="box vertical-insets" id="auto-inset" style="bottom: auto"></div>
+    <div class="box vertical-insets" id="auto-margin" style="margin-bottom: auto"></div>
+</div>
+<div class="container vertical ltr">
+    <div class="box vertical-insets" id="ltr"></div>
+</div>
+<div class="container">
+    <span class="inline-container"><span class="inline-sizer"></span><span class="box horizontal-insets" id="inline-ltr"></span></span>
+</div>
+<script>
+    test(() => {
+        for (const id of ["horizontal", "vertical", "auto-inset", "auto-margin", "ltr"]) {
+            const box = document.getElementById(id);
+            const { left, top } = box.getBoundingClientRect();
+            const container = box.parentElement.getBoundingClientRect();
+            println(`${id}: ${left - container.left}, ${top - container.top}`);
+        }
+        const { top, bottom } = getComputedStyle(document.getElementById("vertical"));
+        println(`Resolved insets: ${top}, ${bottom}`);
+        const inlineBox = document.getElementById("inline-ltr");
+        println(`inline-ltr: ${inlineBox.getBoundingClientRect().left - inlineBox.parentElement.getBoundingClientRect().left}`);
+    });
+</script>

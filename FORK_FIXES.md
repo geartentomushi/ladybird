@@ -164,6 +164,11 @@ Status tags:
 
 ## Layout & Rendering
 
+### [PR #176](https://github.com/geartentomushi/ladybird/pull/176) — Honor RTL inline-start insets on overconstrained absolute boxes *(Active)*
+- **Issue**: Absolutely positioned boxes with fixed opposing insets could start from the wrong edge in RTL containing blocks.
+- **Why it existed**: Placement always used the frame-start inset, even when the containing block's inline start was on the opposite side.
+- **Fix**: Anchor normal-aligned overconstrained boxes to the containing block's inline-start inset without changing their CSSOM resolved insets.
+
 ### [PR #171](https://github.com/geartentomushi/ladybird/pull/171) — Capture the whole viewport in WebDriver screenshots *(Active)*
 - **Issue**: WebDriver screenshots cropped pages whose vertical root started inside the viewport, causing false mismatches in absolute-positioning reftests.
 - **Why it existed**: The screenshot started at the document element's box rather than the viewport origin.
