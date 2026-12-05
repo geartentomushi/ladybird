@@ -162,6 +162,7 @@ pub(super) fn can_fragment_in_columns(pass: &LayoutPass<'_>, entry: &abspos_inpu
         && !facts.is_replaced_box()
         && !facts.lays_out_in_columns()
         && !facts.uses_button_layout()
+        && !facts.is_list_item_box()
         && style.display().is_flow_inside()
         && style.overflow_x() == overflow::VISIBLE
         && style.overflow_y() == overflow::VISIBLE
