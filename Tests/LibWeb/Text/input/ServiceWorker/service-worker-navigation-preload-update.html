@@ -1,0 +1,34 @@
+<!doctype html>
+<script src="../include.js"></script>
+<script>
+    promiseTest(async () => {
+        const server = httpTestServer();
+        const scope = "/service-worker-navigation-preload-update-" + uniqueID() + "/";
+        const scriptURL = (version, body) => server.createEcho("GET", scope + version + ".js", {
+            status: 200, headers: { "Content-Type": "text/javascript" }, body,
+        });
+        const registration = await navigator.serviceWorker.register(await scriptURL("first", `
+            self.addEventListener("install", event => event.waitUntil(
+                self.registration.navigationPreload.enable().then(
+                    () => { throw new Error("Enabled without an active worker"); },
+                    error => { if (error.name !== "InvalidStateError") throw error; })));
+        `));
+        try {
+            await waitForCondition(() => registration.installing === null);
+            println("Initial worker installed: " + Boolean(registration.active));
+            const replacementURL = await scriptURL("replacement", `
+                self.addEventListener("install", event => event.waitUntil(
+                    self.registration.navigationPreload.enable().then(() =>
+                        self.registration.navigationPreload.setHeaderValue("replacement"))));
+            `);
+            await navigator.serviceWorker.register(replacementURL);
+            await waitForCondition(() => registration.installing === null);
+            println("Replacement installed: " + (registration.active?.scriptURL === replacementURL));
+            const state = await registration.navigationPreload.getState();
+            println("Preload enabled: " + state.enabled);
+            println("Preload header: " + state.headerValue);
+        } finally {
+            await registration.unregister();
+        }
+    });
+</script>

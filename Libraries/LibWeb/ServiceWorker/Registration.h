@@ -57,13 +57,22 @@ public:
     ServiceWorkerRecord* waiting_worker() const { return m_waiting_worker.ptr(); }
     void set_waiting_worker(RefPtr<ServiceWorkerRecord> worker) { m_waiting_worker = move(worker); }
     ServiceWorkerRecord* active_worker() const { return m_active_worker.ptr(); }
-    void set_active_worker(RefPtr<ServiceWorkerRecord> worker) { m_active_worker = move(worker); }
+    void set_active_worker(RefPtr<ServiceWorkerRecord> worker)
+    {
+        m_active_worker = move(worker);
+        if (!m_uses_shared_navigation_preload_settings)
+            m_navigation_preload_settings->set_has_active_worker(!!m_active_worker);
+    }
 
     bool is_stale() const;
     bool has_clients(HTML::EventLoop&) const;
 
     NavigationPreloadSettings& navigation_preload_settings() const { return *m_navigation_preload_settings; }
-    void share_navigation_preload_settings(NonnullRefPtr<NavigationPreloadSettings> settings) { m_navigation_preload_settings = move(settings); }
+    void share_navigation_preload_settings(NonnullRefPtr<NavigationPreloadSettings> settings)
+    {
+        m_navigation_preload_settings = move(settings);
+        m_uses_shared_navigation_preload_settings = true;
+    }
 
 private:
     Registration(StorageAPI::StorageKey, URL::URL, ServiceWorkerUpdateViaCache);
@@ -80,6 +89,7 @@ private:
     ServiceWorkerUpdateViaCache m_update_via_cache_mode = ServiceWorkerUpdateViaCache::Imports; // https://w3c.github.io/ServiceWorker/#dfn-update-via-cache
     // FIXME: A service worker registration has one or more task queues... https://w3c.github.io/ServiceWorker/#dfn-service-worker-registration-task-queue
     NonnullRefPtr<NavigationPreloadSettings> m_navigation_preload_settings { adopt_ref(*new NavigationPreloadSettings) };
+    bool m_uses_shared_navigation_preload_settings { false };
 };
 
 struct RegistrationKey {

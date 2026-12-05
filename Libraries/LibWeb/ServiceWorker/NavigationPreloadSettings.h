@@ -28,6 +28,18 @@ public:
         return m_state;
     }
 
+    bool has_active_worker() const
+    {
+        MutexLocker locker(m_mutex);
+        return m_has_active_worker;
+    }
+
+    void set_has_active_worker(bool has_active_worker)
+    {
+        MutexLocker locker(m_mutex);
+        m_has_active_worker = has_active_worker;
+    }
+
     void set_enabled(bool enabled)
     {
         MutexLocker locker(m_mutex);
@@ -43,6 +55,7 @@ public:
 private:
     mutable Mutex m_mutex;
     State m_state;
+    bool m_has_active_worker { false };
 };
 
 }

@@ -1,0 +1,4 @@
+Initial worker installed: true
+Replacement installed: true
+Preload enabled: true
+Preload header: replacement

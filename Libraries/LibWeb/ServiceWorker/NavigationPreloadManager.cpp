@@ -34,7 +34,7 @@ NavigationPreloadManager::~NavigationPreloadManager() = default;
 
 bool NavigationPreloadManager::check_active_worker(GC::Ref<WebIDL::Promise> promise) const
 {
-    if (m_registration->active_worker())
+    if (m_registration->navigation_preload_settings().has_active_worker())
         return true;
     WebIDL::reject_promise(WebIDL::promise_realm(promise), promise, WebIDL::InvalidStateError::create("Navigation preload requires an active service worker"_utf16));
     return false;
