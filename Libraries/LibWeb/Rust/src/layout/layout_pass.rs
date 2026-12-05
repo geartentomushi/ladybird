@@ -316,8 +316,14 @@ impl<'arena> LayoutPass<'arena> {
     pub(super) fn text_box_trim_memo(
         &self,
     ) -> Option<std::sync::MutexGuard<'arena, super::inline_formatting_context::TextBoxTrimMemo>> {
-        (self.frame.is_physical() && !self.lays_out_with_position_option())
+        self.frame
+            .is_physical()
             .then(|| self.scratch.text_box_trim_memo.lock().unwrap())
+    }
+
+    pub(super) fn text_box_trim_memo_scope(&self) -> usize {
+        self.position_option_styles
+            .map_or(0, |styles| std::ptr::from_ref(styles) as usize)
     }
 
     /// The layouts of in-flow blocks, kept for the passes after the one that laid them out, unless this pass view is

@@ -6,12 +6,15 @@
     #flow-root { display: flow-root; }
     #vertical { writing-mode: vertical-rl; text-box-edge: cap alphabetic; }
     #orthogonal { writing-mode: horizontal-tb; padding-inline: 8px; width: 100px; }
+    #position-try { position: absolute; left: 1000px; top: 0; width: 100px; position-try-fallbacks: --trim-fallback; }
+    @position-try --trim-fallback { left: 0; }
 </style>
 <div id="ancestor">
     <div id="nested"><div id="first">A</div></div>
     <div id="flow-root"><div id="last">B</div></div>
 </div>
 <div id="vertical"><div id="orthogonal"><div id="orthogonal-text">C</div></div></div>
+<div id="position-try"></div>
 <script src="../include.js"></script>
 <script>
     asyncTest(async done => {
@@ -45,6 +48,10 @@
         const blocked = inner.offsetHeight;
         chain.firstElementChild.style.paddingTop = "0";
         println(`deep: ${initial}, ${inherited}, ${blocked}, ${inner.offsetHeight}`);
+
+        const positionTry = document.getElementById("position-try");
+        positionTry.innerHTML = "A";
+        println(`position-try: ${positionTry.offsetHeight}`);
         done();
     });
 </script>
