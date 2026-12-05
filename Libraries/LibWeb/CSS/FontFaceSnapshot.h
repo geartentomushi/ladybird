@@ -95,9 +95,15 @@ public:
         size_t layer_rank { 0 };
     };
 
-    [[nodiscard]] ReadonlySpan<NamedPalette> palettes() const { return m_palettes; }
+    struct PaletteScope {
+        TreeScopeID parent {};
+        Vector<NamedPalette> palettes;
+    };
+    using PaletteScopes = HashMap<TreeScopeID, PaletteScope>;
 
-    static NonnullRefPtr<FontFaceSnapshot> create(u64 generation, Table table, NonnullRefPtr<FontFeatureValuesByScope const> font_feature_values, Vector<NamedPalette> palettes = {})
+    [[nodiscard]] PaletteScopes const& palette_scopes() const { return m_palettes; }
+
+    static NonnullRefPtr<FontFaceSnapshot> create(u64 generation, Table table, NonnullRefPtr<FontFeatureValuesByScope const> font_feature_values, PaletteScopes palettes = {})
     {
         return adopt_ref(*new FontFaceSnapshot(generation, move(table), move(font_feature_values), move(palettes)));
     }
@@ -122,23 +128,35 @@ public:
     {
         static NeverDestroyed<FontFeatureValues const> none;
         auto scope = m_font_feature_values->scopes.find(tree_scope);
+        while (scope == m_font_feature_values->scopes.end() && tree_scope != TreeScopeID {}) {
+            auto palette_scope = m_palettes.find(tree_scope);
+            tree_scope = palette_scope == m_palettes.end() ? TreeScopeID {} : palette_scope->value.parent;
+            scope = m_font_feature_values->scopes.find(tree_scope);
+        }
         if (scope == m_font_feature_values->scopes.end())
             return *none;
         auto it = scope->value.find(family);
         return it == scope->value.end() ? *none : it->value;
     }
     // The shadow tree scopes that declare @font-feature-values of their own.
-    [[nodiscard]] ReadonlySpan<TreeScopeID> font_feature_values_shadow_scopes() const { return m_font_feature_values->shadow_scopes; }
+    [[nodiscard]] ReadonlySpan<TreeScopeID> font_feature_values_shadow_scopes() const { return m_font_values_shadow_scopes; }
 
-    [[nodiscard]] PaletteValues const* font_palette_values(Utf16FlyString const& name, Utf16FlyString const& family) const
+    [[nodiscard]] PaletteValues const* font_palette_values(Utf16FlyString const& name, Utf16FlyString const& family, TreeScopeID tree_scope) const
     {
-        NamedPalette const* best = nullptr;
-        for (auto const& palette : m_palettes.in_reverse()) {
-            if ((!best || palette.layer_rank > best->layer_rank) && palette.name == name
-                && any_of(palette.families, [&](auto const& candidate) { return candidate.equals_ignoring_ascii_case(family); }))
-                best = &palette;
+        for (;;) {
+            auto scope = m_palettes.find(tree_scope);
+            if (scope == m_palettes.end())
+                return nullptr;
+            NamedPalette const* best = nullptr;
+            for (auto const& palette : scope->value.palettes.in_reverse()) {
+                if ((!best || palette.layer_rank > best->layer_rank) && palette.name == name
+                    && any_of(palette.families, [&](auto const& candidate) { return candidate.equals_ignoring_ascii_case(family); }))
+                    best = &palette;
+            }
+            if (best || tree_scope == TreeScopeID {})
+                return best ? &best->values : nullptr;
+            tree_scope = scope->value.parent;
         }
-        return best ? &best->values : nullptr;
     }
 
 private:
@@ -147,12 +165,17 @@ private:
         static bool equals(Utf16FlyString const& a, Utf16FlyString const& b) { return a.equals_ignoring_ascii_case(b); }
     };
 
-    FontFaceSnapshot(u64 generation, Table table, NonnullRefPtr<FontFeatureValuesByScope const> font_feature_values, Vector<NamedPalette> palettes)
+    FontFaceSnapshot(u64 generation, Table table, NonnullRefPtr<FontFeatureValuesByScope const> font_feature_values, PaletteScopes palettes)
         : m_generation(generation)
         , m_table(move(table))
         , m_font_feature_values(move(font_feature_values))
         , m_palettes(move(palettes))
+        , m_font_values_shadow_scopes(m_font_feature_values->shadow_scopes)
     {
+        for (auto const& [scope, values] : m_palettes) {
+            if (scope != TreeScopeID {} && !values.palettes.is_empty() && !m_font_values_shadow_scopes.contains_slow(scope))
+                m_font_values_shadow_scopes.append(scope);
+        }
         for (auto const& entry : m_table) {
             auto& family = m_families.ensure(entry.key.family_name);
             family.face_keys.append(&entry.key);
@@ -164,7 +187,8 @@ private:
     Table const m_table;
     HashMap<Utf16FlyString, Family, FamilyNameTraits> m_families;
     NonnullRefPtr<FontFeatureValuesByScope const> m_font_feature_values;
-    Vector<NamedPalette> const m_palettes;
+    PaletteScopes const m_palettes;
+    Vector<TreeScopeID> m_font_values_shadow_scopes;
 };
 
 }

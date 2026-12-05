@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<link rel="match" href="../expected/font-palette-shadow-ref.html">
+<style>
+    @font-face {
+        font-family: Palette;
+        src: url(wpt-import/css/css-fonts/resources/COLR-palettes-test-font.ttf);
+    }
+    @font-palette-values --test { font-family: Palette; base-palette: 1; }
+</style>
+<div>
+    <template shadowrootmode="open">
+        <style>
+            @font-palette-values --test { font-family: Palette; base-palette: 0; }
+            span { font: 48px Palette; font-palette: --test; }
+        </style>
+        <span>A</span>
+    </template>
+</div>
+<span style="font: 48px Palette; font-palette: --test">A</span>

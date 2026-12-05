@@ -342,7 +342,7 @@ NonnullRefPtr<Gfx::FontCascadeList const> resolve_font_cascade(FontFaceSnapshot 
         if (background_palette.background.has_value())
             return &background_palette;
         if (font_palette && font_palette->is_custom_ident())
-            return snapshot.font_palette_values(font_palette->as_custom_ident().custom_ident(), family);
+            return snapshot.font_palette_values(font_palette->as_custom_ident().custom_ident(), family, key.font_feature_values_scope);
         return nullptr;
     };
 
@@ -626,9 +626,8 @@ Vector<ComputedFontFamily> computed_font_families_from_style_value(StyleValue co
 
 NonnullRefPtr<Gfx::FontCascadeList const> resolve_font_for_style_values(FontComputer const& font_computer, ComputedFontCacheKey key)
 {
-    // Only font-variant-alternates read the tree scope's @font-feature-values, so every other request resolves once for
-    // all scopes.
-    if (!key.feature_values[to_underlying(FontResolutionFeatureInput::FontVariantAlternates)])
+    if (!key.feature_values[to_underlying(FontResolutionFeatureInput::FontVariantAlternates)]
+        && !key.feature_values[to_underlying(FontResolutionFeatureInput::FontPalette)])
         key.font_feature_values_scope = {};
     return font_computer.font_cascade_memo().resolve(font_computer.font_face_snapshot(), key, font_computer.font_feature_values_provider(key.font_feature_values_scope));
 }
