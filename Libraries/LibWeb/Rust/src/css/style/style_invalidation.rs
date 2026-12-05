@@ -660,6 +660,7 @@ fn property_invalidation_impl(
         property_id::TEXT_DECORATION_COLOR
             | property_id::TEXT_DECORATION_STYLE
             | property_id::TEXT_DECORATION_THICKNESS
+            | property_id::TEXT_DECORATION_INSET
             | property_id::TEXT_UNDERLINE_OFFSET
             | property_id::TEXT_UNDERLINE_POSITION
             | property_id::COLOR

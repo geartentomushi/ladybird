@@ -532,18 +532,12 @@ fn saturated(value: i64) -> i32 {
     value.clamp(i32::MIN.into(), i32::MAX.into()) as i32
 }
 
-pub(crate) fn glyph_run_emission(
-    fragment: &crate::painting::paintable_data::FragmentRecord,
-    run: &crate::painting::paintable_data::GlyphRunRecord,
+pub(super) fn glyph_run_origin(
+    fragment: &FragmentRecord,
     fragment_absolute_rect: CssPixelRect,
     fragment_device_rect: IntRect,
     scale: f64,
-) -> GlyphRunEmission {
-    let bounds = run.bounding_box;
-    let baseline_start = FloatPoint {
-        x: (fragment_absolute_rect.x.to_float() as f64 * scale) as f32,
-        y: ((fragment_absolute_rect.y.to_float() + fragment.baseline.to_float()) as f64 * scale) as f32,
-    };
+) -> (FloatPoint, GlyphRunOrientation) {
     // https://drafts.csswg.org/css-writing-modes-4/#valdef-writing-mode-sideways-lr
     // "... and all text is typeset sideways, with the glyphs' tops facing left (the line-over side)."
     let orientation = match fragment.writing_mode {
@@ -551,6 +545,46 @@ pub(crate) fn glyph_run_emission(
         crate::css::css_enums::writing_mode::SIDEWAYS_LR => GlyphRunOrientation::VerticalCounterclockwise,
         _ => GlyphRunOrientation::Vertical,
     };
+    let left = fragment_absolute_rect.x.to_double() * scale;
+    let top = fragment_absolute_rect.y.to_double() * scale;
+    let baseline = fragment.baseline.to_double() * scale;
+    let anchor = WideRect::of(fragment_device_rect);
+    // Snap the vertical run's inline start to the same device pixel as its box, then map the
+    // baseline back through the player's rotation around the enclosing device rect.
+    let (x, y) = match orientation {
+        GlyphRunOrientation::Horizontal => (
+            fragment_absolute_rect.x.to_float() as f64 * scale,
+            (fragment_absolute_rect.y.to_float() + fragment.baseline.to_float()) as f64 * scale,
+        ),
+        GlyphRunOrientation::Vertical => (
+            (anchor.x - anchor.y) as f64 + top.round(),
+            (anchor.x + anchor.y + anchor.width) as f64 - (left + fragment_absolute_rect.width.to_double() * scale)
+                + baseline,
+        ),
+        GlyphRunOrientation::VerticalCounterclockwise => (
+            (anchor.x + anchor.y + anchor.height) as f64
+                - (top + fragment_absolute_rect.height.to_double() * scale).round(),
+            (anchor.y - anchor.x) as f64 + left + baseline,
+        ),
+    };
+    (
+        FloatPoint {
+            x: x as f32,
+            y: y as f32,
+        },
+        orientation,
+    )
+}
+
+pub(crate) fn glyph_run_emission(
+    fragment: &FragmentRecord,
+    run: &crate::painting::paintable_data::GlyphRunRecord,
+    fragment_absolute_rect: CssPixelRect,
+    fragment_device_rect: IntRect,
+    scale: f64,
+) -> GlyphRunEmission {
+    let bounds = run.bounding_box;
+    let (baseline_start, orientation) = glyph_run_origin(fragment, fragment_absolute_rect, fragment_device_rect, scale);
     let horizontal_bounds = IntRect::new(
         (bounds.x * scale as f32 + baseline_start.x).round_ties_even() as i32,
         (bounds.y * scale as f32 + baseline_start.y).round_ties_even() as i32,
@@ -1370,7 +1404,11 @@ fn paint_text_fragment<O: Observer>(
 }
 
 /// The part of a fragment that the decorations of `span` run along: the whole fragment, or the span's range of it.
-fn span_decoration_box(source: &impl PaintRead, fragment: &FragmentRecord, span: &RenderSpan) -> CssPixelRect {
+pub(crate) fn span_decoration_box(
+    source: &impl PaintRead,
+    fragment: &FragmentRecord,
+    span: &RenderSpan,
+) -> CssPixelRect {
     let mut decoration_box = text_fragment::absolute_rect(source, fragment);
     if span.start_code_unit == 0 && span.end_code_unit == fragment.length_in_code_units {
         return decoration_box;

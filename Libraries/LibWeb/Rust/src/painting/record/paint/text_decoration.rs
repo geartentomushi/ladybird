@@ -15,6 +15,7 @@ use crate::css::css_pixels::CssPixels;
 use crate::layout::node_data::NodeSlotId;
 use crate::painting::display_list::recorder::{PaintStyleOrColor, StrokePathParams};
 use crate::painting::force_dark::ForceDarkRole;
+use crate::painting::paintable_data::FragmentRecord;
 use crate::painting::record::PaintRecorder;
 use libgfx_rust::path::Path;
 use libgfx_rust::{
@@ -55,6 +56,10 @@ pub(crate) struct TextDecorationSet {
     /// text-underline-position: right asks for in vertical text.
     pub lines_swap_sides: bool,
     pub skip_ink: u8,
+    /// How far text-decoration-inset moves the left and right ends of the lines in, in the frame the lines are laid
+    /// out in as horizontal text. Negative where the lines reach out past the text.
+    pub inset_left: CssPixels,
+    pub inset_right: CssPixels,
 }
 
 fn text_decoration_lines(style: crate::css::computed_value_views::ComputedValuesView<'_>) -> &[u8] {
@@ -71,6 +76,57 @@ fn first_available_font(
     node: crate::layout::node_data::NodeSlotId,
 ) -> Option<libgfx_rust::font::FontHandle> {
     Some(arena.node_style_if_live(node)?.first_available_font())
+}
+
+/// The start and end insets text-decoration-inset gives the lines of a decorating box, resolving percentages
+/// against `basis`, the inline size of the decorating box, and auto from the decorating font's pixel size.
+/// https://drafts.csswg.org/css-text-decor-4/#text-decoration-inset-property
+pub(crate) fn resolve_text_decoration_inset(
+    inset: &crate::css::style_value::StyleValueData,
+    basis: CssPixels,
+    font_pixel_size: f32,
+) -> Option<(CssPixels, CssPixels)> {
+    use crate::css::style_value::StyleValueData;
+    let side = |value: &StyleValueData| crate::css::computed_value_views::LengthPercentageRef::over(value).to_px(basis);
+    match inset {
+        StyleValueData::Keyword { .. } => {
+            let auto = CssPixels::nearest_value_for(crate::css::style_compute::text_decoration_inset_auto_px(
+                font_pixel_size as f64,
+            ));
+            Some((auto, auto))
+        }
+        StyleValueData::ValueList { values, .. } => match values.as_slice() {
+            [start, end] => Some((side(start.data()), side(end.data()))),
+            _ => None,
+        },
+        value => {
+            let inset = side(value);
+            Some((inset, inset))
+        }
+    }
+}
+
+/// Moves the ends of the part `start..end` of a decorating box's lines, which run `0..length` along its text, in by
+/// the box's start and end insets, where the part reaches the start or end of the text, or where the insets reach
+/// into the part. Returns how far each end of the part moves in, or None where none of the part is left.
+pub(crate) fn inset_line_part(
+    start: f64,
+    end: f64,
+    length: f64,
+    start_inset: f64,
+    end_inset: f64,
+) -> Option<(f64, f64)> {
+    let inset_start = if start <= 0.0 {
+        start_inset
+    } else {
+        start.max(start_inset)
+    };
+    let inset_end = if end >= length {
+        length - end_inset
+    } else {
+        end.min(length - end_inset)
+    };
+    (inset_start < inset_end).then_some((inset_start - start, end - inset_end))
 }
 
 fn resolve_text_decoration_thickness(
@@ -252,6 +308,109 @@ pub(crate) fn decoration_sets_for_span(
             Some(set)
         };
 
+    // https://drafts.csswg.org/css-text-decor-4/#text-decoration-inset-property
+    // NB: The insets move the ends of the lines at the start and end of the decorating box's text, which this span's
+    //     lines only reach where the span does. A span left with none of the lines paints none.
+    let fragment_index = span.fragment_index as usize;
+    let inset_set = |mut set: TextDecorationSet,
+                     declaring_style: crate::css::computed_value_views::ComputedValuesView<'_>,
+                     decorating_inline: Option<NodeSlotId>|
+     -> Option<TextDecorationSet> {
+        let Some(inset) = declaring_style.text_reset().text_decoration_inset.data() else {
+            return Some(set);
+        };
+        let is_decorated_text = |other: &crate::painting::paintable_data::FragmentRecord| {
+            if other.is_atomic_inline || other.is_block_ellipsis || other.is_text_overflow_ellipsis {
+                return false;
+            }
+            let Some(decorating_inline) = decorating_inline else {
+                return true;
+            };
+            let mut node = Some(other.style_source);
+            while let Some(current) = node {
+                if current == decorating_inline {
+                    return true;
+                }
+                if current == block {
+                    return false;
+                }
+                node = arena.node_parent_if_live(current);
+            }
+            false
+        };
+        // "The adjustment of the text decoration's endpoints is subject to box-decoration-break: for slice (the
+        // default) endpoint adjustment is only applied to the start edge of the first fragment and the end edge of
+        // the last fragment, and may accumulate to other fragments if the amount of the inset is more than the
+        // length of the fragment. For clone endpoint adjustment is applied to each fragment independently."
+        let clones =
+            declaring_style.misc_layout().box_decoration_break == crate::css::css_enums::box_decoration_break::CLONE;
+        let in_group = |other: &crate::painting::paintable_data::FragmentRecord| {
+            is_decorated_text(other) && (!clones || other.line_index == fragment.line_index)
+        };
+        let mut text_before_span = CssPixels::default();
+        let mut text_length = CssPixels::default();
+        for (index, other) in side.fragments().iter().enumerate() {
+            if !in_group(other) {
+                continue;
+            }
+            if index < fragment_index {
+                text_before_span += other.inline_length;
+            }
+            text_length += other.inline_length;
+        }
+        // "Percentage values either refer to the total inline size of the decorating box, if box-decoration-break is
+        // set to slice, or to the inline size of each individual box fragment, if it is set to clone."
+        // NB: A block's decorations decorate the text of its lines, so their inline size is that of the text.
+        let is_horizontal = fragment.writing_mode == crate::css::css_enums::writing_mode::HORIZONTAL_TB;
+        let basis = decorating_inline.map_or(text_length, |node| {
+            let pieces = side.inline_box_pieces();
+            side.inline_box_piece_indices(node)
+                .iter()
+                .map(|&index| &pieces[index as usize])
+                .filter(|piece| !piece.is_geometry_only_placeholder)
+                .filter(|piece| !clones || piece.line_index == fragment.line_index)
+                .fold(CssPixels::default(), |total, piece| {
+                    let rect = CssPixelRect::from(piece.border_box_rect);
+                    total + if is_horizontal { rect.width } else { rect.height }
+                })
+        });
+        let (start_inset, end_inset) = resolve_text_decoration_inset(inset, basis, set.decorating_font_pixel_size)?;
+        // NB: The span's offsets from the left and right ends of its fragment in the frame its lines are laid out in,
+        //     which runs up a fragment of sideways-lr text and down any other vertical one.
+        let fragment_rect = crate::painting::text_fragment::absolute_rect(arena, fragment);
+        let span_box = crate::painting::record::paint::text::span_decoration_box(arena, fragment, span);
+        let is_upright = fragment.glyph_run.as_ref().is_some_and(|run| run.is_upright);
+        let (left_offset, right_offset) =
+            if fragment.writing_mode == crate::css::css_enums::writing_mode::HORIZONTAL_TB && !is_upright {
+                (span_box.x - fragment_rect.x, fragment_rect.right() - span_box.right())
+            } else if fragment.writing_mode == crate::css::css_enums::writing_mode::SIDEWAYS_LR && !is_upright {
+                (fragment_rect.bottom() - span_box.bottom(), span_box.y - fragment_rect.y)
+            } else {
+                (span_box.y - fragment_rect.y, fragment_rect.bottom() - span_box.bottom())
+            };
+        let is_rtl = fragment.direction == crate::css::css_enums::direction::RTL;
+        let (start_offset, end_offset) = if is_rtl {
+            (right_offset, left_offset)
+        } else {
+            (left_offset, right_offset)
+        };
+        let (start_trim, end_trim) = inset_line_part(
+            (text_before_span + start_offset).to_double(),
+            (text_before_span + fragment.inline_length - end_offset).to_double(),
+            text_length.to_double(),
+            start_inset.to_double(),
+            end_inset.to_double(),
+        )?;
+        let (left_trim, right_trim) = if is_rtl {
+            (end_trim, start_trim)
+        } else {
+            (start_trim, end_trim)
+        };
+        set.inset_left = CssPixels::nearest_value_for(left_trim);
+        set.inset_right = CssPixels::nearest_value_for(right_trim);
+        Some(set)
+    };
+
     let block_node = block;
     // https://drafts.csswg.org/css-text-decor-4/#decorating-box
     // When specified on or propagated to an inline box, that box becomes a decorating box for that decoration,
@@ -270,14 +429,17 @@ pub(crate) fn decoration_sets_for_span(
                 });
                 let thickness = resolve_text_decoration_thickness(arena, current, current, glyph_height);
                 let text_reset = style.text_reset();
-                sets.extend(make_set(
-                    current,
-                    lines,
-                    text_reset.text_decoration_style,
-                    span.decoration_color.unwrap_or_else(|| decoration_color(style)),
-                    thickness,
-                    None,
-                ));
+                sets.extend(
+                    make_set(
+                        current,
+                        lines,
+                        text_reset.text_decoration_style,
+                        span.decoration_color.unwrap_or_else(|| decoration_color(style)),
+                        thickness,
+                        None,
+                    )
+                    .and_then(|set| inset_set(set, style, Some(current))),
+                );
             }
         }
         if crate::painting::style_queries::is_text_decoration_propagation_boundary(arena, current) {
@@ -307,14 +469,17 @@ pub(crate) fn decoration_sets_for_span(
                     });
                     let thickness = resolve_text_decoration_thickness(arena, current, block_node, glyph_height);
                     let text_reset = style.text_reset();
-                    sets.extend(make_set(
-                        block_node,
-                        lines,
-                        text_reset.text_decoration_style,
-                        span.decoration_color.unwrap_or_else(|| decoration_color(style)),
-                        thickness,
-                        None,
-                    ));
+                    sets.extend(
+                        make_set(
+                            block_node,
+                            lines,
+                            text_reset.text_decoration_style,
+                            span.decoration_color.unwrap_or_else(|| decoration_color(style)),
+                            thickness,
+                            None,
+                        )
+                        .and_then(|set| inset_set(set, style, None)),
+                    );
                 }
             }
             if crate::painting::style_queries::is_text_decoration_propagation_boundary(arena, current) {
@@ -366,9 +531,10 @@ struct DecorationSegment {
 // https://drafts.csswg.org/css-text-decor-4/#text-decoration-skip-ink-property
 #[allow(clippy::too_many_arguments)]
 fn compute_skip_ink_segments<O: Observer>(
-    recorder: &mut PaintRecorder<'_, O>,
-    block: NodeSlotId,
-    fragment_index: u32,
+    recorder: &PaintRecorder<'_, O>,
+    fragment: &FragmentRecord,
+    fragment_absolute_rect: CssPixelRect,
+    anchor: IntRect,
     span_start_x: i32,
     span_end_x: i32,
     band_top: i32,
@@ -376,8 +542,6 @@ fn compute_skip_ink_segments<O: Observer>(
     font_size: f32,
     skip_ink: u8,
 ) -> Vec<DecorationSegment> {
-    let side = recorder.source.committed_side_data(block);
-    let fragment = &side.fragments()[fragment_index as usize];
     let Some(run) = &fragment.glyph_run else {
         return vec![DecorationSegment {
             start_x: span_start_x,
@@ -387,13 +551,11 @@ fn compute_skip_ink_segments<O: Observer>(
     // The text blob is drawn at baseline_start on the canvas. Compute that same origin so we can convert between
     // device-pixel coordinates and blob-local coordinates.
     let scale = recorder.inputs.device_pixels_per_css_pixel;
-    let fragment_absolute_rect = crate::painting::text_fragment::absolute_rect(recorder.source, fragment);
-    let blob_origin_x = fragment_absolute_rect.x.to_float() * scale as f32;
-    let blob_origin_y = (fragment_absolute_rect.y.to_float() + fragment.baseline.to_float()) * scale as f32;
+    let (blob_origin, _) = super::text::glyph_run_origin(fragment, fragment_absolute_rect, anchor, scale);
 
     // Convert the band of pixel rows the line paints from device pixels to blob-local coordinates.
-    let y_top = band_top as f32 - blob_origin_y;
-    let y_bottom = (band_top + band_thickness) as f32 - blob_origin_y;
+    let y_top = band_top as f32 - blob_origin.y;
+    let y_bottom = (band_top + band_thickness) as f32 - blob_origin.y;
 
     // https://drafts.csswg.org/css-text-decor-4/#text-decoration-skip-ink-property
     // Therefore, when auto is in effect, a UA that implements ink-skipping should refrain from doing so in CJK contexts.
@@ -409,7 +571,7 @@ fn compute_skip_ink_segments<O: Observer>(
     } else {
         Vec::new()
     };
-    let intervals = run.glyph_intercepts(scale as f32, blob_origin_y, y_top, y_bottom, |cluster_start| {
+    let intervals = run.glyph_intercepts(scale as f32, blob_origin.y, y_top, y_bottom, |cluster_start| {
         cjk_script_runs.get(cluster_start as usize).copied().unwrap_or(false)
     });
     if intervals.is_empty() {
@@ -419,34 +581,28 @@ fn compute_skip_ink_segments<O: Observer>(
         }];
     }
 
-    // Use the full fragment's X range for gap computation so intercepts aren't cut off at span boundaries.
-    let full_fragment_rect = recorder.converter.rounded_device_rect(fragment_absolute_rect);
-    let fragment_start_x = full_fragment_rect.x;
-
     // Convert intercepts from blob-local x to device pixels, and dilate to create visible gaps.
     let dilation = (font_size / 20.0).max(2.0) * scale as f32;
 
     let mut segments = Vec::new();
-    let mut current_x = fragment_start_x;
+    let mut current_x = span_start_x;
     let mut i = 0;
     while i + 1 < intervals.len() {
-        let gap_start = (intervals[i] + blob_origin_x - dilation).floor() as i32;
-        let gap_end = (intervals[i + 1] + blob_origin_x + dilation).ceil() as i32;
-        let seg_start = current_x.max(span_start_x);
+        let gap_start = (intervals[i] + blob_origin.x - dilation).floor() as i32;
+        let gap_end = (intervals[i + 1] + blob_origin.x + dilation).ceil() as i32;
         let seg_end = gap_start.min(span_end_x);
-        if seg_start < seg_end {
+        if current_x < seg_end {
             segments.push(DecorationSegment {
-                start_x: seg_start,
+                start_x: current_x,
                 end_x: seg_end,
             });
         }
         current_x = gap_end.max(current_x);
         i += 2;
     }
-    let seg_start = current_x.max(span_start_x);
-    if seg_start < span_end_x {
+    if current_x < span_end_x {
         segments.push(DecorationSegment {
-            start_x: seg_start,
+            start_x: current_x,
             end_x: span_end_x,
         });
     }
@@ -713,14 +869,11 @@ pub(crate) fn decoration_line_geometry(
                 line_center_y - line_thickness.div_as_fraction(CssPixels::from_integer(2)),
             ))
             .y;
-        let line_start_point = converter.rounded_device_point(
-            fragment_box
-                .location()
-                .translated(CssPixels::from_raw(0), line_center_y),
-        );
+        let line_start_point =
+            converter.rounded_device_point(fragment_box.location().translated(set.inset_left, line_center_y));
         let line_end_point = converter.rounded_device_point(
             crate::css::css_pixels::CssPixelPoint::new(fragment_box.right(), fragment_box.y)
-                .translated(CssPixels::from_raw(0), line_center_y),
+                .translated(-set.inset_right, line_center_y),
         );
 
         // https://drafts.csswg.org/css-text-decor-4/#text-decoration-skip-ink-property
@@ -940,9 +1093,9 @@ impl DecorationLayout {
         for line in css_decoration_lines(&self.set) {
             let reach = line.thickness * 3 + slack;
             let rect = CssPixelRect::new(
-                self.box_in_frame.x,
+                self.box_in_frame.x + self.set.inset_left,
                 self.box_in_frame.y + line.center_y,
-                self.box_in_frame.width,
+                self.box_in_frame.width - self.set.inset_left - self.set.inset_right,
                 CssPixels::default(),
             );
             bounds.unite(self.map_rect(fragment_rect, rect.inflated(reach, reach, reach, reach)));
@@ -1054,8 +1207,9 @@ pub(crate) fn paint_decoration_lines<O: Observer>(
         } else {
             compute_skip_ink_segments(
                 recorder,
-                block,
-                fragment_index,
+                fragment,
+                fragment_rect,
+                anchor,
                 line_start_point.x,
                 line_end_point.x,
                 top_y,

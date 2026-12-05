@@ -1,8 +1,8 @@
 Harness status: OK
 
-Found 160 tests
+Found 161 tests
 
-160 Pass
+161 Pass
 Pass	-webkit-text-stroke-width: 10px; parent=10px; child=10px
 Pass	border-spacing: 10px; parent=10px; child=10px
 Pass	font-size: 10px; parent=10px; child=10px
@@ -154,6 +154,7 @@ Pass	scroll-padding-right: 10px; parent=10px; child=10px
 Pass	scroll-padding-top: 10px; parent=10px; child=10px
 Pass	shape-margin: 10px; parent=10px; child=10px
 Pass	shape-outside: inset(10px); parent=inset(10px); child=inset(10px)
+Pass	text-decoration-inset: 10px; parent=10px; child=10px
 Pass	text-decoration-thickness: 10px; parent=10px; child=10px
 Pass	top: 10px; parent=10px; child=10px
 Pass	transform-origin: 10px; parent=10px 0px; child=10px 0px

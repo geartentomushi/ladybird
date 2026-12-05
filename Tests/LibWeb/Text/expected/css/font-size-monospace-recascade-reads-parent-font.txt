@@ -1,2 +1,2 @@
-weight 400: 66.09375px
-weight 700: 66.71875px
+weight 400: 66.040001px
+weight 700: 66.690002px

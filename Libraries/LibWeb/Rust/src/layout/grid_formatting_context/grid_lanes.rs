@@ -254,18 +254,30 @@ impl GridFormattingContext<'_> {
         //     takes the maximum of the contributions of its items placed at that position. Scroll containers form
         //     their own groups, since track sizing treats their contributions differently.
         let mut groups: Vec<ItemGroup> = Vec::new();
-        let baseline_shims = (!axis.is_column()).then(|| self.row_baseline_shims());
+        let baseline_shims =
+            (!axis.is_column() || self.run.pass.frame.is_transposed()).then(|| self.baseline_shims(axis));
+        let auto_placement_has_fixed_column = axis.is_column() && track_count == 1;
         // NB: An auto-placed item can land in any track, so it shares its baseline with the items of its group.
         let auto_placed_baselines: Vec<Option<CssPixels>> = self
             .items
             .iter()
             .map(|&item| {
-                (!axis.is_column()
+                let participates = if axis.is_column() {
+                    self.item_participates_in_column_baseline_alignment(item)
+                } else {
+                    self.item_participates_in_row_baseline_alignment(item) && !self.item_aligns_by_last_baseline(item)
+                };
+                (!auto_placement_has_fixed_column
                     && item.is_auto_placed_in_grid_lanes
-                    && self.item_participates_in_row_baseline_alignment(item)
-                    && !self.item_aligns_by_last_baseline(item)
-                    && self.item_contributes_to_track_sizing(item, Axis::Row))
-                .then(|| self.item_row_baseline_for_track_sizing(item))
+                    && participates
+                    && self.item_contributes_to_track_sizing(item, axis))
+                .then(|| {
+                    if axis.is_column() {
+                        self.item_column_baseline_for_track_sizing(item)
+                    } else {
+                        self.item_row_baseline_for_track_sizing(item)
+                    }
+                })
             })
             .collect();
         let mut shared_auto_placed_baselines: Vec<((usize, bool), CssPixels)> = Vec::new();
@@ -311,14 +323,18 @@ impl GridFormattingContext<'_> {
                 continue;
             }
             let is_scroll_container = self.item_facts(item).is_scroll_container();
-            let shim = auto_placed_baselines[index]
-                .and_then(|baseline| {
-                    shared_auto_placed_baselines
-                        .iter()
-                        .find(|(group, _)| *group == (span, is_scroll_container))
-                        .map(|(_, shared)| *shared - baseline)
-                })
-                .filter(|shim| *shim > CssPixels::default());
+            let shim = if auto_placement_has_fixed_column {
+                baseline_shims.as_ref().and_then(|shims| shims[index])
+            } else {
+                auto_placed_baselines[index]
+                    .and_then(|baseline| {
+                        shared_auto_placed_baselines
+                            .iter()
+                            .find(|(group, _)| *group == (span, is_scroll_container))
+                            .map(|(_, shared)| *shared - baseline)
+                    })
+                    .filter(|shim| *shim > CssPixels::default())
+            };
             let group_index = match groups
                 .iter()
                 .position(|group| group.span == span && group.is_scroll_container == is_scroll_container)

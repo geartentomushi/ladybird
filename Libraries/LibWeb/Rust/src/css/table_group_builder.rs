@@ -2925,6 +2925,7 @@ fn build_text_reset_group(
         thickness_value,
         text_decoration_style,
         text_decoration_color,
+        values.handle(property_id::TEXT_DECORATION_INSET),
         discard_before,
         discard_after,
         discard_inner,

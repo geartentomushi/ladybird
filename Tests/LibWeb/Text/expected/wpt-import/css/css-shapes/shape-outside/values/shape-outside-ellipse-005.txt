@@ -2,8 +2,7 @@ Harness status: OK
 
 Found 416 tests
 
-400 Pass
-16 Fail
+416 Pass
 Pass	test unit: cm - ellipse(50cm 100cm at 50% 50%) - inline
 Pass	test unit: cm - ellipse(100cm 100px at 50% 50%) - inline
 Pass	test unit: cm - ellipse(50cm 25% at 50% 50%) - inline
@@ -308,22 +307,22 @@ Pass	test unit: em - ellipse(25em closest-side) - computed
 Pass	test unit: em - ellipse(closest-side 75em) - computed
 Pass	test unit: em - ellipse(25em farthest-side) - computed
 Pass	test unit: em - ellipse(farthest-side 75em) - computed
-Fail	test unit: ex - ellipse(50ex 100ex at 50% 50%) - computed
-Fail	test unit: ex - ellipse(100ex 100px at 50% 50%) - computed
-Fail	test unit: ex - ellipse(50ex 25% at 50% 50%) - computed
-Fail	test unit: ex - ellipse(25% 50ex at 50% 50%) - computed
-Fail	test unit: ex - ellipse(25ex closest-side at 50% 50%) - computed
-Fail	test unit: ex - ellipse(closest-side 75ex at 50% 50%) - computed
-Fail	test unit: ex - ellipse(25ex farthest-side at 50% 50%) - computed
-Fail	test unit: ex - ellipse(farthest-side 75ex at 50% 50%) - computed
-Fail	test unit: ex - ellipse(50ex 100ex) - computed
-Fail	test unit: ex - ellipse(100ex 100px) - computed
-Fail	test unit: ex - ellipse(50ex 25%) - computed
-Fail	test unit: ex - ellipse(25% 50ex) - computed
-Fail	test unit: ex - ellipse(25ex closest-side) - computed
-Fail	test unit: ex - ellipse(closest-side 75ex) - computed
-Fail	test unit: ex - ellipse(25ex farthest-side) - computed
-Fail	test unit: ex - ellipse(farthest-side 75ex) - computed
+Pass	test unit: ex - ellipse(50ex 100ex at 50% 50%) - computed
+Pass	test unit: ex - ellipse(100ex 100px at 50% 50%) - computed
+Pass	test unit: ex - ellipse(50ex 25% at 50% 50%) - computed
+Pass	test unit: ex - ellipse(25% 50ex at 50% 50%) - computed
+Pass	test unit: ex - ellipse(25ex closest-side at 50% 50%) - computed
+Pass	test unit: ex - ellipse(closest-side 75ex at 50% 50%) - computed
+Pass	test unit: ex - ellipse(25ex farthest-side at 50% 50%) - computed
+Pass	test unit: ex - ellipse(farthest-side 75ex at 50% 50%) - computed
+Pass	test unit: ex - ellipse(50ex 100ex) - computed
+Pass	test unit: ex - ellipse(100ex 100px) - computed
+Pass	test unit: ex - ellipse(50ex 25%) - computed
+Pass	test unit: ex - ellipse(25% 50ex) - computed
+Pass	test unit: ex - ellipse(25ex closest-side) - computed
+Pass	test unit: ex - ellipse(closest-side 75ex) - computed
+Pass	test unit: ex - ellipse(25ex farthest-side) - computed
+Pass	test unit: ex - ellipse(farthest-side 75ex) - computed
 Pass	test unit: ch - ellipse(50ch 100ch at 50% 50%) - computed
 Pass	test unit: ch - ellipse(100ch 100px at 50% 50%) - computed
 Pass	test unit: ch - ellipse(50ch 25% at 50% 50%) - computed

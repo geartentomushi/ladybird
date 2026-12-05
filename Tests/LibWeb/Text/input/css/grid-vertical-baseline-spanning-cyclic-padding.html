@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<style>
+    @font-face { font-family: Ahem; src: url("../wpt-import/fonts/Ahem.ttf"); }
+    #grid {
+        display: inline-grid;
+        writing-mode: vertical-lr;
+        width: 120px;
+        grid-template-columns: repeat(3, max-content);
+        grid-template-rows: 100px 20px;
+        column-gap: 20px;
+        justify-items: baseline;
+        align-items: stretch;
+        font: 20px/20px Ahem;
+    }
+    #grid > div { writing-mode: horizontal-tb; }
+    #stretched { grid-area: 1 / 1; height: 60px; }
+    #stretched > div { padding-top: 25%; }
+    #other { grid-area: 2 / 1; width: 20px; }
+    #grid > #spanning {
+        grid-area: 1 / 2 / 2 / 4;
+        writing-mode: vertical-lr;
+        justify-self: start;
+        height: 40px;
+        padding-top: 50%;
+    }
+</style>
+<div id="grid">
+    <div id="stretched"><div>A A</div></div>
+    <div id="other">A<br>B<br>C</div>
+    <div id="spanning">A</div>
+</div>
+<script>
+    promiseTest(async () => {
+        await document.fonts.ready;
+        const grid = document.getElementById("grid");
+        const spanning = document.getElementById("spanning");
+        const columns = getComputedStyle(grid).gridTemplateColumns.split(" ");
+        println(`Non-baseline columns: ${columns.slice(1).join(" ")}`);
+        println(`Spanning item height with padding: ${spanning.getBoundingClientRect().height}`);
+    });
+</script>

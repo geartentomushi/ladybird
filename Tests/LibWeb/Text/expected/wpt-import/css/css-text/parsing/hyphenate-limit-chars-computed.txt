@@ -1,0 +1,16 @@
+Harness status: OK
+
+Found 11 tests
+
+11 Pass
+Pass	Property hyphenate-limit-chars value 'auto'
+Pass	Property hyphenate-limit-chars value 'auto auto'
+Pass	Property hyphenate-limit-chars value 'auto auto auto'
+Pass	Property hyphenate-limit-chars value '5'
+Pass	Property hyphenate-limit-chars value '5 2'
+Pass	Property hyphenate-limit-chars value '5 2 3'
+Pass	Property hyphenate-limit-chars value '5 2 calc(3.1)'
+Pass	Property hyphenate-limit-chars value 'auto 2'
+Pass	Property hyphenate-limit-chars value 'auto 2 2'
+Pass	Property hyphenate-limit-chars value 'auto 2 auto'
+Pass	Property hyphenate-limit-chars value 'auto auto 2'

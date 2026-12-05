@@ -1,0 +1,2 @@
+message: crossOriginIsolated: true
+messageerror: data null

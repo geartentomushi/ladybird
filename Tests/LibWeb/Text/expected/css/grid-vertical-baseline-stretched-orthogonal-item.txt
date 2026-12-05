@@ -1,0 +1,3 @@
+Stretched item width: 160
+Grid height: 100
+Other item offset: 40

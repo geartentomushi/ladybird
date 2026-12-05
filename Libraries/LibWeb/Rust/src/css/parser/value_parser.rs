@@ -3525,6 +3525,50 @@ fn parse_view_timeline_inset_property(
     })
 }
 
+// https://drafts.csswg.org/css-text-decor-4/#text-decoration-inset-property
+// <length-percentage>{1,2} | auto
+fn parse_text_decoration_inset_property(
+    context: &ParseContext,
+    property: u16,
+    values: &[ComponentValue],
+) -> ParseOutcome {
+    let mut tokens = TokenStream::new(values);
+    tokens.discard_whitespace();
+    if let Some(auto) = parse_specific_keyword(tokens.next_token(), &[keyword::AUTO]) {
+        tokens.discard_a_token();
+        tokens.discard_whitespace();
+        if tokens.has_next_token() {
+            return ParseOutcome::Invalid;
+        }
+        return ParseOutcome::Parsed(shared_style_value(auto));
+    }
+    let mut insets = Vec::new();
+    while insets.len() < 2 && tokens.has_next_token() {
+        let Some(inset) = parse_length_percentage_from_stream(
+            context,
+            property,
+            &mut tokens,
+            NumericRange::INFINITE,
+            NumericRange::INFINITE,
+        ) else {
+            return ParseOutcome::Invalid;
+        };
+        insets.push(inset);
+        tokens.discard_whitespace();
+    }
+    if insets.is_empty() || tokens.has_next_token() {
+        return ParseOutcome::Invalid;
+    }
+    // NB: Equal start and end insets are the same value as one inset, which is the shorter serialization.
+    if insets.len() == 2 && insets[0] == insets[1] {
+        insets.pop();
+    }
+    match insets.len() {
+        1 => ParseOutcome::Parsed(shared_style_value(insets.pop().unwrap())),
+        _ => ParseOutcome::Parsed(shared_style_value(value_list(insets, 0, true))),
+    }
+}
+
 // https://drafts.csswg.org/scroll-animations-1/#typedef-timeline-range-name
 fn parse_timeline_range_name(value: &ComponentValue) -> Option<u16> {
     let keyword = keyword_from_ascii_case_insensitive(value.ident()?)?;
@@ -3676,6 +3720,7 @@ fn parse_long_tail_property(context: &ParseContext, property: u16, values: &[Com
         property_id::LIST_STYLE_TYPE => parse_list_style_type_property(context, values),
         property_id::QUOTES => parse_quotes_property(context, values),
         property_id::VIEW_TIMELINE_INSET => parse_view_timeline_inset_property(context, property, values),
+        property_id::TEXT_DECORATION_INSET => parse_text_decoration_inset_property(context, property, values),
         property_id::COUNTER_INCREMENT | property_id::COUNTER_RESET | property_id::COUNTER_SET => {
             if values.iter().any(|value| {
                 value
@@ -3803,10 +3848,28 @@ fn parse_generic_space_separated_value_list(
     if parsed_values.is_empty() || parsed_values.len() > maximum_value_count {
         return ParseOutcome::Invalid;
     }
+    if property == property_id::HYPHENATE_LIMIT_CHARS {
+        return ParseOutcome::Parsed(shared_style_value(canonical_hyphenate_limit_chars(parsed_values)));
+    }
     match parsed_values.as_slice() {
         [_] => ParseOutcome::Parsed(shared_style_value(parsed_values.into_iter().next().unwrap())),
         _ => ParseOutcome::Parsed(shared_style_value(value_list(parsed_values, 0, true))),
     }
+}
+
+pub(crate) fn canonical_hyphenate_limit_chars(mut values: Vec<StyleValueData>) -> StyleValueData {
+    // https://drafts.csswg.org/css-text-4/#propdef-hyphenate-limit-chars
+    // An omitted third value copies the second; an omitted second value defaults to auto.
+    if values.len() == 3 && values[1] == values[2] {
+        values.pop();
+    }
+    if values.len() == 2 && matches!(values[1], StyleValueData::Keyword { keyword: keyword::AUTO }) {
+        values.pop();
+    }
+    if values.len() == 1 {
+        return values.pop().unwrap();
+    }
+    value_list(values, 0, false)
 }
 
 fn parse_generic_numeric_property(context: &ParseContext, property: u16, values: &[ComponentValue]) -> ParseOutcome {

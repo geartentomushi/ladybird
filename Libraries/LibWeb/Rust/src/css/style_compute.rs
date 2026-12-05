@@ -170,6 +170,14 @@ enum ContainerAxis {
     Max,
 }
 
+/// The length text-decoration-inset: auto insets each end of a line by, for a decorating box with font size
+/// `font_size`: a twentieth of the font size, so that the gap between two adjacent decorated boxes stays in proportion
+/// with their text, and at least 1px, so that it is always visible.
+/// https://drafts.csswg.org/css-text-decor-4/#valdef-text-decoration-inset-auto
+pub(crate) fn text_decoration_inset_auto_px(font_size: f64) -> f64 {
+    (font_size / 20.0).max(1.0)
+}
+
 pub(crate) fn px_length_unit() -> u8 {
     static PX: OnceLock<u8> = OnceLock::new();
     *PX.get_or_init(|| LENGTH_UNIT_NAMES.iter().position(|&name| name == "px").unwrap() as u8)
@@ -2021,6 +2029,20 @@ fn border_spacing_pair(single: StyleValueData) -> StyleValueArc {
     })
 }
 
+// https://drafts.csswg.org/css-text-decor-4/#text-decoration-inset-property
+// NB: Equal start and end insets are the same value as one inset, which is also what they become once a pair of
+//     different specified lengths computes to the same absolute length.
+#[allow(clippy::arc_with_non_send_sync)]
+fn collapse_text_decoration_inset(value: &StyleValueData) -> Option<StyleValueArc> {
+    let StyleValueData::ValueList { values, .. } = value else {
+        return None;
+    };
+    match values.as_slice() {
+        [start, end] if start.data() == end.data() => Some(StyleValueArc::new(start.data().clone())),
+        _ => None,
+    }
+}
+
 /// https://drafts.csswg.org/css-borders-4/#border-shape-geometry-box
 /// The computed value of a border-shape leaves out the reference boxes that are the defaults, and keeps one of two
 /// shapes that are the same against the same box. Returns `None` when the value is already canonical.
@@ -2664,6 +2686,7 @@ fn property_has_dedicated_compute_rule(property_id: u16) -> bool {
             | prop::FONT_WIDTH
             | prop::FONT_FEATURE_SETTINGS
             | prop::FONT_VARIATION_SETTINGS
+            | prop::HYPHENATE_LIMIT_CHARS
             | prop::LETTER_SPACING
             | prop::WORD_SPACING
             | prop::LINE_HEIGHT
@@ -4348,6 +4371,19 @@ pub(crate) unsafe fn drive_property_computation(
                     };
                     NativeValue::StyleValue(border_spacing_pair(single))
                 }
+                // NB: Recursive simplification already applied zoom to an externally absolutized value.
+                (None, prop::TEXT_DECORATION_INSET) if externally_absolutized.is_none() => {
+                    let resolution_context = length_resolution_context
+                        .expect("text-decoration-inset must compute with a resolution context");
+                    match absolutize_for_rule(value_data, resolution_context, current_effective_color_scheme, results) {
+                        Absolutized::Unchanged => collapse_text_decoration_inset(value_data)
+                            .map_or(NativeValue::Unchanged, NativeValue::StyleValue),
+                        Absolutized::Changed(new_value) => match collapse_text_decoration_inset(new_value.data()) {
+                            Some(collapsed) => NativeValue::StyleValue(collapsed),
+                            None => NativeValue::StyleValue(new_value.into_arc()),
+                        },
+                    }
+                }
                 (None, prop::BORDER_SHAPE) => {
                     let resolution_context =
                         length_resolution_context.expect("border-shape must compute with a resolution context");
@@ -4424,6 +4460,29 @@ pub(crate) unsafe fn drive_property_computation(
                     Some(value) => NativeValue::StyleValue(value),
                     None => NativeValue::Unchanged,
                 },
+                (_, prop::HYPHENATE_LIMIT_CHARS) => {
+                    let computed = if externally_absolutized.is_some() || absolutized.is_some() {
+                        None
+                    } else {
+                        let context =
+                            length_resolution_context.expect("hyphenate-limit-chars requires a resolution context");
+                        match absolutize_for_rule(value_data, context, current_effective_color_scheme, results) {
+                            Absolutized::Unchanged => None,
+                            Absolutized::Changed(value) => Some(value.into_arc()),
+                        }
+                    };
+                    if let Some(StyleValueData::ValueList { values, .. }) =
+                        externally_absolutized.as_deref().or(computed.as_deref())
+                    {
+                        NativeValue::StyleValue(StyleValueArc::new(
+                            crate::css::parser::value_parser::canonical_hyphenate_limit_chars(
+                                values.as_slice().iter().map(|value| value.data().clone()).collect(),
+                            ),
+                        ))
+                    } else {
+                        computed.map_or(NativeValue::Unchanged, NativeValue::StyleValue)
+                    }
+                }
                 (Some(absolutized), _) if !property_has_dedicated_compute_rule(inherited_property_id) => {
                     match absolutized {
                         Some(px) => NativeValue::Px(px),
@@ -4787,6 +4846,7 @@ fn longhand_computes_directly(property_id: u16) -> bool {
             | prop::STROKE_DASHARRAY
             | prop::BORDER_SPACING
             | prop::BORDER_SHAPE
+            | prop::TEXT_DECORATION_INSET
             | prop::OFFSET_ROTATE
             | prop::ANIMATION_RANGE_START
             | prop::ANIMATION_RANGE_END

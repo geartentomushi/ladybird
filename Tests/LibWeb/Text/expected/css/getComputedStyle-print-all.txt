@@ -46,6 +46,7 @@ font-weight: 400
 font-width: 100%
 forced-color-adjust: auto
 hyphenate-character: auto
+hyphenate-limit-chars: auto
 hyphens: manual
 image-orientation: from-image
 image-rendering: auto
@@ -383,6 +384,7 @@ stop-color: rgb(0, 0, 0)
 stop-opacity: 1
 table-layout: auto
 text-decoration-color: rgb(0, 0, 0)
+text-decoration-inset: 0px
 text-decoration-line: none
 text-decoration-style: solid
 text-decoration-thickness: auto

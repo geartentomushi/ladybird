@@ -1,0 +1,2 @@
+Stored import violation: report, script-src-elem, correct URL: true, executions: 2
+Dependency network requests: 1

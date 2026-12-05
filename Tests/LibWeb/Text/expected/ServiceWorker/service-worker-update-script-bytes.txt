@@ -4,6 +4,16 @@ classic: updated reply 2
 module: initial reply 1
 module: identical bytes kept worker true
 module: updated reply 2
+module soft update CSP: initial reply 1
+module soft update CSP: entry request: no referrer
+module soft update CSP: identical bytes kept worker true
+module soft update CSP: updated reply 2
+module soft update CSP: dependency referrer matches entry: true
+module soft update entry CSP: initial reply 1
+module soft update entry CSP: entry request: no referrer
+module soft update entry CSP: identical bytes kept worker true
+module soft update entry CSP: updated reply 2
+module soft update entry CSP: dependency referrer matches entry: true
 classic import: initial reply 1
 classic import: identical bytes kept worker true
 classic import: updated reply 2
@@ -14,3 +24,5 @@ classic import CSP: updated reply NetworkError
 classic import COEP: initial reply 1
 classic import COEP: identical bytes kept worker true
 classic import COEP: updated reply NetworkError
+Classic redirect update: redirected, blocked target requests: 0, original worker kept: true
+Classic redirect update CSP reports: 0

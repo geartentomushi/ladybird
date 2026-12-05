@@ -181,6 +181,9 @@ public:
     [[nodiscard]] Optional<ClientType> const& client() const { return m_client; }
     void set_client(Optional<ClientType> client) { m_client = move(client); }
 
+    [[nodiscard]] bool report_csp_violations() const { return m_report_csp_violations; }
+    void set_report_csp_violations(bool report) { m_report_csp_violations = report; }
+
     [[nodiscard]] RefPtr<ClientContextSnapshot const> const& client_snapshot() const { return m_client_snapshot; }
     void set_client_snapshot(RefPtr<ClientContextSnapshot const> client_snapshot) { m_client_snapshot = move(client_snapshot); }
 
@@ -396,6 +399,7 @@ private:
 
     // What fetching reads from the client, null when the client is.
     RefPtr<ClientContextSnapshot const> m_client_snapshot;
+    bool m_report_csp_violations { true };
 
     // The navigation of a navigation request whose client another process hosts, through which the UI process finds that
     // client.

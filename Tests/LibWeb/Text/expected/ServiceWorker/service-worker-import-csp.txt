@@ -1,0 +1,2 @@
+module: TypeError, worker-src, correct URL: true
+classic: NetworkError, script-src-elem, correct URL: true

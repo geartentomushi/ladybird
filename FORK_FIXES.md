@@ -64,6 +64,11 @@ Status tags:
 - **Why it existed**: [PR #125](https://github.com/geartentomushi/ladybird/pull/125) enabled navigation fetch events while `registration.navigationPreload` and the preloaded response were still unimplemented.
 - **Fix**: Share navigation preload settings with the worker, fetch a copy of the navigation in parallel with the event, and expose the streamed response through `event.preloadResponse`.
 
+### [PR #158](https://github.com/geartentomushi/ladybird/pull/158) — Enforce Content Security Policy on service worker imports *(Active)*
+- **Issue**: A service worker could load a module import the registering page prohibited, and a blocked classic import could fire its violation event before the worker could handle it.
+- **Why it existed**: The module update used the worker's response policy in place of the registering page's policy, and synchronous classic imports let other worker tasks run while waiting. Stored imports also skipped the worker's policy checks.
+- **Fix**: Apply both policies during module updates, check stored imports against the worker's policy, and keep classic imports synchronous so violation events arrive after the call returns.
+
 ### [PR #11](https://github.com/geartentomushi/ladybird/pull/11) — Run service workers through `install` and `activate` *(Active)*
 - **Issue**: Registering a service worker stopped before executing the worker script's `install` and `activate` lifecycle events.
 - **Why it existed**: Service worker registration created metadata without running the worker script or firing `ExtendableEvent` lifecycle transitions.
@@ -150,9 +155,24 @@ Status tags:
 - **Why it existed**: The dedicated worker could hand only requests without a body to its owner, which knows the service worker.
 - **Fix**: The handoff now accepts requests with a reusable body source, so the service worker can read those bytes and network fallback can still send them.
 
+### [PR #154](https://github.com/geartentomushi/ladybird/pull/154) — Make service workers that opt in with COEP cross-origin isolated *(Active)*
+- **Issue**: When a service worker served with `Cross-Origin-Embedder-Policy` tried to `postMessage()` a `SharedArrayBuffer` to a page, it threw `DataCloneError` instead of the page getting a `messageerror` event (a buffer can never be shared between a page and its service worker). A page waiting for that event hung, and WPT `window-serviceworker-failure.https.html` went from OK to TIMEOUT after PR #120 gave service workers a way to reply to a client.
+- **Why it existed**: Ladybird only made shared workers cross-origin isolated from their own COEP. Service workers never were, so `self.crossOriginIsolated` was always false and sending a `SharedArrayBuffer` was refused.
+- **Fix**: A service worker whose script has a COEP that allows cross-origin isolation now gets an isolated agent cluster, like a shared worker. Because it runs in the process of the page that started it, it is cross-origin isolated only when that page is too. Its `SharedArrayBuffer` replies now reach the page as a `messageerror`, which matches Chrome and Safari.
+
 ---
 
 ## Layout & Rendering
+
+### [PR #156](https://github.com/geartentomushi/ladybird/pull/156) — Align vertical text at fractional positions *(Active)*
+- **Issue**: Vertical text in some absolutely positioned elements painted a pixel away from its background.
+- **Why it existed**: The glyph painter turned the text around an enclosing device rectangle whose starting edge could be a pixel away from the snapped background.
+- **Fix**: Use the same device-pixel rounding for the vertical text's starting edge and its background.
+
+### [PR #155](https://github.com/geartentomushi/ladybird/pull/155) — Preserve fractional x-height in CSS lengths *(Active)*
+- **Issue**: Shapes sized or positioned in `ex` units could be slightly too small or offset.
+- **Why it existed**: Ladybird rounded the font's x-height to a layout pixel increment before multiplying it by the CSS length, which magnified small rounding errors.
+- **Fix**: Keep the font's x-height unrounded when resolving `ex` and `rex` lengths.
 
 ### [PR #148](https://github.com/geartentomushi/ladybird/pull/148) — Scale SVG viewports under CSS zoom *(Active)*
 - **Issue**: SVG shapes stayed too small under CSS zoom, including in two CSS masking tests.
@@ -426,6 +446,11 @@ Status tags:
 - **Why it existed**: The row-sizing baseline probe laid out the subgrid without the parent columns it inherits.
 - **Fix**: Measured its baseline with the parent grid's resolved columns.
 
+### [PR #162](https://github.com/geartentomushi/ladybird/pull/162) — First-baseline shims for columns in vertical grids *(Active)*
+- **Issue**: Items aligned by their baselines could stick out of an intrinsically sized grid column in vertical writing modes.
+- **Why it existed**: Column sizing ignored the extra room that moving an item to its shared baseline takes.
+- **Fix**: Included the baseline shift in each item's intrinsic contribution to the column it spans.
+
 ### [PR #40](https://github.com/geartentomushi/ladybird/pull/40) — Improve short final lines with `text-wrap: pretty` *(Active)*
 - **Issue**: Paragraphs using `text-wrap: pretty` still ended with abrupt, very short last lines.
 - **Why it existed**: Ladybird understood the CSS `text-wrap: pretty` setting but used its normal greedy line-wrapping rules.
@@ -486,9 +511,24 @@ Status tags:
 - **Why it existed**: Alias rendering behavior lacked dedicated ref/text tests.
 - **Fix**: Added separate rendering tests for WebKit clip and font-feature aliases.
 
+### [PR #160](https://github.com/geartentomushi/ladybird/pull/160) — `text-decoration-inset` parsing and animation *(Active)*
+- **Issue**: Pages setting `text-decoration-inset` (to shorten or lengthen underlines) had the declaration dropped, so `getComputedStyle` and animations of it did not work.
+- **Why it existed**: Ladybird did not know the CSS Text Decoration 4 `text-decoration-inset` property at all.
+- **Fix**: Added the property (`auto`, or one or two lengths/percentages, negatives allowed), its computed value, and interpolation where `auto` turns into a length when animated against one.
+
+### [PR #161](https://github.com/geartentomushi/ladybird/pull/161) — `text-decoration-inset` painting *(Active)*
+- **Issue**: `text-decoration-inset` parsed but every underline, overline and line-through still ran the full length of its text.
+- **Why it existed**: The decoration painter always drew lines from the start to the end of each text fragment.
+- **Fix**: Lines now start and end inset (or extended, for negative values) at the decorated box's start and end, across line breaks, right-to-left and vertical text, `box-decoration-break: clone`, percentages and SVG text.
+
 ---
 
 ## CSSOM & Style Performance
+
+### [PR #159](https://github.com/geartentomushi/ladybird/pull/159) — Parse and compute CSS hyphenation limits *(Active)*
+- **Issue**: Ladybird ignored the CSS `hyphenate-limit-chars` property.
+- **Why it existed**: The property was missing from Ladybird's CSS property registry.
+- **Fix**: Parse and inherit the word and fragment length limits, resolve integer calculations, and serialize the shortest equivalent value. Automatic hyphenation in layout is separate.
 
 ### [PR #110](https://github.com/geartentomushi/ladybird/pull/110) — Match `@font-face` width ranges *(Active)*
 - **Issue**: Variable web fonts declared with a width range could lose to the wrong face or render outside the declared range.
