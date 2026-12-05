@@ -207,6 +207,30 @@ fn uses_anchor_size_or_center(style: StyleValues<'_>) -> bool {
         .any(|length| length.contains_anchor_function())
 }
 
+fn has_forced_column_break(pass: LayoutPass<'_>, node: Node) -> bool {
+    let mut children = vec![pass.children(node)];
+    while let Some(siblings) = children.last_mut() {
+        let Some(child) = siblings.next() else {
+            children.pop();
+            continue;
+        };
+        let facts = NodeFacts::new(&pass, child);
+        if !facts.is_flow_layout_participant() || facts.is_floating() {
+            continue;
+        }
+        let style = StyleValues::for_node(&pass, child);
+        if fragmentation::is_forced_column_break(style.break_before())
+            || fragmentation::is_forced_column_break(style.break_after())
+        {
+            return true;
+        }
+        if !facts.lays_out_in_columns() {
+            children.push(pass.children(child));
+        }
+    }
+    false
+}
+
 pub(super) fn layout_column_abspos(
     run: &FormattingContextRun<'_>,
     columns: Vec<fragmentation::ColumnAbspos>,
@@ -443,6 +467,7 @@ impl<'pass> AbsposEngine<'pass> {
 
         if metrics.content_block_size.max(laid_out_content_block_size) + metrics.border_box_bottom(false)
             <= space_after_start
+            && !has_forced_column_break(self.pass, node)
         {
             let laid_out = formatting_context::layout_inside_child_with_input_cells(
                 run,
