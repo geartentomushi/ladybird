@@ -92,6 +92,10 @@ Layout::RustFFI::FfiLayoutUpdateHostCallbacks Document::layout_update_host_callb
                 if (is_text_editable)
                     focused_editable_style_node = element.style_node_id().value();
             }
+            auto const chrome_metrics = Layout::g_classic_scrollbars_enabled ? document.page().chrome_metrics() : ChromeMetrics {};
+            auto const classic_scrollbar_min_track_length = Layout::g_classic_scrollbars_enabled
+                ? chrome_metrics.scroll_thumb_min_length + (chrome_metrics.scroll_gutter_thickness - chrome_metrics.scroll_thumb_thickness) + chrome_metrics.scroll_gutter_thickness
+                : CSSPixels {};
             return {
                 .document_is_active = document_is_active,
                 .document_needs_layout_tree_build = document.layout_node_arena_if_created() && Layout::RustFFI::render_state_layout_tree_update_marks_need_build(document.layout_node_arena_if_created()->host()),
@@ -102,7 +106,8 @@ Layout::RustFFI::FfiLayoutUpdateHostCallbacks Document::layout_update_host_callb
                 .suppresses_viewport_scrolling = document_is_active && navigable->container_suppresses_viewport_scrolling(),
                 .viewport_inline_size_raw = viewport_rect.width().raw_value(),
                 .viewport_block_size_raw = viewport_rect.height().raw_value(),
-                .classic_scrollbar_thickness = Layout::g_classic_scrollbars_enabled ? document.page().chrome_metrics().scroll_gutter_thickness : CSSPixels {},
+                .classic_scrollbar_thickness = Layout::g_classic_scrollbars_enabled ? chrome_metrics.scroll_gutter_thickness : CSSPixels {},
+                .classic_scrollbar_min_track_length = classic_scrollbar_min_track_length,
                 .document_style_node = document.style_node_id().value(),
                 .focused_editable_style_node = focused_editable_style_node,
                 .has_stale_list_item_counters = !document.m_list_owners_with_stale_item_counters.is_empty(),

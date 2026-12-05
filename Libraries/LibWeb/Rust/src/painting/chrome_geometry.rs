@@ -365,6 +365,9 @@ impl<'a, Arena: PaintRead> ChromeGeometry<'a, Arena> {
             ScrollDirection::Horizontal => style.overflow_x() == css_enums::overflow::SCROLL,
             ScrollDirection::Vertical => style.overflow_y() == css_enums::overflow::SCROLL,
         };
+        if gutters != Default::default() && !has_reserved_gutter {
+            return None;
+        }
         if !axes.along(direction) && !(has_reserved_gutter && forced) {
             return None;
         }

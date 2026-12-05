@@ -135,6 +135,7 @@ pub struct FfiLayoutUpdateDocumentFacts {
     pub viewport_inline_size_raw: i32,
     pub viewport_block_size_raw: i32,
     pub classic_scrollbar_thickness: crate::layout::CssPixels,
+    pub classic_scrollbar_min_track_length: crate::layout::CssPixels,
     /// The document's style node, which a layout tree build walks from.
     pub document_style_node: u32,
     /// The text-editable focused element, when it can be a priority candidate for scroll anchoring.
@@ -815,6 +816,7 @@ impl LayoutRoundJob {
         let facts = self.facts;
         state.arena_mut().suppresses_viewport_scrolling = facts.suppresses_viewport_scrolling;
         state.arena_mut().classic_scrollbar_thickness = facts.classic_scrollbar_thickness;
+        state.arena_mut().classic_scrollbar_min_track_length = facts.classic_scrollbar_min_track_length;
         if self.build.is_none()
             && state.arena().layout_tree_update_marks_need_build()
             && let Some(document) = state.arena().document_style_node()
@@ -1404,6 +1406,7 @@ mod tests {
             viewport_inline_size_raw: 0,
             viewport_block_size_raw: 0,
             classic_scrollbar_thickness: crate::layout::CssPixels::default(),
+            classic_scrollbar_min_track_length: crate::layout::CssPixels::default(),
             document_style_node: 0,
             focused_editable_style_node: 0,
             has_stale_list_item_counters: false,

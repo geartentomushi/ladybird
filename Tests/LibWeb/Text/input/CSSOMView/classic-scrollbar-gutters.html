@@ -18,6 +18,8 @@
 <div id="clip" class="scroller" style="overflow: clip"><div class="child"></div></div>
 <div id="abspos" class="scroller" dir="rtl"><div class="child" style="position: absolute; left: 0; top: 0"></div></div>
 <div id="empty" style="width: 100px; height: 0; overflow: auto"><div style="width: 200px"></div></div>
+<div id="short-auto" style="width: 50px; height: 50px; overflow: auto"><div style="width: 50px; height: 90px"></div></div>
+<div id="long-auto" style="width: 100px; height: 100px; overflow: auto"><div style="width: 100px; height: 150px"></div></div>
 <div id="zero" style="width: 0; height: 0; border: solid; border-width: 0 40px 40px 0; overflow: scroll"></div>
 <img id="replaced" class="scroller" style="overflow: scroll"
     src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'/%3E">
@@ -50,6 +52,12 @@
         println("auto overflow: " + (document.getElementById("auto").clientWidth === 20
             && document.getElementById("shrink-to-fit").offsetWidth === 20 + gutter));
         println("empty scrollport: " + (document.getElementById("empty").offsetHeight === 0));
+        const shortAuto = document.getElementById("short-auto");
+        const longAuto = document.getElementById("long-auto");
+        println("short secondary track: " + (shortAuto.clientWidth === 50 - gutter
+            && shortAuto.clientHeight === 50 && shortAuto.scrollWidth === 50));
+        println("long secondary track: " + (longAuto.clientWidth === 100 - gutter
+            && longAuto.clientHeight === 100 - gutter));
         const zero = document.getElementById("zero");
         println("zero-size forced scrollport: " + (zero.offsetWidth === 40 && zero.offsetHeight === 40));
         println("replaced element: " + (document.getElementById("replaced").clientWidth === 100));

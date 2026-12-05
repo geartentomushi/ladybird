@@ -1261,6 +1261,7 @@ pub(crate) struct LayoutNodeArena {
     queued_box_presence: Option<Vec<BoundNode>>,
     pub(crate) suppresses_viewport_scrolling: bool,
     pub(crate) classic_scrollbar_thickness: CssPixels,
+    pub(crate) classic_scrollbar_min_track_length: CssPixels,
     pub(super) classic_auto_scrollbars: HashMap<NodeSlotId, crate::painting::chrome_geometry::PhysicalAxes>,
     /// Whether the document is an SVG file decoded as an image, which is fixed for its lifetime.
     document_is_decoded_svg: bool,
@@ -1497,6 +1498,7 @@ impl LayoutNodeArena {
             queued_box_presence: None,
             suppresses_viewport_scrolling: false,
             classic_scrollbar_thickness: CssPixels::default(),
+            classic_scrollbar_min_track_length: CssPixels::default(),
             classic_auto_scrollbars: HashMap::default(),
             document_is_decoded_svg: (false),
             decoded_svg_mask: None,

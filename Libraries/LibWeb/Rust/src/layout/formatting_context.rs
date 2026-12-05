@@ -4431,13 +4431,18 @@ fn auto_scrollbars_needed(
             continue;
         }
         let overflow_rect = fragment.scrollable_overflow.rect_relative_to_padding_box;
+        // Only add a scrollbar induced by the opposite scrollbar if its track has room for thumb travel.
+        let reserved = arena.classic_auto_scrollbars.get(&node).copied().unwrap_or_default();
+        let min_track_length = arena.classic_scrollbar_min_track_length;
         let horizontal = style.overflow_x() == overflow::AUTO
             && gutters.top == zero
             && gutters.bottom == zero
+            && (!reserved.vertical || scrollport_width >= min_track_length)
             && overflow_rect.width > scrollport_width;
         let vertical = style.overflow_y() == overflow::AUTO
             && gutters.left == zero
             && gutters.right == zero
+            && (!reserved.horizontal || scrollport_height >= min_track_length)
             && overflow_rect.height > scrollport_height;
         if horizontal || vertical {
             let axes = needed.entry(node).or_default();
