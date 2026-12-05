@@ -22,7 +22,13 @@ def main(request, response):
     script_type = request.GET.first(b"type")
     if script_type == b"module soft update CSP":
         if b"dependency" not in request.GET:
-            return b'import "' + request.GET.first(b"dependencyURL") + b'?token=' + token + b'&type=module%20soft%20update%20CSP&dependency";'
+            return (
+                b'import "'
+                + request.GET.first(b"dependencyURL")
+                + b"?token="
+                + token
+                + b'&type=module%20soft%20update%20CSP&dependency";'
+            )
         response.headers.set(b"Access-Control-Allow-Origin", b"*")
     if script_type == b"module" and b"dependency" not in request.GET:
         return b'import "./service-worker-update-script-bytes.py?token=' + token + b'&type=module&dependency";'
