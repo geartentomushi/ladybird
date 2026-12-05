@@ -530,6 +530,11 @@ Status tags:
 - **Why it existed**: The property was missing from Ladybird's CSS property registry.
 - **Fix**: Parse and inherit the word and fragment length limits, resolve integer calculations, and serialize the shortest equivalent value. Automatic hyphenation in layout is separate.
 
+### [PR #167](https://github.com/geartentomushi/ladybird/pull/167) — Expose the `overflow-anchor` CSS property *(Active)*
+- **Issue**: Pages could not set or read `overflow-anchor` through CSSOM.
+- **Why it existed**: Ladybird did not recognize the property.
+- **Fix**: Parse and serialize `auto` and `none` and compute the property without inheriting it by default. This does not implement scroll anchoring itself.
+
 ### [PR #110](https://github.com/geartentomushi/ladybird/pull/110) — Match `@font-face` width ranges *(Active)*
 - **Issue**: Variable web fonts declared with a width range could lose to the wrong face or render outside the declared range.
 - **Why it existed**: The width descriptor accepted only one value and face matching rounded widths to preset categories.

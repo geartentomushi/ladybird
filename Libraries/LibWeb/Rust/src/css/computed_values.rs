@@ -3385,6 +3385,8 @@ style_bit_fields! {
         RESET_BITS_UNICODE_BIDI_SHIFT, RESET_BITS_UNICODE_BIDI_WIDTH;
     Reset TableLayout: TABLE_LAYOUT, table_layout::AUTO, keyword_to_table_layout,
         RESET_BITS_TABLE_LAYOUT_SHIFT, RESET_BITS_TABLE_LAYOUT_WIDTH;
+    Reset OverflowAnchor: OVERFLOW_ANCHOR, overflow_anchor::AUTO, keyword_to_overflow_anchor,
+        RESET_BITS_OVERFLOW_ANCHOR_SHIFT, RESET_BITS_OVERFLOW_ANCHOR_WIDTH;
 }
 
 impl StyleBitField {
