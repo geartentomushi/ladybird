@@ -4581,21 +4581,43 @@ impl<'pass> FlexFormattingContext<'pass> {
             Some(last_line) => (Some(0), Some(last_line)),
             None => (None, None),
         };
-        use formatting_context::{BaselinePurpose, BaselineSet};
-        let baselines = |alphabetic| {
-            let baseline = |line: Option<usize>, set, purpose| {
-                line.and_then(|line_index| self.baseline_of_line_for_purpose(line_index, set, purpose, alphabetic))
-            };
+        use formatting_context::{BaselineCoordinate, BaselinePurpose, BaselineSet};
+        let baseline = |line: Option<usize>, set, purpose, coordinate| {
+            line.and_then(|line_index| self.baseline_of_line_for_purpose(line_index, set, purpose, coordinate))
+        };
+        let baselines = |coordinate| {
             DerivedBaselines::new(
-                baseline(startmost_line, BaselineSet::First, BaselinePurpose::Container),
-                baseline(endmost_line, BaselineSet::Last, BaselinePurpose::Container),
-                baseline(endmost_line, BaselineSet::Last, BaselinePurpose::InlineAlignment),
+                baseline(
+                    startmost_line,
+                    BaselineSet::First,
+                    BaselinePurpose::Container,
+                    coordinate,
+                ),
+                baseline(endmost_line, BaselineSet::Last, BaselinePurpose::Container, coordinate),
+                baseline(
+                    endmost_line,
+                    BaselineSet::Last,
+                    BaselinePurpose::InlineAlignment,
+                    coordinate,
+                ),
             )
         };
-        self.derived_baselines_of_root_box = if formatting_context::has_vertical_baselines(self.style(self.run.box_)) {
-            baselines(false).with_alphabetic_baselines(baselines(true))
+        let style = self.style(self.run.box_);
+        let dominant = baselines(BaselineCoordinate::Dominant);
+        self.derived_baselines_of_root_box = if formatting_context::has_vertical_baselines(style) {
+            let baselines = dominant.with_alphabetic_baselines(baselines(BaselineCoordinate::Alphabetic));
+            if formatting_context::uses_sideways_vertical_lr(style) {
+                baselines.with_mirrored_first_baseline(baseline(
+                    startmost_line,
+                    BaselineSet::First,
+                    BaselinePurpose::Container,
+                    BaselineCoordinate::MirroredFirstLine,
+                ))
+            } else {
+                baselines
+            }
         } else {
-            baselines(false)
+            dominant
         };
     }
 
@@ -4679,7 +4701,7 @@ impl<'pass> FlexFormattingContext<'pass> {
         line_index: usize,
         baseline_set: formatting_context::BaselineSet,
         purpose: formatting_context::BaselinePurpose,
-        alphabetic: bool,
+        coordinate: formatting_context::BaselineCoordinate,
     ) -> Option<CssPixels> {
         let items = &self.flex_lines.get(line_index)?.items;
         // 1. If any of the flex items on the flex container's startmost/endmost flex line participate in first/last
@@ -4701,22 +4723,18 @@ impl<'pass> FlexFormattingContext<'pass> {
             }
         })?;
         let source = self.baseline_source_for_item(item);
-        let mut content_baselines = self.flex_item_details[item].content_baselines;
-        if alphabetic {
-            content_baselines = content_baselines.with_alphabetic_coordinates();
-        }
         formatting_context::baseline_of_laid_out_child_for_purpose(
             &self.run.pass,
             formatting_context::LaidOutChild {
                 node: self.flex_items[item].box_,
                 metrics: &self.flex_item_details[item].cells,
-                content_baselines,
+                content_baselines: coordinate.of(self.flex_item_details[item].content_baselines),
                 content_offset: self.item_content_offset(item),
             },
             baseline_set,
             source,
             purpose,
-            !alphabetic && self.dominant_baseline_is_central(),
+            coordinate != formatting_context::BaselineCoordinate::Alphabetic && self.dominant_baseline_is_central(),
         )
     }
 

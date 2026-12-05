@@ -5701,17 +5701,26 @@ impl<'pass> GridFormattingContext<'pass> {
         if self.facts(self.run.box_).has_preferred_aspect_ratio() {
             self.in_flow_items_margin_box_block_extent = self.margin_box_block_extent_of_placed_in_flow_items();
         }
-        let baselines = |alphabetic| {
+        use formatting_context::{BaselineCoordinate, BaselineSet};
+        let baselines = |coordinate| {
             DerivedBaselines::new(
-                self.baseline_of_items(formatting_context::BaselineSet::First, alphabetic),
-                self.baseline_of_items(formatting_context::BaselineSet::Last, alphabetic),
+                self.baseline_of_items(BaselineSet::First, coordinate),
+                self.baseline_of_items(BaselineSet::Last, coordinate),
                 None,
             )
         };
+        let dominant = baselines(BaselineCoordinate::Dominant);
         self.derived_baselines_of_root_box = if formatting_context::has_vertical_baselines(self.container_style) {
-            baselines(false).with_alphabetic_baselines(baselines(true))
+            let baselines = dominant.with_alphabetic_baselines(baselines(BaselineCoordinate::Alphabetic));
+            if formatting_context::uses_sideways_vertical_lr(self.container_style) {
+                baselines.with_mirrored_first_baseline(
+                    self.baseline_of_items(BaselineSet::First, BaselineCoordinate::MirroredFirstLine),
+                )
+            } else {
+                baselines
+            }
         } else {
-            baselines(false)
+            dominant
         };
     }
 
@@ -6405,25 +6414,22 @@ impl<'pass> GridFormattingContext<'pass> {
         item: GridItem,
         baseline_set: formatting_context::BaselineSet,
         source: formatting_context::ChildBaselineSource,
-        alphabetic: bool,
+        coordinate: formatting_context::BaselineCoordinate,
     ) -> Option<CssPixels> {
         let laid_out_item = self.laid_out_item(item);
-        let mut content_baselines = laid_out_item.content_baselines;
-        if alphabetic {
-            content_baselines = content_baselines.with_alphabetic_coordinates();
-        }
         formatting_context::baseline_of_laid_out_child_for_purpose(
             &self.run.pass,
             formatting_context::LaidOutChild {
                 node: item.box_,
                 metrics: &self.cells_of(item),
-                content_baselines,
+                content_baselines: coordinate.of(laid_out_item.content_baselines),
                 content_offset: laid_out_item.content_offset.unwrap_or_default(),
             },
             baseline_set,
             source,
             formatting_context::BaselinePurpose::Container,
-            !alphabetic && formatting_context::dominant_baseline_is_central(self.container_style),
+            coordinate != formatting_context::BaselineCoordinate::Alphabetic
+                && formatting_context::dominant_baseline_is_central(self.container_style),
         )
     }
 
@@ -6445,11 +6451,15 @@ impl<'pass> GridFormattingContext<'pass> {
 
     /// For a container with a preferred aspect ratio, the block size of the margin boxes of its in-flow children.
     // https://drafts.csswg.org/css-grid-2/#grid-baselines
-    fn baseline_of_items(&self, baseline_set: formatting_context::BaselineSet, alphabetic: bool) -> Option<CssPixels> {
+    fn baseline_of_items(
+        &self,
+        baseline_set: formatting_context::BaselineSet,
+        coordinate: formatting_context::BaselineCoordinate,
+    ) -> Option<CssPixels> {
         if let Some(lanes) = self.lanes
             && !lanes.stacking_axis().is_column()
         {
-            return self.grid_lanes_baseline_of_items(lanes, baseline_set, alphabetic);
+            return self.grid_lanes_baseline_of_items(lanes, baseline_set, coordinate);
         }
         let row_major_order = |item: &&GridItem| (item.row, item.column);
         // 1. If any of the grid items whose areas intersect the grid container's first row/column participate in
@@ -6484,7 +6494,7 @@ impl<'pass> GridFormattingContext<'pass> {
         } else {
             formatting_context::ChildBaselineSource::OwnOrSynthesized
         };
-        self.baseline_of_placed_item(*item, baseline_set, source, alphabetic)
+        self.baseline_of_placed_item(*item, baseline_set, source, coordinate)
     }
 
     fn used_track_list_data(&self, axis: Axis, subgrid: bool) -> OwnedUsedGridTrackList {

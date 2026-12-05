@@ -1131,9 +1131,7 @@ pub(crate) fn derive_baselines_from_lines(lines: &[line_box::LineBoxData], style
             if !line.has_block_level_box {
                 let alphabetic = line.physical_vertical_end() - line.block_length + line.baseline;
                 let baseline = alphabetic - distance_to_dominant_baseline;
-                let first_line_mirror = if style.writing_mode() == writing_mode::VERTICAL_LR
-                    && style.text_orientation() == text_orientation::SIDEWAYS
-                {
+                let first_line_mirror = if uses_sideways_vertical_lr(style) {
                     line.mirrored_block_offset(baseline, CssPixels::default()) - baseline
                 } else {
                     CssPixels::default()
@@ -1174,6 +1172,14 @@ pub(crate) fn derive_baselines_from_lines(lines: &[line_box::LineBoxData], style
 }
 
 impl DerivedBaselines {
+    pub(crate) fn with_mirrored_first_baseline(mut self, mirrored: Option<CssPixels>) -> Self {
+        self.first_line_mirror = self
+            .first
+            .zip(mirrored)
+            .map_or(CssPixels::default(), |(first, mirrored)| mirrored - first);
+        self
+    }
+
     fn with_mirrored_first_line(mut self) -> Self {
         self.first = self.first.map(|first| first + self.first_line_mirror);
         self
@@ -1294,6 +1300,23 @@ impl DerivedBaselines {
         self.first = self.first.or(child.first);
         self.last = child.last.or(self.last);
         self.inline_alignment = child.inline_alignment.or(self.inline_alignment);
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum BaselineCoordinate {
+    Dominant,
+    Alphabetic,
+    MirroredFirstLine,
+}
+
+impl BaselineCoordinate {
+    pub(crate) fn of(self, baselines: DerivedBaselines) -> DerivedBaselines {
+        match self {
+            Self::Dominant => baselines,
+            Self::Alphabetic => baselines.with_alphabetic_coordinates(),
+            Self::MirroredFirstLine => baselines.with_mirrored_first_line(),
+        }
     }
 }
 
@@ -3487,6 +3510,10 @@ pub(crate) fn has_vertical_baselines(style: StyleValues<'_>) -> bool {
         style.writing_mode(),
         writing_mode::VERTICAL_RL | writing_mode::VERTICAL_LR
     )
+}
+
+pub(crate) fn uses_sideways_vertical_lr(style: StyleValues<'_>) -> bool {
+    style.writing_mode() == writing_mode::VERTICAL_LR && style.text_orientation() == text_orientation::SIDEWAYS
 }
 
 fn finalize_atomic_root_block_size(
