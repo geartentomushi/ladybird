@@ -1370,7 +1370,11 @@ fn paint_text_fragment<O: Observer>(
 }
 
 /// The part of a fragment that the decorations of `span` run along: the whole fragment, or the span's range of it.
-fn span_decoration_box(source: &impl PaintRead, fragment: &FragmentRecord, span: &RenderSpan) -> CssPixelRect {
+pub(crate) fn span_decoration_box(
+    source: &impl PaintRead,
+    fragment: &FragmentRecord,
+    span: &RenderSpan,
+) -> CssPixelRect {
     let mut decoration_box = text_fragment::absolute_rect(source, fragment);
     if span.start_code_unit == 0 && span.end_code_unit == fragment.length_in_code_units {
         return decoration_box;

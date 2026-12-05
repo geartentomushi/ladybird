@@ -937,6 +937,26 @@ impl SvgTextPaintParts {
         self.parts.push((after_child, SvgTextPaintPart::DecorationLines(lines)));
     }
 
+    /// Keeps a place for decoration lines whose path is only known once all the text is laid out, and returns it.
+    fn reserve_decoration_lines(&mut self, after_child: Node) -> usize {
+        self.parts.push((
+            after_child,
+            SvgTextPaintPart::DecorationLines(libgfx_rust::path::Path::new()),
+        ));
+        self.parts.len() - 1
+    }
+
+    fn fill_decoration_lines(&mut self, reserved: usize, lines: libgfx_rust::path::Path) {
+        if let (_, SvgTextPaintPart::DecorationLines(reserved_lines)) = &mut self.parts[reserved] {
+            *reserved_lines = lines;
+        }
+    }
+
+    fn remove_empty_decoration_lines(&mut self) {
+        self.parts
+            .retain(|(_, part)| !matches!(part, SvgTextPaintPart::DecorationLines(lines) if lines.is_empty()));
+    }
+
     /// Whether the parts are just the glyphs of text that comes before every child element, which the element's
     /// path paints as it is.
     fn are_one_path(&self) -> bool {
@@ -2594,6 +2614,12 @@ impl<'pass> SvgFormattingContext<'pass> {
                 style.font_size().to_double() as f32,
             )
         };
+        // https://drafts.csswg.org/css-text-decor-4/#text-decoration-inset-property
+        // NB: The insets move the ends of the lines at the start and end of all the text, so where the element has
+        //     any, its lines are drawn once all of that is laid out, in the places kept for them in the paint order.
+        let has_inset =
+            decoration_lines.is_some() && self.style(text_box).text_reset().text_decoration_inset.data().is_some();
+        let mut deferred_lines: Vec<(usize, std::ops::Range<usize>, bool)> = Vec::new();
         let mut spans: Vec<SvgTextRunSpan> = Vec::new();
         // Text that follows a child element paints after that child, so it's kept apart from the text before it.
         // And an underline or an overline paints before the text it runs along, and a line-through after it.
@@ -2675,13 +2701,23 @@ impl<'pass> SvgFormattingContext<'pass> {
                 });
                 let mut lines_under = libgfx_rust::path::Path::new();
                 let mut lines_over = libgfx_rust::path::Path::new();
-                if let Some(lines) = &decoration_lines {
+                let run_span_range = spans.len()..spans.len() + run_spans.len();
+                if let Some(lines) = &decoration_lines
+                    && !has_inset
+                {
                     for span in &run_spans {
                         lines.add_lines_under_text(span, &mut lines_under);
                         lines.add_lines_over_text(span, &mut lines_over);
                     }
                 }
                 spans.extend(run_spans);
+                if has_inset {
+                    deferred_lines.push((
+                        paint_parts.reserve_decoration_lines(after_child),
+                        run_span_range.clone(),
+                        true,
+                    ));
+                }
                 paint_parts.add_decoration_lines(after_child, lines_under);
                 for run in shaped.runs {
                     if !run.font.is_emoji_font() {
@@ -2717,6 +2753,9 @@ impl<'pass> SvgFormattingContext<'pass> {
                     );
                 }
                 paint_parts.add_decoration_lines(after_child, lines_over);
+                if has_inset {
+                    deferred_lines.push((paint_parts.reserve_decoration_lines(after_child), run_span_range, false));
+                }
 
                 contents.glyph_cells.unite(shaped.glyph_cells);
                 let first_own_cell = contents.character_cells.len();
@@ -2738,17 +2777,84 @@ impl<'pass> SvgFormattingContext<'pass> {
                 let child_spans = std::mem::take(&mut self.last_text_subtree_spans);
                 let mut lines_under = libgfx_rust::path::Path::new();
                 let mut lines_over = libgfx_rust::path::Path::new();
-                if let Some(lines) = decoration_lines {
+                let child_span_range = spans.len()..spans.len() + child_spans.len();
+                if let Some(lines) = decoration_lines
+                    && !has_inset
+                {
                     for span in &child_spans {
                         lines.add_lines_under_text(span, &mut lines_under);
                         lines.add_lines_over_text(span, &mut lines_over);
                     }
                 }
+                if has_inset {
+                    deferred_lines.push((
+                        paint_parts.reserve_decoration_lines(after_child),
+                        child_span_range.clone(),
+                        true,
+                    ));
+                }
                 paint_parts.add_decoration_lines(after_child, lines_under);
                 after_child = child;
                 paint_parts.add_decoration_lines(after_child, lines_over);
+                if has_inset {
+                    deferred_lines.push((
+                        paint_parts.reserve_decoration_lines(after_child),
+                        child_span_range,
+                        false,
+                    ));
+                }
                 spans.extend(child_spans);
             }
+        }
+        if let Some(lines) = &decoration_lines
+            && !deferred_lines.is_empty()
+        {
+            let mut span_starts = Vec::with_capacity(spans.len());
+            let mut text_length = 0.0;
+            for span in &spans {
+                span_starts.push(text_length);
+                text_length += span.advance as f64;
+            }
+            let (start_inset, end_inset) = self
+                .style(text_box)
+                .text_reset()
+                .text_decoration_inset
+                .data()
+                .and_then(|inset| {
+                    crate::painting::record::paint::text_decoration::resolve_text_decoration_inset(
+                        inset,
+                        CssPixels::nearest_value_for(text_length),
+                        font_size,
+                    )
+                })
+                .map_or((0.0, 0.0), |(start, end)| (start.to_double(), end.to_double()));
+            for (reserved, span_range, under_text) in deferred_lines {
+                let mut path = libgfx_rust::path::Path::new();
+                for index in span_range {
+                    let span = spans[index];
+                    let Some((start_trim, end_trim)) = crate::painting::record::paint::text_decoration::inset_line_part(
+                        span_starts[index],
+                        span_starts[index] + span.advance as f64,
+                        text_length,
+                        start_inset,
+                        end_inset,
+                    ) else {
+                        continue;
+                    };
+                    let inset_span = SvgTextRunSpan {
+                        x: span.x + start_trim as f32,
+                        advance: span.advance - (start_trim + end_trim) as f32,
+                        ..span
+                    };
+                    if under_text {
+                        lines.add_lines_under_text(&inset_span, &mut path);
+                    } else {
+                        lines.add_lines_over_text(&inset_span, &mut path);
+                    }
+                }
+                paint_parts.fill_decoration_lines(reserved, path);
+            }
+            paint_parts.remove_empty_decoration_lines();
         }
         self.last_text_subtree_spans = spans;
 
