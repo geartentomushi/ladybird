@@ -582,25 +582,35 @@ impl AbsposEngine<'_> {
     fn position_option_anchor_inset_scroll_origin(
         &self,
         node: Node,
-        anchor: impl FnOnce() -> Option<Node>,
+        mut anchor: Node,
+        resolved: Option<&formatting_context::ResolvedAnchorInsets>,
     ) -> FfiCssPixelPoint {
-        let Some(scrollport) = self.position_option_scrollport else {
+        let (Some(scrollport), Some(resolved)) = (self.position_option_scrollport, resolved) else {
             return FfiCssPixelPoint::default();
         };
+        if anchor.is_invalid() {
+            return FfiCssPixelPoint::default();
+        }
         let mut offset = self.scrollport_offset(node, scrollport);
         let style = self.style(node);
-        if !style.inset_left().contains_anchor_function() || !style.inset_right().contains_anchor_function() {
+        let resolved_style = style.with_resolved_insets(Some(resolved));
+        if !style.inset_left().contains_anchor_function()
+            || !style.inset_right().contains_anchor_function()
+            || resolved_style.inset_left().is_auto()
+            || resolved_style.inset_right().is_auto()
+        {
             offset.x = CssPixels::default();
         }
-        if !style.inset_top().contains_anchor_function() || !style.inset_bottom().contains_anchor_function() {
+        if !style.inset_top().contains_anchor_function()
+            || !style.inset_bottom().contains_anchor_function()
+            || resolved_style.inset_top().is_auto()
+            || resolved_style.inset_bottom().is_auto()
+        {
             offset.y = CssPixels::default();
         }
         if offset == FfiCssPixelPoint::default() {
             return offset;
         }
-        let Some(mut anchor) = anchor() else {
-            return FfiCssPixelPoint::default();
-        };
         while let Some(ancestor) = self.pass.arena().node_containing_block_if_live(anchor) {
             if self.facts(ancestor).is_viewport() && self.facts(anchor).is_fixed_position() {
                 break;
@@ -3408,9 +3418,11 @@ impl<'pass> AbsposEngine<'pass> {
         let anchor_inset_scroll_origin = if inputs.containing_block_info.is_position_area {
             FfiCssPixelPoint::default()
         } else {
-            self.position_option_anchor_inset_scroll_origin(node, || {
-                (!default_scroll_shift.anchor.is_invalid()).then_some(default_scroll_shift.anchor)
-            })
+            self.position_option_anchor_inset_scroll_origin(
+                node,
+                default_scroll_shift.anchor,
+                inputs.resolved_anchor_insets.as_ref(),
+            )
         };
         let (compensates_inline, compensates_block) = self.scroll_compensated_axes(default_scroll_shift);
         let axis_is_contained = |start: style_values::InsetValue<'_>,
@@ -3555,18 +3567,30 @@ impl<'pass> AbsposEngine<'pass> {
                 &containing_block_geometry,
                 child.coordinate_space_box,
             );
+            let resolve_insets = |engine: &AbsposEngine<'_>| {
+                engine.resolve_anchor_insets(
+                    child_box,
+                    child.containing_block(),
+                    &containing_block_geometry,
+                    child.coordinate_space_box,
+                    None,
+                )
+            };
+            let (resolved, default_scroll_shift) = resolve_insets(self);
+            let position_option_scroll_origin = self.position_option_anchor_inset_scroll_origin(
+                child_box,
+                default_scroll_shift.anchor,
+                resolved.as_ref(),
+            );
             let trial = AbsposEngine {
-                position_option_scroll_origin: self
-                    .position_option_anchor_inset_scroll_origin(child_box, || self.default_anchor(child_box)),
+                position_option_scroll_origin,
                 ..*self
             };
-            let (resolved, default_scroll_shift) = trial.resolve_anchor_insets(
-                child_box,
-                child.containing_block(),
-                &containing_block_geometry,
-                child.coordinate_space_box,
-                None,
-            );
+            let (resolved, default_scroll_shift) = if position_option_scroll_origin == FfiCssPixelPoint::default() {
+                (resolved, default_scroll_shift)
+            } else {
+                resolve_insets(&trial)
+            };
             let mut containing_block_info = containing_block_info_override.unwrap_or_else(|| {
                 self.base_containing_block_info(
                     child_box,

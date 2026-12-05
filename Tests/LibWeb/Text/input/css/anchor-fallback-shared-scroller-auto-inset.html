@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<style>
+    #scroller { position: relative; width: 200px; height: 200px; overflow: auto; scrollbar-width: none; }
+    #anchor { anchor-name: --target; height: 20px; margin-top: 230px; }
+    #popup {
+        position: absolute;
+        position-anchor: --target;
+        bottom: anchor(top);
+        left: 0;
+        width: 30px;
+        height: 50px;
+        position-try-fallbacks: --below;
+    }
+    @position-try --below { top: anchor(top); bottom: anchor(--missing top); }
+</style>
+<div id="scroller">
+    <div id="anchor"></div>
+    <div style="height: 400px"></div>
+    <div id="popup"></div>
+</div>
+<script>
+    asyncTest(async done => {
+        const top = box => box.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
+        await animationFrame();
+        println(`initial popup top: ${top(popup)}`);
+        scroller.scrollTop = 210;
+        await animationFrame();
+        await animationFrame();
+        println(`scrolled anchor top: ${top(anchor)}`);
+        println(`popup switches to the fitting option: ${top(popup)}`);
+        done();
+    });
+</script>

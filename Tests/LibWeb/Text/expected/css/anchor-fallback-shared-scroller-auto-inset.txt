@@ -1,0 +1,3 @@
+initial popup top: 180
+scrolled anchor top: 20
+popup switches to the fitting option: 20
