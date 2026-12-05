@@ -174,6 +174,11 @@ Status tags:
 - **Why it existed**: Placement always used the frame-start inset, even when the containing block's inline start was on the opposite side.
 - **Fix**: Anchor normal-aligned overconstrained boxes to the containing block's inline-start inset without changing their CSSOM resolved insets.
 
+### [PR #199](https://github.com/geartentomushi/ladybird/pull/199) — Reserve element gutters in classic scrollbar mode *(Active)*
+- **Issue**: Classic-scrollbar WPTs expected room for scrollbars, but Ladybird used overlay layout in every run.
+- **Why it existed**: Overlay scrollbars do not take layout space, even with `scrollbar-gutter: stable`.
+- **Fix**: Opt WPT into classic scrollbar layout and reserve element gutters for forced scrollbars, actual overflow, and stable gutters. Normal browsing still defaults to overlay layout.
+
 ### [PR #171](https://github.com/geartentomushi/ladybird/pull/171) — Capture the whole viewport in WebDriver screenshots *(Active)*
 - **Issue**: WebDriver screenshots cropped pages whose vertical root started inside the viewport, causing false mismatches in absolute-positioning reftests.
 - **Why it existed**: The screenshot started at the document element's box rather than the viewport origin.

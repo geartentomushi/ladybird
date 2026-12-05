@@ -1,0 +1,49 @@
+<!doctype html>
+<style>
+    .scroller {
+        position: relative;
+        width: 100px;
+        height: 100px;
+        overflow: hidden;
+        scrollbar-gutter: stable;
+    }
+    .child { width: 100%; height: 100%; }
+</style>
+<script src="../include.js"></script>
+<div id="ltr" class="scroller"><div class="child"></div></div>
+<div id="rtl" dir="rtl" class="scroller"><div class="child"></div></div>
+<div id="both" class="scroller" style="scrollbar-gutter: stable both-edges"><div class="child"></div></div>
+<div id="vertical" class="scroller" style="writing-mode: vertical-rl"><div class="child"></div></div>
+<div id="scroll" class="scroller" style="overflow-y: scroll; scrollbar-gutter: auto"><div class="child"></div></div>
+<div id="clip" class="scroller" style="overflow: clip"><div class="child"></div></div>
+<div id="abspos" class="scroller" dir="rtl"><div class="child" style="position: absolute; left: 0; top: 0"></div></div>
+<div style="position: relative">
+    <div id="shrink-to-fit" style="position: absolute">
+        <div id="auto" style="height: 10px; overflow: auto"><div style="width: 20px; height: 11px"></div></div>
+    </div>
+</div>
+<script>
+    test(() => {
+        const gutter = 100 - document.getElementById("ltr").firstElementChild.offsetWidth;
+        const expectClassic = new URLSearchParams(location.search).has("classic");
+        println(`mode: ${gutter === (expectClassic ? 15 : 0)}`);
+        for (const [id, left, top, width, height] of [
+            ["ltr", 0, 0, 100 - gutter, 100],
+            ["rtl", gutter, 0, 100 - gutter, 100],
+            ["both", gutter, 0, 100 - 2 * gutter, 100],
+            ["vertical", 0, 0, 100, 100 - gutter],
+            ["scroll", 0, 0, 100 - gutter, 100],
+            ["clip", 0, 0, 100, 100],
+            ["abspos", gutter, 0, 100 - gutter, 100],
+        ]) {
+            const box = document.getElementById(id);
+            const child = box.firstElementChild;
+            println(`${box.id}: ${child.offsetLeft === left && child.offsetTop === top
+                && child.offsetWidth === width && child.offsetHeight === height
+                && box.clientWidth === width && box.clientHeight === height
+                && getComputedStyle(box).paddingLeft === "0px"}`);
+        }
+        println("auto overflow: " + (document.getElementById("auto").clientWidth === 20
+            && document.getElementById("shrink-to-fit").offsetWidth === 20 + gutter));
+    });
+</script>

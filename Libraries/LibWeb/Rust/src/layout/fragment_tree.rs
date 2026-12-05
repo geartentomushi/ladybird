@@ -42,6 +42,7 @@ pub(crate) struct BoxSides {
     pub(crate) content_size: FfiCssPixelSize,
     pub(crate) border: geometry::Sides,
     pub(crate) padding: geometry::Sides,
+    pub(crate) scrollbar_gutters: geometry::Sides,
     pub(crate) collapsing: CollapsingBorders,
 }
 
@@ -63,7 +64,17 @@ impl BoxSides {
             content_size,
             border: self.border.in_frame(from, to),
             padding: self.padding.in_frame(from, to),
+            scrollbar_gutters: self.scrollbar_gutters.in_frame(from, to),
             collapsing: self.collapsing,
+        }
+    }
+
+    pub(crate) fn padding_without_gutters(&self) -> geometry::Sides {
+        geometry::Sides {
+            top: self.padding.top - self.scrollbar_gutters.top,
+            right: self.padding.right - self.scrollbar_gutters.right,
+            bottom: self.padding.bottom - self.scrollbar_gutters.bottom,
+            left: self.padding.left - self.scrollbar_gutters.left,
         }
     }
 
@@ -1374,9 +1385,21 @@ pub(crate) struct FragmentGeometry {
 
 impl FragmentGeometry {
     /// Whether `fragment` shows the box as these cells, which `frame` holds, and lines do.
-    pub(crate) fn shows_box_of_fragment(&self, fragment: &Fragment, frame: geometry::Frame) -> bool {
-        fragment.sides == self.cells.box_sides().in_frame(frame, geometry::Frame::PHYSICAL)
+    pub(crate) fn shows_box_of_fragment(&self, fragment: &Fragment, pass: &LayoutPass<'_>) -> bool {
+        fragment.sides == self.box_sides(pass, fragment.node)
             && same_allocation(self.line_data.as_ref(), fragment.line_data.as_ref())
+    }
+
+    fn box_sides(&self, pass: &LayoutPass<'_>, node: NodeSlotId) -> BoxSides {
+        let mut sides = self.cells.box_sides().in_frame(pass.frame, geometry::Frame::PHYSICAL);
+        let thickness = pass.arena().classic_scrollbar_thickness;
+        if thickness != CssPixels::default() {
+            let (row, style) = pass.row_and_style(node);
+            if let Some(style) = style {
+                sides.scrollbar_gutters = style_values::classic_scrollbar_gutters(pass.arena(), node, style, row);
+            }
+        }
+        sides
     }
 }
 
@@ -1497,9 +1520,9 @@ fn snapshot_fragment(
     payload: PendingPayload,
     awaits_containing_block_size: bool,
 ) -> std::sync::Arc<Fragment> {
-    let FragmentGeometry { cells, line_data } = geometry;
+    let sides = geometry.box_sides(pass, node);
+    let FragmentGeometry { line_data, .. } = geometry;
     let PendingPayload { payload, line_clamp } = payload;
-    let sides = cells.box_sides().in_frame(pass.frame, geometry::Frame::PHYSICAL);
     let mut children = place_links_awaiting_size_of(pass, node, sides.content_size, children);
     if line_clamp.has_line_clamp_point && !breaks.continues_in_next {
         line_clamp_edge::clip_floats_at_block_end_content_edge(
@@ -1629,7 +1652,7 @@ fn fragment_of_placed_box(
     };
     let shows_box_as_placed = children.is_empty()
         && contents_shift == FfiCssPixelPoint::default()
-        && geometry.shows_box_of_fragment(&arrived, pass.frame)
+        && geometry.shows_box_of_fragment(&arrived, pass)
         && arrived.breaks == breaks;
     if shows_box_as_placed {
         return arrived;

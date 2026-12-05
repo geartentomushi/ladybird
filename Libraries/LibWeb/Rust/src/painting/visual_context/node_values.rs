@@ -691,7 +691,7 @@ fn svg_filter_target(
 /// Where a box clips along one axis, as start and end coordinates, or `None` where it doesn't clip along it.
 type ClipExtent = Option<(CssPixels, CssPixels)>;
 
-/// The axes along which `node` clips what overflows it, as its padding box's extent along each: Only "overflow: clip"
+/// The axes along which `node` clips what overflows it, as its scrollport's extent along each: Only "overflow: clip"
 /// can clip one axis alone.
 fn overflow_clip_extents(layout_arena: &impl PaintRead, node: NodeSlotId) -> (ClipExtent, ClipExtent) {
     use crate::css::css_enums::overflow;
@@ -703,10 +703,10 @@ fn overflow_clip_extents(layout_arena: &impl PaintRead, node: NodeSlotId) -> (Cl
     if !clips_x && !clips_y {
         return (None, None);
     }
-    let padding_box = paintable_geometry::absolute_padding_box_rect(layout_arena, node);
+    let scrollport = paintable_geometry::absolute_scrollport_rect(layout_arena, node);
     (
-        clips_x.then_some((padding_box.x, padding_box.x + padding_box.width)),
-        clips_y.then_some((padding_box.y, padding_box.y + padding_box.height)),
+        clips_x.then_some((scrollport.x, scrollport.right())),
+        clips_y.then_some((scrollport.y, scrollport.bottom())),
     )
 }
 
@@ -1209,18 +1209,18 @@ pub(crate) fn overflow_clip_ranges(layout_arena: &impl PaintRead, slot: NodeSlot
         return None;
     }
 
-    let padding_box = paintable_geometry::absolute_padding_box_rect(layout_arena, slot);
+    let scrollport = paintable_geometry::absolute_scrollport_rect(layout_arena, slot);
     let overflow_clip_edge = overflow_clip_edge_rect(style, layout_arena, slot);
     Some(OverflowClipRanges {
         horizontal: match overflow_x {
             overflow::VISIBLE => None,
             overflow::CLIP => Some((overflow_clip_edge.x, overflow_clip_edge.x + overflow_clip_edge.width)),
-            _ => Some((padding_box.x, padding_box.x + padding_box.width)),
+            _ => Some((scrollport.x, scrollport.right())),
         },
         vertical: match overflow_y {
             overflow::VISIBLE => None,
             overflow::CLIP => Some((overflow_clip_edge.y, overflow_clip_edge.y + overflow_clip_edge.height)),
-            _ => Some((padding_box.y, padding_box.y + padding_box.height)),
+            _ => Some((scrollport.y, scrollport.bottom())),
         },
     })
 }

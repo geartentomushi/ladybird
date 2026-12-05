@@ -4696,6 +4696,11 @@ impl<'pass, 'container> SizingContext<'pass, 'container> {
                 metrics.padding_right(),
             );
         }
+        let gutters = style.scrollbar_gutters();
+        let gutter = gutters.left + gutters.right;
+        if gutter != CssPixels::default() {
+            return (value - gutter).max(CssPixels::default());
+        }
         value
     }
 
@@ -4813,6 +4818,11 @@ impl<'pass, 'container> SizingContext<'pass, 'container> {
                 style.border_bottom_width(),
                 metrics.padding_bottom(),
             );
+        }
+        let gutters = style.scrollbar_gutters();
+        let gutter = gutters.top + gutters.bottom;
+        if gutter != CssPixels::default() {
+            return (value - gutter).max(CssPixels::default());
         }
         value
     }

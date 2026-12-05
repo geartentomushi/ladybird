@@ -57,6 +57,36 @@ pub(crate) fn committed_padding(arena: &impl GeometryRead, slot: NodeSlotId) -> 
     })
 }
 
+pub(crate) fn committed_scrollbar_gutters(arena: &impl GeometryRead, slot: NodeSlotId) -> FfiPixelBox {
+    arena.with_committed_fragment_link(slot, |link| {
+        link.map_or_else(FfiPixelBox::default, |link| {
+            link.fragment.sides.scrollbar_gutters.into()
+        })
+    })
+}
+
+pub(crate) fn first_fragment_scrollport_rect(arena: &impl GeometryRead, slot: NodeSlotId) -> CssPixelRect {
+    let gutters = committed_scrollbar_gutters(arena, slot);
+    first_fragment_padding_box_rect(arena, slot).shrunken(gutters.top, gutters.right, gutters.bottom, gutters.left)
+}
+
+pub(crate) fn absolute_scrollport_rect(arena: &impl GeometryRead, slot: NodeSlotId) -> CssPixelRect {
+    let mut rect = first_fragment_scrollport_rect(arena, slot);
+    if node_painting::is_fragmented_inline(arena, slot) {
+        return rect;
+    }
+    for (index, fragment) in arena.committed_side_data(slot).box_fragments().iter().enumerate() {
+        let gutters = fragment.link.fragment.sides.scrollbar_gutters;
+        rect.unite(absolute_fragment_padding_box_rect(arena, slot, index + 1).shrunken(
+            gutters.top,
+            gutters.right,
+            gutters.bottom,
+            gutters.left,
+        ));
+    }
+    rect
+}
+
 pub(crate) fn committed_inset(arena: &impl GeometryRead, slot: NodeSlotId) -> FfiPixelBox {
     arena.with_committed_fragment_link(slot, |link| {
         link.map_or_else(FfiPixelBox::default, |link| link.placement.insets().into())
@@ -730,15 +760,19 @@ pub(crate) fn scrollable_overflow_rect(arena: &impl GeometryRead, slot: NodeSlot
     let first = arena.with_committed_fragment_link(slot, |link| {
         link.map(|link| link.fragment.scrollable_overflow.rect_relative_to_padding_box)
     })?;
-    let mut rect = first.translated_by(first_fragment_padding_box_rect(arena, slot).location());
+    let gutters = committed_scrollbar_gutters(arena, slot);
+    let origin = first_fragment_padding_box_rect(arena, slot).location();
+    let mut rect = first.translated(origin.x + gutters.left, origin.y + gutters.top);
     for (index, fragment) in arena.committed_side_data(slot).box_fragments().iter().enumerate() {
+        let origin = absolute_fragment_padding_box_rect(arena, slot, index + 1).location();
+        let gutters = fragment.link.fragment.sides.scrollbar_gutters;
         rect.unite(
             fragment
                 .link
                 .fragment
                 .scrollable_overflow
                 .rect_relative_to_padding_box
-                .translated_by(absolute_fragment_padding_box_rect(arena, slot, index + 1).location()),
+                .translated(origin.x + gutters.left, origin.y + gutters.top),
         );
     }
     Some(rect)

@@ -95,6 +95,13 @@ CSSPixelRect absolute_padding_box_rect(Layout::Node const& node)
     return rect;
 }
 
+CSSPixelRect first_fragment_scrollport_rect(Layout::Node const& node)
+{
+    CSSPixelRect rect;
+    Layout::RustFFI::layout_script_paintable_scrollport_rect(node.document_host(), committed_row_slot(node), &rect);
+    return rect;
+}
+
 CSSPixelRect absolute_border_box_rect(Layout::Node const& node)
 {
     CSSPixelRect rect;

@@ -996,12 +996,13 @@ impl<'pass> NodeFacts<'pass> {
     }
 
     pub(super) fn style(&self) -> StyleValues<'pass> {
-        StyleValues::new(
+        StyleValues::for_layout_box(
+            &self.pass,
+            self.node,
+            self.data(),
             self.style
                 .expect("styled node must publish its style container before layout"),
         )
-        .for_kind(self.data().kind.get())
-        .in_frame(self.pass.frame)
     }
 
     pub(super) fn computed_values_view_if_styled(&self) -> Option<ComputedValuesView<'pass>> {

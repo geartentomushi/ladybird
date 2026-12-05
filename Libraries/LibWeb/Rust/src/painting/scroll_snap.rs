@@ -206,7 +206,7 @@ pub(crate) fn snap_container_geometry(
         return None;
     }
     paintable_geometry::scrollable_overflow_rect(arena, snap_container)?;
-    let scrollport = paintable_geometry::absolute_padding_box_rect(arena, snap_container);
+    let scrollport = paintable_geometry::absolute_scrollport_rect(arena, snap_container);
     Some(FfiSnapContainerGeometry {
         snapport: shrink_by_scroll_padding(scrollport, &style.misc_interaction().scroll_padding).into(),
         min_scroll_offset: minimum_scroll_offset(arena, snap_container).into(),
@@ -227,7 +227,7 @@ pub(crate) fn for_each_snap_area(
         return;
     };
     let snapport = shrink_by_scroll_padding(
-        paintable_geometry::absolute_padding_box_rect(arena, snap_container),
+        paintable_geometry::absolute_scrollport_rect(arena, snap_container),
         &container_style.misc_interaction().scroll_padding,
     );
     let container_writing_mode = WritingModeFacts::of(container_style);

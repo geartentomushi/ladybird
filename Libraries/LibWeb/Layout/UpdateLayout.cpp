@@ -25,13 +25,26 @@
 #include <LibWeb/HTML/HTMLObjectElement.h>
 #include <LibWeb/HTML/HTMLTextAreaElement.h>
 #include <LibWeb/HTML/LocalNavigable.h>
+#include <LibWeb/Layout/LayoutRustBridge.h>
 #include <LibWeb/Layout/LayoutRustFFI.h>
 #include <LibWeb/Layout/Node.h>
 #include <LibWeb/Layout/NodeArena.h>
 #include <LibWeb/Layout/TreeBuilder.h>
 #include <LibWeb/Layout/Viewport.h>
 #include <LibWeb/Page/Page.h>
+#include <LibWeb/Painting/ChromeMetrics.h>
 #include <LibWeb/Painting/DocumentPaintState.h>
+
+namespace Web::Layout {
+
+static bool g_classic_scrollbars_enabled = false;
+
+void set_classic_scrollbars_enabled(bool enabled)
+{
+    g_classic_scrollbars_enabled = enabled;
+}
+
+}
 
 namespace Web::DOM {
 
@@ -89,6 +102,7 @@ Layout::RustFFI::FfiLayoutUpdateHostCallbacks Document::layout_update_host_callb
                 .suppresses_viewport_scrolling = document_is_active && navigable->container_suppresses_viewport_scrolling(),
                 .viewport_inline_size_raw = viewport_rect.width().raw_value(),
                 .viewport_block_size_raw = viewport_rect.height().raw_value(),
+                .classic_scrollbar_thickness = Layout::g_classic_scrollbars_enabled ? document.page().chrome_metrics().scroll_gutter_thickness : CSSPixels {},
                 .document_style_node = document.style_node_id().value(),
                 .focused_editable_style_node = focused_editable_style_node,
                 .has_stale_list_item_counters = !document.m_list_owners_with_stale_item_counters.is_empty(),

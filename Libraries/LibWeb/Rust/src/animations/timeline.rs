@@ -21,7 +21,7 @@ use crate::layout::LayoutNodeArena;
 use crate::layout::node_data::NodeSlotId;
 use crate::painting::paint_read::{GeometryRead, PaintRow};
 use crate::painting::paintable_geometry::{
-    first_fragment_border_box_rect, first_fragment_padding_box_rect, has_scrollable_overflow, scrollable_overflow_rect,
+    first_fragment_border_box_rect, first_fragment_scrollport_rect, has_scrollable_overflow, scrollable_overflow_rect,
     unbroken_content_size,
 };
 use std::cell::{Cell, Ref, RefCell, RefMut};
@@ -232,7 +232,7 @@ impl ScrollerMetrics {
         }
         let scrollable_overflow_rect = scrollable_overflow_rect(arena, scroller)?;
         let content_size = unbroken_content_size(arena, scroller);
-        let scrollport = first_fragment_padding_box_rect(arena, scroller);
+        let scrollport = first_fragment_scrollport_rect(arena, scroller);
         // NB: Only a view progress timeline measures its subject against the scroll padding, so a scroll progress
         //     timeline does not resolve it on every update.
         let snapport = if with_scroll_padding {

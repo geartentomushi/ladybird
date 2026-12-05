@@ -507,6 +507,20 @@ pub extern "C" fn layout_script_paintable_absolute_padding_box_rect(
     });
 }
 
+#[unsafe(no_mangle)]
+pub extern "C" fn layout_script_paintable_scrollport_rect(
+    host: &DocumentHost,
+    slot: NodeSlotId,
+    out: &mut FfiCssPixelRect,
+) {
+    *out = read_rows(host, |arena| {
+        if !arena.paintable_row_is_populated(slot) {
+            return FfiCssPixelRect::default();
+        }
+        crate::painting::paintable_geometry::first_fragment_scrollport_rect(arena, slot).into()
+    });
+}
+
 /// Whether the box or one of its ancestors is sticky positioned, which moves the box by an offset that depends on the
 /// scroll position.
 #[unsafe(no_mangle)]
@@ -637,9 +651,15 @@ pub extern "C" fn layout_script_paintable_box_model(
             return FfiBoxModelMetrics::default();
         }
         let (margin, padding, border) = crate::painting::paintable_geometry::unbroken_box_model(arena, slot);
+        let gutters = crate::painting::paintable_geometry::committed_scrollbar_gutters(arena, slot);
         FfiBoxModelMetrics {
             margin,
-            padding,
+            padding: crate::painting::paintable_data::FfiPixelBox {
+                top: padding.top - gutters.top,
+                right: padding.right - gutters.right,
+                bottom: padding.bottom - gutters.bottom,
+                left: padding.left - gutters.left,
+            },
             border,
             inset: crate::painting::paintable_geometry::committed_inset(arena, slot),
         }

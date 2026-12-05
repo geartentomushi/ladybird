@@ -210,7 +210,7 @@ pub(crate) fn wheel_scrollable_axes(arena: &impl PaintRead, slot: NodeSlotId) ->
     let Some(scrollable_overflow) = paintable_geometry::scrollable_overflow_rect(arena, slot) else {
         return PhysicalAxes::default();
     };
-    let scrollport = paintable_geometry::absolute_padding_box_rect(arena, slot);
+    let scrollport = paintable_geometry::absolute_scrollport_rect(arena, slot);
     axes.horizontal &= scrollable_overflow.width > scrollport.width;
     axes.vertical &= scrollable_overflow.height > scrollport.height;
     axes
@@ -218,7 +218,7 @@ pub(crate) fn wheel_scrollable_axes(arena: &impl PaintRead, slot: NodeSlotId) ->
 
 pub(crate) fn scroll_offset_bounds(arena: &impl PaintRead, slot: NodeSlotId) -> Option<(CssPixelPoint, CssPixelPoint)> {
     let overflow = paintable_geometry::scrollable_overflow_rect(arena, slot)?;
-    let scrollport = paintable_geometry::absolute_padding_box_rect(arena, slot);
+    let scrollport = paintable_geometry::absolute_scrollport_rect(arena, slot);
     let zero = CssPixels::from_raw(0);
     let minimum = CssPixelPoint::new(
         (overflow.left() - scrollport.left()).min(zero),
@@ -357,6 +357,35 @@ impl<'a, Arena: PaintRead> ChromeGeometry<'a, Arena> {
         };
         let zero = CssPixels::from_raw(0);
         let mut rect = paintable_geometry::absolute_padding_box_rect(self.arena, slot);
+        let gutters = paintable_geometry::committed_scrollbar_gutters(self.arena, slot);
+        let frame = crate::layout::geometry::Frame::of(style.writing_mode());
+        let rtl = style.direction() == css_enums::direction::RTL;
+        if match direction {
+            ScrollDirection::Horizontal => gutters.top != zero || gutters.bottom != zero,
+            ScrollDirection::Vertical => gutters.left != zero || gutters.right != zero,
+        } {
+            match direction {
+                ScrollDirection::Horizontal => {
+                    rect.x += gutters.left;
+                    rect.width -= gutters.left + gutters.right;
+                    let on_top =
+                        gutters.top != zero && (gutters.bottom == zero || frame.horizontal_axis_is_reversed() != rtl);
+                    if !on_top {
+                        rect.y = rect.bottom() - rect_thickness;
+                    }
+                    rect.height = rect_thickness;
+                }
+                ScrollDirection::Vertical => {
+                    rect.y += gutters.top;
+                    rect.height -= gutters.top + gutters.bottom;
+                    if !mirrored {
+                        rect.x = rect.right() - rect_thickness;
+                    }
+                    rect.width = rect_thickness;
+                }
+            }
+            return Some(rect);
+        }
         match direction {
             ScrollDirection::Horizontal => {
                 if !adjusting_for_resizer && axes.vertical {
@@ -428,7 +457,7 @@ impl<'a, Arena: PaintRead> ChromeGeometry<'a, Arena> {
             (metrics.scroll_thumb_thickness_thin, metrics.scroll_thumb_padding_thin)
         };
         let usable_length = (primary_size(scrollbar_rect, direction) - thumb_margin * 2).max(CssPixels::from_raw(0));
-        let scrollport_size = primary_size(paintable_geometry::absolute_padding_box_rect(arena, slot), direction);
+        let scrollport_size = primary_size(paintable_geometry::absolute_scrollport_rect(arena, slot), direction);
         let min_thumb_length = usable_length.min(metrics.scroll_thumb_min_length);
         let thumb_length = usable_length
             .mul_by_fraction(CssPixelFraction::ratio_of(scrollport_size, overflow_length))

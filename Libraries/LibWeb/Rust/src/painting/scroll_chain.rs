@@ -8,7 +8,7 @@ use crate::css::css_enums::writing_mode;
 use crate::css::css_pixels::{CssPixelPoint, CssPixelRect, CssPixels};
 use crate::layout::node_data::{NodeFlag, NodeKind, NodeSlotId};
 use crate::layout::query::inline_cursor::{CaretPosition, InlineCursor};
-use crate::painting::paintable_geometry::{absolute_padding_box_rect, has_scrollable_overflow};
+use crate::painting::paintable_geometry::{absolute_scrollport_rect, has_scrollable_overflow};
 use crate::painting::paintable_rows::PaintableRowsRead;
 use crate::painting::{chrome_geometry, scroll_snap, style_queries};
 
@@ -105,7 +105,7 @@ pub(crate) fn scroll_target_for_text_position(
         }
         container = containing_block;
     }
-    let snapport = scroll_snap::scroll_snapport_rect(arena, container, absolute_padding_box_rect(arena, container));
+    let snapport = scroll_snap::scroll_snapport_rect(arena, container, absolute_scrollport_rect(arena, container));
     let current_offset = arena.row_scroll_offset(container);
     if !scroll_block_axis {
         if horizontal {

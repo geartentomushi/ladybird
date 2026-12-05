@@ -764,7 +764,17 @@ impl<'pass> AbsposEngine<'pass> {
         };
         let content_origin_in_entry_space =
             self.origin_of_containing_block_in_entry_space(containing_block, entry.coordinate_space_box);
-        ContainingBlockGeometry::from_box_metrics(&containing_block_cells, content_origin_in_entry_space)
+        let mut geometry =
+            ContainingBlockGeometry::from_box_metrics(&containing_block_cells, content_origin_in_entry_space);
+        let (row, style) = self.pass.row_and_style(containing_block);
+        if let Some(style) = style {
+            let gutters = StyleValues::for_layout_box(&self.pass, containing_block, row, style).scrollbar_gutters();
+            geometry.padding_left -= gutters.left;
+            geometry.padding_right -= gutters.right;
+            geometry.padding_top -= gutters.top;
+            geometry.padding_bottom -= gutters.bottom;
+        }
+        geometry
     }
 
     fn origin_of_containing_block_in_entry_space(&self, containing_block: Node, entry_space: Node) -> FfiCssPixelPoint {

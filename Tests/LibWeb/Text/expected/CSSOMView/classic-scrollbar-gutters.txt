@@ -1,0 +1,9 @@
+mode: true
+ltr: true
+rtl: true
+both: true
+vertical: true
+scroll: true
+clip: true
+abspos: true
+auto overflow: true
