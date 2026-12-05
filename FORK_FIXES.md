@@ -140,7 +140,7 @@ Status tags:
 - **Why it existed**: The interception path accepted only requests without a body, because the worker runs on another thread and cannot use the page's stream.
 - **Fix**: Requests with a reusable body source now reach the worker with a readable body made from those bytes. The original body remains available when the request falls back to the network.
 
-### Give service workers readable POST bodies from dedicated workers *(Active; PR pending)*
+### [PR #151](https://github.com/geartentomushi/ladybird/pull/151) — Give service workers readable POST bodies from dedicated workers *(Active)*
 - **Issue**: A controlled dedicated worker's subresource requests with a body skipped its service worker.
 - **Why it existed**: The dedicated worker could hand only requests without a body to its owner, which knows the service worker.
 - **Fix**: The handoff now accepts requests with a reusable body source, so the service worker can read those bytes and network fallback can still send them.
