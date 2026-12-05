@@ -289,7 +289,7 @@ Status tags:
 - **Why it existed**: Chunking relied on the default Unicode boundaries, which can keep consecutive separators together.
 - **Fix**: Add soft wrap opportunities after breakable Unicode space separators, including across inline boundaries. Keep their advances and preserve the rules for non-breaking separators.
 
-### Compare WPT shape-outside curves without font antialiasing *(Active; PR pending)*
+### [PR #174](https://github.com/geartentomushi/ladybird/pull/174) — Compare WPT shape-outside curves without font antialiasing *(Active)*
 - **Issue**: Two WPTs comparing near-equivalent float contours exceeded their pixel budget on antialiased glyph edges.
 - **Fix**: Run WPT with monochrome glyph rendering, as Chrome's WPT runner does. Normal browsing retains antialiasing, and layout still uses the exact authored contours.
 - **Nightly impact**: Fork nightly WPT shards use `Meta/WPT.sh`, so their expected results shift once when the new rasterization mode becomes the nightly baseline.
