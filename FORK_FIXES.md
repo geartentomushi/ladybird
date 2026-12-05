@@ -590,7 +590,7 @@ Status tags:
 - **Why it existed**: The parser accepted only explicit sides.
 - **Fix**: Accept `auto` by itself and preserve it in computed style. Used placement still depends on emphasis mark rendering.
 
-### Support `text-emphasis-style` in CSSOM *(Active; PR pending)*
+### Support `text-emphasis-style` in CSSOM *(Active; [PR #163](https://github.com/geartentomushi/ladybird/pull/163))*
 - **Issue**: Style declarations and computed-style queries did not recognize `text-emphasis-style`.
 - **Why it existed**: Ladybird recognized the mark position but not the mark shape, fill, or string.
 - **Fix**: Parse and inherit the mark style and compute the default shape from the writing mode. This does not paint marks.
