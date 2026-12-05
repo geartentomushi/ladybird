@@ -4370,7 +4370,8 @@ pub(crate) unsafe fn drive_property_computation(
                     };
                     NativeValue::StyleValue(border_spacing_pair(single))
                 }
-                (None, prop::TEXT_DECORATION_INSET) => {
+                // NB: Recursive simplification already applied zoom to an externally absolutized value.
+                (None, prop::TEXT_DECORATION_INSET) if externally_absolutized.is_none() => {
                     let resolution_context = length_resolution_context
                         .expect("text-decoration-inset must compute with a resolution context");
                     match absolutize_for_rule(value_data, resolution_context, current_effective_color_scheme, results) {
