@@ -1917,6 +1917,11 @@ impl<'pass> BlockFormattingContext<'pass> {
     pub(crate) fn has_line_clamp(&self) -> bool {
         self.is_line_clamp_container
     }
+
+    pub(super) fn measures_automatic_line_clamp(&self) -> bool {
+        self.automatic_line_clamp_block_size.get().is_some()
+    }
+
     pub(super) fn remaining_explicit_clamp_lines(&self) -> Option<usize> {
         if self.line_clamp_point_found.get() || self.style(self.run.box_).max_lines() == 0 {
             return None;

@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<link rel="stylesheet" href="../../../Ref/input/wpt-import/fonts/ahem.css">
+<style>
+    #target {
+        font: 20px/40px Ahem;
+        line-clamp: auto;
+        max-height: 30px;
+        text-box: trim-start cap alphabetic;
+    }
+</style>
+<div id="target"><span>A</span><br>B</div>
+<script src="../include.js"></script>
+<script>
+    asyncTest(async done => {
+        await document.fonts.ready;
+        println(target.getBoundingClientRect().height);
+        println(document.elementFromPoint(9, 9).localName);
+        done();
+    });
+</script>
