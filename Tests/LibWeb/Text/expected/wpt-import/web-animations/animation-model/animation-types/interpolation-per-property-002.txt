@@ -1,8 +1,8 @@
 Harness status: OK
 
-Found 445 tests
+Found 452 tests
 
-435 Pass
+442 Pass
 10 Fail
 Pass	Setup
 Pass	isolation (type: discrete) has testInterpolation function
@@ -334,6 +334,13 @@ Pass	text-decoration-style (type: discrete) has testInterpolation function
 Pass	text-decoration-style uses discrete animation when animating between "solid" and "dotted" with linear easing
 Pass	text-decoration-style uses discrete animation when animating between "solid" and "dotted" with effect easing
 Pass	text-decoration-style uses discrete animation when animating between "solid" and "dotted" with keyframe easing
+Pass	text-emphasis-color (type: color) has testInterpolation function
+Pass	text-emphasis-color supports animating as color of rgb()
+Pass	text-emphasis-color supports animating as color of #RGB
+Pass	text-emphasis-color supports animating as color of hsl()
+Pass	text-emphasis-color supports animating as color of #RGBa
+Pass	text-emphasis-color supports animating as color of rgba()
+Pass	text-emphasis-color supports animating as color of hsla()
 Pass	text-emphasis-position (type: discrete) has testInterpolation function
 Pass	text-emphasis-position uses discrete animation when animating between "over" and "under left" with linear easing
 Pass	text-emphasis-position uses discrete animation when animating between "over" and "under left" with effect easing

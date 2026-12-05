@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<style>
+    #sample::first-letter, #sample::first-line, input::placeholder {
+        text-emphasis: red open triangle;
+    }
+</style>
+<div id="parent"><span id="child"></span></div>
+<p id="sample">Sample text</p>
+<input id="example" placeholder="Sample text">
+<script>
+test(() => {
+    const parentElement = document.getElementById("parent");
+    const child = document.getElementById("child");
+    const style = parentElement.style;
+    style.color = "blue";
+    style.textEmphasisPosition = "under left";
+    const computed = getComputedStyle(parentElement);
+    for (const value of ["red circle open", "dot", "black", '"*"']) {
+        style.textEmphasis = value;
+        println(`${value}: specified=${style.textEmphasis}; computed=${computed.textEmphasis}`);
+    }
+    println(`position: ${computed.textEmphasisPosition}`);
+    println(`color function with fill and shape: ${CSS.supports("text-emphasis", "rgb(255 0 0) open circle")}`);
+    for (const invalid of ["red blue", "none dot", "open filled red", "rgb(255 0 0) open circle red"])
+        println(`${invalid}: ${CSS.supports("text-emphasis", invalid)}`);
+
+    child.style.color = "green";
+    const childComputed = getComputedStyle(child);
+    println(`inherited currentcolor: ${childComputed.textEmphasisColor}`);
+    style.textEmphasisColor = "red";
+    println(`inherited red: ${childComputed.textEmphasisColor}`);
+
+    style.textEmphasisColor = "currentcolor";
+    parentElement.getBoundingClientRect();
+    style.display = "contents";
+    style.color = "green";
+    println(`currentcolor after box-type change: ${computed.textEmphasisColor}`);
+
+    const sample = document.getElementById("sample");
+    const example = document.getElementById("example");
+    for (const [element, pseudo] of [[sample, "::first-letter"], [sample, "::first-line"], [example, "::placeholder"]])
+        println(`${pseudo}: ${getComputedStyle(element, pseudo).textEmphasis}`);
+});
+</script>
