@@ -101,7 +101,7 @@ impl AnchorSnapshot {
             || !style_queries::is_scroll_container(rows, scroller)
             || arena.row_scroll_offset(scroller) != self.offset
             || !belongs_to_scroller(rows, scroller, anchor)
-            || has_suppression_trigger(arena, rows, scroller, anchor)
+            || has_suppression_trigger(arena, rows, self.scroller, scroller, anchor)
         {
             return None;
         }
@@ -138,14 +138,17 @@ pub(crate) fn is_suppression_style_change(old: ComputedValuesView<'_>, new: Comp
 fn has_suppression_trigger(
     arena: &LayoutNodeArena,
     rows: &impl PaintRead,
+    scroller_identity: Scroller,
     scroller: NodeSlotId,
     anchor: NodeSlotId,
 ) -> bool {
-    if arena
-        .scroll_anchor_out_of_flow_changes
-        .iter()
-        .any(|&row| row != scroller && rows.is_inclusive_ancestor_of(scroller, row))
-    {
+    if match scroller_identity {
+        Scroller::Viewport => !arena.scroll_anchor_out_of_flow_changes.is_empty(),
+        Scroller::Element(scroller) => arena.scroll_anchor_out_of_flow_changes.iter().any(|&element| {
+            std::iter::successors(arena.flat_tree_parent(element), |&node| arena.flat_tree_parent(node))
+                .any(|node| node == scroller)
+        }),
+    } {
         return true;
     }
     let mut node = anchor;

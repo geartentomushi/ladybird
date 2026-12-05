@@ -1347,7 +1347,7 @@ pub(crate) struct LayoutNodeArena {
     /// https://drafts.csswg.org/css-anchor-position-1/#last-successful-position-option
     last_successful_position_options: CowMap<NodeSlotId, super::abspos_inputs::PositionOptionChoice>,
     pub(crate) scroll_anchor_style_changes: CowSet<StyleNodeID>,
-    pub(crate) scroll_anchor_out_of_flow_changes: CowSet<NodeSlotId>,
+    pub(crate) scroll_anchor_out_of_flow_changes: CowSet<StyleNodeID>,
     pub(crate) pending_scroll_anchors: Vec<crate::painting::scroll_anchor::AnchorSnapshot>,
     /// The style record and custom property environment of the element containing the letter, as each
     /// `::first-letter` box's style was last derived from them.
@@ -2810,15 +2810,7 @@ impl LayoutNodeArena {
             self.scroll_anchor_style_changes.insert(node);
         }
         if old.is_absolutely_positioned() != new.is_absolutely_positioned() {
-            let mut ancestor = Some(node);
-            while let Some(element) = ancestor {
-                let row = self.bound_row(element);
-                if !row.is_invalid() {
-                    self.scroll_anchor_out_of_flow_changes.insert(row);
-                    break;
-                }
-                ancestor = self.with_style_store(|engine| engine.dom_parent(element));
-            }
+            self.scroll_anchor_out_of_flow_changes.insert(node);
         }
     }
 
