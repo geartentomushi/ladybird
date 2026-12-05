@@ -321,8 +321,11 @@ void WorkerAgentParent::claim_service_worker_clients(WorkerAgentOwnerToken owner
         if (client.discarded() || !client.execution_ready || StorageAPI::obtain_a_storage_key(client) != key || !is_secure_context(client))
             return;
         auto& global = client.global_object();
-        if (auto* window = window_from_global_object(global); window && !window->associated_document().is_fully_active())
-            return;
+        if (auto* window = window_from_global_object(global)) {
+            auto const& document = window->associated_document();
+            if (!document.is_fully_active() || !document.may_be_controlled_by_service_worker())
+                return;
+        }
         if (Bindings::service_worker_global_scope_from_global_object(global))
             return;
         auto match = ServiceWorker::Registration::match(*key, client.creation_url);
