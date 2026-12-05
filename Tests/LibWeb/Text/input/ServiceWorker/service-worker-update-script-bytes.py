@@ -27,6 +27,11 @@ def main(request, response):
             return referrer
         if b"change" in request.GET:
             version = 2
+        if script_type == b"classic soft update redirect CSP" and b"dependency" in request.GET and version == 2:
+            stash.put(token, (version, b"redirected"))
+            response.status = 302
+            response.headers.set(b"Location", request.GET.first(b"target"))
+            return b""
         if b"dependency" in request.GET and (
             script_type == b"classic import CSP" or (script_type == b"module soft update CSP" and version == 2)
         ):
@@ -47,6 +52,15 @@ def main(request, response):
         return b'import "./service-worker-update-script-bytes.py?token=' + token + b'&type=module&dependency";'
     if script_type == b"module" and b"dependency" in request.GET:
         response.headers.set(b"Cache-Control", b"max-age=3600")
+    if script_type == b"classic soft update redirect CSP" and b"dependency" not in request.GET:
+        response.headers.set(b"Content-Security-Policy", b"script-src 'self'")
+        return (
+            b'importScripts("./service-worker-update-script-bytes.py?token='
+            + token
+            + b"&type=classic%20soft%20update%20redirect%20CSP&dependency&target="
+            + request.GET.first(b"target")
+            + b'");'
+        )
     if script_type in (b"classic import CSP", b"classic import COEP"):
         if b"dependency" not in request.GET:
             dependency_url = b"./service-worker-update-script-bytes.py"

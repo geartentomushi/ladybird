@@ -650,6 +650,11 @@ static void check_classic_imports(GC::Ref<Job> job, GC::Ref<UpdateAlgorithmState
         request->set_url(url);
         request->set_client(job->client->address());
         request->set_referrer(Fetch::Infrastructure::Request::Referrer::NoReferrer);
+        auto policy_container = state->policy_container().clone();
+        // This probe compares the response's CORP header before the worker enforces its embedder policy.
+        auto client = script_policy_client(*job);
+        policy_container->embedder_policy = client ? client->policy_container()->embedder_policy : HTML::EmbedderPolicy {};
+        request->set_policy_container(move(policy_container));
         request->set_destination(Fetch::Infrastructure::Request::Destination::Script);
         request->set_parser_metadata(Fetch::Infrastructure::Request::ParserMetadata::NotParserInserted);
         request->set_use_url_credentials(true);

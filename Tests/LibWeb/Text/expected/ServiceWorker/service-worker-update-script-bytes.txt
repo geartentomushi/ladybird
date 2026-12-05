@@ -24,3 +24,4 @@ classic import CSP: updated reply NetworkError
 classic import COEP: initial reply 1
 classic import COEP: identical bytes kept worker true
 classic import COEP: updated reply NetworkError
+Classic redirect update: redirected, blocked target requests: 0, original worker kept: true
