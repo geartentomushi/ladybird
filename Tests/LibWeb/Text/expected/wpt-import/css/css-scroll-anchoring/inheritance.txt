@@ -1,0 +1,7 @@
+Harness status: OK
+
+Found 2 tests
+
+2 Pass
+Pass	Property overflow-anchor has initial value auto
+Pass	Property overflow-anchor does not inherit

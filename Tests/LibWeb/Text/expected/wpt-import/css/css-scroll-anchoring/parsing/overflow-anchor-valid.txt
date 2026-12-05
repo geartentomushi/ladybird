@@ -1,0 +1,7 @@
+Harness status: OK
+
+Found 2 tests
+
+2 Pass
+Pass	e.style['overflow-anchor'] = "auto" should set the property value
+Pass	e.style['overflow-anchor'] = "none" should set the property value

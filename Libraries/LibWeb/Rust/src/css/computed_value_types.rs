@@ -551,6 +551,7 @@ pub struct MiscInteractionValues {
     pub scroll_snap_strictness: u8,
     pub scrollbar_gutter: u8,
     pub scrollbar_width: u8,
+    pub overflow_anchor: u8,
     pub overscroll_behavior_x: u8,
     pub overscroll_behavior_y: u8,
 }
