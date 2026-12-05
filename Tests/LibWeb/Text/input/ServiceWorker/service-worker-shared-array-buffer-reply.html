@@ -1,0 +1,43 @@
+<!doctype html>
+<script src="../include.js"></script>
+<script>
+    promiseTest(async () => {
+        const script = await httpTestServer().createEcho("GET", "/worker.js", {
+            status: 200,
+            headers: {
+                "Content-Type": "text/javascript",
+                "Cross-Origin-Embedder-Policy": "require-corp",
+            },
+            body: `
+                self.onmessage = event => {
+                    event.source.postMessage("crossOriginIsolated: " + self.crossOriginIsolated);
+                    try {
+                        event.source.postMessage(new SharedArrayBuffer(16));
+                    } catch (error) {
+                        event.source.postMessage("postMessage threw " + error.name);
+                    }
+                };
+            `,
+        });
+        const events = [];
+        const done = new Promise(resolve => {
+            navigator.serviceWorker.onmessage = event => {
+                events.push("message: " + event.data);
+                if (events.length === 2)
+                    resolve();
+            };
+            navigator.serviceWorker.onmessageerror = event => {
+                events.push("messageerror: data " + event.data);
+                if (events.length === 2)
+                    resolve();
+            };
+        });
+        const registration = await navigator.serviceWorker.register(script);
+        const worker = registration.installing ?? registration.waiting ?? registration.active;
+        worker.postMessage("start");
+        await done;
+        for (const event of events)
+            println(event);
+        await registration.unregister();
+    });
+</script>

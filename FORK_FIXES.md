@@ -145,6 +145,11 @@ Status tags:
 - **Why it existed**: The dedicated worker could hand only requests without a body to its owner, which knows the service worker.
 - **Fix**: The handoff now accepts requests with a reusable body source, so the service worker can read those bytes and network fallback can still send them.
 
+### [PR #154](https://github.com/geartentomushi/ladybird/pull/154) — Make service workers that opt in with COEP cross-origin isolated *(Active)*
+- **Issue**: When a service worker served with `Cross-Origin-Embedder-Policy` tried to `postMessage()` a `SharedArrayBuffer` to a page, it threw `DataCloneError` instead of the page getting a `messageerror` event (a buffer can never be shared between a page and its service worker). A page waiting for that event hung, and WPT `window-serviceworker-failure.https.html` went from OK to TIMEOUT after PR #120 gave service workers a way to reply to a client.
+- **Why it existed**: Ladybird only made shared workers cross-origin isolated from their own COEP. Service workers never were, so `self.crossOriginIsolated` was always false and sending a `SharedArrayBuffer` was refused.
+- **Fix**: A service worker whose script has a COEP that allows cross-origin isolation now gets an isolated agent cluster, like a shared worker. Because it runs in the process of the page that started it, it is cross-origin isolated only when that page is too. Its `SharedArrayBuffer` replies now reach the page as a `messageerror`, which matches Chrome and Safari.
+
 ---
 
 ## Layout & Rendering
