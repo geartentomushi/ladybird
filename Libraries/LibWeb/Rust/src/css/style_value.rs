@@ -4473,6 +4473,11 @@ pub extern "C" fn rust_style_value_unscaled_by_zoom(value: &StyleValueData, zoom
     }
 }
 
+#[unsafe(no_mangle)]
+pub extern "C" fn rust_zoom_applies_to_property_lengths(property: u16, has_svg_css_box: bool) -> bool {
+    crate::css::style_compute::zoom_applies_to_property_lengths(property, true, has_svg_css_box)
+}
+
 #[cfg(test)]
 mod substitution_clone_tests {
     use super::*;

@@ -2806,6 +2806,7 @@ pub(crate) struct ParentSnapshot<'a> {
     stored_animated_overlay: Option<&'a AnimatedOverlay>,
     font_metrics_depend_on_viewport_metrics: bool,
     pub(crate) uses_svg_user_units: bool,
+    pub(crate) has_svg_css_box: bool,
     highlight_colors_authored: bool,
     highlight_color_is_current_color: bool,
 }
@@ -2824,6 +2825,7 @@ impl<'a> ParentSnapshot<'a> {
             stored_animated_overlay,
             font_metrics_depend_on_viewport_metrics,
             uses_svg_user_units: false,
+            has_svg_css_box: false,
             highlight_colors_authored: longhands.dependency_flags() & HIGHLIGHT_COLORS_AUTHORED != 0,
             highlight_color_is_current_color: longhands.dependency_flags() & HIGHLIGHT_COLOR_IS_CURRENT_COLOR != 0,
         }
@@ -2874,6 +2876,7 @@ pub(crate) fn parent_snapshot_of_view<'a>(
         stored_animated_overlay: view.animated_overlay,
         font_metrics_depend_on_viewport_metrics: view.dependency_flags & (1 << 1) != 0,
         uses_svg_user_units: false,
+        has_svg_css_box: false,
         highlight_colors_authored: view.dependency_flags & HIGHLIGHT_COLORS_AUTHORED != 0,
         highlight_color_is_current_color: view.dependency_flags & HIGHLIGHT_COLOR_IS_CURRENT_COLOR != 0,
     }
@@ -3160,6 +3163,31 @@ pub(crate) fn used_zoom(value: Option<&StyleValueData>) -> f64 {
         Some(StyleValueData::Number { value }) if *value > 0.0 => *value,
         _ => 1.0,
     }
+}
+
+pub(crate) fn zoom_applies_to_property_lengths(property: u16, is_svg: bool, has_svg_css_box: bool) -> bool {
+    use crate::css::property_metadata::property_id as prop;
+
+    !is_svg
+        || (has_svg_css_box
+            && matches!(
+                property,
+                prop::WIDTH
+                    | prop::HEIGHT
+                    | prop::MIN_WIDTH
+                    | prop::MAX_WIDTH
+                    | prop::MIN_HEIGHT
+                    | prop::MAX_HEIGHT
+                    | prop::BORDER_TOP_WIDTH
+                    | prop::BORDER_RIGHT_WIDTH
+                    | prop::BORDER_BOTTOM_WIDTH
+                    | prop::BORDER_LEFT_WIDTH
+                    | prop::PADDING_TOP
+                    | prop::PADDING_RIGHT
+                    | prop::PADDING_BOTTOM
+                    | prop::PADDING_LEFT
+                    | prop::TRANSFORM
+            ))
 }
 
 /// https://drafts.csswg.org/css-viewport/#effective-zoom
@@ -3516,26 +3544,11 @@ pub(crate) unsafe fn drive_property_computation(
             cascaded_property_id = store.property_with_higher_priority(property_id, counterpart_property_id);
         }
 
-        zoom.applies_to_lengths = !environment.box_type_input.is_svg_element
-            || (environment.box_type_input.has_svg_css_box
-                && matches!(
-                    inherited_property_id,
-                    prop::WIDTH
-                        | prop::HEIGHT
-                        | prop::MIN_WIDTH
-                        | prop::MAX_WIDTH
-                        | prop::MIN_HEIGHT
-                        | prop::MAX_HEIGHT
-                        | prop::BORDER_TOP_WIDTH
-                        | prop::BORDER_RIGHT_WIDTH
-                        | prop::BORDER_BOTTOM_WIDTH
-                        | prop::BORDER_LEFT_WIDTH
-                        | prop::PADDING_TOP
-                        | prop::PADDING_RIGHT
-                        | prop::PADDING_BOTTOM
-                        | prop::PADDING_LEFT
-                        | prop::TRANSFORM
-                ));
+        zoom.applies_to_lengths = zoom_applies_to_property_lengths(
+            inherited_property_id,
+            box_type_input.is_svg_element,
+            box_type_input.has_svg_css_box,
+        );
 
         let mut value: Option<&RetainedStyleValueData> = None;
         let mut source_slot = -1;
@@ -3668,19 +3681,25 @@ pub(crate) unsafe fn drive_property_computation(
         // NB: The lengths an element inherits are zoomed by its parent's effective zoom, so an element with a zoom of
         //     its own computes them again, zoomed by its own zoom. The lengths of an initial value are zoomed by the
         //     element's effective zoom as they compute. A drive that resolves no lengths has nothing to zoom.
-        let inherited_font_metric_scale = if matches!(inherited_property_id, prop::FONT_SIZE | prop::LINE_HEIGHT)
-            && inherit_fetch_attempted
-            && !use_initial
-        {
-            font_zoom_at_boundary
-        } else {
-            1.0
-        };
+        let inherited_length_scale = snapshot
+            .filter(|_| inherit_fetch_attempted && !use_initial && !highlight_inherits)
+            .map_or(1.0, |parent| {
+                let parent_applies_zoom = zoom_applies_to_property_lengths(
+                    inherited_property_id,
+                    parent.uses_svg_user_units,
+                    parent.has_svg_css_box,
+                );
+                match (parent_applies_zoom, zoom.applies_to_lengths) {
+                    (true, false) => zoom.parent_effective_zoom.recip(),
+                    (false, true) => zoom.parent_effective_zoom,
+                    _ => 1.0,
+                }
+            });
         let zooms_value = length_resolution_context.is_some()
             && if use_initial {
                 zoom.length_effective_zoom() != 1.0
             } else {
-                zoom.length_zoom() * inherited_font_metric_scale != 1.0 && inherit_fetch_attempted
+                zoom.length_zoom() * inherited_length_scale != 1.0 && inherit_fetch_attempted
             };
         let requires_computation = property_requires_computation_level(property_id) >= required_level || zooms_value;
 
@@ -3696,7 +3715,7 @@ pub(crate) unsafe fn drive_property_computation(
             Some(context)
                 if !zoom.is_identity()
                     || font_scale != 1.0
-                    || inherited_font_metric_scale != 1.0
+                    || inherited_length_scale != 1.0
                     || (!zoom.applies_to_lengths && svg_viewport_unit_bases.is_some())
                     || computed_writing_mode.is_some_and(|writing_mode| {
                         context.subject_inline_axis_is_horizontal != (writing_mode == writing_mode::HORIZONTAL_TB)
@@ -3720,7 +3739,7 @@ pub(crate) unsafe fn drive_property_computation(
                     zoomed_length_resolution_context.font_metrics =
                         scale_font_metrics(zoomed_length_resolution_context.font_metrics, font_scale);
                 }
-                zoomed_length_resolution_context.zoom *= inherited_font_metric_scale;
+                zoomed_length_resolution_context.zoom *= inherited_length_scale;
                 if let Some(writing_mode) = computed_writing_mode {
                     zoomed_length_resolution_context.subject_inline_axis_is_horizontal =
                         writing_mode == writing_mode::HORIZONTAL_TB;

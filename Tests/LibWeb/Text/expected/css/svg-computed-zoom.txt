@@ -1,0 +1,12 @@
+outer inline-size: 80px
+outer padding-inline-start: 5px
+outer font-size: 12px
+outer stroke-width: 4px
+rect width: 80px
+rect height: 10px
+rect border-spacing: 1px 2px
+rect stroke-width: 4px
+hidden stroke-width: 3px
+html width: 30px
+html font-size: 12px
+rect computed style map stroke-width: 4px

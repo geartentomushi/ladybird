@@ -32,6 +32,7 @@ class StyleEngine;
 
 // The requested principal box, with SVG conditional processing applied.
 ElementBoxKind box_kind_for_layout(DOM::Element const&);
+bool svg_element_has_css_layout_box(DOM::Element const&);
 
 // Settle a style-change boundary deferred by a geometry read before mutating a rule's declaration
 // block. Constructed sheets can have copies in multiple document engines.

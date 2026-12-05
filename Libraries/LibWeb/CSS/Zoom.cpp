@@ -5,8 +5,11 @@
  */
 
 #include <LibWeb/CSS/ComputedValues.h>
+#include <LibWeb/CSS/PropertyID.h>
+#include <LibWeb/CSS/StyleEngineInput.h>
 #include <LibWeb/CSS/StyleValues/StyleValue.h>
 #include <LibWeb/CSS/Zoom.h>
+#include <LibWeb/DOM/AbstractElement.h>
 #include <LibWeb/DOM/Element.h>
 #include <LibWeb/Layout/Node.h>
 
@@ -22,6 +25,17 @@ NonnullRefPtr<StyleValue const> unscaled_by_zoom(PropertyID property_id, Nonnull
     if (auto const* unscaled = StyleValueFFI::rust_style_value_unscaled_by_zoom(value->rust_style_value_data(), zoom))
         return StyleValue::adopt_rust_style_value_data(unscaled);
     return value;
+}
+
+NonnullRefPtr<StyleValue const> unscaled_by_zoom_for_cssom(PropertyID property_id, NonnullRefPtr<StyleValue const> value, double zoom, DOM::AbstractElement const& abstract_element, LogicalAliasMappingContext const& mapping)
+{
+    if (zoom != 1 && !abstract_element.pseudo_element().has_value() && abstract_element.element().is_svg_element()) {
+        if (property_is_logical_alias(property_id))
+            property_id = map_logical_alias_to_physical_property(property_id, mapping);
+        if (!StyleValueFFI::rust_zoom_applies_to_property_lengths(to_underlying(property_id), svg_element_has_css_layout_box(abstract_element.element())))
+            return value;
+    }
+    return unscaled_by_zoom(property_id, move(value), zoom);
 }
 
 // https://drafts.csswg.org/css-viewport/#unscaled

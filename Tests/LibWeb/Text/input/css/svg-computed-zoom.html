@@ -1,0 +1,24 @@
+<!doctype html>
+<script src="../include.js"></script>
+<svg id="outer" style="zoom: 2; inline-size: 80px; padding-inline-start: 5px; font-size: 12px; stroke-width: 4px;">
+    <rect id="rect" style="width: inherit; height: 10px; border-spacing: 1px 2px;"></rect>
+    <rect id="hidden" style="display: none; stroke-width: 3px;"></rect>
+    <foreignObject width="80" height="40">
+        <div id="html" style="width: 30px;"></div>
+    </foreignObject>
+</svg>
+<script>
+    test(() => {
+        for (const [id, properties] of [
+            ["outer", ["inline-size", "padding-inline-start", "font-size", "stroke-width"]],
+            ["rect", ["width", "height", "border-spacing", "stroke-width"]],
+            ["hidden", ["stroke-width"]],
+            ["html", ["width", "font-size"]],
+        ]) {
+            const style = getComputedStyle(document.getElementById(id));
+            for (const property of properties)
+                println(`${id} ${property}: ${style.getPropertyValue(property)}`);
+        }
+        println(`rect computed style map stroke-width: ${document.getElementById("rect").computedStyleMap().get("stroke-width")}`);
+    });
+</script>

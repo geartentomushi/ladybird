@@ -532,8 +532,10 @@ impl RetainedState {
                     parent_view.animated_overlay,
                     parent_font_metrics_depend_on_viewport_metrics,
                 );
-                snapshot.uses_svg_user_units =
-                    parent.is_some_and(|node| self.projection.adjustment_facts(node) & fact::IS_SVG_ELEMENT != 0);
+                let parent_facts = parent.map_or(0, |node| self.projection.adjustment_facts(node));
+                snapshot.uses_svg_user_units = parent_facts & fact::IS_SVG_ELEMENT != 0;
+                snapshot.has_svg_css_box =
+                    parent_facts & (fact::IS_SVG_CONTAINER | fact::FORCE_POSITION_STATIC) == fact::IS_SVG_CONTAINER;
                 Some(snapshot)
             }
             None => None,
