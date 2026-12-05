@@ -6044,6 +6044,17 @@
       "text-box-trim"
     ]
   },
+  "text-combine-upright": {
+    "affects-layout": false,
+    "animation-type": "none",
+    "inherited": true,
+    "initial": "none",
+    "requires-computation": "never",
+    "valid-identifiers": [
+      "none",
+      "all"
+    ]
+  },
   "text-decoration": {
     "affects-layout": false,
     "initial": "none",

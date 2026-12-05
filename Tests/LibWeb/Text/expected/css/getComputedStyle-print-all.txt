@@ -80,6 +80,7 @@ text-align: start
 text-align-last: auto
 text-anchor: start
 text-box-edge: auto
+text-combine-upright: none
 text-decoration-skip-ink: auto
 text-emphasis-position: over
 text-indent: 0px
