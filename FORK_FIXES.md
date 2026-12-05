@@ -174,6 +174,11 @@ Status tags:
 - **Why it existed**: Ladybird rounded the font's x-height to a layout pixel increment before multiplying it by the CSS length, which magnified small rounding errors.
 - **Fix**: Keep the font's x-height unrounded when resolving `ex` and `rex` lengths.
 
+### Trim the first and last lines of horizontal blocks *(Active; PR pending)*
+- **Issue**: Horizontal blocks kept extra space above the first line and below the last line even when authors requested text box trimming.
+- **Why it existed**: Ladybird understood the CSS properties but did not use them when sizing lines.
+- **Fix**: Port sideshowbarker's line trimming and font metrics from [upstream Ladybird PR #16986](https://github.com/LadybirdBrowser/ladybird/pull/16986). Trim the block's first and last formatted lines to the requested font edges without changing the spacing between lines.
+
 ### [PR #148](https://github.com/geartentomushi/ladybird/pull/148) — Scale SVG viewports under CSS zoom *(Active)*
 - **Issue**: SVG shapes stayed too small under CSS zoom, including in two CSS masking tests.
 - **Why it existed**: SVG lengths stayed in user units, but the viewport did not apply CSS zoom to those units.
