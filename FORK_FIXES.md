@@ -585,7 +585,7 @@ Status tags:
 
 ## CSSOM & Style Performance
 
-### Parse and compute `text-combine-upright` *(Active; PR pending)*
+### [PR #178](https://github.com/geartentomushi/ladybird/pull/178) — Parse and compute `text-combine-upright` *(Active)*
 - **Issue**: Pages could not set or read `text-combine-upright` through CSSOM.
 - **Why it existed**: Ladybird did not recognize the property.
 - **Fix**: Accept `none` and `all`, default to `none`, and preserve the keyword through inheritance and computed-style reads. Combining glyphs in vertical text is separate.
