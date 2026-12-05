@@ -315,6 +315,7 @@ pub(crate) fn refresh_scroll_state(layout_arena: &impl PaintableRowsRead, scroll
 pub(crate) fn anchor_scroll_adjustment(
     arena: &impl PaintableRowsRead,
     state: &super::VisualContextState,
+    scroll_offsets: &std::cell::OnceCell<Vec<FloatPoint>>,
     anchor: NodeSlotId,
     containing_block: NodeSlotId,
 ) -> CssPixelPoint {
@@ -356,22 +357,25 @@ pub(crate) fn anchor_scroll_adjustment(
         return CssPixelPoint::default();
     }
     let scale = inputs.device_pixels_per_css_pixel;
-    let mut offsets = vec![FloatPoint::default(); tree.spatial_nodes.len()];
-    for (index, node) in tree.spatial_nodes.iter().enumerate() {
-        if let SpatialData::Scroll(scroll) = node.data {
-            let offset = arena.row_scroll_offset(scroll.owner_paintable);
-            offsets[index] = FloatPoint {
-                x: -offset.x.to_float() * scale as f32,
-                y: -offset.y.to_float() * scale as f32,
-            };
+    let offsets = scroll_offsets.get_or_init(|| {
+        let mut offsets = vec![FloatPoint::default(); tree.spatial_nodes.len()];
+        for (index, node) in tree.spatial_nodes.iter().enumerate() {
+            if let SpatialData::Scroll(scroll) = node.data {
+                let offset = arena.row_scroll_offset(scroll.owner_paintable);
+                offsets[index] = FloatPoint {
+                    x: -offset.x.to_float() * scale as f32,
+                    y: -offset.y.to_float() * scale as f32,
+                };
+            }
         }
-    }
-    tree.resolve_sticky_offsets_in_place(&mut offsets);
+        tree.resolve_sticky_offsets_in_place(&mut offsets);
+        offsets
+    });
     let sum = |nodes: Vec<super::SpatialNodeIndex>| {
         nodes.into_iter().fold(FloatPoint::default(), |sum, index| {
             let offset = match tree.spatial_nodes[index.0 as usize].data {
-                SpatialData::Sticky(_) => device_offset_for_index(&offsets, index),
-                SpatialData::AnchorScrollShift(shift) => shift.masked_offset(&offsets),
+                SpatialData::Sticky(_) => device_offset_for_index(offsets, index),
+                SpatialData::AnchorScrollShift(shift) => shift.masked_offset(offsets),
                 _ => unreachable!(),
             };
             FloatPoint {
