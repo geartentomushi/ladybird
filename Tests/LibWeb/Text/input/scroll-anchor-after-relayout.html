@@ -36,5 +36,12 @@
         pageSpacer.style.height = "150px";
         elementSpacer.style.height = "150px";
         println(`Offsets at the origin: ${page.scrollTop}, ${scroller.scrollTop}`);
+
+        anchor.style.position = "relative";
+        anchor.style.top = "0px";
+        scroller.scrollTop = 150;
+        anchor.style.top = "10px";
+        elementSpacer.style.height = "225px";
+        println(`Element offset after a computed inset change: ${scroller.scrollTop}`);
     });
 </script>

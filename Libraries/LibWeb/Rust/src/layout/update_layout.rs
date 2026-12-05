@@ -1004,6 +1004,10 @@ impl LayoutRoundAnswer {
                     .any(|adjustment| adjustment.slot == *slot)
             });
         }
+        if !self.commits.is_empty() {
+            arena.scroll_anchor_style_changes.clear();
+            arena.scroll_anchor_out_of_flow_changes.clear();
+        }
     }
 
     /// Pays what the round owes `document_host`, in the order it came to owe it. The boxes nodes

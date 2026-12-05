@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
+use crate::css::computed_value_views::ComputedValuesView;
 use crate::css::css_enums::{positioning, writing_mode};
 use crate::css::css_pixels::{CssPixelPoint, CssPixelRect, CssPixels};
 use crate::css::style::tree::StyleNodeID;
@@ -72,6 +73,10 @@ pub(crate) fn capture(arena: &LayoutNodeArena, focused_editable: Option<StyleNod
                     && belongs_to_scroller(&rows, scroller, row)
             });
             let (anchor, rect) = select_anchor(arena, &rows, scroller, preferred, viewing_region)?;
+            let anchor_row = arena.bound_row(anchor);
+            if has_suppression_trigger(arena, &rows, scroller, anchor_row) {
+                return None;
+            }
             Some(AnchorSnapshot {
                 scroller: scroller_identity,
                 anchor,
@@ -90,6 +95,7 @@ impl AnchorSnapshot {
             || !style_queries::is_scroll_container(rows, scroller)
             || arena.row_scroll_offset(scroller) != self.offset
             || !belongs_to_scroller(rows, scroller, anchor)
+            || has_suppression_trigger(arena, rows, scroller, anchor)
         {
             return None;
         }
@@ -101,6 +107,56 @@ impl AnchorSnapshot {
             previous_offset: self.offset,
             offset: CssPixelPoint::new(self.offset.x, self.offset.y + movement),
         })
+    }
+}
+
+// https://drafts.csswg.org/css-scroll-anchoring-1/#suppression-triggers
+pub(crate) fn is_suppression_style_change(old: ComputedValuesView<'_>, new: ComputedValuesView<'_>) -> bool {
+    let (old_box, new_box) = (old.surround(), new.surround());
+    let (old_transform, new_transform) = (old.transform(), new.transform());
+    old.position() != new.position()
+        || old_box.inset != new_box.inset
+        || old_box.top_anchor_inset != new_box.top_anchor_inset
+        || old_box.right_anchor_inset != new_box.right_anchor_inset
+        || old_box.bottom_anchor_inset != new_box.bottom_anchor_inset
+        || old_box.left_anchor_inset != new_box.left_anchor_inset
+        || old_box.margin != new_box.margin
+        || old_box.padding != new_box.padding
+        || old.sizing() != new.sizing()
+        || old_transform.transformations != new_transform.transformations
+        || old_transform.translate != new_transform.translate
+        || old_transform.rotate != new_transform.rotate
+        || old_transform.scale != new_transform.scale
+}
+
+fn has_suppression_trigger(
+    arena: &LayoutNodeArena,
+    rows: &impl PaintRead,
+    scroller: NodeSlotId,
+    anchor: NodeSlotId,
+) -> bool {
+    if arena
+        .scroll_anchor_out_of_flow_changes
+        .iter()
+        .any(|&row| row != scroller && rows.is_inclusive_ancestor_of(scroller, row))
+    {
+        return true;
+    }
+    let mut node = anchor;
+    loop {
+        if arena
+            .dom_node_style_node(node)
+            .is_some_and(|id| arena.scroll_anchor_style_changes.contains(&id))
+        {
+            return true;
+        }
+        if node == scroller {
+            return false;
+        }
+        let Some(parent) = rows.node_parent_if_live(node) else {
+            return false;
+        };
+        node = parent;
     }
 }
 
