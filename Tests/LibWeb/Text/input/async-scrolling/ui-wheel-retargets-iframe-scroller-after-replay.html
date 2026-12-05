@@ -66,9 +66,11 @@
         await internals.wheelThroughUIProcess(100, 75, 0, 50, true, "ongoing");
         println(`scroll offsets after continuation: ${first.scrollTop}, ${second.scrollTop}`);
         await internals.wheelThroughUIProcess(100, 75, 0, 50, true, "ongoing");
-        println(`scroll offsets after third step: ${first.scrollTop}, ${second.scrollTop}`);
+        const thirdStepOffsets = `${first.scrollTop}, ${second.scrollTop}`;
+        const pageScrollY = retargetToParent ? scrollY : undefined;
+        println(`scroll offsets after third step: ${thirdStepOffsets}`);
         if (retargetToParent) {
-            println(`page scroll offset after retargeting: ${scrollY}`);
+            println(`page scroll offset after retargeting: ${pageScrollY}`);
             await internals.wheelThroughUIProcess(100, 75, 0, 0, true, "ended");
             for (let i = 0; i < 3; ++i)
                 await animationFrame();
