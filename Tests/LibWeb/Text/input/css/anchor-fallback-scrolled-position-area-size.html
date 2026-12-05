@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<style>
+    #container { position: relative; width: 200px; height: 200px; }
+    #scroller { height: 100%; overflow: auto; scrollbar-width: none; }
+    #anchor { anchor-name: --target; width: 30px; height: 20px; margin-top: 120px; }
+    #popup {
+        position: absolute;
+        position-anchor: --target;
+        position-area: top;
+        width: 30px;
+        height: 100%;
+        min-height: 70px;
+        position-try-fallbacks: flip-block;
+    }
+</style>
+<div id="container">
+    <div id="scroller">
+        <div id="anchor"></div>
+        <div style="height: 400px"></div>
+    </div>
+    <div id="popup"></div>
+</div>
+<script>
+    asyncTest(async done => {
+        const popupRange = () => {
+            const origin = container.getBoundingClientRect().top;
+            const {top, bottom} = popup.getBoundingClientRect();
+            return `${top - origin} to ${bottom - origin}`;
+        };
+        await animationFrame();
+        println(`initial popup: ${popupRange()}`);
+        scroller.scrollTop = 40;
+        await animationFrame();
+        await animationFrame();
+        println(`smaller area above: ${popupRange()}`);
+        scroller.scrollTop = 80;
+        await animationFrame();
+        await animationFrame();
+        println(`fallback area below: ${popupRange()}`);
+        done();
+    });
+</script>

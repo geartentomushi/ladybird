@@ -2933,7 +2933,29 @@ impl<'pass> AbsposEngine<'pass> {
             let run = run.with_pass(engine.pass);
             let cells =
                 used_values::cells_before_sizing(&engine.pass, child_box, ContainingBlockConstraints::default());
+            let mut trial_child = child;
             let (mut inputs, default_scroll_shift) = engine.pending_child_layout_inputs(&mut child);
+            if position_option.choice.is_some() && inputs.containing_block_info.is_position_area {
+                let scrollport = trial_child.containing_block();
+                let trial = AbsposEngine {
+                    position_option_scrollport: Some(scrollport),
+                    ..*engine
+                };
+                inputs = trial.pending_child_layout_inputs(&mut trial_child).0;
+                let mut offset = trial.anchor_scroll_offset_in_scrollport(default_scroll_shift.anchor, scrollport);
+                // Scrolling the containing block itself also moves the popup's normal paint space.
+                let containing_block_scroll = trial
+                    .pass
+                    .frame
+                    .offset_from_physical(trial.pass.arena().row_scroll_offset(scrollport).into());
+                if !trial.facts(child_box).is_fixed_position() || !trial.facts(scrollport).is_viewport() {
+                    offset.x -= containing_block_scroll.x;
+                    offset.y -= containing_block_scroll.y;
+                }
+                // Keep the trial's size and alignment while leaving its visual translation to paint.
+                inputs.containing_block_info.rect.offset.inline_offset += offset.x;
+                inputs.containing_block_info.rect.offset.block_offset += offset.y;
+            }
             inputs.position_option = position_option.choice;
             engine.layout_element(&run, child_box, cells, inputs, Some(default_scroll_shift))
         })
