@@ -317,6 +317,8 @@ GC::Ref<Infrastructure::FetchController> fetch(JS::Realm& realm, Infrastructure:
 
     auto local_client = HTML::settings_object_of_fetch_client(client);
     auto* client_window = local_client ? HTML::window_from_global_object(local_client->global_object()) : nullptr;
+    auto const* request_body = request.body().get_pointer<Infrastructure::FetchBody>();
+    bool can_transfer_body = request.body().has<Empty>() || (request_body && request_body->source().has_value());
 
     // AD-HOC: HTTP fetch runs handle fetch for a subresource request of a client with an active service worker, which
     //         only this agent knows.
@@ -327,7 +329,7 @@ GC::Ref<Infrastructure::FetchController> fetch(JS::Realm& realm, Infrastructure:
         && local_client->origin().is_same_origin(local_client->active_service_worker()->script_url.origin())
         && request.service_workers_mode() == Infrastructure::Request::ServiceWorkersMode::All
         && request.is_subresource_request()
-        && (request.body().has<Empty>() || request.body().get<Infrastructure::FetchBody>().source().has_value())) {
+        && can_transfer_body) {
         controller->set_service_worker_to_handle_fetch(local_client->active_service_worker(), local_client->id.to_string());
         fetch_params->set_has_service_worker_to_handle_fetch(true);
     }
@@ -336,8 +338,8 @@ GC::Ref<Infrastructure::FetchController> fetch(JS::Realm& realm, Infrastructure:
     //         controls the worker, and for the subresource requests of a worker that one controls. Only the worker's
     //         script, followed through its redirects, has a reserved client; a module worker's imports do not.
     else if (auto& page_client = Bindings::principal_host_defined_page(realm).client(); page_client.can_hand_fetches_to_owners_service_worker()) {
-        if (request.service_workers_mode() == Infrastructure::Request::ServiceWorkersMode::All && request.body().has<Empty>()) {
-            if (!local_client && request.destination() == Infrastructure::Request::Destination::Worker && request.reserved_client_snapshot()) {
+        if (request.service_workers_mode() == Infrastructure::Request::ServiceWorkersMode::All && can_transfer_body) {
+            if (!local_client && request.destination() == Infrastructure::Request::Destination::Worker && request.reserved_client_snapshot() && request.body().has<Empty>()) {
                 controller->hand_fetch_to_owners_service_worker({}, true);
                 fetch_params->set_has_service_worker_to_handle_fetch(true);
             } else if (local_client && is_dedicated_worker_global_object(local_client->global_object())

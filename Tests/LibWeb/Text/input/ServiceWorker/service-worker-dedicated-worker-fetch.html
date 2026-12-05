@@ -18,6 +18,8 @@
                     event.respondWith(new Response(event.clientId));
                     return;
                 }
+                if (event.request.method === "POST" && url.pathname.endsWith("/echo-body"))
+                    event.respondWith(event.request.text().then(body => new Response("service worker received " + body)));
                 if (url.pathname.endsWith("/client-id-of-script-fetch"))
                     event.respondWith(new Response(event.clientId));
             });
@@ -26,6 +28,8 @@
         const networkWorker = `fetch("echo-client-id").then(r => r.text()).then(id => postMessage("network script ran, its fetch saw " + id));`;
         const scriptURL = await server.createEcho("GET", `${directory}/service-worker.js`, { status: 200, headers: javascript, body: workerScript });
         await server.createEcho("GET", `${directory}/network-worker.js`, { status: 200, headers: javascript, body: networkWorker });
+        await server.createEcho("GET", `${directory}/posting-worker.js`, { status: 200, headers: javascript, body: `fetch("echo-body", { method: "POST", body: "x" }).then(r => r.text()).then(body => postMessage(body), error => postMessage(error.name));` });
+        await server.createEcho("POST", `${directory}/echo-body`, { status: 200, headers: html, body: "network received $BODY" });
         await server.createEcho("GET", `${directory}/module-worker.js`, { status: 200, headers: javascript, body: `import { name } from "./module-dependency.js"; fetch("echo-client-id").then(r => r.text()).then(id => postMessage(name + " ran, its fetch saw " + id));` });
         await server.createEcho("GET", `${directory}/module-dependency.js`, { status: 200, headers: javascript, body: `export const name = "network module script with a network import";` });
         await server.createEcho("GET", `${directory}/echo-client-id`, { status: 200, headers: html, body: "the network" });
@@ -66,6 +70,7 @@
         println(describe(await runWorker("made-up-worker.js")));
         println(describe(await runWorker("network-worker.js")));
         println(describe(await runWorker("module-worker.js", { type: "module" })));
+        println(await runWorker("posting-worker.js"));
 
         await registration.unregister();
     });
