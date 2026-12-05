@@ -2655,9 +2655,7 @@ impl LayoutNodeArena {
             .copied()
             .filter(|&node| self.slot_is_live(node))
             .collect();
-        for node in positioned_boxes {
-            self.set_needs_layout_update(node, true);
-        }
+        self.set_scroll_dependent_layout_updates(positioned_boxes);
     }
 
     /// Record whether the node sits in the user agent shadow tree of the focused text control.
