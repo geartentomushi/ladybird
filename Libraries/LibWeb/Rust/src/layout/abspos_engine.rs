@@ -159,7 +159,6 @@ pub(crate) struct AbsposEngine<'pass> {
     pass: LayoutPass<'pass>,
     fragments: Option<&'pass fragment_tree::RunFragmentBuilder>,
     position_option_scrollport: Option<Node>,
-    position_option_scroll_offsets: Option<&'pass std::cell::OnceCell<Vec<libgfx_rust::FloatPoint>>>,
 }
 
 impl<'pass> AbsposEngine<'pass> {
@@ -169,7 +168,6 @@ impl<'pass> AbsposEngine<'pass> {
             pass: run.pass,
             fragments: run.fragments,
             position_option_scrollport: None,
-            position_option_scroll_offsets: None,
         }
     }
 
@@ -600,21 +598,19 @@ impl AbsposEngine<'_> {
             }
             node = ancestor;
         }
-        if let Some(offsets) = self.position_option_scroll_offsets {
-            let adjustment = crate::painting::visual_context::refresh::anchor_scroll_adjustment(
-                arena,
-                offsets,
-                anchor,
-                scrollport,
-                |node| {
-                    self.fragments
-                        .and_then(|fragments| fragments.find_anchor_candidate(node))
-                        .map(|candidate| candidate.default_scroll_shift)
-                },
-            );
-            offset.x -= adjustment.x;
-            offset.y -= adjustment.y;
-        }
+        let adjustment = crate::painting::visual_context::refresh::anchor_scroll_adjustment(
+            arena,
+            self.pass.anchor_scroll_offsets(),
+            anchor,
+            scrollport,
+            |node| {
+                self.fragments
+                    .and_then(|fragments| fragments.find_anchor_candidate(node))
+                    .map(|candidate| candidate.default_scroll_shift)
+            },
+        );
+        offset.x -= adjustment.x;
+        offset.y -= adjustment.y;
         self.pass.frame.offset_from_physical(offset)
     }
 
@@ -2970,13 +2966,8 @@ impl<'pass> AbsposEngine<'pass> {
         mut child: abspos_inputs::PendingAbsposChild,
     ) -> CssPixels {
         let child_box = child.child_box;
-        let scroll_offsets = std::cell::OnceCell::new();
-        let engine = AbsposEngine {
-            position_option_scroll_offsets: Some(&scroll_offsets),
-            ..*self
-        };
-        let position_option = engine.determine_position_fallback_styles(&child);
-        engine.with_position_option_style(child_box, position_option.style, |engine| {
+        let position_option = self.determine_position_fallback_styles(&child);
+        self.with_position_option_style(child_box, position_option.style, |engine| {
             let run = run.with_pass(engine.pass);
             let cells =
                 used_values::cells_before_sizing(&engine.pass, child_box, ContainingBlockConstraints::default());
@@ -3204,7 +3195,6 @@ impl<'pass> AbsposEngine<'pass> {
                 pass,
                 fragments: self.fragments,
                 position_option_scrollport: self.position_option_scrollport,
-                position_option_scroll_offsets: self.position_option_scroll_offsets,
             })
         })
     }

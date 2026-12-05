@@ -12,6 +12,7 @@ use super::*;
 #[derive(Default)]
 pub(crate) struct LayoutScratch {
     pub(super) gradient_contours: super::float_shape::GradientContours,
+    pub(super) anchor_scroll_offsets: std::sync::OnceLock<Vec<libgfx_rust::FloatPoint>>,
     live_gradient_projections_before_cleanup: usize,
     peak_live_gradient_projections: usize,
     gradient_projection_builds: usize,
@@ -251,6 +252,7 @@ impl LayoutScratch {
 
     /// Brings the run memos up to date with what the commit into `arena` did to their boxes, and sweeps the run cache.
     pub(crate) fn end_layout_pass(&mut self, arena: &mut LayoutNodeArena) {
+        self.anchor_scroll_offsets = std::sync::OnceLock::new();
         (
             self.live_gradient_projections_before_cleanup,
             self.peak_live_gradient_projections,

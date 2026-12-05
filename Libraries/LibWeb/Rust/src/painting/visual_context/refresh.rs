@@ -317,7 +317,7 @@ pub(crate) fn refresh_scroll_state(layout_arena: &impl PaintableRowsRead, scroll
 /// The non-scroll-container movement of a laid-out anchor relative to the position option's containing block.
 pub(crate) fn anchor_scroll_adjustment(
     arena: &LayoutNodeArena,
-    scroll_offsets: &std::cell::OnceCell<Vec<FloatPoint>>,
+    scroll_offsets: &std::sync::OnceLock<Vec<FloatPoint>>,
     anchor: NodeSlotId,
     containing_block: NodeSlotId,
     current_shift: impl Fn(NodeSlotId) -> Option<Option<DefaultScrollShift>>,
