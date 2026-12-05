@@ -306,6 +306,8 @@ pub const RESET_BITS_UNICODE_BIDI_SHIFT: u32 = 16;
 pub const RESET_BITS_UNICODE_BIDI_WIDTH: u32 = 3;
 pub const RESET_BITS_TABLE_LAYOUT_SHIFT: u32 = 19;
 pub const RESET_BITS_TABLE_LAYOUT_WIDTH: u32 = 1;
+pub const RESET_BITS_OVERFLOW_ANCHOR_SHIFT: u32 = 20;
+pub const RESET_BITS_OVERFLOW_ANCHOR_WIDTH: u32 = 1;
 
 /// What a style's inherited set holds beside its groups for its readers to read directly: the
 /// inherited longhands held as bits, and the effective zoom.
@@ -551,7 +553,6 @@ pub struct MiscInteractionValues {
     pub scroll_snap_strictness: u8,
     pub scrollbar_gutter: u8,
     pub scrollbar_width: u8,
-    pub overflow_anchor: u8,
     pub overscroll_behavior_x: u8,
     pub overscroll_behavior_y: u8,
 }

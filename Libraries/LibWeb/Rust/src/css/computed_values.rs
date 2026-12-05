@@ -337,7 +337,6 @@ impl_computed_payload_clone_and_eq!(MiscInteractionValues {
     scroll_snap_strictness,
     scrollbar_gutter,
     scrollbar_width,
-    overflow_anchor,
     overscroll_behavior_x,
     overscroll_behavior_y,
     will_change,
@@ -2757,7 +2756,6 @@ pub(crate) fn group_field_descriptors(group: usize) -> &'static [GroupFieldDescr
             SCROLL_SNAP_TYPE => RequireInitialValue,
             SCROLLBAR_GUTTER => RequireInitialValue,
             SCROLLBAR_WIDTH @ scrollbar_width => EnumKeyword(enums::keyword_to_scrollbar_width),
-            OVERFLOW_ANCHOR @ overflow_anchor => EnumKeyword(enums::keyword_to_overflow_anchor),
             OVERSCROLL_BEHAVIOR_X @ overscroll_behavior_x => EnumKeyword(enums::keyword_to_overscroll_behavior),
             OVERSCROLL_BEHAVIOR_Y @ overscroll_behavior_y => EnumKeyword(enums::keyword_to_overscroll_behavior),
             WILL_CHANGE => RequireKeyword(k::AUTO),
@@ -3387,6 +3385,8 @@ style_bit_fields! {
         RESET_BITS_UNICODE_BIDI_SHIFT, RESET_BITS_UNICODE_BIDI_WIDTH;
     Reset TableLayout: TABLE_LAYOUT, table_layout::AUTO, keyword_to_table_layout,
         RESET_BITS_TABLE_LAYOUT_SHIFT, RESET_BITS_TABLE_LAYOUT_WIDTH;
+    Reset OverflowAnchor: OVERFLOW_ANCHOR, overflow_anchor::AUTO, keyword_to_overflow_anchor,
+        RESET_BITS_OVERFLOW_ANCHOR_SHIFT, RESET_BITS_OVERFLOW_ANCHOR_WIDTH;
 }
 
 impl StyleBitField {
@@ -6701,7 +6701,6 @@ impl MiscInteractionValues {
             scroll_snap_strictness: crate::css::css_enums::scroll_snap_strictness::NONE,
             scrollbar_gutter: 0,
             scrollbar_width: 0,
-            overflow_anchor: crate::css::css_enums::overflow_anchor::AUTO,
             overscroll_behavior_x: crate::css::css_enums::overscroll_behavior::AUTO,
             overscroll_behavior_y: crate::css::css_enums::overscroll_behavior::AUTO,
             will_change: initial(property_id::WILL_CHANGE),

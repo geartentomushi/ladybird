@@ -4510,7 +4510,6 @@
     ]
   },
   "overflow-anchor": {
-    "style-group": "MiscInteractionValues",
     "affects-layout": false,
     "animation-type": "discrete",
     "inherited": false,
