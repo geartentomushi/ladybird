@@ -46,6 +46,7 @@ font-weight: 400
 font-width: 100%
 forced-color-adjust: auto
 hyphenate-character: auto
+hyphenate-limit-chars: auto
 hyphens: manual
 image-orientation: from-image
 image-rendering: auto

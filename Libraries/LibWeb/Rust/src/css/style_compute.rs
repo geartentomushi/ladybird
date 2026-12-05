@@ -2664,6 +2664,7 @@ fn property_has_dedicated_compute_rule(property_id: u16) -> bool {
             | prop::FONT_WIDTH
             | prop::FONT_FEATURE_SETTINGS
             | prop::FONT_VARIATION_SETTINGS
+            | prop::HYPHENATE_LIMIT_CHARS
             | prop::LETTER_SPACING
             | prop::WORD_SPACING
             | prop::LINE_HEIGHT
@@ -4424,6 +4425,29 @@ pub(crate) unsafe fn drive_property_computation(
                     Some(value) => NativeValue::StyleValue(value),
                     None => NativeValue::Unchanged,
                 },
+                (_, prop::HYPHENATE_LIMIT_CHARS) => {
+                    let computed = if externally_absolutized.is_some() || absolutized.is_some() {
+                        None
+                    } else {
+                        let context =
+                            length_resolution_context.expect("hyphenate-limit-chars requires a resolution context");
+                        match absolutize_for_rule(value_data, context, current_effective_color_scheme, results) {
+                            Absolutized::Unchanged => None,
+                            Absolutized::Changed(value) => Some(value.into_arc()),
+                        }
+                    };
+                    if let Some(StyleValueData::ValueList { values, .. }) =
+                        externally_absolutized.as_deref().or(computed.as_deref())
+                    {
+                        NativeValue::StyleValue(StyleValueArc::new(
+                            crate::css::parser::value_parser::canonical_hyphenate_limit_chars(
+                                values.as_slice().iter().map(|value| value.data().clone()).collect(),
+                            ),
+                        ))
+                    } else {
+                        computed.map_or(NativeValue::Unchanged, NativeValue::StyleValue)
+                    }
+                }
                 (Some(absolutized), _) if !property_has_dedicated_compute_rule(inherited_property_id) => {
                     match absolutized {
                         Some(px) => NativeValue::Px(px),

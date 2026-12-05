@@ -495,6 +495,11 @@ Status tags:
 
 ## CSSOM & Style Performance
 
+### [PR #159](https://github.com/geartentomushi/ladybird/pull/159) — Parse and compute CSS hyphenation limits *(Active)*
+- **Issue**: Ladybird ignored the CSS `hyphenate-limit-chars` property.
+- **Why it existed**: The property was missing from Ladybird's CSS property registry.
+- **Fix**: Parse and inherit the word and fragment length limits, resolve integer calculations, and serialize the shortest equivalent value. Automatic hyphenation in layout is separate.
+
 ### [PR #110](https://github.com/geartentomushi/ladybird/pull/110) — Match `@font-face` width ranges *(Active)*
 - **Issue**: Variable web fonts declared with a width range could lose to the wrong face or render outside the declared range.
 - **Why it existed**: The width descriptor accepted only one value and face matching rounded widths to preset categories.
