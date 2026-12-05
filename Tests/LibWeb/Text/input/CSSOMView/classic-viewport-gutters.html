@@ -17,10 +17,17 @@
             probe.style.cssText = `position: ${position}; inset: 0`;
             document.body.append(probe);
             const rect = probe.getBoundingClientRect();
-            const inset = position === "fixed" ? 0 : gutter;
-            println(position + " containing block: " + (rect.left === inset && rect.right === innerWidth - inset));
+            println(position + " containing block: " + (rect.left === gutter && rect.right === innerWidth - gutter));
             probe.remove();
         }
+        const dialog = document.createElement("dialog");
+        dialog.style.cssText = "position: fixed; inset: 0; width: auto; max-width: none; margin: 0";
+        document.body.append(dialog);
+        dialog.showModal();
+        const dialogRect = dialog.getBoundingClientRect();
+        println("top-layer fixed containing block: " + (dialogRect.left === 0 && dialogRect.right === innerWidth));
+        dialog.close();
+        dialog.remove();
         println("empty viewport gutters: " + (root.clientWidth === innerWidth));
         root.style.overflowY = "scroll";
         println("viewport with scrollbar: " + (root.clientWidth === innerWidth - gutter));

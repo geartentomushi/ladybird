@@ -2,6 +2,7 @@ initial containing block: true
 viewport gutter placement: true
 fixed containing block: true
 absolute containing block: true
+top-layer fixed containing block: true
 empty viewport gutters: true
 viewport with scrollbar: true
 viewport with hidden scrollbar: true
