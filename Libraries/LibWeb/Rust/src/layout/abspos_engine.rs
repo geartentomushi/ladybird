@@ -159,6 +159,7 @@ pub(crate) struct AbsposEngine<'pass> {
     pass: LayoutPass<'pass>,
     fragments: Option<&'pass fragment_tree::RunFragmentBuilder>,
     position_option_scrollport: Option<Node>,
+    position_option_scroll_origin: FfiCssPixelPoint,
 }
 
 impl<'pass> AbsposEngine<'pass> {
@@ -168,6 +169,7 @@ impl<'pass> AbsposEngine<'pass> {
             pass: run.pass,
             fragments: run.fragments,
             position_option_scrollport: None,
+            position_option_scroll_origin: FfiCssPixelPoint::default(),
         }
     }
 
@@ -568,8 +570,47 @@ impl AbsposEngine<'_> {
     fn position_option_anchor_scroll_offset(&self, paint_anchor: Node) -> FfiCssPixelPoint {
         self.position_option_scrollport
             .map_or_else(FfiCssPixelPoint::default, |scrollport| {
-                self.anchor_scroll_offset_in_scrollport(paint_anchor, scrollport)
+                formatting_context::point_sub(
+                    self.anchor_scroll_offset_in_scrollport(paint_anchor, scrollport),
+                    self.position_option_scroll_origin,
+                )
             })
+    }
+
+    /// Opposite anchor insets can have different nearest scrollers but share the trial scrollport's motion.
+    /// Lay out such an axis without that common motion and apply it to the entire margin box for the fit test.
+    fn position_option_anchor_inset_scroll_origin(
+        &self,
+        node: Node,
+        anchor: impl FnOnce() -> Option<Node>,
+    ) -> FfiCssPixelPoint {
+        let Some(scrollport) = self.position_option_scrollport else {
+            return FfiCssPixelPoint::default();
+        };
+        let mut offset = self.scrollport_offset(node, scrollport);
+        let style = self.style(node);
+        if !style.inset_left().contains_anchor_function() || !style.inset_right().contains_anchor_function() {
+            offset.x = CssPixels::default();
+        }
+        if !style.inset_top().contains_anchor_function() || !style.inset_bottom().contains_anchor_function() {
+            offset.y = CssPixels::default();
+        }
+        if offset == FfiCssPixelPoint::default() {
+            return offset;
+        }
+        let Some(mut anchor) = anchor() else {
+            return FfiCssPixelPoint::default();
+        };
+        while let Some(ancestor) = self.pass.arena().node_containing_block_if_live(anchor) {
+            if self.facts(ancestor).is_viewport() && self.facts(anchor).is_fixed_position() {
+                break;
+            }
+            if ancestor == scrollport {
+                return offset;
+            }
+            anchor = ancestor;
+        }
+        FfiCssPixelPoint::default()
     }
 
     fn scroll_compensated_axes(&self, shift: abspos_inputs::DefaultScrollShift) -> (bool, bool) {
@@ -3286,6 +3327,7 @@ impl<'pass> AbsposEngine<'pass> {
                 pass,
                 fragments: self.fragments,
                 position_option_scrollport: self.position_option_scrollport,
+                position_option_scroll_origin: self.position_option_scroll_origin,
             })
         })
     }
@@ -3363,6 +3405,13 @@ impl<'pass> AbsposEngine<'pass> {
             .map_or_else(FfiCssPixelPoint::default, |scrollport| {
                 self.scrollport_offset(node, scrollport)
             });
+        let anchor_inset_scroll_origin = if inputs.containing_block_info.is_position_area {
+            FfiCssPixelPoint::default()
+        } else {
+            self.position_option_anchor_inset_scroll_origin(node, || {
+                (!default_scroll_shift.anchor.is_invalid()).then_some(default_scroll_shift.anchor)
+            })
+        };
         let (compensates_inline, compensates_block) = self.scroll_compensated_axes(default_scroll_shift);
         let axis_is_contained = |start: style_values::InsetValue<'_>,
                                  end: style_values::InsetValue<'_>,
@@ -3380,8 +3429,7 @@ impl<'pass> AbsposEngine<'pass> {
             }
             // 5. If el rect is not fully contained within cb rect, continue.
             let margin_box_end = margin_box_start + margin_box_size;
-            // Uncompensated insets scroll together with the box. Test their resting fit, then the translated box
-            // against the visible scrollport, without changing the size of its inset-modified containing block.
+            // The scrollport's common motion translates both the insets and the box without resizing either.
             margin_box_start >= inset_modified_start
                 && margin_box_end <= inset_modified_end
                 && (scroll_offset == CssPixels::default()
@@ -3407,7 +3455,7 @@ impl<'pass> AbsposEngine<'pass> {
             ),
             margin_box_size.inline_size,
             if compensates_inline {
-                CssPixels::default()
+                anchor_inset_scroll_origin.x
             } else {
                 scrollport_offset.x
             },
@@ -3423,7 +3471,7 @@ impl<'pass> AbsposEngine<'pass> {
             ),
             margin_box_size.block_size,
             if compensates_block {
-                CssPixels::default()
+                anchor_inset_scroll_origin.y
             } else {
                 scrollport_offset.y
             },
@@ -3507,7 +3555,12 @@ impl<'pass> AbsposEngine<'pass> {
                 &containing_block_geometry,
                 child.coordinate_space_box,
             );
-            let (resolved, default_scroll_shift) = self.resolve_anchor_insets(
+            let trial = AbsposEngine {
+                position_option_scroll_origin: self
+                    .position_option_anchor_inset_scroll_origin(child_box, || self.default_anchor(child_box)),
+                ..*self
+            };
+            let (resolved, default_scroll_shift) = trial.resolve_anchor_insets(
                 child_box,
                 child.containing_block(),
                 &containing_block_geometry,
@@ -3522,7 +3575,7 @@ impl<'pass> AbsposEngine<'pass> {
                     resolved.as_ref(),
                 )
             });
-            self.apply_anchor_center_alignment(
+            trial.apply_anchor_center_alignment(
                 child_box,
                 &containing_block_geometry,
                 child.coordinate_space_box,
