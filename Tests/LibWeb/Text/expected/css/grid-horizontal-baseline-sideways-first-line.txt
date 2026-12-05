@@ -1,0 +1,3 @@
+equal: grid width 20, first-line left offsets 0, 0
+different: grid width 60, first-line left offsets 0, 0
+multiline: grid width 60, first-line left offsets 0, 0

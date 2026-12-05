@@ -254,8 +254,7 @@ impl GridFormattingContext<'_> {
         //     takes the maximum of the contributions of its items placed at that position. Scroll containers form
         //     their own groups, since track sizing treats their contributions differently.
         let mut groups: Vec<ItemGroup> = Vec::new();
-        let baseline_shims =
-            (!axis.is_column() || self.run.pass.frame.is_transposed()).then(|| self.baseline_shims(axis));
+        let baseline_shims = self.baseline_shims(axis);
         let auto_placement_has_fixed_column = axis.is_column() && track_count == 1;
         // NB: An auto-placed item can land in any track, so it shares its baseline with the items of its group.
         let auto_placed_baselines: Vec<Option<CssPixels>> = self
@@ -263,7 +262,7 @@ impl GridFormattingContext<'_> {
             .iter()
             .map(|&item| {
                 let participates = if axis.is_column() {
-                    self.item_participates_in_column_baseline_alignment(item)
+                    self.run.pass.frame.is_transposed() && self.item_participates_in_column_baseline_alignment(item)
                 } else {
                     self.item_participates_in_row_baseline_alignment(item) && !self.item_aligns_by_last_baseline(item)
                 };
@@ -298,10 +297,7 @@ impl GridFormattingContext<'_> {
                 } else {
                     // https://drafts.csswg.org/css-grid-2/#algo-content
                     // NB: An explicitly placed item has one position, so it is shimmed as in a regular grid.
-                    let shim = baseline_shims
-                        .as_ref()
-                        .and_then(|shims| shims[index])
-                        .unwrap_or_default();
+                    let shim = baseline_shims[index].unwrap_or_default();
                     result.push(self.shimmed_item_contribution(item, axis, track_count, shim));
                 }
                 continue;
@@ -324,7 +320,7 @@ impl GridFormattingContext<'_> {
             }
             let is_scroll_container = self.item_facts(item).is_scroll_container();
             let shim = if auto_placement_has_fixed_column {
-                baseline_shims.as_ref().and_then(|shims| shims[index])
+                baseline_shims[index]
             } else {
                 auto_placed_baselines[index]
                     .and_then(|baseline| {
@@ -642,7 +638,7 @@ impl GridFormattingContext<'_> {
         &self,
         lanes: GridLanes,
         baseline_set: formatting_context::BaselineSet,
-        alphabetic: bool,
+        coordinate: formatting_context::BaselineCoordinate,
     ) -> Option<CssPixels> {
         let grid_axis = lanes.grid_axis;
         let track_count = self.axis_tracks(grid_axis).len();
@@ -673,7 +669,7 @@ impl GridFormattingContext<'_> {
             } else {
                 formatting_context::ChildBaselineSource::OwnOrSynthesized
             };
-            self.baseline_of_placed_item(item, baseline_set, source, alphabetic)
+            self.baseline_of_placed_item(item, baseline_set, source, coordinate)
         });
         match baseline_set {
             formatting_context::BaselineSet::First => baselines.min(),

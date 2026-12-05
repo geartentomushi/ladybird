@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<style>
+    .outer {
+        display: inline-grid;
+        grid-template-columns: max-content;
+        justify-items: first baseline;
+        font: 20px/20px monospace;
+    }
+    .item {
+        writing-mode: vertical-lr;
+        text-orientation: sideways;
+        height: 60px;
+        width: 20px;
+    }
+    .item:first-child { width: 60px; }
+    .grid { display: grid; }
+    .flex { display: flex; }
+</style>
+<script>
+    test(() => {
+        for (const layout of ["grid", "flex"]) {
+            for (const nested of [false, true]) {
+                const outer = document.body.appendChild(document.createElement("div"));
+                outer.className = "outer";
+                const wrapped = nested
+                    ? `<div class="item"><div class="${layout}"><div><span>A</span></div></div></div>`
+                    : `<div class="item ${layout}"><div><span>A</span></div></div>`;
+                outer.innerHTML = `<div class="item"><span>A</span></div>${wrapped}`;
+                const bounds = outer.getBoundingClientRect();
+                const offsets = Array.from(outer.querySelectorAll("span"), span => span.getBoundingClientRect().left - bounds.left);
+                println(`${layout} ${nested ? "child" : "item"}: grid width ${bounds.width}, first-line left offsets ${offsets.join(", ")}`);
+            }
+        }
+    });
+</script>

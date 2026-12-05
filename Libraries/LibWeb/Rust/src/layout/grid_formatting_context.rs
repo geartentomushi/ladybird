@@ -9,6 +9,7 @@ use crate::css::computed_value_views::{auto_computed_size, none_computed_size};
 use crate::css::style_value::GridTrackSizeListPayload;
 use crate::css::style_value::StyleValueBox;
 use crate::css::style_value::StyleValueData;
+use std::collections::HashMap;
 use std::ops::Range;
 use std::rc::Rc;
 
@@ -2909,6 +2910,9 @@ impl<'pass> GridFormattingContext<'pass> {
     }
 
     fn has_column_baseline_shims_depending_on_row_sizes(&self) -> bool {
+        if !self.run.pass.frame.is_transposed() {
+            return false;
+        }
         self.items.iter().any(|&item| {
             self.item_participates_in_column_baseline_alignment(item)
                 && self.item_establishes_orthogonal_flow(item)
@@ -4221,8 +4225,8 @@ impl<'pass> GridFormattingContext<'pass> {
             return self.grid_lanes_item_contributions_to_track_sizing(axis);
         }
         let track_count = self.axis_tracks(axis).len();
-        let baseline_shims =
-            (!axis.is_column() || self.run.pass.frame.is_transposed()).then(|| self.baseline_shims(axis));
+        let baseline_shims = (!axis.is_column() || self.run.pass.frame.is_transposed() || self.lanes.is_none())
+            .then(|| self.baseline_shims(axis));
         let mut result = Vec::new();
         for (index, item) in self.items.iter().copied().enumerate() {
             if self.grid_item_is_subgridded(item, axis) {
@@ -5697,17 +5701,26 @@ impl<'pass> GridFormattingContext<'pass> {
         if self.facts(self.run.box_).has_preferred_aspect_ratio() {
             self.in_flow_items_margin_box_block_extent = self.margin_box_block_extent_of_placed_in_flow_items();
         }
-        let baselines = |alphabetic| {
+        use formatting_context::{BaselineCoordinate, BaselineSet};
+        let baselines = |coordinate| {
             DerivedBaselines::new(
-                self.baseline_of_items(formatting_context::BaselineSet::First, alphabetic),
-                self.baseline_of_items(formatting_context::BaselineSet::Last, alphabetic),
+                self.baseline_of_items(BaselineSet::First, coordinate),
+                self.baseline_of_items(BaselineSet::Last, coordinate),
                 None,
             )
         };
+        let dominant = baselines(BaselineCoordinate::Dominant);
         self.derived_baselines_of_root_box = if formatting_context::has_vertical_baselines(self.container_style) {
-            baselines(false).with_alphabetic_baselines(baselines(true))
+            let baselines = dominant.with_alphabetic_baselines(baselines(BaselineCoordinate::Alphabetic));
+            if formatting_context::uses_sideways_vertical_lr(self.container_style) {
+                baselines.with_mirrored_first_baseline(
+                    self.baseline_of_items(BaselineSet::First, BaselineCoordinate::MirroredFirstLine),
+                )
+            } else {
+                baselines
+            }
         } else {
-            baselines(false)
+            dominant
         };
     }
 
@@ -5808,14 +5821,8 @@ impl<'pass> GridFormattingContext<'pass> {
         })
     }
 
-    // NB: In a frame whose horizontal axis is vertical in the physical plane, the horizontal Column axis aligns items
-    //     by their baselines too: items in an orthogonal flow by their own, which lie across that axis, and other
-    //     items by synthesized ones.
     fn item_participates_in_column_baseline_alignment(&self, item: GridItem) -> bool {
-        if !self.run.pass.frame.is_transposed()
-            || self.columns_are_reversed
-            || self.item_alignment(item, Axis::Column).position != SelfPosition::Baseline
-        {
+        if self.columns_are_reversed || self.item_alignment(item, Axis::Column).position != SelfPosition::Baseline {
             return false;
         }
         let style = self.item_style(item);
@@ -5861,8 +5868,51 @@ impl<'pass> GridFormattingContext<'pass> {
                 .min(border_box_right),
             Some(baseline) => margin_box_left + baseline,
             // https://drafts.csswg.org/css-align-3/#synthesize-baseline
+            None if !self.run.pass.frame.is_transposed() => metrics.margin_left,
             None => border_box_right,
         }
+    }
+
+    // https://drafts.csswg.org/css-align-3/#compatible-baseline-alignment-preferences
+    fn column_baseline_group(&self, item: GridItem) -> (i32, bool) {
+        let block_flows_left = !self.run.pass.frame.is_transposed()
+            && geometry::Frame::of(self.item_style(item).writing_mode()).physical_side(geometry::Side::Top)
+                == geometry::Side::Right;
+        (item.column, block_flows_left)
+    }
+
+    fn horizontal_column_baseline_shims(&self) -> Vec<Option<CssPixels>> {
+        let axis = Axis::Column;
+        let mut shared = HashMap::<_, Option<CssPixels>>::new();
+        for &item in &self.items {
+            if self.item_participates_in_column_baseline_alignment(item)
+                && self.item_contributes_to_track_sizing(item, axis)
+            {
+                shared.entry(self.column_baseline_group(item)).or_default();
+            }
+        }
+        let mut baselines = Vec::with_capacity(self.items.len());
+        for &item in &self.items {
+            let baseline = self
+                .item_participates_in_column_baseline_alignment(item)
+                .then(|| self.column_baseline_group(item))
+                .and_then(|group| {
+                    let maximum = shared.get_mut(&group)?;
+                    let baseline = self.item_column_baseline_for_track_sizing(item);
+                    *maximum = Some(maximum.map_or(baseline, |maximum| maximum.max(baseline)));
+                    self.item_contributes_to_track_sizing(item, axis)
+                        .then_some((group, baseline))
+                });
+            baselines.push(baseline);
+        }
+        baselines
+            .into_iter()
+            .map(|baseline| {
+                let (group, baseline) = baseline?;
+                let shim = shared[&group]? - baseline;
+                (shim > CssPixels::default()).then_some(shim)
+            })
+            .collect()
     }
 
     /// The distance from the start of the item's grid area to its alignment baseline, as the item is laid out in its
@@ -5907,6 +5957,9 @@ impl<'pass> GridFormattingContext<'pass> {
     // NB: The shims are by the index of the item in the grid's items, for items that contribute to track sizing.
     // FIXME: Shim items aligned by their last baselines.
     fn baseline_shims(&self, axis: Axis) -> Vec<Option<CssPixels>> {
+        if axis.is_column() && !self.run.pass.frame.is_transposed() {
+            return self.horizontal_column_baseline_shims();
+        }
         let mut baselines = vec![None; self.items.len()];
         let mut shared_baselines = Vec::<Option<CssPixels>>::new();
         let track_of_aligned_item = |item: GridItem| {
@@ -5973,7 +6026,13 @@ impl<'pass> GridFormattingContext<'pass> {
         let content_inline_size = (contribution - self.outer_edges(item, axis)).max(CssPixels::default());
         let baseline = if self.item_establishes_orthogonal_flow(item) {
             let constraints = self.intrinsic_contribution_constraints(item, axis);
-            let stretched_block_size = self.orthogonal_baseline_probe_stretched_block_size(item, constraints);
+            let stretched_block_size = self
+                .run
+                .pass
+                .frame
+                .is_transposed()
+                .then(|| self.orthogonal_baseline_probe_stretched_block_size(item, constraints))
+                .flatten();
             self.sizing().measure_orthogonal_first_baseline(
                 item.box_,
                 content_inline_size,
@@ -6273,7 +6332,7 @@ impl<'pass> GridFormattingContext<'pass> {
         // [...] and in last-baseline alignment with the table cells in the last row that it spans.
         // The shared last baseline, from the end of the grid areas, of the items that end in each row.
         let mut shared_last_baselines = Vec::<Option<CssPixels>>::new();
-        let mut shared_column_baselines = Vec::<Option<CssPixels>>::new();
+        let mut shared_column_baselines = HashMap::<_, CssPixels>::new();
         let row_offsets = self.axis_track_offsets(Axis::Row);
         let track_index =
             |position: i32| usize::try_from(position).expect("a placed grid item starts at a track of its grid");
@@ -6302,11 +6361,11 @@ impl<'pass> GridFormattingContext<'pass> {
                 }
             }
             if self.item_participates_in_column_baseline_alignment(item) {
-                share_baseline(
-                    &mut shared_column_baselines,
-                    track_index(item.column),
-                    self.item_column_baseline(item),
-                );
+                let baseline = self.item_column_baseline(item);
+                shared_column_baselines
+                    .entry(self.column_baseline_group(item))
+                    .and_modify(|shared| *shared = (*shared).max(baseline))
+                    .or_insert(baseline);
             }
         }
         for (item_index, placed_item, mut offset, fragment_arrival) in items {
@@ -6321,7 +6380,7 @@ impl<'pass> GridFormattingContext<'pass> {
             }
             if self.item_participates_in_column_baseline_alignment(item) {
                 offset.x +=
-                    shared_column_baselines[track_index(item.column)].unwrap() - self.item_column_baseline(item);
+                    shared_column_baselines[&self.column_baseline_group(item)] - self.item_column_baseline(item);
             }
             self.place_item(item, placed_item, offset, fragment_arrival);
         }
@@ -6355,25 +6414,22 @@ impl<'pass> GridFormattingContext<'pass> {
         item: GridItem,
         baseline_set: formatting_context::BaselineSet,
         source: formatting_context::ChildBaselineSource,
-        alphabetic: bool,
+        coordinate: formatting_context::BaselineCoordinate,
     ) -> Option<CssPixels> {
         let laid_out_item = self.laid_out_item(item);
-        let mut content_baselines = laid_out_item.content_baselines;
-        if alphabetic {
-            content_baselines = content_baselines.with_alphabetic_coordinates();
-        }
         formatting_context::baseline_of_laid_out_child_for_purpose(
             &self.run.pass,
             formatting_context::LaidOutChild {
                 node: item.box_,
                 metrics: &self.cells_of(item),
-                content_baselines,
+                content_baselines: coordinate.of(laid_out_item.content_baselines),
                 content_offset: laid_out_item.content_offset.unwrap_or_default(),
             },
             baseline_set,
             source,
             formatting_context::BaselinePurpose::Container,
-            !alphabetic && formatting_context::dominant_baseline_is_central(self.container_style),
+            coordinate != formatting_context::BaselineCoordinate::Alphabetic
+                && formatting_context::dominant_baseline_is_central(self.container_style),
         )
     }
 
@@ -6395,11 +6451,15 @@ impl<'pass> GridFormattingContext<'pass> {
 
     /// For a container with a preferred aspect ratio, the block size of the margin boxes of its in-flow children.
     // https://drafts.csswg.org/css-grid-2/#grid-baselines
-    fn baseline_of_items(&self, baseline_set: formatting_context::BaselineSet, alphabetic: bool) -> Option<CssPixels> {
+    fn baseline_of_items(
+        &self,
+        baseline_set: formatting_context::BaselineSet,
+        coordinate: formatting_context::BaselineCoordinate,
+    ) -> Option<CssPixels> {
         if let Some(lanes) = self.lanes
             && !lanes.stacking_axis().is_column()
         {
-            return self.grid_lanes_baseline_of_items(lanes, baseline_set, alphabetic);
+            return self.grid_lanes_baseline_of_items(lanes, baseline_set, coordinate);
         }
         let row_major_order = |item: &&GridItem| (item.row, item.column);
         // 1. If any of the grid items whose areas intersect the grid container's first row/column participate in
@@ -6434,7 +6494,7 @@ impl<'pass> GridFormattingContext<'pass> {
         } else {
             formatting_context::ChildBaselineSource::OwnOrSynthesized
         };
-        self.baseline_of_placed_item(*item, baseline_set, source, alphabetic)
+        self.baseline_of_placed_item(*item, baseline_set, source, coordinate)
     }
 
     fn used_track_list_data(&self, axis: Axis, subgrid: bool) -> OwnedUsedGridTrackList {

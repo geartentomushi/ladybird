@@ -436,6 +436,11 @@ Status tags:
 - **Why it existed**: Row track sizing did not include the baseline shim (extra space needed to line up baselines across items in the same row).
 - **Fix**: Included baseline alignment shims when computing grid row track sizes.
 
+### Align first baselines across horizontal grid columns *(Active)*
+- **Issue**: Items in horizontal grids could fail to line up by their text baselines, and columns sized to their contents could be too narrow.
+- **Why it existed**: The grid only lined up column baselines in vertical writing modes and did not reserve space for those shifts in horizontal grids.
+- **Fix**: Line up compatible items by their first baselines within each column, and make room for the shifts when sizing columns to their contents.
+
 ### Fixed-height flex and grid item baseline probes *(Active)*
 - **Issue**: Rows with baseline-aligned, fixed-height flex or grid items could be too tall or too short.
 - **Why it existed**: Row sizing measured the items as auto-height, even when their used heights positioned their contents differently.
