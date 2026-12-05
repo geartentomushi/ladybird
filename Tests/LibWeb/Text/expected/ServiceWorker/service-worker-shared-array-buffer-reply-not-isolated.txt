@@ -1,0 +1,2 @@
+message: crossOriginIsolated: false
+message: SharedArrayBuffer exposed: false
