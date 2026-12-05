@@ -761,7 +761,12 @@ static void update(JS::VM& vm, GC::Ref<Job> job)
         // 4. If the isTopLevel flag is unset, then return the result of fetching request.
         // FIXME: Needs spec issue, this wording is confusing and contradicts the way perform the fetch hook is used in `run a worker`
         if (top_level == HTML::TopLevelModule::No) {
-            request->set_policy_container(state->policy_container().clone());
+            auto policy_container = state->policy_container().clone();
+            // Module fetching must still observe the registering client's CSP during Update.
+            auto client_policy_container = job->client->policy_container();
+            for (auto const& policy : client_policy_container->csp_list.policies())
+                policy_container->csp_list.enforce_policy(policy);
+            request->set_policy_container(move(policy_container));
             (void)fetch_job_script(*job, *request, move(fetch_algorithms_input), consume_body);
             return {};
         }
