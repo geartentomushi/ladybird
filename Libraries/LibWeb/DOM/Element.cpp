@@ -2280,6 +2280,7 @@ static QueryResult query_client_rects_after_layout_update(Element const& element
     // NOTE: Ensure that layout is up-to-date before looking at metrics.
     Layout::ForcedReadScope read { document };
     const_cast<Document&>(document).update_layout_if_needed_for_node(element, UpdateLayoutReason::ElementGetClientRects);
+    const_cast<Document&>(document).flush_scroll_anchor_adjustments();
 
     // 1. If the element on which it was invoked does not have an associated layout box return an empty DOMRectList
     //    object and stop this algorithm.
@@ -3181,6 +3182,11 @@ double Element::scroll_top() const
         return 0.0;
 
     // 9. Return the y-coordinate of the scrolling area at the alignment point with the top of the padding edge of the element.
+    if (style_node_id() != 0)
+        const_cast<Document&>(document).flush_scroll_anchor_adjustments(style_node_id());
+    layout_node = this->layout_node(read);
+    if (!layout_node || !layout_node->is_scroll_container())
+        return 0.0;
     // FIXME: Is this correct?
     return CSS::unscaled(Painting::scroll_offset(*layout_node).y(), CSS::effective_zoom(*layout_node)).to_double();
 }
@@ -3295,6 +3301,11 @@ void Element::set_scroll_left(double x)
     // FIXME: or the element has no overflow.
 
     // 11. Scroll the element to x,scrollTop, with the scroll behavior being "auto".
+    if (style_node_id() != 0)
+        document.flush_scroll_anchor_adjustments(style_node_id());
+    layout_node = this->layout_node(read);
+    if (!layout_node || !layout_node->is_scroll_container())
+        return;
     auto scroll_offset = Painting::scroll_offset(*layout_node);
     // NB: The value is unscaled, as scrollLeft answers it.
     scroll_offset.set_x(CSSPixels::nearest_value_for(x * CSS::effective_zoom(*layout_node)));

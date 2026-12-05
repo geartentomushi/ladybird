@@ -1256,8 +1256,14 @@ void LocalNavigable::restore_scroll_position_data(SessionHistoryEntry const& ent
 
 void LocalNavigable::clamp_viewport_scroll_offset()
 {
-    if (auto document = active_document())
-        store_scroll_offset({ .node_id = document->unique_id(), .kind = Web::AsyncScrollNodeKind::Viewport }, viewport_scroll_offset_in_scroll_range(*document, m_viewport_scroll_offset), Painting::CompositorScrollRequest::None);
+    if (auto document = active_document()) {
+        auto offset = viewport_scroll_offset_in_scroll_range(*document, m_viewport_scroll_offset);
+        if (offset != m_viewport_scroll_offset) {
+            document->flush_scroll_anchor_adjustments();
+            offset = viewport_scroll_offset_in_scroll_range(*document, m_viewport_scroll_offset);
+        }
+        store_scroll_offset({ .node_id = document->unique_id(), .kind = Web::AsyncScrollNodeKind::Viewport }, offset, Painting::CompositorScrollRequest::None);
+    }
 }
 
 // https://html.spec.whatwg.org/multipage/document-sequences.html#nav-document
@@ -7804,6 +7810,8 @@ GC::Ptr<WebIDL::Promise> LocalNavigable::continue_in_flight_user_smooth_scroll(W
 
 GC::Ref<WebIDL::Promise> LocalNavigable::perform_a_scroll_of_an_element(DOM::Element& element, CSSPixelPoint position, Bindings::ScrollBehavior behavior, Optional<CSSPixelPoint> relative_displacement)
 {
+    if (element.style_node_id() != 0)
+        element.document().flush_scroll_anchor_adjustments(element.style_node_id());
     Web::AsyncScrollNodeStableID stable_node_id { .node_id = element.unique_id(), .kind = Web::AsyncScrollNodeKind::Element };
     return perform_a_scroll_of_a_scrolling_box(stable_node_id, {
                                                                    .position = position,
@@ -8047,6 +8055,11 @@ GC::Ref<WebIDL::Promise> LocalNavigable::perform_a_scroll_of_the_viewport(CSSPix
 {
     // 1. Let doc be the viewport’s associated Document.
     auto doc = active_document();
+    Layout::ForcedReadScope read { *doc };
+    // Layout can adjust the viewport offset before we split the requested scroll between the viewports.
+    doc->update_layout(DOM::UpdateLayoutReason::NavigableViewportScroll);
+    if (trigger == ScrollTrigger::Programmatic)
+        doc->flush_scroll_anchor_adjustments(CSS::StyleNodeID {});
 
     // AD-HOC: User input keeps the scroll gesture in progress even when this scroll does not move the viewport, such
     //         as when a held scroll key repeats at the scroll extent.
@@ -8148,10 +8161,7 @@ GC::Ref<WebIDL::Promise> LocalNavigable::perform_a_scroll_of_the_viewport(CSSPix
 LocalNavigable::PerformedScroll LocalNavigable::perform_a_scroll_of_the_layout_viewport(CSSPixelPoint delta, Bindings::ScrollBehavior behavior, ScrollTrigger trigger, Optional<CSSPixelPoint> relative_displacement, Painting::ScrollKind scroll_kind, Compositing::ScrollAnimationKind animation_kind, InstantScrollRequester instant_scroll_requester)
 {
     auto doc = active_document();
-
-    // NB: Must update layout before accessing paintables.
     Layout::ForcedReadScope read { *doc };
-    doc->update_layout(DOM::UpdateLayoutReason::NavigableViewportScroll);
 
     auto minimum_scroll_offset = Painting::minimum_scroll_offset(*doc->layout_node(read)).to_type<double>();
     auto maximum_scroll_offset = Painting::maximum_scroll_offset(*doc->layout_node(read)).to_type<double>();

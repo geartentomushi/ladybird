@@ -1,0 +1,6 @@
+Document offset: 225
+Element offset: 200
+Anchor movement: 0
+Offsets at the origin: 0, 0
+Element offset after a computed inset change: 150
+Document offset after an explicit scroll to the origin: 0

@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<style>
+    #scroller { height: 200px; width: 200px; overflow: scroll; }
+    #content { width: 500px; height: 1000px; }
+</style>
+<script src="include.js"></script>
+<div id="scroller"><div id="content"></div></div>
+<script>
+    test(() => {
+        scroller.scrollTo(100, 150);
+        scroller.style.contentVisibility = "hidden";
+        const hiddenLeft = scroller.scrollLeft;
+        scroller.scrollTo({ top: 200 });
+        scroller.style.contentVisibility = "visible";
+        const restoredLeft = scroller.scrollLeft;
+        const restoredTop = scroller.scrollTop;
+        println(`Horizontal offset while hidden: ${hiddenLeft}`);
+        println(`Restored offsets: ${restoredLeft}, ${restoredTop}`);
+    });
+</script>

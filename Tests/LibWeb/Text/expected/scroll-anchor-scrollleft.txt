@@ -1,0 +1,2 @@
+After horizontal reset: 225
+After horizontal scroll: 300, 50

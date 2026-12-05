@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<style>
+    .panel { height: 200px; overflow: auto; }
+    .spacer { height: 150px; }
+    .tail { height: 2000px; }
+</style>
+<script src="include.js"></script>
+<div class="panel"><div class="spacer"></div><div>Anchor</div><div class="tail"></div></div>
+<div class="panel"><div class="spacer"></div><div>Anchor</div><div class="tail"></div></div>
+<div class="panel"><div class="spacer"></div><div>Anchor</div><div class="tail"></div></div>
+<script>
+    test(() => {
+        const panels = document.querySelectorAll(".panel");
+        const spacers = document.querySelectorAll(".spacer");
+        for (const panel of panels)
+            panel.scrollTop = 150;
+        for (const spacer of spacers)
+            spacer.style.height = "225px";
+        const middle = panels[1].scrollTop;
+        spacers[0].style.height = "300px";
+        spacers[2].style.height = "350px";
+        const first = panels[0].scrollTop;
+        const last = panels[2].scrollTop;
+        println(`Offsets: ${first}, ${middle}, ${last}`);
+    });
+</script>

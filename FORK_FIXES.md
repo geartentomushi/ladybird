@@ -174,6 +174,11 @@ Status tags:
 - **Why it existed**: The screenshot started at the document element's box rather than the viewport origin.
 - **Fix**: Capture the whole viewport for page screenshots; keep element screenshots anchored to the requested element.
 
+### [PR #177](https://github.com/geartentomushi/ladybird/pull/177) — Keep visible content in place across relayout *(Active)*
+- **Issue**: Resizing or removing content above the visible area moved what the user was reading or editing.
+- **Why it existed**: Layout only clamped the previous scroll offset to the new scroll range; it did not track how visible content moved.
+- **Fix**: Measure a visible anchor before relayout and use its movement to adjust the document or element's scroll position.
+
 ### [PR #156](https://github.com/geartentomushi/ladybird/pull/156) — Align vertical text at fractional positions *(Active)*
 - **Issue**: Vertical text in some absolutely positioned elements painted a pixel away from its background.
 - **Why it existed**: The glyph painter turned the text around an enclosing device rectangle whose starting edge could be a pixel away from the snapped background.
