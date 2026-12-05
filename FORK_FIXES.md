@@ -149,6 +149,11 @@ Status tags:
 
 ## Layout & Rendering
 
+### Align vertical text at fractional positions *(Active; PR pending)*
+- **Issue**: Vertical text in some absolutely positioned elements painted a pixel away from its background.
+- **Why it existed**: The glyph painter turned the text around an enclosing device rectangle whose starting edge could be a pixel away from the snapped background.
+- **Fix**: Use the same device-pixel rounding for the vertical text's starting edge and its background.
+
 ### [PR #148](https://github.com/geartentomushi/ladybird/pull/148) — Scale SVG viewports under CSS zoom *(Active)*
 - **Issue**: SVG shapes stayed too small under CSS zoom, including in two CSS masking tests.
 - **Why it existed**: SVG lengths stayed in user units, but the viewport did not apply CSS zoom to those units.

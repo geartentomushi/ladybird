@@ -540,16 +540,38 @@ pub(crate) fn glyph_run_emission(
     scale: f64,
 ) -> GlyphRunEmission {
     let bounds = run.bounding_box;
-    let baseline_start = FloatPoint {
-        x: (fragment_absolute_rect.x.to_float() as f64 * scale) as f32,
-        y: ((fragment_absolute_rect.y.to_float() + fragment.baseline.to_float()) as f64 * scale) as f32,
-    };
     // https://drafts.csswg.org/css-writing-modes-4/#valdef-writing-mode-sideways-lr
     // "... and all text is typeset sideways, with the glyphs' tops facing left (the line-over side)."
     let orientation = match fragment.writing_mode {
         crate::css::css_enums::writing_mode::HORIZONTAL_TB => GlyphRunOrientation::Horizontal,
         crate::css::css_enums::writing_mode::SIDEWAYS_LR => GlyphRunOrientation::VerticalCounterclockwise,
         _ => GlyphRunOrientation::Vertical,
+    };
+    let left = fragment_absolute_rect.x.to_double() * scale;
+    let top = fragment_absolute_rect.y.to_double() * scale;
+    let baseline = fragment.baseline.to_double() * scale;
+    let anchor = WideRect::of(fragment_device_rect);
+    // Snap the vertical run's inline start to the same device pixel as its box, then map the
+    // baseline back through the player's rotation around the enclosing device rect.
+    let (x, y) = match orientation {
+        GlyphRunOrientation::Horizontal => (
+            fragment_absolute_rect.x.to_float() as f64 * scale,
+            (fragment_absolute_rect.y.to_float() + fragment.baseline.to_float()) as f64 * scale,
+        ),
+        GlyphRunOrientation::Vertical => (
+            (anchor.x - anchor.y) as f64 + top.round(),
+            (anchor.x + anchor.y + anchor.width) as f64 - (left + fragment_absolute_rect.width.to_double() * scale)
+                + baseline,
+        ),
+        GlyphRunOrientation::VerticalCounterclockwise => (
+            (anchor.x + anchor.y + anchor.height) as f64
+                - (top + fragment_absolute_rect.height.to_double() * scale).round(),
+            (anchor.y - anchor.x) as f64 + left + baseline,
+        ),
+    };
+    let baseline_start = FloatPoint {
+        x: x as f32,
+        y: y as f32,
     };
     let horizontal_bounds = IntRect::new(
         (bounds.x * scale as f32 + baseline_start.x).round_ties_even() as i32,
