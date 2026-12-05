@@ -212,6 +212,7 @@ fn candidate_rect(rows: &impl PaintRead, node: NodeSlotId) -> Option<CssPixelRec
         let clips_overflow = rows.node_style_if_live(node).is_some_and(|style| {
             style.overflow_x() != overflow::VISIBLE
                 || style.overflow_y() != overflow::VISIBLE
+                || (style.effects().clip_is_rect && style.is_absolutely_positioned())
                 || style_queries::has_paint_containment(rows, node, style)
         });
         if !clips_overflow && let Some(rect) = paintable_geometry::scrollable_overflow_rect(rows, node) {
