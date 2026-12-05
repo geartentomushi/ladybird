@@ -162,7 +162,7 @@ Status tags:
 ### [PR #172](https://github.com/geartentomushi/ladybird/pull/172) — Continue empty flex containers across columns *(Active)*
 - **Issue**: A tall empty flex box overflowed one column instead of continuing into the next.
 - **Why it existed**: Multicolumn layout treated every independent flex layout as a single unbreakable box.
-- **Fix**: Continue an empty flex box using the remaining space and slice its decorations at column boundaries. Flex items still do not fragment.
+- **Fix**: Continue empty flex boxes with sliced decorations at column boundaries. Flex items and flex boxes with cloned decorations still do not fragment.
 
 ### [PR #155](https://github.com/geartentomushi/ladybird/pull/155) — Preserve fractional x-height in CSS lengths *(Active)*
 - **Issue**: Shapes sized or positioned in `ex` units could be slightly too small or offset.

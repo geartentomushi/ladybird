@@ -520,9 +520,6 @@ pub(crate) fn committed_fragment_border(arena: &impl GeometryRead, slot: NodeSlo
 
 pub(crate) fn committed_fragment_present_edges(arena: &impl GeometryRead, slot: NodeSlotId, index: usize) -> u8 {
     let edges_of = |fragment: &crate::layout::fragment_tree::Fragment| {
-        if fragment.breaks.clones_box_decorations {
-            return crate::painting::record::paint::border::ALL_PIECE_EDGES;
-        }
         let edge = |side| match fragment.breaks.decoration_frame.physical_side(side) {
             Side::Top => PIECE_EDGE_TOP,
             Side::Right => PIECE_EDGE_RIGHT,

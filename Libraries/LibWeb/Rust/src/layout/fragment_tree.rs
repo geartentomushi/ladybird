@@ -90,7 +90,6 @@ impl BoxSides {
 pub(crate) struct BreakFacts {
     pub(crate) continues_from_previous: bool,
     pub(crate) continues_in_next: bool,
-    pub(crate) clones_box_decorations: bool,
     pub(crate) decoration_frame: geometry::Frame,
 }
 
