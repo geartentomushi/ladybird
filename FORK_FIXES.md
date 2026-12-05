@@ -515,6 +515,11 @@ Status tags:
 
 ## CSSOM & Style Performance
 
+### Resolve `contrast-color(currentcolor)` at used-value time *(Active; PR pending)*
+- **Issue**: `contrast-color(currentcolor)` on light/white text resolved to white instead of black on color properties like `background-color`, `border-color`, `outline-color`, `text-decoration-color`, shadows, and `drop-shadow()`.
+- **Why it existed**: Computed-value absolutization resolved `contrast-color(...)` even without a `currentcolor` context, causing `currentcolor` to fall back to black and pick white as its contrasting color. `getComputedStyle(el).filter` also only substituted a bare `currentcolor` keyword in `drop-shadow()`.
+- **Fix**: Keep `contrast-color(...)` unresolved at computed-value time whenever its inner color depends on `currentcolor` and no `currentcolor` context is present, and resolve `currentcolor`-dependent `drop-shadow()` colors against the element's used color.
+
 ### [PR #159](https://github.com/geartentomushi/ladybird/pull/159) — Parse and compute CSS hyphenation limits *(Active)*
 - **Issue**: Ladybird ignored the CSS `hyphenate-limit-chars` property.
 - **Why it existed**: The property was missing from Ladybird's CSS property registry.
