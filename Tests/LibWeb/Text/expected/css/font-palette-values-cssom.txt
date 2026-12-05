@@ -8,3 +8,5 @@ light
 @font-palette-values --Theme\{ { font-family: Demo Font, Fallback; base-palette: light; override-colors: 0 rgb(17, 34, 51), 0 rgb(3, 2, 1); }
 ["--Empty","","",""]
 1
+["var(--family)","env(palette, 2)","0 var(--color)"]
+@font-palette-values --Substitutions { font-family: var(--family); base-palette: env(palette, 2); override-colors: 0 var(--color); }

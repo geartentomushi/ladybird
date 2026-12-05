@@ -29,5 +29,10 @@
         println(JSON.stringify([empty.name, empty.fontFamily, empty.basePalette, empty.overrideColors]));
         sheet.deleteRule(1);
         println(sheet.cssRules.length);
+
+        sheet.insertRule("@font-palette-values --Substitutions { font-family: var(--family); base-palette: env(palette, 2); override-colors: 0 var(--color); }", 1);
+        const substitutions = sheet.cssRules[1];
+        println(JSON.stringify([substitutions.fontFamily, substitutions.basePalette, substitutions.overrideColors]));
+        println(substitutions.cssText);
     });
 </script>
