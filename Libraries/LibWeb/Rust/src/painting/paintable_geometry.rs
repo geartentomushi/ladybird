@@ -59,9 +59,7 @@ pub(crate) fn committed_padding(arena: &impl GeometryRead, slot: NodeSlotId) -> 
 
 pub(crate) fn committed_scrollbar_gutters(arena: &impl GeometryRead, slot: NodeSlotId) -> FfiPixelBox {
     arena.with_committed_fragment_link(slot, |link| {
-        link.map_or_else(FfiPixelBox::default, |link| {
-            link.fragment.sides.scrollbar_gutters.into()
-        })
+        link.map_or_else(FfiPixelBox::default, |link| link.fragment.scrollbar_gutters().into())
     })
 }
 
@@ -76,7 +74,7 @@ pub(crate) fn absolute_scrollport_rect(arena: &impl GeometryRead, slot: NodeSlot
         return rect;
     }
     for (index, fragment) in arena.committed_side_data(slot).box_fragments().iter().enumerate() {
-        let gutters = fragment.link.fragment.sides.scrollbar_gutters;
+        let gutters = fragment.link.fragment.scrollbar_gutters();
         rect.unite(absolute_fragment_padding_box_rect(arena, slot, index + 1).shrunken(
             gutters.top,
             gutters.right,
@@ -765,7 +763,7 @@ pub(crate) fn scrollable_overflow_rect(arena: &impl GeometryRead, slot: NodeSlot
     let mut rect = first.translated(origin.x + gutters.left, origin.y + gutters.top);
     for (index, fragment) in arena.committed_side_data(slot).box_fragments().iter().enumerate() {
         let origin = absolute_fragment_padding_box_rect(arena, slot, index + 1).location();
-        let gutters = fragment.link.fragment.sides.scrollbar_gutters;
+        let gutters = fragment.link.fragment.scrollbar_gutters();
         rect.unite(
             fragment
                 .link

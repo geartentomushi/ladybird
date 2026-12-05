@@ -52,7 +52,7 @@ struct BoxesRelativeToOwnPaddingBox {
 impl BoxesRelativeToOwnPaddingBox {
     fn of(fragment: &Fragment) -> Self {
         let content_size = fragment.sides.content_size;
-        let padding = fragment.sides.padding_without_gutters();
+        let padding = fragment.padding_without_gutters();
         let content_box = CssPixelRect::new(padding.left, padding.top, content_size.width, content_size.height);
         let padding_box = inflated_by(content_box, padding);
         Self {
@@ -75,7 +75,7 @@ impl ContainedBoxesRelativeToContainerPaddingBox {
         let fragment = &link.fragment;
         let content_box = CssPixelRect::from_location_and_size(link.offset.into(), fragment.sides.content_size.into())
             .translated_by(container.content_box.location());
-        let padding_box = inflated_by(content_box, fragment.sides.padding_without_gutters());
+        let padding_box = inflated_by(content_box, fragment.padding_without_gutters());
         Self {
             content_box,
             padding_box,
@@ -585,7 +585,7 @@ pub(crate) fn scrollable_overflow_of<'link>(
         //     box, or in the unreachable scrollable overflow region, adds nothing. This matches Blink.
         scrollable_overflow_rect.unite(inflated_by(
             clip_in_flow(in_flow_and_floated_content_bounds),
-            fragment.sides.padding_without_gutters(),
+            fragment.padding_without_gutters(),
         ));
     }
 

@@ -104,11 +104,7 @@ impl LayoutMemoryReport {
                     placements += self.sizer.arc_shallow(inputs);
                 }
             }
-            // NB: A payload counts as its own allocation. What its kind holds beyond that is not walked.
-            let payload = fragment
-                .payload
-                .as_ref()
-                .map_or(0, |payload| self.sizer.arc_shallow(payload));
+            let payload = fragment.payload_heap_bytes(&mut self.sizer);
             self.add(
                 LayoutMemoryOwner::Fragments,
                 shallow + crate::heap_size::vec_bytes(&fragment.children) + placements + payload,

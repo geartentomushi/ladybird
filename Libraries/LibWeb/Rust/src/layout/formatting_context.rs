@@ -4422,8 +4422,8 @@ fn auto_scrollbars_needed(
             continue;
         }
         let sides = fragment.sides;
-        let padding = sides.padding_without_gutters();
-        let gutters = sides.scrollbar_gutters;
+        let padding = fragment.padding_without_gutters();
+        let gutters = fragment.scrollbar_gutters();
         let zero = CssPixels::default();
         let overflow_rect = fragment.scrollable_overflow.rect_relative_to_padding_box;
         let horizontal = style.overflow_x() == overflow::AUTO

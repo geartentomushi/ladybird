@@ -224,7 +224,6 @@ impl RootInputCells {
                 bottom: self.padding_bottom,
                 left: self.padding_left,
             },
-            scrollbar_gutters: geometry::Sides::default(),
             collapsing: fragment_tree::CollapsingBorders::of(
                 self.uses_collapsing_borders_model,
                 self.is_collapsed_borders_table_box,
