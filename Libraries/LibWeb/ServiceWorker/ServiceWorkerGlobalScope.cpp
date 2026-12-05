@@ -223,6 +223,14 @@ void ServiceWorkerGlobalScope::fetch_script(NonnullRefPtr<Fetch::Infrastructure:
                 if (!response->url().has_value() || !Fetch::Fetching::upgrade_and_check_request_security(*request, report_violation))
                     return false;
 
+                // An HSTS upgrade is stored as the first response URL, not a redirect.
+                if (request->current_url().scheme() == "http"sv) {
+                    auto upgraded_url = request->current_url();
+                    upgraded_url.set_scheme("https"sv);
+                    if (upgraded_url == resource.response_urls.first())
+                        request->current_url() = move(upgraded_url);
+                }
+
                 // Replay the stored redirect chain under the worker's policy without fetching it again.
                 for (size_t i = 1; i < resource.response_urls.size(); ++i) {
                     request->url_list().append(resource.response_urls[i]);
