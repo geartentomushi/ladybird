@@ -7,6 +7,7 @@
  */
 
 #include <AK/Platform.h>
+#include <AK/StdLibExtras.h>
 #include <LibGfx/Font/Font.h>
 #include <LibGfx/Font/FontDatabase.h>
 #ifdef AK_OS_MACOS
@@ -722,19 +723,22 @@ NonnullRefPtr<Gfx::FontCascadeList const> FontCascadeMemo::resolve_into_memo(Fon
     m_generation = snapshot.generation();
     // Retain cascades in use so font-face changes still invalidate their users. Mixed resolutions
     // held by the style engine own a reference, unlike ordinary resolutions.
-    constexpr size_t palette_mix_sweep_interval = 64;
-    if (has_palette_mix(key) && !m_cascades.contains(key) && ++m_palette_mix_insertions_since_sweep == palette_mix_sweep_interval) {
-        m_palette_mix_insertions_since_sweep = 0;
+    auto const inserts_palette_mix = has_palette_mix(key) && !m_cascades.contains(key);
+    if (inserts_palette_mix && m_palette_mix_count + 1 >= m_palette_mix_sweep_threshold) {
         m_cascades.remove_all_matching([&](auto const& cached_key, auto const& cascade) {
             if (!has_palette_mix(cached_key) || !cascade.font_list->has_one_ref())
                 return false;
             evicted.append(cascade.font_list);
+            --m_palette_mix_count;
             return true;
         });
+        m_palette_mix_sweep_threshold = max<size_t>(64, 2 * m_palette_mix_count);
     }
     auto const& cascade = m_cascades.ensure(key, [&] {
         return MemoizedCascade { resolve_font_cascade(snapshot, key, font_feature_values_for_family), m_generation };
     });
+    if (inserts_palette_mix)
+        ++m_palette_mix_count;
     return cascade.font_list;
 }
 
@@ -758,6 +762,8 @@ void FontCascadeMemo::forget_matching(u64 environment_generation, Function<bool(
         if (!predicate(key, cascade.font_list))
             return false;
         m_retired.append(cascade.font_list);
+        if (has_palette_mix(key))
+            --m_palette_mix_count;
         return true;
     });
 }
@@ -791,6 +797,8 @@ bool FontCascadeMemo::adopt_resolution_against_older_table(FontFaceSnapshot cons
     auto font_list = resolve_font_cascade(snapshot, resolution.key, font_feature_values_for_family);
     auto adopted = font_list->equals(*resolution.font_list);
     m_cascades.set(resolution.key, MemoizedCascade { adopted ? resolution.font_list : move(font_list), m_generation });
+    if (has_palette_mix(resolution.key))
+        ++m_palette_mix_count;
     return adopted;
 }
 

@@ -119,7 +119,8 @@ private:
     // want it.
     mutable Mutex m_mutex;
     mutable HashMap<ComputedFontCacheKey, MemoizedCascade> m_cascades;
-    mutable size_t m_palette_mix_insertions_since_sweep { 0 };
+    mutable size_t m_palette_mix_count { 0 };
+    mutable size_t m_palette_mix_sweep_threshold { 64 };
     // The newest snapshot generation resolved against or forgotten under. An older one would write a stale cascade
     // where every later request reads it.
     mutable u64 m_generation { 0 };
