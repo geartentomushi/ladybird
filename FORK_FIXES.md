@@ -149,7 +149,7 @@ Status tags:
 
 ## Layout & Rendering
 
-### Align vertical text at fractional positions *(Active; PR pending)*
+### [PR #156](https://github.com/geartentomushi/ladybird/pull/156) — Align vertical text at fractional positions *(Active)*
 - **Issue**: Vertical text in some absolutely positioned elements painted a pixel away from its background.
 - **Why it existed**: The glyph painter turned the text around an enclosing device rectangle whose starting edge could be a pixel away from the snapped background.
 - **Fix**: Use the same device-pixel rounding for the vertical text's starting edge and its background.
