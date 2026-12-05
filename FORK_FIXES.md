@@ -391,7 +391,7 @@ Status tags:
 - **Why it existed**: The emergency wrap path only considered non-whitespace text.
 - **Fix**: Allow the line to break before an overflowing preserved space or tab, and count the break for min-content sizing when the wrap mode requires it.
 
-### Parse and report CSS text box trimming values *(Active; PR pending)*
+### [PR #153](https://github.com/geartentomushi/ladybird/pull/153) — Parse and report CSS text box trimming values *(Active)*
 - **Issue**: Ladybird ignored `text-box`, `text-box-trim`, and `text-box-edge` declarations and reported no values for them in computed style.
 - **Why it existed**: The CSS engine did not register these properties or understand their values.
 - **Fix**: Port sideshowbarker's parsing, inheritance, and computed-style support from [upstream Ladybird PR #16986](https://github.com/LadybirdBrowser/ladybird/pull/16986). Visual trimming is not part of this change.
