@@ -80,6 +80,7 @@ public:
 
     void ref() const;
     void unref() const;
+    bool has_one_ref() const;
 
     FontCascadeList() = delete;
     ~FontCascadeList() = delete;

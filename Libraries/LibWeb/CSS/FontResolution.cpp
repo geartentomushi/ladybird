@@ -679,8 +679,15 @@ NonnullRefPtr<Gfx::FontCascadeList const> resolve_font_for_style_values(FontComp
     return font_computer.font_cascade_memo().resolve(font_computer.font_face_snapshot(), key, font_computer.font_feature_values_provider(key.font_feature_values_scope));
 }
 
+static bool has_palette_mix(ComputedFontCacheKey const& key)
+{
+    auto const& palette = key.feature_values[to_underlying(FontResolutionFeatureInput::FontPalette)];
+    return palette && palette->is_palette_mix();
+}
+
 NonnullRefPtr<Gfx::FontCascadeList const> FontCascadeMemo::resolve(FontFaceSnapshot const& snapshot, ComputedFontCacheKey const& key, FontFeatureValuesProvider const& font_feature_values_for_family) const
 {
+    Vector<NonnullRefPtr<Gfx::FontCascadeList const>> evicted;
     MutexLocker locker(m_mutex);
     // A style update that flew resolves against the snapshot it was sealed with, which a change to the
     // @font-face table beside it leaves older than the memo. Where the memo keeps a cascade that answers for that
@@ -694,24 +701,37 @@ NonnullRefPtr<Gfx::FontCascadeList const> FontCascadeMemo::resolve(FontFaceSnaps
         m_resolutions_against_older_tables.append({ key, font_list });
         return font_list;
     }
-    return resolve_into_memo(snapshot, key, font_feature_values_for_family);
+    return resolve_into_memo(snapshot, key, font_feature_values_for_family, evicted);
 }
 
 NonnullRefPtr<Gfx::FontCascadeList const> FontCascadeMemo::resolve_for_fork(FontFaceSnapshot const& snapshot, ComputedFontCacheKey const& key, FontFeatureValuesProvider const& font_feature_values_for_family) const
 {
+    Vector<NonnullRefPtr<Gfx::FontCascadeList const>> evicted;
     MutexLocker locker(m_mutex);
     if (snapshot.generation() < m_generation) {
         if (auto font_list = cascade_resolved_by(snapshot.generation(), key))
             return font_list.release_nonnull();
         return resolve_font_cascade(snapshot, key, font_feature_values_for_family);
     }
-    return resolve_into_memo(snapshot, key, font_feature_values_for_family);
+    return resolve_into_memo(snapshot, key, font_feature_values_for_family, evicted);
 }
 
-NonnullRefPtr<Gfx::FontCascadeList const> FontCascadeMemo::resolve_into_memo(FontFaceSnapshot const& snapshot, ComputedFontCacheKey const& key, FontFeatureValuesProvider const& font_feature_values_for_family) const
+NonnullRefPtr<Gfx::FontCascadeList const> FontCascadeMemo::resolve_into_memo(FontFaceSnapshot const& snapshot, ComputedFontCacheKey const& key, FontFeatureValuesProvider const& font_feature_values_for_family, Vector<NonnullRefPtr<Gfx::FontCascadeList const>>& evicted) const
 {
     VERIFY(snapshot.generation() >= m_generation);
     m_generation = snapshot.generation();
+    // Retain cascades in use so font-face changes still invalidate their users. Mixed resolutions
+    // held by the style engine own a reference, unlike ordinary resolutions.
+    constexpr size_t palette_mix_sweep_interval = 64;
+    if (has_palette_mix(key) && !m_cascades.contains(key) && ++m_palette_mix_insertions_since_sweep == palette_mix_sweep_interval) {
+        m_palette_mix_insertions_since_sweep = 0;
+        m_cascades.remove_all_matching([&](auto const& cached_key, auto const& cascade) {
+            if (!has_palette_mix(cached_key) || !cascade.font_list->has_one_ref())
+                return false;
+            evicted.append(cascade.font_list);
+            return true;
+        });
+    }
     auto const& cascade = m_cascades.ensure(key, [&] {
         return MemoizedCascade { resolve_font_cascade(snapshot, key, font_feature_values_for_family), m_generation };
     });
@@ -834,10 +854,10 @@ static StyleEngineFFI::FfiResolvedFont resolve_font_for_style_engine(void const*
     // The metric probe must not load a face: the first available font answers without one.
     auto const& first_available_font = font_list->first_available_font();
     auto const metrics = first_available_font.pixel_metrics();
-    // NB: The engine takes no reference. The memo keeps the cascade alive until the font environment generation
-    //     changes, and the engine's resolver cache answers only for the generation it was filled at. A fork of the
-    //     render state, which sees no generation change, takes the reference it is handed instead.
-    if (resolved_for == ResolvedFor::Fork)
+    // NB: The memo owns ordinary cascades until the engine's resolver cache moves to a newer generation.
+    //     A fork sees no generation change, and the memo may evict mixed cascades within a generation,
+    //     so both kinds of resolutions transfer a reference to the engine.
+    if (resolved_for == ResolvedFor::Fork || has_palette_mix(key))
         font_list->ref();
     return {
         // Handles, not pointers: the engine names these host objects and hands them back here.

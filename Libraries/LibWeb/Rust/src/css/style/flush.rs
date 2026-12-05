@@ -78,6 +78,9 @@ impl StyleEngine {
         clock: &mut TransactionClock,
     ) {
         self.reclaim_unreachable_computed_records();
+        if let Some(cache) = &mut self.retained.font_resolution {
+            cache.forget_mixed_resolutions();
+        }
         for (node, input) in std::mem::take(&mut self.host.deferred_element_style_inputs) {
             self.host.element_inputs.note_style_input(
                 node,
