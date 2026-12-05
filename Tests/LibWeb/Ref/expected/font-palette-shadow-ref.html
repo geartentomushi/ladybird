@@ -5,7 +5,8 @@
         src: url(../input/wpt-import/css/css-fonts/resources/COLR-palettes-test-font.ttf);
     }
     @font-palette-values --test { font-family: Palette; base-palette: 1; }
+    @font-palette-values --shadow { font-family: Palette; base-palette: 1; override-colors: 3 lime; }
     span { font: 48px Palette; }
 </style>
-<div><span>A</span></div>
+<div><span style="font-palette: --shadow">A</span></div>
 <span style="font-palette: --test">A</span>
