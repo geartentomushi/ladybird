@@ -997,16 +997,21 @@ impl LayoutRoundAnswer {
                 arena.scroll_anchor_out_of_flow_changes.clear();
             }
             let rows = arena.paintable_rows();
-            let pending: Vec<_> = anchors
+            let mut pending_slots = crate::fast_hash::FastSet::default();
+            let pending = anchors
                 .into_iter()
                 .filter_map(|snapshot| {
                     let adjustment = snapshot.adjustment(arena, &rows)?;
-                    (adjustment.previous_offset != adjustment.offset).then_some((snapshot, adjustment.slot))
+                    if adjustment.previous_offset == adjustment.offset {
+                        return None;
+                    }
+                    pending_slots.insert(adjustment.slot);
+                    Some((snapshot.scroller, snapshot))
                 })
                 .collect();
             self.clamped_scroll_offsets
-                .retain(|(slot, _)| !pending.iter().any(|(_, pending_slot)| slot == pending_slot));
-            arena.pending_scroll_anchors = pending.into_iter().map(|(snapshot, _)| snapshot).collect();
+                .retain(|(slot, _)| !pending_slots.contains(slot));
+            arena.pending_scroll_anchors = pending;
             self.has_pending_scroll_anchors = !arena.pending_scroll_anchors.is_empty()
                 || !arena.scroll_anchor_style_changes.is_empty()
                 || !arena.scroll_anchor_out_of_flow_changes.is_empty();

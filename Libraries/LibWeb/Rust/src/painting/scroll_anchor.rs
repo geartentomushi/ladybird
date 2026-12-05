@@ -14,8 +14,8 @@ use crate::layout::node_facts;
 use crate::painting::paint_read::{GeometryRead, PaintRead, PaintRow};
 use crate::painting::{paintable_geometry, scroll_snap, style_queries, text_fragment};
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Scroller {
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Scroller {
     Viewport,
     Element(StyleNodeID),
 }
@@ -31,7 +31,7 @@ impl Scroller {
 
 #[derive(Clone, Copy)]
 pub(crate) struct AnchorSnapshot {
-    scroller: Scroller,
+    pub(crate) scroller: Scroller,
     anchor: StyleNodeID,
     block_position: CssPixels,
     offset: CssPixelPoint,
@@ -73,8 +73,8 @@ pub(crate) fn capture(arena: &LayoutNodeArena, focused_editable: Option<StyleNod
             let viewing_region = scrollport.translated_by(offset);
             if let Some(pending) = arena
                 .pending_scroll_anchors
-                .iter()
-                .find(|pending| pending.scroller == scroller_identity && pending.offset == offset)
+                .get(&scroller_identity)
+                .filter(|pending| pending.offset == offset)
             {
                 return Some(*pending);
             }
@@ -94,10 +94,6 @@ pub(crate) fn capture(arena: &LayoutNodeArena, focused_editable: Option<StyleNod
 }
 
 impl AnchorSnapshot {
-    pub(crate) fn is_for_scroller(&self, scroller: Option<StyleNodeID>) -> bool {
-        self.scroller == scroller.map_or(Scroller::Viewport, Scroller::Element)
-    }
-
     pub(crate) fn adjustment(self, arena: &LayoutNodeArena, rows: &impl PaintRead) -> Option<AnchorAdjustment> {
         let scroller = self.scroller.row(arena);
         let anchor = arena.bound_row(self.anchor);

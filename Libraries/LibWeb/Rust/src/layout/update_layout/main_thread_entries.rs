@@ -25,25 +25,22 @@ pub unsafe extern "C" fn render_state_flush_scroll_anchor_adjustments(
     abort_on_panic(|| {
         let adjustments = host.run(read, true, |state| {
             let arena = state.arena_mut();
-            let snapshots = if only_target {
-                let target = StyleNodeID::from_raw(target_style_node);
-                if let Some(index) = arena
-                    .pending_scroll_anchors
-                    .iter()
-                    .position(|snapshot| snapshot.is_for_scroller(target))
-                {
-                    vec![arena.pending_scroll_anchors.swap_remove(index)]
-                } else {
-                    Vec::new()
-                }
+            let adjustments = if only_target {
+                let target = StyleNodeID::from_raw(target_style_node)
+                    .map_or(scroll_anchor::Scroller::Viewport, scroll_anchor::Scroller::Element);
+                let snapshot = arena.pending_scroll_anchors.remove(&target);
+                snapshot
+                    .and_then(|snapshot| snapshot.adjustment(arena, &arena.paintable_rows()))
+                    .into_iter()
+                    .collect()
             } else {
-                std::mem::take(&mut arena.pending_scroll_anchors)
+                let snapshots = std::mem::take(&mut arena.pending_scroll_anchors);
+                let rows = arena.paintable_rows();
+                snapshots
+                    .into_values()
+                    .filter_map(|snapshot| snapshot.adjustment(arena, &rows))
+                    .collect::<Vec<_>>()
             };
-            let rows = arena.paintable_rows();
-            let adjustments = snapshots
-                .into_iter()
-                .filter_map(|snapshot| snapshot.adjustment(arena, &rows))
-                .collect::<Vec<_>>();
             if arena.pending_scroll_anchors.is_empty() {
                 arena.scroll_anchor_style_changes.clear();
                 arena.scroll_anchor_out_of_flow_changes.clear();

@@ -32,8 +32,10 @@ use crate::layout::node_facts::ReplacedContentFacts;
 use crate::layout::tree_mutation::HostCalls;
 use crate::painting::paint_read::{GeometryRead, PaintRead};
 use crate::painting::record::change_ticks::RowPaintChange;
+use crate::painting::scroll_anchor::{AnchorSnapshot, Scroller};
 use crate::render_state::DocumentHost;
 use crate::stage::MainThread;
+use std::collections::BTreeMap;
 use std::ffi::c_void;
 use std::hash::Hash;
 use std::ops::{Deref, DerefMut};
@@ -1348,7 +1350,7 @@ pub(crate) struct LayoutNodeArena {
     last_successful_position_options: CowMap<NodeSlotId, super::abspos_inputs::PositionOptionChoice>,
     pub(crate) scroll_anchor_style_changes: CowSet<StyleNodeID>,
     pub(crate) scroll_anchor_out_of_flow_changes: CowSet<StyleNodeID>,
-    pub(crate) pending_scroll_anchors: Vec<crate::painting::scroll_anchor::AnchorSnapshot>,
+    pub(crate) pending_scroll_anchors: BTreeMap<Scroller, AnchorSnapshot>,
     /// The style record and custom property environment of the element containing the letter, as each
     /// `::first-letter` box's style was last derived from them.
     first_letter_parent_styles: CowMap<NodeSlotId, (u64, u64)>,
@@ -1537,7 +1539,7 @@ impl LayoutNodeArena {
             last_successful_position_options: (Default::default()),
             scroll_anchor_style_changes: Default::default(),
             scroll_anchor_out_of_flow_changes: Default::default(),
-            pending_scroll_anchors: Vec::new(),
+            pending_scroll_anchors: BTreeMap::new(),
             first_letter_parent_styles: Default::default(),
             first_letter_styles_derived: std::sync::Arc::default(),
             inline_boxes_lifted_out_of: Default::default(),
