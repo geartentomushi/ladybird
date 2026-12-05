@@ -296,6 +296,19 @@ pub(crate) struct FragmentainerSpace {
     pub(crate) keeps_box_layouts: bool,
     pub(crate) early_break_before: Option<Node>,
     pub(crate) allows_early_break_requests: bool,
+    pub(crate) column_abspos: Option<RefCell<ColumnAbspos>>,
+}
+
+#[derive(Default)]
+pub(crate) struct ColumnAbspos {
+    pub(crate) entries: Vec<abspos_inputs::PendingAbsposChild>,
+    pub(crate) containing_blocks: Vec<ColumnAbsposContainingBlock>,
+}
+
+pub(crate) struct ColumnAbsposContainingBlock {
+    pub(crate) node: Node,
+    pub(crate) cells: used_values::RootInputCells,
+    pub(crate) offset: FfiCssPixelPoint,
 }
 
 impl FragmentainerSpace {
@@ -323,6 +336,10 @@ impl std::ops::Deref for Fragmentainer<'_> {
 impl<'run> Fragmentainer<'run> {
     pub(crate) fn new(space: &'run FragmentainerSpace, outcome: &'run RefCell<FragmentainerOutcome>) -> Self {
         Self { space, outcome }
+    }
+
+    pub(crate) fn space(&self) -> &'run FragmentainerSpace {
+        self.space
     }
 
     pub(crate) fn outcome_mut(&self) -> RefMut<'run, FragmentainerOutcome> {

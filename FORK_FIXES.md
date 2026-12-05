@@ -164,6 +164,11 @@ Status tags:
 - **Why it existed**: The screenshot started at the document element's box rather than the viewport origin.
 - **Fix**: Capture the whole viewport for page screenshots; keep element screenshots anchored to the requested element.
 
+### PR #TBD — Continue absolutely positioned boxes across columns *(Active)*
+- **Issue**: An absolutely positioned box inside a fragmented containing block could be drawn entirely in one column, even when it crossed a column boundary.
+- **Why it existed**: The multicolumn layout collected positioned boxes from its columns, but laid each box out only once after laying out the columns.
+- **Fix**: Resolve the box's position against its containing block before fragmentation, then lay out and place its continuation in each column it occupies.
+
 ### [PR #156](https://github.com/geartentomushi/ladybird/pull/156) — Align vertical text at fractional positions *(Active)*
 - **Issue**: Vertical text in some absolutely positioned elements painted a pixel away from its background.
 - **Why it existed**: The glyph painter turned the text around an enclosing device rectangle whose starting edge could be a pixel away from the snapped background.
