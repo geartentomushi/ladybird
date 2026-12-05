@@ -212,6 +212,7 @@ pub(crate) fn run_fragmentainer(
         outcome,
         contents,
         root_line_data,
+        ..
     } = parts.expect("the run of a fragmentainer leaves its parts for the run it belongs to");
     fragmentation::FragmentainerRunResult {
         layout,
@@ -226,6 +227,56 @@ struct FragmentainerRunParts {
     outcome: fragmentation::FragmentainerOutcome,
     contents: Option<fragment_tree::RunContents>,
     root_line_data: Option<std::sync::Arc<inline_content::InlineContent>>,
+    root_payload: fragment_tree::PendingPayload,
+}
+
+pub(super) fn layout_fragmented_child(
+    run: &FormattingContextRun,
+    child: Node,
+    input: LayoutInput,
+    cells: used_values::RootInputCells,
+    fragmentainer: &fragmentation::FragmentainerSpace,
+    percentage_block_insets_have_definite_basis: bool,
+) -> (ChildLayout, fragmentation::FragmentainerOutcome) {
+    let facts = NodeFacts::new(&run.pass, child);
+    let plan = child_run_plan(
+        run,
+        child,
+        formatting_context_type_created_by_box(facts),
+        input,
+        true,
+        percentage_block_insets_have_definite_basis,
+    );
+    let request = RunRequest::of_child(run, child, plan, cells);
+    let (mut layout, parts) = execute_run(
+        run.pass,
+        &request,
+        RunSideInputs {
+            fragmentainer: Some(fragmentainer),
+            ..RunSideInputs::default()
+        },
+        None,
+    );
+    let FragmentainerRunParts {
+        outcome,
+        contents,
+        root_line_data,
+        root_payload,
+    } = parts.expect("a fragmented child hands back its fragmentainer parts");
+    layout.fragment = contents.map(|contents| {
+        contents.into_run_root_fragment(
+            &run.pass,
+            fragment_tree::FragmentGeometry {
+                cells: layout.cells,
+                line_data: root_line_data,
+            },
+            root_payload,
+        )
+    });
+    (
+        child_layout_from_outputs(&run.pass, &request, LayoutResultHandle::Owned(layout)),
+        outcome,
+    )
 }
 
 impl PixelFraction {
@@ -3218,6 +3269,7 @@ fn lay_out_run_root_and_contents<'pass>(
             outcome: state.fragmentainer_outcome().take(),
             contents,
             root_line_data,
+            root_payload,
         };
         (None, Some(parts))
     } else {

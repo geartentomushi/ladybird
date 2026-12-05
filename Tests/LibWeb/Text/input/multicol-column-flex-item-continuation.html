@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<script src="include.js"></script>
+<style>
+    body { margin: 0; }
+    .columns { columns: 4; column-gap: 0; column-fill: auto; width: 100px; height: 100px; }
+    .flex { display: flex; flex-direction: column; width: 25px; }
+</style>
+<div id="columns" class="columns">
+    <div id="flex" class="flex">
+        <div id="first" style="height: 50px"></div>
+        <div id="second" style="height: 150px"></div>
+        <div id="third" style="height: 175px"></div>
+    </div>
+</div>
+<div id="reversed-columns" class="columns">
+    <div id="reversed-flex" class="flex" style="flex-direction: column-reverse">
+        <div id="reversed-third" style="height: 175px"></div>
+        <div id="reversed-second" style="height: 150px"></div>
+        <div id="reversed-first" style="height: 50px"></div>
+    </div>
+</div>
+<script>
+    test(() => {
+        for (const prefix of ["", "reversed-"]) {
+            const origin = document.getElementById(prefix + "columns").getBoundingClientRect();
+            for (const name of ["flex", "first", "second", "third"]) {
+                const id = prefix + name;
+                const rects = [...document.getElementById(id).getClientRects()];
+                println(id + ": " + rects.map(({ x, y, width, height }) =>
+                    `${x - origin.x},${y - origin.y} ${width}x${height}`).join(" | "));
+            }
+        }
+    });
+</script>

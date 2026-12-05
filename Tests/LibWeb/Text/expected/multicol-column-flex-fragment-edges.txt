@@ -1,0 +1,13 @@
+balanced column height: 100
+2 rects: 0,0 50x100 | 50,0 50x100
+2 rects: 0,0 50x100 | 50,0 50x100
+border-box column height: 100
+2 rects: 0,0 50x100 | 50,0 50x75
+2 rects: 0,25 50x75 | 50,0 50x75
+end-decoration column height: 100
+3 rects: 0,0 50x100 | 50,0 50x80 | 100,0 50x30
+2 rects: 0,0 50x100 | 50,0 50x80
+limit column height: 2
+1000 rects: 0,0 1x2 | 999,0 1x6
+1 rects: 0,0 1x2
+999 rects: 1,0 1x2 | 999,0 1x6
