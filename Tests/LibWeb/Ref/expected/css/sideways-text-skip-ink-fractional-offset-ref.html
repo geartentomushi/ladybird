@@ -10,9 +10,15 @@
         writing-mode: sideways-lr;
         font: 20px/1 Ahem;
         color: black;
-        text-decoration: green underline 2px;
-        text-underline-offset: -0.2em;
-        text-decoration-skip-ink: auto;
+    }
+    div::after {
+        content: "";
+        position: absolute;
+        left: 12px;
+        top: 42px;
+        width: 2px;
+        height: 16px;
+        background: green;
     }
 </style>
 <div>X X</div>
