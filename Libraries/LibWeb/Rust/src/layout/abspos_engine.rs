@@ -1705,6 +1705,33 @@ fn inset_modified_containing_block_insets(
     (inset(start), inset(end))
 }
 
+fn position_option_axis_bounds(
+    start: style_values::InsetValue<'_>,
+    end: style_values::InsetValue<'_>,
+    size: CssPixels,
+    scroll_offset: CssPixels,
+    clips: bool,
+) -> (CssPixels, CssPixels) {
+    let (start_inset, end_inset) = inset_modified_containing_block_insets(start, end, size, None);
+    let mut low = start_inset;
+    let mut high = size - end_inset;
+    if scroll_offset != CssPixels::default() {
+        if !start.is_auto() {
+            low -= scroll_offset;
+            if clips {
+                low = low.max(CssPixels::default());
+            }
+        }
+        if !end.is_auto() {
+            high -= scroll_offset;
+            if clips {
+                high = high.min(size);
+            }
+        }
+    }
+    (low, high)
+}
+
 fn resolve_or_auto(value: style_values::InsetValue, basis: CssPixels) -> AutoPx {
     (!value.is_auto()).then(|| value.to_px(basis))
 }
@@ -3171,8 +3198,8 @@ impl<'pass> AbsposEngine<'pass> {
                     let style = option_style(option)?;
                     let size = trial.with_position_option_style(node, style, |engine| {
                         let mut child = *child;
-                        let (inputs, _) = engine.pending_child_layout_inputs(&mut child);
-                        let size = engine.inset_modified_containing_block_size(node, &inputs);
+                        let (inputs, shift) = engine.pending_child_layout_inputs(&mut child);
+                        let size = engine.inset_modified_containing_block_size(node, &inputs, shift);
                         let horizontal_is_frame_inline = !engine.pass.frame.is_transposed();
                         let inline_axis_is_horizontal = writing_mode == writing_mode::HORIZONTAL_TB;
                         let (horizontal, vertical) = if horizontal_is_frame_inline {
@@ -3283,19 +3310,50 @@ impl<'pass> AbsposEngine<'pass> {
         &self,
         node: Node,
         inputs: &abspos_inputs::AbsposLayoutInputs,
+        shift: abspos_inputs::DefaultScrollShift,
     ) -> geometry::LogicalSize {
         let style = self
             .style(node)
             .with_resolved_insets(inputs.resolved_anchor_insets.as_ref());
         let size = inputs.containing_block_info.rect.size;
-        let inset_modified_size = |start, end, size| {
-            let (start_inset, end_inset) = inset_modified_containing_block_insets(start, end, size, None);
-            size - start_inset - end_inset
+        let (offset, clips) = self.position_option_fit_scroll(node, inputs, shift);
+        let inset_modified_size = |start, end, size, offset| {
+            let (low, high) = position_option_axis_bounds(start, end, size, offset, clips);
+            high - low
         };
         geometry::LogicalSize {
-            inline_size: inset_modified_size(style.inset_left(), style.inset_right(), size.inline_size),
-            block_size: inset_modified_size(style.inset_top(), style.inset_bottom(), size.block_size),
+            inline_size: inset_modified_size(style.inset_left(), style.inset_right(), size.inline_size, offset.x),
+            block_size: inset_modified_size(style.inset_top(), style.inset_bottom(), size.block_size, offset.y),
         }
+    }
+
+    fn position_option_fit_scroll(
+        &self,
+        node: Node,
+        inputs: &abspos_inputs::AbsposLayoutInputs,
+        shift: abspos_inputs::DefaultScrollShift,
+    ) -> (FfiCssPixelPoint, bool) {
+        let Some(scrollport) = self
+            .position_option_scrollport
+            .filter(|_| !inputs.containing_block_info.is_position_area)
+        else {
+            return (FfiCssPixelPoint::default(), false);
+        };
+        let mut offset = self.scrollport_offset(node, scrollport);
+        if !shift.anchor.is_invalid() {
+            let anchor_offset = self.position_option_anchor_scroll_offset(shift.anchor);
+            let (compensates_inline, compensates_block) = self.scroll_compensated_axes(shift);
+            if compensates_inline {
+                offset.x = anchor_offset.x;
+            }
+            if compensates_block {
+                offset.y = anchor_offset.y;
+            }
+        }
+        (
+            offset,
+            self.facts(scrollport).is_scroll_container() || self.facts(scrollport).is_viewport(),
+        )
     }
 
     /// https://drafts.csswg.org/css-anchor-position-1/#determine-position-fallback-styles
@@ -3344,39 +3402,16 @@ impl<'pass> AbsposEngine<'pass> {
         );
         let containing_block = inputs.containing_block_info.rect;
         let placement_insets = self.placement_inset_offsets(node, &inputs, used_insets, margin_box_size);
-        let scrollport_offset = self
-            .position_option_scrollport
-            .filter(|_| !inputs.containing_block_info.is_position_area)
-            .map_or_else(FfiCssPixelPoint::default, |scrollport| {
-                self.scrollport_offset(node, scrollport)
-            });
-        let anchor_scroll_offset =
-            if inputs.containing_block_info.is_position_area || default_scroll_shift.anchor.is_invalid() {
-                FfiCssPixelPoint::default()
-            } else {
-                self.position_option_anchor_scroll_offset(default_scroll_shift.anchor)
-            };
-        let (compensates_inline, compensates_block) = self.scroll_compensated_axes(default_scroll_shift);
+        let (offset, clips) = self.position_option_fit_scroll(node, &inputs, default_scroll_shift);
         let axis_is_contained = |start: style_values::InsetValue<'_>,
                                  end: style_values::InsetValue<'_>,
                                  containing_block_size: CssPixels,
                                  margin_box_start: CssPixels,
                                  margin_box_size: CssPixels,
                                  scroll_offset: CssPixels| {
-            let (start_inset, end_inset) =
-                inset_modified_containing_block_insets(start, end, containing_block_size, None);
+            let (inset_modified_start, inset_modified_end) =
+                position_option_axis_bounds(start, end, containing_block_size, scroll_offset, clips);
             let margin_box_start = margin_box_start - scroll_offset;
-            // Explicit inset boundaries move with the box. Auto insets leave the scrollport edges as limits.
-            let mut inset_modified_start = start_inset;
-            let mut inset_modified_end = containing_block_size - end_inset;
-            if scroll_offset != CssPixels::default() {
-                if !start.is_auto() {
-                    inset_modified_start = (inset_modified_start - scroll_offset).max(CssPixels::default());
-                }
-                if !end.is_auto() {
-                    inset_modified_end = (inset_modified_end - scroll_offset).min(containing_block_size);
-                }
-            }
             // 4. If cb rect was negative-size in either axis and corrected into zero-size, continue.
             if inset_modified_end < inset_modified_start {
                 return false;
@@ -3403,11 +3438,7 @@ impl<'pass> AbsposEngine<'pass> {
                 placement_insets.inline_offset,
             ),
             margin_box_size.inline_size,
-            if compensates_inline {
-                anchor_scroll_offset.x
-            } else {
-                scrollport_offset.x
-            },
+            offset.x,
         ) && axis_is_contained(
             style.inset_top(),
             style.inset_bottom(),
@@ -3419,11 +3450,7 @@ impl<'pass> AbsposEngine<'pass> {
                 placement_insets.block_offset,
             ),
             margin_box_size.block_size,
-            if compensates_block {
-                anchor_scroll_offset.y
-            } else {
-                scrollport_offset.y
-            },
+            offset.y,
         )
     }
 

@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<style>
+    .scroller { width: 200px; height: 200px; overflow: auto; scrollbar-width: none; }
+    #scroller, #visible { position: relative; }
+    .spacer { height: 400px; }
+    #order-anchor { anchor-name: --order; height: 20px; margin-top: 130px; }
+    #ordered, #overflowing { position: absolute; left: 0; width: 30px; height: 20px; }
+    #ordered {
+        position-anchor: --order;
+        bottom: anchor(top);
+        position-try-order: most-height;
+        position-try-fallbacks: --below;
+    }
+    @position-try --below { top: anchor(bottom); bottom: auto; }
+    #visible-anchor { anchor-name: --visible; height: 20px; margin-top: 60px; }
+    #overflowing {
+        position-anchor: --visible;
+        top: calc(anchor(top) - 40px);
+        bottom: anchor(top);
+        position-try-fallbacks: --inside;
+    }
+    @position-try --inside { top: 80px; bottom: auto; }
+</style>
+<div id="scroller" class="scroller">
+    <div id="order-anchor"></div>
+    <div class="spacer"></div>
+    <div id="ordered"></div>
+</div>
+<div id="visible">
+    <div id="nested" class="scroller">
+        <div id="visible-anchor"></div>
+        <div class="spacer"></div>
+    </div>
+    <div id="overflowing"></div>
+</div>
+<script>
+    asyncTest(async done => {
+        const top = (box, container) => box.getBoundingClientRect().top - container.getBoundingClientRect().top;
+        await animationFrame();
+        println(`initial ordered popup: ${top(ordered, scroller)}`);
+        println(`initial visible-overflow popup: ${top(overflowing, visible)}`);
+        scroller.scrollTop = 90;
+        nested.scrollTop = 45;
+        await animationFrame();
+        await animationFrame();
+        println(`ordered popup follows the larger area: ${top(ordered, scroller)}`);
+        println(`popup still fits its explicit insets: ${top(overflowing, visible)}`);
+        done();
+    });
+</script>

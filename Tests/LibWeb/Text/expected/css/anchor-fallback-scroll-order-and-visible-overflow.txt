@@ -1,0 +1,4 @@
+initial ordered popup: 110
+initial visible-overflow popup: 20
+ordered popup follows the larger area: 60
+popup still fits its explicit insets: -25
