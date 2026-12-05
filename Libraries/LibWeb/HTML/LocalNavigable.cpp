@@ -7810,6 +7810,7 @@ GC::Ptr<WebIDL::Promise> LocalNavigable::continue_in_flight_user_smooth_scroll(W
 
 GC::Ref<WebIDL::Promise> LocalNavigable::perform_a_scroll_of_an_element(DOM::Element& element, CSSPixelPoint position, Bindings::ScrollBehavior behavior, Optional<CSSPixelPoint> relative_displacement)
 {
+    element.document().flush_scroll_anchor_adjustments();
     Web::AsyncScrollNodeStableID stable_node_id { .node_id = element.unique_id(), .kind = Web::AsyncScrollNodeKind::Element };
     return perform_a_scroll_of_a_scrolling_box(stable_node_id, {
                                                                    .position = position,
@@ -8056,6 +8057,8 @@ GC::Ref<WebIDL::Promise> LocalNavigable::perform_a_scroll_of_the_viewport(CSSPix
     Layout::ForcedReadScope read { *doc };
     // Layout can adjust the viewport offset before we split the requested scroll between the viewports.
     doc->update_layout(DOM::UpdateLayoutReason::NavigableViewportScroll);
+    if (trigger == ScrollTrigger::Programmatic)
+        doc->flush_scroll_anchor_adjustments();
 
     // AD-HOC: User input keeps the scroll gesture in progress even when this scroll does not move the viewport, such
     //         as when a held scroll key repeats at the scroll extent.
