@@ -33,7 +33,7 @@ pub(crate) struct LayoutScratch {
 }
 
 impl LayoutScratch {
-    /// Lets go of scratch storage that no later pass reads.
+    /// Releases scratch storage that no later pass reads.
     pub(crate) fn trim(&mut self) {
         self.fragment_builder_scratch.trim();
         *self.text_box_trim_memo.get_mut().unwrap() = Default::default();
