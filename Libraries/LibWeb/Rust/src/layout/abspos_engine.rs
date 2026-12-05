@@ -180,6 +180,31 @@ pub(super) fn can_fragment_in_columns(pass: &LayoutPass<'_>, entry: &abspos_inpu
         && !style.inset_bottom().contains_anchor_function()
         && !style.inset_left().contains_anchor_function()
         && !style.inset_right().contains_anchor_function()
+        && !uses_anchor_size_or_center(style)
+}
+
+fn uses_anchor_size_or_center(style: StyleValues<'_>) -> bool {
+    style.align_self() == align_self::ANCHOR_CENTER
+        || style.justify_self() == justify_self::ANCHOR_CENTER
+        || [
+            style.unresolved_width(),
+            style.unresolved_min_width(),
+            style.unresolved_max_width(),
+            style.unresolved_height(),
+            style.unresolved_min_height(),
+            style.unresolved_max_height(),
+        ]
+        .into_iter()
+        .any(ComputedSize::contains_anchor_function)
+        || [
+            style.unresolved_margin_top(),
+            style.unresolved_margin_right(),
+            style.unresolved_margin_bottom(),
+            style.unresolved_margin_left(),
+        ]
+        .into_iter()
+        .filter_map(ComputedLengthPercentageOrAuto::length_percentage)
+        .any(|length| length.contains_anchor_function())
 }
 
 pub(super) fn layout_column_abspos(

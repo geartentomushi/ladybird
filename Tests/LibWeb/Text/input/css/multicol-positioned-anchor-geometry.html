@@ -1,0 +1,18 @@
+<!doctype html>
+<script src="../include.js"></script>
+<div id="columns" style="columns: 3; column-gap: 0; column-fill: auto; width: 300px; height: 100px">
+  <div style="position: relative; height: 60px">
+    <div style="anchor-name: --a; margin-left: 20px; width: 60px; height: 20px"></div>
+    <div id="sized" style="position: absolute; position-anchor: --a; top: 0; left: 0; width: anchor-size(width, 10px); margin-top: anchor-size(height, 5px); height: 10px"></div>
+    <div id="centered" style="position: absolute; position-anchor: --a; top: 40px; width: 20px; height: 10px; justify-self: anchor-center"></div>
+  </div>
+</div>
+<script>
+  test(() => {
+    const origin = columns.getBoundingClientRect();
+    for (const id of ["sized", "centered"]) {
+      const rect = document.getElementById(id).getBoundingClientRect();
+      println(`${id}: ${rect.x - origin.x}, ${rect.y - origin.y}, ${rect.width}, ${rect.height}`);
+    }
+  });
+</script>
