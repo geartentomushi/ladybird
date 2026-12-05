@@ -199,7 +199,7 @@ Status tags:
 - **Why it existed**: The column continuation pass did not collect descendants of the positioned fragments it placed.
 - **Fix**: Return eligible descendants to that pass with their static positions translated into the current column.
 
-### PR: TBD — Respect scroll padding when choosing a scroll anchor *(Active)*
+### [PR #187](https://github.com/geartentomushi/ladybird/pull/187) — Respect scroll padding when choosing a scroll anchor *(Active)*
 - **Issue**: Content below a toolbar could jump when content behind the toolbar changed size.
 - **Why it existed**: Scroll anchoring searched the entire scrollport, even when scroll padding marked part of it as outside the viewing region.
 - **Fix**: Choose the anchor within the scroll-padding-adjusted viewing region, even when scroll snapping is disabled.
