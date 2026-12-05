@@ -713,7 +713,7 @@ Optional<RefPtr<StyleValue const>> CSSStyleProperties::resolved_value_read_from_
     if (auto style = abstract_element.computed_style()) {
         auto value = style->computed_style_value(property_id);
         if (value)
-            value = unscaled_by_zoom_for_cssom(property_id, value.release_nonnull(), style->effective_zoom(), abstract_element, { style->writing_mode(), style->direction() });
+            value = unscaled_by_zoom_for_cssom(property_id, value.release_nonnull(), style->effective_zoom(), abstract_element, *style);
         return value;
     }
 
@@ -816,7 +816,7 @@ Optional<StyleProperty> CSSStyleProperties::get_direct_property(PropertyNameAndI
                 .property_id = property_id,
                 .value = unscaled_by_zoom_for_cssom(property_id,
                     StyleValue::adopt_rust_style_value_data(StyleValueFFI::rust_resolved_value_of_style(&resolved_value_style, to_underlying(property_id))),
-                    computed_values->effective_zoom(), abstract_element, { computed_values->writing_mode(), computed_values->direction() }),
+                    computed_values->effective_zoom(), abstract_element, *computed_values),
             };
         }
 
@@ -828,7 +828,7 @@ Optional<StyleProperty> CSSStyleProperties::get_direct_property(PropertyNameAndI
         return StyleProperty {
             .property_id = property_id,
             .value = unscaled_by_zoom_for_cssom(property_id, value.release_nonnull(),
-                effective_zoom(*layout_node), abstract_element, { style->writing_mode(), style->direction() }),
+                effective_zoom(*layout_node), abstract_element, *style),
         };
     }
 

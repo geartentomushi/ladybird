@@ -13,5 +13,11 @@ box margin-left: 40px
 box margin-right: 42px
 box transform-origin: 25px 62px
 box perspective-origin: 25px 60px
-animated stroke-width: 6px
+offset left: 42px
+offset top: 20px
 rect computed style map stroke-width: 4px
+animated stroke-width at 0: 6px
+animated stroke-width at 500: 6px
+animated stroke-width at 1000: 6px
+animated keyframes: 6px, 6px
+committed stroke-width: 6px

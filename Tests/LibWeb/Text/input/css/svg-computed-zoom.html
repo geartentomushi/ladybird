@@ -2,7 +2,8 @@
 <script src="../include.js"></script>
 <style>
     @keyframes inherit-stroke {
-        from, to { stroke-width: inherit; }
+        from { stroke-width: inherit; }
+        to { stroke-width: 6px; }
     }
 </style>
 <svg id="outer" style="zoom: 2; inline-size: 80px; padding-inline-start: 5px; font-size: 12px; stroke-width: 4px;">
@@ -15,8 +16,9 @@
 <div style="zoom: 2; width: 400px">
     <svg id="box" style="width: 100px; height: 80px; margin-left: 10%; margin-right: calc(10% + 2px); transform-origin: 25% calc(75% + 2px); perspective-origin: 25% 75%"></svg>
 </div>
-<div style="zoom: 2; stroke-width: 6px">
-    <svg id="animated" style="animation: inherit-stroke 10s both paused"></svg>
+<div style="zoom: 2; width: 400px; height: 200px; position: relative; stroke-width: 6px">
+    <svg id="animated" style="animation: inherit-stroke 1s linear both paused"></svg>
+    <svg id="offset" style="position: absolute; left: calc(10% + 2px); top: 10%"></svg>
 </div>
 <script>
     test(() => {
@@ -26,12 +28,22 @@
             ["hidden", ["stroke-width"]],
             ["html", ["width", "font-size"]],
             ["box", ["margin-left", "margin-right", "transform-origin", "perspective-origin"]],
-            ["animated", ["stroke-width"]],
+            ["offset", ["left", "top"]],
         ]) {
             const style = getComputedStyle(document.getElementById(id));
             for (const property of properties)
                 println(`${id} ${property}: ${style.getPropertyValue(property)}`);
         }
         println(`rect computed style map stroke-width: ${document.getElementById("rect").computedStyleMap().get("stroke-width")}`);
+        const target = document.getElementById("animated");
+        const animation = target.getAnimations()[0];
+        for (const time of [0, 500, 1000]) {
+            animation.currentTime = time;
+            println(`animated stroke-width at ${time}: ${getComputedStyle(target).strokeWidth}`);
+        }
+        println(`animated keyframes: ${animation.effect.getKeyframes().map(frame => frame.strokeWidth).join(", ")}`);
+        animation.currentTime = 500;
+        animation.commitStyles();
+        println(`committed stroke-width: ${target.style.strokeWidth}`);
     });
 </script>
