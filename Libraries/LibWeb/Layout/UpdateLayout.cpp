@@ -8,6 +8,7 @@
 #include <AK/Format.h>
 #include <AK/ScopeGuard.h>
 #include <AK/StringBuilder.h>
+#include <AK/TemporaryChange.h>
 #include <AK/Vector.h>
 #include <LibGfx/FontCascadeList.h>
 #include <LibWeb/CSS/StyleComputer.h>
@@ -33,6 +34,24 @@
 #include <LibWeb/Painting/DocumentPaintState.h>
 
 namespace Web::DOM {
+
+void Document::schedule_scroll_anchor_adjustments()
+{
+    if (exchange(m_has_pending_scroll_anchor_adjustments, true))
+        return;
+    HTML::main_thread_event_loop().schedule_scroll_anchor_adjustments(*this);
+}
+
+void Document::flush_scroll_anchor_adjustments()
+{
+    if (m_flushing_scroll_anchor_adjustments || !exchange(m_has_pending_scroll_anchor_adjustments, false) || !m_layout_node_arena || !is_active())
+        return;
+    TemporaryChange flushing { m_flushing_scroll_anchor_adjustments, true };
+    Layout::ForcedReadScope read { *this };
+    update_layout(UpdateLayoutReason::HTMLEventLoopRenderingUpdate);
+    m_has_pending_scroll_anchor_adjustments = false;
+    Layout::RustFFI::render_state_flush_scroll_anchor_adjustments(m_layout_node_arena->host(), read);
+}
 
 // The document-side steps of the layout update, which the Rust loop drives through this table.
 Layout::RustFFI::FfiLayoutUpdateHostCallbacks Document::layout_update_host_callbacks()

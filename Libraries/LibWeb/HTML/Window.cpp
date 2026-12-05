@@ -1901,6 +1901,7 @@ void Window::resize_by(long, long) const
 // https://w3c.github.io/csswg-drafts/cssom-view/#dom-window-scrollx
 double Window::scroll_x() const
 {
+    const_cast<DOM::Document&>(associated_document()).flush_scroll_anchor_adjustments();
     // The scrollX attribute must return the x-coordinate, relative to the initial containing block origin,
     // of the left of the viewport, or zero if there is no viewport.
     if (auto const navigable = associated_document().navigable())
@@ -1911,6 +1912,7 @@ double Window::scroll_x() const
 // https://w3c.github.io/csswg-drafts/cssom-view/#dom-window-scrolly
 double Window::scroll_y() const
 {
+    const_cast<DOM::Document&>(associated_document()).flush_scroll_anchor_adjustments();
     // The scrollY attribute must return the y-coordinate, relative to the initial containing block origin,
     // of the top of the viewport, or zero if there is no viewport.
     if (auto const navigable = associated_document().navigable())

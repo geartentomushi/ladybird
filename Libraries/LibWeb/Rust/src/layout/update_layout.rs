@@ -23,7 +23,7 @@ use crate::css::css_pixels::CssPixelPoint;
 use crate::css::style::tree::StyleNodeID;
 use crate::painting::host::FfiNodeIdentity;
 use crate::painting::recording_slot::FlightLicense;
-use crate::painting::scroll_anchor::{self, AnchorAdjustment, AnchorSnapshot};
+use crate::painting::scroll_anchor::{self, AnchorSnapshot};
 use crate::render_state::{ArenaChange, BegunRead, DocumentHost};
 use crate::stage::MainThread;
 use std::ffi::c_void;
@@ -550,7 +550,7 @@ pub(crate) struct LayoutRoundAnswer {
     /// The scroll offsets the new overflow moved out of range, each clamped into it, where the round prepared the layout
     /// it committed for rendering, for the host to store.
     clamped_scroll_offsets: Vec<(NodeSlotId, CssPixelPoint)>,
-    anchor_adjustments: Vec<AnchorAdjustment>,
+    has_pending_scroll_anchors: bool,
 }
 
 /// An image resource a tree build owes the host for a row it stamped, with what the row's style held as the round that
@@ -743,7 +743,7 @@ impl ClockRound {
             rebuilt_roots: Vec::new(),
             owed_images: Vec::new(),
             clamped_scroll_offsets: Vec::new(),
-            anchor_adjustments: Vec::new(),
+            has_pending_scroll_anchors: false,
         };
         let work = OwedHostWork::default();
         let end = LayoutRoundJob::build(
@@ -827,7 +827,7 @@ impl LayoutRoundJob {
             rebuilt_roots: Vec::new(),
             owed_images: Vec::new(),
             clamped_scroll_offsets: Vec::new(),
-            anchor_adjustments: Vec::new(),
+            has_pending_scroll_anchors: false,
         };
         let stage = LayoutStageFacts {
             viewport_inline_size: crate::layout::CssPixels::from_raw(facts.viewport_inline_size_raw),
@@ -991,20 +991,19 @@ impl LayoutRoundAnswer {
         if let Some(pending) = crate::painting::paint_passes::rendering_preparation_pending(arena) {
             self.clamped_scroll_offsets = pending.prepare(arena, None).clamped_scroll_offsets;
         }
-        if !self.commits.is_empty() && !anchors.is_empty() {
-            let rows = arena.paintable_rows();
-            self.anchor_adjustments = anchors
-                .into_iter()
-                .filter_map(|snapshot| snapshot.adjustment(arena, &rows))
-                .collect();
-            self.clamped_scroll_offsets.retain(|(slot, _)| {
-                !self
-                    .anchor_adjustments
-                    .iter()
-                    .any(|adjustment| adjustment.slot == *slot)
-            });
-        }
         if !self.commits.is_empty() {
+            let rows = arena.paintable_rows();
+            let pending: Vec<_> = anchors
+                .into_iter()
+                .filter_map(|snapshot| {
+                    let adjustment = snapshot.adjustment(arena, &rows)?;
+                    (adjustment.previous_offset != adjustment.offset).then_some((snapshot, adjustment.slot))
+                })
+                .collect();
+            self.clamped_scroll_offsets
+                .retain(|(slot, _)| !pending.iter().any(|(_, pending_slot)| slot == pending_slot));
+            arena.pending_scroll_anchors = pending.into_iter().map(|(snapshot, _)| snapshot).collect();
+            self.has_pending_scroll_anchors = !arena.pending_scroll_anchors.is_empty();
             arena.scroll_anchor_style_changes.clear();
             arena.scroll_anchor_out_of_flow_changes.clear();
         }
@@ -1043,8 +1042,8 @@ impl LayoutRoundAnswer {
         }
         super::trace::name_layout_trace_owners(main_thread, read);
         if let Some(geometry_host) = document_host.host_tables().geometry_host.get() {
-            for adjustment in self.anchor_adjustments.drain(..) {
-                geometry_host.adjust_scroll_anchor(main_thread, read, adjustment);
+            if self.has_pending_scroll_anchors {
+                geometry_host.schedule_scroll_anchor_adjustments(main_thread);
             }
             for (slot, offset) in self.clamped_scroll_offsets.drain(..) {
                 geometry_host.set_scroll_offset(main_thread, read, slot, offset.into());
@@ -1435,7 +1434,7 @@ mod tests {
             rebuilt_roots: Vec::new(),
             owed_images: Vec::new(),
             clamped_scroll_offsets: Vec::new(),
-            anchor_adjustments: Vec::new(),
+            has_pending_scroll_anchors: false,
         };
         let mut arena = LayoutNodeArena::new();
         let viewport = arena.allocate_unbound();

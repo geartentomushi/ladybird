@@ -52,9 +52,14 @@ pub struct FfiGeometryHostCallbacks {
         crate::layout::used_values::FfiCssPixelPoint,
         crate::layout::used_values::FfiCssPixelPoint,
     ),
+    schedule_scroll_anchor_adjustments: extern "C" fn(*mut std::ffi::c_void),
 }
 
 impl FfiGeometryHostCallbacks {
+    pub(crate) fn schedule_scroll_anchor_adjustments(&self, _: &crate::stage::MainThread) {
+        (self.schedule_scroll_anchor_adjustments)(self.context);
+    }
+
     /// Stores a scroll offset the overflow pass settled on, after the pass, in `read`.
     pub(crate) fn set_scroll_offset(
         &self,

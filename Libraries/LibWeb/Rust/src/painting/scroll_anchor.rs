@@ -14,7 +14,7 @@ use crate::layout::node_facts;
 use crate::painting::paint_read::{GeometryRead, PaintRead, PaintRow};
 use crate::painting::{paintable_geometry, scroll_snap, style_queries, text_fragment};
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum Scroller {
     Viewport,
     Element(StyleNodeID),
@@ -29,6 +29,7 @@ impl Scroller {
     }
 }
 
+#[derive(Clone, Copy)]
 pub(crate) struct AnchorSnapshot {
     scroller: Scroller,
     anchor: StyleNodeID,
@@ -68,6 +69,11 @@ pub(crate) fn capture(arena: &LayoutNodeArena, focused_editable: Option<StyleNod
             }
             let scrollport = paintable_geometry::absolute_padding_box_rect(&rows, scroller);
             let viewing_region = scrollport.translated_by(offset);
+            if let Some(pending) = arena.pending_scroll_anchors.iter().find(|pending| {
+                pending.scroller == scroller_identity && pending.offset == offset
+            }) {
+                return Some(*pending);
+            }
             let preferred = focused_editable.map(|element| arena.bound_row(element)).filter(|&row| {
                 candidate_rect(&rows, row).is_some_and(|rect| rect.intersects(viewing_region))
                     && belongs_to_scroller(&rows, scroller, row)
@@ -102,7 +108,7 @@ impl AnchorSnapshot {
         let rect = candidate_rect(rows, anchor)?;
         let scrollport = paintable_geometry::absolute_padding_box_rect(rows, scroller);
         let movement = (rect.y - scrollport.y) - self.block_position;
-        (movement != CssPixels::default()).then_some(AnchorAdjustment {
+        Some(AnchorAdjustment {
             slot: scroller,
             previous_offset: self.offset,
             offset: CssPixelPoint::new(self.offset.x, self.offset.y + movement),

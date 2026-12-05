@@ -2280,6 +2280,7 @@ static QueryResult query_client_rects_after_layout_update(Element const& element
     // NOTE: Ensure that layout is up-to-date before looking at metrics.
     Layout::ForcedReadScope read { document };
     const_cast<Document&>(document).update_layout_if_needed_for_node(element, UpdateLayoutReason::ElementGetClientRects);
+    const_cast<Document&>(document).flush_scroll_anchor_adjustments();
 
     // 1. If the element on which it was invoked does not have an associated layout box return an empty DOMRectList
     //    object and stop this algorithm.
@@ -3159,6 +3160,7 @@ double Element::scroll_top() const
     // NOTE: Ensure that layout is up-to-date before looking at metrics.
     Layout::ForcedReadScope read { document };
     const_cast<Document&>(document).update_layout_if_needed_for_node(*this, UpdateLayoutReason::ElementScrollTop);
+    const_cast<Document&>(document).flush_scroll_anchor_adjustments();
 
     // 6. If the element is the root element return the value of scrollY on window.
     if (document.document_element() == this)
@@ -3210,6 +3212,7 @@ double Element::scroll_left() const
     // NOTE: Ensure that layout is up-to-date before looking at metrics.
     Layout::ForcedReadScope read { document };
     const_cast<Document&>(document).update_layout_if_needed_for_node(*this, UpdateLayoutReason::ElementScrollLeft);
+    const_cast<Document&>(document).flush_scroll_anchor_adjustments();
 
     // 6. If the element is the root element return the value of scrollX on window.
     if (document.document_element() == this)

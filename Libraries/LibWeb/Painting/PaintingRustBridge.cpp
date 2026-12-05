@@ -234,6 +234,10 @@ void register_geometry_host(Layout::NodeArena& arena)
             auto* layout_node = static_cast<Layout::NodeArena*>(context)->node_if_live(*read, slot);
             if (layout_node && scroll_offset(*layout_node) == previous_offset)
                 (void)set_scroll_offset(*layout_node, offset, CompositorScrollRequest::ProgrammaticJump); },
+        .schedule_scroll_anchor_adjustments = [](void* context) {
+            if (auto* document = static_cast<Layout::NodeArena*>(context)->document())
+                document->schedule_scroll_anchor_adjustments();
+        },
     };
     Layout::RustFFI::document_host_set_geometry_host(arena.host(), callbacks);
 }
