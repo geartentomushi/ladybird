@@ -13,6 +13,7 @@ redirect target: controller activated, navigate manual iframe, clientId empty, r
 streamed redirect body cancelled
 out of scope: controller null | access out-of-scope.html
 out of scope: controller null | access out-of-scope.html
+out of scope: controller null | access out-of-scope.html
 loaded no-location.html, body "redirect without a location"
 out of scope: controller null | access out-of-scope.html
 intercepted navigation: controller activated, navigate manual iframe, clientId empty, resultingClientId set | access page.html

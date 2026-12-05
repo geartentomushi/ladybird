@@ -3434,7 +3434,7 @@ TEST_CASE(the_next_response_of_a_manual_redirect_takes_the_end_time_last_set_for
 
     auto record = make_ref_counted<AlgorithmCalls>();
     auto request = harness.create_navigation_request_for("http://127.0.0.1:8000/manual-redirect"sv);
-    auto controller = GC::make_root(harness.fetch(request, recording_responses(harness.realm->heap(), record)));
+    auto controller = GC::make_root(harness.fetch_as_a_navigation(request, recording_responses(harness.realm->heap(), record)));
     auto& control_block = controller->control_block();
 
     // WebDriver BiDi completes the redirect, which sets the fetch's end time before the redirect is handed over.
