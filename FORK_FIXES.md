@@ -659,6 +659,11 @@ Status tags:
 
 ## Testing, Tooling & Linters
 
+### PR: TBD — Keep visible WebDriver targets in place when typing *(Active)*
+- **Issue**: WebDriver moved the page when typing into a field that was already visible.
+- **Why it existed**: Element Send Keys scrolled to its target without checking whether it was already in view.
+- **Fix**: Scroll only when the target is not in view, as the WebDriver specification requires.
+
 ### Compare against the previous fork nightly *(Active)*
 - **Issue**: Nightly comparisons kept using the first baseline, and WPT regression candidates could not rerun on its browser.
 - **Why it existed**: Baseline lookup excluded completed nightlies that reported regressions, and the old baseline no longer had a retained browser runtime.
