@@ -8096,7 +8096,8 @@ impl<'pass> BlockFormattingContext<'pass> {
         let content_block_end = content_block_start + cells.content_block_size;
         let border_box_end = content_block_end + cells.border_box_bottom(false);
         if border_box_end <= block_size
-            || (cells.content_block_size == CssPixels::default() && border_box_start <= CssPixels::default())
+            || (cells.content_block_size == CssPixels::default()
+                && (border_box_start > CssPixels::default() || cells.border_box_top(false) == CssPixels::default()))
         {
             return None;
         }
