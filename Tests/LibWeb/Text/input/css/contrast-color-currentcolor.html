@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<style>
+    #white-parent {
+        color: white;
+        caret-color: contrast-color(currentcolor);
+        fill: contrast-color(currentcolor);
+    }
+    #white-parent.dark {
+        color: black;
+    }
+    #black-parent {
+        color: black;
+    }
+    .bg { background-color: contrast-color(currentcolor); }
+    .border { border: 2px solid contrast-color(currentcolor); }
+    .outline { outline: 2px solid contrast-color(currentcolor); }
+    .decoration { text-decoration-color: contrast-color(currentcolor); }
+    .fg { color: contrast-color(currentcolor); }
+    .bshadow { box-shadow: 1px 2px 3px contrast-color(currentcolor); }
+    .tshadow { text-shadow: 1px 2px 3px contrast-color(currentcolor); }
+    .fshadow { filter: drop-shadow(1px 2px 3px contrast-color(currentcolor)); }
+    .mix { background-color: contrast-color(color-mix(in srgb, currentcolor 50%, white)); }
+    .rel { background-color: contrast-color(rgb(from currentcolor r g b)); }
+</style>
+<div id="white-parent">
+    <div id="w-bg" class="bg"></div>
+    <div id="w-border" class="border"></div>
+    <div id="w-outline" class="outline"></div>
+    <div id="w-decoration" class="decoration"></div>
+    <div id="w-fg" class="fg"></div>
+    <div id="w-bshadow" class="bshadow"></div>
+    <div id="w-tshadow" class="tshadow"></div>
+    <div id="w-fshadow" class="fshadow"></div>
+    <div id="w-mix" class="mix"></div>
+    <div id="w-rel" class="rel"></div>
+    <div id="inherited-on-black" style="color: black"></div>
+</div>
+<div id="black-parent">
+    <div id="b-bg" class="bg"></div>
+    <div id="b-fg" class="fg"></div>
+</div>
+<script>
+    test(() => {
+        println(`w-bg: ${getComputedStyle(document.getElementById("w-bg")).backgroundColor}`);
+        println(`w-border: ${getComputedStyle(document.getElementById("w-border")).borderTopColor}`);
+        println(`w-outline: ${getComputedStyle(document.getElementById("w-outline")).outlineColor}`);
+        println(`w-decoration: ${getComputedStyle(document.getElementById("w-decoration")).textDecorationColor}`);
+        println(`w-fg: ${getComputedStyle(document.getElementById("w-fg")).color}`);
+        println(`w-bshadow: ${getComputedStyle(document.getElementById("w-bshadow")).boxShadow}`);
+        println(`w-tshadow: ${getComputedStyle(document.getElementById("w-tshadow")).textShadow}`);
+        println(`w-fshadow: ${getComputedStyle(document.getElementById("w-fshadow")).filter}`);
+        println(`w-mix: ${getComputedStyle(document.getElementById("w-mix")).backgroundColor}`);
+        println(`w-rel: ${getComputedStyle(document.getElementById("w-rel")).backgroundColor}`);
+        const inherited = document.getElementById("inherited-on-black");
+        println(`inherited caret-color: ${getComputedStyle(inherited).caretColor}`);
+        println(`inherited fill: ${getComputedStyle(inherited).fill}`);
+        println(`b-bg: ${getComputedStyle(document.getElementById("b-bg")).backgroundColor}`);
+        println(`b-fg: ${getComputedStyle(document.getElementById("b-fg")).color}`);
+
+        document.getElementById("white-parent").classList.add("dark");
+        println(`w-bg after dark: ${getComputedStyle(document.getElementById("w-bg")).backgroundColor}`);
+    });
+</script>

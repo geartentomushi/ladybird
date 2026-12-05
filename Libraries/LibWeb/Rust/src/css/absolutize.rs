@@ -129,6 +129,72 @@ mod grid_tests {
     }
 
     #[test]
+    fn contrast_color_keeps_unresolved_currentcolor_without_context() {
+        let parsed = parse(property_id::BACKGROUND_COLOR, "contrast-color(currentcolor)");
+        let resolved = absolutize_for_test(&parsed);
+        assert!(StyleValueArc::ptr_eq(&parsed, &resolved));
+        assert!(matches!(&*resolved, StyleValueData::ContrastColor { .. }));
+
+        let white = parse(property_id::COLOR, "white");
+        let black = parse(property_id::COLOR, "black");
+        let length = FfiLengthResolutionContext::default();
+        let resolve_with = |current_color: Option<&StyleValueData>, scheme: Option<u8>, value: &StyleValueData| {
+            let context = AbsolutizationContext {
+                length: &length,
+                scheme,
+                resolved_viewport_relative_length: Cell::new(false),
+                tree_counting: None,
+                random_base_values: &[],
+                document_base_url: &[],
+                style_sheet_resource_context: None,
+                current_color,
+            };
+            match absolutize(value, &context).unwrap() {
+                Absolutized::Unchanged => unsafe {
+                    StyleValueArc::increment_strong_count(value);
+                    StyleValueArc::from_raw(value)
+                },
+                Absolutized::Changed(value) => value.into_arc(),
+            }
+        };
+
+        let on_white = resolve_with(Some(&*white), None, &parsed);
+        assert_eq!(
+            to_color(&on_white, &EMPTY_INPUT),
+            Some(crate::css::color_resolution::Rgba::BLACK)
+        );
+
+        let on_black = resolve_with(Some(&*black), None, &parsed);
+        assert_eq!(
+            to_color(&on_black, &EMPTY_INPUT),
+            Some(crate::css::color_resolution::Rgba::WHITE)
+        );
+
+        let nested_mix = parse(
+            property_id::BACKGROUND_COLOR,
+            "contrast-color(color-mix(in srgb, currentcolor 50%, white))",
+        );
+        let unresolved_mix = absolutize_for_test(&nested_mix);
+        assert!(matches!(&*unresolved_mix, StyleValueData::ContrastColor { .. }));
+
+        let light_dark = parse(
+            property_id::BACKGROUND_COLOR,
+            "contrast-color(light-dark(currentcolor, black))",
+        );
+        let dark_resolved = resolve_with(None, Some(PREFERRED_COLOR_SCHEME_DARK), &light_dark);
+        assert_eq!(
+            to_color(&dark_resolved, &EMPTY_INPUT),
+            Some(crate::css::color_resolution::Rgba::WHITE)
+        );
+        let light_unresolved = resolve_with(None, Some(0), &light_dark);
+        assert!(matches!(&*light_unresolved, StyleValueData::ContrastColor { .. }));
+        assert_eq!(
+            crate::css::serialize::serialize_style_value_to_utf16(&light_unresolved),
+            "contrast-color(currentcolor)".encode_utf16().collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
     fn composite_resolution_canonicalizes_linear_easing_control_points() {
         let parsed = parse(property_id::ANIMATION_TIMING_FUNCTION, "linear(0, 0.25, 0.5 60%, 1)");
         let StyleValueData::ValueList { values, .. } = &*parsed else {
@@ -2393,18 +2459,30 @@ pub(crate) fn absolutize(value: &StyleValueData, context: &AbsolutizationContext
         // A resolvable contrast-color computes to its picked foreground color; otherwise the
         // inner color absolutizes in place.
         StyleValueData::ContrastColor { color, .. } => {
-            let input = color_resolution_input(context);
-            if let Some(resolved) = to_color(value, &input) {
-                return Some(Absolutized::Changed(retain_new(rgb_color_function(
-                    f64::from(resolved.r),
-                    f64::from(resolved.g),
-                    f64::from(resolved.b),
-                    f64::from(resolved.a) / 255.0,
-                    COLOR_SYNTAX_MODERN,
-                ))));
-            }
             let mut changed = false;
-            let color = absolutize_child(color, context, &mut changed)?;
+            let absolutized_color = absolutize_child(color, context, &mut changed)?;
+            // NB: Without a currentcolor to resolve against, contrast-color() reading it stays
+            //     unresolved so the property resolves it against the element's own color.
+            if !(context.current_color.is_none()
+                && absolutized_color
+                    .optional_data()
+                    .is_some_and(value_depends_on_current_color))
+            {
+                let input = color_resolution_input(context);
+                if let Some(resolved) = absolutized_color
+                    .optional_data()
+                    .and_then(|data| to_color(data, &input))
+                    .map(|rgba| rgba.suggested_foreground_color())
+                {
+                    return Some(Absolutized::Changed(retain_new(rgb_color_function(
+                        f64::from(resolved.r),
+                        f64::from(resolved.g),
+                        f64::from(resolved.b),
+                        f64::from(resolved.a) / 255.0,
+                        COLOR_SYNTAX_MODERN,
+                    ))));
+                }
+            }
             rebuild!(
                 changed,
                 StyleValueData::ContrastColor {
@@ -2413,7 +2491,7 @@ pub(crate) fn absolutize(value: &StyleValueData, context: &AbsolutizationContext
                         color_type: 0,
                         color_syntax: COLOR_SYNTAX_MODERN,
                     },
-                    color,
+                    color: absolutized_color,
                 }
             )
         }

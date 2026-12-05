@@ -220,7 +220,11 @@ fn resolve_svg_color_style_value(value: &StyleValueArc, style: &ColorResolutionI
 
 // The stored computed filter value keeps currentcolor inside drop-shadow(); the resolved value
 // serializes it against the element's used color, like the color-valued properties.
-fn resolve_filter_style_value(value: &StyleValueArc, current_color: Rgba) -> StyleValueArc {
+fn resolve_filter_style_value(
+    value: &StyleValueArc,
+    style: &ColorResolutionInput,
+    current_color: Rgba,
+) -> StyleValueArc {
     let StyleValueData::ValueList { values, .. } = &**value else {
         return value.clone();
     };
@@ -235,13 +239,20 @@ fn resolve_filter_style_value(value: &StyleValueArc, current_color: Rgba) -> Sty
                 value: shadow,
             }) = filter_value.optional_data()
                 && let Some(StyleValueData::Shadow(shadow)) = shadow.optional_data()
-                && shadow.color.optional_data().is_none_or(
-                    |color| matches!(color, StyleValueData::Keyword { keyword } if *keyword == keyword::CURRENTCOLOR),
-                )
+                && shadow.color.optional_data().is_none_or(value_depends_on_current_color)
             {
+                let resolved_color = match shadow.color.optional_data() {
+                    None => color_value(current_color),
+                    Some(color) => match to_color(color, style) {
+                        Some(resolved) => {
+                            resolve_color_style_value(&shadow.color.clone().into_arc(), resolved, Some(style))
+                        }
+                        None => return filter_value.clone(),
+                    },
+                };
                 resolved_any = true;
                 let shadow = StyleValueData::Shadow(StyleValueBox::new(ShadowPayload {
-                    color: RetainedStyleValueData::from_arc(color_value(current_color)),
+                    color: RetainedStyleValueData::from_arc(resolved_color),
                     ..(**shadow).clone()
                 }));
                 return RetainedStyleValueData::from_arc(StyleValueArc::new(StyleValueData::Filter {
@@ -919,7 +930,7 @@ impl ResolvedValueBox<'_> {
                 style_value_for_shadow(SHADOW_TYPE_TEXT, shadows, current)
             }
             property_id::BACKDROP_FILTER | property_id::FILTER => {
-                resolve_filter_style_value(&self.computed(property), current)
+                resolve_filter_style_value(&self.computed(property), &color_input, current)
             }
             property_id::TOUCH_ACTION => resolve_touch_action_style_value(&self.computed(property)),
 
@@ -1206,7 +1217,9 @@ pub unsafe extern "C" fn rust_resolved_value_of_style(
                 unsafe { ak::slice_from_raw_parts(text.text_shadow.pointer.cast_const(), text.text_shadow.length) };
             style_value_for_shadow(SHADOW_TYPE_TEXT, shadows, current)
         }
-        property_id::BACKDROP_FILTER | property_id::FILTER => resolve_filter_style_value(&computed(), current),
+        property_id::BACKDROP_FILTER | property_id::FILTER => {
+            resolve_filter_style_value(&computed(), &color_input, current)
+        }
         // https://drafts.csswg.org/css-transforms-2/#serialization-of-the-computed-value
         // NB: An element without a box resolves its transform against a 0x0 box.
         //     https://github.com/w3c/csswg-drafts/issues/9121
