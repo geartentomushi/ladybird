@@ -30,6 +30,12 @@ test(() => {
     style.textEmphasisColor = "red";
     println(`inherited red: ${childComputed.textEmphasisColor}`);
 
+    style.textEmphasisColor = "currentcolor";
+    parentElement.getBoundingClientRect();
+    style.display = "contents";
+    style.color = "green";
+    println(`currentcolor after box-type change: ${computed.textEmphasisColor}`);
+
     const sample = document.getElementById("sample");
     const example = document.getElementById("example");
     for (const [element, pseudo] of [[sample, "::first-letter"], [sample, "::first-line"], [example, "::placeholder"]])
