@@ -613,6 +613,7 @@ static Vector<FontFaceSnapshot::NamedPalette> collect_font_palettes(DOM::Documen
                     values.index = palette_index(*base, context).value_or(0);
             }
             if (auto overrides = descriptors.descriptor(DescriptorNameAndID::from_id(DescriptorID::OverrideColors)); overrides && overrides->is_value_list()) {
+                HashMap<u16, size_t> override_offsets;
                 for (auto const& pair : overrides->as_value_list().values()) {
                     auto const& entries = pair->as_value_list().values();
                     auto index = palette_index(*entries[0], context);
@@ -621,8 +622,11 @@ static Vector<FontFaceSnapshot::NamedPalette> collect_font_palettes(DOM::Documen
                     auto color = entries[1]->to_color({});
                     if (!color.has_value())
                         continue;
-                    values.overrides.remove_all_matching([&](auto const& entry) { return entry.index == *index; });
-                    values.overrides.append({ static_cast<u16>(*index), color->value() });
+                    auto offset = override_offsets.ensure(static_cast<u16>(*index), [&] {
+                        values.overrides.append({ static_cast<u16>(*index), color->value() });
+                        return values.overrides.size() - 1;
+                    });
+                    values.overrides[offset].color = color->value();
                 }
             }
             palettes.append({ Utf16FlyString { rule.name() }, move(families), move(values) });
