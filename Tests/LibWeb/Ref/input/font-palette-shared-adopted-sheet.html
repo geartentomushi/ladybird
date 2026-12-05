@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<link rel="match" href="../expected/font-palette-shadow-ref.html">
+<style>
+    @font-face {
+        font-family: Palette;
+        src: url(wpt-import/css/css-fonts/resources/COLR-palettes-test-font.ttf);
+    }
+</style>
+<div></div>
+<section></section>
+<script>
+    const shared = new CSSStyleSheet();
+    shared.replaceSync(`
+        @layer shared {
+            @font-palette-values --test { font-family: Palette; base-palette: 1; override-colors: 3 lime; }
+        }
+        span { font: 48px Palette; font-palette: --test; }
+    `);
+    for (const [tag, order] of [["div", "local, shared"], ["section", "shared, local"]]) {
+        const shadow = document.querySelector(tag).attachShadow({mode: "open"});
+        const local = new CSSStyleSheet();
+        local.replaceSync(`
+            @layer ${order};
+            @layer local {
+                @font-palette-values --test { font-family: Palette; base-palette: 1; }
+            }
+        `);
+        shadow.adoptedStyleSheets = [local, shared];
+        shadow.innerHTML = "<span>A</span>";
+    }
+</script>

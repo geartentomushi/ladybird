@@ -87,11 +87,15 @@ public:
         Vector<Gfx::FontPalette::Override> overrides;
     };
 
-    struct NamedPalette {
+    struct PaletteRuleData : public AtomicRefCounted<PaletteRuleData> {
         Utf16FlyString name;
         Vector<Utf16FlyString> families;
         PaletteValues values;
         bool has_calculated_indices { false };
+    };
+
+    struct NamedPalette {
+        NonnullRefPtr<PaletteRuleData const> data;
         size_t layer_rank { 0 };
     };
 
@@ -149,12 +153,12 @@ public:
                 return nullptr;
             NamedPalette const* best = nullptr;
             for (auto const& palette : scope->value.palettes.in_reverse()) {
-                if ((!best || palette.layer_rank > best->layer_rank) && palette.name == name
-                    && any_of(palette.families, [&](auto const& candidate) { return candidate.equals_ignoring_ascii_case(family); }))
+                if ((!best || palette.layer_rank > best->layer_rank) && palette.data->name == name
+                    && any_of(palette.data->families, [&](auto const& candidate) { return candidate.equals_ignoring_ascii_case(family); }))
                     best = &palette;
             }
             if (best || tree_scope == TreeScopeID {})
-                return best ? &best->values : nullptr;
+                return best ? &best->data->values : nullptr;
             tree_scope = scope->value.parent;
         }
     }

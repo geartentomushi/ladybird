@@ -422,9 +422,9 @@ void FontComputer::viewport_metrics_changed()
     if (m_font_face_snapshot) {
         for (auto const& [_, scope] : m_font_face_snapshot->palette_scopes()) {
             for (auto const& palette : scope.palettes) {
-                if (!palette.has_calculated_indices)
+                if (!palette.data->has_calculated_indices)
                     continue;
-                for (auto const& family : palette.families) {
+                for (auto const& family : palette.data->families) {
                     if (!family_names.contains_slow(family))
                         family_names.append(family);
                 }
@@ -603,7 +603,9 @@ static Optional<u32> palette_index(StyleValue const& value, CalculationResolutio
     return {};
 }
 
-static Vector<FontFaceSnapshot::NamedPalette> collect_font_palettes(DOM::Document const& document, StyleScope const& scope)
+using PaletteRuleCache = HashMap<u64, RefPtr<FontFaceSnapshot::PaletteRuleData const>>;
+
+static Vector<FontFaceSnapshot::NamedPalette> collect_font_palettes(DOM::Document const& document, StyleScope const& scope, PaletteRuleCache& rule_cache)
 {
     Vector<FontFaceSnapshot::NamedPalette> palettes;
     CalculationResolutionContext context { .length_resolution_context = Length::ResolutionContext::for_document(document) };
@@ -612,10 +614,17 @@ static Vector<FontFaceSnapshot::NamedPalette> collect_font_palettes(DOM::Documen
         sheets.append(sheet.native_sheet().handle());
     });
     Function<void(RustRuleView const&, size_t)> collect = [&](RustRuleView const& rule, size_t layer_rank) {
+        if (auto cached = rule_cache.get(rule.identity()); cached.has_value()) {
+            if (auto const& data = *cached)
+                palettes.append({ *data, layer_rank });
+            return;
+        }
         auto descriptors = rule.descriptors();
         auto families = palette_families(descriptors);
-        if (families.is_empty())
+        if (families.is_empty()) {
+            rule_cache.set(rule.identity(), nullptr);
             return;
+        }
 
         FontFaceSnapshot::PaletteValues values;
         bool has_calculated_indices = false;
@@ -646,7 +655,13 @@ static Vector<FontFaceSnapshot::NamedPalette> collect_font_palettes(DOM::Documen
                 values.overrides[offset].color = color->value();
             }
         }
-        palettes.append({ Utf16FlyString { rule.name() }, move(families), move(values), has_calculated_indices, layer_rank });
+        auto data = make_ref_counted<FontFaceSnapshot::PaletteRuleData>();
+        data->name = Utf16FlyString { rule.name() };
+        data->families = move(families);
+        data->values = move(values);
+        data->has_calculated_indices = has_calculated_indices;
+        rule_cache.set(rule.identity(), data);
+        palettes.append({ move(data), layer_rank });
     };
     Parser::ValueParserFFI::rust_style_sheets_visit_palette_rules(sheets.data(), sheets.size(), &collect,
         [](void const* context, Parser::ValueParserFFI::NativeRuleView const* rule, size_t layer_rank) {
@@ -689,11 +704,12 @@ NonnullRefPtr<FontFaceSnapshot const> FontComputer::font_face_snapshot() const
     }
     FontFaceSnapshot::PaletteScopes palettes;
     if (m_document) {
-        palettes.set({}, { {}, collect_font_palettes(*m_document, m_document->style_scope()) });
+        PaletteRuleCache rule_cache;
+        palettes.set({}, { {}, collect_font_palettes(*m_document, m_document->style_scope(), rule_cache) });
         m_document->style_computer().for_each_shadow_root([&](DOM::ShadowRoot& root) {
             auto const& scope = root.style_scope();
             auto const* parent = scope.parent_style_scope();
-            palettes.set(scope.style_engine_tree_scope(), { parent ? parent->style_engine_tree_scope() : TreeScopeID {}, collect_font_palettes(*m_document, scope) });
+            palettes.set(scope.style_engine_tree_scope(), { parent ? parent->style_engine_tree_scope() : TreeScopeID {}, collect_font_palettes(*m_document, scope, rule_cache) });
         });
     }
     m_font_face_snapshot = FontFaceSnapshot::create(m_environment_generation, move(table), font_feature_values_by_scope(), move(palettes));
@@ -901,7 +917,7 @@ void FontComputer::forget_font_values_declared_in(StyleSheetState const& sheet)
             for (auto const& palette : scope.palettes) {
                 if (palette.layer_rank == NumericLimits<size_t>::max())
                     continue;
-                for (auto const& family : palette.families) {
+                for (auto const& family : palette.data->families) {
                     if (families.set(family) == AK::HashSetResult::InsertedNewEntry)
                         layered_palette_families.append(family);
                 }
