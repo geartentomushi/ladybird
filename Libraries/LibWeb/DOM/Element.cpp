@@ -3298,6 +3298,10 @@ void Element::set_scroll_left(double x)
     // FIXME: or the element has no overflow.
 
     // 11. Scroll the element to x,scrollTop, with the scroll behavior being "auto".
+    document.flush_scroll_anchor_adjustments();
+    layout_node = this->layout_node(read);
+    if (!layout_node || !layout_node->is_scroll_container())
+        return;
     auto scroll_offset = Painting::scroll_offset(*layout_node);
     // NB: The value is unscaled, as scrollLeft answers it.
     scroll_offset.set_x(CSSPixels::nearest_value_for(x * CSS::effective_zoom(*layout_node)));
