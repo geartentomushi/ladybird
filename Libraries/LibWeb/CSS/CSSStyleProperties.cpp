@@ -722,6 +722,11 @@ Optional<RefPtr<StyleValue const>> CSSStyleProperties::resolved_value_read_from_
     return OptionalNone {};
 }
 
+static bool margin_and_padding_apply(DOM::AbstractElement const& element)
+{
+    return element.pseudo_element().has_value() || !element.element().is_svg_element() || svg_element_has_css_layout_box(element.element());
+}
+
 Optional<StyleProperty> CSSStyleProperties::get_direct_property(PropertyNameAndID const& property_name_and_id) const
 {
     auto const property_id = property_name_and_id.id();
@@ -740,6 +745,9 @@ Optional<StyleProperty> CSSStyleProperties::get_direct_property(PropertyNameAndI
         auto* layout_node = *maybe_layout_node;
         bool const line_height_uses_svg_user_units = property_id == PropertyID::LineHeight
             && !abstract_element.pseudo_element().has_value() && abstract_element.element().is_svg_element();
+        auto property_group = logical_property_group_for_property(property_id);
+        bool const uses_svg_user_units = line_height_uses_svg_user_units
+            || (first_is_one_of(property_group, LogicalPropertyGroup::Margin, LogicalPropertyGroup::Padding) && !margin_and_padding_apply(abstract_element));
 
         // FIXME: Somehow get custom properties if there's no layout node.
         if (property_name_and_id.is_custom_property()) {
@@ -818,7 +826,7 @@ Optional<StyleProperty> CSSStyleProperties::get_direct_property(PropertyNameAndI
                 .property_id = property_id,
                 .value = unscaled_by_zoom(property_id,
                     StyleValue::adopt_rust_style_value_data(StyleValueFFI::rust_resolved_value_of_style(&resolved_value_style, to_underlying(property_id))),
-                    line_height_uses_svg_user_units ? 1.0 : computed_values->effective_zoom()),
+                    uses_svg_user_units ? 1.0 : computed_values->effective_zoom()),
             };
         }
 
@@ -828,7 +836,7 @@ Optional<StyleProperty> CSSStyleProperties::get_direct_property(PropertyNameAndI
         return StyleProperty {
             .property_id = property_id,
             .value = unscaled_by_zoom(property_id, value.release_nonnull(),
-                line_height_uses_svg_user_units ? 1.0 : effective_zoom_of(layout_node->inherited_set_values())),
+                uses_svg_user_units ? 1.0 : effective_zoom_of(layout_node->inherited_set_values())),
         };
     }
 
@@ -989,8 +997,7 @@ RefPtr<StyleValue const> CSSStyleProperties::style_value_for_computed_property(L
         .has_scroll_container = scroll_container != nullptr,
         .scroll_container = scroll_container ? Layout::Node::slot_id(scroll_container).index : 0,
         .element_style = element_style,
-        .margin_and_padding_apply = abstract_element.pseudo_element().has_value()
-            || !abstract_element.element().is_svg_element() || svg_element_has_css_layout_box(abstract_element.element()),
+        .margin_and_padding_apply = margin_and_padding_apply(abstract_element),
         .svg_sizing_properties_apply = svg_sizing_properties_apply(abstract_element.element()),
         .computed_value_context = &abstract_element,
         .computed_value = computed_value,
