@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" style="zoom: 2; font-size: 10px">
+    <rect id="graphic" width="20" height="10" style="margin: 1rem; padding: calc(2rem + 1px)"/>
+    <script><![CDATA[
+        const style = getComputedStyle(document.getElementById("graphic"));
+        internals.signalTestIsDone(`rem: ${style.marginTop} / ${style.paddingTop}`);
+    ]]></script>
+</svg>

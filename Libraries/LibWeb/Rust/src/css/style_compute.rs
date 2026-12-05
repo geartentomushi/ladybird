@@ -3360,6 +3360,7 @@ pub(crate) unsafe fn drive_property_computation(
     phase: u8,
     length_resolution_context: Option<&FfiLengthResolutionContext>,
     svg_viewport_unit_bases: Option<&crate::css::style::ContainerUnitBases>,
+    root_font_is_unzoomed: bool,
     input_line_height_metrics: Option<&FfiInputLineHeightMetrics>,
     results: &mut LonghandDriverResults,
     effective_color_scheme: &mut i16,
@@ -3699,7 +3700,8 @@ pub(crate) unsafe fn drive_property_computation(
         } else {
             1.0
         };
-        let root_font_scale = if !zoom.applies_to_lengths
+        let root_font_scale = if !root_font_is_unzoomed
+            && !zoom.applies_to_lengths
             && !box_type_input.has_svg_css_box
             && matches!(
                 inherited_property_id,
@@ -6589,6 +6591,7 @@ unsafe fn create_document_style_record(
                     phase,
                     length_resolution_context,
                     None,
+                    false,
                     None,
                     &mut results,
                     &mut effective_color_scheme,
@@ -6817,6 +6820,7 @@ pub(crate) fn compute_animation_keyframe_longhands(
                         phase,
                         length_resolution_context,
                         None,
+                        false,
                         None,
                         &mut results,
                         &mut effective_color_scheme,
