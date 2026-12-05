@@ -526,6 +526,7 @@ pub struct FfiResolvedValueBox {
     pub scroll_container: u32,
     /// The groups of the style of the element, or pseudo-element, itself.
     pub element_style: *const c_void,
+    pub margin_and_padding_apply: bool,
     pub svg_sizing_properties_apply: bool,
     pub computed_value_context: *mut c_void,
     /// The computed value of a longhand of the element, as one strong reference.
@@ -617,7 +618,7 @@ impl ResolvedValueBox<'_> {
         margin: &ComputedLengthPercentageOrAuto,
         used_value: impl FnOnce(&FfiBoxModelMetrics) -> CssPixels,
     ) -> StyleValueArc {
-        if !self.has_used_box(self.principal_node, self.principal_style) {
+        if !self.query.margin_and_padding_apply || !self.has_used_box(self.principal_node, self.principal_style) {
             return style_value_for_length_percentage_or_auto(margin);
         }
         let used_value = used_value(&box_model(self.host, self.principal_node)).to_double();
@@ -689,7 +690,7 @@ impl ResolvedValueBox<'_> {
         padding: &ComputedLengthPercentageOrAuto,
         used_value: impl FnOnce(&FfiBoxModelMetrics) -> CssPixels,
     ) -> StyleValueArc {
-        if self.has_used_box(self.node, self.style) {
+        if self.query.margin_and_padding_apply && self.has_used_box(self.node, self.style) {
             return length_value(used_value(&box_model(self.host, self.node)).to_double());
         }
         style_value_for_length_percentage_or_auto(padding)

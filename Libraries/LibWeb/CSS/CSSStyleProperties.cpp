@@ -989,6 +989,8 @@ RefPtr<StyleValue const> CSSStyleProperties::style_value_for_computed_property(L
         .has_scroll_container = scroll_container != nullptr,
         .scroll_container = scroll_container ? Layout::Node::slot_id(scroll_container).index : 0,
         .element_style = element_style,
+        .margin_and_padding_apply = abstract_element.pseudo_element().has_value()
+            || !abstract_element.element().is_svg_element() || svg_element_has_css_layout_box(abstract_element.element()),
         .svg_sizing_properties_apply = svg_sizing_properties_apply(abstract_element.element()),
         .computed_value_context = &abstract_element,
         .computed_value = computed_value,

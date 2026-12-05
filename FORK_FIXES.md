@@ -184,6 +184,11 @@ Status tags:
 - **Why it existed**: SVG lengths stayed in user units, but the viewport did not apply CSS zoom to those units.
 - **Fix**: Size the outer SVG box in zoomed CSS pixels and map SVG user units through its viewport. Convert embedded HTML back to SVG user units so its CSS zoom is not applied twice.
 
+### Report computed margins and padding on SVG graphics *(Active)*
+- **Issue**: `getComputedStyle()` returned zero for margins and padding on SVG graphics even when nonzero values were specified.
+- **Why it existed**: SVG graphics have paintable layout nodes, but do not use the CSS box model.
+- **Fix**: Return the computed margins and padding for SVG elements without a CSS box, preserving used values for CSS boxes.
+
 ### [PR #147](https://github.com/geartentomushi/ladybird/pull/147) — Keep the corners of thin SVG rectangle strokes *(Active)*
 - **Issue**: A 1px stroked SVG rectangle, such as a frame drawn around content, had faint gray corners instead of solid square ones.
 - **Why it existed**: Skia draws an anti-aliased stroke no wider than a device pixel as a hairline, which has no joins, so each corner pixel was only three quarters covered.
