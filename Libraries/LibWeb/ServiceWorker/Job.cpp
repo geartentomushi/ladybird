@@ -655,6 +655,7 @@ static void check_classic_imports(GC::Ref<Job> job, GC::Ref<UpdateAlgorithmState
         auto client = script_policy_client(*job);
         policy_container->embedder_policy = client ? client->policy_container()->embedder_policy : HTML::EmbedderPolicy {};
         request->set_policy_container(move(policy_container));
+        request->set_report_csp_violations(false);
         request->set_destination(Fetch::Infrastructure::Request::Destination::Script);
         request->set_parser_metadata(Fetch::Infrastructure::Request::ParserMetadata::NotParserInserted);
         request->set_use_url_credentials(true);

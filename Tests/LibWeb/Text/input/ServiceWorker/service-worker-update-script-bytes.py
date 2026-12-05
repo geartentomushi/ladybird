@@ -54,6 +54,9 @@ def main(request, response):
         response.headers.set(b"Cache-Control", b"max-age=3600")
     if script_type == b"classic soft update redirect CSP" and b"dependency" not in request.GET:
         response.headers.set(b"Content-Security-Policy", b"script-src 'self'")
+        response.headers.set(
+            b"Content-Security-Policy-Report-Only", b"script-src 'self'; report-uri " + request.GET.first(b"report")
+        )
         return (
             b'importScripts("./service-worker-update-script-bytes.py?token='
             + token

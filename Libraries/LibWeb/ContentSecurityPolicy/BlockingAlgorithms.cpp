@@ -132,7 +132,8 @@ void report_a_violation_of_a_request(JS::Realm& realm, RequestViolation const& v
 ViolationReporter violation_reporter_for_request(JS::Realm& realm, NonnullRefPtr<Fetch::Infrastructure::Request> request)
 {
     return [&realm, request](NonnullRefPtr<Policy const> policy) {
-        report_a_violation_of_a_request(realm, violation_of_request(request, move(policy)));
+        if (request->report_csp_violations())
+            report_a_violation_of_a_request(realm, violation_of_request(request, move(policy)));
     };
 }
 

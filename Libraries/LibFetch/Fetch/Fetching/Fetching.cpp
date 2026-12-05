@@ -227,7 +227,8 @@ static void store_response_in_cache(HTTP::MemoryCache& http_cache, Infrastructur
 static ContentSecurityPolicy::ViolationReporter engine_violation_reporter(Engine::FetchEngineRecord& engine_record, NonnullRefPtr<Infrastructure::Request> request)
 {
     return [&engine_record, request](NonnullRefPtr<ContentSecurityPolicy::Policy const> policy) {
-        engine_record.report_violation(ContentSecurityPolicy::violation_of_request(request, move(policy)));
+        if (request->report_csp_violations())
+            engine_record.report_violation(ContentSecurityPolicy::violation_of_request(request, move(policy)));
     };
 }
 

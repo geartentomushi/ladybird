@@ -99,8 +99,9 @@
             body: "",
         }));
         target.hostname = "127.0.0.1";
+        const reportURL = await server.createEcho("POST", scope + "report", { status: 204 });
         const workerURL = server.getStaticURL("Text/input/ServiceWorker/service-worker-update-script-bytes.py") +
-            `?token=${crypto.randomUUID()}&type=classic%20soft%20update%20redirect%20CSP&target=${encodeURIComponent(target.href)}`;
+            `?token=${crypto.randomUUID()}&type=classic%20soft%20update%20redirect%20CSP&target=${encodeURIComponent(target.href)}&report=${encodeURIComponent(reportURL)}`;
         const options = { scope: server.echoURL(scope) };
         const registration = await navigator.serviceWorker.register(workerURL, options);
         const frame = document.createElement("iframe");
@@ -122,6 +123,8 @@
             const requests = await (await fetch(server.recordedRequestCountURL(target))).json();
             println("Classic redirect update: " + redirect + ", blocked target requests: " + requests +
                 ", original worker kept: " + (registration.active === original));
+            const reports = await (await fetch(server.recordedRequestCountURL(reportURL))).json();
+            println("Classic redirect update CSP reports: " + reports);
         } finally {
             frame.remove();
             await registration.unregister();
