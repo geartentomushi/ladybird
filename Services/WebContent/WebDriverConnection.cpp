@@ -2585,11 +2585,9 @@ Web::WebDriver::Response WebDriverConnection::take_screenshot()
         (void)window->animation_frame_callback_driver().add(GC::create_function(GC::Heap::the(), GC::captures(connection, document), [](auto& connection, auto& document, double) {
             if (!connection)
                 return;
-            // a. Let root rect be session's current top-level browsing context's document element's rectangle.
-            auto root_rect = connection->calculate_absolute_rect_of_element(*document->document_element());
-
-            // b. Let screenshot result be the result of trying to call draw a bounding box from the framebuffer, given root rect as an argument.
-            Web::WebDriver::draw_bounding_box_from_the_framebuffer(*connection->current_top_level_browsing_context(), *document->document_element(), root_rect, [connection](auto canvas_or_error) mutable {
+            // The command captures the visual viewport. The document element's box can start inside it, for example
+            // when a vertical-rl root is narrower than the viewport and its block-start edge is on the right.
+            Web::WebDriver::draw_bounding_box_from_the_framebuffer(*connection->current_top_level_browsing_context(), *document->document_element(), {}, [connection](auto canvas_or_error) mutable {
                 if (!connection)
                     return;
                 if (canvas_or_error.is_error()) {
