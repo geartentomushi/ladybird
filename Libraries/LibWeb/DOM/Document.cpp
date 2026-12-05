@@ -520,8 +520,10 @@ WebIDL::ExceptionOr<GC::Ref<Document>> Document::create_and_initialize(Type type
         && browsing_context->active_document()->origin().is_same_origin_domain(navigation_params.origin)) {
         window = browsing_context->active_window();
         auto& settings = HTML::relevant_settings_object(*window);
-        if (auto reserved_environment = navigation_params.reserved_environment)
+        if (auto reserved_environment = navigation_params.reserved_environment) {
+            WebLocks::migrate_client_id(settings, reserved_environment->id);
             settings.id = exchange(reserved_environment->id, {});
+        }
         if (creation_url.has_value())
             settings.creation_url = *creation_url;
         settings.execution_ready = false;

@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
-use core::cell::Cell;
+use core::cell::{Cell, RefCell};
 use core::ffi::c_void;
 
 use ak::{Utf16String, Utf16StringUnits};
@@ -294,7 +294,7 @@ impl LockManager {
         let request = LOCK_REQUEST_CLASS.allocate(vm, |_| LockRequest {
             id: next_entry_id(),
             agent,
-            client_id,
+            client_id: RefCell::new(client_id),
             manager_key: manager,
             realm,
             name,
@@ -380,7 +380,7 @@ impl LockManager {
         let manager = request.manager_key.clone();
 
         // 5. Let clientId be request’s clientId.
-        let client_id = request.client_id.clone();
+        let client_id = request.client_id.borrow().clone();
 
         // 6. Let name be request’s name.
         let name = request.name.clone();
@@ -405,7 +405,7 @@ impl LockManager {
         //     released promise p, and waiting promise waiting.
         let lock = LOCK_DATA_CLASS.allocate(vm, |_| LockData {
             id: request.id,
-            client_id,
+            client_id: RefCell::new(client_id),
             manager_key: manager,
             realm,
             name,

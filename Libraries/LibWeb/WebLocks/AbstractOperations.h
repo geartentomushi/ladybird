@@ -9,6 +9,7 @@
 #include <AK/Types.h>
 #include <LibWeb/Export.h>
 #include <LibWeb/Forward.h>
+#include <LibWebCommon/Forward.h>
 
 namespace Web::WebLocks {
 
@@ -21,5 +22,6 @@ WEB_API void terminate_remaining_locks_and_requests(u64 lock_agent_id);
 
 // https://w3c.github.io/web-locks/#termination-of-locks
 void run_unloading_cleanup_steps(DOM::Document&);
+void migrate_client_id(HTML::EnvironmentSettingsObject&, HTML::EnvironmentId const&);
 
 }

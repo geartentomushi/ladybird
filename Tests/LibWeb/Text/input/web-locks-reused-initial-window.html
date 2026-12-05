@@ -1,0 +1,32 @@
+<!doctype html>
+<script src="include.js"></script>
+<script>
+    promiseTest(async () => {
+        const server = httpTestServer();
+        const url = await server.createEcho("GET", `/web-locks-reused-window-${uniqueID()}.html`, {
+            status: 200, headers: { "Content-Type": "text/html" }, body: "<!doctype html>",
+        });
+        const frame = document.createElement("iframe");
+        document.body.append(frame);
+        frame.contentWindow.initialWindowMarker = true;
+        const name = `initial-window-lock-${uniqueID()}`;
+        await new Promise(resolve => {
+            frame.contentWindow.navigator.locks.request(name, () => {
+                resolve();
+                return new Promise(() => {});
+            });
+        });
+        const loaded = new Promise(resolve => frame.onload = resolve);
+        frame.src = url;
+        await loaded;
+        println(`reused initial window: ${frame.contentWindow.initialWindowMarker === true}`);
+        const isHeld = async () => (await navigator.locks.query()).held.some(lock => lock.name === name);
+        println(`held after navigation: ${await isHeld()}`);
+        let acquired = false;
+        navigator.locks.request(name, () => { acquired = true; });
+        frame.remove();
+        for (let attempt = 0; attempt < 40 && !acquired; ++attempt)
+            await timeout(25);
+        println(`waiting page acquired the lock: ${acquired}`);
+    });
+</script>
