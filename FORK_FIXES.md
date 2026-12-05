@@ -59,6 +59,11 @@ Status tags:
 
 ## Service Workers
 
+### [PR #165](https://github.com/geartentomushi/ladybird/pull/165) — Restore navigation preload after service worker interception *(Active)*
+- **Issue**: Navigations failed when a service worker tried to respond with its preloaded network response.
+- **Why it existed**: [PR #125](https://github.com/geartentomushi/ladybird/pull/125) enabled navigation fetch events while `registration.navigationPreload` and the preloaded response were still unimplemented.
+- **Fix**: Share navigation preload settings with the worker, fetch a copy of the navigation in parallel with the event, and expose the streamed response through `event.preloadResponse`.
+
 ### [PR #158](https://github.com/geartentomushi/ladybird/pull/158) — Enforce Content Security Policy on service worker imports *(Active)*
 - **Issue**: A service worker could load a module import the registering page prohibited, and a blocked classic import could fire its violation event before the worker could handle it.
 - **Why it existed**: The module update used the worker's response policy in place of the registering page's policy, and synchronous classic imports let other worker tasks run while waiting. Stored imports also skipped the worker's policy checks.

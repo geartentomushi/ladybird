@@ -345,6 +345,7 @@ ContentBlocker::ResourceType ContentBlocker::resource_type_from_fetch_metadata(O
         case Request::InitiatorType::Body:
         case Request::InitiatorType::Input:
         case Request::InitiatorType::Link:
+        case Request::InitiatorType::Navigation:
         case Request::InitiatorType::Other:
             return ResourceType::Other;
         }

@@ -100,6 +100,11 @@ pub extern "C" fn web_rust_readable_stream_is_disturbed(stream: &InterfaceCell) 
     stream.disturbed()
 }
 
+#[unsafe(no_mangle)]
+pub extern "C" fn web_rust_readable_stream_has_been_locked(stream: &InterfaceCell) -> bool {
+    stream.object::<ReadableStream>().has_been_locked()
+}
+
 /// Whether the [[closeRequested]] of the stream's controller is true.
 #[unsafe(no_mangle)]
 pub extern "C" fn web_rust_readable_stream_close_requested(stream: &InterfaceCell) -> bool {

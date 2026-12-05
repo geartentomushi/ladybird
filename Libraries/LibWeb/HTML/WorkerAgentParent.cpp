@@ -303,6 +303,21 @@ Vector<ServiceWorker::ClientSnapshot> WorkerAgentParent::query_service_worker_cl
     return clients;
 }
 
+RefPtr<ServiceWorker::NavigationPreloadSettings> WorkerAgentParent::navigation_preload_settings(WorkerAgentOwnerToken owner_token)
+{
+    auto parent = worker_agent_parents().find(owner_token);
+    if (parent == worker_agent_parents().end() || !parent->value->m_service_worker_registration.has_value())
+        return {};
+    auto& agent = *parent->value;
+    auto key = StorageAPI::obtain_a_storage_key(agent.m_url.origin());
+    if (!key.has_value())
+        return {};
+    auto registration = ServiceWorker::Registration::get(*key, agent.m_service_worker_registration->scope_url);
+    if (!registration.has_value())
+        return {};
+    return &registration->navigation_preload_settings();
+}
+
 void WorkerAgentParent::claim_service_worker_clients(WorkerAgentOwnerToken owner_token)
 {
     auto parent = worker_agent_parents().find(owner_token);

@@ -1,0 +1,202 @@
+<!doctype html>
+<script src="../include.js"></script>
+<script>
+    promiseTest(async () => {
+        const server = httpTestServer();
+        const directory = "/service-worker-navigation-preload-" + uniqueID();
+        const unblockToken = uniqueID();
+        const streamToken = uniqueID();
+        const fallbackToken = uniqueID();
+        const headersToken = uniqueID();
+        const headers = { "Content-Type": "text/html", "Cache-Control": "no-store" };
+        const script = await server.createEcho("GET", directory + "/scope/worker.js", {
+            status: 200,
+            headers: { ...headers, "Content-Type": "text/javascript" },
+            body: `
+                let abortPort;
+                self.addEventListener("activate", event => event.waitUntil(
+                    self.registration.navigationPreload.enable()));
+                self.addEventListener("message", event => {
+                    abortPort = event.ports[0];
+                    abortPort.postMessage("ready");
+                });
+                self.addEventListener("fetch", event => {
+                    const path = new URL(event.request.url).pathname;
+                    if (path.endsWith("/fallback.html")) {
+                        event.waitUntil((async () => {
+                            await new Promise(resolve => setTimeout(resolve, 25));
+                            try {
+                                const response = await event.preloadResponse;
+                                abortPort.postMessage("waitUntil preload: " + await response.text());
+                            } catch (error) {
+                                abortPort.postMessage("waitUntil preload rejected: " + error.name);
+                            }
+                        })());
+                        abortPort.postMessage("Fallback event dispatched");
+                        return;
+                    }
+                    if (path.endsWith("/headers-only.html")) {
+                        event.waitUntil(event.preloadResponse.then(response =>
+                            abortPort.postMessage("Preload header: " + response.headers.get("X-Preload-Test"))));
+                        return;
+                    }
+                    if (path.endsWith("/lazy.html")) {
+                        event.respondWith(new Response(new ReadableStream({
+                            async pull(controller) {
+                                await event.handled;
+                                try {
+                                    const response = await event.preloadResponse;
+                                    controller.enqueue(new Uint8Array(await response.arrayBuffer()));
+                                } catch (error) {
+                                    controller.enqueue(new TextEncoder().encode("Lazy preload rejected: " + error.name));
+                                }
+                                controller.close();
+                            },
+                        }, { highWaterMark: 0 }), { headers: { "Content-Type": "text/html" } }));
+                        return;
+                    }
+                    if (path.endsWith("/cancelled.html")) {
+                        event.respondWith(event.preloadResponse.then(
+                            response => {
+                                abortPort.postMessage("Preload resolved");
+                                return response;
+                            },
+                            error => {
+                                abortPort.postMessage("Preload rejected: " + error.name);
+                                return Response.error();
+                            }));
+                        return;
+                    }
+                    if (path.endsWith("/cancelled-stream.html")) {
+                        event.respondWith((async () => {
+                            try {
+                                const response = await event.preloadResponse;
+                                const reader = response.body.getReader();
+                                const first = await reader.read();
+                                abortPort.postMessage("First preload chunk: " + new TextDecoder().decode(first.value));
+                                const next = await reader.read();
+                                abortPort.postMessage("Second preload read done: " + next.done);
+                            } catch (error) {
+                                abortPort.postMessage("Preload stream rejected: " + error.name);
+                            }
+                            return Response.error();
+                        })());
+                        return;
+                    }
+                    event.respondWith(event.preloadResponse.then(response =>
+                        response ?? new Response("No preload", { headers: { "Content-Type": "text/html" } })));
+                });
+            `,
+        });
+        const start = await server.createEcho("GET", directory + "/start.html", { status: 200, headers, body: "Start" });
+        const enabled = await server.createEcho("GET", directory + "/scope/enabled.html", { status: 200, headers, body: "Preloaded body" });
+        const lazy = await server.createEcho("GET", directory + "/scope/lazy.html", { status: 200, headers, body: "Lazy preload body" });
+        const cancelled = await server.createEcho("GET", directory + "/scope/cancelled.html", {
+            status: 200, headers, body: "Unexpected preload response", wait_for_unblock: unblockToken,
+        });
+        const cancelledStream = new URL(await server.createEcho("GET", directory + "/scope/cancelled-stream.html", {
+            status: 200, headers, body: "firstsecond",
+        }));
+        cancelledStream.search = `?chunks=5&chunk_unblock_tokens=${streamToken}`;
+        const disabled = await server.createEcho("GET", directory + "/scope/disabled.html", { status: 200, headers, body: "Unexpected network load" });
+        const fallback = await server.createEcho("GET", directory + "/scope/fallback.html", {
+            status: 200, headers, body: "Fallback body", wait_for_unblock: fallbackToken,
+        });
+        const headersOnly = new URL(await server.createEcho("GET", directory + "/scope/headers-only.html", {
+            status: 200, headers: { ...headers, "X-Preload-Test": "headers only" }, body: "Headers-only fallback body",
+        }));
+        headersOnly.search = `?chunks=1&chunk_unblock_tokens=${headersToken}&track_disconnect=1`;
+
+        const registration = await navigator.serviceWorker.register(script);
+        const worker = registration.installing || registration.waiting || registration.active;
+        if (worker.state !== "activated")
+            await new Promise(resolve => worker.addEventListener("statechange", () => worker.state === "activated" && resolve()));
+
+        const preload = registration.navigationPreload;
+        println("Enabled in worker: " + (await preload.getState()).enabled);
+        await preload.setHeaderValue("  from page  ");
+
+        const iframe = document.createElement("iframe");
+        const navigate = url => new Promise(resolve => {
+            const onLoad = () => {
+                if (iframe.contentWindow.location.href !== url)
+                    return;
+                iframe.removeEventListener("load", onLoad);
+                resolve(iframe.contentDocument.body.textContent);
+            };
+            iframe.addEventListener("load", onLoad);
+            iframe.src = url;
+            if (!iframe.isConnected)
+                document.body.appendChild(iframe);
+        });
+        await navigate(start);
+        println(await navigate(enabled));
+        const requestHeaders = await (await fetch(server.recordedRequestHeadersURL(enabled))).json();
+        println("Navigation preload header: " + requestHeaders["Service-Worker-Navigation-Preload"][0]);
+        println(await navigate(lazy));
+
+        const channel = new MessageChannel();
+        const nextMessage = () => new Promise(resolve => channel.port1.onmessage = event => resolve(event.data));
+        const ready = nextMessage();
+        registration.active.postMessage(null, [channel.port2]);
+        await ready;
+        const aborted = nextMessage();
+        iframe.src = cancelled;
+        try {
+            await server.waitForRequest(cancelled);
+            iframe.contentWindow.stop();
+            println(await aborted);
+        } finally {
+            await fetch(`${server.baseURL}/unblock/${unblockToken}`);
+        }
+        const requireMessage = async (message, description) => {
+            const result = await Promise.race([message, timeout(5000).then(() => null)]);
+            if (result === null)
+                throw new Error("Timed out waiting for " + description);
+            return result;
+        };
+        try {
+            const firstChunk = nextMessage();
+            iframe.src = cancelledStream;
+            println(await requireMessage(firstChunk, "the first preload chunk"));
+            const rejected = nextMessage();
+            iframe.contentWindow.stop();
+            println(await requireMessage(rejected, "the open preload body to abort"));
+        } finally {
+            await fetch(`${server.baseURL}/unblock/${streamToken}`);
+        }
+        try {
+            const dispatched = nextMessage();
+            const fallbackBody = navigate(fallback);
+            await requireMessage(dispatched, "the fallback fetch event");
+            const preloadBody = nextMessage();
+            await fetch(`${server.baseURL}/unblock/${fallbackToken}`);
+            println(await requireMessage(preloadBody, "waitUntil to consume the preload"));
+            println(await fallbackBody);
+        } finally {
+            await fetch(`${server.baseURL}/unblock/${fallbackToken}`);
+        }
+        try {
+            const header = nextMessage();
+            const fallbackBody = navigate(headersOnly.href);
+            println(await requireMessage(header, "the preload headers"));
+            const deadline = performance.now() + 5000;
+            while (!(await fetch(`${server.baseURL}/disconnected/${headersToken}`)).ok) {
+                if (performance.now() >= deadline)
+                    throw new Error("The server did not see the headers-only preload disconnect");
+                await timeout(25);
+            }
+            println("Server saw the headers-only preload disconnect");
+            await fetch(`${server.baseURL}/unblock/${headersToken}`);
+            println(await fallbackBody);
+        } finally {
+            await fetch(`${server.baseURL}/unblock/${headersToken}`);
+            channel.port1.close();
+        }
+
+        await preload.disable();
+        println(await navigate(disabled));
+        iframe.remove();
+        await registration.unregister();
+    });
+</script>
