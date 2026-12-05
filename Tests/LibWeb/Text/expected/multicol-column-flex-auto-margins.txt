@@ -1,0 +1,4 @@
+end flex: 0,0 50x100 | 50,0 50x100
+end item: 50,0 50x100
+center flex: 0,0 50x100 | 50,0 50x100
+center item: 0,50 50x50 | 50,0 50x50

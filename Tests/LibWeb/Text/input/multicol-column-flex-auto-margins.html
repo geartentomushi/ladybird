@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<script src="include.js"></script>
+<style>
+    body { margin: 0; }
+    .columns { columns: 2; column-gap: 0; width: 100px; height: 100px; }
+    .flex { display: flex; flex-direction: column; width: 50px; height: 200px; }
+    .item { height: 100px; margin-top: auto; }
+</style>
+<div id="end" class="columns">
+    <div class="flex"><div class="item"></div></div>
+</div>
+<div id="center" class="columns">
+    <div class="flex"><div class="item" style="margin-bottom: auto"></div></div>
+</div>
+<script>
+    test(() => {
+        for (const columns of document.querySelectorAll(".columns")) {
+            const origin = columns.getBoundingClientRect();
+            for (const box of columns.querySelectorAll("div")) {
+                const rects = [...box.getClientRects()];
+                println(columns.id + " " + box.className + ": " + rects.map(({ x, y, width, height }) =>
+                    `${x - origin.x},${y - origin.y} ${width}x${height}`).join(" | "));
+            }
+        }
+    });
+</script>
