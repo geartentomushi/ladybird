@@ -21,7 +21,8 @@ test(() => {
         println(`${value}: specified=${style.textEmphasis}; computed=${computed.textEmphasis}`);
     }
     println(`position: ${computed.textEmphasisPosition}`);
-    for (const invalid of ["red blue", "none dot", "open filled red"])
+    println(`color function with fill and shape: ${CSS.supports("text-emphasis", "rgb(255 0 0) open circle")}`);
+    for (const invalid of ["red blue", "none dot", "open filled red", "rgb(255 0 0) open circle red"])
         println(`${invalid}: ${CSS.supports("text-emphasis", invalid)}`);
 
     child.style.color = "green";

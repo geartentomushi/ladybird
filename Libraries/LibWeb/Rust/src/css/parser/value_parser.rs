@@ -5066,10 +5066,18 @@ fn parse_text_decoration_shorthand(context: &ParseContext, values: &[ComponentVa
 }
 
 fn parse_text_emphasis_shorthand(context: &ParseContext, values: &[ComponentValue]) -> ParseOutcome {
-    let components = owned_non_whitespace(values);
+    let components = values
+        .iter()
+        .filter(|value| !value.is_whitespace())
+        .take(4)
+        .cloned()
+        .collect::<smallvec::SmallVec<[_; 4]>>();
+    if !(1..=3).contains(&components.len()) {
+        return ParseOutcome::Invalid;
+    }
     let properties = [property_id::TEXT_EMPHASIS_STYLE, property_id::TEXT_EMPHASIS_COLOR];
     let mut parsed = [None, None];
-    if components.is_empty() || !assign_shorthand_components(context, &components, &properties, 0, &mut parsed) {
+    if !assign_shorthand_components(context, &components, &properties, 0, &mut parsed) {
         return ParseOutcome::Invalid;
     }
     let Some(output) = properties

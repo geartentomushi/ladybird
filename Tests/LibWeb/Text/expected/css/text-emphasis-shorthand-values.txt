@@ -3,9 +3,11 @@ dot: specified=dot; computed=dot rgb(0, 0, 255)
 black: specified=black; computed=none rgb(0, 0, 0)
 "*": specified="*"; computed="*" rgb(0, 0, 255)
 position: under left
+color function with fill and shape: true
 red blue: false
 none dot: false
 open filled red: false
+rgb(255 0 0) open circle red: false
 inherited currentcolor: rgb(0, 128, 0)
 inherited red: rgb(255, 0, 0)
 currentcolor after box-type change: rgb(0, 128, 0)
