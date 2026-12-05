@@ -383,6 +383,7 @@ stop-color: rgb(0, 0, 0)
 stop-opacity: 1
 table-layout: auto
 text-decoration-color: rgb(0, 0, 0)
+text-decoration-inset: 0px
 text-decoration-line: none
 text-decoration-style: solid
 text-decoration-thickness: auto
