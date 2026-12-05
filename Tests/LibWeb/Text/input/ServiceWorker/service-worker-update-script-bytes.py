@@ -19,9 +19,13 @@ def main(request, response):
         if request.GET.first(b"type") == b"classic import CSP" and b"dependency" in request.GET:
             referrer = request.headers.get(b"Referer", b"no referrer")
         stash.put(token, (version, referrer))
-    if request.GET.first(b"type") == b"module" and b"dependency" not in request.GET:
-        return b'import "./service-worker-update-script-bytes.py?token=' + token + b'&type=module&dependency";'
     script_type = request.GET.first(b"type")
+    if script_type == b"module soft update CSP":
+        if b"dependency" not in request.GET:
+            return b'import "' + request.GET.first(b"dependencyURL") + b'?token=' + token + b'&type=module%20soft%20update%20CSP&dependency";'
+        response.headers.set(b"Access-Control-Allow-Origin", b"*")
+    if script_type == b"module" and b"dependency" not in request.GET:
+        return b'import "./service-worker-update-script-bytes.py?token=' + token + b'&type=module&dependency";'
     if script_type == b"module" and b"dependency" in request.GET:
         response.headers.set(b"Cache-Control", b"max-age=3600")
     if script_type in (b"classic import CSP", b"classic import COEP"):

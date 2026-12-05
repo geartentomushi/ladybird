@@ -9,7 +9,7 @@
             worker.postMessage(null, [port2]);
             return await message;
         }
-        for (const [label, type] of [["classic", "classic"], ["module", "module"], ["classic import", "classic"], ["classic import CSP", "classic"], ["classic import COEP", "classic"]]) {
+        for (const [label, type] of [["classic", "classic"], ["module", "module"], ["module soft update CSP", "module"], ["classic import", "classic"], ["classic import CSP", "classic"], ["classic import COEP", "classic"]]) {
             const fixtureURL = server.getStaticURL("Text/input/ServiceWorker/service-worker-update-script-bytes.py");
             const dependencyURL = new URL(fixtureURL);
             dependencyURL.hostname = "127.0.0.1";
@@ -19,7 +19,11 @@
             const options = { type, scope: server.echoURL(scope) };
             const pageURL = await server.createEcho("GET", scope + "page.html", {
                 status: 200,
-                headers: { "Content-Type": "text/html", "Referrer-Policy": "unsafe-url" },
+                headers: {
+                    "Content-Type": "text/html",
+                    "Referrer-Policy": "unsafe-url",
+                    ...(label === "module soft update CSP" ? { "Content-Security-Policy": "worker-src 'self'" } : {}),
+                },
                 body: "<!doctype html>",
             });
             const navigate = async () => {
