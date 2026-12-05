@@ -554,6 +554,31 @@ pub extern "C" fn layout_script_classic_scrollbar_start_offsets(
     });
 }
 
+#[unsafe(no_mangle)]
+pub extern "C" fn layout_script_viewport_scrollbar_size(
+    host: &DocumentHost,
+    slot: NodeSlotId,
+    out: &mut FfiCssPixelSize,
+) {
+    use crate::css::css_enums::overflow::SCROLL;
+    use crate::painting::{chrome_geometry, paintable_geometry};
+
+    *out = read_rows(host, |arena| {
+        let mut size = FfiCssPixelSize::default();
+        let gutters = paintable_geometry::committed_scrollbar_gutters(arena, slot);
+        if let Some(style) = arena.node_style_if_live(slot) {
+            let axes = chrome_geometry::wheel_scrollable_axes(arena, slot);
+            if axes.vertical || style.overflow_y() == SCROLL {
+                size.width = gutters.left.max(gutters.right);
+            }
+            if axes.horizontal || style.overflow_x() == SCROLL {
+                size.height = gutters.top.max(gutters.bottom);
+            }
+        }
+        size
+    });
+}
+
 /// Whether the box or one of its ancestors is sticky positioned, which moves the box by an offset that depends on the
 /// scroll position.
 #[unsafe(no_mangle)]

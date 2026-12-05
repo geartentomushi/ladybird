@@ -1,0 +1,20 @@
+<!doctype html>
+<style>
+    :root { scrollbar-gutter: stable both-edges; }
+    body { margin: 0; }
+</style>
+<script src="../include.js"></script>
+<body>
+<script>
+    test(() => {
+        const root = document.documentElement;
+        const gutter = new URLSearchParams(location.search).has("classic") ? 15 : 0;
+        println("initial containing block: " + (document.body.offsetWidth === innerWidth - 2 * gutter));
+        println("empty viewport gutters: " + (root.clientWidth === innerWidth));
+        root.style.overflowY = "scroll";
+        println("viewport with scrollbar: " + (root.clientWidth === innerWidth - gutter));
+        root.style.scrollbarWidth = "none";
+        println("viewport with hidden scrollbar: " + (document.body.offsetWidth === innerWidth
+            && root.clientWidth === innerWidth));
+    });
+</script>

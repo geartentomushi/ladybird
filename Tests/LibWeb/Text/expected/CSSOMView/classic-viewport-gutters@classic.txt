@@ -1,0 +1,4 @@
+initial containing block: true
+empty viewport gutters: true
+viewport with scrollbar: true
+viewport with hidden scrollbar: true

@@ -4561,8 +4561,15 @@ fn compute_root_layout(input: LayoutStageInput<'_>, should_collect_devtools_layo
         arena,
         scratch,
         root,
-        stage,
+        mut stage,
     } = input;
+    let root_row = arena.data(root);
+    if let Some(style) = node_facts::node_style_view(root_row) {
+        let gutters = style_values::classic_scrollbar_gutters(arena, root, style, root_row);
+        let zero = CssPixels::default();
+        stage.viewport_inline_size = (stage.viewport_inline_size - gutters.left - gutters.right).max(zero);
+        stage.viewport_block_size = (stage.viewport_block_size - gutters.top - gutters.bottom).max(zero);
+    }
     let host_findings_outside_runs = super::run_state::HostFindingsSink::default();
     let mut pass = LayoutPass::new(arena, scratch, &host_findings_outside_runs, stage);
     if !should_collect_devtools_layout_data {

@@ -2409,17 +2409,32 @@ int Element::client_left() const
     return CSS::unscaled(width + scrollbar, CSS::effective_zoom(*this)).to_int();
 }
 
+static CSSPixelSize viewport_client_size(Document& document, UpdateLayoutReason reason)
+{
+    if (Layout::classic_scrollbars_enabled(document)) {
+        Layout::ForcedReadScope read { document };
+        document.update_layout(reason);
+        auto const* viewport = document.layout_node(read);
+        if (viewport && Painting::has_committed_box(*viewport)) {
+            auto size = document.viewport_rect().size();
+            auto scrollbar_size = Painting::viewport_scrollbar_size(*viewport);
+            return { size.width() - scrollbar_size.width(), size.height() - scrollbar_size.height() };
+        }
+    }
+    return document.viewport_rect().size();
+}
+
 // https://drafts.csswg.org/cssom-view/#dom-element-clientwidth
 int Element::client_width() const
 {
-    // NOTE: We do step 2 before step 1 here since step 2 can exit early without needing to perform layout.
+    // NOTE: We do step 2 before step 1 here since step 2 can exit early without needing to perform layout in overlay mode.
 
     // 2. If the element is the root element and the element’s node document is not in quirks mode,
     //    or if the element is the HTML body element and the element’s node document is in quirks mode,
     //    return the viewport width excluding the size of a rendered scroll bar (if any).
     if ((is<HTML::HTMLHtmlElement>(*this) && !document().in_quirks_mode())
         || (is<HTML::HTMLBodyElement>(*this) && document().in_quirks_mode())) {
-        return document().viewport_rect().width().to_int();
+        return viewport_client_size(const_cast<Document&>(document()), UpdateLayoutReason::ElementClientWidth).width().to_int();
     }
 
     // NOTE: Ensure that layout is up-to-date before looking at metrics.
@@ -2445,14 +2460,14 @@ int Element::client_width() const
 // https://drafts.csswg.org/cssom-view/#dom-element-clientheight
 int Element::client_height() const
 {
-    // NOTE: We do step 2 before step 1 here since step 2 can exit early without needing to perform layout.
+    // NOTE: We do step 2 before step 1 here since step 2 can exit early without needing to perform layout in overlay mode.
 
     // 2. If the element is the root element and the element’s node document is not in quirks mode,
     //    or if the element is the HTML body element and the element’s node document is in quirks mode,
     //    return the viewport height excluding the size of a rendered scroll bar (if any).
     if ((is<HTML::HTMLHtmlElement>(*this) && !document().in_quirks_mode())
         || (is<HTML::HTMLBodyElement>(*this) && document().in_quirks_mode())) {
-        return document().viewport_rect().height().to_int();
+        return viewport_client_size(const_cast<Document&>(document()), UpdateLayoutReason::ElementClientHeight).height().to_int();
     }
 
     // NOTE: Ensure that layout is up-to-date before looking at metrics.
