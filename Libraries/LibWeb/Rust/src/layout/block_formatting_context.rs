@@ -6072,6 +6072,7 @@ impl<'pass> BlockFormattingContext<'pass> {
             && let Some(laid_out) = laid_out_box_handed_back_by_its_run.as_mut()
             && let Some(child) = child_handed_back_by_its_run.as_mut()
         {
+            fragment_facts.breaks.decoration_frame = self.run.pass.frame;
             broken_token_of_box = self.fragment_empty_flex_container(
                 fragmentainer,
                 node,
