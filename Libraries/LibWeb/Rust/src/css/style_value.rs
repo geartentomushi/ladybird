@@ -1817,38 +1817,71 @@ pub(crate) const COUNTER_FUNCTION_COUNTERS: u8 = 1;
 #[derive(Clone, PartialEq)]
 pub enum StyleValueData {
     /// A CSS keyword. The value is the generated C++ `enum class Keyword : u16`, opaque to Rust.
-    Keyword { keyword: u16 },
+    Keyword {
+        keyword: u16,
+    },
     /// A CSS `<number>`.
-    Number { value: f64 },
+    Number {
+        value: f64,
+    },
     /// A CSS `<integer>`.
-    Integer { value: i32 },
+    Integer {
+        value: i32,
+    },
     /// A CSS `<angle>`. The unit is the C++ `enum class AngleUnit : u8`, opaque to Rust.
-    Angle { unit: u8, value: f64 },
+    Angle {
+        unit: u8,
+        value: f64,
+    },
     /// A CSS `<flex>`. The unit is the C++ `enum class FlexUnit : u8`, opaque to Rust.
-    Flex { unit: u8, value: f64 },
+    Flex {
+        unit: u8,
+        value: f64,
+    },
     /// A CSS `<frequency>`. The unit is the C++ `enum class FrequencyUnit : u8`, opaque to Rust.
-    Frequency { unit: u8, value: f64 },
+    Frequency {
+        unit: u8,
+        value: f64,
+    },
     /// A CSS `<length>`. The unit is the C++ `enum class LengthUnit : u8`, opaque to Rust.
-    Length { unit: u8, value: f64 },
+    Length {
+        unit: u8,
+        value: f64,
+    },
     /// A CSS `<percentage>`.
-    Percentage { value: f64 },
+    Percentage {
+        value: f64,
+    },
     /// A CSS `<resolution>`. The unit is the C++ `enum class ResolutionUnit : u8`, opaque to Rust.
-    Resolution { unit: u8, value: f64 },
+    Resolution {
+        unit: u8,
+        value: f64,
+    },
     /// A CSS `<time>`. The unit is the C++ `enum class TimeUnit : u8`, opaque to Rust.
-    Time { unit: u8, value: f64 },
+    Time {
+        unit: u8,
+        value: f64,
+    },
     /// A basic shape. Kinds: inset (0), xywh (1) and rect (2) use five retained value slots;
     /// circle (3) and ellipse (4) use two; polygon (5) uses the fill rule and points; path (6)
     /// uses the fill rule and the retained serialized path data string.
-    BasicShape { shape: OwnedBasicShapeData },
+    BasicShape {
+        shape: OwnedBasicShapeData,
+    },
     /// A calc() or other math function: the retained calculation node tree root, its resolved
     /// numeric type, and the parse-time calculation context.
     Calculated(StyleValueBox<CalculatedPayload>),
     /// A CSS `<ratio>`, e.g. `16 / 9`. The numerator and denominator are style values.
     Ratio(StyleValueBox<RatioPayload>),
     /// A unicode-range, e.g. `U+0025-00FF`.
-    UnicodeRange { min_code_point: u32, max_code_point: u32 },
+    UnicodeRange {
+        min_code_point: u32,
+        max_code_point: u32,
+    },
     /// A CSS `<opacity-value>`: a number, percentage or calculated style value.
-    OpacityValue { value: RetainedStyleValueData },
+    OpacityValue {
+        value: RetainedStyleValueData,
+    },
     /// One edge of a CSS `<position>`: an optional edge keyword (the C++ `enum class
     /// PositionEdge : u8`, opaque to Rust) and an optional offset style value (null when absent).
     Edge {
@@ -1861,16 +1894,24 @@ pub enum StyleValueData {
     /// An absent optional value in a shorthand.
     EmptyOptional,
     /// grid-auto-flow.
-    GridAutoFlow { row: bool, dense: bool },
+    GridAutoFlow {
+        row: bool,
+        dense: bool,
+    },
     /// text-underline-position. Both fields are C++ `enum class ... : u8` values, opaque to Rust.
-    TextUnderlinePosition { horizontal: u8, vertical: u8 },
+    TextUnderlinePosition {
+        horizontal: u8,
+        vertical: u8,
+    },
     /// contrast-color() with its retained color style value.
     ContrastColor {
         color_base: ColorBase,
         color: RetainedStyleValueData,
     },
     /// superellipse() with its retained parameter style value.
-    Superellipse { parameter: RetainedStyleValueData },
+    Superellipse {
+        parameter: RetainedStyleValueData,
+    },
     /// A pending-substitution value retaining the shorthand it is part of and the value that
     /// shorthand was written with.
     PendingSubstitution {
@@ -1914,12 +1955,18 @@ pub enum StyleValueData {
     },
     /// sibling-count() or sibling-index(). Both fields are C++ `enum class ... : u8` values,
     /// opaque to Rust.
-    TreeCountingFunction { function: u8, computed_type: u8 },
+    TreeCountingFunction {
+        function: u8,
+        computed_type: u8,
+    },
     /// background-size with its two retained size style values.
     BackgroundSize(StyleValueBox<BackgroundSizePayload>),
     /// A background repeat-style. Both fields are the C++ `enum class Repetition : u8`, opaque
     /// to Rust.
-    RepeatStyle { repeat_x: u8, repeat_y: u8 },
+    RepeatStyle {
+        repeat_x: u8,
+        repeat_y: u8,
+    },
     /// border-image-slice: four retained offset data allocations and the fill keyword.
     BorderImageSlice(StyleValueBox<BorderImageSlicePayload>),
     /// anchor-size(): an optional anchor name, an optional size keyword (the C++ `enum class
@@ -1950,6 +1997,7 @@ pub enum StyleValueData {
     /// one or more retained colors, each with an optional retained percentage. The two lists
     /// have the same length, and an omitted percentage is a null entry.
     ColorMix(StyleValueBox<ColorMixPayload>),
+    PaletteMix(StyleValueBox<PaletteMixPayload>),
     /// The shared data of every color style value: an optional color type and the color syntax
     /// (both C++ enums on ColorStyleValue, opaque to Rust).
     /// linear-gradient(): a direction (either a retained angle value or a side-or-corner
@@ -1995,7 +2043,9 @@ pub enum StyleValueData {
     /// an optional name and the element-shared flag.
     RandomValueSharing(StyleValueBox<RandomValueSharingPayload>),
     /// scrollbar-gutter. The value is the C++ `enum class ScrollbarGutter : u8`, opaque to Rust.
-    ScrollbarGutter { value: u8 },
+    ScrollbarGutter {
+        value: u8,
+    },
     /// A color interpolation method: either a rectangular color space, or a polar color space
     /// with a hue interpolation method. All fields are C++ `enum class ... : u8` values, opaque
     /// to Rust.
@@ -2012,10 +2062,14 @@ pub enum StyleValueData {
         values: RetainedStyleValueDataList,
     },
     /// A tuple of optional style values (null entries represent absent optionals).
-    Tuple { values: RetainedStyleValueDataList },
+    Tuple {
+        values: RetainedStyleValueDataList,
+    },
     /// A display value: the raw bytes of the C++ Display value type (a tag plus a union of
     /// packed u8 enums), opaque to Rust.
-    Display { raw: u32 },
+    Display {
+        raw: u32,
+    },
     /// color-scheme with its retained scheme names and the only keyword flag.
     ColorScheme(StyleValueBox<ColorSchemePayload>),
     /// An unresolved value with retained source text and components, flags for substitution functions,
@@ -2038,7 +2092,9 @@ pub enum StyleValueData {
     /// `enum class PropertyID : u16`, opaque to Rust) and their values.
     Shorthand(StyleValueBox<ShorthandPayload>),
     /// A CSS `<custom-ident>`.
-    CustomIdent { custom_ident: CssString },
+    CustomIdent {
+        custom_ident: CssString,
+    },
     /// A border-radius rect of four retained corner radius data allocations.
     BorderRadiusRect(StyleValueBox<BorderRadiusRectPayload>),
     /// A single corner radius: the horizontal and vertical radii and whether they differ.
@@ -2228,6 +2284,14 @@ pub struct ColorMixPayload {
     pub color_base: ColorBase,
     pub color_interpolation_method: RetainedStyleValueData,
     pub colors: RetainedStyleValueDataList,
+    pub percentages: RetainedStyleValueDataList,
+}
+
+#[repr(C)]
+#[derive(Clone, PartialEq)]
+pub struct PaletteMixPayload {
+    pub method: RetainedStyleValueData,
+    pub palettes: RetainedStyleValueDataList,
     pub percentages: RetainedStyleValueDataList,
 }
 
@@ -2966,6 +3030,7 @@ impl StyleValueData {
             Self::CounterStyle(payload) => size_of_val::<CounterStylePayload>(payload),
             Self::ColorFunction(payload) => size_of_val::<ColorFunctionPayload>(payload),
             Self::ColorMix(payload) => size_of_val::<ColorMixPayload>(payload),
+            Self::PaletteMix(payload) => size_of_val::<PaletteMixPayload>(payload),
             Self::LinearGradient(payload) => size_of_val::<LinearGradientPayload>(payload),
             Self::ConicGradient(payload) => size_of_val::<ConicGradientPayload>(payload),
             Self::RadialGradient(payload) => size_of_val::<RadialGradientPayload>(payload),
@@ -3111,6 +3176,12 @@ impl StyleValueData {
                 }
                 for percentage in mix.percentages.as_slice() {
                     values(&[percentage]);
+                }
+            }
+            Self::PaletteMix(mix) => {
+                values(&[&mix.method]);
+                for child in mix.palettes.as_slice().iter().chain(mix.percentages.as_slice()) {
+                    values(&[child]);
                 }
             }
             Self::ContrastColor { color, .. } => values(&[color]),
@@ -3710,6 +3781,11 @@ impl StyleValueData {
                 write_value(hasher, color_interpolation_method);
                 write_values(hasher, colors);
                 write_values(hasher, percentages);
+            }
+            StyleValueData::PaletteMix(mix) => {
+                write_value(hasher, &mix.method);
+                write_values(hasher, &mix.palettes);
+                write_values(hasher, &mix.percentages);
             }
             StyleValueData::LinearGradient(linear_gradient_payload) => {
                 let LinearGradientPayload {

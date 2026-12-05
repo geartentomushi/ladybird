@@ -16,6 +16,7 @@
 #include <LibWeb/CSS/FontResolution.h>
 #include <LibWeb/CSS/StyleValues/CustomIdentStyleValue.h>
 #include <LibWeb/CSS/StyleValues/KeywordStyleValue.h>
+#include <LibWeb/CSS/StyleValues/RustStyleValueHandle.h>
 #include <LibWeb/CSS/StyleValues/StringStyleValue.h>
 #include <LibWeb/CSS/StyleValues/StyleValueList.h>
 #include <LibWeb/Platform/FontPlugin.h>
@@ -84,18 +85,65 @@ static Gfx::FontSynthesis synthesis_for_face(FontFaceSnapshot::Face const& face,
     return synthesis;
 }
 
+struct PaletteApplication {
+    RustStyleValueHandle mix;
+    Vector<FontFaceSnapshot::PaletteValues> palettes;
+};
+
 struct FontFaceSize {
     float points;
     bool apply_size_adjust;
     bool automatic_optical_size;
-    FontFaceSnapshot::PaletteValues const* palette { nullptr };
+    PaletteApplication const* palette { nullptr };
 };
 
-static NonnullRefPtr<Gfx::Font const> apply_palette(NonnullRefPtr<Gfx::Font const> font, FontFaceSnapshot::PaletteValues const* palette)
+static void collect_palettes(PaletteApplication& application, StyleValue const& value, FontFaceSnapshot const& snapshot, Utf16FlyString const& family, TreeScopeID scope)
 {
-    if (palette)
-        return font->with_palette(palette->index, palette->background, palette->overrides.span());
-    return font;
+    if (value.is_palette_mix()) {
+        auto const& children = value.rust_style_value_data()->palette_mix._0->palettes;
+        for (size_t i = 0; i < children.length(); ++i)
+            collect_palettes(application, *StyleValue::wrap_rust_child(children.pointer[i]), snapshot, family, scope);
+        return;
+    }
+    if (value.is_custom_ident()) {
+        if (auto const* palette = snapshot.font_palette_values(value.as_custom_ident().custom_ident(), family, scope)) {
+            application.palettes.append(*palette);
+            return;
+        }
+    }
+    FontFaceSnapshot::PaletteValues palette;
+    if (value.to_keyword() == Keyword::Light)
+        palette.background = Gfx::Font::PaletteBackground::Light;
+    else if (value.to_keyword() == Keyword::Dark)
+        palette.background = Gfx::Font::PaletteBackground::Dark;
+    application.palettes.append(move(palette));
+}
+
+static NonnullRefPtr<Gfx::Font const> apply_palette(NonnullRefPtr<Gfx::Font const> font, PaletteApplication const* application)
+{
+    if (!application || application->palettes.is_empty())
+        return font;
+    if (!application->mix) {
+        auto const& palette = application->palettes.first();
+        return font->with_palette(palette.index, palette.background, palette.overrides.span());
+    }
+    Vector<Vector<u32>> palettes;
+    for (auto const& palette : application->palettes) {
+        auto colors = font->with_palette(palette.index, palette.background, palette.overrides.span())->palette_colors();
+        if (colors.is_empty())
+            return font;
+        palettes.append(move(colors));
+    }
+    Vector<u32> colors;
+    colors.resize(palettes.size());
+    Vector<Gfx::FontPalette::Override> overrides;
+    for (size_t index = 0; index < palettes.first().size(); ++index) {
+        for (size_t i = 0; i < colors.size(); ++i)
+            colors[i] = palettes[i][index];
+        auto color = StyleValueFFI::rust_style_value_mix_palette_color(application->mix.data(), colors.data(), colors.size());
+        overrides.append({ static_cast<u16>(index), color });
+    }
+    return font->with_palette(0, {}, overrides.span());
 }
 
 struct ExplicitVariationAxes {
@@ -155,7 +203,7 @@ static RefPtr<Gfx::FontCascadeListBuilder> font_for_face(FontFaceSnapshot::Face 
         auto font = face.typeface->font(point_size, variations, shape_features, synthesis_for_face(face, key, *face.typeface, synthesis_request, variations), metric_overrides);
         font_list->add(apply_palette(move(font), size.palette), face.unicode_ranges);
     } else if (face.has_urls) {
-        Optional<FontFaceSnapshot::PaletteValues> palette;
+        Optional<PaletteApplication> palette;
         if (size.palette)
             palette = *size.palette;
         font_list->add_pending_face(face.unicode_ranges, face.id, face.rendering_state, [face, key, rendering_typeface = face.rendering_typeface, point_size, variations, shape_features, synthesis_request, metric_overrides, palette = move(palette)]() -> RefPtr<Gfx::Font const> {
@@ -333,17 +381,14 @@ NonnullRefPtr<Gfx::FontCascadeList const> resolve_font_cascade(FontFaceSnapshot 
     auto const& font_width = key.font_width;
     auto font_optical_sizing = key.font_optical_sizing;
     auto const& font_palette = key.feature_values[to_underlying(FontResolutionFeatureInput::FontPalette)];
-    FontFaceSnapshot::PaletteValues background_palette;
-    if (font_palette && font_palette->to_keyword() == Keyword::Light)
-        background_palette.background = Gfx::Font::PaletteBackground::Light;
-    else if (font_palette && font_palette->to_keyword() == Keyword::Dark)
-        background_palette.background = Gfx::Font::PaletteBackground::Dark;
-    auto palette_for_family = [&](Utf16FlyString const& family) -> FontFaceSnapshot::PaletteValues const* {
-        if (background_palette.background.has_value())
-            return &background_palette;
-        if (font_palette && font_palette->is_custom_ident())
-            return snapshot.font_palette_values(font_palette->as_custom_ident().custom_ident(), family, key.font_feature_values_scope);
-        return nullptr;
+    auto palette_for_family = [&](Utf16FlyString const& family) {
+        PaletteApplication application;
+        if (font_palette && font_palette->to_keyword() != Keyword::Normal) {
+            if (font_palette->is_palette_mix())
+                application.mix = RustStyleValueHandle::retained(font_palette->rust_style_value_data());
+            collect_palettes(application, *font_palette, snapshot, family, key.font_feature_values_scope);
+        }
+        return application;
     };
 
     // FIXME: We round to int here as that is what is expected by our font infrastructure below
@@ -452,7 +497,8 @@ NonnullRefPtr<Gfx::FontCascadeList const> resolve_font_cascade(FontFaceSnapshot 
 
         auto font_list = Gfx::FontCascadeListBuilder::create();
         auto font = typeface->font(face_size.points, variation, shape_features, typeface->synthesis_for(synthesis_request, variation));
-        font_list->add(apply_palette(move(font), palette_for_family(family)));
+        auto palette = palette_for_family(family);
+        font_list->add(apply_palette(move(font), &palette));
         return font_list;
     };
 #endif
@@ -461,7 +507,8 @@ NonnullRefPtr<Gfx::FontCascadeList const> resolve_font_cascade(FontFaceSnapshot 
         auto const shape_features = shape_features_for(key, &font_feature_values_for_family(family));
         auto const* author_family = source == FontFamilySource::AuthorAndSystem ? snapshot.family(family) : nullptr;
         auto size = face_size;
-        size.palette = palette_for_family(family);
+        auto palette = palette_for_family(family);
+        size.palette = &palette;
 
         // An exact key is not necessarily the only match when a width range can also contain the requested width.
         if (author_family && !author_family->has_width_ranges) {

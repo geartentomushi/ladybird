@@ -57,6 +57,31 @@ Font::Font(NonnullRefPtr<Typeface const> typeface, float point_width, float poin
     m_pixel_metrics.line_gap = metric_overrides.line_gap.value_or(m_pixel_metrics.line_gap);
 }
 
+Vector<u32> Font::palette_colors() const
+{
+    if (m_is_invisible)
+        return {};
+    auto* face = hb_font_get_face(m_harfbuzz_font);
+    unsigned count = hb_ot_color_palette_get_colors(face, m_palette.index, 0, nullptr, nullptr);
+    Vector<hb_color_t> colors;
+    colors.resize(count);
+    hb_ot_color_palette_get_colors(face, m_palette.index, 0, &count, colors.data());
+    Vector<u32> result;
+    result.ensure_capacity(count);
+    for (unsigned i = 0; i < count; ++i) {
+        auto color = colors[i];
+        result.unchecked_append((static_cast<u32>(hb_color_get_alpha(color)) << 24)
+            | (static_cast<u32>(hb_color_get_red(color)) << 16)
+            | (static_cast<u32>(hb_color_get_green(color)) << 8)
+            | hb_color_get_blue(color));
+    }
+    for (auto const& entry : m_palette.overrides) {
+        if (entry.index < result.size())
+            result[entry.index] = entry.color;
+    }
+    return result;
+}
+
 NonnullRefPtr<Font const> Font::with_palette(u32 index, Optional<PaletteBackground> background, ReadonlySpan<FontPalette::Override> overrides) const
 {
     if (m_is_invisible)

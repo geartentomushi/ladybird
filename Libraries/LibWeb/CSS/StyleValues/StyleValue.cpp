@@ -123,6 +123,8 @@ ValueComparingNonnullRefPtr<StyleValue const> StyleValue::adopt_rust_style_value
         return adopt_ref(*new (nothrow) StyleValue(Type::ColorInterpolationMethod, data));
     case StyleValueFFI::StyleValueData::Tag::ColorMix:
         return adopt_ref(*new (nothrow) ColorStyleValue(data));
+    case StyleValueFFI::StyleValueData::Tag::PaletteMix:
+        return adopt_ref(*new (nothrow) StyleValue(Type::PaletteMix, data));
     case StyleValueFFI::StyleValueData::Tag::ColorScheme:
         return adopt_ref(*new (nothrow) ColorSchemeStyleValue(data));
     case StyleValueFFI::StyleValueData::Tag::ConicGradient:

@@ -2,6 +2,7 @@ Harness status: OK
 
 Found 2 tests
 
-2 Fail
+1 Pass
+1 Fail
 Fail	Initially, the sibling-index() is 4 for #target
-Fail	Removing a preceding sibling of #target reduces the sibling-index()
+Pass	Removing a preceding sibling of #target reduces the sibling-index()

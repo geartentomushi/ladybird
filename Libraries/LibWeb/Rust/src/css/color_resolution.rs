@@ -2071,6 +2071,60 @@ fn color_mix_to_color(value: &StyleValueData, input: &ColorResolutionInput) -> O
     to_color(&resolve_color_mix(value, input)?, input)
 }
 
+fn resolve_palette_color(value: &StyleValueData, leaves: &mut impl Iterator<Item = u32>) -> Option<ResolvedColor> {
+    let StyleValueData::PaletteMix(mix) = value else {
+        let color = Rgba::from_packed(leaves.next()?);
+        return Some(ResolvedColor {
+            color_type: color_conversion::SRGB,
+            components: [color.r, color.g, color.b, color.a].map(|channel| f32::from(channel) / 255.0),
+            missing: [false; 4],
+            has_native_components: false,
+        });
+    };
+    let default_method = StyleValueData::ColorInterpolationMethod {
+        is_polar: false,
+        color_space: crate::css::css_enums::rectangular_color_space::OKLAB,
+        hue_interpolation_method: 0,
+    };
+    let normalized = normalize_mix_percentages(&color_mix_specified_percentages(&mix.percentages)?, true);
+    let items = mix
+        .palettes
+        .as_slice()
+        .iter()
+        .zip(normalized.percentages)
+        .map(|(palette, percentage)| {
+            Some(MixItem {
+                color: resolve_palette_color(palette.data(), leaves)?,
+                percentage,
+            })
+        })
+        .collect::<Option<Vec<_>>>()?;
+    let result = mix_colors(
+        items,
+        mix.method.optional_data().unwrap_or(&default_method),
+        (1.0 - normalized.leftover / 100.0) as f32,
+    )?;
+    resolve_color_for_interpolation(&result, &EMPTY_INPUT)
+}
+
+/// Mixes one CPAL entry, with one packed ARGB input for each leaf in a depth-first traversal.
+///
+/// # Safety
+/// `colors` must point to `count` initialized ARGB values.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rust_style_value_mix_palette_color(
+    value: &StyleValueData,
+    colors: *const u32,
+    count: usize,
+) -> u32 {
+    let colors = unsafe { ak::slice_from_raw_parts(colors, count) };
+    let Some(color) = resolve_palette_color(value, &mut colors.iter().copied()) else {
+        return 0;
+    };
+    let color = from_converted(color.color_type, color.components);
+    u32::from_le_bytes([color.b, color.g, color.r, color.a])
+}
+
 /// The color-resolution fan-out over the color-bearing style value variants: the union of
 /// ColorStyleValue::to_color() and KeywordStyleValue::to_color(). Non-color variants resolve
 /// to None.

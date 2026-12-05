@@ -100,6 +100,7 @@ public:
         Dark,
     };
     NonnullRefPtr<Font const> with_palette(u32 index, Optional<PaletteBackground>, ReadonlySpan<FontPalette::Override>) const;
+    Vector<u32> palette_colors() const;
 
     bool is_emoji_font() const;
 

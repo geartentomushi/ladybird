@@ -12,13 +12,13 @@
 
 use crate::css::style_value::{
     AnchorPayload, AnchorSizePayload, BackgroundSizePayload, BorderImageSlicePayload, BorderRadiusPayload,
-    BorderRadiusRectPayload, ColorFunctionPayload, ColorMixPayload, ColorSchemePayload, ConicGradientPayload,
-    ContentPayload, CounterDefinitionsPayload, CounterPayload, CounterStylePayload, CounterStyleSystemPayload,
-    CursorPayload, EasingPayload, FontSourcePayload, FunctionPayload, GridTemplateAreaPayload,
-    GridTrackPlacementPayload, GridTrackSizeListPayload, ImagePayload, ImageSetPayload, LightDarkPayload,
-    LinearGradientPayload, OpenTypeTaggedPayload, PositionPayload, RadialGradientPayload, RadialSizePayload,
-    RandomValueSharingPayload, RatioPayload, RayPayload, RectPayload, ScrollbarColorPayload, ShadowPayload,
-    ShorthandPayload, TransformationPayload, UnresolvedPayload, UrlPayload,
+    BorderRadiusRectPayload, ColorFunctionPayload, ColorSchemePayload, ConicGradientPayload, ContentPayload,
+    CounterDefinitionsPayload, CounterPayload, CounterStylePayload, CounterStyleSystemPayload, CursorPayload,
+    EasingPayload, FontSourcePayload, FunctionPayload, GridTemplateAreaPayload, GridTrackPlacementPayload,
+    GridTrackSizeListPayload, ImagePayload, ImageSetPayload, LightDarkPayload, LinearGradientPayload,
+    OpenTypeTaggedPayload, PositionPayload, RadialGradientPayload, RadialSizePayload, RandomValueSharingPayload,
+    RatioPayload, RayPayload, RectPayload, ScrollbarColorPayload, ShadowPayload, ShorthandPayload,
+    TransformationPayload, UnresolvedPayload, UrlPayload,
 };
 use std::fmt::Write;
 
@@ -2337,16 +2337,20 @@ pub(crate) fn serialize_style_value(sink: &mut TextSink, value: &StyleValueData,
             }
             sink.push_ascii(")");
         }
-        StyleValueData::ColorMix(color_mix_payload) => {
-            let ColorMixPayload {
-                color_interpolation_method,
-                colors,
-                percentages,
-                ..
-            } = &**color_mix_payload;
+        StyleValueData::ColorMix(_) | StyleValueData::PaletteMix(_) => {
+            let (function, color_interpolation_method, colors, percentages) = match value {
+                StyleValueData::ColorMix(mix) => (
+                    "color-mix(",
+                    &mix.color_interpolation_method,
+                    &mix.colors,
+                    &mix.percentages,
+                ),
+                StyleValueData::PaletteMix(mix) => ("palette-mix(", &mix.method, &mix.palettes, &mix.percentages),
+                _ => unreachable!(),
+            };
             use crate::css::css_enums::rectangular_color_space;
             // https://drafts.csswg.org/css-color-5/#serial-color-mix
-            sink.push_ascii("color-mix(");
+            sink.push_ascii(function);
             if let Some(method) = color_interpolation_method.optional_data() {
                 let is_default_oklab = matches!(
                     method,

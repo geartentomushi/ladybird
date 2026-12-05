@@ -630,6 +630,11 @@ Status tags:
 - **Why it existed**: Ladybird read the CSS palette settings but did not pass them to the font renderer.
 - **Fix**: Select the requested palette for each matching font and apply author-defined color overrides when painting COLR glyphs.
 
+### [PR pending](https://github.com/geartentomushi/ladybird/pulls) — Blend color font palettes with `palette-mix()` *(Active)*
+- **Issue**: Pages could select a color-font palette but could not blend palettes or animate between them.
+- **Why it existed**: Ladybird did not recognize `palette-mix()` or interpolate palette colors.
+- **Fix**: Resolve and blend matching palette entries using the requested color space, and use the same blending when animating `font-palette`.
+
 ### [PR #157](https://github.com/geartentomushi/ladybird/pull/157) — Expose `@font-palette-values` rules to scripts *(Active)*
 - **Issue**: Scripts could not inspect color-font palette definitions through a stylesheet's CSS rules.
 - **Why it existed**: Ladybird dropped `@font-palette-values` rules while parsing.

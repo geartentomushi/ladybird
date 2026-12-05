@@ -897,7 +897,11 @@ struct MixComponent {
     percentage: Option<StyleValueData>,
 }
 
-fn parse_mix_percentage(context: &ParseContext, property: u16, stream: &mut TokenStream<'_>) -> Option<StyleValueData> {
+pub(super) fn parse_mix_percentage(
+    context: &ParseContext,
+    property: u16,
+    stream: &mut TokenStream<'_>,
+) -> Option<StyleValueData> {
     let start = stream.current_index();
     let mut parsed = parse_numeric(context, property, stream, 0, &[NumericKind::Percentage], false)?;
     match &mut parsed.value {

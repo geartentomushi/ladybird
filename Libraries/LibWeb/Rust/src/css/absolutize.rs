@@ -118,6 +118,16 @@ mod grid_tests {
     }
 
     #[test]
+    fn palette_mix_computes_calculated_percentages() {
+        let parsed = parse(property_id::FONT_PALETTE, "palette-mix(dark calc(10%), light)");
+        let resolved = absolutize_for_test(&parsed);
+        assert_eq!(
+            String::from_utf16_lossy(&crate::css::serialize::serialize_style_value_to_utf16(&resolved)),
+            "palette-mix(dark 10%, light 90%)"
+        );
+    }
+
+    #[test]
     fn composite_resolution_resolves_contrast_color() {
         let parsed = parse(property_id::COLOR, "contrast-color(red)");
         let resolved = absolutize_for_test(&parsed);
@@ -2451,6 +2461,33 @@ pub(crate) fn absolutize(value: &StyleValueData, context: &AbsolutizationContext
 
         StyleValueData::ColorFunction { .. } => absolutize_color_function(value, context),
         StyleValueData::ColorMix { .. } => absolutize_color_mix(value, context),
+        StyleValueData::PaletteMix(mix) => {
+            let mut changed = false;
+            let palettes = absolutize_list(&mix.palettes, context, &mut changed)?;
+            let percentages = absolutize_list(&mix.percentages, context, &mut changed)?;
+            let percentages = percentages
+                .into_iter()
+                .map(|percentage| match percentage.optional_data() {
+                    Some(value @ StyleValueData::Calculated(_)) => {
+                        changed = true;
+                        Some(retain_new(StyleValueData::Percentage {
+                            value: percentage_from_style_value(value)?,
+                        }))
+                    }
+                    _ => Some(percentage),
+                })
+                .collect::<Option<Vec<_>>>()?;
+            if !changed {
+                return Some(Absolutized::Unchanged);
+            }
+            Some(Absolutized::Changed(retain_new(StyleValueData::PaletteMix(
+                StyleValueBox::new(crate::css::style_value::PaletteMixPayload {
+                    method: mix.method.clone(),
+                    palettes: RetainedStyleValueDataList::from_retained_values(palettes),
+                    percentages: RetainedStyleValueDataList::from_retained_values(percentages),
+                }),
+            ))))
+        }
         StyleValueData::LinearGradient { .. }
         | StyleValueData::RadialGradient { .. }
         | StyleValueData::ConicGradient { .. } => absolutize_gradient(value, context),
