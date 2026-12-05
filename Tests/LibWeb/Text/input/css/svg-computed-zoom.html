@@ -7,6 +7,9 @@
         <div id="html" style="width: 30px;"></div>
     </foreignObject>
 </svg>
+<div style="zoom: 2; width: 400px">
+    <svg id="box" style="width: 100px; height: 80px; margin-left: 10%; margin-right: calc(10% + 2px); transform-origin: 25% calc(75% + 2px); perspective-origin: 25% 75%"></svg>
+</div>
 <script>
     test(() => {
         for (const [id, properties] of [
@@ -14,6 +17,7 @@
             ["rect", ["width", "height", "border-spacing", "stroke-width"]],
             ["hidden", ["stroke-width"]],
             ["html", ["width", "font-size"]],
+            ["box", ["margin-left", "margin-right", "transform-origin", "perspective-origin"]],
         ]) {
             const style = getComputedStyle(document.getElementById(id));
             for (const property of properties)

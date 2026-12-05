@@ -9,4 +9,8 @@ rect stroke-width: 4px
 hidden stroke-width: 3px
 html width: 30px
 html font-size: 12px
+box margin-left: 40px
+box margin-right: 42px
+box transform-origin: 25px 62px
+box perspective-origin: 25px 60px
 rect computed style map stroke-width: 4px

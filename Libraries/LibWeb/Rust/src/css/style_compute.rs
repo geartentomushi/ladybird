@@ -3182,11 +3182,17 @@ pub(crate) fn zoom_applies_to_property_lengths(property: u16, is_svg: bool, has_
                     | prop::BORDER_RIGHT_WIDTH
                     | prop::BORDER_BOTTOM_WIDTH
                     | prop::BORDER_LEFT_WIDTH
+                    | prop::MARGIN_TOP
+                    | prop::MARGIN_RIGHT
+                    | prop::MARGIN_BOTTOM
+                    | prop::MARGIN_LEFT
                     | prop::PADDING_TOP
                     | prop::PADDING_RIGHT
                     | prop::PADDING_BOTTOM
                     | prop::PADDING_LEFT
                     | prop::TRANSFORM
+                    | prop::TRANSFORM_ORIGIN
+                    | prop::PERSPECTIVE_ORIGIN
             ))
 }
 
