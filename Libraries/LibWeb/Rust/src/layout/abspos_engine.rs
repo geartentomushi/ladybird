@@ -414,8 +414,15 @@ impl<'pass> AbsposEngine<'pass> {
                 &insets,
                 None,
             );
-            self.calculate_inner_size(sized, SizingAxis::Block, max_height, available_space, constraints, &inputs)
-                .max(metrics.content_block_size)
+            self.calculate_inner_size(
+                sized,
+                SizingAxis::Block,
+                max_height,
+                available_space,
+                constraints,
+                &inputs,
+            )
+            .max(metrics.content_block_size)
         });
         let offset = self.used_abspos_content_offset(node, &inputs, &metrics, used_insets);
         let block_start = placement.block_size * placement.containing_block_column
