@@ -419,6 +419,16 @@ void FontComputer::clear_computed_font_cache(Vector<Utf16FlyString> const& famil
 void FontComputer::viewport_metrics_changed()
 {
     Vector<Utf16FlyString> family_names;
+    if (m_font_face_snapshot) {
+        for (auto const& palette : m_font_face_snapshot->palettes()) {
+            if (!palette.has_calculated_indices)
+                continue;
+            for (auto const& family : palette.families) {
+                if (!family_names.contains_slow(family))
+                    family_names.append(family);
+            }
+        }
+    }
     for (auto const& [key, faces] : m_font_faces) {
         if (any_of(faces, [](auto const& face) { return face->has_viewport_dependent_metric_overrides(); })
             && !family_names.contains_slow(key.family_name))
@@ -605,7 +615,9 @@ static Vector<FontFaceSnapshot::NamedPalette> collect_font_palettes(DOM::Documen
                 return;
 
             FontFaceSnapshot::PaletteValues values;
+            bool has_calculated_indices = false;
             if (auto base = descriptors.descriptor(DescriptorNameAndID::from_id(DescriptorID::BasePalette))) {
+                has_calculated_indices = base->is_calculated();
                 if (base->to_keyword() == Keyword::Light)
                     values.background = Gfx::Font::PaletteBackground::Light;
                 else if (base->to_keyword() == Keyword::Dark)
@@ -617,6 +629,7 @@ static Vector<FontFaceSnapshot::NamedPalette> collect_font_palettes(DOM::Documen
                 HashMap<u16, size_t> override_offsets;
                 for (auto const& pair : overrides->as_value_list().values()) {
                     auto const& entries = pair->as_value_list().values();
+                    has_calculated_indices |= entries[0]->is_calculated();
                     auto index = palette_index(*entries[0], context);
                     if (!index.has_value() || *index > NumericLimits<u16>::max())
                         continue;
@@ -630,7 +643,7 @@ static Vector<FontFaceSnapshot::NamedPalette> collect_font_palettes(DOM::Documen
                     values.overrides[offset].color = color->value();
                 }
             }
-            palettes.append({ Utf16FlyString { rule.name() }, move(families), move(values) });
+            palettes.append({ Utf16FlyString { rule.name() }, move(families), move(values), has_calculated_indices });
         });
     });
     return palettes;

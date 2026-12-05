@@ -91,7 +91,10 @@ public:
         Utf16FlyString name;
         Vector<Utf16FlyString> families;
         PaletteValues values;
+        bool has_calculated_indices { false };
     };
+
+    [[nodiscard]] ReadonlySpan<NamedPalette> palettes() const { return m_palettes; }
 
     static NonnullRefPtr<FontFaceSnapshot> create(u64 generation, Table table, NonnullRefPtr<FontFeatureValuesByScope const> font_feature_values, Vector<NamedPalette> palettes = {})
     {
