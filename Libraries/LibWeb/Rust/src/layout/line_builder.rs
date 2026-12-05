@@ -1907,7 +1907,14 @@ impl<'builder, 'context> LineBuilder<'builder, 'context> {
             CssPixels::default()
         };
         let unclamped_line_block_size = self.max_block_size_on_current_line.max(strut_block_size);
-        if !self.only_finds_line_breaks && (has_fragments || self.line(line_index).has_forced_break) {
+        let registers_clamp_line =
+            !self.only_finds_line_breaks && (has_fragments || self.line(line_index).has_forced_break);
+        let register_after_start_trim = registers_clamp_line
+            && self.context().parent.measures_automatic_line_clamp()
+            && self.context().text_box_trim_sides().start
+            && !self.is_continuation
+            && self.lines_known_to_hold_no_content.is_some();
+        if registers_clamp_line && !register_after_start_trim {
             self.context().prepare_line_for_line_clamp(
                 line_index,
                 has_immediate_continuation,
@@ -2148,6 +2155,11 @@ impl<'builder, 'context> LineBuilder<'builder, 'context> {
         }
         if let Some(trim) = text_box_trim_end {
             self.context().set_text_box_trim_end_of_formatted_line(line_index, trim);
+        }
+        if register_after_start_trim {
+            let block_end = self.line(line_index).block_end;
+            self.context()
+                .prepare_line_for_line_clamp(line_index, has_immediate_continuation, block_end);
         }
         self.should_advance_to_last_line_box_block_end = true;
     }
