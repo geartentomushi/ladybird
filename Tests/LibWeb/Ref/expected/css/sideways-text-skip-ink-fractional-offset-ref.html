@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<link rel="stylesheet" href="../../data/fonts/ahem.css">
+<style>
+    div {
+        position: absolute;
+        top: 16px;
+        left: 16px;
+        width: 20px;
+        height: 80px;
+        writing-mode: sideways-lr;
+        font: 20px/1 Ahem;
+        color: black;
+    }
+    div::after {
+        content: "";
+        position: absolute;
+        left: 12px;
+        top: 42px;
+        width: 2px;
+        height: 16px;
+        background: green;
+    }
+</style>
+<div>X X</div>

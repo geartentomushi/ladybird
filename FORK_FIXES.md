@@ -154,6 +154,11 @@ Status tags:
 
 ## Layout & Rendering
 
+### [PR #156](https://github.com/geartentomushi/ladybird/pull/156) — Align vertical text at fractional positions *(Active)*
+- **Issue**: Vertical text in some absolutely positioned elements painted a pixel away from its background.
+- **Why it existed**: The glyph painter turned the text around an enclosing device rectangle whose starting edge could be a pixel away from the snapped background.
+- **Fix**: Use the same device-pixel rounding for the vertical text's starting edge and its background.
+
 ### [PR #155](https://github.com/geartentomushi/ladybird/pull/155) — Preserve fractional x-height in CSS lengths *(Active)*
 - **Issue**: Shapes sized or positioned in `ex` units could be slightly too small or offset.
 - **Why it existed**: Ladybird rounded the font's x-height to a layout pixel increment before multiplying it by the CSS length, which magnified small rounding errors.
