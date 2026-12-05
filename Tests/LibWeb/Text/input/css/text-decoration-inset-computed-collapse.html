@@ -1,0 +1,15 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<div id="target" style="font-size: 16px"></div>
+<div id="zoomed" style="zoom: 2; text-decoration-inset: calc(10% + 5px)"></div>
+<script>
+    test(() => {
+        const target = document.getElementById("target");
+        for (const value of ["1em 16px", "1em 20px", "auto", "10% 10%"]) {
+            target.style.textDecorationInset = value;
+            println(`${value}: ${getComputedStyle(target).textDecorationInset}`);
+        }
+        const zoomed = document.getElementById("zoomed");
+        println(`zoomed ${zoomed.style.textDecorationInset}: ${getComputedStyle(zoomed).textDecorationInset}`);
+    });
+</script>
