@@ -30,6 +30,16 @@
         position-try-fallbacks: flip-block;
     }
     #chained-popup { position-anchor: --intermediate; }
+    #mixed-scroller { position: relative; }
+    #named-sticky { position: sticky; top: 100px; anchor-name: --named-sticky; }
+    #normal {
+        position: absolute;
+        top: 120px;
+        width: 30px;
+        height: 20px;
+        anchor-name: --normal;
+    }
+    #mixed-popup { position-anchor: --normal; bottom: anchor(--named-sticky top); }
 </style>
 <div class="container" id="container">
     <div class="scroller" id="scroller">
@@ -46,22 +56,36 @@
     <div id="intermediate"></div>
     <div class="popup" id="chained-popup"></div>
 </div>
+<div class="container">
+    <div class="scroller" id="mixed-scroller">
+        <div class="anchor" id="named-sticky"></div>
+        <div id="normal"></div>
+        <div style="height: 400px"></div>
+        <div class="popup" id="mixed-popup"></div>
+    </div>
+</div>
 <script>
     asyncTest(async done => {
         const relativeTop = box => box.getBoundingClientRect().top - box.closest(".container").getBoundingClientRect().top;
         const chainedScroller = document.getElementById("chained-scroller");
         const chainedPopup = document.getElementById("chained-popup");
+        const mixedScroller = document.getElementById("mixed-scroller");
+        const mixedPopup = document.getElementById("mixed-popup");
         await animationFrame();
         println(`initial popup top: ${relativeTop(popup)}`);
         println(`initial chained popup top: ${relativeTop(chainedPopup)}`);
+        println(`initial mixed popup top: ${relativeTop(mixedPopup)}`);
         scroller.scrollTop = 80;
         chainedScroller.scrollTop = 80;
+        mixedScroller.scrollTop = 80;
         await animationFrame();
         await animationFrame();
         println(`sticky anchor top: ${relativeTop(anchor)}`);
         println(`popup still above: ${relativeTop(popup)}`);
         println(`chained anchor top: ${relativeTop(intermediate)}`);
         println(`chained popup flips below: ${relativeTop(chainedPopup)}`);
+        println(`named sticky anchor top: ${relativeTop(document.getElementById("named-sticky"))}`);
+        println(`mixed popup flips below its resting anchor position: ${relativeTop(mixedPopup)}`);
         done();
     });
 </script>

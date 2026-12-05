@@ -1576,7 +1576,7 @@ unsafe extern "C" fn resolve_anchor_non_math_function(context: *mut c_void, shel
         let default_anchor_box = unsafe { (*context.resolution_state).default_anchor_box };
         let paint_anchor = engine
             .anchor_reference_compensates_for_scroll(anchor_box, default_anchor_box)
-            .then_some(anchor_box);
+            .then_some(default_anchor_box);
         let rect = engine.anchor_rect(
             anchor_box,
             &context.containing_block_geometry,
