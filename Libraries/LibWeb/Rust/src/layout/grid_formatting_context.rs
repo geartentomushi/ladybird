@@ -3036,15 +3036,7 @@ impl<'pass> GridFormattingContext<'pass> {
         let aligned_item_cells =
             check_baseline_shims.then(|| self.items.iter().map(|&item| self.cells_of(item)).collect::<Vec<_>>());
         if check_baseline_shims {
-            // Neither alignment space in the used margins nor cyclic percentages contribute to intrinsic track sizing.
-            for (index, &item) in self.items.iter().enumerate() {
-                let inline_basis = if self.item_contributes_to_track_sizing(item, Axis::Column) {
-                    CssPixels::default()
-                } else {
-                    self.containing_block_size(item, Axis::Column)
-                };
-                self.resolve_metrics_of_item_with_inline_basis(index, Axis::Column, inline_basis);
-            }
+            self.resolve_column_metrics_for_track_sizing();
         }
         // NB: The contributions are taken as in the first column pass, before the items have their used sizes.
         let item_sizes_were_definite: Vec<(bool, bool)> = self
@@ -4324,6 +4316,18 @@ impl<'pass> GridFormattingContext<'pass> {
 
     fn resolve_item_metrics(&mut self, axis: Axis) {
         self.resolve_metrics_of_items_where(axis, |_| true);
+    }
+
+    fn resolve_column_metrics_for_track_sizing(&self) {
+        for (index, &item) in self.items.iter().enumerate() {
+            let inline_basis =
+                if self.run.pass.frame.is_transposed() && self.item_contributes_to_track_sizing(item, Axis::Column) {
+                    CssPixels::default()
+                } else {
+                    self.containing_block_size(item, Axis::Column)
+                };
+            self.resolve_metrics_of_item_with_inline_basis(index, Axis::Column, inline_basis);
+        }
     }
 
     fn resolve_metrics_of_items_where(&mut self, axis: Axis, filter: impl Fn(GridItem) -> bool) {
@@ -6640,7 +6644,7 @@ impl<'pass> GridFormattingContext<'pass> {
             self.resolve_track_spacing(Axis::Column);
             return self.track_sum(Axis::Column);
         }
-        self.resolve_item_metrics(Axis::Column);
+        self.resolve_column_metrics_for_track_sizing();
         self.run_track_sizing(Axis::Column);
         if self.has_column_baseline_shims_depending_on_row_sizes()
             || !self.items_with_column_contributions_depending_on_row_sizes().is_empty()
@@ -6685,7 +6689,7 @@ impl<'pass> GridFormattingContext<'pass> {
         }
         // Do the first pass of resolving grid items box metrics to compute values that are independent of a track
         // width
-        self.resolve_item_metrics(Axis::Column);
+        self.resolve_column_metrics_for_track_sizing();
         self.run_track_sizing(Axis::Column);
         // Do the second pass of resolving box metrics to compute values that depend on a track width
         self.resolve_item_metrics(Axis::Column);
