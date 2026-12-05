@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<style>
+    body { margin: 0; }
+    #spacer { height: 150px; overflow-anchor: none; }
+    #tail { height: 2000px; }
+</style>
+<script src="include.js"></script>
+<div id="spacer"></div><div>Anchor</div><div id="tail"></div>
+<script>
+    test(() => {
+        window.scrollTo(0, 150);
+        spacer.style.height = "225px";
+        window.scrollTo(0, 150);
+        const explicitTop = scrollY;
+        spacer.style.height = "300px";
+        window.scrollTo({ left: 0 });
+        const omittedTop = scrollY;
+        println(`Explicit top: ${explicitTop}`);
+        println(`Omitted top: ${omittedTop}`);
+    });
+</script>
