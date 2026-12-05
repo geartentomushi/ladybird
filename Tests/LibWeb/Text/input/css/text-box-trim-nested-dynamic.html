@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<link rel="stylesheet" href="../../../Ref/input/wpt-import/fonts/ahem.css">
+<style>
+    body { font: 20px/40px Ahem; }
+    #ancestor { text-box-edge: cap alphabetic; }
+    #flow-root { display: flow-root; }
+</style>
+<div id="ancestor">
+    <div id="nested"><div id="first">A</div></div>
+    <div id="flow-root"><div id="last">B</div></div>
+</div>
+<script src="../include.js"></script>
+<script>
+    asyncTest(async done => {
+        await document.fonts.ready;
+        const ancestor = document.getElementById("ancestor");
+        const first = document.getElementById("first");
+        const last = document.getElementById("last");
+        for (const trim of ["none", "trim-both", "trim-start", "trim-end", "none"]) {
+            ancestor.style.textBoxTrim = trim;
+            println(`${trim}: ${ancestor.offsetHeight}, ${first.offsetHeight}, ${last.offsetHeight}`);
+        }
+        done();
+    });
+</script>

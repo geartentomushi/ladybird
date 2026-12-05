@@ -1720,7 +1720,7 @@ pub(crate) struct InlineFormattingContext<'context> {
 
 /// Whether text-box-trim trims the block-start side of the first formatted line of an inline formatting context, and
 /// the block-end side of its last.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct TextBoxTrimSides {
     pub(crate) start: bool,
     pub(crate) end: bool,

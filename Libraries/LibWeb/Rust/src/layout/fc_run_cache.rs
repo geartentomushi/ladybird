@@ -432,11 +432,13 @@ fn sizing_directives_match_ignoring_unobserved(
 
 /// What must still be true for a stored entry to be replayed: the slot
 /// holds the same box (generation), nothing in its subtree was invalidated
-/// (the fragment cache epoch, whose bump walk has no propagation boundary).
+/// (the fragment cache epoch, whose bump walk has no propagation boundary),
+/// and the same text-box trimming reaches the root from outside the subtree.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) struct FcRunCacheValidity {
     pub(crate) slot_generation: u8,
     pub(crate) fragment_cache_epoch: u32,
+    text_box_trim_sides: inline_formatting_context::TextBoxTrimSides,
 }
 
 /// The result of a completed run, which stands for any run with a matching key, whether or not the stored run's own
@@ -777,6 +779,7 @@ impl FcRunCacheStore {
             entry.result.fragment.is_some()
                 && structural_epoch_bumps_since_stored != 0
                 && entry.validity.slot_generation == validity.slot_generation
+                && entry.validity.text_box_trim_sides == validity.text_box_trim_sides
                 && entry.key.matches(
                     key,
                     entry
@@ -932,7 +935,16 @@ pub(super) fn run_root_validity(pass: &LayoutPass<'_>, box_: Node) -> FcRunCache
     FcRunCacheValidity {
         slot_generation: data.slot_generation.get(),
         fragment_cache_epoch: data.fragment_cache_epoch,
+        text_box_trim_sides: Default::default(),
     }
+}
+
+pub(super) fn layout_run_root_validity(pass: &LayoutPass<'_>, box_: Node) -> FcRunCacheValidity {
+    let mut validity = run_root_validity(pass, box_);
+    if NodeFacts::new(pass, box_).is_block_container() {
+        validity.text_box_trim_sides = inline_formatting_context::TextBoxTrimSides::of_block_container(pass, box_);
+    }
+    validity
 }
 
 /// A run's cache interaction, decided at probe time and concluded after
@@ -993,7 +1005,7 @@ impl FcRunCacheAttempt {
         }) else {
             return Ok(Self::Bypass);
         };
-        let validity = run_root_validity(pass, box_);
+        let validity = layout_run_root_validity(pass, box_);
         if !builds_fragments {
             if let Some(entry) = store.first_entry_where_summary_allows(
                 box_.slot_index(),
@@ -1045,7 +1057,7 @@ impl FcRunCacheAttempt {
         }) else {
             return false;
         };
-        let validity = run_root_validity(pass, box_);
+        let validity = layout_run_root_validity(pass, box_);
         store
             .first_entry_where_summary_allows(
                 box_.slot_index(),
@@ -1227,6 +1239,7 @@ mod tests {
             validity: FcRunCacheValidity {
                 slot_generation: 1,
                 fragment_cache_epoch,
+                text_box_trim_sides: Default::default(),
             },
             result: formatting_context::LayoutResult {
                 outcome: formatting_context::ChildLayoutResult::default(),
@@ -1615,6 +1628,7 @@ mod tests {
         let damaged_validity = FcRunCacheValidity {
             slot_generation: 1,
             fragment_cache_epoch: 3,
+            text_box_trim_sides: Default::default(),
         };
         let damaged = store
             .structurally_damaged_entry(box_, damaged_validity, &at(300))
