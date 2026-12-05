@@ -1,8 +1,8 @@
 Harness status: OK
 
-Found 225 tests
+Found 228 tests
 
-225 Pass
+228 Pass
 Pass	-webkit-text-stroke-width
 Pass	border-spacing
 Pass	font-size
@@ -76,6 +76,7 @@ Pass	scroll-margin-left
 Pass	scroll-margin-right
 Pass	scroll-margin-top
 Pass	shape-margin
+Pass	text-decoration-inset
 Pass	x
 Pass	y
 Pass	-webkit-text-stroke-width: initial;
@@ -151,6 +152,7 @@ Pass	scroll-margin-left: initial;
 Pass	scroll-margin-right: initial;
 Pass	scroll-margin-top: initial;
 Pass	shape-margin: initial;
+Pass	text-decoration-inset: initial;
 Pass	x: initial;
 Pass	y: initial;
 Pass	-webkit-text-stroke-width (all: initial)
@@ -226,5 +228,6 @@ Pass	scroll-margin-left (all: initial)
 Pass	scroll-margin-right (all: initial)
 Pass	scroll-margin-top (all: initial)
 Pass	shape-margin (all: initial)
+Pass	text-decoration-inset (all: initial)
 Pass	x (all: initial)
 Pass	y (all: initial)

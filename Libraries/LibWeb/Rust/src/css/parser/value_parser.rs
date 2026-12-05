@@ -3525,6 +3525,50 @@ fn parse_view_timeline_inset_property(
     })
 }
 
+// https://drafts.csswg.org/css-text-decor-4/#text-decoration-inset-property
+// <length-percentage>{1,2} | auto
+fn parse_text_decoration_inset_property(
+    context: &ParseContext,
+    property: u16,
+    values: &[ComponentValue],
+) -> ParseOutcome {
+    let mut tokens = TokenStream::new(values);
+    tokens.discard_whitespace();
+    if let Some(auto) = parse_specific_keyword(tokens.next_token(), &[keyword::AUTO]) {
+        tokens.discard_a_token();
+        tokens.discard_whitespace();
+        if tokens.has_next_token() {
+            return ParseOutcome::Invalid;
+        }
+        return ParseOutcome::Parsed(shared_style_value(auto));
+    }
+    let mut insets = Vec::new();
+    while insets.len() < 2 && tokens.has_next_token() {
+        let Some(inset) = parse_length_percentage_from_stream(
+            context,
+            property,
+            &mut tokens,
+            NumericRange::INFINITE,
+            NumericRange::INFINITE,
+        ) else {
+            return ParseOutcome::Invalid;
+        };
+        insets.push(inset);
+        tokens.discard_whitespace();
+    }
+    if insets.is_empty() || tokens.has_next_token() {
+        return ParseOutcome::Invalid;
+    }
+    // NB: Equal start and end insets are the same value as one inset, which is the shorter serialization.
+    if insets.len() == 2 && insets[0] == insets[1] {
+        insets.pop();
+    }
+    match insets.len() {
+        1 => ParseOutcome::Parsed(shared_style_value(insets.pop().unwrap())),
+        _ => ParseOutcome::Parsed(shared_style_value(value_list(insets, 0, true))),
+    }
+}
+
 // https://drafts.csswg.org/scroll-animations-1/#typedef-timeline-range-name
 fn parse_timeline_range_name(value: &ComponentValue) -> Option<u16> {
     let keyword = keyword_from_ascii_case_insensitive(value.ident()?)?;
@@ -3676,6 +3720,7 @@ fn parse_long_tail_property(context: &ParseContext, property: u16, values: &[Com
         property_id::LIST_STYLE_TYPE => parse_list_style_type_property(context, values),
         property_id::QUOTES => parse_quotes_property(context, values),
         property_id::VIEW_TIMELINE_INSET => parse_view_timeline_inset_property(context, property, values),
+        property_id::TEXT_DECORATION_INSET => parse_text_decoration_inset_property(context, property, values),
         property_id::COUNTER_INCREMENT | property_id::COUNTER_RESET | property_id::COUNTER_SET => {
             if values.iter().any(|value| {
                 value

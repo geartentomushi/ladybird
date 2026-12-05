@@ -386,6 +386,7 @@ All properties associated with getComputedStyle(document.body):
     "stop-opacity",
     "table-layout",
     "text-decoration-color",
+    "text-decoration-inset",
     "text-decoration-line",
     "text-decoration-style",
     "text-decoration-thickness",

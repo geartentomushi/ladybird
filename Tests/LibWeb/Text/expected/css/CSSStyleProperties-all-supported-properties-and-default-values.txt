@@ -1186,6 +1186,8 @@ All supported properties and their default values exposed from CSSStylePropertie
 'text-decoration': 'rgb(0, 0, 0)'
 'textDecorationColor': 'rgb(0, 0, 0)'
 'text-decoration-color': 'rgb(0, 0, 0)'
+'textDecorationInset': '0px'
+'text-decoration-inset': '0px'
 'textDecorationLine': 'none'
 'text-decoration-line': 'none'
 'textDecorationSkipInk': 'auto'
