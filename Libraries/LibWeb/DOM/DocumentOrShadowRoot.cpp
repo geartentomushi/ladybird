@@ -43,6 +43,7 @@ Element const* calculate_element_from_point(Node& context, double x, double y)
 
     // NB: Ensure the layout tree exists prior to hit testing.
     document.update_layout(UpdateLayoutReason::DocumentElementFromPoint);
+    document.flush_scroll_anchor_adjustments();
 
     // 2. If there is a box in the viewport that would be a target for hit testing at coordinates x,y, when applying the transforms
     //    that apply to the descendants of the viewport, return the associated element and terminate these steps.
@@ -84,6 +85,7 @@ GC::RootVector<GC::Ref<Element>> calculate_elements_from_point(Node& context, do
 
     // NB: Ensure the layout tree exists prior to hit testing.
     document.update_layout(UpdateLayoutReason::DocumentElementsFromPoint);
+    document.flush_scroll_anchor_adjustments();
 
     // 3. For each box in the viewport, in paint order, starting with the topmost box, that would be a target for
     //    hit testing at coordinates x,y even if nothing would be overlapping it, when applying the transforms that
