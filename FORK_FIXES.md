@@ -164,7 +164,7 @@ Status tags:
 - **Why it existed**: The screenshot started at the document element's box rather than the viewport origin.
 - **Fix**: Capture the whole viewport for page screenshots; keep element screenshots anchored to the requested element.
 
-### PR: TBD — Keep visible content in place across relayout *(Active)*
+### [PR #177](https://github.com/geartentomushi/ladybird/pull/177) — Keep visible content in place across relayout *(Active)*
 - **Issue**: Resizing or removing content above the visible area moved what the user was reading or editing.
 - **Why it existed**: Layout only clamped the previous scroll offset to the new scroll range; it did not track how visible content moved.
 - **Fix**: Measure a visible anchor before relayout and use its movement to adjust the document or element's scroll position.
