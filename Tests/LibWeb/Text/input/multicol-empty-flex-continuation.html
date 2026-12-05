@@ -13,9 +13,12 @@
 <div class="columns">
     <div id="margin" class="flex" style="height: 400px; margin-top: 200px"></div>
 </div>
+<div class="columns" style="columns: 2; column-fill: auto">
+    <div id="end" class="flex" style="height: 170px; padding-bottom: 30px; border-bottom: 10px solid"></div>
+</div>
 <script>
     test(() => {
-        for (const id of ["first", "second", "margin"]) {
+        for (const id of ["first", "second", "margin", "end"]) {
             const element = document.getElementById(id);
             const origin = element.parentElement.getBoundingClientRect();
             const fragments = Array.from(element.getClientRects()).map(rect => `${rect.x - origin.x},${rect.y - origin.y} ${rect.height}`);

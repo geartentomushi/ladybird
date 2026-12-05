@@ -8085,19 +8085,31 @@ impl<'pass> BlockFormattingContext<'pass> {
             return None;
         }
         let remaining_space = block_size - content_block_start;
-        if remaining_space < CssPixels::default() || remaining_space >= cells.content_block_size {
+        if remaining_space < CssPixels::default() {
             return None;
         }
-        fragmentainer.note_space_shortage(content_block_start + cells.content_block_size);
-        let remaining_block_size = cells.content_block_size - remaining_space;
-        cells.set_content_block_size(remaining_space);
+        let content_block_end = content_block_start + cells.content_block_size;
+        let border_box_end = content_block_end + cells.border_box_bottom(false);
+        if border_box_end <= block_size
+            || (cells.content_block_size == CssPixels::default() && border_box_start <= CssPixels::default())
+        {
+            return None;
+        }
+        fragmentainer.note_space_shortage(if content_block_end > block_size {
+            content_block_end
+        } else {
+            border_box_end
+        });
+        let fragment_block_size = cells.content_block_size.min(remaining_space);
+        let remaining_block_size = cells.content_block_size - fragment_block_size;
+        cells.set_content_block_size(fragment_block_size);
         cells.padding_bottom = CssPixels::default();
         cells.border_bottom = CssPixels::default();
         cells.margin_bottom = CssPixels::default();
         Some(std::rc::Rc::new(fragmentation::BlockBreakToken {
             node,
             consumed_block_size: continuation.map_or(CssPixels::default(), |token| token.consumed_block_size)
-                + remaining_space,
+                + fragment_block_size,
             resume: fragmentation::BlockResume::InEmptyFlexContainer { remaining_block_size },
             deferred_floats: Vec::new(),
         }))
