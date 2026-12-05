@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<link rel="match" href="../../expected/css/multicol-positioned-transform-line-clamp-ref.html">
+<style>
+    .columns { columns: 2; column-gap: 0; column-fill: auto; width: 200px; height: 100px; }
+    .containing-block { position: relative; }
+    .clamp {
+        position: absolute;
+        inset: 0 auto auto 0;
+        width: 100px;
+        transform: translateX(0);
+        line-clamp: 1;
+        line-height: 20px;
+        color: transparent;
+    }
+    .float { float: left; width: 20px; height: 60px; background: green; }
+</style>
+<div class="columns">
+    <div class="containing-block">
+        <div class="clamp"><div class="float"></div>First<br>Second</div>
+    </div>
+</div>

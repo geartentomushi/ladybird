@@ -679,7 +679,7 @@ impl<'pass> AbsposEngine<'pass> {
                 fragment
                     .contents
                     .expect("the positioned fragmentainer builds fragments")
-                    .into_run_root_fragment(&run.pass, geometry.clone(), fragment_tree::PendingPayload::default()),
+                    .into_run_root_fragment(&run.pass, geometry.clone(), fragment.root_payload),
             );
             column_abspos.collect_positioned_descendants(
                 run,

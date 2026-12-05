@@ -8780,6 +8780,7 @@ impl<'pass> BlockFormattingContext<'pass> {
                 mut outcome,
                 contents,
                 root_line_data,
+                ..
             } = formatting_context::run_fragmentainer(
                 &self.run,
                 self.run.box_,
