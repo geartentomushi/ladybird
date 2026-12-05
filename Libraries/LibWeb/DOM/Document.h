@@ -1071,7 +1071,7 @@ public:
     void run_the_resize_steps();
     void run_the_scroll_steps(double frame_timestamp);
     void schedule_scroll_anchor_adjustments();
-    void flush_scroll_anchor_adjustments();
+    void flush_scroll_anchor_adjustments(Optional<CSS::StyleNodeID> scroller = {});
 
     u32 increment_video_frame_request_callback_identifier() { return ++m_video_frame_request_callback_identifier; }
     void run_the_video_frame_request_callbacks(double now);

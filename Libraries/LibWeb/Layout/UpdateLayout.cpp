@@ -42,15 +42,16 @@ void Document::schedule_scroll_anchor_adjustments()
     HTML::main_thread_event_loop().schedule_scroll_anchor_adjustments(*this);
 }
 
-void Document::flush_scroll_anchor_adjustments()
+void Document::flush_scroll_anchor_adjustments(Optional<CSS::StyleNodeID> scroller)
 {
-    if (m_flushing_scroll_anchor_adjustments || !exchange(m_has_pending_scroll_anchor_adjustments, false) || !m_layout_node_arena || !is_active())
+    if (m_flushing_scroll_anchor_adjustments || !m_has_pending_scroll_anchor_adjustments || !m_layout_node_arena || !is_active())
         return;
     TemporaryChange flushing { m_flushing_scroll_anchor_adjustments, true };
     Layout::ForcedReadScope read { *this };
     update_layout(UpdateLayoutReason::HTMLEventLoopRenderingUpdate);
-    m_has_pending_scroll_anchor_adjustments = false;
-    Layout::RustFFI::render_state_flush_scroll_anchor_adjustments(m_layout_node_arena->host(), read);
+    if (!scroller.has_value())
+        m_has_pending_scroll_anchor_adjustments = false;
+    Layout::RustFFI::render_state_flush_scroll_anchor_adjustments(m_layout_node_arena->host(), read, scroller.has_value(), scroller.value_or({}).value());
 }
 
 // The document-side steps of the layout update, which the Rust loop drives through this table.

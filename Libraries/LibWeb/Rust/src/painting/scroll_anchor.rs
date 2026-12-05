@@ -94,6 +94,10 @@ pub(crate) fn capture(arena: &LayoutNodeArena, focused_editable: Option<StyleNod
 }
 
 impl AnchorSnapshot {
+    pub(crate) fn is_for_scroller(&self, scroller: Option<StyleNodeID>) -> bool {
+        self.scroller == scroller.map_or(Scroller::Viewport, Scroller::Element)
+    }
+
     pub(crate) fn adjustment(self, arena: &LayoutNodeArena, rows: &impl PaintRead) -> Option<AnchorAdjustment> {
         let scroller = self.scroller.row(arena);
         let anchor = arena.bound_row(self.anchor);

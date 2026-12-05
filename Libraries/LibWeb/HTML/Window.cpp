@@ -1919,7 +1919,7 @@ double Window::scroll_y() const
             return 0;
         if (auto* root = document.document_element())
             document.update_layout_if_needed_for_node(*root, DOM::UpdateLayoutReason::WindowScrollY);
-        document.flush_scroll_anchor_adjustments();
+        document.flush_scroll_anchor_adjustments(CSS::StyleNodeID {});
         return navigable->viewport_rect().y().to_double();
     }
     return 0;

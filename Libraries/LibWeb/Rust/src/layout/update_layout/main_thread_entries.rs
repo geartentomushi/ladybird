@@ -14,20 +14,40 @@ use crate::render_state::BegunRead;
 crate::stage::main_thread_ffi_entries!();
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn render_state_flush_scroll_anchor_adjustments(host: &DocumentHost, read: &BegunRead) {
+pub unsafe extern "C" fn render_state_flush_scroll_anchor_adjustments(
+    host: &DocumentHost,
+    read: &BegunRead,
+    only_target: bool,
+    target_style_node: u32,
+) {
     // SAFETY: The caller owns the live document host and its read on the main thread.
     let main_thread = unsafe { main_thread(host) };
     abort_on_panic(|| {
         let adjustments = host.run(read, true, |state| {
             let arena = state.arena_mut();
-            let snapshots = std::mem::take(&mut arena.pending_scroll_anchors);
+            let snapshots = if only_target {
+                let target = StyleNodeID::from_raw(target_style_node);
+                if let Some(index) = arena
+                    .pending_scroll_anchors
+                    .iter()
+                    .position(|snapshot| snapshot.is_for_scroller(target))
+                {
+                    vec![arena.pending_scroll_anchors.swap_remove(index)]
+                } else {
+                    Vec::new()
+                }
+            } else {
+                std::mem::take(&mut arena.pending_scroll_anchors)
+            };
             let rows = arena.paintable_rows();
             let adjustments = snapshots
                 .into_iter()
                 .filter_map(|snapshot| snapshot.adjustment(arena, &rows))
                 .collect::<Vec<_>>();
-            arena.scroll_anchor_style_changes.clear();
-            arena.scroll_anchor_out_of_flow_changes.clear();
+            if arena.pending_scroll_anchors.is_empty() {
+                arena.scroll_anchor_style_changes.clear();
+                arena.scroll_anchor_out_of_flow_changes.clear();
+            }
             adjustments
         });
         if let Some(geometry_host) = host.host_tables().geometry_host.get() {

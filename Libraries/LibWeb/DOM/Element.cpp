@@ -3160,7 +3160,6 @@ double Element::scroll_top() const
     // NOTE: Ensure that layout is up-to-date before looking at metrics.
     Layout::ForcedReadScope read { document };
     const_cast<Document&>(document).update_layout_if_needed_for_node(*this, UpdateLayoutReason::ElementScrollTop);
-    const_cast<Document&>(document).flush_scroll_anchor_adjustments();
 
     // 6. If the element is the root element return the value of scrollY on window.
     if (document.document_element() == this)
@@ -3183,6 +3182,11 @@ double Element::scroll_top() const
         return 0.0;
 
     // 9. Return the y-coordinate of the scrolling area at the alignment point with the top of the padding edge of the element.
+    if (style_node_id() != 0)
+        const_cast<Document&>(document).flush_scroll_anchor_adjustments(style_node_id());
+    layout_node = this->layout_node(read);
+    if (!layout_node || !layout_node->is_scroll_container())
+        return 0.0;
     // FIXME: Is this correct?
     return CSS::unscaled(Painting::scroll_offset(*layout_node).y(), CSS::effective_zoom(*layout_node)).to_double();
 }
@@ -3212,7 +3216,6 @@ double Element::scroll_left() const
     // NOTE: Ensure that layout is up-to-date before looking at metrics.
     Layout::ForcedReadScope read { document };
     const_cast<Document&>(document).update_layout_if_needed_for_node(*this, UpdateLayoutReason::ElementScrollLeft);
-    const_cast<Document&>(document).flush_scroll_anchor_adjustments();
 
     // 6. If the element is the root element return the value of scrollX on window.
     if (document.document_element() == this)
@@ -3298,7 +3301,8 @@ void Element::set_scroll_left(double x)
     // FIXME: or the element has no overflow.
 
     // 11. Scroll the element to x,scrollTop, with the scroll behavior being "auto".
-    document.flush_scroll_anchor_adjustments();
+    if (style_node_id() != 0)
+        document.flush_scroll_anchor_adjustments(style_node_id());
     layout_node = this->layout_node(read);
     if (!layout_node || !layout_node->is_scroll_container())
         return;
