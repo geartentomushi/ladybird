@@ -606,7 +606,8 @@ impl Pass<'_> {
                 | property_id::OUTLINE_WIDTH
                 | property_id::TEXT_DECORATION_COLOR
                 | property_id::TEXT_DECORATION_STYLE
-                | property_id::TEXT_DECORATION_THICKNESS => paint_stays_within_border_box = false,
+                | property_id::TEXT_DECORATION_THICKNESS
+                | property_id::TEXT_DECORATION_INSET => paint_stays_within_border_box = false,
                 _ => return false,
             }
         }

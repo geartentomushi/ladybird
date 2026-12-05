@@ -486,6 +486,11 @@ Status tags:
 - **Why it existed**: Ladybird did not know the CSS Text Decoration 4 `text-decoration-inset` property at all.
 - **Fix**: Added the property (`auto`, or one or two lengths/percentages, negatives allowed), its computed value, and interpolation where `auto` turns into a length when animated against one.
 
+### `text-decoration-inset` painting *(Active; PR pending)*
+- **Issue**: `text-decoration-inset` parsed but every underline, overline and line-through still ran the full length of its text.
+- **Why it existed**: The decoration painter always drew lines from the start to the end of each text fragment.
+- **Fix**: Lines now start and end inset (or extended, for negative values) at the decorated box's start and end, across line breaks, right-to-left and vertical text, `box-decoration-break: clone`, percentages and SVG text.
+
 ---
 
 ## CSSOM & Style Performance
