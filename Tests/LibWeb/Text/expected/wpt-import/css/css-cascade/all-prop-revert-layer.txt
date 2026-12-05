@@ -1,8 +1,8 @@
 Harness status: OK
 
-Found 359 tests
+Found 360 tests
 
-359 Pass
+360 Pass
 Pass	accent-color
 Pass	border-collapse
 Pass	border-spacing
