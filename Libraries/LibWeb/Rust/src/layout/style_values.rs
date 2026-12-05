@@ -9,6 +9,7 @@ use super::*;
 pub(super) fn can_reserve_classic_scrollbar_gutters(style: ComputedValuesView<'_>, data: &NodeData) -> bool {
     let kind = data.kind.get();
     kind != NodeKind::Viewport
+        && kind != NodeKind::FrameSetBox
         && !node_facts::has_flag(data, NodeFlag::IsDocumentElement)
         && node_facts::kind_is_box(kind)
         && !node_facts::kind_is_replaced_box(kind)
