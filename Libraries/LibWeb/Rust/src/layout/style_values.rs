@@ -11,6 +11,7 @@ pub(super) fn can_reserve_classic_scrollbar_gutters(style: ComputedValuesView<'_
     kind != NodeKind::Viewport
         && !node_facts::has_flag(data, NodeFlag::IsDocumentElement)
         && node_facts::kind_is_box(kind)
+        && !node_facts::kind_is_replaced_box(kind)
         && !node_facts::kind_is_non_devolvable_widget(kind)
         && style.misc_interaction().scrollbar_width != crate::css::css_enums::scrollbar_width::NONE
 }

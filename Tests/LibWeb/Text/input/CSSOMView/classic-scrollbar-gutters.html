@@ -17,6 +17,9 @@
 <div id="scroll" class="scroller" style="overflow-y: scroll; scrollbar-gutter: auto"><div class="child"></div></div>
 <div id="clip" class="scroller" style="overflow: clip"><div class="child"></div></div>
 <div id="abspos" class="scroller" dir="rtl"><div class="child" style="position: absolute; left: 0; top: 0"></div></div>
+<div id="empty" style="width: 100px; height: 0; overflow: auto"><div style="width: 200px"></div></div>
+<img id="replaced" class="scroller" style="overflow: scroll"
+    src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'/%3E">
 <div style="position: relative">
     <div id="shrink-to-fit" style="position: absolute">
         <div id="auto" style="height: 10px; overflow: auto"><div style="width: 20px; height: 11px"></div></div>
@@ -45,5 +48,7 @@
         }
         println("auto overflow: " + (document.getElementById("auto").clientWidth === 20
             && document.getElementById("shrink-to-fit").offsetWidth === 20 + gutter));
+        println("empty scrollport: " + (document.getElementById("empty").offsetHeight === 0));
+        println("replaced element: " + (document.getElementById("replaced").clientWidth === 100));
     });
 </script>

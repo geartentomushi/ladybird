@@ -4425,15 +4425,20 @@ fn auto_scrollbars_needed(
         let padding = fragment.padding_without_gutters();
         let gutters = fragment.scrollbar_gutters();
         let zero = CssPixels::default();
+        let scrollport_width = sides.content_size.width + padding.left + padding.right;
+        let scrollport_height = sides.content_size.height + padding.top + padding.bottom;
+        if scrollport_width <= zero || scrollport_height <= zero {
+            continue;
+        }
         let overflow_rect = fragment.scrollable_overflow.rect_relative_to_padding_box;
         let horizontal = style.overflow_x() == overflow::AUTO
             && gutters.top == zero
             && gutters.bottom == zero
-            && overflow_rect.width > sides.content_size.width + padding.left + padding.right;
+            && overflow_rect.width > scrollport_width;
         let vertical = style.overflow_y() == overflow::AUTO
             && gutters.left == zero
             && gutters.right == zero
-            && overflow_rect.height > sides.content_size.height + padding.top + padding.bottom;
+            && overflow_rect.height > scrollport_height;
         if horizontal || vertical {
             let axes = needed.entry(node).or_default();
             axes.horizontal |= horizontal;
