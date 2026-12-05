@@ -14,11 +14,13 @@ import tempfile
 from pathlib import Path
 from urllib.parse import quote
 
-helpers = runpy.run_path(str(Path(__file__).parent.parent / "LibWebView" / "test-webdriver-delete-session.py"))
+webdriver_tests = Path(__file__).parent.parent / "LibWebView"
+helpers = runpy.run_path(str(webdriver_tests / "test-webdriver-delete-session.py"))
+png_pixel = runpy.run_path(str(webdriver_tests / "test-webdriver-force-dark.py"))["png_pixel"]
 
 PAGE = """<!doctype html>
 <style>
-html { writing-mode: vertical-rl; }
+html { writing-mode: vertical-rl; background: white; }
 body { margin: 0; }
 main { width: 200px; height: 100px; background: green; }
 </style>
@@ -50,7 +52,28 @@ return [document.documentElement.getBoundingClientRect().x, innerWidth, innerHei
             actual = struct.unpack_from(">II", png, 16)
             expected = (round(width * dpr), round(height * dpr))
             assert actual == expected, f"Expected viewport screenshot {expected}, got {actual} (root x={root_x})"
-            print(f"PASS: screenshot covers the {actual[0]}x{actual[1]} viewport with root x={root_x}")
+            block_left = round((width - 200) * dpr)
+            block_bottom = round(100 * dpr)
+            right = actual[0] - 1
+            bottom = actual[1] - 1
+            green = (0, 128, 0)
+            white = (255, 255, 255)
+            for x, y, color in (
+                (block_left, 0, green),
+                (right, 0, green),
+                (block_left, block_bottom - 1, green),
+                (right, block_bottom - 1, green),
+                (block_left - 1, 0, white),
+                (block_left - 1, block_bottom - 1, white),
+                (block_left, block_bottom, white),
+                (right, block_bottom, white),
+                (0, 0, white),
+                (0, bottom, white),
+                (right, bottom, white),
+            ):
+                pixel = png_pixel(png, x, y)
+                assert pixel == color, f"Expected pixel ({x}, {y}) to be {color}, got {pixel}"
+            print(f"PASS: {actual[0]}x{actual[1]} screenshot shows the green block at the upper right on white")
         finally:
             try:
                 if session is not None:
