@@ -78,6 +78,10 @@
                 frames.push(await navigate());
                 const activated = await waitForCondition(() => registration.active !== original && registration.active?.state === "activated", 200, 20);
                 println(`${label}: updated reply ${activated ? await reply(registration.active) : "timed out"}`);
+                if (policy) {
+                    const referrer = await (await fetch(workerURL + "&referrer=read")).text();
+                    println(`${label}: dependency referrer matches entry: ${referrer === workerURL}`);
+                }
             } finally {
                 frames.forEach(frame => frame.remove());
                 await registration.unregister();

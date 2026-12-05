@@ -27,11 +27,14 @@ def main(request, response):
             return referrer
         if b"change" in request.GET:
             version = 2
-        if request.GET.first(b"type") == b"classic import CSP" and b"dependency" in request.GET:
+        if b"dependency" in request.GET and (
+            script_type == b"classic import CSP" or (script_type == b"module soft update CSP" and version == 2)
+        ):
             referrer = request.headers.get(b"Referer", b"no referrer")
         stash.put(token, (version, referrer))
     if script_type == b"module soft update CSP":
         if b"dependency" not in request.GET:
+            response.headers.set(b"Referrer-Policy", b"unsafe-url")
             return (
                 b'import "'
                 + request.GET.first(b"dependencyURL")
