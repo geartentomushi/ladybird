@@ -1,0 +1,10 @@
+1
+true
+0
+--Theme{
+Demo Font, Fallback
+light
+0 rgb(17, 34, 51), 0 rgb(3, 2, 1)
+@font-palette-values --Theme\{ { font-family: Demo Font, Fallback; base-palette: light; override-colors: 0 rgb(17, 34, 51), 0 rgb(3, 2, 1); }
+["--Empty","","",""]
+1

@@ -100,6 +100,7 @@ pub(crate) enum RuleContext {
     AtPage,
     Margin,
     AtPositionTry,
+    AtFontPaletteValues,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -121,6 +122,7 @@ enum ParsedRuleKind {
     CounterStyle,
     FontFace,
     FontFeatureValues,
+    FontPaletteValues,
     FontFeatureValuesRule,
     Function,
     Import,
@@ -1115,6 +1117,9 @@ where
         (Rule::At(rule), ParsedRuleKind::Namespace) => parse_namespace_prelude(&rule.prelude),
         (Rule::At(rule), ParsedRuleKind::Page) => parse_page_selectors(&rule.prelude),
         (Rule::At(rule), ParsedRuleKind::FontFeatureValues) => parse_font_family_names(&rule.prelude),
+        (Rule::At(rule), ParsedRuleKind::FontPaletteValues) => {
+            parse_single_name(&rule.prelude, |name| name.starts_with(&[u16::from(b'-'); 2]))
+        }
         (Rule::At(rule), ParsedRuleKind::FontFeatureValuesRule) => {
             let (kind, _) = font_feature_values_rule(rule.name.as_ref()).unwrap();
             ParsedRulePrelude::FontFeatureValuesRule(kind)
@@ -1194,6 +1199,7 @@ fn context_rule_name(context: RuleContext) -> Option<ParserString> {
         RuleContext::AtMedia => b"@media",
         RuleContext::AtFontFace => b"@font-face",
         RuleContext::AtFontFeatureValues => b"@font-feature-values",
+        RuleContext::AtFontPaletteValues => b"@font-palette-values",
         RuleContext::FontFeatureValue => b"@font-feature-value",
         RuleContext::AtFunction => b"@function",
         RuleContext::AtKeyframes => b"@keyframes",
@@ -1336,6 +1342,8 @@ fn at_rule_kind(name: &[u16]) -> ParsedRuleKind {
         ParsedRuleKind::FontFace
     } else if equals_ascii_case_insensitive(name, b"font-feature-values") {
         ParsedRuleKind::FontFeatureValues
+    } else if equals_ascii_case_insensitive(name, b"font-palette-values") {
+        ParsedRuleKind::FontPaletteValues
     } else if font_feature_values_rule(name).is_some() {
         ParsedRuleKind::FontFeatureValuesRule
     } else if equals_ascii_case_insensitive(name, b"function") {
@@ -1405,6 +1413,8 @@ fn context_for_at_rule(name: &[u16]) -> RuleContext {
         RuleContext::AtFontFace
     } else if equals_ascii_case_insensitive(name, b"font-feature-values") {
         RuleContext::AtFontFeatureValues
+    } else if equals_ascii_case_insensitive(name, b"font-palette-values") {
+        RuleContext::AtFontPaletteValues
     } else if is_font_feature_value_rule_name(name) {
         RuleContext::FontFeatureValue
     } else if equals_ascii_case_insensitive(name, b"function") {
@@ -1604,6 +1614,8 @@ pub enum FfiSyntaxDiagnosticCode {
     MisplacedImport,
     MisplacedNamespace,
     InvalidRuleContext,
+    FontPaletteValuesMustBeBlock,
+    FontPaletteValuesPreludeInvalid,
 }
 
 #[derive(Clone, Copy)]
@@ -1684,6 +1696,7 @@ enum ParsedRulePayload {
     Page(Box<PagePayload>),
     FontFace(Arc<DescriptorBlockData>),
     FontFeatureValues(Arc<FontFeatureValuesData>),
+    FontPaletteValues(Box<FontPaletteValuesPayload>),
     /// A block of `@font-feature-values`, such as `@swash`, which its parent reads.
     FontFeatureValuesRule(FontFeatureValuesRuleKind),
     Keyframes(CssString),
@@ -1704,6 +1717,11 @@ struct RuleSelectors(Option<crate::css::selector_arena::ListStart>);
 struct ImportPayload {
     import_rule: Arc<ImportRuleData>,
     media_list: Arc<MediaListData>,
+}
+
+struct FontPaletteValuesPayload {
+    name: CssString,
+    descriptors: Arc<DescriptorBlockData>,
 }
 
 struct PagePayload {
@@ -1814,6 +1832,7 @@ impl ParsedRule {
     fn descriptor_block(&self) -> Option<&Arc<DescriptorBlockData>> {
         match &self.payload {
             ParsedRulePayload::FontFace(descriptors) => Some(descriptors),
+            ParsedRulePayload::FontPaletteValues(data) => Some(&data.descriptors),
             ParsedRulePayload::Page(payload) => Some(&payload.descriptors),
             ParsedRulePayload::CounterStyle(counter_style) => Some(&counter_style.descriptors),
             _ => None,
@@ -2211,6 +2230,15 @@ impl ParsedStyleSheet {
             NativeRuleType::FontFeatureValues => RulePayload::FontFeatureValues(Box::new(FontFeatureValuesRule::new(
                 rule.font_feature_values().unwrap().clone(),
             ))),
+            NativeRuleType::FontPaletteValues => {
+                let ParsedRulePayload::FontPaletteValues(data) = &rule.payload else {
+                    unreachable!("expected a @font-palette-values payload");
+                };
+                RulePayload::FontPaletteValues {
+                    name: data.name.clone(),
+                    descriptors: Box::new(FfiDescriptorBlock::new(data.descriptors.clone())),
+                }
+            }
             NativeRuleType::Keyframes => RulePayload::Keyframes(RefCell::new(rule.keyframes_name().unwrap().clone())),
             NativeRuleType::Namespace => RulePayload::Namespace(rule.namespace_rule().unwrap().clone()),
             NativeRuleType::CounterStyle => {
@@ -2329,6 +2357,7 @@ fn descriptor_at_rule(rule_context: RuleContext) -> Option<u8> {
         RuleContext::AtProperty => Some(2),
         RuleContext::AtCounterStyle => Some(3),
         RuleContext::AtFunction => Some(4),
+        RuleContext::AtFontPaletteValues => Some(5),
         _ => None,
     }
 }
@@ -2348,6 +2377,9 @@ fn collect_descriptors<'a>(
 ) -> Vec<DescriptorData> {
     let mut descriptors = Vec::new();
     for declaration in declarations {
+        if declaration.rule_context == RuleContext::AtFontPaletteValues && declaration.important {
+            continue;
+        }
         let Some(at_rule) = descriptor_at_rule(declaration.rule_context) else {
             continue;
         };
@@ -2523,6 +2555,15 @@ fn structural_validation_code(
                 Some(FfiSyntaxDiagnosticCode::FontFeatureValuesMustBeBlock)
             } else if !matches!(parsed_prelude, ParsedRulePrelude::FontFamilyNames(_)) {
                 Some(FfiSyntaxDiagnosticCode::FontFeatureValuesPreludeInvalid)
+            } else {
+                None
+            }
+        }
+        (Rule::At(rule), ParsedRuleKind::FontPaletteValues) => {
+            if !rule.has_block {
+                Some(FfiSyntaxDiagnosticCode::FontPaletteValuesMustBeBlock)
+            } else if !matches!(parsed_prelude, ParsedRulePrelude::Name(_)) {
+                Some(FfiSyntaxDiagnosticCode::FontPaletteValuesPreludeInvalid)
             } else {
                 None
             }
@@ -3263,7 +3304,10 @@ impl<'a> SyntaxParseBuilder<'a> {
         if data.as_ref().is_none_or(|data| data.descriptors.is_empty())
             && !matches!(
                 kind,
-                ParsedRuleKind::FontFace | ParsedRuleKind::Page | ParsedRuleKind::CounterStyle
+                ParsedRuleKind::FontFace
+                    | ParsedRuleKind::FontPaletteValues
+                    | ParsedRuleKind::Page
+                    | ParsedRuleKind::CounterStyle
             )
         {
             return None;
@@ -3709,6 +3753,11 @@ impl<'a> SyntaxParseBuilder<'a> {
             }))
         } else if rule_kind == ParsedRuleKind::FontFace {
             ParsedRulePayload::FontFace(descriptor_block.expect("a font-face rule has descriptors"))
+        } else if rule_kind == ParsedRuleKind::FontPaletteValues {
+            ParsedRulePayload::FontPaletteValues(Box::new(FontPaletteValuesPayload {
+                name: CssString::from_utf16(&parsed_prelude_name.unwrap()),
+                descriptors: descriptor_block.expect("a font-palette-values rule has descriptors"),
+            }))
         } else if rule_kind == ParsedRuleKind::FontFeatureValuesRule {
             ParsedRulePayload::FontFeatureValuesRule(font_feature_values_rule(name).unwrap().0)
         } else if let Some(values) = font_feature_values {
@@ -3862,7 +3911,7 @@ pub(crate) fn parse_stylesheet_uncached(
 }
 
 /// Every rule context, at the index of its discriminant.
-const RULE_CONTEXTS: [RuleContext; RuleContext::AtPositionTry as usize + 1] = {
+const RULE_CONTEXTS: [RuleContext; RuleContext::AtFontPaletteValues as usize + 1] = {
     use RuleContext::*;
     let contexts = [
         Unknown,
@@ -3884,6 +3933,7 @@ const RULE_CONTEXTS: [RuleContext; RuleContext::AtPositionTry as usize + 1] = {
         AtPage,
         Margin,
         AtPositionTry,
+        AtFontPaletteValues,
     ];
     let mut index = 0;
     while index < contexts.len() {
@@ -4504,6 +4554,48 @@ mod tests {
                 id("margin-right"),
                 id("size"),
             ]
+        );
+    }
+
+    #[test]
+    fn parses_font_palette_values_descriptors() {
+        use crate::css::serialize::serialize_style_value_to_utf16;
+
+        let sheet = parse_test_stylesheet(
+            br"@font-palette-values invalid {}
+               @font-palette-values --Theme\{ {
+                   font-family: 'Demo Font', Fallback;
+                   font-family: a, serif;
+                   base-palette: light;
+                   base-palette: -1;
+                   base-palette: dark !important;
+                   base-palette: sibling-index();
+                   override-colors: 0 #123, 0 rgb(3, 2, 1);
+                   override-colors: 1 color-mix(in lch, red, currentcolor);
+                   override-colors: 1 color-mix(in lch, red, canvas);
+                   override-colors: 1 color-mix(in lch, red, contrast-color(white));
+               }
+               @font-palette-values -- {}",
+        );
+        assert_eq!(sheet.native_roots.len(), 2);
+        let rule = sheet.rule(sheet.native_roots[0]);
+        assert_eq!(rule.rule_kind, ParsedRuleKind::FontPaletteValues);
+        let descriptors = &rule.descriptor_block().unwrap().descriptors;
+        let serialized = descriptors
+            .iter()
+            .map(|descriptor| String::from_utf16(&serialize_style_value_to_utf16(&descriptor.value)).unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            serialized,
+            ["Demo Font, Fallback", "light", "0 rgb(17, 34, 51), 0 rgb(3, 2, 1)"]
+        );
+        assert!(
+            sheet
+                .rule(sheet.native_roots[1])
+                .descriptor_block()
+                .unwrap()
+                .descriptors
+                .is_empty()
         );
     }
 
