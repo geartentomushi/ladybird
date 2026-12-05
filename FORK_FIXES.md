@@ -154,7 +154,7 @@ Status tags:
 
 ## Layout & Rendering
 
-### Capture the whole viewport in WebDriver screenshots *(Active; PR pending)*
+### [PR #171](https://github.com/geartentomushi/ladybird/pull/171) — Capture the whole viewport in WebDriver screenshots *(Active)*
 - **Issue**: WebDriver screenshots cropped pages whose vertical root started inside the viewport, causing false mismatches in absolute-positioning reftests.
 - **Why it existed**: The screenshot started at the document element's box rather than the viewport origin.
 - **Fix**: Capture the whole viewport for page screenshots; keep element screenshots anchored to the requested element.
