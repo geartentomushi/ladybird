@@ -189,6 +189,16 @@ Status tags:
 - **Why it existed**: The multicolumn layout collected positioned boxes from its columns, but laid each box out only once after laying out the columns.
 - **Fix**: Resolve the box's position against its containing block before fragmentation, then lay out and place its continuation in each column it occupies.
 
+### Place positioned boxes in columns when their containing block is transformed *(Active; PR pending)*
+- **Issue**: A fixed or absolutely positioned box could appear in the wrong column when an in-flow transformed ancestor established its containing block.
+- **Why it existed**: Column layout collected relatively positioned containing blocks but missed static transformed ones, and excluded fixed boxes even when their containing block was local.
+- **Fix**: Collect in-flow blocks that establish a fixed-position containing block and use the existing column continuation pass for boxes positioned against them.
+
+### Keep nested positioned boxes in the same column flow *(Active; PR pending)*
+- **Issue**: A positioned descendant of another positioned box could paint in the wrong column when a transform established its containing block.
+- **Why it existed**: The column continuation pass did not collect descendants of the positioned fragments it placed.
+- **Fix**: Return eligible descendants to that pass with their static positions translated into the current column.
+
 ### [PR #156](https://github.com/geartentomushi/ladybird/pull/156) — Align vertical text at fractional positions *(Active)*
 - **Issue**: Vertical text in some absolutely positioned elements painted a pixel away from its background.
 - **Why it existed**: The glyph painter turned the text around an enclosing device rectangle whose starting edge could be a pixel away from the snapped background.

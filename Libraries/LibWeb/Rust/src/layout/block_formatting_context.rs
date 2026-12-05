@@ -5499,7 +5499,8 @@ impl<'pass> BlockFormattingContext<'pass> {
             .run
             .fragmentainer
             .is_some_and(|fragmentainer| fragmentainer.space().column_abspos.is_some())
-            && facts.is_relatively_positioned()
+            && (facts.is_relatively_positioned()
+                || node_facts::has_flag(facts.data(), NodeFlag::EstablishesFixedPositionContainingBlock))
             && formatting_context::formatting_context_type_created_by_box(facts).is_none())
         .then(|| Box::new(input.clone()));
         let mut unplaced = self.lay_out_unplaced_block_level_box(
