@@ -942,7 +942,10 @@ pub(super) fn run_root_validity(pass: &LayoutPass<'_>, box_: Node) -> FcRunCache
 pub(super) fn layout_run_root_validity(pass: &LayoutPass<'_>, box_: Node) -> FcRunCacheValidity {
     let mut validity = run_root_validity(pass, box_);
     if NodeFacts::new(pass, box_).is_block_container() {
-        validity.text_box_trim_sides = inline_formatting_context::TextBoxTrimSides::of_block_container(pass, box_);
+        let mut contents_pass = *pass;
+        contents_pass.frame = formatting_context::frame_established_by(pass, box_);
+        validity.text_box_trim_sides =
+            inline_formatting_context::TextBoxTrimSides::of_block_container(&contents_pass, box_);
     }
     validity
 }
