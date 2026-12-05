@@ -3803,10 +3803,28 @@ fn parse_generic_space_separated_value_list(
     if parsed_values.is_empty() || parsed_values.len() > maximum_value_count {
         return ParseOutcome::Invalid;
     }
+    if property == property_id::HYPHENATE_LIMIT_CHARS {
+        return ParseOutcome::Parsed(shared_style_value(canonical_hyphenate_limit_chars(parsed_values)));
+    }
     match parsed_values.as_slice() {
         [_] => ParseOutcome::Parsed(shared_style_value(parsed_values.into_iter().next().unwrap())),
         _ => ParseOutcome::Parsed(shared_style_value(value_list(parsed_values, 0, true))),
     }
+}
+
+pub(crate) fn canonical_hyphenate_limit_chars(mut values: Vec<StyleValueData>) -> StyleValueData {
+    // https://drafts.csswg.org/css-text-4/#propdef-hyphenate-limit-chars
+    // An omitted third value copies the second; an omitted second value defaults to auto.
+    if values.len() == 3 && values[1] == values[2] {
+        values.pop();
+    }
+    if values.len() == 2 && matches!(values[1], StyleValueData::Keyword { keyword: keyword::AUTO }) {
+        values.pop();
+    }
+    if values.len() == 1 {
+        return values.pop().unwrap();
+    }
+    value_list(values, 0, false)
 }
 
 fn parse_generic_numeric_property(context: &ParseContext, property: u16, values: &[ComponentValue]) -> ParseOutcome {

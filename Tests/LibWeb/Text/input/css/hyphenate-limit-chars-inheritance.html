@@ -1,0 +1,15 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<style>
+    #parent { hyphenate-limit-chars: 8 2 calc(1.8); }
+    #reset { hyphenate-limit-chars: initial; }
+</style>
+<div id="parent"><div id="child"><div id="reset"></div></div></div>
+<script>
+    test(() => {
+        for (const id of ["parent", "child", "reset"]) {
+            const element = document.getElementById(id);
+            println(`${id}: ${getComputedStyle(element).hyphenateLimitChars}`);
+        }
+    });
+</script>

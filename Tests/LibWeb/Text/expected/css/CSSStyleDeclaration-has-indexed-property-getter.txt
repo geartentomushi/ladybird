@@ -48,6 +48,7 @@ All properties associated with getComputedStyle(document.body):
     "font-width",
     "forced-color-adjust",
     "hyphenate-character",
+    "hyphenate-limit-chars",
     "hyphens",
     "image-orientation",
     "image-rendering",

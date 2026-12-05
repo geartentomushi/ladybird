@@ -767,6 +767,8 @@ All supported properties and their default values exposed from CSSStylePropertie
 'height': '134px'
 'hyphenateCharacter': 'auto'
 'hyphenate-character': 'auto'
+'hyphenateLimitChars': 'auto'
+'hyphenate-limit-chars': 'auto'
 'hyphens': 'manual'
 'imageOrientation': 'from-image'
 'image-orientation': 'from-image'

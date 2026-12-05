@@ -1,0 +1,16 @@
+Harness status: OK
+
+Found 11 tests
+
+11 Pass
+Pass	e.style['hyphenate-limit-chars'] = "auto" should set the property value
+Pass	e.style['hyphenate-limit-chars'] = "auto auto" should set the property value
+Pass	e.style['hyphenate-limit-chars'] = "auto auto auto" should set the property value
+Pass	e.style['hyphenate-limit-chars'] = "5" should set the property value
+Pass	e.style['hyphenate-limit-chars'] = "5 2" should set the property value
+Pass	e.style['hyphenate-limit-chars'] = "5 2 2" should set the property value
+Pass	e.style['hyphenate-limit-chars'] = "5 2 3" should set the property value
+Pass	e.style['hyphenate-limit-chars'] = "auto 2" should set the property value
+Pass	e.style['hyphenate-limit-chars'] = "auto 2 2" should set the property value
+Pass	e.style['hyphenate-limit-chars'] = "auto 2 auto" should set the property value
+Pass	e.style['hyphenate-limit-chars'] = "auto auto 2" should set the property value
