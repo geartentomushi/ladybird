@@ -5921,15 +5921,60 @@ impl<'pass> GridFormattingContext<'pass> {
         };
         let content_inline_size = (contribution - self.outer_edges(item, axis)).max(CssPixels::default());
         let baseline = if self.item_establishes_orthogonal_flow(item) {
+            let constraints = self.intrinsic_contribution_constraints(item, axis);
+            let stretched_block_size = self.orthogonal_baseline_probe_stretched_block_size(item, constraints);
             self.sizing().measure_orthogonal_first_baseline(
                 item.box_,
                 content_inline_size,
-                self.intrinsic_contribution_constraints(item, axis),
+                stretched_block_size,
+                constraints,
             )
         } else {
             None
         };
         self.column_alignment_baseline(item, &metrics, content_inline_size, baseline)
+    }
+
+    fn orthogonal_baseline_probe_stretched_block_size(
+        &self,
+        item: GridItem,
+        constraints: ContainingBlockConstraints,
+    ) -> Option<CssPixels> {
+        let axis = Axis::Row;
+        if self.is_grid_lanes_stacking_axis(axis)
+            || !self.item_is_stretched(item, axis)
+            || self.item_facts(item).is_replaced_box()
+            || self.item_facts(item).is_table_wrapper()
+            || self.item_preferred_size(item, axis).calc_size().is_some()
+        {
+            return None;
+        }
+        let area_size = self.fixed_track_span_size(item, axis)?;
+        let cells = self.cells_of(item);
+        let sized = sizing_context::SizedBox::new(item.box_, &cells);
+        let sizing = self.sizing();
+        let mut available = self.item_available_space(item);
+        available.block_size = AvailableSize::definite(area_size);
+        let mut size = (area_size - self.outer_edges(item, axis)).max(CssPixels::default());
+        if !sizing.should_treat_max_block_size_as_none(item.box_, available.block_size, constraints) {
+            size = size.min(sizing.calculate_inner_size_for_property(
+                sized,
+                SizingAxis::Block,
+                SizingProperty::MaxHeight,
+                available,
+                constraints,
+            ));
+        }
+        if !self.minimum_size(item, axis).is_auto() {
+            size = size.max(sizing.calculate_inner_size_for_property(
+                sized,
+                SizingAxis::Block,
+                SizingProperty::MinHeight,
+                available,
+                constraints,
+            ));
+        }
+        Some(size)
     }
 
     fn probe_column_subgrid_baselines(
