@@ -12,12 +12,13 @@
         text-orientation: sideways;
         width: 20px;
     }
-    #different > :last-child {
+    :is(#different, #multiline) > :last-child {
         width: 60px;
     }
 </style>
 <div class="grid" id="equal"><div><span>A</span></div><div><span>A</span></div></div>
 <div class="grid" id="different"><div><span>A</span></div><div><span>A</span></div></div>
+<div class="grid" id="multiline"><div><span>A</span></div><div><span>A</span><br>B</div></div>
 <script>
     test(() => {
         for (const grid of document.querySelectorAll(".grid")) {
