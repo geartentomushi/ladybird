@@ -2029,13 +2029,10 @@ fn border_spacing_pair(single: StyleValueData) -> StyleValueArc {
     })
 }
 
-/// https://drafts.csswg.org/css-borders-4/#border-shape-geometry-box
-/// The computed value of a border-shape leaves out the reference boxes that are the defaults, and keeps one of two
-/// shapes that are the same against the same box. Returns `None` when the value is already canonical.
-#[allow(clippy::arc_with_non_send_sync)]
 // https://drafts.csswg.org/css-text-decor-4/#text-decoration-inset-property
 // NB: Equal start and end insets are the same value as one inset, which is also what they become once a pair of
 //     different specified lengths computes to the same absolute length.
+#[allow(clippy::arc_with_non_send_sync)]
 fn collapse_text_decoration_inset(value: &StyleValueData) -> Option<StyleValueArc> {
     let StyleValueData::ValueList { values, .. } = value else {
         return None;
@@ -2046,6 +2043,10 @@ fn collapse_text_decoration_inset(value: &StyleValueData) -> Option<StyleValueAr
     }
 }
 
+/// https://drafts.csswg.org/css-borders-4/#border-shape-geometry-box
+/// The computed value of a border-shape leaves out the reference boxes that are the defaults, and keeps one of two
+/// shapes that are the same against the same box. Returns `None` when the value is already canonical.
+#[allow(clippy::arc_with_non_send_sync)]
 fn canonicalize_border_shape(value: &StyleValueData) -> Option<StyleValueArc> {
     let StyleValueData::ValueList { values, .. } = value else {
         return None;
