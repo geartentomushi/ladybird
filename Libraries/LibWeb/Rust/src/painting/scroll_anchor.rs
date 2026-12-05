@@ -209,13 +209,31 @@ fn candidate_rect(rows: &impl PaintRead, node: NodeSlotId) -> Option<CssPixelRec
         });
         bounds
     } else if rows.paintable_row_is_populated(node) {
-        let clips_overflow = rows.node_style_if_live(node).is_some_and(|style| {
-            style.overflow_x() != overflow::VISIBLE
-                || style.overflow_y() != overflow::VISIBLE
-                || (style.effects().clip_is_rect && style.is_absolutely_positioned())
+        let (visible_x, visible_y) = rows.node_style_if_live(node).map_or((true, true), |style| {
+            if (style.effects().clip_is_rect && style.is_absolutely_positioned())
                 || style_queries::has_paint_containment(rows, node, style)
+            {
+                return (false, false);
+            }
+            (
+                style.overflow_x() == overflow::VISIBLE,
+                style.overflow_y() == overflow::VISIBLE,
+            )
         });
-        if !clips_overflow && let Some(rect) = paintable_geometry::scrollable_overflow_rect(rows, node) {
+        if (visible_x || visible_y)
+            && let Some(mut rect) = paintable_geometry::scrollable_overflow_rect(rows, node)
+        {
+            if !visible_x || !visible_y {
+                let border_box = paintable_geometry::absolute_border_box_rect(rows, node);
+                if !visible_x {
+                    rect.x = border_box.x;
+                    rect.width = border_box.width;
+                }
+                if !visible_y {
+                    rect.y = border_box.y;
+                    rect.height = border_box.height;
+                }
+            }
             rect
         } else {
             paintable_geometry::absolute_border_box_rect(rows, node)
