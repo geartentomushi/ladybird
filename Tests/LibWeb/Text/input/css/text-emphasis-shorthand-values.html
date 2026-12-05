@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<div id="parent"><span id="child"></span></div>
+<script>
+test(() => {
+    const parentElement = document.getElementById("parent");
+    const child = document.getElementById("child");
+    const style = parentElement.style;
+    style.color = "blue";
+    style.textEmphasisPosition = "under left";
+    const computed = getComputedStyle(parentElement);
+    for (const value of ["red circle open", "dot", "black", '"*"']) {
+        style.textEmphasis = value;
+        println(`${value}: specified=${style.textEmphasis}; computed=${computed.textEmphasis}`);
+    }
+    println(`position: ${computed.textEmphasisPosition}`);
+    for (const invalid of ["red blue", "none dot", "open filled red"])
+        println(`${invalid}: ${CSS.supports("text-emphasis", invalid)}`);
+
+    child.style.color = "green";
+    const childComputed = getComputedStyle(child);
+    println(`inherited currentcolor: ${childComputed.textEmphasisColor}`);
+    style.textEmphasisColor = "red";
+    println(`inherited red: ${childComputed.textEmphasisColor}`);
+});
+</script>

@@ -5157,6 +5157,28 @@ fn parse_text_decoration_shorthand(context: &ParseContext, values: &[ComponentVa
     )))
 }
 
+fn parse_text_emphasis_shorthand(context: &ParseContext, values: &[ComponentValue]) -> ParseOutcome {
+    let components = owned_non_whitespace(values);
+    let properties = [property_id::TEXT_EMPHASIS_STYLE, property_id::TEXT_EMPHASIS_COLOR];
+    let mut parsed = [None, None];
+    if components.is_empty() || !assign_shorthand_components(context, &components, &properties, 0, &mut parsed) {
+        return ParseOutcome::Invalid;
+    }
+    let Some(output) = properties
+        .iter()
+        .zip(parsed)
+        .map(|(&property, value)| value.or_else(|| parse_initial_longhand(context, property)))
+        .collect::<Option<Vec<_>>>()
+    else {
+        return ParseOutcome::Invalid;
+    };
+    ParseOutcome::Parsed(shared_style_value(shorthand_value(
+        property_id::TEXT_EMPHASIS,
+        properties.to_vec(),
+        output,
+    )))
+}
+
 /// The longhands of a shorthand with the grammar of border-image: border-image, mask-border and
 /// -webkit-mask-box-image.
 struct NinePieceImageShorthand {
@@ -6507,6 +6529,9 @@ fn parse_css_value_after_substitution_scan(
         }
         if property_id == property_id::TEXT_DECORATION {
             return parse_text_decoration_shorthand(context, values);
+        }
+        if property_id == property_id::TEXT_EMPHASIS {
+            return parse_text_emphasis_shorthand(context, values);
         }
         if let Some(shorthand) = NinePieceImageShorthand::for_property(property_id) {
             return parse_nine_piece_image_shorthand(context, &shorthand, values);
