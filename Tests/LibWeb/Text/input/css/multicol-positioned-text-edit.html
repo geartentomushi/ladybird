@@ -1,0 +1,32 @@
+<!doctype html>
+<script src="../include.js"></script>
+<div id="columns" style="columns: 3; column-gap: 0; column-fill: auto; width: 300px; height: 100px">
+  <div style="position: relative; height: 200px">
+    <div style="position: absolute; top: 50px; left: 0; width: 50px; height: 100px">
+      <div id="text" style="break-inside: avoid; font: 15px/15px Ahem; overflow-wrap: anywhere">aa</div>
+      <div id="tail" style="height: 30px; break-inside: avoid">two</div>
+    </div>
+  </div>
+</div>
+<script>
+  asyncTest(done => {
+    const x = () => tail.getBoundingClientRect().x - columns.getBoundingClientRect().x;
+    const y = () => tail.getBoundingClientRect().y - columns.getBoundingClientRect().y;
+    const edited = document.getElementById("text");
+    const before = x();
+    const beforeY = y();
+    const beforeHeight = edited.getBoundingClientRect().height;
+    edited.firstChild.data = "aaaa";
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      const after = x();
+      const afterY = y();
+      const afterHeight = edited.getBoundingClientRect().height;
+      println(`Second fragment before text edit: ${before}`);
+      println(`Second fragment after text edit: ${after}`);
+      println(`Tail block position: ${beforeY} -> ${afterY}`);
+      println(`Edited text: ${edited.textContent}`);
+      println(`Edited text block size: ${beforeHeight} -> ${afterHeight}`);
+      done();
+    }));
+  });
+</script>

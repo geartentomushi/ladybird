@@ -180,14 +180,14 @@ pub(crate) fn run_root_without_parent_fragments(
 
 pub(crate) fn run_fragmentainer(
     outer: &FormattingContextRun,
+    box_: Node,
+    root_containing_block: Node,
     outer_root_cells: used_values::RootInputCells,
     builds_fragments: bool,
     input: LayoutInput,
     fragmentainer: &fragmentation::FragmentainerSpace,
 ) -> fragmentation::FragmentainerRunResult {
     debug_assert_eq!(input.participation, ParticipationInParentFormattingContext::Root);
-    let box_ = outer.box_;
-    let root_containing_block = outer.pass.containing_block_for_child_run(box_, &input.participation);
     let request = RunRequest {
         node: box_,
         key: fc_run_cache::LayoutRequest::new(&outer.pass, FormattingContextType::Block, input, outer_root_cells),
@@ -219,6 +219,24 @@ pub(crate) fn run_fragmentainer(
         contents,
         root_line_data,
     }
+}
+
+pub(crate) fn measure_column_containing_block(
+    run: &FormattingContextRun,
+    node: Node,
+    input: LayoutInput,
+) -> used_values::RootInputCells {
+    let root_cells = used_values::cells_before_sizing(&run.pass, node, input.containing_block_constraints);
+    let request = RunRequest {
+        node,
+        key: fc_run_cache::LayoutRequest::new(&run.pass, FormattingContextType::Block, input, root_cells),
+        root_containing_block: run.pass.in_flow_containing_block(node),
+        caller: RunCaller::ResultQuery,
+        mode: RunMode::Measure,
+    };
+    let mut measured = layout(run.pass, &request, RunSideInputs::default());
+    run.pass.receive_residue(measured.take_residue());
+    measured.cells()
 }
 
 /// What the run of a fragmentainer leaves for the run of the box the fragmentainer belongs to besides its result.
@@ -393,6 +411,7 @@ pub(crate) struct PlacedChild {
     /// For an absolutely positioned child, the inputs it was laid out with, which name the containing block it is
     /// placed in.
     pub(crate) abspos_layout_inputs: Option<std::sync::Arc<abspos_inputs::AbsposLayoutInputs>>,
+    pub(crate) column_containing_block_input: Option<Box<LayoutInput>>,
     /// How far the parent moves the laid out contents of the child, in the frame of the run placing it: the boxes
     /// and lines the child's run laid out, and what that run hands past the child.
     pub(crate) contents_shift: FfiCssPixelPoint,
@@ -406,6 +425,7 @@ impl PlacedChild {
             facts_decided_by_parent: run_state::FactsDecidedByParent::default(),
             offset_from_relatively_positioned_inline_ancestors: FfiCssPixelPoint::default(),
             abspos_layout_inputs: None,
+            column_containing_block_input: None,
             contents_shift: FfiCssPixelPoint::default(),
         }
     }
@@ -561,11 +581,37 @@ pub(crate) fn place_child(
         placement,
         cells_kept_for_contained_abspos(run, node, || geometry.cells),
     );
+    let column_abspos = run
+        .fragmentainer
+        .and_then(|fragmentainer| fragmentainer.space().column_abspos.as_ref());
+    if let Some(column_abspos) = column_abspos
+        && let Some(input) = placed_child.column_containing_block_input
+    {
+        column_abspos
+            .borrow_mut()
+            .containing_blocks
+            .push(fragmentation::ColumnAbsposContainingBlock {
+                node,
+                cells: geometry.cells,
+                input,
+                offset: FfiCssPixelPoint::default(),
+            });
+    }
     let mut abspos_boxes_placed_with_it = Vec::new();
     loop {
-        let batch = fragments.take_drainable_abspos(node, pass);
+        let mut batch = fragments.take_drainable_abspos(node, pass);
         if batch.is_empty() {
             break;
+        }
+        if let Some(column_abspos) = column_abspos {
+            let column_abspos = &mut *column_abspos.borrow_mut();
+            let containing_blocks = &column_abspos.containing_blocks;
+            column_abspos.entries.extend(batch.extract_if(.., |entry| {
+                containing_blocks
+                    .iter()
+                    .any(|block| block.node == entry.containing_block())
+                    && abspos_engine::can_fragment_in_columns(pass, entry)
+            }));
         }
         abspos_boxes_placed_with_it.extend(lay_out_pending_abspos_children(run, batch));
     }
@@ -3125,6 +3171,13 @@ fn lay_out_run_root_and_contents<'pass>(
     // NB: The root's descendants are laid out in the frame the root establishes. A fragmentainer has no fragment of its
     //     own, so the run hands what it laid out there to the run of the box the fragmentainer belongs to. Any other
     //     run builds its root's fragment around what it laid out inside it.
+    if let Some(column_abspos) = run
+        .fragmentainer
+        .and_then(|fragmentainer| fragmentainer.space().column_abspos.as_ref())
+        && let Some(fragments) = run.fragments
+    {
+        fragments.resolve_column_abspos_positions(&body_run.pass, &mut column_abspos.borrow_mut());
+    }
     let contents = run
         .fragments
         .map(|fragments| fragments.take_run_contents(&body_run.pass));

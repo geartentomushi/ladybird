@@ -1,0 +1,20 @@
+<!doctype html>
+<script src="../include.js"></script>
+<div id="columns" style="columns: 3; column-gap: 0; column-fill: auto; width: 300px; height: 100px">
+  <div style="position: relative; height: 200px">
+    <div id="positioned" style="position: absolute; top: 80px; left: 0; width: 50px; max-height: stretch; background: green">
+      <div style="height: 20px; break-inside: avoid"></div>
+      <div style="height: 90px; break-inside: avoid"></div>
+      <div id="tail" style="height: 70px; break-inside: avoid"></div>
+    </div>
+  </div>
+</div>
+<script>
+  test(() => {
+    const origin = columns.getBoundingClientRect();
+    const points = [[10, 90], [110, 90], [210, 10]];
+    println(`Positioned background hit: ${points.map(([x, y]) =>
+      document.elementsFromPoint(origin.x + x, origin.y + y).includes(positioned)).join(", ")}`);
+    println(`Overflow column: ${tail.getBoundingClientRect().x - origin.x}`);
+  });
+</script>
