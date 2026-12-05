@@ -6015,6 +6015,23 @@
       "color"
     ]
   },
+  "text-decoration-inset": {
+    "style-group": "TextResetValues",
+    "affects-layout": false,
+    "animation-type": "custom",
+    "inherited": false,
+    "initial": "0px",
+    "max-values": 2,
+    "requires-computation": "cascaded-value",
+    "valid-identifiers": [
+      "auto"
+    ],
+    "valid-types": [
+      "length [-∞,∞]",
+      "percentage [-∞,∞]"
+    ],
+    "percentages-resolve-to": "length"
+  },
   "text-decoration-line": {
     "style-group": "TextResetValues",
     "affects-layout": false,

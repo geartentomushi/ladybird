@@ -481,6 +481,11 @@ Status tags:
 - **Why it existed**: Alias rendering behavior lacked dedicated ref/text tests.
 - **Fix**: Added separate rendering tests for WebKit clip and font-feature aliases.
 
+### `text-decoration-inset` parsing and animation *(Active; PR pending)*
+- **Issue**: Pages setting `text-decoration-inset` (to shorten or lengthen underlines) had the declaration dropped, so `getComputedStyle` and animations of it did not work.
+- **Why it existed**: Ladybird did not know the CSS Text Decoration 4 `text-decoration-inset` property at all.
+- **Fix**: Added the property (`auto`, or one or two lengths/percentages, negatives allowed), its computed value, and interpolation where `auto` turns into a length when animated against one.
+
 ---
 
 ## CSSOM & Style Performance

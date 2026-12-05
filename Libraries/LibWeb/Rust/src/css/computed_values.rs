@@ -2678,6 +2678,7 @@ pub(crate) fn group_field_descriptors(group: usize) -> &'static [GroupFieldDescr
             TEXT_DECORATION_THICKNESS => RequireKeyword(k::AUTO),
             TEXT_DECORATION_STYLE @ text_decoration_style => EnumKeyword(enums::keyword_to_text_decoration_style),
             TEXT_DECORATION_COLOR @ text_decoration_color => HeldColor,
+            TEXT_DECORATION_INSET => RequireInitialValue,
             WHITE_SPACE_TRIM => RequireKeyword(k::NONE),
         },
         group_index::EFFECTS => fields! { EffectsValues:
@@ -6142,6 +6143,7 @@ impl TextResetValues {
             text_decoration_style: keyword_to_text_decoration_style(keyword::SOLID)
                 .expect("solid maps to TextDecorationStyle"),
             text_decoration_color: crate::css::computed_value_types::StyleColor::CURRENT_COLOR,
+            text_decoration_inset: ComputedStyleValueHandle::empty(),
             white_space_trim_discard_before: false,
             white_space_trim_discard_after: false,
             white_space_trim_discard_inner: false,
@@ -6911,11 +6913,17 @@ pub(crate) fn rust_build_text_reset_group(
     text_decoration_thickness: &RetainedStyleValueData,
     text_decoration_style: u8,
     text_decoration_color: crate::css::computed_value_types::StyleColor,
+    text_decoration_inset: &RetainedStyleValueData,
     white_space_trim_discard_before: bool,
     white_space_trim_discard_after: bool,
     white_space_trim_discard_inner: bool,
     parent: GroupShares<'_>,
 ) -> *const c_void {
+    let inset_is_zero = match text_decoration_inset.optional_data() {
+        None => true,
+        Some(StyleValueData::Length { value, .. }) => *value == 0.0,
+        _ => false,
+    };
     let built = TextResetValues {
         text_decoration_lines: RetainedTextDecorationLineList::from_vec(lines.to_vec()),
         text_decoration_thickness_kind,
@@ -6926,6 +6934,11 @@ pub(crate) fn rust_build_text_reset_group(
         },
         text_decoration_style,
         text_decoration_color,
+        text_decoration_inset: if inset_is_zero {
+            ComputedStyleValueHandle::empty()
+        } else {
+            ComputedStyleValueHandle::from_retained(text_decoration_inset)
+        },
         white_space_trim_discard_before,
         white_space_trim_discard_after,
         white_space_trim_discard_inner,

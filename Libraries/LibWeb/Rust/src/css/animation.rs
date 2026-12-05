@@ -8049,6 +8049,70 @@ fn interpolate_gap_decoration_list(
     }
 }
 
+/// The start and end insets of a text-decoration-inset value, with auto as the length it insets by, or None for auto
+/// when there's no font size to resolve it against.
+// https://github.com/w3c/csswg-drafts/issues/13036
+// RESOLVED: auto computes as-is, but animates as a length when interpolating with a length.
+fn text_decoration_inset_sides(
+    context: Option<&FfiAnimationContext>,
+    value: &StyleValueData,
+) -> Option<[StyleValueData; 2]> {
+    match value {
+        StyleValueData::Keyword { keyword } if *keyword == crate::css::css_enums::keyword::AUTO => {
+            let font_size = animation_length_resolution_context(context)?.font_metrics.font_size;
+            let auto = StyleValueData::Length {
+                value: crate::css::style_compute::text_decoration_inset_auto_px(font_size),
+                unit: crate::css::style_compute::px_length_unit(),
+            };
+            Some([auto.clone(), auto])
+        }
+        StyleValueData::ValueList { values, .. } => match values.as_slice() {
+            [start, end] => Some([start.data().clone(), end.data().clone()]),
+            _ => None,
+        },
+        _ => Some([value.clone(), value.clone()]),
+    }
+}
+
+fn is_auto_keyword(value: &StyleValueData) -> bool {
+    matches!(value, StyleValueData::Keyword { keyword } if *keyword == crate::css::css_enums::keyword::AUTO)
+}
+
+/// Combines the start and end insets of two text-decoration-inset values with `combine_side`, which answers None
+/// when it leaves its second operand as it is. Two autos stay auto.
+fn combine_text_decoration_insets(
+    context: Option<&FfiAnimationContext>,
+    first: &StyleValueData,
+    second: &StyleValueData,
+    combine_side: impl Fn(&StyleValueData, &StyleValueData) -> AnimationValueResult,
+) -> Option<StyleValueData> {
+    if is_auto_keyword(first) && is_auto_keyword(second) {
+        return Some(second.clone());
+    }
+    let first = text_decoration_inset_sides(context, first)?;
+    let second = text_decoration_inset_sides(context, second)?;
+    let mut sides = Vec::with_capacity(2);
+    for (first, second) in first.iter().zip(second.iter()) {
+        let result = combine_side(first, second);
+        if !result.handled {
+            return None;
+        }
+        sides.push(
+            result
+                .value
+                .unwrap_or_else(|| RetainedStyleValueData::from_owned(second.clone())),
+        );
+    }
+    if sides[0].data() == sides[1].data() {
+        return sides.pop().map(|side| side.data().clone());
+    }
+    Some(StyleValueData::ValueList {
+        values: RetainedStyleValueDataList::from_retained_values(sides),
+        separator: 0,
+        collapsible: true,
+    })
+}
+
 pub(crate) fn interpolate_value(
     context: Option<&FfiAnimationContext>,
     property_id: u16,
@@ -8133,6 +8197,12 @@ pub(crate) fn interpolate_value(
     }
     if is_gap_decoration_list_property(property_id) {
         return interpolate_gap_decoration_list(context, property_id, from, to, delta);
+    }
+    if property_id == crate::css::property_metadata::property_id::TEXT_DECORATION_INSET {
+        return combine_text_decoration_insets(context, from, to, |from, to| {
+            interpolate_scalar_value(property_id, from, to, delta, &[])
+        })
+        .map_or_else(|| discrete_value(context, from, to, delta), owned);
     }
     if animation_type == ANIMATION_TYPE_REPEATABLE_LIST || is_stroke_dasharray {
         // https://svgwg.org/svg2-draft/painting.html#StrokeDashing
@@ -8455,6 +8525,11 @@ fn composite_batch_value<'a>(
         // https://svgwg.org/svg2-draft/painting.html#StrokeDashing
         // stroke-dasharray values are not additive.
         handled_without_value()
+    } else if property_id == crate::css::property_metadata::property_id::TEXT_DECORATION_INSET {
+        combine_text_decoration_insets(Some(context), underlying, animated, |underlying, animated| {
+            composite_scalar_value(underlying, animated, operation)
+        })
+        .map_or_else(handled_without_value, owned)
     } else if property_id == crate::css::property_metadata::property_id::OFFSET_PATH {
         composite_offset_path(underlying, animated, operation).map_or_else(handled_without_value, owned)
     } else if property_id == crate::css::property_metadata::property_id::OFFSET_ROTATE {

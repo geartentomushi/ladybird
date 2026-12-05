@@ -997,6 +997,8 @@ pub struct TextResetValues {
     pub text_decoration_thickness: ComputedStyleValueHandle,
     pub text_decoration_style: u8,
     pub text_decoration_color: StyleColor,
+    /// Empty for the initial zero inset.
+    pub text_decoration_inset: ComputedStyleValueHandle,
     pub white_space_trim_discard_before: bool,
     pub white_space_trim_discard_after: bool,
     pub white_space_trim_discard_inner: bool,

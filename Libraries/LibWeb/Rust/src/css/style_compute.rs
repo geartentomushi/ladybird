@@ -170,6 +170,14 @@ enum ContainerAxis {
     Max,
 }
 
+/// The length text-decoration-inset: auto insets each end of a line by, for a decorating box with font size
+/// `font_size`: a twentieth of the font size, so that the gap between two adjacent decorated boxes stays in proportion
+/// with their text, and at least 1px, so that it is always visible.
+/// https://drafts.csswg.org/css-text-decor-4/#valdef-text-decoration-inset-auto
+pub(crate) fn text_decoration_inset_auto_px(font_size: f64) -> f64 {
+    (font_size / 20.0).max(1.0)
+}
+
 pub(crate) fn px_length_unit() -> u8 {
     static PX: OnceLock<u8> = OnceLock::new();
     *PX.get_or_init(|| LENGTH_UNIT_NAMES.iter().position(|&name| name == "px").unwrap() as u8)
