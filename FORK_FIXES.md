@@ -421,7 +421,7 @@ Status tags:
 - **Why it existed**: The row-sizing baseline probe laid out the subgrid without the parent columns it inherits.
 - **Fix**: Measured its baseline with the parent grid's resolved columns.
 
-### First-baseline shims for columns in vertical grids *(Active)*
+### [PR #162](https://github.com/geartentomushi/ladybird/pull/162) — First-baseline shims for columns in vertical grids *(Active)*
 - **Issue**: Items aligned by their baselines could stick out of an intrinsically sized grid column in vertical writing modes.
 - **Why it existed**: Column sizing ignored the extra room that moving an item to its shared baseline takes.
 - **Fix**: Included the baseline shift in each item's intrinsic contribution to the column it spans.
