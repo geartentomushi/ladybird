@@ -34,7 +34,7 @@ pub(crate) struct AnchorSnapshot {
     pub(crate) scroller: Scroller,
     anchor: StyleNodeID,
     block_position: CssPixels,
-    offset: CssPixelPoint,
+    scroll_top: CssPixels,
 }
 
 pub(crate) struct AnchorAdjustment {
@@ -74,7 +74,7 @@ pub(crate) fn capture(arena: &LayoutNodeArena, focused_editable: Option<StyleNod
             if let Some(pending) = arena
                 .pending_scroll_anchors
                 .get(&scroller_identity)
-                .filter(|pending| pending.offset == offset)
+                .filter(|pending| pending.scroll_top == offset.y)
             {
                 return Some(*pending);
             }
@@ -87,7 +87,7 @@ pub(crate) fn capture(arena: &LayoutNodeArena, focused_editable: Option<StyleNod
                 scroller: scroller_identity,
                 anchor,
                 block_position: rect.y - scrollport.y,
-                offset,
+                scroll_top: offset.y,
             })
         })
         .collect()
@@ -97,9 +97,10 @@ impl AnchorSnapshot {
     pub(crate) fn adjustment(self, arena: &LayoutNodeArena, rows: &impl PaintRead) -> Option<AnchorAdjustment> {
         let scroller = self.scroller.row(arena);
         let anchor = arena.bound_row(self.anchor);
+        let previous_offset = arena.row_scroll_offset(scroller);
         if !rows.paintable_row_is_populated(scroller)
             || !style_queries::is_scroll_container(rows, scroller)
-            || arena.row_scroll_offset(scroller) != self.offset
+            || previous_offset.y != self.scroll_top
             || !belongs_to_scroller(rows, scroller, anchor)
             || has_suppression_trigger(arena, rows, self.scroller, scroller, anchor)
         {
@@ -110,8 +111,8 @@ impl AnchorSnapshot {
         let movement = (rect.y - scrollport.y) - self.block_position;
         Some(AnchorAdjustment {
             slot: scroller,
-            previous_offset: self.offset,
-            offset: CssPixelPoint::new(self.offset.x, self.offset.y + movement),
+            previous_offset,
+            offset: CssPixelPoint::new(previous_offset.x, previous_offset.y + movement),
         })
     }
 }

@@ -1009,8 +1009,14 @@ impl LayoutRoundAnswer {
                     Some((snapshot.scroller, snapshot))
                 })
                 .collect();
-            self.clamped_scroll_offsets
-                .retain(|(slot, _)| !pending_slots.contains(slot));
+            self.clamped_scroll_offsets.retain_mut(|(slot, offset)| {
+                if !pending_slots.contains(slot) {
+                    return true;
+                }
+                let current = arena.row_scroll_offset(*slot);
+                offset.y = current.y;
+                offset.x != current.x
+            });
             arena.pending_scroll_anchors = pending;
             self.has_pending_scroll_anchors = !arena.pending_scroll_anchors.is_empty()
                 || !arena.scroll_anchor_style_changes.is_empty()

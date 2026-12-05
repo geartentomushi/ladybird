@@ -3239,8 +3239,7 @@ double Element::scroll_left() const
 
     // 9. Return the x-coordinate of the scrolling area at the alignment point with the left of the padding edge of the element.
     // FIXME: Is this correct?
-    auto offset = Painting::clamp_scroll_offset(*layout_node, Painting::scroll_offset(*layout_node));
-    return CSS::unscaled(offset.x(), CSS::effective_zoom(*layout_node)).to_double();
+    return CSS::unscaled(Painting::scroll_offset(*layout_node).x(), CSS::effective_zoom(*layout_node)).to_double();
 }
 
 // https://drafts.csswg.org/cssom-view/#dom-element-scrollleft

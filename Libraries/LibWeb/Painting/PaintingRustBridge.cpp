@@ -226,10 +226,12 @@ void register_geometry_host(Layout::NodeArena& arena)
         .set_scroll_offset = [](void* context, Layout::BegunRead const* read, Compositing::RustFFI::NodeSlotId slot, CSSPixelPoint offset) {
             auto* layout_node = static_cast<Layout::NodeArena*>(context)->node_if_live(*read, slot);
             VERIFY(layout_node);
-            // NB: The compositor keeps the box in the same scroll range as it takes in the frame of this layout, from
-            //     wherever the user has scrolled it since. A jump to the offset this thread knows would take that
-            //     scroll back.
-            (void)set_scroll_offset(*layout_node, offset, CompositorScrollRequest::None); },
+            // NB: Layout already clamped the offset; it may have deferred the vertical clamp for scroll anchoring.
+            //     The compositor takes in the frame's scroll range without jumping back to this thread's offset.
+            auto navigable = layout_node->document().navigable();
+            auto stable_node_id = async_scroll_node_stable_id(*layout_node);
+            if (navigable && stable_node_id.has_value())
+                navigable->store_scroll_offset(*stable_node_id, offset, CompositorScrollRequest::None); },
         .adjust_scroll_anchor = [](void* context, Layout::BegunRead const* read, Compositing::RustFFI::NodeSlotId slot, CSSPixelPoint previous_offset, CSSPixelPoint offset) {
             auto* layout_node = static_cast<Layout::NodeArena*>(context)->node_if_live(*read, slot);
             if (layout_node && scroll_offset(*layout_node) == previous_offset)
