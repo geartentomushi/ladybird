@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<style>
+    body { margin: 0; }
+    #spacer { height: 150px; }
+    #anchor { width: 100px; height: 20px; }
+    #tail { height: 2000px; }
+</style>
+<script src="include.js"></script>
+<div id="spacer"></div><div id="anchor">Anchor</div><div id="tail"></div>
+<script>
+    test(() => {
+        window.scrollTo(0, 150);
+        const range = new Range();
+        range.selectNodeContents(anchor);
+        const top = range.getBoundingClientRect().top;
+
+        spacer.style.height = "225px";
+        const rangeUnchanged = range.getBoundingClientRect().top === top;
+        spacer.style.height = "300px";
+        const elementHit = document.elementFromPoint(5, 5) === anchor;
+        spacer.style.height = "375px";
+        const elementsHit = document.elementsFromPoint(5, 5)[0] === anchor;
+        println(`Range top unchanged: ${rangeUnchanged}`);
+        println(`elementFromPoint hits anchor: ${elementHit}`);
+        println(`elementsFromPoint hits anchor: ${elementsHit}`);
+    });
+</script>

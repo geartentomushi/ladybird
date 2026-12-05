@@ -1,0 +1,15 @@
+<!DOCTYPE html>
+<style>
+    p::first-letter, p::first-line, input::placeholder {
+        text-emphasis-style: open triangle;
+    }
+</style>
+<p id="text">Sample text</p>
+<input id="example" placeholder="Sample text">
+<script src="../include.js"></script>
+<script>
+    test(() => {
+        for (const [element, pseudo] of [[text, "::first-letter"], [text, "::first-line"], [example, "::placeholder"]])
+            println(`${pseudo}: ${getComputedStyle(element, pseudo).textEmphasisStyle}`);
+    });
+</script>

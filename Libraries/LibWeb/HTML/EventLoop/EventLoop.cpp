@@ -116,6 +116,7 @@ void EventLoop::visit_edges(Visitor& visitor)
 {
     Base::visit_edges(visitor);
     visitor.visit(m_reached_step_1_tasks);
+    visitor.visit(m_documents_with_pending_scroll_anchor_adjustments);
     visitor.visit(m_task_queue);
     m_microtask_queue.for_each([&](auto& task) { visitor.visit(task); });
     visitor.visit(m_current_scheduling_state);
@@ -427,7 +428,18 @@ bool EventLoop::run_one_turn_of_the_processing_model()
         }
     }
 
-    return has_runnable_tasks;
+    // https://drafts.csswg.org/css-scroll-anchoring-1/#suppression-window
+    GC::RootVector documents_with_pending_scroll_anchor_adjustments { exchange(m_documents_with_pending_scroll_anchor_adjustments, {}) };
+    for (auto& document : documents_with_pending_scroll_anchor_adjustments)
+        document->flush_scroll_anchor_adjustments();
+    return m_task_queue->has_runnable_tasks();
+}
+
+void EventLoop::schedule_scroll_anchor_adjustments(DOM::Document& document)
+{
+    if (!m_documents_with_pending_scroll_anchor_adjustments.contains_slow(&document))
+        m_documents_with_pending_scroll_anchor_adjustments.append(&document);
+    schedule();
 }
 
 void EventLoop::request_rendering_update()

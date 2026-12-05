@@ -8,9 +8,10 @@ use crate::css::css_enums::{
     background_box, display_inside, display_outside, keyword, keyword_from_ascii_case_insensitive,
     keyword_to_background_box, keyword_to_counter_style_name_keyword, keyword_to_cross_origin_modifier_value,
     keyword_to_cursor_predefined, keyword_to_display_inside, keyword_to_display_outside,
-    keyword_to_referrer_policy_modifier_value, keyword_to_symbols_type, keyword_to_text_decoration_line,
-    keyword_to_text_underline_position_horizontal, keyword_to_text_underline_position_vertical, repetition,
-    symbols_type, text_underline_position_horizontal, text_underline_position_vertical,
+    keyword_to_referrer_policy_modifier_value, keyword_to_symbols_type, keyword_to_text_box_trim,
+    keyword_to_text_decoration_line, keyword_to_text_underline_position_horizontal,
+    keyword_to_text_underline_position_vertical, repetition, symbols_type, text_underline_position_horizontal,
+    text_underline_position_vertical,
 };
 use crate::css::css_pixels::CssPixels;
 use crate::css::css_string::{CssString, CssStringList};
@@ -280,8 +281,10 @@ fn property_uses_special_keyword_parser(property: u16) -> bool {
             | property_id::QUOTES
             | property_id::ROTATE
             | property_id::SCALE
+            | property_id::TEXT_BOX_EDGE
             | property_id::TEXT_DECORATION_LINE
             | property_id::TEXT_EMPHASIS_POSITION
+            | property_id::TEXT_EMPHASIS_STYLE
             | property_id::TEXT_INDENT
             | property_id::TEXT_SHADOW
             | property_id::TEXT_UNDERLINE_POSITION
@@ -1961,11 +1964,14 @@ fn parse_text_indent_property(context: &ParseContext, property: u16, values: &[C
 }
 
 // https://drafts.csswg.org/css-text-decor-4/#text-emphasis-position-property
-// [ over | under ] && [ right | left ]?
+// auto | ([ over | under ] && [ right | left ]?)
 fn parse_text_emphasis_position_property(values: &[ComponentValue]) -> ParseOutcome {
     let Some(keywords) = keyword_sequence(values) else {
         return ParseOutcome::Invalid;
     };
+    if keywords == [keyword::AUTO] {
+        return ParseOutcome::Parsed(shared_style_value(StyleValueData::Keyword { keyword: keyword::AUTO }));
+    }
     let mut horizontal = None;
     let mut vertical = None;
     for keyword in keywords {
@@ -1989,6 +1995,128 @@ fn parse_text_emphasis_position_property(values: &[ComponentValue]) -> ParseOutc
         None => horizontal,
     };
     ParseOutcome::Parsed(shared_style_value(position))
+}
+
+// https://drafts.csswg.org/css-inline-3/#typedef-text-edge
+// [ text | ideographic | ideographic-ink ] | [ text | ideographic | ideographic-ink | cap | ex ] [ text | ideographic | ideographic-ink | alphabetic ]
+pub(crate) fn text_edges_from_keywords(keywords: &[u16]) -> Option<(u16, u16)> {
+    let is_over_edge = |keyword| {
+        matches!(
+            keyword,
+            keyword::TEXT | keyword::IDEOGRAPHIC | keyword::IDEOGRAPHIC_INK | keyword::CAP | keyword::EX
+        )
+    };
+    let is_under_edge = |keyword| {
+        matches!(
+            keyword,
+            keyword::TEXT | keyword::IDEOGRAPHIC | keyword::IDEOGRAPHIC_INK | keyword::ALPHABETIC
+        )
+    };
+    match *keywords {
+        // If only one value is specified, both edges are assigned that same keyword if possible; else text is
+        // assumed as the missing value.
+        [edge] if is_over_edge(edge) && is_under_edge(edge) => Some((edge, edge)),
+        [over] if is_over_edge(over) => Some((over, keyword::TEXT)),
+        [under] if is_under_edge(under) => Some((keyword::TEXT, under)),
+        [over, under] if is_over_edge(over) && is_under_edge(under) => Some((over, under)),
+        _ => None,
+    }
+}
+
+/// The shortest <text-edge> that sets both of these edges.
+fn text_edge_value(over: u16, under: u16) -> StyleValueData {
+    if let Some(&edge) = [over, under]
+        .iter()
+        .find(|&&edge| text_edges_from_keywords(&[edge]) == Some((over, under)))
+    {
+        return StyleValueData::Keyword { keyword: edge };
+    }
+    keyword_value_list(vec![over, under])
+}
+
+// https://drafts.csswg.org/css-inline-3/#text-box-edge
+// auto | <text-edge>
+fn parse_text_box_edge_property(values: &[ComponentValue]) -> ParseOutcome {
+    let Some(keywords) = keyword_sequence(values) else {
+        return ParseOutcome::Invalid;
+    };
+    if keywords == [keyword::AUTO] {
+        return ParseOutcome::Parsed(shared_style_value(StyleValueData::Keyword { keyword: keyword::AUTO }));
+    }
+    match text_edges_from_keywords(&keywords) {
+        Some((over, under)) => ParseOutcome::Parsed(shared_style_value(text_edge_value(over, under))),
+        None => ParseOutcome::Invalid,
+    }
+}
+
+// https://drafts.csswg.org/css-inline-3/#text-box-shorthand
+// normal | <'text-box-trim'> || <'text-box-edge'>
+fn parse_text_box_shorthand(values: &[ComponentValue]) -> ParseOutcome {
+    let Some(keywords) = keyword_sequence(values) else {
+        return ParseOutcome::Invalid;
+    };
+    // If the single keyword normal is specified, it sets text-box-trim to none and text-box-edge to auto.
+    let (trim, edge) = if keywords == [keyword::NORMAL] {
+        (keyword::NONE, StyleValueData::Keyword { keyword: keyword::AUTO })
+    } else {
+        let is_trim = |keyword: &u16| keyword_to_text_box_trim(*keyword).is_some();
+        let (trim, edge_keywords) = match keywords.iter().position(is_trim) {
+            Some(0) => (Some(keywords[0]), &keywords[1..]),
+            Some(index) if index == keywords.len() - 1 => (Some(keywords[index]), &keywords[..index]),
+            Some(_) => return ParseOutcome::Invalid,
+            None => (None, &keywords[..]),
+        };
+        let edge = match edge_keywords {
+            [] | [keyword::AUTO] => StyleValueData::Keyword { keyword: keyword::AUTO },
+            _ => match text_edges_from_keywords(edge_keywords) {
+                Some((over, under)) => text_edge_value(over, under),
+                None => return ParseOutcome::Invalid,
+            },
+        };
+        // Otherwise, omitting the text-box-trim value sets it to trim-both (not the initial value), while omitting
+        // the text-box-edge value sets it to auto (the initial value).
+        (trim.unwrap_or(keyword::TRIM_BOTH), edge)
+    };
+    ParseOutcome::Parsed(shared_style_value(shorthand_value(
+        property_id::TEXT_BOX,
+        vec![property_id::TEXT_BOX_TRIM, property_id::TEXT_BOX_EDGE],
+        vec![StyleValueData::Keyword { keyword: trim }, edge],
+    )))
+}
+
+fn parse_text_emphasis_style_property(values: &[ComponentValue]) -> ParseOutcome {
+    let mut tokens = values.iter().filter(|value| !value.is_whitespace());
+    if let Some(string) = tokens.next().and_then(ComponentValue::string) {
+        return if tokens.next().is_none() {
+            ParseOutcome::Parsed(shared_style_value(string_style_value(string)))
+        } else {
+            ParseOutcome::Invalid
+        };
+    }
+    let Some(keywords) = keyword_sequence(values) else {
+        return ParseOutcome::Invalid;
+    };
+    if keywords == [keyword::NONE] {
+        return ParseOutcome::Parsed(shared_style_value(StyleValueData::Keyword { keyword: keyword::NONE }));
+    }
+    let (mut fill, mut shape) = (None, None);
+    for keyword in keywords {
+        match keyword {
+            keyword::FILLED | keyword::OPEN if fill.is_none() => fill = Some(keyword),
+            keyword::DOT | keyword::CIRCLE | keyword::DOUBLE_CIRCLE | keyword::TRIANGLE | keyword::SESAME
+                if shape.is_none() =>
+            {
+                shape = Some(keyword);
+            }
+            _ => return ParseOutcome::Invalid,
+        }
+    }
+    let value = match (fill, shape) {
+        (Some(fill), Some(shape)) => keyword_value_list(vec![fill, shape]),
+        (Some(keyword), None) | (None, Some(keyword)) => StyleValueData::Keyword { keyword },
+        (None, None) => return ParseOutcome::Invalid,
+    };
+    ParseOutcome::Parsed(shared_style_value(value))
 }
 
 fn parse_text_underline_position_property(values: &[ComponentValue]) -> ParseOutcome {
@@ -5029,6 +5157,36 @@ fn parse_text_decoration_shorthand(context: &ParseContext, values: &[ComponentVa
     )))
 }
 
+fn parse_text_emphasis_shorthand(context: &ParseContext, values: &[ComponentValue]) -> ParseOutcome {
+    let components = values
+        .iter()
+        .filter(|value| !value.is_whitespace())
+        .take(4)
+        .cloned()
+        .collect::<smallvec::SmallVec<[_; 4]>>();
+    if !(1..=3).contains(&components.len()) {
+        return ParseOutcome::Invalid;
+    }
+    let properties = [property_id::TEXT_EMPHASIS_STYLE, property_id::TEXT_EMPHASIS_COLOR];
+    let mut parsed = [None, None];
+    if !assign_shorthand_components(context, &components, &properties, 0, &mut parsed) {
+        return ParseOutcome::Invalid;
+    }
+    let Some(output) = properties
+        .iter()
+        .zip(parsed)
+        .map(|(&property, value)| value.or_else(|| parse_initial_longhand(context, property)))
+        .collect::<Option<Vec<_>>>()
+    else {
+        return ParseOutcome::Invalid;
+    };
+    ParseOutcome::Parsed(shared_style_value(shorthand_value(
+        property_id::TEXT_EMPHASIS,
+        properties.to_vec(),
+        output,
+    )))
+}
+
 /// The longhands of a shorthand with the grammar of border-image: border-image, mask-border and
 /// -webkit-mask-box-image.
 struct NinePieceImageShorthand {
@@ -6380,11 +6538,17 @@ fn parse_css_value_after_substitution_scan(
         if property_id == property_id::TEXT_DECORATION {
             return parse_text_decoration_shorthand(context, values);
         }
+        if property_id == property_id::TEXT_EMPHASIS {
+            return parse_text_emphasis_shorthand(context, values);
+        }
         if let Some(shorthand) = NinePieceImageShorthand::for_property(property_id) {
             return parse_nine_piece_image_shorthand(context, &shorthand, values);
         }
         if property_id == property_id::FONT_SYNTHESIS {
             return parse_font_synthesis_shorthand(values);
+        }
+        if property_id == property_id::TEXT_BOX {
+            return parse_text_box_shorthand(values);
         }
         if property_id == property_id::FONT_VARIANT {
             return parse_font_variant_shorthand(context, values);
@@ -6477,8 +6641,14 @@ fn parse_css_value_after_substitution_scan(
     if property_id == property_id::TEXT_EMPHASIS_POSITION {
         return parse_text_emphasis_position_property(values);
     }
+    if property_id == property_id::TEXT_EMPHASIS_STYLE {
+        return parse_text_emphasis_style_property(values);
+    }
     if property_id == property_id::TEXT_UNDERLINE_POSITION {
         return parse_text_underline_position_property(values);
+    }
+    if property_id == property_id::TEXT_BOX_EDGE {
+        return parse_text_box_edge_property(values);
     }
     if matches!(
         property_id,

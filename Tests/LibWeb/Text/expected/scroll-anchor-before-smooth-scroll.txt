@@ -1,0 +1,2 @@
+Smooth element scroll: 400
+Smooth document scroll: 600

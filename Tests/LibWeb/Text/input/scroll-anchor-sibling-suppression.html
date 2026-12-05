@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<style>
+    .scroller { height: 200px; overflow: auto; }
+    .spacer { height: 150px; }
+    .tail { height: 2000px; }
+</style>
+<script src="include.js"></script>
+<div id="left" class="scroller"><div class="tail"></div></div>
+<div id="right" class="scroller"><div id="spacer" class="spacer"></div><div id="anchor">Anchor</div><div class="tail"></div></div>
+<script>
+    test(() => {
+        right.scrollTop = 150;
+        spacer.style.height = "225px";
+        left.scrollTo(0, 100);
+        anchor.style.position = "relative";
+        const rightOffset = right.scrollTop;
+        println(`Left offset: ${left.scrollTop}`);
+        println(`Right offset: ${rightOffset}`);
+    });
+</script>

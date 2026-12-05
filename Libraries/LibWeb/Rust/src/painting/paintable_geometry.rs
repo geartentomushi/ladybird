@@ -7,8 +7,8 @@
 use crate::css::css_pixels::{CssPixelPoint, CssPixelRect};
 use crate::layout::node_data::NodeSlotId;
 use crate::layout::{
-    RenderedText, formatting_context, grid_formatting_context, svg_formatting_context, table_formatting_context,
-    used_values,
+    RenderedText, formatting_context, geometry::Side, grid_formatting_context, svg_formatting_context,
+    table_formatting_context, used_values,
 };
 use crate::painting::node_painting;
 use crate::painting::paint_read::{GeometryRead, PaintRead};
@@ -520,12 +520,18 @@ pub(crate) fn committed_fragment_border(arena: &impl GeometryRead, slot: NodeSlo
 
 pub(crate) fn committed_fragment_present_edges(arena: &impl GeometryRead, slot: NodeSlotId, index: usize) -> u8 {
     let edges_of = |fragment: &crate::layout::fragment_tree::Fragment| {
-        let mut edges = PIECE_EDGE_LEFT | PIECE_EDGE_RIGHT;
-        if !fragment.breaks.continues_from_previous {
-            edges |= PIECE_EDGE_TOP;
+        let edge = |side| match fragment.breaks.decoration_frame.physical_side(side) {
+            Side::Top => PIECE_EDGE_TOP,
+            Side::Right => PIECE_EDGE_RIGHT,
+            Side::Bottom => PIECE_EDGE_BOTTOM,
+            Side::Left => PIECE_EDGE_LEFT,
+        };
+        let mut edges = crate::painting::record::paint::border::ALL_PIECE_EDGES;
+        if fragment.breaks.continues_from_previous {
+            edges &= !edge(Side::Top);
         }
-        if !fragment.breaks.continues_in_next {
-            edges |= PIECE_EDGE_BOTTOM;
+        if fragment.breaks.continues_in_next {
+            edges &= !edge(Side::Bottom);
         }
         edges
     };

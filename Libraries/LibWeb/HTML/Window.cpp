@@ -1913,8 +1913,15 @@ double Window::scroll_y() const
 {
     // The scrollY attribute must return the y-coordinate, relative to the initial containing block origin,
     // of the top of the viewport, or zero if there is no viewport.
-    if (auto const navigable = associated_document().navigable())
+    auto& document = const_cast<DOM::Document&>(associated_document());
+    if (auto const navigable = document.navigable()) {
+        if (navigable->viewport_rect().y() == 0)
+            return 0;
+        if (auto* root = document.document_element())
+            document.update_layout_if_needed_for_node(*root, DOM::UpdateLayoutReason::WindowScrollY);
+        document.flush_scroll_anchor_adjustments(CSS::StyleNodeID {});
         return navigable->viewport_rect().y().to_double();
+    }
     return 0;
 }
 
@@ -1968,6 +1975,9 @@ void Window::scroll(ScrollToOptions const& options, GC::Ptr<WebIDL::Promise> pro
         // NB: Make sure layout is up-to-date before looking at scrollable overflow metrics.
         Layout::ForcedReadScope read { *document };
         document->update_layout(DOM::UpdateLayoutReason::WindowScroll);
+        document->flush_scroll_anchor_adjustments(CSS::StyleNodeID {});
+        if (!options.top.has_value())
+            y = navigable->viewport_rect().y().to_double();
 
         auto const* layout_node = document->layout_node(read);
         VERIFY(layout_node && Painting::has_committed_box(*layout_node));
@@ -2002,7 +2012,7 @@ void Window::scroll(ScrollToOptions const& options, GC::Ptr<WebIDL::Promise> pro
 
     // 10. If position is the same as the viewport’s current scroll position, and the viewport does not have an ongoing
     //     smooth scroll, return a resolved Promise and abort the remaining steps.
-    if (position == viewport_rect.location() && !navigable->viewport_has_ongoing_smooth_scroll()) {
+    if (position == navigable->viewport_rect().location() && !navigable->viewport_has_ongoing_smooth_scroll()) {
         TemporaryExecutionContext temporary_execution_context { relevant_settings_object() };
         if (promise)
             WebIDL::resolve_promise(*promise);

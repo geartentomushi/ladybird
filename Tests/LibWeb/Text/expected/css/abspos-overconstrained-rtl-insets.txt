@@ -1,0 +1,7 @@
+horizontal: 80, 0
+vertical: 240, 80
+auto-inset: 240, 160
+auto-margin: 240, 160
+ltr: 240, 160
+Resolved insets: 160px, 160px
+inline-ltr: 160

@@ -3323,6 +3323,32 @@ fn serialize_shorthand(
         //       CSS-wide keyword, which was handled above; serialize the empty string.
         return;
     }
+    if shorthand_property == property_id::TEXT_BOX {
+        let (Some(trim), Some(edge)) = (
+            longhand(property_id::TEXT_BOX_TRIM),
+            longhand(property_id::TEXT_BOX_EDGE),
+        ) else {
+            unreachable!("Shorthand style values must have valid value graphs");
+        };
+        let trim_is = |expected| matches!(trim, StyleValueData::Keyword { keyword: code } if *code == expected);
+        let edge_is_auto = matches!(edge, StyleValueData::Keyword { keyword: code } if *code == keyword::AUTO);
+        if trim_is(keyword::NONE) && edge_is_auto {
+            sink.push_ascii("normal");
+            return;
+        }
+        // An omitted text-box-trim means trim-both, and an omitted text-box-edge means auto.
+        let write_trim = !trim_is(keyword::TRIM_BOTH) || edge_is_auto;
+        if write_trim {
+            serialize_style_value(sink, trim, mode);
+        }
+        if !edge_is_auto {
+            if write_trim {
+                sink.push_ascii(" ");
+            }
+            serialize_style_value(sink, edge, mode);
+        }
+        return;
+    }
     if matches!(
         shorthand_property,
         property_id::_WEBKIT_LINE_CLAMP | property_id::LINE_CLAMP
@@ -3686,6 +3712,18 @@ fn serialize_shorthand(
             };
             return serialize_style_value(sink, line, mode);
         }
+        return;
+    }
+    if shorthand_property == property_id::TEXT_EMPHASIS && mode.is_resolved() {
+        let (Some(style), Some(color)) = (
+            longhand(property_id::TEXT_EMPHASIS_STYLE),
+            longhand(property_id::TEXT_EMPHASIS_COLOR),
+        ) else {
+            unreachable!("Shorthand style values must have valid value graphs");
+        };
+        serialize_style_value(sink, style, mode);
+        sink.push_ascii(" ");
+        serialize_style_value(sink, color, mode);
         return;
     }
     if shorthand_property == property_id::WHITE_SPACE {

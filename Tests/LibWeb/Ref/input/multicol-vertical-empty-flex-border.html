@@ -1,0 +1,9 @@
+<!DOCTYPE html>
+<link rel="match" href="../expected/multicol-vertical-empty-flex-border-ref.html">
+<style>
+    body { margin: 0; }
+    .columns { columns: 2; column-gap: 0; width: 100px; height: 100px; writing-mode: vertical-rl; }
+    .flex { display: flex; box-sizing: border-box; width: 150px; height: 50px;
+            border: 5px solid blue; border-radius: 20px; background: green; }
+</style>
+<div class="columns"><div class="flex"></div></div>

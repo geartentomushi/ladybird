@@ -274,7 +274,8 @@ enum class InvalidateLayoutTreeReason {
     X(ViewTimelineSource, false)                    \
     X(ViewTransitionCapture, false)                 \
     X(ViewTransitionPseudoElementStyles, false)     \
-    X(WindowScroll, false)
+    X(WindowScroll, false)                          \
+    X(WindowScrollY, true)
 
 enum class UpdateLayoutReason {
 #define ENUMERATE_UPDATE_LAYOUT_REASON(e, reads_layout_geometry) e,
@@ -1069,6 +1070,8 @@ public:
 
     void run_the_resize_steps();
     void run_the_scroll_steps(double frame_timestamp);
+    void schedule_scroll_anchor_adjustments();
+    void flush_scroll_anchor_adjustments(Optional<CSS::StyleNodeID> scroller = {});
 
     u32 increment_video_frame_request_callback_identifier() { return ++m_video_frame_request_callback_identifier; }
     void run_the_video_frame_request_callbacks(double now);
@@ -2255,6 +2258,8 @@ private:
     // https://drafts.csswg.org/cssom-view-1/#document-pending-scroll-events
     // Each Document has an associated list of pending scroll events, which stores pairs of (EventTarget, DOMString), initially empty.
     Vector<PendingScrollEvent> m_pending_scroll_events;
+    bool m_has_pending_scroll_anchor_adjustments { false };
+    bool m_flushing_scroll_anchor_adjustments { false };
 
     // Used by evaluate_media_queries_and_report_changes().
     bool m_needs_media_query_list_evaluation { false };

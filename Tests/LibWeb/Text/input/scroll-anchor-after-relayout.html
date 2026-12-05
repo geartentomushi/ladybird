@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<style>
+    body { margin: 0; }
+    #page-spacer, #element-spacer { height: 150px; }
+    #scroller { width: 200px; height: 200px; overflow: auto; }
+    .tail { height: 2000px; }
+</style>
+<script src="include.js"></script>
+<div id="page-spacer"></div>
+<div id="scroller">
+    <div id="element-spacer"></div>
+    <div id="anchor">Visible content</div>
+    <div class="tail"></div>
+</div>
+<div class="tail"></div>
+<script>
+    test(() => {
+        const page = document.scrollingElement;
+        const scroller = document.getElementById("scroller");
+        const anchor = document.getElementById("anchor");
+        const pageSpacer = document.getElementById("page-spacer");
+        const elementSpacer = document.getElementById("element-spacer");
+
+        page.scrollTop = 150;
+        scroller.scrollTop = 150;
+        const beforeTop = anchor.getBoundingClientRect().top;
+
+        pageSpacer.style.height = "225px";
+        elementSpacer.style.height = "200px";
+        println(`Document offset: ${page.scrollTop}`);
+        println(`Element offset: ${scroller.scrollTop}`);
+        println(`Anchor movement: ${anchor.getBoundingClientRect().top - beforeTop}`);
+
+        page.scrollTop = 0;
+        scroller.scrollTop = 0;
+        pageSpacer.style.height = "150px";
+        elementSpacer.style.height = "150px";
+        println(`Offsets at the origin: ${page.scrollTop}, ${scroller.scrollTop}`);
+
+        anchor.style.position = "relative";
+        anchor.style.top = "0px";
+        scroller.scrollTop = 150;
+        anchor.style.top = "10px";
+        elementSpacer.style.height = "225px";
+        println(`Element offset after a computed inset change: ${scroller.scrollTop}`);
+
+        window.scrollTo(0, 150);
+        pageSpacer.style.height = "225px";
+        window.scrollTo(0, 0);
+        println(`Document offset after an explicit scroll to the origin: ${window.scrollY}`);
+    });
+</script>

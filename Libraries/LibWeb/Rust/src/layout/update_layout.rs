@@ -23,6 +23,7 @@ use crate::css::css_pixels::CssPixelPoint;
 use crate::css::style::tree::StyleNodeID;
 use crate::painting::host::FfiNodeIdentity;
 use crate::painting::recording_slot::FlightLicense;
+use crate::painting::scroll_anchor::{self, AnchorSnapshot};
 use crate::render_state::{ArenaChange, BegunRead, DocumentHost};
 use crate::stage::MainThread;
 use std::ffi::c_void;
@@ -37,8 +38,7 @@ fn run_layout_round_job(host: &DocumentHost, read: &BegunRead, job: LayoutRoundJ
     host.let_go_of_rows();
     // The host keeps what the job's inputs name until it has the answer.
     let (answer, rows) = host.run(read, true, move |state| {
-        let mut answer = job.run(state.arena_handle_mut());
-        answer.prepare_committed_layout_for_rendering(state.arena_mut());
+        let answer = job.run_and_prepare(state.arena_handle_mut());
         // The host reads what each box owed an image is from rows published with the answer.
         let rows = (!answer.owed_images.is_empty()).then(|| {
             state
@@ -136,6 +136,8 @@ pub struct FfiLayoutUpdateDocumentFacts {
     pub viewport_block_size_raw: i32,
     /// The document's style node, which a layout tree build walks from.
     pub document_style_node: u32,
+    /// The text-editable focused element, when it can be a priority candidate for scroll anchoring.
+    pub focused_editable_style_node: u32,
     /// The document holds list owners whose item counters went stale without changing what they
     /// render, which it reconciles with what a layout tree build rebuilt before the tree lays out.
     pub has_stale_list_item_counters: bool,
@@ -548,6 +550,7 @@ pub(crate) struct LayoutRoundAnswer {
     /// The scroll offsets the new overflow moved out of range, each clamped into it, where the round prepared the layout
     /// it committed for rendering, for the host to store.
     clamped_scroll_offsets: Vec<(NodeSlotId, CssPixelPoint)>,
+    has_pending_scroll_anchors: bool,
 }
 
 /// An image resource a tree build owes the host for a row it stamped, with what the row's style held as the round that
@@ -618,8 +621,7 @@ impl SealedRound {
         {
             return None;
         }
-        let mut answer = self.job.run(state);
-        answer.prepare_committed_layout_for_rendering(state.arena_mut());
+        let answer = self.job.run_and_prepare(state);
         let rebuilds_tree = self.rebuilds_tree || answer.build.is_some();
         Some(FlownRound { answer, rebuilds_tree })
     }
@@ -741,6 +743,7 @@ impl ClockRound {
             rebuilt_roots: Vec::new(),
             owed_images: Vec::new(),
             clamped_scroll_offsets: Vec::new(),
+            has_pending_scroll_anchors: false,
         };
         let work = OwedHostWork::default();
         let end = LayoutRoundJob::build(
@@ -787,6 +790,16 @@ fn seal_clock_round(main_thread: &MainThread, document_host: &DocumentHost, read
 }
 
 impl LayoutRoundJob {
+    fn run_and_prepare(self, state: &mut ArenaHandle) -> LayoutRoundAnswer {
+        let anchors = scroll_anchor::capture(
+            state.arena(),
+            StyleNodeID::from_raw(self.facts.focused_editable_style_node),
+        );
+        let mut answer = self.run(state);
+        answer.prepare_committed_layout_for_rendering(state.arena_mut(), anchors);
+        answer
+    }
+
     /// Runs the round over `state`, and resolves what it owes the host as it ends.
     pub(crate) fn run(self, state: &mut ArenaHandle) -> LayoutRoundAnswer {
         let work = OwedHostWork::default();
@@ -814,6 +827,7 @@ impl LayoutRoundJob {
             rebuilt_roots: Vec::new(),
             owed_images: Vec::new(),
             clamped_scroll_offsets: Vec::new(),
+            has_pending_scroll_anchors: false,
         };
         let stage = LayoutStageFacts {
             viewport_inline_size: crate::layout::CssPixels::from_raw(facts.viewport_inline_size_raw),
@@ -966,7 +980,7 @@ impl LayoutRoundAnswer {
 
     /// Prepares `arena` for rendering where the round committed a layout, as the host's commit of it asks, so that the
     /// host waits for no preparation of its own after the round.
-    fn prepare_committed_layout_for_rendering(&mut self, arena: &mut LayoutNodeArena) {
+    fn prepare_committed_layout_for_rendering(&mut self, arena: &mut LayoutNodeArena, anchors: Vec<AnchorSnapshot>) {
         if matches!(
             self.end,
             LayoutRoundEnd::Built { .. } | LayoutRoundEnd::NeedsDocumentStyle
@@ -976,6 +990,37 @@ impl LayoutRoundAnswer {
         // The commit has the host update the visual contexts, which refreshes the sticky constraints.
         if let Some(pending) = crate::painting::paint_passes::rendering_preparation_pending(arena) {
             self.clamped_scroll_offsets = pending.prepare(arena, None).clamped_scroll_offsets;
+        }
+        if !self.commits.is_empty() {
+            if anchors.is_empty() {
+                arena.scroll_anchor_style_changes.clear();
+                arena.scroll_anchor_out_of_flow_changes.clear();
+            }
+            let rows = arena.paintable_rows();
+            let mut pending_slots = crate::fast_hash::FastSet::default();
+            let pending = anchors
+                .into_iter()
+                .filter_map(|snapshot| {
+                    let adjustment = snapshot.adjustment(arena, &rows)?;
+                    if adjustment.previous_offset == adjustment.offset {
+                        return None;
+                    }
+                    pending_slots.insert(adjustment.slot);
+                    Some((snapshot.scroller, snapshot))
+                })
+                .collect();
+            self.clamped_scroll_offsets.retain_mut(|(slot, offset)| {
+                if !pending_slots.contains(slot) {
+                    return true;
+                }
+                let current = arena.row_scroll_offset(*slot);
+                offset.y = current.y;
+                offset.x != current.x
+            });
+            arena.pending_scroll_anchors = pending;
+            self.has_pending_scroll_anchors = !arena.pending_scroll_anchors.is_empty()
+                || !arena.scroll_anchor_style_changes.is_empty()
+                || !arena.scroll_anchor_out_of_flow_changes.is_empty();
         }
     }
 
@@ -1012,6 +1057,9 @@ impl LayoutRoundAnswer {
         }
         super::trace::name_layout_trace_owners(main_thread, read);
         if let Some(geometry_host) = document_host.host_tables().geometry_host.get() {
+            if self.has_pending_scroll_anchors {
+                geometry_host.schedule_scroll_anchor_adjustments(main_thread);
+            }
             for (slot, offset) in self.clamped_scroll_offsets.drain(..) {
                 geometry_host.set_scroll_offset(main_thread, read, slot, offset.into());
             }
@@ -1352,6 +1400,7 @@ mod tests {
             viewport_inline_size_raw: 0,
             viewport_block_size_raw: 0,
             document_style_node: 0,
+            focused_editable_style_node: 0,
             has_stale_list_item_counters: false,
         }
     }
@@ -1400,6 +1449,7 @@ mod tests {
             rebuilt_roots: Vec::new(),
             owed_images: Vec::new(),
             clamped_scroll_offsets: Vec::new(),
+            has_pending_scroll_anchors: false,
         };
         let mut arena = LayoutNodeArena::new();
         let viewport = arena.allocate_unbound();
@@ -1410,10 +1460,10 @@ mod tests {
             needs_another_build_pass: false,
             layout: RoundLayout::Full,
         })
-        .prepare_committed_layout_for_rendering(&mut arena);
+        .prepare_committed_layout_for_rendering(&mut arena, Vec::new());
         assert!(rendering_preparation_pending(&arena).is_some());
 
-        answer_ending(LayoutRoundEnd::FullLayout).prepare_committed_layout_for_rendering(&mut arena);
+        answer_ending(LayoutRoundEnd::FullLayout).prepare_committed_layout_for_rendering(&mut arena, Vec::new());
         assert!(rendering_preparation_pending(&arena).is_none());
         arena
             .free_subtree(viewport)

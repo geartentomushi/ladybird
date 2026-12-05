@@ -4429,11 +4429,139 @@ impl<'pass> FlexFormattingContext<'pass> {
         // 16. Align all flex lines (per align-content)
         self.align_all_flex_lines();
 
-        self.layout_items_and_derive_baselines(run, container_cross_size_is_auto);
+        if !self.layout_column_item_fragments(run, container_cross_size_is_auto) {
+            self.layout_items_and_derive_baselines(run, container_cross_size_is_auto);
+        }
 
         if self.run.collects_devtools_layout_data() {
             self.flex_layout_data = Some(std::sync::Arc::new(self.layout_data_for_devtools()));
         }
+    }
+
+    fn layout_column_item_fragments(
+        &mut self,
+        run: &FormattingContextRun<'pass>,
+        container_cross_size_is_auto: bool,
+    ) -> bool {
+        let Some(fragmentainer) = run.fragmentainer else {
+            return false;
+        };
+        let incoming = fragmentainer.incoming.as_deref();
+        let first_item = match incoming.map(|token| &token.resume) {
+            None => 0,
+            Some(fragmentation::BlockResume::InColumnFlex { item_index, .. }) => *item_index,
+            _ => unreachable!("a flex container continues with its item stream"),
+        };
+        let consumed = incoming.map_or(CssPixels::default(), |token| token.consumed_block_size);
+        let container_cells = self.container_cells.get();
+        let block_size = container_cells.content_block_size();
+        let available = fragmentainer.block_size.unwrap_or(block_size - consumed);
+        let remaining_content = block_size - consumed;
+        let end_decoration = container_cells.border_box_bottom(false);
+        let breaks_before_end_decoration = fragmentainer.block_size.is_some()
+            && remaining_content > CssPixels::default()
+            && remaining_content <= available
+            && remaining_content + end_decoration > available;
+        let zero = CssPixels::default();
+        let inline_size = self.container_cells.content_inline_size();
+        let item_count = self.flex_items.len();
+        let reverse = self.is_direction_reverse();
+        let index_in_block_order = |position| if reverse { item_count - 1 - position } else { position };
+        let mut items_block_end = zero;
+        for position in 0..item_count {
+            let index = index_in_block_order(position);
+            self.treat_used_cross_size_of_item_as_definite(index, container_cross_size_is_auto);
+            self.copy_dimensions_from_flex_item_to_box(index, false, inline_size);
+            let cells = self.flex_item_details[index].cells;
+            if self.flex_items[index].main_offset != items_block_end
+                || cells.margin_top != zero
+                || cells.margin_bottom != zero
+                || cells.border_box_top(false) != zero
+                || cells.border_box_bottom(false) != zero
+            {
+                return false;
+            }
+            items_block_end += cells.content_block_size;
+        }
+        if items_block_end > block_size {
+            return false;
+        }
+        fragmentainer.outcome_mut().has_breakable_column_flex_items = true;
+        if incoming.is_none() && remaining_content <= available && !breaks_before_end_decoration {
+            return false;
+        }
+
+        let fragment_end = (consumed + available).min(block_size);
+        let percentage_basis_is_definite =
+            run.percentage_block_insets_of_root_children_have_definite_basis(&self.container_cells);
+        let mut next_item = first_item;
+        while next_item < item_count {
+            let index = index_in_block_order(next_item);
+            let item = &self.flex_items[index];
+            let node = item.box_;
+            let item_start = item.main_offset;
+            let mut offset = self.item_content_offset(index);
+            offset.y = (item_start - consumed).max(zero);
+            let (cells, input) = self.item_run_request(index);
+            let item_consumed = (consumed - item_start).max(zero);
+            let remaining = cells.content_block_size - item_consumed;
+            let room = fragment_end - consumed - offset.y;
+            if room < zero || (room == zero && remaining > zero) {
+                break;
+            }
+            let size = remaining.min(room);
+            let layout = formatting_context::layout_inside_child_with_input_cells(
+                run,
+                None,
+                None,
+                node,
+                input,
+                cells,
+                None,
+                false,
+                percentage_basis_is_definite,
+            );
+            let (arrival, mut placed_item) = self.take_in_item_layout(run, index, layout);
+            let continues = size < remaining;
+            placed_item.geometry.cells.set_content_block_size(size);
+            formatting_context::place_child(
+                run,
+                node,
+                placed_item.with_fragment_facts(run_state::FragmentFactsDecidedByParent {
+                    breaks: fragment_tree::BreakFacts {
+                        continues_from_previous: item_consumed > zero,
+                        continues_in_next: continues,
+                        decoration_frame: run.pass.frame,
+                    },
+                    ..Default::default()
+                }),
+                offset,
+                None,
+                arrival,
+            );
+            if continues {
+                break;
+            }
+            next_item += 1;
+        }
+        if fragment_end < block_size || breaks_before_end_decoration {
+            fragmentainer.note_space_shortage(if breaks_before_end_decoration {
+                remaining_content + end_decoration
+            } else {
+                remaining_content
+            });
+            fragmentainer.outcome_mut().outgoing = Some(std::rc::Rc::new(fragmentation::BlockBreakToken {
+                node: run.box_,
+                consumed_block_size: fragment_end,
+                resume: fragmentation::BlockResume::InColumnFlex {
+                    item_index: next_item,
+                    padding_top: container_cells.padding_top(),
+                    border_top: container_cells.border_top(),
+                },
+                deferred_floats: Vec::new(),
+            }));
+        }
+        true
     }
 
     fn treat_used_cross_size_of_item_as_definite(&mut self, index: usize, container_cross_size_is_auto: bool) {

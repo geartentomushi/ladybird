@@ -183,3 +183,8 @@ text-emphasis-position
 text-shadow
 text-underline-offset
 text-underline-position
+
+[text-emphasis-properties]
+text-emphasis
+text-emphasis-color
+text-emphasis-style

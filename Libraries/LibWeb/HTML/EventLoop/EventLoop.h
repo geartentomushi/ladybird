@@ -162,6 +162,7 @@ public:
 
     void schedule();
     void schedule_for_queued_task();
+    void schedule_scroll_anchor_adjustments(DOM::Document&);
 
     // A worker event loop is destroyed once its worker's closing flag is set and the script on it has finished, which
     // is what resumes the run a worker steps.
@@ -340,6 +341,7 @@ private:
     u32 m_microtask_checkpoint_deferrals { 0 };
 
     mutable Vector<GC::Weak<DOM::Document>> m_documents;
+    Vector<GC::Ptr<DOM::Document>> m_documents_with_pending_scroll_anchor_adjustments;
     mutable bool m_documents_sort_dirty { false };
     void ensure_documents_sorted() const;
 

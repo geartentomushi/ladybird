@@ -1,0 +1,2 @@
+Offset after becoming absolutely positioned: 200
+Offset after returning to flow: 200
