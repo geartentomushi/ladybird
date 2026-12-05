@@ -1806,24 +1806,18 @@ impl<'context> InlineFormattingContext<'context> {
 
     // https://drafts.csswg.org/css-inline-3/#text-box-trim
     // "trim the block-end side of the last formatted line to the specified metric of its root inline box."
-    // NB: Lines after the last formatted line hold nothing, so they move up with its block end.
-    fn trim_block_end_of_last_formatted_line(&mut self) {
-        let Some((latest_formatted_line, mut trim)) = self.text_box_trim_end_of_latest_formatted_line.get() else {
-            return;
-        };
-        let lines = &mut self.line_data.get_mut().line_boxes;
-        let Some(last_formatted_line) = lines.iter().rposition(|line| line.counts_toward_widows_and_orphans()) else {
-            return;
-        };
+    fn last_formatted_line_end_trim(&self, lines: &[line_box::LineBoxData]) -> Option<(usize, CssPixels)> {
+        let (latest_formatted_line, mut trim) = self.text_box_trim_end_of_latest_formatted_line.get()?;
+        let last_formatted_line = lines.iter().rposition(|line| line.counts_toward_widows_and_orphans())?;
         if last_formatted_line != latest_formatted_line
             || lines[last_formatted_line..]
                 .iter()
                 .any(|line| line.block_level_box.is_some())
         {
-            return;
+            return None;
         }
         {
-            let line = &mut lines[last_formatted_line];
+            let line = &lines[last_formatted_line];
             // A clearing break must stay below the floats even if trimming moves its line's end up.
             if let Some(clearance) = line
                 .forced_break_clearance
@@ -1831,9 +1825,19 @@ impl<'context> InlineFormattingContext<'context> {
             {
                 trim = trim.min(line.block_end - clearance);
             }
-            line.block_length -= trim;
-            line.block_end -= trim;
         }
+        Some((last_formatted_line, trim))
+    }
+
+    fn trim_block_end_of_last_formatted_line(&mut self) {
+        let end_trim = self.last_formatted_line_end_trim(&self.line_data().line_boxes);
+        let Some((last_formatted_line, trim)) = end_trim else {
+            return;
+        };
+        let lines = &mut self.line_data.get_mut().line_boxes;
+        lines[last_formatted_line].block_length -= trim;
+        lines[last_formatted_line].block_end -= trim;
+        // Lines after the last formatted line hold nothing, so they move up with its block end.
         for line in &mut lines[last_formatted_line + 1..] {
             line.block_start -= trim;
             line.block_end -= trim;
@@ -4487,8 +4491,15 @@ impl<'context> InlineFormattingContext<'context> {
         if self.parent.keeps_column_box_layouts()
             && let Some(last_line) = self.line_data().line_boxes.iter().rfind(|line| !line.is_empty())
         {
-            self.parent
-                .note_column_content_block_end(self.content_box_position_in_bfc_root().y + last_line.block_end);
+            let end_trim = if stopped_at_line_limit || interrupted_at.is_some() {
+                CssPixels::default()
+            } else {
+                self.last_formatted_line_end_trim(&self.line_data().line_boxes)
+                    .map_or(CssPixels::default(), |(_, trim)| trim)
+            };
+            self.parent.note_column_content_block_end(
+                self.content_box_position_in_bfc_root().y + last_line.block_end - end_trim,
+            );
         }
         let mut lines_are_fragmented = false;
         let mut kept_lines_end = None;
@@ -4931,17 +4942,31 @@ impl<'context> InlineFormattingContext<'context> {
         fragmentation: &fragmentation::LineRootFragmentation,
         stopped_at_line_limit: bool,
     ) -> (Vec<Node>, Option<fragmentation::LinePosition>) {
-        let line_count = self.line_data().line_boxes.len();
+        let (line_count, end_trim) = {
+            let data = self.line_data();
+            (
+                data.line_boxes.len(),
+                if stopped_at_line_limit {
+                    None
+                } else {
+                    self.last_formatted_line_end_trim(&data.line_boxes)
+                },
+            )
+        };
         let is_first_fragment = fragmentation.resume.is_none();
         let root_block_offset = self.content_box_position_in_bfc_root().y;
         let mut stop = line_count;
         for index in 0..line_count {
             let (unbreakable_block_size, block_end, is_empty) = {
                 let line = &self.line_data().line_boxes[index];
+                let trimmed_end = line.block_end
+                    - end_trim
+                        .filter(|&(last_formatted_line, _)| index == last_formatted_line)
+                        .map_or(CssPixels::default(), |(_, trim)| trim);
                 (
                     (!line.block_level_box.is_some_and(|block| block.can_break_inside))
-                        .then_some(line.block_end - line.block_start),
-                    root_block_offset + line.block_end,
+                        .then_some(trimmed_end - line.block_start),
+                    root_block_offset + trimmed_end,
                     !line.counts_toward_widows_and_orphans(),
                 )
             };
