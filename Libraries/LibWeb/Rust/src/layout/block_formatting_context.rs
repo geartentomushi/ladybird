@@ -5485,7 +5485,14 @@ impl<'pass> BlockFormattingContext<'pass> {
         } else {
             CssPixels::default()
         };
-        let unplaced = self.lay_out_unplaced_block_level_box(
+        let column_containing_block_input = (self
+            .run
+            .fragmentainer
+            .is_some_and(|fragmentainer| fragmentainer.space().column_abspos.is_some())
+            && facts.is_relatively_positioned()
+            && formatting_context::formatting_context_type_created_by_box(facts).is_none())
+        .then(|| Box::new(input.clone()));
+        let mut unplaced = self.lay_out_unplaced_block_level_box(
             run,
             sized_child,
             block_container,
@@ -5504,6 +5511,7 @@ impl<'pass> BlockFormattingContext<'pass> {
                 top_margins_before_child: top_margins_before_child.filter(|_| !introduced_clearance),
             },
         );
+        unplaced.child_to_place.column_containing_block_input = column_containing_block_input;
         Some(self.place_laid_out_block_level_box(sized_child, unplaced, in_flow_reuse, interrupted_inline_content))
     }
 
@@ -8197,15 +8205,11 @@ impl<'pass> BlockFormattingContext<'pass> {
             }
             let mut column_count = column_index + 1;
             if column_abspos.iter().any(|column| !column.entries.is_empty()) {
-                let block_container = self.root_block_container();
-                let containing_block_input =
-                    self.child_layout_input(block_container, column_input.clone(), column_input.available_space);
                 column_count = column_count.max(abspos_engine::layout_column_abspos(
                     run,
                     column_abspos,
                     geometry,
                     column_block_size,
-                    containing_block_input,
                 ));
             }
             let row_block_size = if style.column_fill() == column_fill::AUTO && next_spanner.is_none() {

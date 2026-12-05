@@ -411,6 +411,7 @@ pub(crate) struct PlacedChild {
     /// For an absolutely positioned child, the inputs it was laid out with, which name the containing block it is
     /// placed in.
     pub(crate) abspos_layout_inputs: Option<std::sync::Arc<abspos_inputs::AbsposLayoutInputs>>,
+    pub(crate) column_containing_block_input: Option<Box<LayoutInput>>,
     /// How far the parent moves the laid out contents of the child, in the frame of the run placing it: the boxes
     /// and lines the child's run laid out, and what that run hands past the child.
     pub(crate) contents_shift: FfiCssPixelPoint,
@@ -424,6 +425,7 @@ impl PlacedChild {
             facts_decided_by_parent: run_state::FactsDecidedByParent::default(),
             offset_from_relatively_positioned_inline_ancestors: FfiCssPixelPoint::default(),
             abspos_layout_inputs: None,
+            column_containing_block_input: None,
             contents_shift: FfiCssPixelPoint::default(),
         }
     }
@@ -583,8 +585,7 @@ pub(crate) fn place_child(
         .fragmentainer
         .and_then(|fragmentainer| fragmentainer.space().column_abspos.as_ref());
     if let Some(column_abspos) = column_abspos
-        && NodeFacts::new(pass, node).is_relatively_positioned()
-        && formatting_context_type_created_by_box(NodeFacts::new(pass, node)).is_none()
+        && let Some(input) = placed_child.column_containing_block_input
     {
         column_abspos
             .borrow_mut()
@@ -592,6 +593,7 @@ pub(crate) fn place_child(
             .push(fragmentation::ColumnAbsposContainingBlock {
                 node,
                 cells: geometry.cells,
+                input,
                 offset: FfiCssPixelPoint::default(),
             });
     }

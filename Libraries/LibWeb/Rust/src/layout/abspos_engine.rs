@@ -212,12 +212,12 @@ pub(super) fn layout_column_abspos(
     columns: Vec<fragmentation::ColumnAbspos>,
     geometry: fragmentation::ColumnGeometry,
     block_size: CssPixels,
-    containing_block_input: LayoutInput,
 ) -> usize {
     struct ContainingBlock {
         first_column: usize,
         offset: FfiCssPixelPoint,
         cells: used_values::RootInputCells,
+        input: Box<LayoutInput>,
         is_fragmented: bool,
         measured_cells: Option<used_values::RootInputCells>,
     }
@@ -232,6 +232,7 @@ pub(super) fn layout_column_abspos(
                     first_column: column_index,
                     offset: block.offset,
                     cells: block.cells,
+                    input: block.input,
                     is_fragmented: false,
                     measured_cells: None,
                 });
@@ -250,7 +251,7 @@ pub(super) fn layout_column_abspos(
                 formatting_context::measure_column_containing_block(
                     run,
                     entry.containing_block(),
-                    containing_block_input.clone(),
+                    (*block.input).clone(),
                 )
             });
             cells.set_content_block_size(measured.content_block_size);
