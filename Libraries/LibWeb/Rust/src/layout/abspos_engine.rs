@@ -567,13 +567,14 @@ impl AbsposEngine<'_> {
         }
     }
 
-    fn position_option_scroll_offset(&self, positioned_box: Node, paint_anchor: Option<Node>) -> FfiCssPixelPoint {
-        let Some(scrollport) = self.position_option_scrollport else {
-            return FfiCssPixelPoint::default();
-        };
-        if let Some(paint_anchor) = paint_anchor {
-            return self.anchor_scroll_offset_in_scrollport(paint_anchor, scrollport);
-        }
+    fn position_option_anchor_scroll_offset(&self, paint_anchor: Node) -> FfiCssPixelPoint {
+        self.position_option_scrollport
+            .map_or_else(FfiCssPixelPoint::default, |scrollport| {
+                self.anchor_scroll_offset_in_scrollport(paint_anchor, scrollport)
+            })
+    }
+
+    fn scrollport_offset(&self, positioned_box: Node, scrollport: Node) -> FfiCssPixelPoint {
         if self.facts(positioned_box).is_fixed_position() && self.facts(scrollport).is_viewport() {
             return FfiCssPixelPoint::default();
         }
@@ -1067,7 +1068,7 @@ impl AbsposEngine<'_> {
             anchor_box,
             containing_block_geometry,
             entry_coordinate_space_box,
-            self.position_option_scroll_offset(positioned_box, Some(anchor_box)),
+            self.position_option_anchor_scroll_offset(anchor_box),
         );
         // NB: The containing block rect is relative to the containing block's content box, while anchor_rect() is
         //     relative to its padding box.
@@ -1171,7 +1172,7 @@ impl AbsposEngine<'_> {
             anchor_box,
             containing_block_geometry,
             entry_coordinate_space_box,
-            self.position_option_scroll_offset(positioned_box, Some(anchor_box)),
+            self.position_option_anchor_scroll_offset(anchor_box),
         );
 
         // anchor_rect() is padding-box-relative, while containing_block_info.rect is content-box-relative. Normalize
@@ -1584,14 +1585,16 @@ unsafe extern "C" fn resolve_anchor_non_math_function(context: *mut c_void, shel
     {
         // SAFETY: The state pointer is live for this synchronous resolver.
         let default_anchor_box = unsafe { (*context.resolution_state).default_anchor_box };
-        let paint_anchor = engine
-            .anchor_reference_compensates_for_scroll(anchor_box, default_anchor_box)
-            .then_some(default_anchor_box);
+        let offset = if engine.anchor_reference_compensates_for_scroll(anchor_box, default_anchor_box) {
+            engine.position_option_anchor_scroll_offset(default_anchor_box)
+        } else {
+            FfiCssPixelPoint::default()
+        };
         let rect = engine.anchor_rect(
             anchor_box,
             &context.containing_block_geometry,
             context.entry_coordinate_space_box,
-            engine.position_option_scroll_offset(context.positioned_box, paint_anchor),
+            offset,
         );
         // SAFETY: As above.
         let resolved = match unsafe { &*shell.cast::<StyleValueData>() } {
@@ -2986,7 +2989,7 @@ impl<'pass> AbsposEngine<'pass> {
                     ..*engine
                 };
                 inputs = trial.pending_child_layout_inputs(&mut trial_child).0;
-                let offset = trial.position_option_scroll_offset(child_box, Some(default_scroll_shift.anchor));
+                let offset = trial.position_option_anchor_scroll_offset(default_scroll_shift.anchor);
                 // Keep the trial's size and alignment while leaving its visual translation to paint.
                 inputs.containing_block_info.rect.offset.inline_offset += offset.x;
                 inputs.containing_block_info.rect.offset.block_offset += offset.y;
@@ -3237,7 +3240,7 @@ impl<'pass> AbsposEngine<'pass> {
     ) -> bool {
         let node = child.child_box;
         let mut child = *child;
-        let (mut inputs, _) = self.pending_child_layout_inputs(&mut child);
+        let (mut inputs, default_scroll_shift) = self.pending_child_layout_inputs(&mut child);
         inputs.position_option = Some(choice);
         let inputs = std::sync::Arc::new(inputs);
         // 3. Let el rect be the size and position of abspos's margin box, and cb rect be the size and position of
@@ -3272,11 +3275,29 @@ impl<'pass> AbsposEngine<'pass> {
             margin_box_size.block_size,
         );
         let containing_block = inputs.containing_block_info.rect;
+        let scrollport_offset = self
+            .position_option_scrollport
+            .filter(|_| !inputs.containing_block_info.is_position_area)
+            .map_or_else(FfiCssPixelPoint::default, |scrollport| {
+                self.scrollport_offset(node, scrollport)
+            });
+        let (compensates_inline, compensates_block) = if self.pass.frame.is_transposed() {
+            (
+                default_scroll_shift.compensates_for_vertical_scroll,
+                default_scroll_shift.compensates_for_horizontal_scroll,
+            )
+        } else {
+            (
+                default_scroll_shift.compensates_for_horizontal_scroll,
+                default_scroll_shift.compensates_for_vertical_scroll,
+            )
+        };
         let axis_is_contained = |start: style_values::InsetValue<'_>,
                                  end: style_values::InsetValue<'_>,
                                  containing_block_size: CssPixels,
                                  margin_box_start: CssPixels,
-                                 margin_box_size: CssPixels| {
+                                 margin_box_size: CssPixels,
+                                 scroll_offset: CssPixels| {
             let (start_inset, end_inset) =
                 inset_modified_containing_block_insets(start, end, containing_block_size, None);
             let inset_modified_start = start_inset;
@@ -3286,7 +3307,14 @@ impl<'pass> AbsposEngine<'pass> {
                 return false;
             }
             // 5. If el rect is not fully contained within cb rect, continue.
-            margin_box_start >= inset_modified_start && margin_box_start + margin_box_size <= inset_modified_end
+            let margin_box_end = margin_box_start + margin_box_size;
+            // Uncompensated insets scroll together with the box. Test their resting fit, then the translated box
+            // against the visible scrollport, without changing the size of its inset-modified containing block.
+            margin_box_start >= inset_modified_start
+                && margin_box_end <= inset_modified_end
+                && (scroll_offset == CssPixels::default()
+                    || (margin_box_start - scroll_offset >= CssPixels::default()
+                        && margin_box_end - scroll_offset <= containing_block_size))
         };
         let margin_box_start = |mode: abspos_inputs::AbsposAxisMode,
                                 static_offset: CssPixels,
@@ -3306,6 +3334,11 @@ impl<'pass> AbsposEngine<'pass> {
                 used_insets.left,
             ),
             margin_box_size.inline_size,
+            if compensates_inline {
+                CssPixels::default()
+            } else {
+                scrollport_offset.x
+            },
         ) && axis_is_contained(
             style.inset_top(),
             style.inset_bottom(),
@@ -3317,6 +3350,11 @@ impl<'pass> AbsposEngine<'pass> {
                 used_insets.top,
             ),
             margin_box_size.block_size,
+            if compensates_block {
+                CssPixels::default()
+            } else {
+                scrollport_offset.y
+            },
         )
     }
 
