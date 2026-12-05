@@ -1,0 +1,46 @@
+<!doctype html>
+<script src="../include.js"></script>
+<script>
+    promiseTest(async () => {
+        const server = httpTestServer();
+        const scope = `/stored-import-csp-${uniqueID()}/`;
+        const headers = { "Content-Type": "text/javascript", "Cache-Control": "no-store" };
+        const dependency = await server.createEcho("GET", scope + "dependency.js", {
+            status: 200,
+            headers,
+            body: "self.imports = (self.imports ?? 0) + 1;",
+        });
+        const worker = await server.createEcho("GET", scope + "worker.js", {
+            status: 200,
+            headers: { ...headers, "Content-Security-Policy-Report-Only": "script-src 'none'" },
+            body: `
+                const dependency = ${JSON.stringify(dependency)};
+                function importWithViolation() {
+                    return new Promise(resolve => {
+                        self.addEventListener("securitypolicyviolation", event => {
+                            resolve(event.disposition + ", " + event.effectiveDirective + ", correct URL: " +
+                                (event.blockedURI === dependency));
+                        }, { once: true });
+                        importScripts(dependency);
+                    });
+                }
+                self.oninstall = event => event.waitUntil(importWithViolation());
+                self.onmessage = event => event.waitUntil(importWithViolation().then(violation => {
+                    event.ports[0].postMessage(violation + ", executions: " + self.imports);
+                }));
+            `,
+        });
+        const registration = await navigator.serviceWorker.register(worker);
+        try {
+            await waitForCondition(() => registration.active?.state === "activated");
+            const { port1, port2 } = new MessageChannel();
+            const reply = new Promise(resolve => port1.onmessage = event => resolve(event.data));
+            registration.active.postMessage(null, [port2]);
+            println("Stored import violation: " + await Promise.race([reply, timeout(3000).then(() => "missing")]));
+            const count = await fetch(server.recordedRequestCountURL(dependency));
+            println("Dependency network requests: " + await count.json());
+        } finally {
+            await registration.unregister();
+        }
+    });
+</script>

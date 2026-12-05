@@ -651,13 +651,8 @@ WebIDL::ExceptionOr<GC::Ref<ClassicScript>> fetch_a_classic_worker_imported_scri
         return !!holder->response;
     });
     if (!holder->response) {
-        if (perform_fetch) {
-            // AD-HOC: The event loop is spun rather than paused, since a perform the fetch hook may queue tasks on it.
-            event_loop.spin_until(response_is_not_null);
-        } else {
-            auto pause_handle = event_loop.pause(EventLoop::UpdateTheRendering::No);
-            Platform::EventLoopPlugin::the().spin_until(response_is_not_null);
-        }
+        auto pause_handle = event_loop.pause(EventLoop::UpdateTheRendering::No);
+        Platform::EventLoopPlugin::the().spin_until(response_is_not_null);
     }
     auto response = holder->response;
     auto body_bytes = move(holder->body_bytes);

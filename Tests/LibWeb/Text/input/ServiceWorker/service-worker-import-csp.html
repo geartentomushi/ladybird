@@ -1,0 +1,86 @@
+<!doctype html>
+<script src="../include.js"></script>
+<script>
+    promiseTest(async () => {
+        const server = httpTestServer();
+        const scope = `/service-worker-import-csp-${uniqueID()}/`;
+        const scriptHeaders = { "Content-Type": "text/javascript", "Cache-Control": "no-store" };
+        const dependency = new URL(await server.createEcho("GET", scope + "dependency.js", {
+            status: 200,
+            headers: { ...scriptHeaders, "Access-Control-Allow-Origin": "*" },
+            body: "self.loadedUnexpectedImport = true;",
+        }));
+        dependency.hostname = "127.0.0.1";
+        const classic = await server.createEcho("GET", scope + "classic.js", {
+            status: 200,
+            headers: { ...scriptHeaders, "Content-Security-Policy": "script-src 'self'" },
+            body: `
+                let result;
+                try {
+                    importScripts(${JSON.stringify(dependency.href)});
+                    result = "import was allowed";
+                } catch (error) {
+                    result = error.name;
+                }
+                const violation = new Promise(resolve => self.addEventListener("securitypolicyviolation", resolve, { once: true }));
+                self.onmessage = event => event.waitUntil(violation.then(e => {
+                    event.ports[0].postMessage(result + ", " + e.effectiveDirective + ", correct URL: " +
+                        (e.blockedURI === ${JSON.stringify(dependency.href)}));
+                }));
+            `,
+        });
+        const module = await server.createEcho("GET", scope + "module.js", {
+            status: 200,
+            headers: scriptHeaders,
+            body: `import ${JSON.stringify(dependency.href)};`,
+        });
+        const page = await server.createEcho("GET", scope + "page.html", {
+            status: 200,
+            headers: { "Content-Type": "text/html", "Content-Security-Policy": "worker-src 'self'" },
+            body: `<!doctype html><script>
+                (async () => {
+                    const workers = navigator.serviceWorker;
+                    const violation = new Promise(resolve => addEventListener("securitypolicyviolation", resolve, { once: true }));
+                    try {
+                        const registration = await workers.register(${JSON.stringify(module)}, { type: "module", scope: "./module/" });
+                        await registration.unregister();
+                        parent.postMessage("module import was allowed", "*");
+                    } catch (error) {
+                        const e = await violation;
+                        parent.postMessage("module: " + error.name + ", " + e.effectiveDirective + ", correct URL: " +
+                            (e.blockedURI === ${JSON.stringify(dependency.href)}), "*");
+                    }
+
+                    const registration = await workers.register(${JSON.stringify(classic)}, { scope: "./classic/" });
+                    try {
+                        const { port1, port2 } = new MessageChannel();
+                        const reply = new Promise(resolve => port1.onmessage = event => resolve(event.data));
+                        const worker = registration.installing ?? registration.waiting ?? registration.active;
+                        worker.postMessage(null, [port2]);
+                        parent.postMessage("classic: " + await reply, "*");
+                    } finally {
+                        await registration.unregister();
+                    }
+                })().catch(error => parent.postMessage(String(error), "*"));
+            <\/script>`,
+        });
+        const frame = document.createElement("iframe");
+        const results = [];
+        await new Promise(resolve => {
+            const onMessage = event => {
+                if (event.source !== frame.contentWindow)
+                    return;
+                results.push(event.data);
+                if (results.length === 2) {
+                    removeEventListener("message", onMessage);
+                    resolve();
+                }
+            };
+            addEventListener("message", onMessage);
+            frame.src = page;
+            document.body.append(frame);
+        });
+        frame.remove();
+        results.forEach(println);
+    });
+</script>

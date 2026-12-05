@@ -4,14 +4,18 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
+#include <LibFetch/Fetch/Fetching/Checks.h>
+#include <LibFetch/Fetch/Fetching/EngineFetching.h>
 #include <LibFetch/Fetch/Infrastructure/HTTP/MIME.h>
 #include <LibGC/Heap.h>
 #include <LibJS/Runtime/Array.h>
 #include <LibWeb/Bindings/WrapperWorld.h>
+#include <LibWeb/ContentSecurityPolicy/BlockingAlgorithms.h>
 #include <LibWeb/CookieStore/CookieStore.h>
 #include <LibWeb/DOM/AbortSignal.h>
 #include <LibWeb/DOM/EventTarget.h>
 #include <LibWeb/Fetch/BodyInit.h>
+#include <LibWeb/Fetch/Fetching/ClientContextSnapshots.h>
 #include <LibWeb/Fetch/Fetching/Fetching.h>
 #include <LibWeb/Fetch/Headers.h>
 #include <LibWeb/Fetch/Infrastructure/FetchAlgorithms.h>
@@ -210,6 +214,44 @@ void ServiceWorkerGlobalScope::fetch_script(NonnullRefPtr<Fetch::Infrastructure:
         auto response = Fetch::Infrastructure::Response::create();
         response->set_url_list(resource.response_urls);
         response->set_header_list(HTTP::HeaderList::create(resource.headers));
+        response->set_request_includes_credentials(!resource.opaque);
+        if (allow_install_time_fetch) {
+            request->set_client(HTML::relevant_settings_object(*this).address());
+            Fetch::Fetching::populate_request_from_client(*request, Fetch::Fetching::resolve_fetch_client(*request));
+            auto is_allowed = [&] {
+                auto report_violation = ContentSecurityPolicy::violation_reporter_for_request(realm, request);
+                if (!response->url().has_value() || !Fetch::Fetching::upgrade_and_check_request_security(*request, report_violation))
+                    return false;
+
+                // An HSTS upgrade is stored as the first response URL, not a redirect.
+                if (request->current_url().scheme() == "http"sv) {
+                    auto upgraded_url = request->current_url();
+                    upgraded_url.set_scheme("https"sv);
+                    if (upgraded_url == resource.response_urls.first())
+                        request->current_url() = move(upgraded_url);
+                }
+
+                // Replay the stored redirect chain under the worker's policy without fetching it again.
+                for (size_t i = 1; i < resource.response_urls.size(); ++i) {
+                    request->url_list().append(resource.response_urls[i]);
+                    request->set_redirect_count(i);
+                    if (!Fetch::Fetching::upgrade_and_check_request_security(*request, report_violation))
+                        return false;
+                }
+                if (request->current_url() != *response->url())
+                    return false;
+
+                auto const& embedder_policy = request->policy_container().get<NonnullRefPtr<HTML::PolicyContainer const>>()->embedder_policy;
+                if (resource.opaque && Fetch::Fetching::cross_origin_resource_policy_check(request->origin().get<URL::Origin>(), embedder_policy, *response) == Fetch::Infrastructure::RequestOrResponseBlocking::Blocked)
+                    return false;
+
+                return Fetch::Fetching::check_response_security(*request, *response, report_violation);
+            };
+            if (!is_allowed()) {
+                on_response->function()(Fetch::Infrastructure::ResponseView::network_error("Stored service worker import was blocked"_string), Empty {});
+                return;
+            }
+        }
         if (resource.opaque)
             response = Fetch::Infrastructure::OpaqueFilteredResponse::create(move(response));
         on_response->function()(Fetch::Infrastructure::ResponseView::create(response, nullptr),
@@ -226,7 +268,8 @@ void ServiceWorkerGlobalScope::fetch_script(NonnullRefPtr<Fetch::Infrastructure:
     request->set_bypass_http_memory_cache();
     if (m_registration->update_via_cache() == Bindings::ServiceWorkerUpdateViaCache::None || m_force_bypass_cache || m_registration->is_stale())
         request->set_cache_mode(HTTP::CacheMode::NoCache);
-    Fetch::Infrastructure::FetchAlgorithms::Input algorithms { Fetch::Engine::BodyIntent::ConsumeForCallback };
+    // Only classic importScripts() can fetch a missing resource, and its HTML event loop is paused.
+    Fetch::Infrastructure::FetchAlgorithms::Input algorithms { Fetch::Engine::BodyIntent::SyncAccumulate };
     algorithms.process_response_consume_body = GC::create_function(heap(), GC::captures(*this, request->url(), on_response), [](auto& scope, auto& request_url, auto& on_response, GC::Ref<Fetch::Infrastructure::ResponseView> response, Fetch::Infrastructure::FetchAlgorithms::BodyBytes body) {
         auto unfiltered = response->unsafe_response();
         auto mime_type = Fetch::Infrastructure::extract_mime_type(unfiltered->header_list());

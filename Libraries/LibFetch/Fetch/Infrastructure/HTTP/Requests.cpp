@@ -286,6 +286,7 @@ NonnullRefPtr<Request> Request::clone() const
     new_request->set_unsafe_request(m_unsafe_request);
     new_request->set_client(m_client);
     new_request->set_client_snapshot(m_client_snapshot);
+    new_request->set_report_csp_violations(m_report_csp_violations);
     new_request->set_remote_client_navigation(m_remote_client_navigation);
     new_request->set_child_navigable_navigation(m_child_navigable_navigation);
     new_request->set_observed_navigation(m_observed_navigation);

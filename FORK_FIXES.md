@@ -59,6 +59,11 @@ Status tags:
 
 ## Service Workers
 
+### [PR #158](https://github.com/geartentomushi/ladybird/pull/158) — Enforce Content Security Policy on service worker imports *(Active)*
+- **Issue**: A service worker could load a module import the registering page prohibited, and a blocked classic import could fire its violation event before the worker could handle it.
+- **Why it existed**: The module update used the worker's response policy in place of the registering page's policy, and synchronous classic imports let other worker tasks run while waiting. Stored imports also skipped the worker's policy checks.
+- **Fix**: Apply both policies during module updates, check stored imports against the worker's policy, and keep classic imports synchronous so violation events arrive after the call returns.
+
 ### [PR #11](https://github.com/geartentomushi/ladybird/pull/11) — Run service workers through `install` and `activate` *(Active)*
 - **Issue**: Registering a service worker stopped before executing the worker script's `install` and `activate` lifecycle events.
 - **Why it existed**: Service worker registration created metadata without running the worker script or firing `ExtendableEvent` lifecycle transitions.
