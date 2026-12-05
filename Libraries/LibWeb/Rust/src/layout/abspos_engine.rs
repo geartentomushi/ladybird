@@ -548,12 +548,13 @@ impl AbsposEngine<'_> {
         entry_coordinate_space_box: Node,
         scroll_offset: FfiCssPixelPoint,
     ) -> CssPixelRect {
-        let (rect, coordinate_space_box) = self
+        let candidate = self
             .fragments
             .and_then(|fragments| fragments.find_anchor_candidate(anchor_box))
             .expect("an accepted anchor is placed in the draining subtree and propagated here");
+        let rect = candidate.border_box_rect;
         let fold_into_entry_space =
-            self.translation_between_payload_resting_spaces(coordinate_space_box, entry_coordinate_space_box);
+            self.translation_between_payload_resting_spaces(candidate.coordinate_space_box, entry_coordinate_space_box);
         CssPixelRect {
             x: rect.x + fold_into_entry_space.x - entry_containing_block_geometry.content_origin_in_entry_space.x
                 + entry_containing_block_geometry.padding_left
@@ -600,11 +601,15 @@ impl AbsposEngine<'_> {
         }
         if let Some(offsets) = self.position_option_scroll_offsets {
             let adjustment = crate::painting::visual_context::refresh::anchor_scroll_adjustment(
-                &arena.paintable_rows(),
-                &arena.paint_state().visual_context,
+                arena,
                 offsets,
                 anchor,
                 scrollport,
+                |node| {
+                    self.fragments
+                        .and_then(|fragments| fragments.find_anchor_candidate(node))
+                        .map(|candidate| candidate.default_scroll_shift)
+                },
             );
             offset.x -= adjustment.x;
             offset.y -= adjustment.y;

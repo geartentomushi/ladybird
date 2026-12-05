@@ -7,6 +7,7 @@
 use super::reconcile::BoxNodeWriter;
 use super::scroll_state::NO_SCROLL_STATE_SLOT;
 use super::*;
+use crate::layout::abspos_inputs::DefaultScrollShift;
 use crate::layout::node_data::{NodeFlag, NodeSlotId};
 use crate::painting::paintable_data::*;
 use crate::painting::paintable_geometry;
@@ -108,17 +109,16 @@ impl PaintableVisualContextAssignment {
 // The scroll-like nodes that move content of the space of `index`, nearest first. A committed index
 // can name a node an earlier box of this pass retired; the walk stops there, so such a box
 // contributes no scroll shift instead of a stale lookup.
-fn scroll_like_nodes_up_to_viewport(
-    sink: &impl VisualContextNodeSink,
+pub(super) fn scroll_like_nodes_up_to_viewport<'tree>(
+    node_at: impl Fn(SpatialNodeIndex) -> Option<&'tree SpatialNode>,
     index: SpatialNodeIndex,
 ) -> Vec<SpatialNodeIndex> {
     let mut scroll_like_nodes = Vec::new();
     let mut current = index;
     while current != VISUAL_VIEWPORT_NODE_INDEX {
-        let node = sink.spatial_node_at(current);
-        if !node.data.is_live() {
+        let Some(node) = node_at(current).filter(|node| node.data.is_live()) else {
             break;
-        }
+        };
         if node.data.is_scroll_like() {
             scroll_like_nodes.push(current);
         }
@@ -150,29 +150,53 @@ fn append_anchor_scroll_shift_nodes<Arena: PaintableRowsRead, Sink: VisualContex
             resolver.spatial_node_index(node)
         }
     };
-    let mut box_node = layout_node;
+    let shifts = anchor_scroll_shifts(
+        layout_node,
+        |node| {
+            let anchor = if node == layout_node {
+                first_anchor_node
+            } else {
+                resolver.default_scroll_shift_anchor(node)
+            };
+            if !env.layout_arena.paintable_row_is_populated(node)
+                || !env.layout_arena.paintable_row_is_populated(anchor)
+            {
+                return None;
+            }
+            let flags = env.layout_arena.node_flags_if_live(node);
+            Some(DefaultScrollShift {
+                anchor,
+                compensates_for_horizontal_scroll: flags & NodeFlag::CompensatesForHorizontalScroll as u32 != 0,
+                compensates_for_vertical_scroll: flags & NodeFlag::CompensatesForVerticalScroll as u32 != 0,
+            })
+        },
+        |node| scroll_like_nodes_up_to_viewport(|index| Some(sink.spatial_node_at(index)), spatial_node_index(node)),
+    );
+    for shift in shifts {
+        own_state = sink.append_spatial_node_under(own_state, SpatialData::AnchorScrollShift(shift));
+    }
+    own_state
+}
+
+pub(super) fn anchor_scroll_shifts(
+    mut box_node: NodeSlotId,
+    mut shift_of: impl FnMut(NodeSlotId) -> Option<DefaultScrollShift>,
+    mut scroll_chain_of: impl FnMut(NodeSlotId) -> Vec<SpatialNodeIndex>,
+) -> Vec<AnchorScrollShift> {
+    let mut shifts = Vec::new();
     let mut compensate_horizontal_scroll = true;
     let mut compensate_vertical_scroll = true;
     let mut visited: Vec<NodeSlotId> = Vec::new();
     const MAX_ANCHOR_CHAIN_DEPTH: usize = 32;
-    let mut anchor_node = first_anchor_node;
     while !box_node.is_invalid() && !visited.contains(&box_node) && visited.len() < MAX_ANCHOR_CHAIN_DEPTH {
-        if anchor_node.is_invalid() {
+        let Some(shift) = shift_of(box_node).filter(|shift| !shift.anchor.is_invalid()) else {
             break;
-        }
-        if !env.layout_arena.paintable_row_is_populated(box_node)
-            || !env.layout_arena.paintable_row_is_populated(anchor_node)
-        {
-            break;
-        }
+        };
         visited.push(box_node);
-        let box_flags = env.layout_arena.node_flags_if_live(box_node);
-        compensate_horizontal_scroll =
-            compensate_horizontal_scroll && box_flags & NodeFlag::CompensatesForHorizontalScroll as u32 != 0;
-        compensate_vertical_scroll =
-            compensate_vertical_scroll && box_flags & NodeFlag::CompensatesForVerticalScroll as u32 != 0;
-        let anchor_scroll_chain = scroll_like_nodes_up_to_viewport(sink, spatial_node_index(anchor_node));
-        let base_scroll_chain = scroll_like_nodes_up_to_viewport(sink, spatial_node_index(box_node));
+        compensate_horizontal_scroll &= shift.compensates_for_horizontal_scroll;
+        compensate_vertical_scroll &= shift.compensates_for_vertical_scroll;
+        let anchor_scroll_chain = scroll_chain_of(shift.anchor);
+        let base_scroll_chain = scroll_chain_of(box_node);
         let shared_scroll_node = base_scroll_chain
             .iter()
             .copied()
@@ -185,31 +209,24 @@ fn append_anchor_scroll_shift_nodes<Arena: PaintableRowsRead, Sink: VisualContex
                 .collect::<Vec<_>>()
         };
         for scroll_node_index in below_shared_scroll_node(&anchor_scroll_chain) {
-            own_state = sink.append_spatial_node_under(
-                own_state,
-                SpatialData::AnchorScrollShift(AnchorScrollShift {
-                    scroll_node_index,
-                    negate: false,
-                    compensate_horizontal_scroll,
-                    compensate_vertical_scroll,
-                }),
-            );
+            shifts.push(AnchorScrollShift {
+                scroll_node_index,
+                negate: false,
+                compensate_horizontal_scroll,
+                compensate_vertical_scroll,
+            });
         }
         for scroll_node_index in below_shared_scroll_node(&base_scroll_chain) {
-            own_state = sink.append_spatial_node_under(
-                own_state,
-                SpatialData::AnchorScrollShift(AnchorScrollShift {
-                    scroll_node_index,
-                    negate: true,
-                    compensate_horizontal_scroll,
-                    compensate_vertical_scroll,
-                }),
-            );
+            shifts.push(AnchorScrollShift {
+                scroll_node_index,
+                negate: true,
+                compensate_horizontal_scroll,
+                compensate_vertical_scroll,
+            });
         }
-        box_node = anchor_node;
-        anchor_node = resolver.default_scroll_shift_anchor(anchor_node);
+        box_node = shift.anchor;
     }
-    own_state
+    shifts
 }
 
 // Positioned descendants skip intermediate overflow clips. Share the new clip when their spatial and

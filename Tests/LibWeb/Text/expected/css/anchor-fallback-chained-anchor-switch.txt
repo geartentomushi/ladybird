@@ -1,0 +1,2 @@
+upstream: 60; downstream: 5; no fallback: 5
+upstream: 80; downstream: 25; no fallback: 25
