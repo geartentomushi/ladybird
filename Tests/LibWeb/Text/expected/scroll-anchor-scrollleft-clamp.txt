@@ -1,0 +1,2 @@
+Horizontal offset: 0
+Anchored vertical offset: 225

@@ -1,0 +1,2 @@
+Horizontal offset while hidden: 100
+Restored offsets: 100, 200

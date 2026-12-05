@@ -32,8 +32,10 @@ use crate::layout::node_facts::ReplacedContentFacts;
 use crate::layout::tree_mutation::HostCalls;
 use crate::painting::paint_read::{GeometryRead, PaintRead};
 use crate::painting::record::change_ticks::RowPaintChange;
+use crate::painting::scroll_anchor::{AnchorSnapshot, Scroller};
 use crate::render_state::DocumentHost;
 use crate::stage::MainThread;
+use std::collections::BTreeMap;
 use std::ffi::c_void;
 use std::hash::Hash;
 use std::ops::{Deref, DerefMut};
@@ -1346,6 +1348,9 @@ pub(crate) struct LayoutNodeArena {
     position_options_in_use: CowMap<NodeSlotId, super::abspos_inputs::PositionOptionChoice>,
     /// https://drafts.csswg.org/css-anchor-position-1/#last-successful-position-option
     last_successful_position_options: CowMap<NodeSlotId, super::abspos_inputs::PositionOptionChoice>,
+    pub(crate) scroll_anchor_style_changes: CowSet<StyleNodeID>,
+    pub(crate) scroll_anchor_out_of_flow_changes: CowSet<StyleNodeID>,
+    pub(crate) pending_scroll_anchors: BTreeMap<Scroller, AnchorSnapshot>,
     /// The style record and custom property environment of the element containing the letter, as each
     /// `::first-letter` box's style was last derived from them.
     first_letter_parent_styles: CowMap<NodeSlotId, (u64, u64)>,
@@ -1532,6 +1537,9 @@ impl LayoutNodeArena {
             child_list_changes_await_build: false,
             position_options_in_use: (Default::default()),
             last_successful_position_options: (Default::default()),
+            scroll_anchor_style_changes: Default::default(),
+            scroll_anchor_out_of_flow_changes: Default::default(),
+            pending_scroll_anchors: BTreeMap::new(),
             first_letter_parent_styles: Default::default(),
             first_letter_styles_derived: std::sync::Arc::default(),
             inline_boxes_lifted_out_of: Default::default(),
@@ -2549,6 +2557,14 @@ impl LayoutNodeArena {
         offset.unwrap_or_default()
     }
 
+    pub(crate) fn scrolled_element_rows(&self) -> impl Iterator<Item = NodeSlotId> + '_ {
+        self.style_node_tables
+            .element_scroll_offsets
+            .keys()
+            .map(|&element| self.bound_row(element))
+            .filter(|row| !row.is_invalid())
+    }
+
     /// Sets the row's `HasScrollOffset` flag from what it is scrolled to, as a row is stamped,
     /// bound or unbound, and as the offset it holds changes. The viewport's row is measured eagerly
     /// anyway, so it never carries the flag.
@@ -2768,6 +2784,9 @@ impl LayoutNodeArena {
     ) {
         let keeps_layout_inputs = match previous_payloads {
             Some(previous) => {
+                if let (Some(previous), Some(new), Some(node)) = (previous, payloads, self.dom_node_style_node(slot)) {
+                    self.note_scroll_anchor_style_change(node, previous, new);
+                }
                 self.forget_last_successful_position_option_after_fallback_sensitive_change(slot, previous, payloads);
                 self.style_move_keeps_layout_inputs(slot, previous, payloads)
             }
@@ -2780,6 +2799,20 @@ impl LayoutNodeArena {
         self.enroll_node_for_svg_paint_resources_sync(slot);
         if !keeps_layout_inputs {
             self.invalidate_fragments_and_intrinsic_sizes_of_self_and_ancestors(slot);
+        }
+    }
+
+    fn note_scroll_anchor_style_change(&mut self, node: StyleNodeID, old: LayoutStyleRef, new: LayoutStyleRef) {
+        if old == new {
+            return;
+        }
+        // SAFETY: The caller holds both style records alive for the comparison.
+        let (old, new) = unsafe { (old.view(), new.view()) };
+        if crate::painting::scroll_anchor::is_suppression_style_change(old, new) {
+            self.scroll_anchor_style_changes.insert(node);
+        }
+        if old.is_absolutely_positioned() != new.is_absolutely_positioned() {
+            self.scroll_anchor_out_of_flow_changes.insert(node);
         }
     }
 

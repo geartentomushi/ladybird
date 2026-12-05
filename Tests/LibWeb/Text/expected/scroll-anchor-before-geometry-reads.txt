@@ -1,0 +1,3 @@
+Range top unchanged: true
+elementFromPoint hits anchor: true
+elementsFromPoint hits anchor: true

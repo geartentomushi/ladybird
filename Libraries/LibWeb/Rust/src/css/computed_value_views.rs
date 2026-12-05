@@ -965,7 +965,7 @@ impl<'a> ComputedValuesView<'a> {
     }
 
     #[inline]
-    fn sizing(self) -> &'a SizingValues {
+    pub(crate) fn sizing(self) -> &'a SizingValues {
         self.native_group(group_index::SIZING)
     }
 
@@ -1128,6 +1128,11 @@ impl<'a> ComputedValuesView<'a> {
     #[inline]
     pub(crate) fn overflow_y(self) -> u8 {
         self.bit(StyleBitField::OverflowY)
+    }
+
+    #[inline]
+    pub(crate) fn overflow_anchor(self) -> u8 {
+        self.bit(StyleBitField::OverflowAnchor)
     }
 
     #[inline]

@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<style>
+    #scroller { height: 200px; width: 200px; overflow: auto; }
+    #spacer { height: 150px; }
+    #tail { height: 2000px; width: 500px; }
+</style>
+<script src="include.js"></script>
+<div id="scroller"><div id="spacer"></div><div>Anchor</div><div id="tail"></div></div>
+<script>
+    test(() => {
+        scroller.scrollTo(50, 150);
+        spacer.style.height = "225px";
+        tail.style.width = "100px";
+        const left = scroller.scrollLeft;
+        const top = scroller.scrollTop;
+        println(`Horizontal offset: ${left}`);
+        println(`Anchored vertical offset: ${top}`);
+    });
+</script>

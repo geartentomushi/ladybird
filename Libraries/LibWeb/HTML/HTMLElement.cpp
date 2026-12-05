@@ -1026,6 +1026,13 @@ int HTMLElement::offset_top() const
             return 0;
     }
 
+    if (Painting::has_sticky_positioned_inclusive_ancestor(*layout_node)) {
+        const_cast<DOM::Document&>(document()).flush_scroll_anchor_adjustments();
+        layout_node = principal_layout_node(read);
+        if (!layout_node || !Painting::has_committed_box(*layout_node))
+            return 0;
+    }
+
     // INTEROP: The result is rounded to the nearest integer rather than truncated, as browsers do.
     CSSPixels top_border_edge_of_element = Painting::absolute_border_box_rect(*layout_node).y() + sticky_offset_of(*layout_node).y();
 

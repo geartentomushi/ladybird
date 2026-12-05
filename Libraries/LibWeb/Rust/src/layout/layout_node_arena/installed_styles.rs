@@ -170,6 +170,21 @@ impl LayoutNodeArena {
             if first.pseudo_kind != u8::MAX {
                 continue;
             }
+            if first.old_style_record != first.new_style_record {
+                let (old, new) = self.with_style_engine(|engine| {
+                    (
+                        engine
+                            .style_record_payloads(first.old_style_record)
+                            .map(LayoutStyleRef::of_groups),
+                        engine
+                            .style_record_payloads(first.new_style_record)
+                            .map(LayoutStyleRef::of_groups),
+                    )
+                });
+                if let (Some(old), Some(new)) = (old, new) {
+                    self.note_scroll_anchor_style_change(node, old, new);
+                }
+            }
             match element_install(node) {
                 ElementInstall::Boxes => {}
                 ElementInstall::Rebuild(root) => {
