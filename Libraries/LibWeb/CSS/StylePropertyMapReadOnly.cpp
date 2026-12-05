@@ -188,7 +188,7 @@ static RefPtr<StyleValue const> get_style_value(Source& source, PropertyNameAndI
                     //          resolved value.
                     if (property_id == PropertyID::LetterSpacing && value->is_length() && value->as_length().raw_value() == 0)
                         return KeywordStyleValue::create(Keyword::Normal);
-                    return unscaled_by_zoom(property_id, value.release_nonnull(), computed_values->effective_zoom());
+                    return unscaled_by_zoom_for_cssom(property_id, value.release_nonnull(), computed_values->effective_zoom(), element, *computed_values);
                 };
                 return value_for_property(value_for_property, property.id());
             }

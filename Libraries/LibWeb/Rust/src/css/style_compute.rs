@@ -2806,6 +2806,7 @@ pub(crate) struct ParentSnapshot<'a> {
     stored_animated_overlay: Option<&'a AnimatedOverlay>,
     font_metrics_depend_on_viewport_metrics: bool,
     pub(crate) uses_svg_user_units: bool,
+    pub(crate) has_svg_css_box: bool,
     highlight_colors_authored: bool,
     highlight_color_is_current_color: bool,
 }
@@ -2824,6 +2825,7 @@ impl<'a> ParentSnapshot<'a> {
             stored_animated_overlay,
             font_metrics_depend_on_viewport_metrics,
             uses_svg_user_units: false,
+            has_svg_css_box: false,
             highlight_colors_authored: longhands.dependency_flags() & HIGHLIGHT_COLORS_AUTHORED != 0,
             highlight_color_is_current_color: longhands.dependency_flags() & HIGHLIGHT_COLOR_IS_CURRENT_COLOR != 0,
         }
@@ -2874,6 +2876,7 @@ pub(crate) fn parent_snapshot_of_view<'a>(
         stored_animated_overlay: view.animated_overlay,
         font_metrics_depend_on_viewport_metrics: view.dependency_flags & (1 << 1) != 0,
         uses_svg_user_units: false,
+        has_svg_css_box: false,
         highlight_colors_authored: view.dependency_flags & HIGHLIGHT_COLORS_AUTHORED != 0,
         highlight_color_is_current_color: view.dependency_flags & HIGHLIGHT_COLOR_IS_CURRENT_COLOR != 0,
     }
@@ -3160,6 +3163,41 @@ pub(crate) fn used_zoom(value: Option<&StyleValueData>) -> f64 {
         Some(StyleValueData::Number { value }) if *value > 0.0 => *value,
         _ => 1.0,
     }
+}
+
+pub(crate) fn zoom_applies_to_property_lengths(property: u16, is_svg: bool, has_svg_css_box: bool) -> bool {
+    use crate::css::property_metadata::property_id as prop;
+
+    !is_svg
+        || (has_svg_css_box
+            && matches!(
+                property,
+                prop::WIDTH
+                    | prop::HEIGHT
+                    | prop::MIN_WIDTH
+                    | prop::MAX_WIDTH
+                    | prop::MIN_HEIGHT
+                    | prop::MAX_HEIGHT
+                    | prop::BORDER_TOP_WIDTH
+                    | prop::BORDER_RIGHT_WIDTH
+                    | prop::BORDER_BOTTOM_WIDTH
+                    | prop::BORDER_LEFT_WIDTH
+                    | prop::MARGIN_TOP
+                    | prop::MARGIN_RIGHT
+                    | prop::MARGIN_BOTTOM
+                    | prop::MARGIN_LEFT
+                    | prop::PADDING_TOP
+                    | prop::PADDING_RIGHT
+                    | prop::PADDING_BOTTOM
+                    | prop::PADDING_LEFT
+                    | prop::TRANSFORM
+                    | prop::TRANSFORM_ORIGIN
+                    | prop::PERSPECTIVE_ORIGIN
+                    | prop::TOP
+                    | prop::RIGHT
+                    | prop::BOTTOM
+                    | prop::LEFT
+            ))
 }
 
 /// https://drafts.csswg.org/css-viewport/#effective-zoom
@@ -3516,26 +3554,11 @@ pub(crate) unsafe fn drive_property_computation(
             cascaded_property_id = store.property_with_higher_priority(property_id, counterpart_property_id);
         }
 
-        zoom.applies_to_lengths = !environment.box_type_input.is_svg_element
-            || (environment.box_type_input.has_svg_css_box
-                && matches!(
-                    inherited_property_id,
-                    prop::WIDTH
-                        | prop::HEIGHT
-                        | prop::MIN_WIDTH
-                        | prop::MAX_WIDTH
-                        | prop::MIN_HEIGHT
-                        | prop::MAX_HEIGHT
-                        | prop::BORDER_TOP_WIDTH
-                        | prop::BORDER_RIGHT_WIDTH
-                        | prop::BORDER_BOTTOM_WIDTH
-                        | prop::BORDER_LEFT_WIDTH
-                        | prop::PADDING_TOP
-                        | prop::PADDING_RIGHT
-                        | prop::PADDING_BOTTOM
-                        | prop::PADDING_LEFT
-                        | prop::TRANSFORM
-                ));
+        zoom.applies_to_lengths = zoom_applies_to_property_lengths(
+            inherited_property_id,
+            box_type_input.is_svg_element,
+            box_type_input.has_svg_css_box,
+        );
 
         let mut value: Option<&RetainedStyleValueData> = None;
         let mut source_slot = -1;
@@ -3668,19 +3691,25 @@ pub(crate) unsafe fn drive_property_computation(
         // NB: The lengths an element inherits are zoomed by its parent's effective zoom, so an element with a zoom of
         //     its own computes them again, zoomed by its own zoom. The lengths of an initial value are zoomed by the
         //     element's effective zoom as they compute. A drive that resolves no lengths has nothing to zoom.
-        let inherited_font_metric_scale = if matches!(inherited_property_id, prop::FONT_SIZE | prop::LINE_HEIGHT)
-            && inherit_fetch_attempted
-            && !use_initial
-        {
-            font_zoom_at_boundary
-        } else {
-            1.0
-        };
+        let inherited_length_scale = snapshot
+            .filter(|_| inherit_fetch_attempted && !use_initial && !highlight_inherits)
+            .map_or(1.0, |parent| {
+                let parent_applies_zoom = zoom_applies_to_property_lengths(
+                    inherited_property_id,
+                    parent.uses_svg_user_units,
+                    parent.has_svg_css_box,
+                );
+                match (parent_applies_zoom, zoom.applies_to_lengths) {
+                    (true, false) => zoom.parent_effective_zoom.recip(),
+                    (false, true) => zoom.parent_effective_zoom,
+                    _ => 1.0,
+                }
+            });
         let zooms_value = length_resolution_context.is_some()
             && if use_initial {
                 zoom.length_effective_zoom() != 1.0
             } else {
-                zoom.length_zoom() * inherited_font_metric_scale != 1.0 && inherit_fetch_attempted
+                zoom.length_zoom() * inherited_length_scale != 1.0 && inherit_fetch_attempted
             };
         let requires_computation = property_requires_computation_level(property_id) >= required_level || zooms_value;
 
@@ -3696,7 +3725,7 @@ pub(crate) unsafe fn drive_property_computation(
             Some(context)
                 if !zoom.is_identity()
                     || font_scale != 1.0
-                    || inherited_font_metric_scale != 1.0
+                    || inherited_length_scale != 1.0
                     || (!zoom.applies_to_lengths && svg_viewport_unit_bases.is_some())
                     || computed_writing_mode.is_some_and(|writing_mode| {
                         context.subject_inline_axis_is_horizontal != (writing_mode == writing_mode::HORIZONTAL_TB)
@@ -3720,7 +3749,7 @@ pub(crate) unsafe fn drive_property_computation(
                     zoomed_length_resolution_context.font_metrics =
                         scale_font_metrics(zoomed_length_resolution_context.font_metrics, font_scale);
                 }
-                zoomed_length_resolution_context.zoom *= inherited_font_metric_scale;
+                zoomed_length_resolution_context.zoom *= inherited_length_scale;
                 if let Some(writing_mode) = computed_writing_mode {
                     zoomed_length_resolution_context.subject_inline_axis_is_horizontal =
                         writing_mode == writing_mode::HORIZONTAL_TB;
@@ -6666,9 +6695,11 @@ pub(crate) struct AnimationKeyframeLonghands {
 /// cascaded together before its selected properties are evaluated. A custom
 /// property's value is the one `custom_property_values` holds at its index.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn compute_animation_keyframe_longhands(
+fn compute_animation_keyframe_longhands(
     underlying_longhands: crate::css::style::ViewLonghands<'_>,
     style_engine: &crate::css::style::StyleEngine,
+    target: crate::css::style::tree::StyleNodeID,
+    pseudo: Option<u8>,
     inheritance_parent_record: Option<&std::sync::Arc<crate::css::style::pipeline::Record>>,
     properties: &[crate::css::animation::ResolvedAnimationProperty],
     environment: &FfiStyleComputationEnvironment,
@@ -6688,6 +6719,14 @@ pub(crate) fn compute_animation_keyframe_longhands(
         };
     }
     let parent_snapshot = inheritance_parent_record.map(keyframe_parent_snapshot_of_record);
+    use crate::css::style::bridge::element_adjustment_fact as fact;
+    let target_facts = style_engine.element_adjustment_facts(target);
+    let parent_facts = style_engine
+        .inheritance_parent(target)
+        .map_or(0, |parent| style_engine.element_adjustment_facts(parent));
+    let parent_zoom = parent_snapshot
+        .as_ref()
+        .map_or(1.0, |parent| f64::from(parent.longhands.effective_zoom()));
     let mut longhands_by_keyframe = std::collections::BTreeMap::<usize, Vec<usize>>::new();
     for (index, property) in properties.iter().enumerate() {
         if property.custom_name_id != 0 {
@@ -6745,7 +6784,7 @@ pub(crate) fn compute_animation_keyframe_longhands(
             use crate::css::animation::FfiAnimationSpecifiedValueSource;
 
             let property = &properties[index];
-            let value = match property.value_source {
+            let mut value = match property.value_source {
                 FfiAnimationSpecifiedValueSource::Value => property.value.clone(),
                 FfiAnimationSpecifiedValueSource::Initial => initial_value_handle(property.source_longhand_id).clone(),
                 FfiAnimationSpecifiedValueSource::Underlying => underlying_longhands
@@ -6761,6 +6800,28 @@ pub(crate) fn compute_animation_keyframe_longhands(
             if property.is_transition {
                 values[index] = Some(value);
                 continue;
+            }
+            // The animation driver takes unzoomed declarations and computes zoomed endpoints
+            // for interpolation and export. Inherited CSS-box lengths are already zoomed.
+            let id = property.physical_property_id;
+            let scales_lengths = |facts| {
+                zoom_applies_to_property_lengths(
+                    id,
+                    facts & fact::IS_SVG_ELEMENT != 0,
+                    facts & (fact::IS_SVG_CONTAINER | fact::FORCE_POSITION_STATIC) == fact::IS_SVG_CONTAINER,
+                )
+            };
+            if pseudo.is_none()
+                && !matches!(id, property_id::FONT_SIZE | property_id::LINE_HEIGHT)
+                && !scales_lengths(target_facts)
+                && scales_lengths(parent_facts)
+                && matches!(property.value_source, FfiAnimationSpecifiedValueSource::Inherited)
+            {
+                let unscaled = crate::css::style_value::rust_style_value_unscaled_by_zoom(value.data(), parent_zoom);
+                if !unscaled.is_null() {
+                    // SAFETY: The helper retained the unscaled value for the caller.
+                    value = unsafe { RetainedStyleValueData::from_retained_pointer(unscaled) };
+                }
             }
             let style_sheet_resource_context =
                 if matches!(property.value_source, FfiAnimationSpecifiedValueSource::Value) {
@@ -7316,6 +7377,8 @@ pub unsafe extern "C" fn rust_compute_css_keyframe_values(
         compute_animation_keyframe_longhands(
             sample.longhands,
             engine,
+            node,
+            sample.pseudo(),
             sample.inheritance_parent_record.as_ref(),
             &resolved.properties,
             &environment,
@@ -7929,6 +7992,8 @@ fn finish_animation_sample(
     let computed_keyframes = compute_animation_keyframe_longhands(
         input.longhands,
         engine,
+        node,
+        input.pseudo(),
         input.inheritance_parent_record.as_ref(),
         &resolved.properties,
         &environment,

@@ -1297,6 +1297,21 @@ enum ElementConstructionFact : u32 {
     ContentVisibilityForceLayout = 1 << 14,
 };
 
+bool svg_element_has_css_layout_box(DOM::Element const& element)
+{
+    if (element.namespace_uri() != Namespace::SVG || element.local_name() != "svg"sv)
+        return false;
+    for (auto ancestor = element.parent_element(); ancestor; ancestor = ancestor->parent_element()) {
+        if (ancestor->namespace_uri() != Namespace::SVG)
+            continue;
+        if (ancestor->local_name() == "foreignObject"sv)
+            break;
+        if (ancestor->local_name() == "svg"sv)
+            return false;
+    }
+    return true;
+}
+
 static ElementOpenFacts element_open_facts(DOM::Element const& element)
 {
     bool is_html_element = element.namespace_uri() == Namespace::HTML;
@@ -1352,15 +1367,7 @@ static u32 open_box_type_adjustment_facts(DOM::Element const& element, ElementOp
     }
 
     if (has_flag(open_facts, ElementOpenFacts::SvgRoot)) {
-        bool is_outermost_svg_element = true;
-        for (auto ancestor = element.parent_element(); ancestor; ancestor = ancestor->parent_element()) {
-            if (ancestor->namespace_uri() == Namespace::SVG && ancestor->local_name() == "foreignObject"sv)
-                break;
-            if (ancestor->namespace_uri() == Namespace::SVG && ancestor->local_name() == "svg"sv) {
-                is_outermost_svg_element = false;
-                break;
-            }
-        }
+        bool is_outermost_svg_element = svg_element_has_css_layout_box(element);
         set(!is_outermost_svg_element, ElementStyleAdjustmentFact::ForcePositionStatic);
 
         // https://drafts.csswg.org/css-display-3/#unbox-svg
