@@ -1,0 +1,62 @@
+<!doctype html>
+<script src="../include.js"></script>
+<script>
+    promiseTest(async () => {
+        const server = httpTestServer();
+        const scope = `/service-worker-cancelled-client-${uniqueID()}/`;
+        const workerURL = await server.createEcho("GET", `${scope}worker.js`, {
+            status: 200, headers: { "Content-Type": "text/javascript" },
+            body: `
+                let resultingId;
+                let resolveNavigation;
+                let initialId;
+                self.addEventListener("fetch", event => {
+                    if (event.request.mode !== "navigate")
+                        return;
+                    resultingId = event.resultingClientId;
+                    event.respondWith(new Promise(resolve => resolveNavigation = resolve));
+                });
+                self.addEventListener("message", event => event.waitUntil((async () => {
+                    if (event.data === "initial")
+                        initialId = event.source.id;
+                    if (event.data === "release")
+                        resolveNavigation(new Response("<!doctype html>", { headers: { "Content-Type": "text/html" } }));
+                    const initial = initialId && await clients.get(initialId);
+                    event.source.postMessage({
+                        initial: initial instanceof WindowClient && initial.url === "about:blank",
+                        reserved: Boolean(resultingId) && resultingId !== initialId,
+                        reservedMissing: Boolean(resultingId) && (await clients.get(resultingId)) === undefined,
+                    });
+                })()));
+            `,
+        });
+        const registration = await navigator.serviceWorker.register(workerURL);
+        await waitForCondition(() => registration.active?.state === "activated");
+        const frame = document.createElement("iframe");
+        document.body.append(frame);
+        const child = frame.contentWindow;
+        const container = child.navigator.serviceWorker;
+        const send = (recipient, message, container) => {
+            const reply = new Promise(resolve => container.onmessage = event => resolve(event.data));
+            recipient.postMessage(message);
+            return reply;
+        };
+        const childRegistration = await container.getRegistration(workerURL);
+        const initial = await send(childRegistration.active, "initial", container);
+        println(`initial client was addressable: ${initial.initial}`);
+        const query = message => send(registration.active, message, navigator.serviceWorker);
+        frame.src = new URL("frame.html", workerURL).href;
+        let pending;
+        do {
+            pending = await query("lookup");
+        } while (!pending.reserved);
+        println(`reserved client did not resolve during navigation: ${pending.reservedMissing}`);
+        child.stop();
+        await query("release");
+        const cancelled = await query("lookup");
+        println(`initial client remained addressable: ${cancelled.initial}`);
+        println(`reserved client did not resolve after cancellation: ${cancelled.reservedMissing}`);
+        frame.remove();
+        await registration.unregister();
+    });
+</script>
