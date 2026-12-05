@@ -699,6 +699,11 @@ Status tags:
 - **Why it existed**: LibWeb did not expose the continuation part of the Prioritized Task Scheduling API.
 - **Fix**: Added prioritized, abortable continuations and propagated scheduling state through promise callbacks and microtasks.
 
+### PR #TBD — Preserve scheduler task priority across rendering *(Active)*
+- **Issue**: A rendering opportunity could cause a lower-priority scheduler task to run ahead of a higher-priority posted task or continuation.
+- **Why it existed**: When rendering blocked the highest-priority scheduler task, selection fell back to a lower-priority task in front of rendering.
+- **Fix**: Run the intervening rendering task first when it can run, so the scheduler tasks can then run in priority order.
+
 ### Honor the `Clear-Site-Data` response header *(Active; [PR #127](https://github.com/geartentomushi/ladybird/pull/127))*
 - **Issue**: Sites could not use a response header to reset stored data, and service workers could continue controlling pages after a site requested a reset.
 - **Why it existed**: Ladybird did not process `Clear-Site-Data` on network responses.
