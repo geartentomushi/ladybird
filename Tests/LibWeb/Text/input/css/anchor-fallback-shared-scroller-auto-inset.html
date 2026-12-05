@@ -13,11 +13,29 @@
         position-try-fallbacks: --below;
     }
     @position-try --below { top: anchor(top); bottom: anchor(--missing top); }
+    #stretch-scroller { position: relative; width: 200px; height: 200px; overflow: auto; scrollbar-width: none; }
+    #stretch-anchor { anchor-name: --stretch-target; height: 20px; margin-top: 100px; }
+    #stretch-popup {
+        position: absolute;
+        position-anchor: --stretch-target;
+        height: stretch;
+        top: anchor(--missing top);
+        bottom: anchor(top);
+        left: 0;
+        width: 30px;
+        position-try-fallbacks: --fixed-size;
+    }
+    @position-try --fixed-size { top: 140px; bottom: auto; height: 40px; }
 </style>
 <div id="scroller">
     <div id="anchor"></div>
     <div style="height: 400px"></div>
     <div id="popup"></div>
+</div>
+<div id="stretch-scroller">
+    <div id="stretch-anchor"></div>
+    <div style="height: 400px"></div>
+    <div id="stretch-popup"></div>
 </div>
 <script>
     asyncTest(async done => {
@@ -29,6 +47,14 @@
         await animationFrame();
         println(`scrolled anchor top: ${top(anchor)}`);
         println(`popup switches to the fitting option: ${top(popup)}`);
+        const stretchScroller = document.getElementById("stretch-scroller");
+        const stretchPopup = document.getElementById("stretch-popup");
+        const stretchTop = () => stretchPopup.getBoundingClientRect().top - stretchScroller.getBoundingClientRect().top;
+        println(`initial stretched popup: top ${stretchTop()}, height ${stretchPopup.offsetHeight}`);
+        stretchScroller.scrollTop = 40;
+        await animationFrame();
+        await animationFrame();
+        println(`stretched popup switches when clipped: top ${stretchTop()}, height ${stretchPopup.offsetHeight}`);
         done();
     });
 </script>
