@@ -590,7 +590,7 @@ Status tags:
 - **Why it existed**: The parser accepted only explicit sides.
 - **Fix**: Accept `auto` by itself and preserve it in computed style. Used placement still depends on emphasis mark rendering.
 
-### Support `text-emphasis` and `text-emphasis-color` in CSSOM *(Active; PR pending)*
+### Support `text-emphasis` and `text-emphasis-color` in CSSOM *(Active; [PR #164](https://github.com/geartentomushi/ladybird/pull/164))*
 - **Issue**: Authors could not set or query emphasis color or use the shorthand for mark style and color.
 - **Why it existed**: Ladybird did not register the color longhand or expand the shorthand.
 - **Fix**: Parse and inherit the color, let the shorthand set both longhands, and resolve the color in computed-style queries. This does not paint marks.
