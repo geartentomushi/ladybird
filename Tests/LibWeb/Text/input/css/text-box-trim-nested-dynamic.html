@@ -30,6 +30,21 @@
         const trimmed = orthogonalText.offsetHeight;
         orthogonal.style.width = "110px";
         println(`orthogonal: ${untrimmed}, ${trimmed}, ${orthogonalText.offsetHeight}`);
+
+        const chain = document.createElement("div");
+        chain.style.textBoxEdge = "cap alphabetic";
+        let inner = chain;
+        for (let i = 0; i < 128; ++i)
+            inner = inner.appendChild(document.createElement("div"));
+        inner.textContent = "A";
+        document.body.append(chain);
+        const initial = inner.offsetHeight;
+        chain.style.textBoxTrim = "trim-both";
+        const inherited = inner.offsetHeight;
+        chain.firstElementChild.style.paddingTop = "1px";
+        const blocked = inner.offsetHeight;
+        chain.firstElementChild.style.paddingTop = "0";
+        println(`deep: ${initial}, ${inherited}, ${blocked}, ${inner.offsetHeight}`);
         done();
     });
 </script>

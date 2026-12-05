@@ -27,6 +27,8 @@ pub(crate) struct LayoutScratch {
     /// The chunks and grapheme segmenters of the text rows the passes laid out.
     text_memos: super::rendered_text::TextMemos,
     prepared_inline_content_memos: super::prepared_inline_content::PreparedInlineContentMemos,
+    /// Effective trim on each edge in the physical frame, valid only for the current stage's styles and box tree.
+    pub(super) text_box_trim_memo: std::sync::Mutex<inline_formatting_context::TextBoxTrimMemo>,
     fragment_builder_scratch: fragment_tree::FragmentBuilderScratch,
 }
 
@@ -233,6 +235,7 @@ impl LayoutScratch {
 
     /// Brings the run memos up to date with what the arena's writes since the last call did to their boxes.
     pub(super) fn apply_memo_invalidations(&mut self, arena: &mut LayoutNodeArena) {
+        self.text_box_trim_memo.get_mut().unwrap().clear();
         let slot_count = arena.slot_capacity();
         self.intrinsic_size_caches.cover_slots(slot_count);
         self.text_memos.cover_text_states(arena.text_state_capacity());

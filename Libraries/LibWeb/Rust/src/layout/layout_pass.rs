@@ -313,6 +313,13 @@ impl<'arena> LayoutPass<'arena> {
         self.scratch.fragment_builder_scratch()
     }
 
+    pub(super) fn text_box_trim_memo(
+        &self,
+    ) -> Option<std::sync::MutexGuard<'arena, super::inline_formatting_context::TextBoxTrimMemo>> {
+        (self.frame.is_physical() && !self.lays_out_with_position_option())
+            .then(|| self.scratch.text_box_trim_memo.lock().unwrap())
+    }
+
     /// The layouts of in-flow blocks, kept for the passes after the one that laid them out, unless this pass view is
     /// inside a run whose result is discarded.
     pub(crate) fn in_flow_block_cache_store(

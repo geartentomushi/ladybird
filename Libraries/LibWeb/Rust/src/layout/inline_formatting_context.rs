@@ -1726,6 +1726,8 @@ pub(crate) struct TextBoxTrimSides {
     pub(crate) end: bool,
 }
 
+pub(super) type TextBoxTrimMemo = crate::fast_hash::FastMap<(Node, bool), bool>;
+
 impl TextBoxTrimSides {
     pub(crate) fn of_block_container(pass: &LayoutPass<'_>, block_container: Node) -> Self {
         // FIXME: Trim the lines of vertical writing modes too.
@@ -1734,15 +1736,21 @@ impl TextBoxTrimSides {
         {
             return Self::default();
         }
+        let mut memo = pass.text_box_trim_memo();
         Self {
-            start: text_box_trim_reaches_lines_of(pass, block_container, true),
-            end: text_box_trim_reaches_lines_of(pass, block_container, false),
+            start: text_box_trim_reaches_lines_of(pass, block_container, true, memo.as_deref_mut()),
+            end: text_box_trim_reaches_lines_of(pass, block_container, false, memo.as_deref_mut()),
         }
     }
 }
 
 // https://drafts.csswg.org/css-inline-3/#text-box-trim
-fn text_box_trim_reaches_lines_of(pass: &LayoutPass<'_>, block_container: Node, at_start: bool) -> bool {
+fn text_box_trim_reaches_lines_of(
+    pass: &LayoutPass<'_>,
+    block_container: Node,
+    at_start: bool,
+    memo: Option<&mut TextBoxTrimMemo>,
+) -> bool {
     use crate::css::css_enums::text_box_trim;
 
     let trims_side = if at_start {
@@ -1751,11 +1759,18 @@ fn text_box_trim_reaches_lines_of(pass: &LayoutPass<'_>, block_container: Node, 
         text_box_trim::TRIM_END
     };
     let mut node = block_container;
-    loop {
+    let mut visited = smallvec::SmallVec::<[Node; 8]>::new();
+    let reaches = 'ancestors: loop {
+        if let Some(memo) = memo.as_deref() {
+            if let Some(&reaches) = memo.get(&(node, at_start)) {
+                break reaches;
+            }
+            visited.push(node);
+        }
         let style = StyleValues::for_node(pass, node);
         let trim = style.text_box_trim();
         if trim == text_box_trim::TRIM_BOTH || trim == trims_side {
-            return true;
+            break true;
         }
         // "If there is no such line, or if there is intervening non-zero padding or borders, there is no effect."
         // NB: A percentage counts as non-zero padding.
@@ -1768,21 +1783,21 @@ fn text_box_trim_reaches_lines_of(pass: &LayoutPass<'_>, block_container: Node, 
             || padding.contains_percentage()
             || padding.to_px(CssPixels::default()) != CssPixels::default()
         {
-            return false;
+            break false;
         }
         // NB: An inline-level block container's lines are inside its parent's line, not its parent's first or last.
         let facts = NodeFacts::new(pass, node);
         if !facts.is_in_flow() || !facts.display().is_block_outside() {
-            return false;
+            break false;
         }
         let parent = pass.parent(node);
         if parent.is_invalid() {
-            return false;
+            break false;
         }
         // NB: Like ::first-line, text-box-trim does not propagate through flex, grid, or table formatting contexts.
         let parent_display = NodeFacts::new(pass, parent).display();
         if !parent_display.is_flow_inside() && !parent_display.is_flow_root_inside() {
-            return false;
+            break false;
         }
         let toward_edge = |node| {
             if at_start {
@@ -1795,12 +1810,16 @@ fn text_box_trim_reaches_lines_of(pass: &LayoutPass<'_>, block_container: Node, 
         while !sibling.is_invalid() {
             let facts = NodeFacts::new(pass, sibling);
             if !facts.is_text_node() && !facts.is_list_item_marker_box() && facts.is_in_flow() {
-                return false;
+                break 'ancestors false;
             }
             sibling = toward_edge(sibling);
         }
         node = parent;
+    };
+    if let Some(memo) = memo {
+        memo.extend(visited.into_iter().map(|node| ((node, at_start), reaches)));
     }
+    reaches
 }
 
 /// What an inline formatting context resolved of an inline box on entering it.
