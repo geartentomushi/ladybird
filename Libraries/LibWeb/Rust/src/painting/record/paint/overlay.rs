@@ -17,9 +17,45 @@ use crate::painting::force_dark::ForceDarkRole;
 use crate::painting::record::PaintRecorder;
 use libgfx_rust::{Color, FloatPoint, IntRect, LineStyle, ShouldAntiAlias, WindingRule};
 
+pub(super) fn paint_classic_scrollbar_tracks<O: Observer>(recorder: &mut PaintRecorder<'_, O>, paintable: NodeSlotId) {
+    if crate::painting::paintable_geometry::committed_scrollbar_gutters(recorder.source, paintable)
+        == Default::default()
+        || (recorder.source.node_kind_if_live(paintable) == Some(NodeKind::Viewport)
+            && !recorder.inputs.uncaptured.paint_viewport_scrollbars)
+    {
+        return;
+    }
+    let chrome_geometry = ChromeGeometry::for_recording(recorder.source, recorder.inputs);
+    let horizontal = chrome_geometry.absolute_scrollbar_rect(paintable, ScrollDirection::Horizontal, true);
+    let vertical = chrome_geometry.absolute_scrollbar_rect(paintable, ScrollDirection::Vertical, true);
+    let corner = horizontal.zip(vertical).map(|(horizontal, vertical)| {
+        crate::css::css_pixels::CssPixelRect::new(vertical.x, horizontal.y, vertical.width, horizontal.height)
+    });
+    let track_color = scrollbar_colors_for_paint(
+        recorder.source,
+        paintable,
+        recorder.inputs.uncaptured.root_background_source,
+        recorder
+            .inputs
+            .uncaptured
+            .canvas_color
+            .blend(recorder.inputs.uncaptured.background_color),
+    )
+    .track;
+    for rect in [horizontal, vertical, corner].into_iter().flatten() {
+        recorder.recorder.fill_rect(
+            recorder.converter.rounded_device_rect(rect),
+            track_color,
+            ForceDarkRole::Background,
+        );
+    }
+}
+
 pub(crate) fn paint_overlay<O: Observer>(recorder: &mut PaintRecorder<'_, O>, paintable: NodeSlotId) {
     let is_viewport = recorder.source.node_kind_if_live(paintable) == Some(NodeKind::Viewport);
     let own_scroll_node_index = recorder.data(paintable).own_scroll_node_index;
+    let gutters = crate::painting::paintable_geometry::committed_scrollbar_gutters(recorder.source, paintable);
+    let has_gutters = gutters != Default::default();
     if !is_viewport
         && own_scroll_node_index == VISUAL_VIEWPORT_NODE_INDEX
         && !recorder.hit_test_facts(paintable).has_resizer
@@ -65,7 +101,7 @@ pub(crate) fn paint_overlay<O: Observer>(recorder: &mut PaintRecorder<'_, O>, pa
                 scrollbar.thumb_travel_to_scroll_ratio.to_double(),
                 colors.thumb,
                 colors.thumb_outline,
-                colors.track,
+                if has_gutters { Color::TRANSPARENT } else { colors.track },
                 direction == ScrollDirection::Vertical,
                 ForceDarkRole::Background,
             );

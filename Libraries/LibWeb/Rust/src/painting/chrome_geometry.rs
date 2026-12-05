@@ -339,9 +339,6 @@ impl<'a, Arena: PaintRead> ChromeGeometry<'a, Arena> {
             return None;
         }
         let axes = self.wheel_scrollable_axes(slot);
-        if !axes.along(direction) {
-            return None;
-        }
         let style = self.arena.node_style_if_live(slot)?;
         if style.misc_interaction().scrollbar_width == css_enums::scrollbar_width::NONE {
             return None;
@@ -360,16 +357,25 @@ impl<'a, Arena: PaintRead> ChromeGeometry<'a, Arena> {
         let gutters = paintable_geometry::committed_scrollbar_gutters(self.arena, slot);
         let frame = crate::layout::geometry::Frame::of(style.writing_mode());
         let rtl = style.direction() == css_enums::direction::RTL;
-        if match direction {
+        let has_reserved_gutter = match direction {
             ScrollDirection::Horizontal => gutters.top != zero || gutters.bottom != zero,
             ScrollDirection::Vertical => gutters.left != zero || gutters.right != zero,
-        } {
+        };
+        let forced = match direction {
+            ScrollDirection::Horizontal => style.overflow_x() == css_enums::overflow::SCROLL,
+            ScrollDirection::Vertical => style.overflow_y() == css_enums::overflow::SCROLL,
+        };
+        if !axes.along(direction) && !(has_reserved_gutter && forced) {
+            return None;
+        }
+        if has_reserved_gutter {
             match direction {
                 ScrollDirection::Horizontal => {
                     rect.x += gutters.left;
-                    rect.width -= gutters.left + gutters.right;
+                    rect.width = (rect.width - gutters.left - gutters.right).max(zero);
                     let on_top =
                         gutters.top != zero && (gutters.bottom == zero || frame.horizontal_axis_is_reversed() != rtl);
+                    let rect_thickness = rect_thickness.min(if on_top { gutters.top } else { gutters.bottom });
                     if !on_top {
                         rect.y = rect.bottom() - rect_thickness;
                     }
@@ -377,7 +383,8 @@ impl<'a, Arena: PaintRead> ChromeGeometry<'a, Arena> {
                 }
                 ScrollDirection::Vertical => {
                     rect.y += gutters.top;
-                    rect.height -= gutters.top + gutters.bottom;
+                    rect.height = (rect.height - gutters.top - gutters.bottom).max(zero);
+                    let rect_thickness = rect_thickness.min(if mirrored { gutters.left } else { gutters.right });
                     if !mirrored {
                         rect.x = rect.right() - rect_thickness;
                     }
@@ -565,6 +572,19 @@ pub(crate) fn scrollbar_colors_for_paint(
             thumb,
             thumb_outline: thumb.lightened(1.2),
             track: Color(colors.track_color),
+        };
+    }
+
+    let gutters = paintable_geometry::committed_scrollbar_gutters(arena, slot);
+    if gutters != Default::default() {
+        let dark = color_style.inherited_ui().color_scheme == crate::css::color_resolution::PREFERRED_COLOR_SCHEME_DARK;
+        let gray = if dark { 42 } else { 240 };
+        let thumb = if dark { 151 } else { 113 };
+        let thumb = Color::from_rgb(thumb, thumb, thumb);
+        return ScrollbarColors {
+            thumb,
+            thumb_outline: thumb,
+            track: Color::from_rgb(gray, gray, gray),
         };
     }
 

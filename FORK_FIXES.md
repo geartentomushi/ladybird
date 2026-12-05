@@ -178,6 +178,7 @@ Status tags:
 - **Issue**: Classic-scrollbar WPTs expected room for scrollbars, but Ladybird used overlay layout in every run.
 - **Why it existed**: Overlay scrollbars do not take layout space, even with `scrollbar-gutter: stable`.
 - **Fix**: Opt WPT into classic scrollbar layout and reserve element gutters for forced scrollbars, actual overflow, and stable gutters. Normal browsing still defaults to overlay layout.
+- **WPT note**: Four Scroll Snap Events scrollbar-drag subtests previously returned early without testing the event API. Classic layout reaches the unsupported event-handler check before any drag; these are not scrollbar-drag regressions. Chrome stable passes all four, and Firefox stable fails all four at the same API check.
 
 ### [PR #171](https://github.com/geartentomushi/ladybird/pull/171) — Capture the whole viewport in WebDriver screenshots *(Active)*
 - **Issue**: WebDriver screenshots cropped pages whose vertical root started inside the viewport, causing false mismatches in absolute-positioning reftests.

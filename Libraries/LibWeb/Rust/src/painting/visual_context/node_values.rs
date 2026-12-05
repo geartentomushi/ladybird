@@ -493,7 +493,25 @@ fn overflow_clip_edge_rect(
     layout_arena: &impl PaintRead,
     slot: NodeSlotId,
 ) -> CssPixelRect {
-    use crate::css::css_enums::background_box::{BORDER_BOX, CONTENT_BOX};
+    overflow_clip_edge(
+        style,
+        layout_arena.node_kind_if_live(slot),
+        |visual_box| match visual_box {
+            crate::css::css_enums::background_box::CONTENT_BOX => paintable_geometry::absolute_rect(layout_arena, slot),
+            crate::css::css_enums::background_box::BORDER_BOX => {
+                paintable_geometry::absolute_border_box_rect(layout_arena, slot)
+            }
+            _ => paintable_geometry::absolute_padding_box_rect(layout_arena, slot),
+        },
+    )
+}
+
+pub(crate) fn overflow_clip_edge(
+    style: ComputedValuesView<'_>,
+    kind: Option<crate::layout::node_data::NodeKind>,
+    box_rect: impl FnOnce(u8) -> CssPixelRect,
+) -> CssPixelRect {
+    use crate::css::css_enums::background_box::{CONTENT_BOX, PADDING_BOX};
     let overflow_clip_margin = &style.misc_layout().overflow_clip_margin;
     // https://drafts.csswg.org/css-overflow-4/#overflow-clip-margin
     // Values are defined as follows:
@@ -504,18 +522,13 @@ fn overflow_clip_edge_rect(
     let visual_box = if top_side.has_visual_box {
         top_side.visual_box
     } else {
-        let node_kind = layout_arena.node_kind_if_live(slot);
-        if node_kind.is_some_and(node_facts::kind_is_replaced_box) {
+        if kind.is_some_and(node_facts::kind_is_replaced_box) {
             CONTENT_BOX
         } else {
-            crate::css::css_enums::background_box::PADDING_BOX
+            PADDING_BOX
         }
     };
-    let overflow_clip_edge = match visual_box {
-        CONTENT_BOX => paintable_geometry::absolute_rect(layout_arena, slot),
-        BORDER_BOX => paintable_geometry::absolute_border_box_rect(layout_arena, slot),
-        _ => paintable_geometry::absolute_padding_box_rect(layout_arena, slot),
-    };
+    let overflow_clip_edge = box_rect(visual_box);
     // '<length [0,∞]>'
     // The specified offset dictates how much the overflow clip edge is expanded from the specified box edge
     // Negative values are invalid. Defaults to zero if omitted.
@@ -1159,7 +1172,7 @@ pub(crate) fn overflow_clips_both_axes(layout_arena: &impl PaintRead, slot: Node
 }
 
 /// The overflow-x and overflow-y values a box clips its content with, after paint containment.
-fn used_overflow(
+pub(crate) fn used_overflow(
     layout_arena: &impl PaintRead,
     slot: NodeSlotId,
     style: crate::css::computed_value_views::ComputedValuesView<'_>,

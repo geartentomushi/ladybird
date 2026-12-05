@@ -52,7 +52,30 @@ pub(super) fn classic_scrollbar_gutters(
     if overflow_inline == overflow::SCROLL || (overflow_inline == overflow::AUTO && auto_inline) {
         sides.bottom = thickness;
     }
-    sides.in_frame(frame, geometry::Frame::PHYSICAL)
+    let mut sides = sides.in_frame(frame, geometry::Frame::PHYSICAL);
+    let values = StyleValues::new(style);
+    let cap = |start: &mut CssPixels, end: &mut CssPixels, size: &ComputedSize, min: &ComputedSize| {
+        let zero = CssPixels::default();
+        if (*start == zero && *end == zero)
+            || !size.is_length_percentage()
+            || size.contains_percentage()
+            || !(min.is_auto() || (min.is_length_percentage() && !min.contains_percentage()))
+        {
+            return;
+        }
+        let min = if min.is_auto() { zero } else { min.to_px(zero) };
+        let available = size.to_px(zero).max(min).max(zero);
+        if *start != zero && *end != zero {
+            *start = (*start).min(available / 2);
+            *end = (*end).min(available / 2);
+        } else {
+            *start = (*start).min(available);
+            *end = (*end).min(available);
+        }
+    };
+    cap(&mut sides.left, &mut sides.right, values.width(), values.min_width());
+    cap(&mut sides.top, &mut sides.bottom, values.height(), values.min_height());
+    sides
 }
 
 /// A resolved px-or-auto inset produced by anchor resolution. It takes

@@ -18,6 +18,7 @@
 <div id="clip" class="scroller" style="overflow: clip"><div class="child"></div></div>
 <div id="abspos" class="scroller" dir="rtl"><div class="child" style="position: absolute; left: 0; top: 0"></div></div>
 <div id="empty" style="width: 100px; height: 0; overflow: auto"><div style="width: 200px"></div></div>
+<div id="zero" style="width: 0; height: 0; border: solid; border-width: 0 40px 40px 0; overflow: scroll"></div>
 <img id="replaced" class="scroller" style="overflow: scroll"
     src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'/%3E">
 <div style="position: relative">
@@ -49,6 +50,8 @@
         println("auto overflow: " + (document.getElementById("auto").clientWidth === 20
             && document.getElementById("shrink-to-fit").offsetWidth === 20 + gutter));
         println("empty scrollport: " + (document.getElementById("empty").offsetHeight === 0));
+        const zero = document.getElementById("zero");
+        println("zero-size forced scrollport: " + (zero.offsetWidth === 40 && zero.offsetHeight === 40));
         println("replaced element: " + (document.getElementById("replaced").clientWidth === 100));
     });
 </script>

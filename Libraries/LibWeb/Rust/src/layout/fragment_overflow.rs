@@ -536,33 +536,54 @@ pub(crate) fn scrollable_overflow_of<'link>(
         }
 
         // - The scrollable overflow areas of all of the above boxes (including zero-area boxes and accounting for
-        //   transforms as described above), provided they themselves have overflow: visible (i.e. do not themselves
-        //   trap the overflow) and that scrollable overflow is not already clipped (e.g. by the clip property or the
-        //   contain property).
-        // Scrollable overflow is already clipped by the contain property.
-        if child_style.is_some_and(|style| {
-            style_queries::has_layout_containment(arena, child_node, style)
-                || style_queries::has_paint_containment(arena, child_node, style)
-        }) {
+        //   transforms as described above). Visible overflow propagates as-is; clipped overflow is restricted to
+        //   its overflow clip edge. Scroll containers trap the overflow.
+        if child_style.is_some_and(|style| style_queries::has_layout_containment(arena, child_node, style)) {
             continue;
         }
-
-        let child_overflow_x = child_style.map_or(overflow::VISIBLE, |style| style.overflow_x());
-        let child_overflow_y = child_style.map_or(overflow::VISIBLE, |style| style.overflow_y());
-        if child_overflow_x == overflow::VISIBLE || child_overflow_y == overflow::VISIBLE {
-            let untransformed_child_scrollable_overflow = child
+        let (child_overflow_x, child_overflow_y) = child_style
+            .map_or((overflow::VISIBLE, overflow::VISIBLE), |style| {
+                node_values::used_overflow(arena, child_node, style)
+            });
+        let can_propagate = |overflow| matches!(overflow, overflow::VISIBLE | overflow::CLIP);
+        if can_propagate(child_overflow_x) || can_propagate(child_overflow_y) {
+            let mut untransformed_child_scrollable_overflow = child
                 .scrollable_overflow
                 .rect_relative_to_padding_box
                 .translated_by(contained.padding_box.location());
+            let clip_x = child_overflow_x == overflow::CLIP;
+            let clip_y = child_overflow_y == overflow::CLIP;
+            if let Some(style) = child_style {
+                if clip_x || clip_y {
+                    let clip =
+                        node_values::overflow_clip_edge(style, Some(child_row.kind()), |visual_box| match visual_box {
+                            crate::css::css_enums::background_box::CONTENT_BOX => contained.content_box,
+                            crate::css::css_enums::background_box::BORDER_BOX => contained.border_box,
+                            _ => contained.padding_box,
+                        });
+                    if clip_x {
+                        let left = untransformed_child_scrollable_overflow.left().max(clip.left());
+                        let right = untransformed_child_scrollable_overflow.right().min(clip.right());
+                        untransformed_child_scrollable_overflow.x = left;
+                        untransformed_child_scrollable_overflow.width = (right - left).max(CssPixels::default());
+                    }
+                    if clip_y {
+                        let top = untransformed_child_scrollable_overflow.top().max(clip.top());
+                        let bottom = untransformed_child_scrollable_overflow.bottom().min(clip.bottom());
+                        untransformed_child_scrollable_overflow.y = top;
+                        untransformed_child_scrollable_overflow.height = (bottom - top).max(CssPixels::default());
+                    }
+                }
+            }
             let mut child_scrollable_overflow = through_transform(untransformed_child_scrollable_overflow);
             if !child_is_absolutely_positioned {
                 child_scrollable_overflow = clip_in_flow(child_scrollable_overflow);
             }
             if !child_scrollable_overflow.is_empty() {
-                if child_overflow_x == overflow::VISIBLE {
+                if can_propagate(child_overflow_x) {
                     scrollable_overflow_rect.unite_horizontally(child_scrollable_overflow);
                 }
-                if child_overflow_y == overflow::VISIBLE {
+                if can_propagate(child_overflow_y) {
                     scrollable_overflow_rect.unite_vertically(child_scrollable_overflow);
                 }
             }
@@ -983,6 +1004,44 @@ mod tests {
                 .free_subtree(row)
                 .destroy_shells_and_invoke_callbacks(&main_thread);
         }
+    }
+
+    #[test]
+    fn child_overflow_clip_limits_propagation_only_on_the_clipped_axis() {
+        let mut arena = LayoutNodeArena::new();
+        let container_style = LayoutScratchStyle::over_defaults(|style| {
+            style.box_mut().display = FfiDisplay::block();
+            style.set_overflow(overflow::AUTO, overflow::AUTO);
+        });
+        // SAFETY: The container's style outlives the child's.
+        let child_style = LayoutScratchStyle::over(unsafe { container_style.style().view() }, |style| {
+            style.set_overflow(overflow::CLIP, overflow::VISIBLE);
+        });
+        let container = arena.allocate_for_test().slot;
+        let child = arena.allocate_for_test().slot;
+        for (node, style) in [(container, &container_style), (child, &child_style)] {
+            arena.write_shape(node).set_kind(NodeKind::BlockContainer);
+            arena.set_node_style(node, 0, Some(style.style()));
+        }
+        arena.insert_child(container, child, NodeSlotId::INVALID);
+        let px = CssPixels::from_integer;
+        let mut container_link = FragmentLink::for_test(container);
+        let fragment = std::sync::Arc::get_mut(&mut container_link.fragment).unwrap();
+        fragment.sides.content_size.width = px(100);
+        fragment.sides.content_size.height = px(100);
+        let mut child_link = FragmentLink::for_test(child);
+        let fragment = std::sync::Arc::get_mut(&mut child_link.fragment).unwrap();
+        fragment.sides.content_size.width = px(100);
+        fragment.sides.content_size.height = px(100);
+        fragment.scrollable_overflow.rect_relative_to_padding_box = CssPixelRect::new(px(0), px(0), px(150), px(150));
+        child_link.placement.containing_block = container;
+
+        let overflow = scrollable_overflow_of(&arena, &container_link.fragment, std::iter::once(&child_link));
+        assert_eq!(overflow.rect_relative_to_padding_box.right(), px(100));
+        assert_eq!(overflow.rect_relative_to_padding_box.bottom(), px(150));
+        arena
+            .free_subtree(container)
+            .destroy_shells_and_invoke_callbacks(&crate::stage::MainThread::for_test());
     }
 
     #[test]
