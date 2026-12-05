@@ -260,11 +260,12 @@ GC::Ref<Request> Request::create(NonnullRefPtr<Infrastructure::Request> request)
     return GC::Heap::the().allocate<Request>(request);
 }
 
-GC::Ref<Request> Request::create(NonnullRefPtr<Infrastructure::Request> request, Headers::Guard guard, GC::Ref<DOM::AbortSignal> signal)
+GC::Ref<Request> Request::create(NonnullRefPtr<Infrastructure::Request> request, Headers::Guard guard, GC::Ref<DOM::AbortSignal> signal, GC::Ptr<Infrastructure::Body> body)
 {
     // 1. Let requestObject be a new Request object with realm.
     // 2. Set requestObject’s request to request.
     auto request_object = create(request);
+    request_object->m_body = body;
 
     // 3. Set requestObject’s headers to a new Headers object with realm, whose headers list is request’s headers list and guard is guard.
     request_object->m_headers = Headers::create(request->header_list());
@@ -827,8 +828,7 @@ WebIDL::ExceptionOr<GC::Ref<Request>> Request::clone(JS::Realm& realm) const
     auto cloned_signal = TRY(DOM::AbortSignal::create_dependent_abort_signal({ { *m_signal } }));
 
     // 5. Let clonedRequestObject be the result of creating a Request object, given clonedRequest, this’s headers’s guard, clonedSignal and this’s relevant realm.
-    auto cloned_request_object = Request::create(cloned_request, m_headers->guard(), cloned_signal);
-    cloned_request_object->m_body = cloned_body;
+    auto cloned_request_object = Request::create(cloned_request, m_headers->guard(), cloned_signal, cloned_body);
 
     // 6. Return clonedRequestObject.
     return cloned_request_object;

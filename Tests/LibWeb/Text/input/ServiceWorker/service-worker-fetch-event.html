@@ -10,6 +10,7 @@
         const replacementPNG = "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAD0lEQVR4nGNgaGAAIQgFAA4OAgFhGn2EAAAAAElFTkSuQmCC";
 
         const workerScript = `
+            const postAbortChannel = new BroadcastChannel("${directory}");
             self.addEventListener("fetch", event => {
                 const url = new URL(event.request.url);
                 if (url.pathname.endsWith("/intercepted")) {
@@ -61,6 +62,31 @@
                         return fetch(source, { cache: "force-cache" });
                     })());
                 }
+                if (url.pathname.endsWith("/post-text"))
+                    event.respondWith(event.request.text().then(text => new Response(event.request.method + ": " + text)));
+                if (url.pathname.endsWith("/post-bytes"))
+                    event.respondWith(event.request.arrayBuffer().then(bytes => new Response(new Uint8Array(bytes).join(", "))));
+                if (url.pathname.endsWith("/post-form"))
+                    event.respondWith(event.request.formData().then(data => new Response(data.get("message"))));
+                if (url.pathname.endsWith("/post-forwarded"))
+                    event.respondWith(fetch(event.request));
+                if (event.request.method === "POST" && url.pathname.endsWith("/post-abort")) {
+                    event.respondWith((async () => {
+                        const signal = event.request.signal;
+                        const aborted = new Promise(resolve => signal.addEventListener("abort", resolve, { once: true }));
+                        postAbortChannel.postMessage("ready");
+                        await aborted;
+                        const result = await fetch(event.request).then(() => "resolved", error => error.name);
+                        postAbortChannel.postMessage([signal.aborted, result]);
+                        return new Response();
+                    })());
+                }
+                if (url.pathname.endsWith("/post-fallback")) {
+                    self.fallbackBody = event.request.text();
+                    event.waitUntil(self.fallbackBody);
+                }
+                if (url.pathname.endsWith("/fallback-read"))
+                    event.respondWith(Promise.resolve(self.fallbackBody).then(body => new Response(body ?? "not intercepted")));
                 if (url.pathname.endsWith("/used-body")) {
                     const response = new Response("used");
                     event.respondWith(response.text().then(() => response));
@@ -69,6 +95,9 @@
         `;
         const scriptURL = await server.createEcho("GET", `${directory}/service-worker.js`, { status: 200, headers: javascript, body: workerScript });
         const passthroughURL = await server.createEcho("GET", `${directory}/passthrough`, { status: 200, headers: html, body: "from the network" });
+        const postFallbackURL = await server.createEcho("POST", `${directory}/post-fallback`, { status: 200, headers: html, body: "network received $BODY" });
+        const postForwardedURL = await server.createEcho("POST", `${directory}/post-forwarded`, { status: 200, headers: html, body: "network received $BODY" });
+        const postAbortURL = await server.createEcho("POST", `${directory}/post-abort`, { status: 200, headers: html, body: "network received $BODY" });
         const imageURL = new URL(await server.createEcho("GET", `${directory}/image.svg`, {
             status: 200,
             headers: { "Content-Type": "image/svg+xml", "Cache-Control": "no-store" },
@@ -194,6 +223,34 @@
                 results.push("object after image preload: " + preloadedObjectEvent + " " + preloadedObject.offsetWidth + "x" + preloadedObject.offsetHeight);
                 const passthrough = await fetch("${passthroughURL}");
                 results.push(\`no respondWith(): \${passthrough.status} "\${await passthrough.text()}"\`);
+                async function post(url, body) {
+                    return (await fetch(url, { method: "POST", body })).text();
+                }
+                results.push("read text: " + await post("${sibling("post-text")}", "hello \\u{1F30D}"));
+                results.push("read bytes: " + await post("${sibling("post-bytes")}", new Uint8Array([0, 255, 42])));
+                const form = new FormData();
+                form.append("message", "from FormData");
+                results.push("read form data: " + await post("${sibling("post-form")}", form));
+                results.push("forwarded POST: " + await post("${postForwardedURL}", "forwarded body"));
+                results.push("fallback POST: " + await post("${postFallbackURL}", "fallback body"));
+                results.push("worker also read: " + await (await fetch("${sibling("fallback-read")}")).text());
+                const postAbortChannel = new BroadcastChannel("${directory}");
+                const nextMessage = () => new Promise(resolve =>
+                    postAbortChannel.addEventListener("message", event => resolve(event.data), { once: true }));
+                const ready = nextMessage();
+                const abortController = new AbortController();
+                const abortedPost = fetch("${postAbortURL}", {
+                    method: "POST", body: "canceled upload", signal: abortController.signal,
+                }).then(() => "resolved", error => error.name);
+                await ready;
+                const workerAbort = nextMessage();
+                abortController.abort();
+                const [workerSignalAborted, forwardedResult] = await workerAbort;
+                results.push("POST worker abort event: " + workerSignalAborted);
+                results.push("POST forwarded fetch: " + forwardedResult);
+                results.push("POST page fetch: " + await abortedPost);
+                results.push("POST network requests: " + await (await fetch("${server.recordedRequestCountURL(postAbortURL)}")).json());
+                postAbortChannel.close();
                 parent.postMessage(results, "*");
             })();
         <\/script>`;

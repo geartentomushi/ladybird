@@ -26,3 +26,13 @@ img after object: 2x2
 image preload: load
 object after image preload: load 1x1
 no respondWith(): 200 "from the network"
+read text: POST: hello 🌍
+read bytes: 0, 255, 42
+read form data: from FormData
+forwarded POST: network received forwarded body
+fallback POST: network received fallback body
+worker also read: fallback body
+POST worker abort event: true
+POST forwarded fetch: AbortError
+POST page fetch: AbortError
+POST network requests: 0

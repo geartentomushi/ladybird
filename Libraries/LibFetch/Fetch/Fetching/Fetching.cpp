@@ -1188,18 +1188,6 @@ NonnullRefPtr<PendingResponse> http_fetch(Infrastructure::FetchParams const& fet
 
     // 3. If request’s service-workers mode is "all", then:
     if (request->service_workers_mode() == Infrastructure::Request::ServiceWorkersMode::All) {
-        // 1. Let requestForServiceWorker be a clone of request.
-        auto request_for_service_worker = request->clone();
-
-        // 2. If requestForServiceWorker’s body is non-null, then:
-        if (!request_for_service_worker->body().has<Empty>()) {
-            // FIXME: 1. Let transformStream be a new TransformStream.
-            // FIXME: 2. Let transformAlgorithm given chunk be these steps:
-            // FIXME: 3. Set up transformStream with transformAlgorithm set to transformAlgorithm.
-            // FIXME: 4. Set requestForServiceWorker’s body’s stream to the result of requestForServiceWorker’s body’s stream
-            //           piped through transformStream.
-        }
-
         // 3. Let serviceWorkerStartTime be the coarsened shared current time given fetchParams’s cross-origin isolated
         //    capability.
         auto service_worker_start_time = HighResolutionTime::coarsened_shared_current_time(fetch_params.cross_origin_isolated_capability());
@@ -1217,7 +1205,10 @@ NonnullRefPtr<PendingResponse> http_fetch(Infrastructure::FetchParams const& fet
             // AD-HOC: The outer fetch must not report whether the service worker's fetch used its HTTP cache.
             response->set_cache_state({});
         } else if (fetch_params.has_service_worker_to_handle_fetch()) {
-            return wait_for_service_worker(fetch_params, move(request_for_service_worker), service_worker_start_time, make_cors_preflight);
+            // 1. Let requestForServiceWorker be a clone of request.
+            // 2. If requestForServiceWorker’s body is non-null, pipe its stream through a transform stream.
+            // AD-HOC: The body has a reusable source, so the service worker creates its own stream from it.
+            return wait_for_service_worker(fetch_params, request->clone(), service_worker_start_time, make_cors_preflight);
         }
 
         // 5. If response is non-null, then:

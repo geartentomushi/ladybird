@@ -11,9 +11,11 @@
 #include <LibWeb/CookieStore/CookieStore.h>
 #include <LibWeb/DOM/AbortSignal.h>
 #include <LibWeb/DOM/EventTarget.h>
+#include <LibWeb/Fetch/BodyInit.h>
 #include <LibWeb/Fetch/Fetching/Fetching.h>
 #include <LibWeb/Fetch/Headers.h>
 #include <LibWeb/Fetch/Infrastructure/FetchAlgorithms.h>
+#include <LibWeb/Fetch/Infrastructure/HTTP/Bodies.h>
 #include <LibWeb/Fetch/Infrastructure/HTTP/ResponseView.h>
 #include <LibWeb/Fetch/Request.h>
 #include <LibWeb/HTML/EventLoop/EventLoop.h>
@@ -348,7 +350,10 @@ void ServiceWorkerGlobalScope::dispatch_fetch_event(NonnullRefPtr<Fetch::Infrast
         //    object's guard which is "immutable", and workerRealm.
         auto signal = DOM::AbortSignal::create();
         abort_signal->follow(*signal, self);
-        auto request_object = Fetch::Request::create(request, Fetch::Headers::Guard::Immutable, signal);
+        GC::Ptr<Fetch::Infrastructure::Body> body;
+        if (auto const* request_body = request->body().get_pointer<Fetch::Infrastructure::FetchBody>())
+            body = Fetch::safely_extract_body(realm, request_body->source().value()).body;
+        auto request_object = Fetch::Request::create(request, Fetch::Headers::Guard::Immutable, signal, body);
 
         // 2. Initialize e's type attribute to fetch, its cancelable attribute to true, its request attribute to
         //    requestObject, its clientId attribute to client's id, and its resultingClientId attribute to reservedClient's
