@@ -1,8 +1,8 @@
 Harness status: OK
 
-Found 449 tests
+Found 453 tests
 
-439 Pass
+443 Pass
 10 Fail
 Pass	Setup
 Pass	isolation (type: discrete) has testInterpolation function
@@ -346,6 +346,10 @@ Pass	text-emphasis-position (type: discrete) has testInterpolation function
 Pass	text-emphasis-position uses discrete animation when animating between "over" and "under left" with linear easing
 Pass	text-emphasis-position uses discrete animation when animating between "over" and "under left" with effect easing
 Pass	text-emphasis-position uses discrete animation when animating between "over" and "under left" with keyframe easing
+Pass	text-emphasis-style (type: discrete) has testInterpolation function
+Pass	text-emphasis-style uses discrete animation when animating between "circle" and "open dot" with linear easing
+Pass	text-emphasis-style uses discrete animation when animating between "circle" and "open dot" with effect easing
+Pass	text-emphasis-style uses discrete animation when animating between "circle" and "open dot" with keyframe easing
 Pass	text-overflow (type: discrete) has testInterpolation function
 Pass	text-overflow uses discrete animation when animating between "clip" and "ellipsis" with linear easing
 Pass	text-overflow uses discrete animation when animating between "clip" and "ellipsis" with effect easing
