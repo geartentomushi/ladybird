@@ -22,7 +22,7 @@
                         self.registration.navigationPreload.setHeaderValue("replacement"))));
             `);
             await navigator.serviceWorker.register(replacementURL);
-            await waitForCondition(() => registration.installing === null);
+            await waitForCondition(() => registration.active?.scriptURL === replacementURL && registration.active.state === "activated");
             println("Replacement installed: " + (registration.active?.scriptURL === replacementURL));
             const state = await registration.navigationPreload.getState();
             println("Preload enabled: " + state.enabled);
