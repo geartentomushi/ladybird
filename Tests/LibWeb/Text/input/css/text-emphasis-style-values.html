@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<div id="parent"><span id="child"></span></div>
+<script>
+test(() => {
+    const parentElement = document.getElementById("parent");
+    const child = document.getElementById("child");
+    const style = parentElement.style;
+    function print(value) {
+        style.textEmphasisStyle = "";
+        style.textEmphasisStyle = value;
+        println(`${value}: specified=${style.textEmphasisStyle}; computed=${getComputedStyle(parentElement).textEmphasisStyle}`);
+    }
+
+    print("none");
+    print("dot");
+    print("circle filled");
+    print("open");
+    print('"*"');
+    for (const invalid of ["filled open", "dot circle", 'open "*"', "none sesame"])
+        println(`${invalid}: ${CSS.supports("text-emphasis-style", invalid)}`);
+
+    style.textEmphasisStyle = "open";
+    style.writingMode = "vertical-lr";
+    println(`vertical parent: ${getComputedStyle(parentElement).textEmphasisStyle}`);
+    child.style.writingMode = "horizontal-tb";
+    println(`horizontal child inherits: ${getComputedStyle(child).textEmphasisStyle}`);
+    style.writingMode = "horizontal-tb";
+    println(`horizontal parent after change: ${getComputedStyle(parentElement).textEmphasisStyle}`);
+});
+</script>

@@ -6118,6 +6118,26 @@
       "right"
     ]
   },
+  "text-emphasis-style": {
+    "affects-layout": false,
+    "animation-type": "discrete",
+    "inherited": true,
+    "initial": "none",
+    "requires-computation": "cascaded-value",
+    "valid-identifiers": [
+      "none",
+      "filled",
+      "open",
+      "dot",
+      "circle",
+      "double-circle",
+      "triangle",
+      "sesame"
+    ],
+    "valid-types": [
+      "string"
+    ]
+  },
   "text-indent": {
     "style-group": "InheritedTextValues",
     "animation-type": "by-computed-value",

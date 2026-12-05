@@ -4316,6 +4316,12 @@ pub(crate) unsafe fn drive_property_computation(
                         NativeValue::Unchanged
                     }
                 }
+                (_, prop::TEXT_EMPHASIS_STYLE) => {
+                    match compute_text_emphasis_style(value_data, computed_writing_mode) {
+                        Some(value) => NativeValue::StyleValue(value),
+                        None => NativeValue::Unchanged,
+                    }
+                }
                 (_, prop::POSITION_AREA) => match compute_position_area(value_data) {
                     Some(value) => NativeValue::StyleValue(value),
                     None => NativeValue::Unchanged,
@@ -4841,6 +4847,7 @@ fn longhand_computes_directly(property_id: u16) -> bool {
         property_id,
         // The drive computes these with rules of their own.
         prop::TEXT_EMPHASIS_POSITION
+            | prop::TEXT_EMPHASIS_STYLE
             | prop::STROKE_DASHOFFSET
             | prop::STROKE_WIDTH
             | prop::STROKE_DASHARRAY
@@ -6415,6 +6422,37 @@ fn webkit_box_layout_transformation_applies(
 ) -> bool {
     effective_keyword(longhands, overlay, property_id::_WEBKIT_BOX_ORIENT) == keyword::VERTICAL
         && effective_keyword(longhands, overlay, property_id::CONTINUE) != keyword::AUTO
+}
+
+fn compute_text_emphasis_style(value: &StyleValueData, writing_mode: Option<u8>) -> Option<StyleValueArc> {
+    use crate::css::css_enums::writing_mode;
+
+    let default_shape = if matches!(
+        writing_mode,
+        Some(writing_mode::VERTICAL_RL | writing_mode::VERTICAL_LR)
+    ) {
+        keyword::SESAME
+    } else {
+        keyword::CIRCLE
+    };
+    let computed = match value {
+        StyleValueData::Keyword {
+            keyword: keyword::FILLED,
+        } => StyleValueData::Keyword { keyword: default_shape },
+        StyleValueData::Keyword { keyword: keyword::OPEN } => crate::css::parser::value_parser::value_list(
+            vec![value.clone(), StyleValueData::Keyword { keyword: default_shape }],
+            0,
+            false,
+        ),
+        StyleValueData::ValueList { values, .. }
+            if let [fill, shape] = values.as_slice()
+                && keyword_from_style_value(fill.data()) == keyword::FILLED =>
+        {
+            shape.data().clone()
+        }
+        _ => return None,
+    };
+    Some(StyleValueArc::new(computed))
 }
 
 fn keyword_from_style_value(value: &StyleValueData) -> u16 {
