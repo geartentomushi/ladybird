@@ -2799,11 +2799,16 @@ impl<'pass> AbsposEngine<'pass> {
             .with_anchor_resolved_values(anchor_resolved_values.as_ref())
             .with_resolved_insets(inputs.resolved_anchor_insets.as_ref());
         let info = &inputs.containing_block_info;
+        let containing_block = if inputs.inline_containing_block.is_invalid() {
+            inputs.containing_block
+        } else {
+            inputs.inline_containing_block
+        };
         // In an overconstrained inline axis with normal alignment, the containing block's inline-start inset
         // anchors the margin box. Keep the original insets for CSSOM.
         // https://www.w3.org/TR/CSS22/visudet.html#abs-non-replaced-width
         let start_offset = |axis: SizingAxis, start, end| {
-            if self.containing_block_inline_start_is_low_side(inputs.containing_block, axis) != Some(false)
+            if self.containing_block_inline_start_is_low_side(containing_block, axis) != Some(false)
                 || axis
                     .select(info.inline_placement, info.block_placement)
                     .alignment

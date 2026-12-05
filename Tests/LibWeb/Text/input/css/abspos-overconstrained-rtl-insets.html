@@ -9,6 +9,8 @@
     }
     .vertical { writing-mode: vertical-rl; }
     .ltr { direction: ltr; }
+    .inline-container { position: relative; direction: ltr; unicode-bidi: isolate; }
+    .inline-sizer { display: inline-block; width: 320px; }
     .box {
         position: absolute;
         width: 80px;
@@ -28,6 +30,9 @@
 <div class="container vertical ltr">
     <div class="box vertical-insets" id="ltr"></div>
 </div>
+<div class="container">
+    <span class="inline-container"><span class="inline-sizer"></span><span class="box horizontal-insets" id="inline-ltr"></span></span>
+</div>
 <script>
     test(() => {
         for (const id of ["horizontal", "vertical", "auto-inset", "auto-margin", "ltr"]) {
@@ -38,5 +43,7 @@
         }
         const { top, bottom } = getComputedStyle(document.getElementById("vertical"));
         println(`Resolved insets: ${top}, ${bottom}`);
+        const inlineBox = document.getElementById("inline-ltr");
+        println(`inline-ltr: ${inlineBox.getBoundingClientRect().left - inlineBox.parentElement.getBoundingClientRect().left}`);
     });
 </script>
