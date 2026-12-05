@@ -407,9 +407,14 @@ impl<'pass> AbsposEngine<'pass> {
                 .sizing()
                 .should_treat_max_block_size_as_none(node, available_space.block_size, constraints))
         .then(|| {
-            let sized = sizing_context::SizedBox::of_own_metrics(node, &metrics, self.pass.frame);
-            self.sizing()
-                .calculate_inner_block_size(sized, available_space, max_height, constraints)
+            let cells = Cell::new(metrics);
+            let insets = Cell::new(used_insets);
+            let sized = OutOfFlowBox::new(
+                sizing_context::SizedCells::new(node, &cells, self.pass.frame),
+                &insets,
+                None,
+            );
+            self.calculate_inner_size(sized, SizingAxis::Block, max_height, available_space, constraints, &inputs)
                 .max(metrics.content_block_size)
         });
         let offset = self.used_abspos_content_offset(node, &inputs, &metrics, used_insets);
