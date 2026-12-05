@@ -426,6 +426,7 @@ Vector<Gfx::DoubleRect> Range::client_rects()
     };
     if (needs_forced_layout(*start_container()) || needs_forced_layout(*end_container()))
         forced_layout.emplace(*start_container(), *end_container(), DOM::UpdateLayoutReason::RangeGetClientRects);
+    document.flush_scroll_anchor_adjustments();
     Vector<Gfx::DoubleRect> rects;
     Optional<Layout::RustFFI::FfiViewportMapping> viewport_mapping;
 

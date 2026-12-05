@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<style>
+    #scroller { height: 200px; width: 200px; overflow: auto; }
+    #spacer { height: 150px; }
+    #tail { height: 2000px; width: 500px; }
+</style>
+<script src="include.js"></script>
+<div id="scroller"><div id="spacer"></div><div>Anchor</div><div id="tail"></div></div>
+<script>
+    test(() => {
+        scroller.scrollTop = 150;
+        spacer.style.height = "225px";
+        scroller.scrollLeft = 0;
+        const afterReset = scroller.scrollTop;
+        spacer.style.height = "300px";
+        scroller.scrollLeft = 50;
+        const afterScroll = scroller.scrollTop;
+        println(`After horizontal reset: ${afterReset}`);
+        println(`After horizontal scroll: ${afterScroll}, ${scroller.scrollLeft}`);
+    });
+</script>

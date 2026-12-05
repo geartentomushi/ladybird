@@ -21,7 +21,8 @@ NonnullRefPtr<DedicatedWorkerThreadLink> DedicatedWorkerThreadLink::create(Web::
 }
 
 DedicatedWorkerThreadLink::DedicatedWorkerThreadLink(Web::HTML::WorkerAgentOwnerToken owner_token)
-    : m_owner_token(owner_token)
+    : Web::HTML::DedicatedWorkerThreadLink(Web::HTML::WorkerAgentParent::navigation_preload_settings(owner_token))
+    , m_owner_token(owner_token)
     , m_owner_event_loop(Core::EventLoop::current_weak())
 {
 }

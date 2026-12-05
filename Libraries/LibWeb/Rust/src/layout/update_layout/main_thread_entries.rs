@@ -13,6 +13,48 @@ use crate::render_state::BegunRead;
 
 crate::stage::main_thread_ffi_entries!();
 
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn render_state_flush_scroll_anchor_adjustments(
+    host: &DocumentHost,
+    read: &BegunRead,
+    only_target: bool,
+    target_style_node: u32,
+) {
+    // SAFETY: The caller owns the live document host and its read on the main thread.
+    let main_thread = unsafe { main_thread(host) };
+    abort_on_panic(|| {
+        let adjustments = host.run(read, true, |state| {
+            let arena = state.arena_mut();
+            let adjustments = if only_target {
+                let target = StyleNodeID::from_raw(target_style_node)
+                    .map_or(scroll_anchor::Scroller::Viewport, scroll_anchor::Scroller::Element);
+                let snapshot = arena.pending_scroll_anchors.remove(&target);
+                snapshot
+                    .and_then(|snapshot| snapshot.adjustment(arena, &arena.paintable_rows()))
+                    .into_iter()
+                    .collect()
+            } else {
+                let snapshots = std::mem::take(&mut arena.pending_scroll_anchors);
+                let rows = arena.paintable_rows();
+                snapshots
+                    .into_values()
+                    .filter_map(|snapshot| snapshot.adjustment(arena, &rows))
+                    .collect::<Vec<_>>()
+            };
+            if arena.pending_scroll_anchors.is_empty() {
+                arena.scroll_anchor_style_changes.clear();
+                arena.scroll_anchor_out_of_flow_changes.clear();
+            }
+            adjustments
+        });
+        if let Some(geometry_host) = host.host_tables().geometry_host.get() {
+            for adjustment in adjustments {
+                geometry_host.adjust_scroll_anchor(&main_thread, read, adjustment);
+            }
+        }
+    });
+}
+
 /// Runs the document's layout update to a fixed point: style, then the layout tree build, then
 /// either a partial relayout of the registered boundaries or a full pass, until nothing is
 /// pending. The document-side steps run through the registered layout update host.

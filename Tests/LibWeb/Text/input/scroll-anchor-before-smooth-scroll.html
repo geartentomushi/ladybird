@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<style>
+    body { margin: 0; }
+    #scroller { height: 200px; overflow: auto; }
+    .spacer { height: 150px; }
+    .tail { height: 2000px; }
+</style>
+<script src="include.js"></script>
+<div id="scroller"><div id="elementSpacer" class="spacer"></div><div>Anchor</div><div class="tail"></div></div>
+<div id="pageSpacer" class="spacer"></div><div>Anchor</div><div class="tail"></div>
+<script>
+    promiseTest(async () => {
+        scroller.scrollTop = 150;
+        elementSpacer.style.height = "225px";
+        await scroller.scrollTo({ left: 0, top: 400, behavior: "smooth" });
+        println(`Smooth element scroll: ${scroller.scrollTop}`);
+
+        window.scrollTo(0, 350);
+        pageSpacer.style.height = "225px";
+        await window.scrollTo({ left: 0, top: 600, behavior: "smooth" });
+        println(`Smooth document scroll: ${scrollY}`);
+    });
+</script>

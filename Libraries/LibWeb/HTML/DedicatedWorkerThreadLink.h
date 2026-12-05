@@ -12,6 +12,7 @@
 #include <LibFetch/Fetch/Infrastructure/HTTP/Requests.h>
 #include <LibFetch/Fetch/Infrastructure/HTTP/Responses.h>
 #include <LibWeb/Forward.h>
+#include <LibWeb/ServiceWorker/NavigationPreloadSettings.h>
 #include <LibWeb/WebRTC/EncodedFrame.h>
 #include <LibWebCommon/Bindings/Client.h>
 #include <LibWebCommon/HTML/Scripting/EnvironmentId.h>
@@ -37,6 +38,8 @@ class DedicatedWorkerThreadLink : public AtomicRefCounted<DedicatedWorkerThreadL
 public:
     virtual ~DedicatedWorkerThreadLink() = default;
 
+    RefPtr<ServiceWorker::NavigationPreloadSettings> const& navigation_preload_settings() const { return m_navigation_preload_settings; }
+
     virtual void terminate() = 0;
 
     // Replies once the step is done, with whether it succeeded.
@@ -54,6 +57,15 @@ public:
     virtual void rtc_transform_init(u64 transform_id, SerializedTransferRecord options_record) = 0;
     virtual void rtc_transform_teardown(u64 transform_id) = 0;
     virtual void rtc_transform_encoded_frame(u64 transform_id, WebRTC::EncodedFrame) = 0;
+
+protected:
+    explicit DedicatedWorkerThreadLink(RefPtr<ServiceWorker::NavigationPreloadSettings> settings)
+        : m_navigation_preload_settings(move(settings))
+    {
+    }
+
+private:
+    RefPtr<ServiceWorker::NavigationPreloadSettings> const m_navigation_preload_settings;
 };
 
 }

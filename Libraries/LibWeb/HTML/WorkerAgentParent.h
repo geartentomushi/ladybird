@@ -44,6 +44,7 @@ public:
     static WEB_API void did_finish_service_worker_fetch_event(WorkerAgentOwnerToken, u64 request_id, RefPtr<Fetch::Infrastructure::Response>);
     static WEB_API Vector<ServiceWorker::ClientSnapshot> query_service_worker_clients(WorkerAgentOwnerToken, Optional<Utf16String> const&, Bindings::ClientType, bool include_uncontrolled, bool& insecure_client);
     static WEB_API void claim_service_worker_clients(WorkerAgentOwnerToken);
+    static WEB_API RefPtr<ServiceWorker::NavigationPreloadSettings> navigation_preload_settings(WorkerAgentOwnerToken);
     static WEB_API void request_service_worker_skip_waiting(WorkerAgentOwnerToken);
     static WEB_API void store_service_worker_script_resource(WorkerAgentOwnerToken, ServiceWorkerScriptResource);
     static Vector<NonnullRefPtr<ServiceWorker::Registration>> live_service_worker_registrations_for_origin(URL::Origin const&);

@@ -33,10 +33,12 @@
             const frameScrollY = frame.contentWindow.scrollY;
             internals.beginInputTrace();
             await scrollSettled(document, () => internals.wheelThroughUIProcess(100, y, 0, 50));
+            const pageScrollY = window.scrollY;
+            const frameScrolled = frame.contentWindow.scrollY !== frameScrollY;
             println(`over a frame ${name}:`);
             printInputTrace(internals.takeInputTrace(), { stages: ["compositor"] });
-            println(`frame scrolled: ${frame.contentWindow.scrollY !== frameScrollY}`);
-            println(`window.scrollY: ${window.scrollY}`);
+            println(`frame scrolled: ${frameScrolled}`);
+            println(`window.scrollY: ${pageScrollY}`);
             await scrollSettled(document, () => window.scrollTo(0, 0));
         }
     });

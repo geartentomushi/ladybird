@@ -30,6 +30,7 @@ use crate::css::style_value_arc::StyleValueArc;
 
 /// The at-rule id of @counter-style, as the descriptors of the generated metadata know it.
 const COUNTER_STYLE_AT_RULE: u8 = 3;
+const FONT_PALETTE_VALUES_AT_RULE: u8 = 5;
 
 fn utf16(units: &[u16]) -> Utf16String {
     Utf16String::from_utf16(units)
@@ -162,6 +163,7 @@ impl NativeRule {
         match &self.payload {
             RulePayload::FontFace(block)
             | RulePayload::FunctionDeclarations(block)
+            | RulePayload::FontPaletteValues { descriptors: block, .. }
             | RulePayload::Page { descriptors: block, .. } => block.data().descriptors.is_empty(),
             _ => self.declaration_block().is_none_or(|block| block.data().is_empty()),
         }
@@ -171,6 +173,7 @@ impl NativeRule {
         match &self.payload {
             RulePayload::FontFace(block)
             | RulePayload::FunctionDeclarations(block)
+            | RulePayload::FontPaletteValues { descriptors: block, .. }
             | RulePayload::Page { descriptors: block, .. } => block,
             RulePayload::CounterStyle(rule) => rule.descriptor_block(),
             _ => unreachable!("expected a rule with descriptors"),
@@ -184,6 +187,10 @@ impl NativeRule {
         let data = self.descriptor_block().data();
         let descriptor = data.descriptors.iter().find(|descriptor| descriptor.id == id)?;
         Some(value_text(&descriptor.value))
+    }
+
+    pub fn font_palette_values_descriptor_text(&self, name: &str) -> Option<Utf16String> {
+        self.descriptor_text(FONT_PALETTE_VALUES_AT_RULE, name)
     }
 
     /// https://drafts.csswg.org/css-animations-1/#dom-csskeyframesrule-name
@@ -250,11 +257,13 @@ impl NativeRule {
         true
     }
 
-    /// The name of a margin rule or of a @position-try rule.
+    /// The name of a margin, @position-try or @font-palette-values rule.
     pub fn at_rule_name(&self) -> Utf16String {
         match &self.payload {
-            RulePayload::Margin { name, .. } | RulePayload::PositionTry { name, .. } => css_utf16(name),
-            _ => unreachable!("expected a margin or @position-try rule"),
+            RulePayload::Margin { name, .. }
+            | RulePayload::PositionTry { name, .. }
+            | RulePayload::FontPaletteValues { name, .. } => css_utf16(name),
+            _ => unreachable!("expected a named at-rule"),
         }
     }
 

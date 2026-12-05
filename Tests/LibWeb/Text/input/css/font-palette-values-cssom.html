@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<style id="sheet">
+    @font-palette-values invalid {}
+    @font-palette-values --Theme\{ {
+        font-family: "Demo Font", Fallback;
+        font-family: serif;
+        base-palette: light;
+        base-palette: -1;
+        override-colors: 0 #123, 0 rgb(3, 2, 1);
+        override-colors: 1 color-mix(in lch, red, currentcolor);
+    }
+</style>
+<script>
+    test(() => {
+        const sheet = document.getElementById("sheet").sheet;
+        println(sheet.cssRules.length);
+        const rule = sheet.cssRules[0];
+        println(rule instanceof CSSFontPaletteValuesRule);
+        println(rule.type);
+        println(rule.name);
+        println(rule.fontFamily);
+        println(rule.basePalette);
+        println(rule.overrideColors);
+        println(rule.cssText);
+
+        sheet.insertRule("@font-palette-values --Empty {}", 1);
+        const empty = sheet.cssRules[1];
+        println(JSON.stringify([empty.name, empty.fontFamily, empty.basePalette, empty.overrideColors]));
+        sheet.deleteRule(1);
+        println(sheet.cssRules.length);
+
+        sheet.insertRule("@font-palette-values --Substitutions { font-family: var(--family); base-palette: env(palette, 2); base-palette: var(--index) !typo; override-colors: 0 var(--color); }", 1);
+        const substitutions = sheet.cssRules[1];
+        println(JSON.stringify([substitutions.fontFamily, substitutions.basePalette, substitutions.overrideColors]));
+        println(substitutions.cssText);
+    });
+</script>

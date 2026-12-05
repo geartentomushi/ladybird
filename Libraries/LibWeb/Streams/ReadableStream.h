@@ -54,6 +54,7 @@ public:
 
     // https://streams.spec.whatwg.org/#is-readable-stream-disturbed
     bool is_disturbed() const;
+    bool has_been_locked() const;
 
     // Whether the stream's controller has been asked to close.
     bool close_requested() const;

@@ -14,8 +14,9 @@ use crate::css::ffi_support::FfiUtf16View;
 use crate::css::parser::arbitrary_substitution::{
     SubstitutionFunctionsPresence, collect_arbitrary_substitution_function_presence, declaration_value_is_valid,
 };
+use crate::css::parser::color_parser::parse_color_value;
 use crate::css::parser::component_value::{ComponentValue, consume_a_list_of_component_values};
-use crate::css::parser::fonts_parser::parse_font_descriptor;
+use crate::css::parser::fonts_parser::{parse_font_descriptor, parse_font_family};
 use crate::css::parser::token_stream::TokenStream;
 use crate::css::parser::value_parser::{
     FfiValueParsingContext, FfiValueParsingContextKind, FontDescriptorKind, NumericRange, ParseContext, ParseOutcome,
@@ -26,7 +27,9 @@ use crate::css::property_metadata::property_id;
 use crate::css::style_compute::FfiLengthResolutionContext;
 use crate::css::style_value::CounterStyleSystemPayload;
 use crate::css::style_value::StyleValueBox;
-use crate::css::style_value::{CssString, RetainedStyleValueData, StyleValueData};
+use crate::css::style_value::{
+    CssString, RetainedStyleValueData, StyleValueData, value_depends_on_color_scheme, value_depends_on_current_color,
+};
 use crate::css::style_value_arc::StyleValueArc;
 use crate::css::value_codes::VALUE_TYPE_PERCENTAGE;
 use std::ffi::c_void;
@@ -144,6 +147,33 @@ fn parse_integer_symbol_pair(context: &ParseContext, values: &[ComponentValue]) 
         }
     }
     None
+}
+
+fn parse_palette_color_overrides(context: &ParseContext, values: &[ComponentValue]) -> Option<StyleValueData> {
+    fn contains_contrast_color(value: &StyleValueData) -> bool {
+        let mut found = matches!(value, StyleValueData::ContrastColor { .. });
+        value.for_each_child(&mut |child| found = found || contains_contrast_color(child));
+        found
+    }
+
+    let mut overrides = Vec::new();
+    for pair in values.split(ComponentValue::is_comma) {
+        let mut stream = TokenStream::new(pair);
+        stream.discard_whitespace();
+        let (_, index) =
+            parse_integer_component(context, stream.consume_a_token(), NumericRange::new(0.0, f64::INFINITY))?;
+        let color = parse_color_value(context, property_id::COLOR, &mut stream, false)?;
+        stream.discard_whitespace();
+        if !stream.is_empty()
+            || value_depends_on_color_scheme(&color)
+            || value_depends_on_current_color(&color)
+            || contains_contrast_color(&color)
+        {
+            return None;
+        }
+        overrides.push(value_list(vec![index, color], 0, false));
+    }
+    Some(value_list(overrides, 1, true))
 }
 
 fn parse_counter_style_system(context: &ParseContext, values: &[ComponentValue]) -> Option<StyleValueData> {
@@ -316,6 +346,16 @@ fn parse_value_type(
                 _ => None,
             }
         }
+        DescriptorValueType::FamilyNameList => parse_font_family(context, values, false),
+        DescriptorValueType::NonNegativeInteger => Some(
+            parse_integer_component(
+                context,
+                single_non_whitespace(values)?,
+                NumericRange::new(0.0, f64::INFINITY),
+            )?
+            .1,
+        ),
+        DescriptorValueType::PaletteColorOverrides => parse_palette_color_overrides(context, values),
         DescriptorValueType::FontSrcList => {
             match parse_font_descriptor(context, FontDescriptorKind::SourceList, values) {
                 ParseOutcome::Parsed(value) => Some(StyleValueArc::unwrap_or_clone(value)),
@@ -529,7 +569,7 @@ pub(crate) fn parse_descriptor(
     let mut presence = SubstitutionFunctionsPresence::default();
     collect_arbitrary_substitution_function_presence(values, &mut presence).ok()?;
     let value = if presence.has_any() {
-        if !metadata.allow_arbitrary_substitution_functions {
+        if !metadata.allow_arbitrary_substitution_functions || !declaration_value_is_valid(values) {
             return None;
         }
         unresolved_value(source, values, presence)

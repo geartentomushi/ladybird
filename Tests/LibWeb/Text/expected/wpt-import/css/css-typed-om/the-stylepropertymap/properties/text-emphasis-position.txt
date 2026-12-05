@@ -2,14 +2,13 @@ Harness status: OK
 
 Found 38 tests
 
-37 Pass
-1 Fail
+38 Pass
 Pass	Can set 'text-emphasis-position' to CSS-wide keywords: initial
 Pass	Can set 'text-emphasis-position' to CSS-wide keywords: inherit
 Pass	Can set 'text-emphasis-position' to CSS-wide keywords: unset
 Pass	Can set 'text-emphasis-position' to CSS-wide keywords: revert
 Pass	Can set 'text-emphasis-position' to var() references:  var(--A)
-Fail	Can set 'text-emphasis-position' to the 'auto' keyword: auto
+Pass	Can set 'text-emphasis-position' to the 'auto' keyword: auto
 Pass	Can set 'text-emphasis-position' to the 'over' keyword: over
 Pass	Can set 'text-emphasis-position' to the 'under' keyword: under
 Pass	Setting 'text-emphasis-position' to a length: 0px throws TypeError

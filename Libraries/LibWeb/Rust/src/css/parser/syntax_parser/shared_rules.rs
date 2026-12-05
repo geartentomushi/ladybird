@@ -218,6 +218,7 @@ impl ParsedRule {
             ParsedRuleKind::PositionTry => NativeRuleType::PositionTry,
             ParsedRuleKind::FontFace => NativeRuleType::FontFace,
             ParsedRuleKind::FontFeatureValues => NativeRuleType::FontFeatureValues,
+            ParsedRuleKind::FontPaletteValues => NativeRuleType::FontPaletteValues,
             ParsedRuleKind::Keyframes => NativeRuleType::Keyframes,
             ParsedRuleKind::Namespace => NativeRuleType::Namespace,
             ParsedRuleKind::CounterStyle => NativeRuleType::CounterStyle,

@@ -129,6 +129,7 @@ pub(crate) struct ReadableStream {
     detached: Cell<bool>,
     // https://streams.spec.whatwg.org/#readablestream-disturbed
     disturbed: Cell<bool>,
+    has_been_locked: Cell<bool>,
     // https://streams.spec.whatwg.org/#readablestream-reader
     reader: Cell<Option<ReadableStreamReader>>,
     // https://streams.spec.whatwg.org/#readablestream-state
@@ -154,6 +155,7 @@ impl ReadableStream {
             controller: Cell::new(None),
             detached: Cell::new(false),
             disturbed: Cell::new(false),
+            has_been_locked: Cell::new(false),
             reader: Cell::new(None),
             state: Cell::new(ReadableStreamState::Readable),
             stored_error: Cell::new(Value::UNDEFINED),
@@ -188,7 +190,14 @@ impl ReadableStream {
         self.reader.get()
     }
 
+    pub(crate) fn has_been_locked(&self) -> bool {
+        self.has_been_locked.get()
+    }
+
     pub(crate) fn set_reader(&self, reader: Option<ReadableStreamReader>) {
+        if reader.is_some() {
+            self.has_been_locked.set(true);
+        }
         self.reader.set(reader);
     }
 

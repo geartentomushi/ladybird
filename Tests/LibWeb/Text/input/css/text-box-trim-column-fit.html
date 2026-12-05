@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<link rel="stylesheet" href="../../../Ref/input/wpt-import/fonts/ahem.css">
+<style>
+    #columns {
+        column-count: 2;
+        column-gap: 20px;
+        column-fill: auto;
+        height: 70px;
+        width: 300px;
+        font: 20px/40px Ahem;
+        widows: 1;
+        orphans: 1;
+    }
+    #target { text-box: trim-end cap alphabetic; }
+</style>
+<div id="columns"><div id="target"><span>A</span><br><span>B</span></div></div>
+<script src="../include.js"></script>
+<script>
+    asyncTest(async done => {
+        await document.fonts.ready;
+        const [first, second] = [...target.querySelectorAll("span")].map(span => span.getBoundingClientRect());
+        println(second.left - first.left);
+        println(second.top - first.top);
+        done();
+    });
+</script>

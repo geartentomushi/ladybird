@@ -1885,7 +1885,9 @@ Web::WebDriver::Response WebDriverConnection::element_send_keys_impl(StringView 
     // 7. If file is false or the session's strict file interactability, is true run the following substeps:
     if (!file || m_strict_file_interactability) {
         // 1. Scroll into view the element.
-        scroll_element_into_view(*element);
+        auto paint_tree = Web::WebDriver::pointer_interactable_tree(current_browsing_context(), *element);
+        if (!Web::WebDriver::is_element_in_view(paint_tree, *element))
+            scroll_element_into_view(*element);
 
         // FIXME: 2. Let timeout be session's session timeouts' implicit wait timeout.
         // FIXME: 3. Let timer be a new timer.

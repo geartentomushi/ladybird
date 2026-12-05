@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<style>
+    #scroller { overflow: auto; position: relative; height: 200px; }
+    #spacer { height: 150px; }
+    #image { display: block; width: 50px; height: 50px; }
+    #tail { height: 2000px; }
+</style>
+<script src="include.js"></script>
+<div id="scroller">
+    <div id="spacer"></div><img id="image" alt=""><div>Anchor</div><div id="tail"></div>
+</div>
+<script>
+    test(() => {
+        scroller.scrollTop = 200;
+        image.style.position = "absolute";
+        println(`Offset after becoming absolutely positioned: ${scroller.scrollTop}`);
+        image.style.position = "static";
+        println(`Offset after returning to flow: ${scroller.scrollTop}`);
+    });
+</script>

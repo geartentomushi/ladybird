@@ -611,6 +611,7 @@ scalar_accessors! {
         display_before_box_type_transformation: FfiDisplay => display_before_box_type_transformation,
         field_sizing: u8 => field_sizing,
         baseline_source: u8 => baseline_source,
+        text_box_trim: u8 => text_box_trim,
         text_overflow: u8 => text_overflow,
         grid_auto_flow_row: bool => grid_auto_flow_row,
         grid_auto_flow_dense: bool => grid_auto_flow_dense,
@@ -655,6 +656,8 @@ scalar_accessors! {
     inherited_text: {
         orphans: u64 => orphans,
         widows: u64 => widows,
+        text_box_edge_over: u8 => text_box_edge.over,
+        text_box_edge_under: u8 => text_box_edge.under,
     }
     inherited_text_facts: {
         text_justify: u8 => text_justify,
@@ -962,7 +965,7 @@ impl<'a> ComputedValuesView<'a> {
     }
 
     #[inline]
-    fn sizing(self) -> &'a SizingValues {
+    pub(crate) fn sizing(self) -> &'a SizingValues {
         self.native_group(group_index::SIZING)
     }
 
@@ -1125,6 +1128,11 @@ impl<'a> ComputedValuesView<'a> {
     #[inline]
     pub(crate) fn overflow_y(self) -> u8 {
         self.bit(StyleBitField::OverflowY)
+    }
+
+    #[inline]
+    pub(crate) fn overflow_anchor(self) -> u8 {
+        self.bit(StyleBitField::OverflowAnchor)
     }
 
     #[inline]

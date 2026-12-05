@@ -87,6 +87,7 @@ public:
         IMG,
         Input,
         Link,
+        Navigation,
         Object,
         Ping,
         Script,

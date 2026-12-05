@@ -36,6 +36,8 @@ public:
     void set_active(GC::Ptr<ServiceWorker> active) { m_active = active; }
     static constexpr size_t active_offset() { return offsetof(ServiceWorkerRegistration, m_active); }
 
+    GC::Ref<NavigationPreloadManager> navigation_preload();
+
     // https://w3c.github.io/ServiceWorker/#dom-serviceworkerregistration-scope
     Utf16String scope() const
     {
@@ -58,6 +60,7 @@ private:
     GC::Ptr<ServiceWorker> m_installing;
     GC::Ptr<ServiceWorker> m_waiting;
     GC::Ptr<ServiceWorker> m_active;
+    GC::Ptr<NavigationPreloadManager> m_navigation_preload;
 };
 
 }

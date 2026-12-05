@@ -29,6 +29,7 @@ public:
         String client_id;
         String resulting_client_id;
         String replaces_client_id;
+        GC::Ptr<WebIDL::Promise> preload_response {};
     };
 
     using OnResponse = GC::Ref<GC::Function<void(RefPtr<Fetch::Infrastructure::Response>)>>;
@@ -39,6 +40,7 @@ public:
 
     GC::Ref<Fetch::Request> request() const { return m_request; }
     GC::Ref<WebIDL::Promise> preload_response() const { return m_preload_response; }
+    void set_preload_cleanup(GC::Ref<GC::Function<void()>> cleanup) { m_preload_cleanup = cleanup; }
     String const& client_id() const { return m_client_id; }
     String const& resulting_client_id() const { return m_resulting_client_id; }
     String const& replaces_client_id() const { return m_replaces_client_id; }
@@ -56,11 +58,13 @@ private:
     virtual void visit_edges(Cell::Visitor&) override;
 
     void set_potential_response(RefPtr<Fetch::Infrastructure::Response>);
+    void finish_preload();
     void respond(OnResponse);
 
     GC::Ref<JS::Realm> m_realm;
     GC::Ref<Fetch::Request> m_request;
     GC::Ref<WebIDL::Promise> m_preload_response;
+    GC::Ptr<GC::Function<void()>> m_preload_cleanup;
     String m_client_id;
     String m_resulting_client_id;
     String m_replaces_client_id;

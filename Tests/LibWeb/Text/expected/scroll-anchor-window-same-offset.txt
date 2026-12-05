@@ -1,0 +1,2 @@
+Explicit top: 150
+Omitted top: 225

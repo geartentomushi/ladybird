@@ -1051,6 +1051,7 @@ struct ClientSnapshot;
 class Clients;
 class ExtendableEvent;
 class ExtendableMessageEvent;
+class NavigationPreloadManager;
 class ServiceWorker;
 class ServiceWorkerContainer;
 class ServiceWorkerGlobalScope;

@@ -59,6 +59,11 @@ Status tags:
 
 ## Service Workers
 
+### [PR #165](https://github.com/geartentomushi/ladybird/pull/165) — Restore navigation preload after service worker interception *(Active)*
+- **Issue**: Navigations failed when a service worker tried to respond with its preloaded network response.
+- **Why it existed**: [PR #125](https://github.com/geartentomushi/ladybird/pull/125) enabled navigation fetch events while `registration.navigationPreload` and the preloaded response were still unimplemented.
+- **Fix**: Share navigation preload settings with the worker, fetch a copy of the navigation in parallel with the event, and expose the streamed response through `event.preloadResponse`.
+
 ### [PR #158](https://github.com/geartentomushi/ladybird/pull/158) — Enforce Content Security Policy on service worker imports *(Active)*
 - **Issue**: A service worker could load a module import the registering page prohibited, and a blocked classic import could fire its violation event before the worker could handle it.
 - **Why it existed**: The module update used the worker's response policy in place of the registering page's policy, and synchronous classic imports let other worker tasks run while waiting. Stored imports also skipped the worker's policy checks.
@@ -159,20 +164,40 @@ Status tags:
 
 ## Layout & Rendering
 
+### [PR #176](https://github.com/geartentomushi/ladybird/pull/176) — Honor RTL inline-start insets on overconstrained absolute boxes *(Active)*
+- **Issue**: Absolutely positioned boxes with fixed opposing insets could start from the wrong edge in RTL containing blocks.
+- **Why it existed**: Placement always used the frame-start inset, even when the containing block's inline start was on the opposite side.
+- **Fix**: Anchor normal-aligned overconstrained boxes to the containing block's inline-start inset without changing their CSSOM resolved insets.
+
 ### [PR #171](https://github.com/geartentomushi/ladybird/pull/171) — Capture the whole viewport in WebDriver screenshots *(Active)*
 - **Issue**: WebDriver screenshots cropped pages whose vertical root started inside the viewport, causing false mismatches in absolute-positioning reftests.
 - **Why it existed**: The screenshot started at the document element's box rather than the viewport origin.
 - **Fix**: Capture the whole viewport for page screenshots; keep element screenshots anchored to the requested element.
+
+### [PR #177](https://github.com/geartentomushi/ladybird/pull/177) — Keep visible content in place across relayout *(Active)*
+- **Issue**: Resizing or removing content above the visible area moved what the user was reading or editing.
+- **Why it existed**: Layout only clamped the previous scroll offset to the new scroll range; it did not track how visible content moved.
+- **Fix**: Measure a visible anchor before relayout and use its movement to adjust the document or element's scroll position.
 
 ### [PR #156](https://github.com/geartentomushi/ladybird/pull/156) — Align vertical text at fractional positions *(Active)*
 - **Issue**: Vertical text in some absolutely positioned elements painted a pixel away from its background.
 - **Why it existed**: The glyph painter turned the text around an enclosing device rectangle whose starting edge could be a pixel away from the snapped background.
 - **Fix**: Use the same device-pixel rounding for the vertical text's starting edge and its background.
 
+### [PR #172](https://github.com/geartentomushi/ladybird/pull/172) — Continue empty flex containers across columns *(Active)*
+- **Issue**: A tall empty flex box overflowed one column instead of continuing into the next.
+- **Why it existed**: Multicolumn layout treated every independent flex layout as a single unbreakable box.
+- **Fix**: Continue empty flex boxes with sliced decorations at column boundaries. Flex items and flex boxes with cloned decorations still do not fragment.
+
 ### [PR #155](https://github.com/geartentomushi/ladybird/pull/155) — Preserve fractional x-height in CSS lengths *(Active)*
 - **Issue**: Shapes sized or positioned in `ex` units could be slightly too small or offset.
 - **Why it existed**: Ladybird rounded the font's x-height to a layout pixel increment before multiplying it by the CSS length, which magnified small rounding errors.
 - **Fix**: Keep the font's x-height unrounded when resolving `ex` and `rex` lengths.
+
+### [PR #166](https://github.com/geartentomushi/ladybird/pull/166) — Trim the first and last lines of horizontal blocks *(Active)*
+- **Issue**: Horizontal blocks kept extra space above the first line and below the last line even when authors requested text box trimming.
+- **Why it existed**: Ladybird understood the CSS properties but did not use them when sizing lines.
+- **Fix**: Port sideshowbarker's line trimming and font metrics from [upstream Ladybird PR #16986](https://github.com/LadybirdBrowser/ladybird/pull/16986). Trim the block's first and last formatted lines to the requested font edges without changing the spacing between lines.
 
 ### [PR #148](https://github.com/geartentomushi/ladybird/pull/148) — Scale SVG viewports under CSS zoom *(Active)*
 - **Issue**: SVG shapes stayed too small under CSS zoom, including in two CSS masking tests.
@@ -314,6 +339,11 @@ Status tags:
 - **Why it existed**: Chunking relied on the default Unicode boundaries, which can keep consecutive separators together.
 - **Fix**: Add soft wrap opportunities after breakable Unicode space separators, including across inline boundaries. Keep their advances and preserve the rules for non-breaking separators.
 
+### [PR #174](https://github.com/geartentomushi/ladybird/pull/174) — Compare WPT shape-outside curves without font antialiasing *(Active)*
+- **Issue**: Two WPTs comparing near-equivalent float contours exceeded their pixel budget on antialiased glyph edges.
+- **Fix**: Run WPT with monochrome glyph rendering, as Chrome's WPT runner does. Normal browsing retains antialiasing, and layout still uses the exact authored contours.
+- **Nightly impact**: Fork nightly WPT shards use `Meta/WPT.sh`, so their expected results shift once when the new rasterization mode becomes the nightly baseline.
+
 ### [PR #114](https://github.com/geartentomushi/ladybird/pull/114) — Wrap text around repeating gradient alpha contours *(Active)*
 - **Issue**: Repeating linear, radial, and conic gradients did not shape text around floats.
 - **Fix**: Project the repeated analytic bands above `shape-image-threshold` and expand the contour by `shape-margin`. Apply the work cap independently to each float: live floats with matching resolved parameters share a projection, and an over-budget contour falls back to margin-box wrapping without affecting other floats.
@@ -395,6 +425,11 @@ Status tags:
 - **Issue**: A preserved space could overflow a line under `white-space: break-spaces` even when emergency wrapping was enabled.
 - **Why it existed**: The emergency wrap path only considered non-whitespace text.
 - **Fix**: Allow the line to break before an overflowing preserved space or tab, and count the break for min-content sizing when the wrap mode requires it.
+
+### [PR #153](https://github.com/geartentomushi/ladybird/pull/153) — Parse and report CSS text box trimming values *(Active)*
+- **Issue**: Ladybird ignored `text-box`, `text-box-trim`, and `text-box-edge` declarations and reported no values for them in computed style.
+- **Why it existed**: The CSS engine did not register these properties or understand their values.
+- **Fix**: Port sideshowbarker's parsing, inheritance, and computed-style support from [upstream Ladybird PR #16986](https://github.com/LadybirdBrowser/ladybird/pull/16986). Visual trimming is not part of this change.
 
 ### [PR #71](https://github.com/geartentomushi/ladybird/pull/71) — Paint CSS image masks on SVG graphics *(Active)*
 - **Issue**: A shape or group inside an SVG ignored ordinary CSS image and gradient masks.
@@ -550,6 +585,16 @@ Status tags:
 - **Why it existed**: Ladybird did not recognize the property.
 - **Fix**: Parse and serialize `auto` and `none` and compute the property without inheriting it by default. This does not implement scroll anchoring itself.
 
+### [PR #157](https://github.com/geartentomushi/ladybird/pull/157) — Expose `@font-palette-values` rules to scripts *(Active)*
+- **Issue**: Scripts could not inspect color-font palette definitions through a stylesheet's CSS rules.
+- **Why it existed**: Ladybird dropped `@font-palette-values` rules while parsing.
+- **Fix**: Parse the rule and its descriptors and expose them through `CSSFontPaletteValuesRule`. This does not change how fonts are painted.
+
+### [PR #173](https://github.com/geartentomushi/ladybird/pull/173) — Accept `auto` for `text-emphasis-position` *(Active)*
+- **Issue**: The position longhand rejected `auto`, including in Typed OM.
+- **Why it existed**: The parser accepted only explicit sides.
+- **Fix**: Accept `auto` by itself and preserve it in computed style. Used placement still depends on emphasis mark rendering.
+
 ### [PR #110](https://github.com/geartentomushi/ladybird/pull/110) — Match `@font-face` width ranges *(Active)*
 - **Issue**: Variable web fonts declared with a width range could lose to the wrong face or render outside the declared range.
 - **Why it existed**: The width descriptor accepted only one value and face matching rounded widths to preset categories.
@@ -698,6 +743,11 @@ Status tags:
 ---
 
 ## Testing, Tooling & Linters
+
+### PR: TBD — Keep visible WebDriver targets in place when typing *(Active)*
+- **Issue**: WebDriver moved the page when typing into a field that was already visible.
+- **Why it existed**: Element Send Keys scrolled to its target without checking whether it was already in view.
+- **Fix**: Scroll only when the target is not in view, as the WebDriver specification requires.
 
 ### Compare against the previous fork nightly *(Active)*
 - **Issue**: Nightly comparisons kept using the first baseline, and WPT regression candidates could not rerun on its browser.

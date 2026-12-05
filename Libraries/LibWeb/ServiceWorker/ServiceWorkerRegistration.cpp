@@ -8,6 +8,7 @@
 #include <LibJS/Runtime/VM.h>
 #include <LibWeb/HTML/Scripting/Environments.h>
 #include <LibWeb/ServiceWorker/Job.h>
+#include <LibWeb/ServiceWorker/NavigationPreloadManager.h>
 #include <LibWeb/ServiceWorker/ServiceWorker.h>
 #include <LibWeb/ServiceWorker/ServiceWorkerRegistration.h>
 
@@ -27,11 +28,19 @@ void ServiceWorkerRegistration::visit_edges(Cell::Visitor& visitor)
     visitor.visit(m_installing);
     visitor.visit(m_waiting);
     visitor.visit(m_active);
+    visitor.visit(m_navigation_preload);
 }
 
 GC::Ref<ServiceWorkerRegistration> ServiceWorkerRegistration::create(Registration const& registration)
 {
     return GC::Heap::the().allocate<ServiceWorkerRegistration>(registration);
+}
+
+GC::Ref<NavigationPreloadManager> ServiceWorkerRegistration::navigation_preload()
+{
+    if (!m_navigation_preload)
+        m_navigation_preload = NavigationPreloadManager::create(*m_registration);
+    return *m_navigation_preload;
 }
 
 // https://w3c.github.io/ServiceWorker/#navigator-service-worker-unregister

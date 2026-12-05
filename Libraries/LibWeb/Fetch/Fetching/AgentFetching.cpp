@@ -740,6 +740,12 @@ void finish_fetch_response_handover(GC::Ref<Infrastructure::FetchController> con
 
     // NB: Share step 3 of processResponseEndOfBodyTask with the network-completion timing path.
     auto report_timing_if_appropriate = GC::create_function(GC::Heap::the(), GC::captures(request, controller), [](NonnullRefPtr<Infrastructure::Request>& request, GC::Ref<Infrastructure::FetchController>& controller) {
+        // Navigation preload reports resource timing in the service worker that receives the response.
+        if (request->initiator_type() == Infrastructure::Request::InitiatorType::Navigation) {
+            controller->report_timing(controller->realm().global_object());
+            return;
+        }
+
         // 3. If fetchParams’s request’s initiator type is non-null and fetchParams’s request’s client’s global
         //    object is fetchParams’s task destination, then run fetchParams’s controller’s report timing steps
         //    given fetchParams’s request’s client’s global object.
