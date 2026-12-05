@@ -7592,7 +7592,10 @@ impl<'pass> BlockFormattingContext<'pass> {
         if !self.is_first_or_last_in_flow_candidate(child) {
             return FragmentationStep::LayOut;
         }
-        if block_container == self.run.box_ && self.is_column_spanner(child) {
+        if block_container == self.run.box_
+            && self.facts(block_container).lays_out_in_columns()
+            && self.is_column_spanner(child)
+        {
             return FragmentationStep::Stop;
         }
         if fragmentainer.early_break_before == Some(child) {
