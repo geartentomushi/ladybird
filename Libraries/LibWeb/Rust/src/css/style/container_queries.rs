@@ -221,7 +221,7 @@ impl RetainedState {
             viewport_height: document.viewport_height,
             font_metrics: crate::css::style_compute::FfiFontMetrics {
                 font_size: font.font_size_for_lengths(),
-                x_height: super::pipeline::drive::drive_font_metric(first_available.x_height),
+                x_height: f64::from(first_available.x_height),
                 cap_height: super::pipeline::drive::drive_font_metric(first_available.cap_height),
                 zero_advance: super::pipeline::drive::drive_font_metric(first_available.zero_advance),
                 line_height: font.line_height_used().to_double(),

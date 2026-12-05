@@ -2,8 +2,7 @@ Harness status: OK
 
 Found 520 tests
 
-500 Pass
-20 Fail
+520 Pass
 Pass	inset(10cm round 10cm) - inline
 Pass	inset(10cm round 10cm / 10cm) - inline
 Pass	inset(10cm round 10cm / 10cm 20cm) - inline
@@ -384,26 +383,26 @@ Pass	inset(10em round 10em 20em 30em 40em / 10em) - computed
 Pass	inset(10em round 10em 20em 30em 40em / 10em 20em) - computed
 Pass	inset(10em round 10em 20em 30em 40em / 10em 20em 30em) - computed
 Pass	inset(10em round 10em 20em 30em 40em / 10em 20em 30em 40em) - computed
-Fail	inset(10ex round 10ex) - computed
-Fail	inset(10ex round 10ex / 10ex) - computed
-Fail	inset(10ex round 10ex / 10ex 20ex) - computed
-Fail	inset(10ex round 10ex / 10ex 20ex 30ex) - computed
-Fail	inset(10ex round 10ex / 10ex 20ex 30ex 40ex) - computed
-Fail	inset(10ex round 10ex 20ex) - computed
-Fail	inset(10ex round 10ex 20ex / 10ex) - computed
-Fail	inset(10ex round 10ex 20ex / 10ex 20ex) - computed
-Fail	inset(10ex round 10ex 20ex / 10ex 20ex 30ex) - computed
-Fail	inset(10ex round 10ex 20ex / 10ex 20ex 30ex 40ex) - computed
-Fail	inset(10ex round 10ex 20ex 30ex) - computed
-Fail	inset(10ex round 10ex 20ex 30ex / 10ex) - computed
-Fail	inset(10ex round 10ex 20ex 30ex / 10ex 20ex) - computed
-Fail	inset(10ex round 10ex 20ex 30ex / 10ex 20ex 30ex) - computed
-Fail	inset(10ex round 10ex 20ex 30ex / 10ex 20ex 30ex 40ex) - computed
-Fail	inset(10ex round 10ex 20ex 30ex 40ex) - computed
-Fail	inset(10ex round 10ex 20ex 30ex 40ex / 10ex) - computed
-Fail	inset(10ex round 10ex 20ex 30ex 40ex / 10ex 20ex) - computed
-Fail	inset(10ex round 10ex 20ex 30ex 40ex / 10ex 20ex 30ex) - computed
-Fail	inset(10ex round 10ex 20ex 30ex 40ex / 10ex 20ex 30ex 40ex) - computed
+Pass	inset(10ex round 10ex) - computed
+Pass	inset(10ex round 10ex / 10ex) - computed
+Pass	inset(10ex round 10ex / 10ex 20ex) - computed
+Pass	inset(10ex round 10ex / 10ex 20ex 30ex) - computed
+Pass	inset(10ex round 10ex / 10ex 20ex 30ex 40ex) - computed
+Pass	inset(10ex round 10ex 20ex) - computed
+Pass	inset(10ex round 10ex 20ex / 10ex) - computed
+Pass	inset(10ex round 10ex 20ex / 10ex 20ex) - computed
+Pass	inset(10ex round 10ex 20ex / 10ex 20ex 30ex) - computed
+Pass	inset(10ex round 10ex 20ex / 10ex 20ex 30ex 40ex) - computed
+Pass	inset(10ex round 10ex 20ex 30ex) - computed
+Pass	inset(10ex round 10ex 20ex 30ex / 10ex) - computed
+Pass	inset(10ex round 10ex 20ex 30ex / 10ex 20ex) - computed
+Pass	inset(10ex round 10ex 20ex 30ex / 10ex 20ex 30ex) - computed
+Pass	inset(10ex round 10ex 20ex 30ex / 10ex 20ex 30ex 40ex) - computed
+Pass	inset(10ex round 10ex 20ex 30ex 40ex) - computed
+Pass	inset(10ex round 10ex 20ex 30ex 40ex / 10ex) - computed
+Pass	inset(10ex round 10ex 20ex 30ex 40ex / 10ex 20ex) - computed
+Pass	inset(10ex round 10ex 20ex 30ex 40ex / 10ex 20ex 30ex) - computed
+Pass	inset(10ex round 10ex 20ex 30ex 40ex / 10ex 20ex 30ex 40ex) - computed
 Pass	inset(10ch round 10ch) - computed
 Pass	inset(10ch round 10ch / 10ch) - computed
 Pass	inset(10ch round 10ch / 10ch 20ch) - computed

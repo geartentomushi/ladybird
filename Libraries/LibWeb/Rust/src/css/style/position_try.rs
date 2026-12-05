@@ -966,7 +966,7 @@ impl RetainedState {
             viewport_height: inputs.viewport_height,
             font_metrics: FfiFontMetrics {
                 font_size: font.font_size_for_lengths(),
-                x_height: font_metric(first_available.x_height),
+                x_height: f64::from(first_available.x_height),
                 cap_height: font_metric(first_available.cap_height),
                 zero_advance: font_metric(first_available.zero_advance),
                 line_height: font.line_height_used().to_double(),
