@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<link rel="stylesheet" href="../../../Ref/input/wpt-import/fonts/ahem.css">
+<style>
+    body { display: flow-root; font: 20px/40px Ahem; }
+    #target { text-box: trim-end cap alphabetic; }
+    #float, #clear { float: left; width: 20px; }
+    #float { height: 100px; }
+    #clear { clear: both; height: 10px; }
+</style>
+<div id="target"><b id="float"></b>A<b id="clear"></b></div>
+<script src="../include.js"></script>
+<script>
+    asyncTest(async done => {
+        await document.fonts.ready;
+        const rect = target.getBoundingClientRect();
+        println(rect.height);
+        println(document.getElementById("clear").getBoundingClientRect().top - rect.top);
+        done();
+    });
+</script>

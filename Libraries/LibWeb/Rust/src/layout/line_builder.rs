@@ -2622,6 +2622,7 @@ impl<'builder, 'context> LineBuilder<'builder, 'context> {
         let current = self.line_count() - 1;
         if let Some(ended) = (0..current).rev().find(|&index| !self.line(index).is_empty()) {
             let mut line = self.line_mut(ended);
+            line.forced_break_clearance = Some(line.forced_break_clearance.map_or(clearance, |old| old.max(clearance)));
             let block_end = line.block_end;
             if clearance > block_end {
                 line.block_length += clearance - block_end;

@@ -1822,11 +1822,13 @@ impl<'context> InlineFormattingContext<'context> {
         {
             return;
         }
-        let clearance = self.block_axis_float_clearance.get();
         {
             let line = &mut lines[last_formatted_line];
             // A clearing break must stay below the floats even if trimming moves its line's end up.
-            if clearance > line.block_start {
+            if let Some(clearance) = line
+                .forced_break_clearance
+                .filter(|&clearance| clearance > line.block_start)
+            {
                 trim = trim.min(line.block_end - clearance);
             }
             line.block_length -= trim;
@@ -2467,6 +2469,7 @@ impl<'context> InlineFormattingContext<'context> {
                 block_level_box: None,
                 uses_last_line_alignment: None,
                 placed_inline_start: CssPixels::default(),
+                forced_break_clearance: None,
                 hanging_space_inline_size: CssPixels::default(),
                 hanging_space_fragments: Vec::new(),
                 bidi_reordered: false,
