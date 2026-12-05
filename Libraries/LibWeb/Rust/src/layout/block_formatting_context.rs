@@ -26,6 +26,7 @@ struct ColumnLayout {
     baselines: formatting_context::DerivedBaselines,
     root_line_data: Option<std::sync::Arc<inline_content::InlineContent>>,
     contents: Option<fragment_tree::RunContents>,
+    abspos: Option<fragmentation::ColumnAbspos>,
 }
 
 #[derive(Clone, Copy)]
@@ -39,7 +40,7 @@ enum ColumnExtent {
 enum ColumnLayoutUse {
     ContentMeasurement,
     BalancingProbe,
-    ContainerContent,
+    ContainerContent { collects_abspos: bool },
 }
 
 /// What the layout of a block-level box hands back to the loop over its parent's children, as the box stands once it is
@@ -8248,6 +8249,13 @@ impl<'pass> BlockFormattingContext<'pass> {
             };
             let mut content_block_size = CssPixels::default();
             let mut column_index = 0;
+            let collects_abspos = self.run.fragments.is_some()
+                && self.run.pass.frame.is_physical()
+                && !is_right_to_left
+                && next_spanner.is_none()
+                && !follows_spanner
+                && column_block_size > CssPixels::default();
+            let mut column_abspos = Vec::new();
             loop {
                 let origin = column_origin(column_index, row_block_offset);
                 let is_last_allowed_column = column_index + 1 >= fragmentation::MAXIMUM_COLUMN_COUNT;
@@ -8257,8 +8265,9 @@ impl<'pass> BlockFormattingContext<'pass> {
                     baselines: column_baselines,
                     root_line_data,
                     contents,
+                    abspos,
                 } = self.layout_column(
-                    ColumnLayoutUse::ContainerContent,
+                    ColumnLayoutUse::ContainerContent { collects_abspos },
                     column_input.clone(),
                     if is_last_allowed_column {
                         ColumnExtent::AllRemainingContent
@@ -8270,6 +8279,9 @@ impl<'pass> BlockFormattingContext<'pass> {
                 );
                 if let (Some(fragments), Some(contents)) = (self.run.fragments, contents) {
                     fragments.adopt_fragmentainer_contents(contents, origin, root_line_count);
+                }
+                if let Some(abspos) = abspos {
+                    column_abspos.push(abspos);
                 }
                 let filled_column = outcome
                     .outgoing
@@ -8294,6 +8306,19 @@ impl<'pass> BlockFormattingContext<'pass> {
                 incoming = Some(outgoing);
                 column_index += 1;
             }
+            let mut column_count = column_index + 1;
+            if column_abspos.iter().any(|column| !column.entries.is_empty()) {
+                let block_container = self.root_block_container();
+                let containing_block_input =
+                    self.child_layout_input(block_container, column_input.clone(), column_input.available_space);
+                column_count = column_count.max(abspos_engine::layout_column_abspos(
+                    run,
+                    column_abspos,
+                    geometry,
+                    column_block_size,
+                    containing_block_input,
+                ));
+            }
             let row_block_size = if style.column_fill() == column_fill::AUTO && next_spanner.is_none() {
                 content_block_size
             } else {
@@ -8306,7 +8331,7 @@ impl<'pass> BlockFormattingContext<'pass> {
                 } else {
                     row_block_size
                 },
-                column_count: column_index + 1,
+                column_count,
             });
             row_block_offset += row_block_size;
 
@@ -8574,7 +8599,7 @@ impl<'pass> BlockFormattingContext<'pass> {
         let builds_fragments = match column_layout_use {
             ColumnLayoutUse::ContentMeasurement => keeps_box_layouts,
             ColumnLayoutUse::BalancingProbe => false,
-            ColumnLayoutUse::ContainerContent => self.run.fragments.is_some(),
+            ColumnLayoutUse::ContainerContent { .. } => self.run.fragments.is_some(),
         };
         let AvailableSize::Definite(column_inline_size) = input.available_space.inline_size else {
             unreachable!("a column's available inline size is the inline size of the columns");
@@ -8591,6 +8616,11 @@ impl<'pass> BlockFormattingContext<'pass> {
                 keeps_box_layouts,
                 early_break_before,
                 allows_early_break_requests,
+                column_abspos: matches!(
+                    column_layout_use,
+                    ColumnLayoutUse::ContainerContent { collects_abspos: true }
+                )
+                .then(Default::default),
             };
             let fragmentation::FragmentainerRunResult {
                 layout,
@@ -8599,6 +8629,10 @@ impl<'pass> BlockFormattingContext<'pass> {
                 root_line_data,
             } = formatting_context::run_fragmentainer(
                 &self.run,
+                self.run.box_,
+                self.run
+                    .pass
+                    .containing_block_for_child_run(self.run.box_, &input.participation),
                 column_root_cells,
                 builds_fragments,
                 input.clone(),
@@ -8649,6 +8683,7 @@ impl<'pass> BlockFormattingContext<'pass> {
                 baselines: layout.outcome.baselines.derive(),
                 root_line_data,
                 contents,
+                abspos: fragmentainer.column_abspos.map(RefCell::into_inner),
             };
         }
     }
