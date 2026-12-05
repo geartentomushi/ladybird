@@ -569,6 +569,7 @@ impl<'pass> AbsposEngine<'pass> {
                     breaks: fragment_tree::BreakFacts {
                         continues_from_previous: incoming.is_some(),
                         continues_in_next: outgoing.is_some(),
+                        decoration_frame: run.pass.frame,
                     },
                     ..Default::default()
                 },
