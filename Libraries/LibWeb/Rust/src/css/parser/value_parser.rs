@@ -1963,11 +1963,14 @@ fn parse_text_indent_property(context: &ParseContext, property: u16, values: &[C
 }
 
 // https://drafts.csswg.org/css-text-decor-4/#text-emphasis-position-property
-// [ over | under ] && [ right | left ]?
+// auto | ([ over | under ] && [ right | left ]?)
 fn parse_text_emphasis_position_property(values: &[ComponentValue]) -> ParseOutcome {
     let Some(keywords) = keyword_sequence(values) else {
         return ParseOutcome::Invalid;
     };
+    if keywords == [keyword::AUTO] {
+        return ParseOutcome::Parsed(shared_style_value(StyleValueData::Keyword { keyword: keyword::AUTO }));
+    }
     let mut horizontal = None;
     let mut vertical = None;
     for keyword in keywords {

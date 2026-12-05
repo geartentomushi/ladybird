@@ -580,6 +580,11 @@ Status tags:
 - **Why it existed**: Ladybird dropped `@font-palette-values` rules while parsing.
 - **Fix**: Parse the rule and its descriptors and expose them through `CSSFontPaletteValuesRule`. This does not change how fonts are painted.
 
+### [PR #173](https://github.com/geartentomushi/ladybird/pull/173) — Accept `auto` for `text-emphasis-position` *(Active)*
+- **Issue**: The position longhand rejected `auto`, including in Typed OM.
+- **Why it existed**: The parser accepted only explicit sides.
+- **Fix**: Accept `auto` by itself and preserve it in computed style. Used placement still depends on emphasis mark rendering.
+
 ### [PR #110](https://github.com/geartentomushi/ladybird/pull/110) — Match `@font-face` width ranges *(Active)*
 - **Issue**: Variable web fonts declared with a width range could lose to the wrong face or render outside the declared range.
 - **Why it existed**: The width descriptor accepted only one value and face matching rounded widths to preset categories.
