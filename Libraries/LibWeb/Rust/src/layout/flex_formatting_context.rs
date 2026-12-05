@@ -4962,7 +4962,7 @@ impl<'pass> FlexFormattingContext<'pass> {
             return false;
         }
 
-        let fragment_end = (consumed + available).min(block_size);
+        let mut fragment_end = (consumed + available).min(block_size);
         let percentage_basis_is_definite =
             run.percentage_block_insets_of_root_children_have_definite_basis(&self.container_cells);
         let mut next_item = first_item;
@@ -5015,6 +5015,10 @@ impl<'pass> FlexFormattingContext<'pass> {
                 break;
             }
             next_item += 1;
+            let margins = self.flex_items[index].margins;
+            if next_item < item_count && margins.main_after_is_auto {
+                fragment_end = fragment_end.max(item_start + cells.content_block_size + margins.main_after);
+            }
         }
         if fragment_end < block_size || breaks_before_end_decoration {
             fragmentainer.note_space_shortage(if breaks_before_end_decoration {
