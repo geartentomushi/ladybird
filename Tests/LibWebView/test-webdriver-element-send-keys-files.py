@@ -18,7 +18,12 @@ from pathlib import Path
 
 helpers = runpy.run_path(str(Path(__file__).with_name("test-webdriver-delete-session.py")))
 
-PAGE = "data:text/html,<input id=text><input id=file type=file multiple>"
+PAGE = (
+    "data:text/html,<input id=text><input id=file type=file multiple>"
+    "<div id=scroller style='height:200px;overflow:auto'>"
+    "<div style='height:300px'></div><input id=visible>"
+    "<div style='height:300px'></div><input id=offscreen></div>"
+)
 
 
 def main():
@@ -58,6 +63,24 @@ def main():
             value_of("POST", f"element/{text_input}/value", {"text": str(file_path)})
             assert script("return document.getElementById('text').value") == str(file_path)
             print("PASS: a text input takes a file's path as text")
+
+            script("document.getElementById('scroller').scrollTop = 200;")
+            visible = element("#visible")
+            value_of("POST", f"element/{visible}/value", {"text": "a"})
+            assert script("return document.getElementById('visible').value") == "a"
+            assert script("return document.getElementById('scroller').scrollTop") == 200
+            print("PASS: typing in an already visible input does not scroll it")
+
+            offscreen = element("#offscreen")
+            script(
+                "document.getElementById('offscreen').focus({preventScroll: true});"
+                "document.getElementById('scroller').scrollTop = 200;"
+            )
+            assert script("return document.getElementById('scroller').scrollTop") == 200
+            value_of("POST", f"element/{offscreen}/value", {"text": "b"})
+            assert script("return document.getElementById('offscreen').value") == "b"
+            assert script("return document.getElementById('scroller').scrollTop") > 200
+            print("PASS: typing in an offscreen input scrolls it into view")
 
             value_of("POST", f"element/{file_input}/value", {"text": str(file_path)})
             files = script("return Array.from(document.getElementById('file').files, file => [file.name, file.size])")
