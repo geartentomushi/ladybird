@@ -544,7 +544,7 @@ impl AbsposEngine<'_> {
         anchor_box: Node,
         entry_containing_block_geometry: &ContainingBlockGeometry,
         entry_coordinate_space_box: Node,
-        compensates_for_scroll: bool,
+        scroll_offset: FfiCssPixelPoint,
     ) -> CssPixelRect {
         let (rect, coordinate_space_box) = self
             .fragments
@@ -552,12 +552,6 @@ impl AbsposEngine<'_> {
             .expect("an accepted anchor is placed in the draining subtree and propagated here");
         let fold_into_entry_space =
             self.translation_between_payload_resting_spaces(coordinate_space_box, entry_coordinate_space_box);
-        let scroll_offset = self
-            .position_option_scrollport
-            .filter(|_| compensates_for_scroll)
-            .map_or_else(FfiCssPixelPoint::default, |scrollport| {
-                self.anchor_scroll_offset_in_scrollport(anchor_box, scrollport)
-            });
         CssPixelRect {
             x: rect.x + fold_into_entry_space.x - entry_containing_block_geometry.content_origin_in_entry_space.x
                 + entry_containing_block_geometry.padding_left
@@ -568,6 +562,21 @@ impl AbsposEngine<'_> {
             width: rect.width,
             height: rect.height,
         }
+    }
+
+    fn position_option_scroll_offset(&self, positioned_box: Node, paint_anchor: Option<Node>) -> FfiCssPixelPoint {
+        let Some(scrollport) = self.position_option_scrollport else {
+            return FfiCssPixelPoint::default();
+        };
+        if let Some(paint_anchor) = paint_anchor {
+            return self.anchor_scroll_offset_in_scrollport(paint_anchor, scrollport);
+        }
+        if self.facts(positioned_box).is_fixed_position() && self.facts(scrollport).is_viewport() {
+            return FfiCssPixelPoint::default();
+        }
+        self.pass
+            .frame
+            .offset_from_physical(self.pass.arena().row_scroll_offset(scrollport).into())
     }
 
     /// The scroll offsets between the anchor and the scrollport the position option must fit in.
@@ -1044,7 +1053,12 @@ impl AbsposEngine<'_> {
         let Some(anchor_box) = self.default_anchor(positioned_box) else {
             return;
         };
-        let anchor_rect = self.anchor_rect(anchor_box, containing_block_geometry, entry_coordinate_space_box, true);
+        let anchor_rect = self.anchor_rect(
+            anchor_box,
+            containing_block_geometry,
+            entry_coordinate_space_box,
+            self.position_option_scroll_offset(positioned_box, Some(anchor_box)),
+        );
         // NB: The containing block rect is relative to the containing block's content box, while anchor_rect() is
         //     relative to its padding box.
         let anchor_centered = |anchor_start: CssPixels, anchor_size| abspos_inputs::AxisPlacement {
@@ -1143,7 +1157,12 @@ impl AbsposEngine<'_> {
         .in_frame(self.pass.frame);
 
         let anchor_box = self.default_anchor(positioned_box)?;
-        let anchor_rect = self.anchor_rect(anchor_box, containing_block_geometry, entry_coordinate_space_box, true);
+        let anchor_rect = self.anchor_rect(
+            anchor_box,
+            containing_block_geometry,
+            entry_coordinate_space_box,
+            self.position_option_scroll_offset(positioned_box, Some(anchor_box)),
+        );
 
         // anchor_rect() is padding-box-relative, while containing_block_info.rect is content-box-relative. Normalize
         // them before comparing their edges.
@@ -1555,12 +1574,14 @@ unsafe extern "C" fn resolve_anchor_non_math_function(context: *mut c_void, shel
     {
         // SAFETY: The state pointer is live for this synchronous resolver.
         let default_anchor_box = unsafe { (*context.resolution_state).default_anchor_box };
+        let paint_anchor = engine
+            .anchor_reference_compensates_for_scroll(anchor_box, default_anchor_box)
+            .then_some(anchor_box);
         let rect = engine.anchor_rect(
             anchor_box,
             &context.containing_block_geometry,
             context.entry_coordinate_space_box,
-            engine.position_option_scrollport.is_some()
-                && engine.anchor_reference_compensates_for_scroll(anchor_box, default_anchor_box),
+            engine.position_option_scroll_offset(context.positioned_box, paint_anchor),
         );
         // SAFETY: As above.
         let resolved = match unsafe { &*shell.cast::<StyleValueData>() } {
@@ -2950,7 +2971,7 @@ impl<'pass> AbsposEngine<'pass> {
                     ..*engine
                 };
                 inputs = trial.pending_child_layout_inputs(&mut trial_child).0;
-                let offset = trial.anchor_scroll_offset_in_scrollport(default_scroll_shift.anchor, scrollport);
+                let offset = trial.position_option_scroll_offset(child_box, Some(default_scroll_shift.anchor));
                 // Keep the trial's size and alignment while leaving its visual translation to paint.
                 inputs.containing_block_info.rect.offset.inline_offset += offset.x;
                 inputs.containing_block_info.rect.offset.block_offset += offset.y;

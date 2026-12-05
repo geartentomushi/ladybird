@@ -1,3 +1,5 @@
 initial popup top: 60
 scrolled anchor top: 40
 scrolled popup top: 60
+shared scroller, initial popup top: 60
+shared scroller, popup flips below: 60

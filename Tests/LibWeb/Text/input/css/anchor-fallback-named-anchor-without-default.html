@@ -30,6 +30,15 @@
         await animationFrame();
         println(`scrolled anchor top: ${anchor.getBoundingClientRect().top - container.getBoundingClientRect().top}`);
         println(`scrolled popup top: ${popupTop()}`);
+        scroller.scrollTop = 0;
+        scroller.style.position = "relative";
+        scroller.appendChild(popup);
+        await animationFrame();
+        println(`shared scroller, initial popup top: ${popupTop()}`);
+        scroller.scrollTop = 80;
+        await animationFrame();
+        await animationFrame();
+        println(`shared scroller, popup flips below: ${popupTop()}`);
         done();
     });
 </script>
