@@ -2950,16 +2950,7 @@ impl<'pass> AbsposEngine<'pass> {
                     ..*engine
                 };
                 inputs = trial.pending_child_layout_inputs(&mut trial_child).0;
-                let mut offset = trial.anchor_scroll_offset_in_scrollport(default_scroll_shift.anchor, scrollport);
-                // Scrolling the containing block itself also moves the popup's normal paint space.
-                let containing_block_scroll = trial
-                    .pass
-                    .frame
-                    .offset_from_physical(trial.pass.arena().row_scroll_offset(scrollport).into());
-                if !trial.facts(child_box).is_fixed_position() || !trial.facts(scrollport).is_viewport() {
-                    offset.x -= containing_block_scroll.x;
-                    offset.y -= containing_block_scroll.y;
-                }
+                let offset = trial.anchor_scroll_offset_in_scrollport(default_scroll_shift.anchor, scrollport);
                 // Keep the trial's size and alignment while leaving its visual translation to paint.
                 inputs.containing_block_info.rect.offset.inline_offset += offset.x;
                 inputs.containing_block_info.rect.offset.block_offset += offset.y;

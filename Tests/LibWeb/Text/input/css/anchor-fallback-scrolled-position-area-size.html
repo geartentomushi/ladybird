@@ -13,6 +13,8 @@
         min-height: 70px;
         position-try-fallbacks: flip-block;
     }
+    #container.shared #scroller { position: relative; }
+    #container.shared #popup { position-area: bottom; height: 30px; min-height: 0; }
 </style>
 <div id="container">
     <div id="scroller">
@@ -38,6 +40,15 @@
         await animationFrame();
         await animationFrame();
         println(`fallback area below: ${popupRange()}`);
+        scroller.scrollTop = 0;
+        container.classList.add("shared");
+        scroller.appendChild(popup);
+        await animationFrame();
+        println(`shared scroller, initial popup: ${popupRange()}`);
+        scroller.scrollTop = 40;
+        await animationFrame();
+        await animationFrame();
+        println(`shared scroller, scrolled popup: ${popupRange()}`);
         done();
     });
 </script>
