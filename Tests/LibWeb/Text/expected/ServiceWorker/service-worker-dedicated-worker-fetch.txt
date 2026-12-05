@@ -1,3 +1,6 @@
 made-up script ran, its fetch saw a client id of its own
 network script ran, its fetch saw a client id of its own
 network module script with a network import ran, its fetch saw a client id of its own
+service worker received x
+fallback POST: network received dedicated worker fallback body
+worker also read: dedicated worker fallback body
