@@ -8050,7 +8050,7 @@ fn interpolate_gap_decoration_list(
 }
 
 /// The start and end insets of a text-decoration-inset value, with auto as the length it insets by, or None for auto
-/// when there's no font size to resolve it against.
+/// when there is no font size to resolve it against.
 // https://github.com/w3c/csswg-drafts/issues/13036
 // RESOLVED: auto computes as-is, but animates as a length when interpolating with a length.
 fn text_decoration_inset_sides(

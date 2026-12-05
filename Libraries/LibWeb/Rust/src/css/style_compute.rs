@@ -2033,6 +2033,19 @@ fn border_spacing_pair(single: StyleValueData) -> StyleValueArc {
 /// The computed value of a border-shape leaves out the reference boxes that are the defaults, and keeps one of two
 /// shapes that are the same against the same box. Returns `None` when the value is already canonical.
 #[allow(clippy::arc_with_non_send_sync)]
+// https://drafts.csswg.org/css-text-decor-4/#text-decoration-inset-property
+// NB: Equal start and end insets are the same value as one inset, which is also what they become once a pair of
+//     different specified lengths computes to the same absolute length.
+fn collapse_text_decoration_inset(value: &StyleValueData) -> Option<StyleValueArc> {
+    let StyleValueData::ValueList { values, .. } = value else {
+        return None;
+    };
+    match values.as_slice() {
+        [start, end] if start.data() == end.data() => Some(StyleValueArc::new(start.data().clone())),
+        _ => None,
+    }
+}
+
 fn canonicalize_border_shape(value: &StyleValueData) -> Option<StyleValueArc> {
     let StyleValueData::ValueList { values, .. } = value else {
         return None;
@@ -4356,6 +4369,18 @@ pub(crate) unsafe fn drive_property_computation(
                     };
                     NativeValue::StyleValue(border_spacing_pair(single))
                 }
+                (None, prop::TEXT_DECORATION_INSET) => {
+                    let resolution_context = length_resolution_context
+                        .expect("text-decoration-inset must compute with a resolution context");
+                    match absolutize_for_rule(value_data, resolution_context, current_effective_color_scheme, results) {
+                        Absolutized::Unchanged => collapse_text_decoration_inset(value_data)
+                            .map_or(NativeValue::Unchanged, NativeValue::StyleValue),
+                        Absolutized::Changed(new_value) => match collapse_text_decoration_inset(new_value.data()) {
+                            Some(collapsed) => NativeValue::StyleValue(collapsed),
+                            None => NativeValue::StyleValue(new_value.into_arc()),
+                        },
+                    }
+                }
                 (None, prop::BORDER_SHAPE) => {
                     let resolution_context =
                         length_resolution_context.expect("border-shape must compute with a resolution context");
@@ -4795,6 +4820,7 @@ fn longhand_computes_directly(property_id: u16) -> bool {
             | prop::STROKE_DASHARRAY
             | prop::BORDER_SPACING
             | prop::BORDER_SHAPE
+            | prop::TEXT_DECORATION_INSET
             | prop::OFFSET_ROTATE
             | prop::ANIMATION_RANGE_START
             | prop::ANIMATION_RANGE_END
