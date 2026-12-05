@@ -532,14 +532,12 @@ fn saturated(value: i64) -> i32 {
     value.clamp(i32::MIN.into(), i32::MAX.into()) as i32
 }
 
-pub(crate) fn glyph_run_emission(
-    fragment: &crate::painting::paintable_data::FragmentRecord,
-    run: &crate::painting::paintable_data::GlyphRunRecord,
+pub(super) fn glyph_run_origin(
+    fragment: &FragmentRecord,
     fragment_absolute_rect: CssPixelRect,
     fragment_device_rect: IntRect,
     scale: f64,
-) -> GlyphRunEmission {
-    let bounds = run.bounding_box;
+) -> (FloatPoint, GlyphRunOrientation) {
     // https://drafts.csswg.org/css-writing-modes-4/#valdef-writing-mode-sideways-lr
     // "... and all text is typeset sideways, with the glyphs' tops facing left (the line-over side)."
     let orientation = match fragment.writing_mode {
@@ -569,10 +567,24 @@ pub(crate) fn glyph_run_emission(
             (anchor.y - anchor.x) as f64 + left + baseline,
         ),
     };
-    let baseline_start = FloatPoint {
-        x: x as f32,
-        y: y as f32,
-    };
+    (
+        FloatPoint {
+            x: x as f32,
+            y: y as f32,
+        },
+        orientation,
+    )
+}
+
+pub(crate) fn glyph_run_emission(
+    fragment: &FragmentRecord,
+    run: &crate::painting::paintable_data::GlyphRunRecord,
+    fragment_absolute_rect: CssPixelRect,
+    fragment_device_rect: IntRect,
+    scale: f64,
+) -> GlyphRunEmission {
+    let bounds = run.bounding_box;
+    let (baseline_start, orientation) = glyph_run_origin(fragment, fragment_absolute_rect, fragment_device_rect, scale);
     let horizontal_bounds = IntRect::new(
         (bounds.x * scale as f32 + baseline_start.x).round_ties_even() as i32,
         (bounds.y * scale as f32 + baseline_start.y).round_ties_even() as i32,

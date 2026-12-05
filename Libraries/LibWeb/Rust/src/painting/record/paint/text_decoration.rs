@@ -15,6 +15,7 @@ use crate::css::css_pixels::CssPixels;
 use crate::layout::node_data::NodeSlotId;
 use crate::painting::display_list::recorder::{PaintStyleOrColor, StrokePathParams};
 use crate::painting::force_dark::ForceDarkRole;
+use crate::painting::paintable_data::FragmentRecord;
 use crate::painting::record::PaintRecorder;
 use libgfx_rust::path::Path;
 use libgfx_rust::{
@@ -366,9 +367,10 @@ struct DecorationSegment {
 // https://drafts.csswg.org/css-text-decor-4/#text-decoration-skip-ink-property
 #[allow(clippy::too_many_arguments)]
 fn compute_skip_ink_segments<O: Observer>(
-    recorder: &mut PaintRecorder<'_, O>,
-    block: NodeSlotId,
-    fragment_index: u32,
+    recorder: &PaintRecorder<'_, O>,
+    fragment: &FragmentRecord,
+    fragment_absolute_rect: CssPixelRect,
+    anchor: IntRect,
     span_start_x: i32,
     span_end_x: i32,
     band_top: i32,
@@ -376,8 +378,6 @@ fn compute_skip_ink_segments<O: Observer>(
     font_size: f32,
     skip_ink: u8,
 ) -> Vec<DecorationSegment> {
-    let side = recorder.source.committed_side_data(block);
-    let fragment = &side.fragments()[fragment_index as usize];
     let Some(run) = &fragment.glyph_run else {
         return vec![DecorationSegment {
             start_x: span_start_x,
@@ -387,13 +387,11 @@ fn compute_skip_ink_segments<O: Observer>(
     // The text blob is drawn at baseline_start on the canvas. Compute that same origin so we can convert between
     // device-pixel coordinates and blob-local coordinates.
     let scale = recorder.inputs.device_pixels_per_css_pixel;
-    let fragment_absolute_rect = crate::painting::text_fragment::absolute_rect(recorder.source, fragment);
-    let blob_origin_x = fragment_absolute_rect.x.to_float() * scale as f32;
-    let blob_origin_y = (fragment_absolute_rect.y.to_float() + fragment.baseline.to_float()) * scale as f32;
+    let (blob_origin, _) = super::text::glyph_run_origin(fragment, fragment_absolute_rect, anchor, scale);
 
     // Convert the band of pixel rows the line paints from device pixels to blob-local coordinates.
-    let y_top = band_top as f32 - blob_origin_y;
-    let y_bottom = (band_top + band_thickness) as f32 - blob_origin_y;
+    let y_top = band_top as f32 - blob_origin.y;
+    let y_bottom = (band_top + band_thickness) as f32 - blob_origin.y;
 
     // https://drafts.csswg.org/css-text-decor-4/#text-decoration-skip-ink-property
     // Therefore, when auto is in effect, a UA that implements ink-skipping should refrain from doing so in CJK contexts.
@@ -409,7 +407,7 @@ fn compute_skip_ink_segments<O: Observer>(
     } else {
         Vec::new()
     };
-    let intervals = run.glyph_intercepts(scale as f32, blob_origin_y, y_top, y_bottom, |cluster_start| {
+    let intervals = run.glyph_intercepts(scale as f32, blob_origin.y, y_top, y_bottom, |cluster_start| {
         cjk_script_runs.get(cluster_start as usize).copied().unwrap_or(false)
     });
     if intervals.is_empty() {
@@ -419,34 +417,28 @@ fn compute_skip_ink_segments<O: Observer>(
         }];
     }
 
-    // Use the full fragment's X range for gap computation so intercepts aren't cut off at span boundaries.
-    let full_fragment_rect = recorder.converter.rounded_device_rect(fragment_absolute_rect);
-    let fragment_start_x = full_fragment_rect.x;
-
     // Convert intercepts from blob-local x to device pixels, and dilate to create visible gaps.
     let dilation = (font_size / 20.0).max(2.0) * scale as f32;
 
     let mut segments = Vec::new();
-    let mut current_x = fragment_start_x;
+    let mut current_x = span_start_x;
     let mut i = 0;
     while i + 1 < intervals.len() {
-        let gap_start = (intervals[i] + blob_origin_x - dilation).floor() as i32;
-        let gap_end = (intervals[i + 1] + blob_origin_x + dilation).ceil() as i32;
-        let seg_start = current_x.max(span_start_x);
+        let gap_start = (intervals[i] + blob_origin.x - dilation).floor() as i32;
+        let gap_end = (intervals[i + 1] + blob_origin.x + dilation).ceil() as i32;
         let seg_end = gap_start.min(span_end_x);
-        if seg_start < seg_end {
+        if current_x < seg_end {
             segments.push(DecorationSegment {
-                start_x: seg_start,
+                start_x: current_x,
                 end_x: seg_end,
             });
         }
         current_x = gap_end.max(current_x);
         i += 2;
     }
-    let seg_start = current_x.max(span_start_x);
-    if seg_start < span_end_x {
+    if current_x < span_end_x {
         segments.push(DecorationSegment {
-            start_x: seg_start,
+            start_x: current_x,
             end_x: span_end_x,
         });
     }
@@ -1054,8 +1046,9 @@ pub(crate) fn paint_decoration_lines<O: Observer>(
         } else {
             compute_skip_ink_segments(
                 recorder,
-                block,
-                fragment_index,
+                fragment,
+                fragment_rect,
+                anchor,
                 line_start_point.x,
                 line_end_point.x,
                 top_y,
