@@ -585,6 +585,11 @@ Status tags:
 
 ## CSSOM & Style Performance
 
+### Parse and compute `text-combine-upright` *(Active; PR pending)*
+- **Issue**: Pages could not set or read `text-combine-upright` through CSSOM.
+- **Why it existed**: Ladybird did not recognize the property.
+- **Fix**: Accept `none` and `all`, default to `none`, and preserve the keyword through inheritance and computed-style reads. Combining glyphs in vertical text is separate.
+
 ### [PR #175](https://github.com/geartentomushi/ladybird/pull/175) — Resolve `contrast-color(currentcolor)` at used-value time *(Active)*
 - **Issue**: `contrast-color(currentcolor)` on light/white text resolved to white instead of black on color properties like `background-color`, `border-color`, `outline-color`, `text-decoration-color`, shadows, and `drop-shadow()`.
 - **Why it existed**: Computed-value absolutization resolved `contrast-color(...)` even without a `currentcolor` context, causing `currentcolor` to fall back to black and pick white as its contrasting color. `getComputedStyle(el).filter` also only substituted a bare `currentcolor` keyword in `drop-shadow()`.
