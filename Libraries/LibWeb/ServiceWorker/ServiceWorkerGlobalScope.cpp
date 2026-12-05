@@ -444,16 +444,14 @@ void ServiceWorkerGlobalScope::dispatch_fetch_event(NonnullRefPtr<Fetch::Infrast
         auto event = FetchEvent::create(realm, EventNames::fetch, { .request = request_object, .client_id = move(client_id), .resulting_client_id = move(resulting_client_id), .replaces_client_id = {}, .preload_response = preload_response });
         event->set_cancelable(true);
         event->set_is_trusted(true);
+        if (preload_signal) {
+            event->set_preload_cleanup(GC::create_function(realm.heap(), GC::captures(preload_signal, realm), [](auto& preload_signal, auto& realm) {
+                preload_signal->signal_abort(JS::js_undefined(), realm.global_object());
+            }));
+        }
 
         // 3. Dispatch e at activeWorker's global object.
         self.dispatch_event(event);
-
-        if (preload_signal && !event->preload_response_accessed()) {
-            event->wait_for_extend_lifetime_promises(realm, GC::create_function(realm.heap(), GC::captures(event, preload_signal, realm), [](auto& event, auto& preload_signal, auto& realm, bool) {
-                if (!event->preload_response_accessed())
-                    preload_signal->signal_abort(JS::js_undefined(), realm.global_object());
-            }));
-        }
 
         // 4. Wait for the respond-with entered flag, the wait to respond flag and the respond-with error flag.
         event->wait_for_response(on_response);

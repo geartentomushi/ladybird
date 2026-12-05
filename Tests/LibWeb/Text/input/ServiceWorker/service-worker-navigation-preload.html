@@ -20,6 +20,21 @@
                 });
                 self.addEventListener("fetch", event => {
                     const path = new URL(event.request.url).pathname;
+                    if (path.endsWith("/lazy.html")) {
+                        event.respondWith(new Response(new ReadableStream({
+                            async pull(controller) {
+                                await event.handled;
+                                try {
+                                    const response = await event.preloadResponse;
+                                    controller.enqueue(new Uint8Array(await response.arrayBuffer()));
+                                } catch (error) {
+                                    controller.enqueue(new TextEncoder().encode("Lazy preload rejected: " + error.name));
+                                }
+                                controller.close();
+                            },
+                        }, { highWaterMark: 0 }), { headers: { "Content-Type": "text/html" } }));
+                        return;
+                    }
                     if (path.endsWith("/cancelled.html")) {
                         event.respondWith(event.preloadResponse.then(
                             response => {
@@ -55,6 +70,7 @@
         });
         const start = await server.createEcho("GET", directory + "/start.html", { status: 200, headers, body: "Start" });
         const enabled = await server.createEcho("GET", directory + "/scope/enabled.html", { status: 200, headers, body: "Preloaded body" });
+        const lazy = await server.createEcho("GET", directory + "/scope/lazy.html", { status: 200, headers, body: "Lazy preload body" });
         const cancelled = await server.createEcho("GET", directory + "/scope/cancelled.html", {
             status: 200, headers, body: "Unexpected preload response", wait_for_unblock: unblockToken,
         });
@@ -90,6 +106,7 @@
         println(await navigate(enabled));
         const requestHeaders = await (await fetch(server.recordedRequestHeadersURL(enabled))).json();
         println("Navigation preload header: " + requestHeaders["Service-Worker-Navigation-Preload"][0]);
+        println(await navigate(lazy));
 
         const channel = new MessageChannel();
         const nextMessage = () => new Promise(resolve => channel.port1.onmessage = event => resolve(event.data));

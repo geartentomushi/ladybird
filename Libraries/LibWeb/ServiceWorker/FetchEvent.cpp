@@ -56,24 +56,25 @@ class ResponseBodyProducer final : public Streams::ReadRequest {
     GC_DECLARE_ALLOCATOR(ResponseBodyProducer);
 
 public:
-    static NonnullRefPtr<FetchByteChannel> start(Streams::ReadableStream& stream)
+    static NonnullRefPtr<FetchByteChannel> start(Streams::ReadableStream& stream, GC::Ptr<GC::Function<void()>> on_finish)
     {
         static thread_local u64 next_token = 0;
         auto token = next_token++;
         auto reader = MUST(stream.get_a_reader());
         auto sink = adopt_ref(*new ResponseBodyProducerSink(token));
         auto channel = FetchByteChannel::create({ .low = 256 * KiB, .high = 1 * MiB }, move(sink));
-        auto producer = GC::Heap::the().allocate<ResponseBodyProducer>(token, reader, channel);
+        auto producer = GC::Heap::the().allocate<ResponseBodyProducer>(token, reader, channel, on_finish);
         response_body_producers().set(token, GC::make_root(producer));
         producer->schedule_pump();
         return channel;
     }
 
-    ResponseBodyProducer(u64 token, GC::Ref<Streams::ReadableStreamDefaultReader> reader, NonnullRefPtr<FetchByteChannel> channel)
+    ResponseBodyProducer(u64 token, GC::Ref<Streams::ReadableStreamDefaultReader> reader, NonnullRefPtr<FetchByteChannel> channel, GC::Ptr<GC::Function<void()>> on_finish)
         : m_token(token)
         , m_reader(reader)
         , m_channel(move(channel))
         , m_credit(m_channel->initial_credit())
+        , m_on_finish(on_finish)
     {
     }
 
@@ -88,6 +89,7 @@ public:
         m_stopped = true;
         HTML::TemporaryExecutionContext context { m_reader->closed_promise_realm(), HTML::TemporaryExecutionContext::CallbacksEnabled::Yes };
         WebIDL::mark_promise_as_handled(m_reader->cancel(JS::js_undefined()));
+        finish();
     }
 
     void worker_closed()
@@ -97,6 +99,12 @@ public:
     }
 
 private:
+    void finish()
+    {
+        if (auto on_finish = exchange(m_on_finish, nullptr))
+            on_finish->function()();
+    }
+
     void fail(StringView message)
     {
         m_channel->error({ MUST(ByteBuffer::copy(message.bytes())) });
@@ -106,6 +114,7 @@ private:
     {
         Base::visit_edges(visitor);
         visitor.visit(m_reader);
+        visitor.visit(m_on_finish);
     }
 
     void schedule_pump()
@@ -169,6 +178,7 @@ private:
     {
         if (!m_stopped) {
             m_channel->close();
+            finish();
             response_body_producers().remove(m_token);
         }
     }
@@ -177,6 +187,7 @@ private:
     {
         if (!m_stopped) {
             fail("Service worker response body stream failed"sv);
+            finish();
             response_body_producers().remove(m_token);
         }
     }
@@ -185,6 +196,7 @@ private:
     GC::Ref<Streams::ReadableStreamDefaultReader> m_reader;
     NonnullRefPtr<FetchByteChannel> m_channel;
     size_t m_credit;
+    GC::Ptr<GC::Function<void()>> m_on_finish;
     Core::ImmutableBytes m_chunk;
     size_t m_offset { 0 };
     bool m_reading { false };
@@ -258,6 +270,7 @@ void FetchEvent::visit_edges(Cell::Visitor& visitor)
     visitor.visit(m_realm);
     visitor.visit(m_request);
     visitor.visit(m_preload_response);
+    visitor.visit(m_preload_cleanup);
     visitor.visit(m_handled);
     visitor.visit(m_on_response);
 }
@@ -320,8 +333,12 @@ WebIDL::ExceptionOr<void> FetchEvent::respond_with(GC::Ref<WebIDL::Promise> resp
         //    2. Let potentialResponse be a copy of response's associated response, except for its body.
         auto potential_response = response_view->record()->clone();
         //    3. If response's body is non-null, run these substeps: [enqueue its chunks into a new body]
-        if (body)
-            potential_response->set_body(Fetch::Infrastructure::ResponseBody { ResponseBodyProducer::start(*body->stream()), body->length() });
+        if (body) {
+            GC::Ptr<GC::Function<void()>> on_finish;
+            if (self.m_preload_cleanup)
+                on_finish = GC::create_function(self.heap(), GC::captures(self), [](FetchEvent& event) { event.finish_preload(); });
+            potential_response->set_body(Fetch::Infrastructure::ResponseBody { ResponseBodyProducer::start(*body->stream(), on_finish), body->length() });
+        }
 
         //    4. Set event's potential response to potentialResponse.
         // 3. Unset event's wait to respond flag.
@@ -335,10 +352,23 @@ WebIDL::ExceptionOr<void> FetchEvent::respond_with(GC::Ref<WebIDL::Promise> resp
 
 void FetchEvent::set_potential_response(RefPtr<Fetch::Infrastructure::Response> response)
 {
+    if (!response || !response->body().has_value())
+        finish_preload();
     m_potential_response = move(response);
     m_wait_to_respond = false;
     if (auto on_response = exchange(m_on_response, nullptr))
         respond(*on_response);
+}
+
+void FetchEvent::finish_preload()
+{
+    auto cleanup = exchange(m_preload_cleanup, nullptr);
+    if (!cleanup || m_preload_response_accessed)
+        return;
+    wait_for_extend_lifetime_promises(*m_realm, GC::create_function(heap(), GC::captures(*this, cleanup), [](auto& event, auto& cleanup, bool) {
+        if (!event.m_preload_response_accessed)
+            cleanup->function()();
+    }));
 }
 
 // https://w3c.github.io/ServiceWorker/#handle-fetch (steps 24.4 and on)
@@ -347,6 +377,8 @@ void FetchEvent::wait_for_response(OnResponse on_response)
     // If e's respond-with entered flag is unset: reject eventHandled with a "NetworkError" DOMException, and HTTP
     // fetch goes on without the service worker.
     if (!m_respond_with_entered) {
+        if (auto cleanup = exchange(m_preload_cleanup, nullptr))
+            cleanup->function()();
         HTML::TemporaryExecutionContext context { *m_realm, HTML::TemporaryExecutionContext::CallbacksEnabled::Yes };
         WebIDL::reject_promise(*m_realm, m_handled, WebIDL::NetworkError::create("The service worker did not respond"_utf16));
 
