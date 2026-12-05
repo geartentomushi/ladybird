@@ -85,5 +85,10 @@
         println("narrow border-box scrollport: " + (narrowBorderBox.offsetWidth === 14
             && narrowBorderBox.clientWidth === (expectClassic ? 4 : 10)));
         println("replaced element: " + (document.getElementById("replaced").clientWidth === 100));
+        const dynamic = document.getElementById("ltr");
+        dynamic.style.scrollbarGutter = "stable both-edges";
+        println("dynamic gutter: " + (dynamic.firstElementChild.offsetWidth === 100 - 2 * gutter));
+        dynamic.style.scrollbarWidth = "none";
+        println("dynamic scrollbar width: " + (dynamic.firstElementChild.offsetWidth === 100));
     });
 </script>
