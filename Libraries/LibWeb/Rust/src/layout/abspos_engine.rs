@@ -1747,7 +1747,7 @@ impl AxisEquation {
 }
 
 impl AbsposEngine<'_> {
-    fn auto_margin_overflow(&self, containing_block: Node, axis: SizingAxis) -> AutoMarginOverflow {
+    fn containing_block_inline_start_is_low_side(&self, containing_block: Node, axis: SizingAxis) -> Option<bool> {
         let (writing_mode, direction) = if containing_block.is_invalid() {
             (writing_mode::HORIZONTAL_TB, direction::LTR)
         } else {
@@ -1757,18 +1757,20 @@ impl AbsposEngine<'_> {
         let frame_horizontal = matches!(axis, SizingAxis::Inline);
         let containing_inline_is_frame_horizontal =
             (writing_mode == writing_mode::HORIZONTAL_TB) != self.pass.frame.is_transposed();
-        if frame_horizontal != containing_inline_is_frame_horizontal {
-            return AutoMarginOverflow::Split;
-        }
+        (frame_horizontal == containing_inline_is_frame_horizontal)
+            .then(|| geometry::start_is_low_side_in_frame(self.pass.frame, writing_mode, direction, frame_horizontal))
+    }
+
+    fn auto_margin_overflow(&self, containing_block: Node, axis: SizingAxis) -> AutoMarginOverflow {
         // https://drafts.csswg.org/css-position-3/#abspos-margins
         // However, (all with respect to the writing mode of the containing block), if in the inline axis the remaining
         // space is negative and both margins are auto, the start margin resolves to zero and the end margin receives
         // the remaining space.
         // NB: The negative remainder goes to the containing block's inline-end in this frame.
-        if geometry::start_is_low_side_in_frame(self.pass.frame, writing_mode, direction, frame_horizontal) {
-            AutoMarginOverflow::HighSide
-        } else {
-            AutoMarginOverflow::LowSide
+        match self.containing_block_inline_start_is_low_side(containing_block, axis) {
+            None => AutoMarginOverflow::Split,
+            Some(true) => AutoMarginOverflow::HighSide,
+            Some(false) => AutoMarginOverflow::LowSide,
         }
     }
 
@@ -2783,6 +2785,59 @@ impl<'pass> AbsposEngine<'pass> {
         ))
     }
 
+    fn placement_inset_offsets(
+        &self,
+        node: Node,
+        inputs: &abspos_inputs::AbsposLayoutInputs,
+        insets: run_state::UsedInsets,
+        margin_box_size: geometry::LogicalSize,
+    ) -> geometry::LogicalOffset {
+        let anchor_resolved_values = (!inputs.resolved_anchor_sizes.is_empty())
+            .then(|| style_values::AnchorResolvedValues::new(&inputs.resolved_anchor_sizes, self.pass.frame));
+        let style = self
+            .style(node)
+            .with_anchor_resolved_values(anchor_resolved_values.as_ref())
+            .with_resolved_insets(inputs.resolved_anchor_insets.as_ref());
+        let info = &inputs.containing_block_info;
+        // In an overconstrained inline axis with normal alignment, the containing block's inline-start inset
+        // anchors the margin box. Keep the original insets for CSSOM.
+        // https://www.w3.org/TR/CSS22/visudet.html#abs-non-replaced-width
+        let start_offset = |axis: SizingAxis, start, end| {
+            if self.containing_block_inline_start_is_low_side(inputs.containing_block, axis) != Some(false)
+                || axis
+                    .select(info.inline_placement, info.block_placement)
+                    .alignment
+                    .is_some()
+                || SelfKeyword::justify_self_of(*style, None).0 != SelfKeyword::Normal
+            {
+                return start;
+            }
+            let (start_inset, end_inset, start_margin, end_margin) = axis.select(
+                (
+                    style.inset_left(),
+                    style.inset_right(),
+                    style.margin_left(),
+                    style.margin_right(),
+                ),
+                (
+                    style.inset_top(),
+                    style.inset_bottom(),
+                    style.margin_top(),
+                    style.margin_bottom(),
+                ),
+            );
+            if start_inset.is_auto() || end_inset.is_auto() || start_margin.is_auto() || end_margin.is_auto() {
+                return start;
+            }
+            let size = clamp_to_max_dimension_value(axis.select(info.rect.size.inline_size, info.rect.size.block_size));
+            size - end - axis.select(margin_box_size.inline_size, margin_box_size.block_size)
+        };
+        geometry::LogicalOffset {
+            inline_offset: start_offset(SizingAxis::Inline, insets.left, insets.right),
+            block_offset: start_offset(SizingAxis::Block, insets.top, insets.bottom),
+        }
+    }
+
     /// Lays out and places `node`, kept with the cells `cells` for its run, with the inputs `inputs`, where its insets
     /// compensate for the scroll shift `default_scroll_shift`, and returns the block end of its border box in its
     /// containing block.
@@ -2823,25 +2878,30 @@ impl<'pass> AbsposEngine<'pass> {
 
         let metrics = laid_out.cells();
         let collapsed = metrics.uses_collapsing_borders_model();
+        let margin_box_size = geometry::LogicalSize {
+            inline_size: metrics.margin_box_inline_size(collapsed),
+            block_size: metrics.margin_box_block_size(collapsed),
+        };
         let static_offset = aligned_static_offset(
             inputs.static_position_rect,
-            metrics.margin_box_inline_size(collapsed),
-            metrics.margin_box_block_size(collapsed),
+            margin_box_size.inline_size,
+            margin_box_size.block_size,
         );
+        let placement_insets = self.placement_inset_offsets(node, &inputs, used_insets, margin_box_size);
         let mut used_offset = geometry::LogicalOffset {
             inline_offset: if inputs.containing_block_info.inline_placement.mode
                 == abspos_inputs::AbsposAxisMode::StaticPosition
             {
                 static_offset.inline_offset
             } else {
-                inputs.containing_block_info.rect.offset.inline_offset + used_insets.left
+                inputs.containing_block_info.rect.offset.inline_offset + placement_insets.inline_offset
             },
             block_offset: if inputs.containing_block_info.block_placement.mode
                 == abspos_inputs::AbsposAxisMode::StaticPosition
             {
                 static_offset.block_offset
             } else {
-                inputs.containing_block_info.rect.offset.block_offset + used_insets.top
+                inputs.containing_block_info.rect.offset.block_offset + placement_insets.block_offset
             },
         };
         used_offset.inline_offset += metrics.margin_left() + metrics.border_box_left(collapsed);
@@ -3171,6 +3231,7 @@ impl<'pass> AbsposEngine<'pass> {
             margin_box_size.block_size,
         );
         let containing_block = inputs.containing_block_info.rect;
+        let placement_insets = self.placement_inset_offsets(node, &inputs, used_insets, margin_box_size);
         let axis_is_contained = |start: style_values::InsetValue<'_>,
                                  end: style_values::InsetValue<'_>,
                                  containing_block_size: CssPixels,
@@ -3202,7 +3263,7 @@ impl<'pass> AbsposEngine<'pass> {
                 inputs.containing_block_info.inline_placement.mode,
                 static_offset.inline_offset,
                 containing_block.offset.inline_offset,
-                used_insets.left,
+                placement_insets.inline_offset,
             ),
             margin_box_size.inline_size,
         ) && axis_is_contained(
@@ -3213,7 +3274,7 @@ impl<'pass> AbsposEngine<'pass> {
                 inputs.containing_block_info.block_placement.mode,
                 static_offset.block_offset,
                 containing_block.offset.block_offset,
-                used_insets.top,
+                placement_insets.block_offset,
             ),
             margin_box_size.block_size,
         )
