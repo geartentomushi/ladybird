@@ -1726,7 +1726,7 @@ pub(crate) struct TextBoxTrimSides {
     pub(crate) end: bool,
 }
 
-pub(super) type TextBoxTrimMemo = crate::fast_hash::FastMap<(Node, bool, usize), bool>;
+pub(super) type TextBoxTrimMemo = crate::fast_hash::FastMap<(Node, bool), bool>;
 
 impl TextBoxTrimSides {
     pub(crate) fn of_block_container(pass: &LayoutPass<'_>, block_container: Node) -> Self {
@@ -1738,20 +1738,8 @@ impl TextBoxTrimSides {
         }
         let mut memo = pass.text_box_trim_memo();
         Self {
-            start: text_box_trim_reaches_lines_of(
-                pass,
-                block_container,
-                true,
-                pass.text_box_trim_memo_scope(),
-                memo.as_deref_mut(),
-            ),
-            end: text_box_trim_reaches_lines_of(
-                pass,
-                block_container,
-                false,
-                pass.text_box_trim_memo_scope(),
-                memo.as_deref_mut(),
-            ),
+            start: text_box_trim_reaches_lines_of(pass, block_container, true, memo.as_deref_mut()),
+            end: text_box_trim_reaches_lines_of(pass, block_container, false, memo.as_deref_mut()),
         }
     }
 }
@@ -1761,7 +1749,6 @@ fn text_box_trim_reaches_lines_of(
     pass: &LayoutPass<'_>,
     block_container: Node,
     at_start: bool,
-    memo_scope: usize,
     memo: Option<&mut TextBoxTrimMemo>,
 ) -> bool {
     use crate::css::css_enums::text_box_trim;
@@ -1775,7 +1762,7 @@ fn text_box_trim_reaches_lines_of(
     let mut visited = smallvec::SmallVec::<[Node; 8]>::new();
     let reaches = 'ancestors: loop {
         if let Some(memo) = memo.as_deref() {
-            if let Some(&reaches) = memo.get(&(node, at_start, memo_scope)) {
+            if let Some(&reaches) = memo.get(&(node, at_start)) {
                 break reaches;
             }
             visited.push(node);
@@ -1830,7 +1817,7 @@ fn text_box_trim_reaches_lines_of(
         node = parent;
     };
     if let Some(memo) = memo {
-        memo.extend(visited.into_iter().map(|node| ((node, at_start, memo_scope), reaches)));
+        memo.extend(visited.into_iter().map(|node| ((node, at_start), reaches)));
     }
     reaches
 }

@@ -5,4 +5,4 @@ trim-end: 66, 40, 26
 none: 80, 40, 40
 orthogonal: 40, 16, 16
 deep: 40, 16, 26, 16
-position-try: 40
+position-try: 0, 16

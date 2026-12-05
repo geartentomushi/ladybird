@@ -609,7 +609,7 @@ mod tests {
             .text_box_trim_memo
             .get_mut()
             .unwrap()
-            .insert((node, true, 0), false);
+            .insert((node, true), false);
         scratch.apply_memo_invalidations(&mut arena);
         let memo = scratch.text_box_trim_memo.get_mut().unwrap();
         assert!(memo.is_empty());

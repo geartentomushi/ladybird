@@ -118,6 +118,7 @@ struct PositionOptionStyle<'pass> {
     node: Node,
     style: super::node_data::LayoutStyleRef,
     enclosing: Option<&'pass PositionOptionStyle<'pass>>,
+    text_box_trim_memo: std::sync::Mutex<super::inline_formatting_context::TextBoxTrimMemo>,
 }
 
 impl<'arena> LayoutPass<'arena> {
@@ -266,6 +267,7 @@ impl<'arena> LayoutPass<'arena> {
             node,
             style,
             enclosing: self.position_option_styles,
+            text_box_trim_memo: Default::default(),
         };
         let pass: LayoutPass<'_> = self;
         run(LayoutPass {
@@ -316,14 +318,12 @@ impl<'arena> LayoutPass<'arena> {
     pub(super) fn text_box_trim_memo(
         &self,
     ) -> Option<std::sync::MutexGuard<'arena, super::inline_formatting_context::TextBoxTrimMemo>> {
-        self.frame
-            .is_physical()
-            .then(|| self.scratch.text_box_trim_memo.lock().unwrap())
-    }
-
-    pub(super) fn text_box_trim_memo_scope(&self) -> usize {
-        self.position_option_styles
-            .map_or(0, |styles| std::ptr::from_ref(styles) as usize)
+        self.frame.is_physical().then(|| {
+            self.position_option_styles
+                .map_or(&self.scratch.text_box_trim_memo, |styles| &styles.text_box_trim_memo)
+                .lock()
+                .unwrap()
+        })
     }
 
     /// The layouts of in-flow blocks, kept for the passes after the one that laid them out, unless this pass view is
