@@ -535,6 +535,11 @@ Status tags:
 - **Why it existed**: Ladybird did not recognize the property.
 - **Fix**: Parse and serialize `auto` and `none` and compute the property without inheriting it by default. This does not implement scroll anchoring itself.
 
+### Support `text-emphasis-style` in CSSOM *(Active; PR pending)*
+- **Issue**: Style declarations and computed-style queries did not recognize `text-emphasis-style`.
+- **Why it existed**: Ladybird recognized the mark position but not the mark shape, fill, or string.
+- **Fix**: Parse and inherit the mark style and compute the default shape from the writing mode. This does not paint marks.
+
 ### [PR #110](https://github.com/geartentomushi/ladybird/pull/110) — Match `@font-face` width ranges *(Active)*
 - **Issue**: Variable web fonts declared with a width range could lose to the wrong face or render outside the declared range.
 - **Why it existed**: The width descriptor accepted only one value and face matching rounded widths to preset categories.

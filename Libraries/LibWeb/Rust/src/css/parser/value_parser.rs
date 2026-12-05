@@ -282,6 +282,7 @@ fn property_uses_special_keyword_parser(property: u16) -> bool {
             | property_id::SCALE
             | property_id::TEXT_DECORATION_LINE
             | property_id::TEXT_EMPHASIS_POSITION
+            | property_id::TEXT_EMPHASIS_STYLE
             | property_id::TEXT_INDENT
             | property_id::TEXT_SHADOW
             | property_id::TEXT_UNDERLINE_POSITION
@@ -1989,6 +1990,41 @@ fn parse_text_emphasis_position_property(values: &[ComponentValue]) -> ParseOutc
         None => horizontal,
     };
     ParseOutcome::Parsed(shared_style_value(position))
+}
+
+fn parse_text_emphasis_style_property(values: &[ComponentValue]) -> ParseOutcome {
+    let mut tokens = values.iter().filter(|value| !value.is_whitespace());
+    if let Some(string) = tokens.next().and_then(ComponentValue::string) {
+        return if tokens.next().is_none() {
+            ParseOutcome::Parsed(shared_style_value(string_style_value(string)))
+        } else {
+            ParseOutcome::Invalid
+        };
+    }
+    let Some(keywords) = keyword_sequence(values) else {
+        return ParseOutcome::Invalid;
+    };
+    if keywords == [keyword::NONE] {
+        return ParseOutcome::Parsed(shared_style_value(StyleValueData::Keyword { keyword: keyword::NONE }));
+    }
+    let (mut fill, mut shape) = (None, None);
+    for keyword in keywords {
+        match keyword {
+            keyword::FILLED | keyword::OPEN if fill.is_none() => fill = Some(keyword),
+            keyword::DOT | keyword::CIRCLE | keyword::DOUBLE_CIRCLE | keyword::TRIANGLE | keyword::SESAME
+                if shape.is_none() =>
+            {
+                shape = Some(keyword);
+            }
+            _ => return ParseOutcome::Invalid,
+        }
+    }
+    let value = match (fill, shape) {
+        (Some(fill), Some(shape)) => keyword_value_list(vec![fill, shape]),
+        (Some(keyword), None) | (None, Some(keyword)) => StyleValueData::Keyword { keyword },
+        (None, None) => return ParseOutcome::Invalid,
+    };
+    ParseOutcome::Parsed(shared_style_value(value))
 }
 
 fn parse_text_underline_position_property(values: &[ComponentValue]) -> ParseOutcome {
@@ -6476,6 +6512,9 @@ fn parse_css_value_after_substitution_scan(
     }
     if property_id == property_id::TEXT_EMPHASIS_POSITION {
         return parse_text_emphasis_position_property(values);
+    }
+    if property_id == property_id::TEXT_EMPHASIS_STYLE {
+        return parse_text_emphasis_style_property(values);
     }
     if property_id == property_id::TEXT_UNDERLINE_POSITION {
         return parse_text_underline_position_property(values);

@@ -1200,6 +1200,8 @@ All supported properties and their default values exposed from CSSStylePropertie
 'text-decoration-thickness': 'auto'
 'textEmphasisPosition': 'over'
 'text-emphasis-position': 'over'
+'textEmphasisStyle': 'none'
+'text-emphasis-style': 'none'
 'textIndent': '0px'
 'text-indent': '0px'
 'textJustify': 'auto'
