@@ -535,7 +535,7 @@ Status tags:
 - **Why it existed**: Ladybird did not recognize the property.
 - **Fix**: Parse and serialize `auto` and `none` and compute the property without inheriting it by default. This does not implement scroll anchoring itself.
 
-### Support `text-emphasis` and `text-emphasis-color` in CSSOM *(Active; PR pending)*
+### Support `text-emphasis` and `text-emphasis-color` in CSSOM *(Active; [PR #164](https://github.com/geartentomushi/ladybird/pull/164))*
 - **Issue**: Authors could not set or query emphasis color or use the shorthand for mark style and color.
 - **Why it existed**: Ladybird did not register the color longhand or expand the shorthand.
 - **Fix**: Parse and inherit the color, let the shorthand set both longhands, and resolve the color in computed-style queries. This does not paint marks.
