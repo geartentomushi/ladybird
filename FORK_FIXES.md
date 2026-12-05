@@ -184,6 +184,11 @@ Status tags:
 - **Why it existed**: The multicolumn layout collected positioned boxes from its columns, but laid each box out only once after laying out the columns.
 - **Fix**: Resolve the box's position against its containing block before fragmentation, then lay out and place its continuation in each column it occupies.
 
+### Restore the build after merging multicolumn layout fixes *(Active)*
+- **Issue**: The fork stopped compiling after the multicolumn absolute-positioning and flex fragmentation fixes were combined.
+- **Why it existed**: The child fragmentainer constructor did not initialize the new column positioning collector field.
+- **Fix**: Initialize the child field without a collector; collection remains owned by the multicolumn container's column runs.
+
 ### [PR #156](https://github.com/geartentomushi/ladybird/pull/156) — Align vertical text at fractional positions *(Active)*
 - **Issue**: Vertical text in some absolutely positioned elements painted a pixel away from its background.
 - **Why it existed**: The glyph painter turned the text around an enclosing device rectangle whose starting edge could be a pixel away from the snapped background.
