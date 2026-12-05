@@ -421,6 +421,11 @@ Status tags:
 - **Why it existed**: The row-sizing baseline probe laid out the subgrid without the parent columns it inherits.
 - **Fix**: Measured its baseline with the parent grid's resolved columns.
 
+### First-baseline shims for columns in vertical grids *(Active)*
+- **Issue**: Items aligned by their baselines could stick out of an intrinsically sized grid column in vertical writing modes.
+- **Why it existed**: Column sizing ignored the extra room that moving an item to its shared baseline takes.
+- **Fix**: Included the baseline shift in each item's intrinsic contribution to the column it spans.
+
 ### [PR #40](https://github.com/geartentomushi/ladybird/pull/40) — Improve short final lines with `text-wrap: pretty` *(Active)*
 - **Issue**: Paragraphs using `text-wrap: pretty` still ended with abrupt, very short last lines.
 - **Why it existed**: Ladybird understood the CSS `text-wrap: pretty` setting but used its normal greedy line-wrapping rules.
