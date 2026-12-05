@@ -337,6 +337,7 @@ impl FragmentainerSpace {
             keeps_box_layouts: false,
             early_break_before: None,
             allows_early_break_requests: false,
+            column_abspos: None,
         }
     }
 
