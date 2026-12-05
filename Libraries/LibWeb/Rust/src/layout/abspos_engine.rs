@@ -572,6 +572,20 @@ impl AbsposEngine<'_> {
             })
     }
 
+    fn scroll_compensated_axes(&self, shift: abspos_inputs::DefaultScrollShift) -> (bool, bool) {
+        if self.pass.frame.is_transposed() {
+            (
+                shift.compensates_for_vertical_scroll,
+                shift.compensates_for_horizontal_scroll,
+            )
+        } else {
+            (
+                shift.compensates_for_horizontal_scroll,
+                shift.compensates_for_vertical_scroll,
+            )
+        }
+    }
+
     fn scrollport_offset(&self, positioned_box: Node, scrollport: Node) -> FfiCssPixelPoint {
         if self.facts(positioned_box).is_fixed_position() && self.facts(scrollport).is_viewport() {
             return FfiCssPixelPoint::default();
@@ -1043,6 +1057,7 @@ impl AbsposEngine<'_> {
         containing_block_geometry: &ContainingBlockGeometry,
         entry_coordinate_space_box: Node,
         resolved_anchor_insets: Option<&formatting_context::ResolvedAnchorInsets>,
+        default_scroll_shift: abspos_inputs::DefaultScrollShift,
         containing_block_info: &mut abspos_inputs::AbsposContainingBlockInfo,
     ) {
         let style = self.style(positioned_box).with_resolved_insets(resolved_anchor_insets);
@@ -1060,11 +1075,22 @@ impl AbsposEngine<'_> {
         let Some(anchor_box) = self.default_anchor(positioned_box) else {
             return;
         };
+        let (compensates_inline, compensates_block) = self.scroll_compensated_axes(default_scroll_shift);
+        let mut scroll_offset = FfiCssPixelPoint::default();
+        if (centers_inline && compensates_inline) || (centers_block && compensates_block) {
+            scroll_offset = self.position_option_anchor_scroll_offset(anchor_box);
+        }
+        if !compensates_inline {
+            scroll_offset.x = CssPixels::default();
+        }
+        if !compensates_block {
+            scroll_offset.y = CssPixels::default();
+        }
         let anchor_rect = self.anchor_rect(
             anchor_box,
             containing_block_geometry,
             entry_coordinate_space_box,
-            self.position_option_anchor_scroll_offset(anchor_box),
+            scroll_offset,
         );
         // NB: The containing block rect is relative to the containing block's content box, while anchor_rect() is
         //     relative to its padding box.
@@ -3337,17 +3363,7 @@ impl<'pass> AbsposEngine<'pass> {
             .map_or_else(FfiCssPixelPoint::default, |scrollport| {
                 self.scrollport_offset(node, scrollport)
             });
-        let (compensates_inline, compensates_block) = if self.pass.frame.is_transposed() {
-            (
-                default_scroll_shift.compensates_for_vertical_scroll,
-                default_scroll_shift.compensates_for_horizontal_scroll,
-            )
-        } else {
-            (
-                default_scroll_shift.compensates_for_horizontal_scroll,
-                default_scroll_shift.compensates_for_vertical_scroll,
-            )
-        };
+        let (compensates_inline, compensates_block) = self.scroll_compensated_axes(default_scroll_shift);
         let axis_is_contained = |start: style_values::InsetValue<'_>,
                                  end: style_values::InsetValue<'_>,
                                  containing_block_size: CssPixels,
@@ -3511,6 +3527,7 @@ impl<'pass> AbsposEngine<'pass> {
                 &containing_block_geometry,
                 child.coordinate_space_box,
                 resolved.as_ref(),
+                default_scroll_shift,
                 &mut containing_block_info,
             );
             self.zero_aligned_auto_margins(child_box, &mut resolved_anchor_sizes, &containing_block_info);

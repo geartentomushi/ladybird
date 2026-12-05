@@ -1,0 +1,2 @@
+initial popup top: 85
+anchor-centered popup still fits: 30
