@@ -1,6 +1,13 @@
 <!DOCTYPE html>
 <script src="../include.js"></script>
+<style>
+    #sample::first-letter, #sample::first-line, input::placeholder {
+        text-emphasis: red open triangle;
+    }
+</style>
 <div id="parent"><span id="child"></span></div>
+<p id="sample">Sample text</p>
+<input id="example" placeholder="Sample text">
 <script>
 test(() => {
     const parentElement = document.getElementById("parent");
@@ -22,5 +29,10 @@ test(() => {
     println(`inherited currentcolor: ${childComputed.textEmphasisColor}`);
     style.textEmphasisColor = "red";
     println(`inherited red: ${childComputed.textEmphasisColor}`);
+
+    const sample = document.getElementById("sample");
+    const example = document.getElementById("example");
+    for (const [element, pseudo] of [[sample, "::first-letter"], [sample, "::first-line"], [example, "::placeholder"]])
+        println(`${pseudo}: ${getComputedStyle(element, pseudo).textEmphasis}`);
 });
 </script>
