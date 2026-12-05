@@ -72,6 +72,11 @@ def main():
             print("PASS: typing in an already visible input does not scroll it")
 
             offscreen = element("#offscreen")
+            script(
+                "document.getElementById('offscreen').focus({preventScroll: true});"
+                "document.getElementById('scroller').scrollTop = 200;"
+            )
+            assert script("return document.getElementById('scroller').scrollTop") == 200
             value_of("POST", f"element/{offscreen}/value", {"text": "b"})
             assert script("return document.getElementById('offscreen').value") == "b"
             assert script("return document.getElementById('scroller').scrollTop") > 200
