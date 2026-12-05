@@ -352,7 +352,7 @@ impl NativeStyleSheet {
         prefix: &[u16],
         visit: &mut impl FnMut(RuleRef<'_>, &[u16], &[Arc<ContainerConditionsData>]),
     ) {
-        if !self.media.matches() {
+        if self.flags.get() & NativeStyleSheetFlag::Disabled as u8 != 0 || !self.media.matches() {
             return;
         }
         fn walk(
@@ -1070,6 +1070,12 @@ mod tests {
             vec![entry(root_import, "根"), entry(root_rule, "根")]
         );
         set_media(&middle, "");
+        rust_style_sheet_set_flag(&middle, NativeStyleSheetFlag::Disabled, true);
+        assert_eq!(
+            collect(FfiRuleTraversalOrder::Preorder),
+            vec![entry(root_import, "根"), entry(root_rule, "根")]
+        );
+        rust_style_sheet_set_flag(&middle, NativeStyleSheetFlag::Disabled, false);
         middle.set_import(middle_import, None);
         assert_eq!(
             collect(FfiRuleTraversalOrder::Preorder),
