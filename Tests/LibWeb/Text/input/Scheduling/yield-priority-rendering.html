@@ -19,6 +19,30 @@
             const peer = scheduler.postTask(() => order.push("peer"), { priority: "background" });
             await Promise.all([continuation, peer]);
             println(order.join(", "));
+
+            while (internals.frameSchedulerState() !== "idle")
+                await nextTask();
+            order.length = 0;
+            const background = scheduler.postTask(() => order.push("background"), { priority: "background" });
+            requestAnimationFrame(() => order.push("animation frame"));
+            internals.injectRenderingOpportunity(performance.now());
+            const blocking = scheduler.postTask(() => order.push("user-blocking"), { priority: "user-blocking" });
+            await Promise.all([background, blocking]);
+            println(order.join(", "));
+
+            while (internals.frameSchedulerState() !== "idle")
+                await nextTask();
+            order.length = 0;
+            const visible = scheduler.postTask(async () => {
+                requestAnimationFrame(() => order.push("animation frame"));
+                internals.injectRenderingOpportunity(performance.now());
+                scheduler.postTask(() => order.push("user-blocking"), { priority: "user-blocking" });
+                await scheduler.yield();
+                order.push("continuation");
+            });
+            const visiblePeer = scheduler.postTask(() => order.push("background"), { priority: "background" });
+            await Promise.all([visible, visiblePeer]);
+            println(order.join(", "));
         } finally {
             internals.setManualRenderingOpportunities(false);
         }

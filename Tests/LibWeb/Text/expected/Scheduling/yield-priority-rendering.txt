@@ -1,1 +1,3 @@
 posted, animation frame, continuation, peer
+animation frame, user-blocking, background
+animation frame, user-blocking, continuation, background
