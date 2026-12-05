@@ -1,0 +1,10 @@
+red circle open: specified=open circle red; computed=open circle rgb(255, 0, 0)
+dot: specified=dot; computed=dot rgb(0, 0, 255)
+black: specified=black; computed=none rgb(0, 0, 0)
+"*": specified="*"; computed="*" rgb(0, 0, 255)
+position: under left
+red blue: false
+none dot: false
+open filled red: false
+inherited currentcolor: rgb(0, 128, 0)
+inherited red: rgb(255, 0, 0)

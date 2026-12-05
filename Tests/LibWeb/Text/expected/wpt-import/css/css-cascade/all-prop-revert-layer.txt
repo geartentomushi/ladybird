@@ -78,6 +78,7 @@ Pass	text-align
 Pass	text-align-last
 Pass	text-anchor
 Pass	text-decoration-skip-ink
+Pass	text-emphasis-color
 Pass	text-emphasis-position
 Pass	text-emphasis-style
 Pass	text-indent

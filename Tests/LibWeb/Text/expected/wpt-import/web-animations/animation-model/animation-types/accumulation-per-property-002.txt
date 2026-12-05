@@ -1,9 +1,9 @@
 Harness status: OK
 
-Found 362 tests
+Found 369 tests
 
-354 Pass
-8 Fail
+360 Pass
+9 Fail
 Pass	Setup
 Pass	isolation (type: discrete) has testAccumulation function
 Pass	isolation: "isolate" onto "auto"
@@ -274,6 +274,13 @@ Pass	text-decoration-skip-ink: "auto" onto "none"
 Pass	text-decoration-style (type: discrete) has testAccumulation function
 Pass	text-decoration-style: "dotted" onto "solid"
 Pass	text-decoration-style: "solid" onto "dotted"
+Pass	text-emphasis-color (type: color) has testAccumulation function
+Fail	text-emphasis-color supports animating as color of rgb() with overflowed  from and to values
+Pass	text-emphasis-color supports animating as color of #RGB
+Pass	text-emphasis-color supports animating as color of hsl()
+Pass	text-emphasis-color supports animating as color of #RGBa
+Pass	text-emphasis-color supports animating as color of rgba()
+Pass	text-emphasis-color supports animating as color of hsla()
 Pass	text-emphasis-position (type: discrete) has testAccumulation function
 Pass	text-emphasis-position: "under left" onto "over"
 Pass	text-emphasis-position: "over" onto "under left"
