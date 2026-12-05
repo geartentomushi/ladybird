@@ -4449,7 +4449,7 @@ impl<'pass> FlexFormattingContext<'pass> {
         let incoming = fragmentainer.incoming.as_deref();
         let first_item = match incoming.map(|token| &token.resume) {
             None => 0,
-            Some(fragmentation::BlockResume::InColumnFlex { item_index }) => *item_index,
+            Some(fragmentation::BlockResume::InColumnFlex { item_index, .. }) => *item_index,
             _ => unreachable!("a flex container continues with its item stream"),
         };
         let consumed = incoming.map_or(CssPixels::default(), |token| token.consumed_block_size);
@@ -4542,7 +4542,11 @@ impl<'pass> FlexFormattingContext<'pass> {
             fragmentainer.outcome_mut().outgoing = Some(std::rc::Rc::new(fragmentation::BlockBreakToken {
                 node: run.box_,
                 consumed_block_size: fragment_end,
-                resume: fragmentation::BlockResume::InColumnFlex { item_index: next_item },
+                resume: fragmentation::BlockResume::InColumnFlex {
+                    item_index: next_item,
+                    padding_top: self.container_cells.get().padding_top(),
+                    border_top: self.container_cells.get().border_top(),
+                },
                 deferred_floats: Vec::new(),
             }));
         }

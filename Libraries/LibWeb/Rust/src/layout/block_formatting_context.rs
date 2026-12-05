@@ -5593,11 +5593,21 @@ impl<'pass> BlockFormattingContext<'pass> {
                 let available = fragmentainer.block_size.map(|size| size - block_start);
                 if available.map_or(continuation.is_some(), |size| size > CssPixels::default()) {
                     let space = fragmentainer.for_child(available, continuation.cloned());
+                    let mut cells = self.metrics_of(sized_child);
+                    if let Some(fragmentation::BlockResume::InColumnFlex {
+                        padding_top,
+                        border_top,
+                        ..
+                    }) = continuation.map(|token| &token.resume)
+                    {
+                        cells.padding_top = *padding_top;
+                        cells.border_top = *border_top;
+                    }
                     let (layout, outcome) = formatting_context::layout_fragmented_child(
                         run,
                         node,
                         inside_layout_input,
-                        self.metrics_of(sized_child),
+                        cells,
                         &space,
                         block_container.percentage_block_insets_have_definite_basis,
                     );
@@ -6134,6 +6144,10 @@ impl<'pass> BlockFormattingContext<'pass> {
             let consumed = continuation
                 .as_ref()
                 .map_or(CssPixels::default(), |token| token.consumed_block_size);
+            if continuation.is_some() {
+                laid_out.cells.padding_top = CssPixels::default();
+                laid_out.cells.border_top = CssPixels::default();
+            }
             if let Some(token) = &column_flex_break {
                 laid_out
                     .cells

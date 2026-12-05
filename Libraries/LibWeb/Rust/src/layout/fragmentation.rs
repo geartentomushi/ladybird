@@ -189,6 +189,8 @@ pub(crate) enum BlockResume {
     },
     InColumnFlex {
         item_index: usize,
+        padding_top: CssPixels,
+        border_top: CssPixels,
     },
     AtLine {
         position: LinePosition,
