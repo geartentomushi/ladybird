@@ -2,3 +2,9 @@ end flex: 0,0 50x100 | 50,0 50x100
 end item: 50,0 50x100
 center flex: 0,0 50x100 | 50,0 50x100
 center item: 0,50 50x50 | 50,0 50x50
+interior flex: 0,0 50x140 | 50,0 50x60
+interior first: 0,0 50x40
+interior second: 50,0 50x60
+interior-both flex: 0,0 50x115 | 50,0 50x85
+interior-both first: 0,0 50x70
+interior-both second: 50,45 50x40
