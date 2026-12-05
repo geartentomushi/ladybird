@@ -4,5 +4,6 @@ nested: 5% / 6%
 outer: 0px 40px / 0px 40px
 html: 8px / 12px
 inherited-padding: 0px / 8px 10% calc(10% + 8px)
+inherited-margin: 13px 17px / 0px
 embedded: 8px / 12px
 rem: 10px / 21px
