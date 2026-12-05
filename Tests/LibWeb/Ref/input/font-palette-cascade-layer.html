@@ -1,0 +1,17 @@
+<!DOCTYPE html>
+<link rel="match" href="../expected/font-palette-cascade-layer-ref.html">
+<style>
+    @font-face {
+        font-family: Palette;
+        src: url(wpt-import/css/css-fonts/resources/COLR-palettes-test-font.ttf);
+    }
+    @layer low, high;
+    @layer high {
+        @font-palette-values --test { font-family: Palette; base-palette: 1; }
+    }
+    @layer low {
+        @font-palette-values --test { font-family: Palette; base-palette: 0; }
+    }
+    div { font: 48px Palette; font-palette: --test; }
+</style>
+<div>A</div>

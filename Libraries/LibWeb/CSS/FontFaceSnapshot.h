@@ -92,6 +92,7 @@ public:
         Vector<Utf16FlyString> families;
         PaletteValues values;
         bool has_calculated_indices { false };
+        size_t layer_rank { 0 };
     };
 
     [[nodiscard]] ReadonlySpan<NamedPalette> palettes() const { return m_palettes; }
@@ -131,11 +132,13 @@ public:
 
     [[nodiscard]] PaletteValues const* font_palette_values(Utf16FlyString const& name, Utf16FlyString const& family) const
     {
+        NamedPalette const* best = nullptr;
         for (auto const& palette : m_palettes.in_reverse()) {
-            if (palette.name == name && any_of(palette.families, [&](auto const& candidate) { return candidate.equals_ignoring_ascii_case(family); }))
-                return &palette.values;
+            if ((!best || palette.layer_rank > best->layer_rank) && palette.name == name
+                && any_of(palette.families, [&](auto const& candidate) { return candidate.equals_ignoring_ascii_case(family); }))
+                best = &palette;
         }
-        return nullptr;
+        return best ? &best->values : nullptr;
     }
 
 private:

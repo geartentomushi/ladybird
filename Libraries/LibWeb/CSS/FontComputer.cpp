@@ -605,47 +605,51 @@ static Vector<FontFaceSnapshot::NamedPalette> collect_font_palettes(DOM::Documen
 {
     Vector<FontFaceSnapshot::NamedPalette> palettes;
     CalculationResolutionContext context { .length_resolution_context = Length::ResolutionContext::for_document(document) };
+    Vector<Parser::ValueParserFFI::NativeStyleSheet const*> sheets;
     document.style_scope().for_each_active_css_style_sheet([&](StyleSheetState const& sheet) {
-        sheet.for_each_effective_rule_data(TraversalOrder::Preorder, [&](RustRuleView const& rule, Utf16View) {
-            if (rule.type() != RustRule::Type::FontPaletteValues)
-                return;
-            auto descriptors = rule.descriptors();
-            auto families = palette_families(descriptors);
-            if (families.is_empty())
-                return;
-
-            FontFaceSnapshot::PaletteValues values;
-            bool has_calculated_indices = false;
-            if (auto base = descriptors.descriptor(DescriptorNameAndID::from_id(DescriptorID::BasePalette))) {
-                has_calculated_indices = base->is_calculated();
-                if (base->to_keyword() == Keyword::Light)
-                    values.background = Gfx::Font::PaletteBackground::Light;
-                else if (base->to_keyword() == Keyword::Dark)
-                    values.background = Gfx::Font::PaletteBackground::Dark;
-                else
-                    values.index = palette_index(*base, context).value_or(0);
-            }
-            if (auto overrides = descriptors.descriptor(DescriptorNameAndID::from_id(DescriptorID::OverrideColors)); overrides && overrides->is_value_list()) {
-                HashMap<u16, size_t> override_offsets;
-                for (auto const& pair : overrides->as_value_list().values()) {
-                    auto const& entries = pair->as_value_list().values();
-                    has_calculated_indices |= entries[0]->is_calculated();
-                    auto index = palette_index(*entries[0], context);
-                    if (!index.has_value() || *index > NumericLimits<u16>::max())
-                        continue;
-                    auto color = entries[1]->to_color({});
-                    if (!color.has_value())
-                        continue;
-                    auto offset = override_offsets.ensure(static_cast<u16>(*index), [&] {
-                        values.overrides.append({ static_cast<u16>(*index), color->value() });
-                        return values.overrides.size() - 1;
-                    });
-                    values.overrides[offset].color = color->value();
-                }
-            }
-            palettes.append({ Utf16FlyString { rule.name() }, move(families), move(values), has_calculated_indices });
-        });
+        sheets.append(sheet.native_sheet().handle());
     });
+    Function<void(RustRuleView const&, size_t)> collect = [&](RustRuleView const& rule, size_t layer_rank) {
+        auto descriptors = rule.descriptors();
+        auto families = palette_families(descriptors);
+        if (families.is_empty())
+            return;
+
+        FontFaceSnapshot::PaletteValues values;
+        bool has_calculated_indices = false;
+        if (auto base = descriptors.descriptor(DescriptorNameAndID::from_id(DescriptorID::BasePalette))) {
+            has_calculated_indices = base->is_calculated();
+            if (base->to_keyword() == Keyword::Light)
+                values.background = Gfx::Font::PaletteBackground::Light;
+            else if (base->to_keyword() == Keyword::Dark)
+                values.background = Gfx::Font::PaletteBackground::Dark;
+            else
+                values.index = palette_index(*base, context).value_or(0);
+        }
+        if (auto overrides = descriptors.descriptor(DescriptorNameAndID::from_id(DescriptorID::OverrideColors)); overrides && overrides->is_value_list()) {
+            HashMap<u16, size_t> override_offsets;
+            for (auto const& pair : overrides->as_value_list().values()) {
+                auto const& entries = pair->as_value_list().values();
+                has_calculated_indices |= entries[0]->is_calculated();
+                auto index = palette_index(*entries[0], context);
+                if (!index.has_value() || *index > NumericLimits<u16>::max())
+                    continue;
+                auto color = entries[1]->to_color({});
+                if (!color.has_value())
+                    continue;
+                auto offset = override_offsets.ensure(static_cast<u16>(*index), [&] {
+                    values.overrides.append({ static_cast<u16>(*index), color->value() });
+                    return values.overrides.size() - 1;
+                });
+                values.overrides[offset].color = color->value();
+            }
+        }
+        palettes.append({ Utf16FlyString { rule.name() }, move(families), move(values), has_calculated_indices, layer_rank });
+    };
+    Parser::ValueParserFFI::rust_style_sheets_visit_palette_rules(sheets.data(), sheets.size(), &collect,
+        [](void const* context, Parser::ValueParserFFI::NativeRuleView const* rule, size_t layer_rank) {
+            (*static_cast<Function<void(RustRuleView const&, size_t)> const*>(context))(RustRuleView { *rule }, layer_rank);
+        });
     return palettes;
 }
 

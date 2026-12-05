@@ -338,7 +338,7 @@ impl NativeStyleSheet {
             }
             prefix.truncate(prefix_length);
         }
-        if self.media.matches() {
+        if self.flags.get() & NativeStyleSheetFlag::Disabled as u8 == 0 && self.media.matches() {
             let _ = self.rules.visit_rules(&mut |rule| {
                 visit(self, rule, prefix, visit_name);
                 ControlFlow::Continue(())
@@ -657,6 +657,41 @@ fn cascade_layer_order<'a>(sheets: impl IntoIterator<Item = &'a NativeStyleSheet
     let mut result = Vec::with_capacity(children.len());
     flatten(0, &children, &mut qualified, &mut result);
     result
+}
+
+/// # Safety
+/// The array and its sheets must be live for this call. The callback must not mutate the sheets.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rust_style_sheets_visit_palette_rules(
+    sheets: *const *const NativeStyleSheet,
+    count: usize,
+    context: *const c_void,
+    visit: unsafe extern "C" fn(*const c_void, &NativeRuleView<'_>, usize),
+) {
+    let sheets = unsafe { ak::slice_from_raw_parts(sheets, count) };
+    let sheets = || sheets.iter().map(|&sheet| unsafe { &*sheet });
+    let mut ranks = None;
+    for sheet in sheets() {
+        sheet.visit_effective_rule_data(FfiRuleTraversalOrder::Preorder, &[], &mut |rule, prefix, containers| {
+            if rule.rule_type() != NativeRuleType::FontPaletteValues {
+                return;
+            }
+            let rank = if prefix.is_empty() {
+                usize::MAX
+            } else {
+                let ranks = ranks.get_or_insert_with(|| {
+                    cascade_layer_order(sheets())
+                        .into_iter()
+                        .enumerate()
+                        .map(|(rank, name)| (name, rank))
+                        .collect::<HashMap<_, _>>()
+                });
+                let Some(&rank) = ranks.get(prefix) else { return };
+                rank
+            };
+            unsafe { visit(context, &NativeRuleView { rule, containers }, rank) };
+        });
+    }
 }
 
 /// Visit font-face rules in document order and report each rule's normal cascade layer precedence.
