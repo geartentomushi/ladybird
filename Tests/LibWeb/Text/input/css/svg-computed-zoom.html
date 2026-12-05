@@ -1,5 +1,10 @@
 <!doctype html>
 <script src="../include.js"></script>
+<style>
+    @keyframes inherit-stroke {
+        from, to { stroke-width: inherit; }
+    }
+</style>
 <svg id="outer" style="zoom: 2; inline-size: 80px; padding-inline-start: 5px; font-size: 12px; stroke-width: 4px;">
     <rect id="rect" style="width: inherit; height: 10px; border-spacing: 1px 2px;"></rect>
     <rect id="hidden" style="display: none; stroke-width: 3px;"></rect>
@@ -10,6 +15,9 @@
 <div style="zoom: 2; width: 400px">
     <svg id="box" style="width: 100px; height: 80px; margin-left: 10%; margin-right: calc(10% + 2px); transform-origin: 25% calc(75% + 2px); perspective-origin: 25% 75%"></svg>
 </div>
+<div style="zoom: 2; stroke-width: 6px">
+    <svg id="animated" style="animation: inherit-stroke 10s both paused"></svg>
+</div>
 <script>
     test(() => {
         for (const [id, properties] of [
@@ -18,6 +26,7 @@
             ["hidden", ["stroke-width"]],
             ["html", ["width", "font-size"]],
             ["box", ["margin-left", "margin-right", "transform-origin", "perspective-origin"]],
+            ["animated", ["stroke-width"]],
         ]) {
             const style = getComputedStyle(document.getElementById(id));
             for (const property of properties)
