@@ -159,7 +159,7 @@ Status tags:
 - **Why it existed**: The glyph painter turned the text around an enclosing device rectangle whose starting edge could be a pixel away from the snapped background.
 - **Fix**: Use the same device-pixel rounding for the vertical text's starting edge and its background.
 
-### [PR pending](#) — Continue empty flex containers across columns *(Active)*
+### [PR #172](https://github.com/geartentomushi/ladybird/pull/172) — Continue empty flex containers across columns *(Active)*
 - **Issue**: A tall empty flex box overflowed one column instead of continuing into the next.
 - **Why it existed**: Multicolumn layout treated every independent flex layout as a single unbreakable box.
 - **Fix**: Continue an empty flex box using the remaining space and slice its decorations at column boundaries. Flex items still do not fragment.
