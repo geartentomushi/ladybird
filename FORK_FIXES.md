@@ -485,7 +485,7 @@ Status tags:
 
 ## CSSOM & Style Performance
 
-### PR pending — Parse and compute CSS hyphenation limits *(Active)*
+### [PR #159](https://github.com/geartentomushi/ladybird/pull/159) — Parse and compute CSS hyphenation limits *(Active)*
 - **Issue**: Ladybird ignored the CSS `hyphenate-limit-chars` property.
 - **Why it existed**: The property was missing from Ladybird's CSS property registry.
 - **Fix**: Parse and inherit the word and fragment length limits, resolve integer calculations, and serialize the shortest equivalent value. Automatic hyphenation in layout is separate.
