@@ -209,7 +209,6 @@ impl FontRequest {
 struct FontResolution {
     request: FontRequest,
     ffi: FfiResolvedFont,
-    mixed_cascade: Option<FrozenFontListRef>,
 }
 
 /// The resolutions of one generation, with the indices a lookup finds them by.
@@ -217,6 +216,8 @@ struct FontResolution {
 struct FontResolutions {
     /// Each holding its request once.
     resolutions: Vec<FontResolution>,
+    /// In resolution order for the mixed cache; empty for ordinary resolutions.
+    mixed_cascades: Vec<FrozenFontListRef>,
     /// The resolutions by the hash of their requests' identities.
     by_identity: HashMap<u64, SmallVec<[u32; 1]>>,
     /// The resolutions by the content of the values their requests name, for a request naming
@@ -228,6 +229,7 @@ impl FontResolutions {
     fn heap_size(&self) -> usize {
         use crate::heap_size::{map_bytes, small_vec_bytes, vec_bytes};
         vec_bytes(&self.resolutions)
+            + vec_bytes(&self.mixed_cascades)
             + self
                 .resolutions
                 .iter()
@@ -422,10 +424,13 @@ impl FontResolutionCache {
             held.extend(resolved_held);
         }
         let resolutions = resolved.resolutions.take().resolutions;
-        let mixed = resolved.mixed_resolutions.take().resolutions;
-        let count = resolutions.len() + mixed.len();
-        for resolution in resolutions.into_iter().chain(mixed) {
-            self.insert(resolution.request, resolution.ffi, resolution.mixed_cascade);
+        let mixed = resolved.mixed_resolutions.take();
+        let count = resolutions.len() + mixed.resolutions.len();
+        for resolution in resolutions {
+            self.insert(resolution.request, resolution.ffi, None);
+        }
+        for (resolution, cascade) in mixed.resolutions.into_iter().zip(mixed.mixed_cascades) {
+            self.insert(resolution.request, resolution.ffi, Some(cascade));
         }
         count
     }
@@ -435,18 +440,17 @@ impl FontResolutionCache {
         let identity_hash = request_identity_hash(&request_ffi);
         let is_mixed = requests_palette_mix(&request_ffi);
         let (resolutions, mixed_cascade) = if is_mixed {
-            (&mut *self.mixed_resolutions, font_cascade_list)
+            (
+                &mut *self.mixed_resolutions,
+                Some(font_cascade_list.expect("a mixed resolution owns its cascade")),
+            )
         } else {
             if let (Some(held), Some(font_cascade_list)) = (&mut self.held_cascades, font_cascade_list) {
                 held.push(font_cascade_list);
             }
             (&mut *self.resolutions, None)
         };
-        let resolution = FontResolution {
-            request,
-            ffi,
-            mixed_cascade,
-        };
+        let resolution = FontResolution { request, ffi };
         let same_request = resolutions.by_identity.get(&identity_hash).and_then(|indices| {
             indices
                 .iter()
@@ -455,10 +459,16 @@ impl FontResolutionCache {
         });
         if let Some(index) = same_request {
             resolutions.resolutions[index as usize] = resolution;
+            if let Some(cascade) = mixed_cascade {
+                resolutions.mixed_cascades[index as usize] = cascade;
+            }
             return;
         }
         let index = u32::try_from(resolutions.resolutions.len()).expect("a document resolves fewer than 2^32 fonts");
         resolutions.resolutions.push(resolution);
+        if let Some(cascade) = mixed_cascade {
+            resolutions.mixed_cascades.push(cascade);
+        }
         resolutions.by_identity.entry(identity_hash).or_default().push(index);
         resolutions
             .by_content
