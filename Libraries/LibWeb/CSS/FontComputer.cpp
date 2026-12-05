@@ -24,6 +24,7 @@
 #include <LibWeb/CSS/FontResolution.h>
 #include <LibWeb/CSS/RustFontFeatureValues.h>
 #include <LibWeb/CSS/StyleComputer.h>
+#include <LibWeb/CSS/StyleSheetImport.h>
 #include <LibWeb/CSS/StyleSheetState.h>
 #include <LibWeb/CSS/StyleValues/CalculatedStyleValue.h>
 #include <LibWeb/CSS/StyleValues/IntegerStyleValue.h>
@@ -865,12 +866,20 @@ void FontComputer::forget_font_palette_values_declared_by(RustRuleView const& ru
 
 void FontComputer::forget_font_values_declared_in(StyleSheetState const& sheet)
 {
-    for_each_nested_font_rule(sheet.native_rules().handle(), [this](RustRuleView const& rule) {
-        if (rule.type() == RustRule::Type::FontFeatureValues)
-            forget_font_feature_values_declared_by(rule);
-        else if (rule.type() == RustRule::Type::FontPaletteValues)
-            forget_font_palette_values_declared_by(rule);
-    });
+    Vector<StyleSheetState const*> sheets { &sheet };
+    while (!sheets.is_empty()) {
+        auto const& current = *sheets.take_last();
+        for_each_nested_font_rule(current.native_rules().handle(), [this](RustRuleView const& rule) {
+            if (rule.type() == RustRule::Type::FontFeatureValues)
+                forget_font_feature_values_declared_by(rule);
+            else if (rule.type() == RustRule::Type::FontPaletteValues)
+                forget_font_palette_values_declared_by(rule);
+        });
+        for (auto const& import : current.import_rules()) {
+            if (auto const* imported = import->loaded_style_sheet())
+                sheets.append(imported);
+        }
+    }
 }
 
 void FontComputer::load_fonts_from_sheet(StyleSheetState& sheet)
