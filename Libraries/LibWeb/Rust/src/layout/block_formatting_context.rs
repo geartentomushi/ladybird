@@ -8097,7 +8097,7 @@ impl<'pass> BlockFormattingContext<'pass> {
         let border_box_end = content_block_end + cells.border_box_bottom(false);
         if border_box_end <= block_size
             || (cells.content_block_size == CssPixels::default()
-                && (border_box_start > CssPixels::default() || cells.border_box_top(false) == CssPixels::default()))
+                && (self.fragmentainer_has_content.get() || cells.border_box_top(false) == CssPixels::default()))
         {
             return None;
         }

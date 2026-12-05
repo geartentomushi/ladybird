@@ -27,12 +27,15 @@
     <div style="height: 65px"></div>
     <div id="zero" class="flex" style="height: 0; padding-block: 20px; border-block: 5px solid"></div>
 </div>
+<div class="columns" style="columns: 2; column-fill: auto">
+    <div id="zero-margin" class="flex" style="height: 0; margin-top: 65px; padding-top: 25px; padding-bottom: 35px"></div>
+</div>
 <div class="columns" style="columns: 2; writing-mode: vertical-rl">
     <div id="vertical" class="flex" style="box-sizing: border-box; width: 150px; height: 50px; border: 5px solid; border-radius: 20px"></div>
 </div>
 <script>
     test(() => {
-        for (const id of ["first", "second", "margin", "end", "start", "clone", "vertical", "zero"]) {
+        for (const id of ["first", "second", "margin", "end", "start", "clone", "vertical", "zero", "zero-margin"]) {
             const element = document.getElementById(id);
             const origin = element.parentElement.getBoundingClientRect();
             const fragments = Array.from(element.getClientRects()).map(rect => `${rect.x - origin.x},${rect.y - origin.y} ${rect.height}`);
