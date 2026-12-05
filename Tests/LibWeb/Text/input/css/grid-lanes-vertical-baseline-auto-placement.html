@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<style>
+    #grid {
+        display: inline-grid-lanes;
+        writing-mode: vertical-lr;
+        grid-template-columns: max-content;
+        justify-items: baseline;
+        font: 20px/20px monospace;
+    }
+    #grid > div {
+        writing-mode: horizontal-tb;
+        width: 20px;
+    }
+    #placed {
+        grid-column: 1;
+        padding-top: 40px;
+    }
+</style>
+<div id="grid"><div id="placed">A</div><div id="automatic">A<br>B<br>C</div></div>
+<script>
+    test(() => {
+        const grid = document.getElementById("grid").getBoundingClientRect();
+        const automatic = document.getElementById("automatic").getBoundingClientRect();
+        println(`Grid height: ${grid.height}`);
+        println(`Auto-placed item offset: ${automatic.top - grid.top}`);
+    });
+</script>

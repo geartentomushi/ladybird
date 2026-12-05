@@ -1,0 +1,2 @@
+Non-baseline column size: 40px
+Non-baseline item height with padding: 60

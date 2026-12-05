@@ -3834,6 +3834,21 @@ impl<'pass, 'container> SizingContext<'pass, 'container> {
         (result.automatic_content_block_size, result.baselines.derive())
     }
 
+    pub(crate) fn measure_orthogonal_first_baseline(
+        &self,
+        node: Node,
+        inline_size: CssPixels,
+        block_size: Option<CssPixels>,
+        constraints: ContainingBlockConstraints,
+    ) -> Option<CssPixels> {
+        formatting_context::lay_out_shape_for_its_result(
+            self.pass,
+            self.normal_layout_measurement_shape(node, inline_size, block_size, constraints),
+        )
+        .orthogonal_flow_baselines?
+        .first
+    }
+
     /// The min-content or max-content block size of a box that establishes an orthogonal flow: its block axis here is
     /// its inline axis in its own frame, so this is its content inline size of `kind` there, at `inline_size` as its
     /// block size.
