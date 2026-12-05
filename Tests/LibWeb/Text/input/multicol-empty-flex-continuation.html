@@ -16,9 +16,13 @@
 <div class="columns" style="columns: 2; column-fill: auto">
     <div id="end" class="flex" style="height: 170px; padding-bottom: 30px; border-bottom: 10px solid"></div>
 </div>
+<div class="columns" style="columns: 3; width: 150px; height: auto">
+    <div style="height: 30px"></div>
+    <div id="start" class="flex" style="height: 90px; padding-top: 80px"></div>
+</div>
 <script>
     test(() => {
-        for (const id of ["first", "second", "margin", "end"]) {
+        for (const id of ["first", "second", "margin", "end", "start"]) {
             const element = document.getElementById(id);
             const origin = element.parentElement.getBoundingClientRect();
             const fragments = Array.from(element.getClientRects()).map(rect => `${rect.x - origin.x},${rect.y - origin.y} ${rect.height}`);

@@ -8086,6 +8086,7 @@ impl<'pass> BlockFormattingContext<'pass> {
         }
         let remaining_space = block_size - content_block_start;
         if remaining_space < CssPixels::default() {
+            fragmentainer.note_space_shortage(content_block_start);
             return None;
         }
         let content_block_end = content_block_start + cells.content_block_size;
