@@ -5303,12 +5303,18 @@ impl<'pass> BlockFormattingContext<'pass> {
             && fragmentation::avoids_column_break_inside(self.style(node).break_inside())
             && self.fragmentainer_has_content.get();
         let mut continuation_padding_top = CssPixels::default();
+        fragment_facts.breaks.clones_box_decorations = self.empty_flex_container_can_break_inside(node)
+            && facts.computed_values_view_if_styled().is_some_and(|style| {
+                style.misc_layout().box_decoration_break == crate::css::css_enums::box_decoration_break::CLONE
+            });
         if continuation.is_some() {
             continuation_padding_top = self.metrics_of(sized_child).padding_top();
             self.update_cells_of(sized_child, |cells| {
                 cells.margin_top = CssPixels::default();
-                cells.border_top = CssPixels::default();
-                cells.padding_top = CssPixels::default();
+                if !fragment_facts.breaks.clones_box_decorations {
+                    cells.border_top = CssPixels::default();
+                    cells.padding_top = CssPixels::default();
+                }
             });
             fragment_facts.breaks.continues_from_previous = true;
         }
@@ -6077,6 +6083,7 @@ impl<'pass> BlockFormattingContext<'pass> {
                     margin_top
                 },
                 continuation.as_deref(),
+                fragment_facts.breaks.clones_box_decorations,
             );
             child.geometry.cells = laid_out.cells;
             fragment_facts.breaks.continues_in_next = broken_token_of_box.is_some();
@@ -8068,6 +8075,7 @@ impl<'pass> BlockFormattingContext<'pass> {
         content_block_start: CssPixels,
         pending_block_start_margin: CssPixels,
         continuation: Option<&fragmentation::BlockBreakToken>,
+        clones_box_decorations: bool,
     ) -> Option<std::rc::Rc<fragmentation::BlockBreakToken>> {
         if let Some(token) = continuation {
             let fragmentation::BlockResume::InEmptyFlexContainer { remaining_block_size } = token.resume else {
@@ -8101,11 +8109,31 @@ impl<'pass> BlockFormattingContext<'pass> {
         } else {
             border_box_end
         });
-        let fragment_block_size = cells.content_block_size.min(remaining_space);
-        let remaining_block_size = cells.content_block_size - fragment_block_size;
+        let block_end_decoration = cells.border_box_bottom(false);
+        let space_for_content = if clones_box_decorations {
+            (remaining_space - block_end_decoration).max(CssPixels::default())
+        } else {
+            remaining_space
+        };
+        if clones_box_decorations && space_for_content == CssPixels::default() && border_box_start <= CssPixels::default()
+        {
+            return None;
+        }
+        let fragment_block_size = cells.content_block_size.min(space_for_content);
+        let repeated_decoration = if clones_box_decorations
+            && self.style(node).box_sizing() == box_sizing::BORDER_BOX
+        {
+            cells.border_box_top(false) + block_end_decoration
+        } else {
+            CssPixels::default()
+        };
+        let remaining_block_size =
+            (cells.content_block_size - fragment_block_size - repeated_decoration).max(CssPixels::default());
         cells.set_content_block_size(fragment_block_size);
-        cells.padding_bottom = CssPixels::default();
-        cells.border_bottom = CssPixels::default();
+        if !clones_box_decorations {
+            cells.padding_bottom = CssPixels::default();
+            cells.border_bottom = CssPixels::default();
+        }
         cells.margin_bottom = CssPixels::default();
         Some(std::rc::Rc::new(fragmentation::BlockBreakToken {
             node,

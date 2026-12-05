@@ -20,9 +20,12 @@
     <div style="height: 30px"></div>
     <div id="start" class="flex" style="height: 90px; padding-top: 80px"></div>
 </div>
+<div class="columns" style="columns: 2; column-fill: auto">
+    <div id="clone" class="flex" style="height: 150px; padding-block: 10px; border-block: 5px solid; box-decoration-break: clone"></div>
+</div>
 <script>
     test(() => {
-        for (const id of ["first", "second", "margin", "end", "start"]) {
+        for (const id of ["first", "second", "margin", "end", "start", "clone"]) {
             const element = document.getElementById(id);
             const origin = element.parentElement.getBoundingClientRect();
             const fragments = Array.from(element.getClientRects()).map(rect => `${rect.x - origin.x},${rect.y - origin.y} ${rect.height}`);
