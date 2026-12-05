@@ -70,7 +70,7 @@ pub(crate) fn capture(arena: &LayoutNodeArena, focused_editable: Option<StyleNod
                 return None;
             }
             let scrollport = paintable_geometry::absolute_padding_box_rect(&rows, scroller);
-            let viewing_region = scrollport.translated_by(offset);
+            let viewing_region = scroll_snap::scroll_snapport_rect(&rows, scroller, scrollport).translated_by(offset);
             if let Some(pending) = arena
                 .pending_scroll_anchors
                 .get(&scroller_identity)
