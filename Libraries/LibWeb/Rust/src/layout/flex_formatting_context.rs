@@ -4453,9 +4453,16 @@ impl<'pass> FlexFormattingContext<'pass> {
             _ => unreachable!("a flex container continues with its item stream"),
         };
         let consumed = incoming.map_or(CssPixels::default(), |token| token.consumed_block_size);
-        let block_size = self.container_cells.content_block_size();
+        let container_cells = self.container_cells.get();
+        let block_size = container_cells.content_block_size();
         let available = fragmentainer.block_size.unwrap_or(block_size - consumed);
-        if incoming.is_none() && block_size <= available {
+        let remaining_content = block_size - consumed;
+        let end_decoration = container_cells.border_box_bottom(false);
+        let breaks_before_end_decoration = fragmentainer.block_size.is_some()
+            && remaining_content > CssPixels::default()
+            && remaining_content <= available
+            && remaining_content + end_decoration > available;
+        if incoming.is_none() && remaining_content <= available && !breaks_before_end_decoration {
             return false;
         }
 
@@ -4537,15 +4544,19 @@ impl<'pass> FlexFormattingContext<'pass> {
             }
             next_item += 1;
         }
-        if fragment_end < block_size {
-            fragmentainer.note_space_shortage(block_size - consumed);
+        if fragment_end < block_size || breaks_before_end_decoration {
+            fragmentainer.note_space_shortage(if breaks_before_end_decoration {
+                remaining_content + end_decoration
+            } else {
+                remaining_content
+            });
             fragmentainer.outcome_mut().outgoing = Some(std::rc::Rc::new(fragmentation::BlockBreakToken {
                 node: run.box_,
                 consumed_block_size: fragment_end,
                 resume: fragmentation::BlockResume::InColumnFlex {
                     item_index: next_item,
-                    padding_top: self.container_cells.get().padding_top(),
-                    border_top: self.container_cells.get().border_top(),
+                    padding_top: container_cells.padding_top(),
+                    border_top: container_cells.border_top(),
                 },
                 deferred_floats: Vec::new(),
             }));
