@@ -15,6 +15,8 @@ namespace Web::HTML {
 
 GC_DEFINE_ALLOCATOR(TaskQueue);
 
+static constexpr u8 background_task_priority = 0;
+static constexpr u8 background_continuation_priority = 1;
 static constexpr u8 user_visible_continuation_priority = 3;
 static constexpr u8 user_blocking_continuation_priority = 5;
 static constexpr unsigned max_continuation_overtakes = 8;
@@ -113,16 +115,17 @@ GC::Ptr<Task> TaskQueue::take_first_runnable()
 
         if (is_runnable_now(task)) {
             auto* selected = &task;
-            Task const* first_other_source = task.source() != Task::Source::PostedTask ? &task : nullptr;
+            Task* first_other_source = task.source() != Task::Source::PostedTask ? &task : nullptr;
             auto reached_overtake_limit = [&](Task const& older_task) {
                 return older_task.id() == m_overtaken_task_id && m_continuation_overtakes >= max_continuation_overtakes;
             };
             if (remaining_posted_tasks && (!first_other_source || (task.source() == Task::Source::TimerTask && !reached_overtake_limit(task)))) {
                 // https://wicg.github.io/scheduling-apis/#select-the-next-scheduler-task-queue-from-all-schedulers
                 // Choose the highest priority runnable scheduler task, keeping the oldest on ties.
-                auto priority = first_other_source ? 0 : task.scheduler_priority();
+                auto priority = first_other_source ? background_task_priority : task.scheduler_priority();
                 auto* selected_before_other_source = selected;
                 u8 highest_blocked_priority = 0;
+                bool has_blocked_background_continuation = false;
                 auto next = it;
                 for (++next; remaining_posted_tasks && priority != user_blocking_continuation_priority && next != m_tasks.end(); ++next) {
                     auto& candidate = *next;
@@ -143,6 +146,7 @@ GC::Ptr<Task> TaskQueue::take_first_runnable()
                     auto candidate_priority = candidate.scheduler_priority();
                     if (first_other_source && candidate_priority != user_visible_continuation_priority && candidate_priority != user_blocking_continuation_priority) {
                         highest_blocked_priority = max(highest_blocked_priority, candidate_priority);
+                        has_blocked_background_continuation |= candidate_priority == background_continuation_priority;
                         continue;
                     }
                     if (candidate_priority > priority) {
@@ -152,9 +156,14 @@ GC::Ptr<Task> TaskQueue::take_first_runnable()
                             selected_before_other_source = selected;
                     }
                 }
-                if (highest_blocked_priority > priority)
+                // Let a runnable rendering task run before choosing a background task over its continuation.
+                if (priority == background_task_priority && has_blocked_background_continuation && first_other_source
+                    && first_other_source->source() == Task::Source::Rendering
+                    && !m_event_loop->running_rendering_task() && !m_event_loop->rendering_task_yields_to_document_loading()) {
+                    selected = first_other_source;
+                } else if (highest_blocked_priority > priority) {
                     selected = selected_before_other_source;
-                if (selected != selected_before_other_source) {
+                } else if (selected != selected_before_other_source) {
                     VERIFY(first_other_source);
                     if (m_overtaken_task_id != first_other_source->id()) {
                         m_overtaken_task_id = first_other_source->id();

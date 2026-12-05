@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<script src="../HTML/frame-in-flight/frame-in-flight.js"></script>
+<script>
+    asyncTest(async done => {
+        if (document.readyState !== "complete")
+            await new Promise(resolve => window.addEventListener("load", resolve, { once: true }));
+        await twoFramesLanded();
+        internals.setManualRenderingOpportunities(true);
+        try {
+            const order = [];
+            const continuation = scheduler.postTask(async () => {
+                order.push("posted");
+                requestAnimationFrame(() => order.push("animation frame"));
+                internals.injectRenderingOpportunity(performance.now());
+                await scheduler.yield();
+                order.push("continuation");
+            }, { priority: "background" });
+            const peer = scheduler.postTask(() => order.push("peer"), { priority: "background" });
+            await Promise.all([continuation, peer]);
+            println(order.join(", "));
+        } finally {
+            internals.setManualRenderingOpportunities(false);
+        }
+        done();
+    });
+</script>
