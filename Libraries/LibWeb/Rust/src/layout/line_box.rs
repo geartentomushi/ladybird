@@ -115,6 +115,7 @@ pub(crate) struct LineBoxData {
     pub(crate) uses_last_line_alignment: Option<bool>,
     /// Where the line box starts, past any floats, once the line is placed.
     pub(crate) placed_inline_start: CssPixels,
+    pub(super) forced_break_clearance: Option<CssPixels>,
     /// Preserved space separators at the visual line end that do not count for alignment or justification.
     pub(super) hanging_space_inline_size: CssPixels,
     pub(super) hanging_space_fragments: Vec<usize>,
@@ -168,6 +169,7 @@ impl LineBoxData {
             block_level_box: None,
             uses_last_line_alignment: None,
             placed_inline_start: CssPixels::default(),
+            forced_break_clearance: None,
             hanging_space_inline_size: CssPixels::default(),
             hanging_space_fragments: Vec::new(),
             bidi_reordered: false,

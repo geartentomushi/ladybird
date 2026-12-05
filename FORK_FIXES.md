@@ -189,6 +189,11 @@ Status tags:
 - **Why it existed**: Ladybird rounded the font's x-height to a layout pixel increment before multiplying it by the CSS length, which magnified small rounding errors.
 - **Fix**: Keep the font's x-height unrounded when resolving `ex` and `rex` lengths.
 
+### [PR #166](https://github.com/geartentomushi/ladybird/pull/166) — Trim the first and last lines of horizontal blocks *(Active)*
+- **Issue**: Horizontal blocks kept extra space above the first line and below the last line even when authors requested text box trimming.
+- **Why it existed**: Ladybird understood the CSS properties but did not use them when sizing lines.
+- **Fix**: Port sideshowbarker's line trimming and font metrics from [upstream Ladybird PR #16986](https://github.com/LadybirdBrowser/ladybird/pull/16986). Trim the block's first and last formatted lines to the requested font edges without changing the spacing between lines.
+
 ### [PR #148](https://github.com/geartentomushi/ladybird/pull/148) — Scale SVG viewports under CSS zoom *(Active)*
 - **Issue**: SVG shapes stayed too small under CSS zoom, including in two CSS masking tests.
 - **Why it existed**: SVG lengths stayed in user units, but the viewport did not apply CSS zoom to those units.
@@ -415,6 +420,11 @@ Status tags:
 - **Issue**: A preserved space could overflow a line under `white-space: break-spaces` even when emergency wrapping was enabled.
 - **Why it existed**: The emergency wrap path only considered non-whitespace text.
 - **Fix**: Allow the line to break before an overflowing preserved space or tab, and count the break for min-content sizing when the wrap mode requires it.
+
+### [PR #153](https://github.com/geartentomushi/ladybird/pull/153) — Parse and report CSS text box trimming values *(Active)*
+- **Issue**: Ladybird ignored `text-box`, `text-box-trim`, and `text-box-edge` declarations and reported no values for them in computed style.
+- **Why it existed**: The CSS engine did not register these properties or understand their values.
+- **Fix**: Port sideshowbarker's parsing, inheritance, and computed-style support from [upstream Ladybird PR #16986](https://github.com/LadybirdBrowser/ladybird/pull/16986). Visual trimming is not part of this change.
 
 ### [PR #71](https://github.com/geartentomushi/ladybird/pull/71) — Paint CSS image masks on SVG graphics *(Active)*
 - **Issue**: A shape or group inside an SVG ignored ordinary CSS image and gradient masks.

@@ -1,0 +1,18 @@
+<!DOCTYPE html>
+<link rel="stylesheet" href="../../../Ref/input/wpt-import/fonts/baseline-diagnostic/baseline-diagnostic-font.css">
+<style>
+    div { font-size: 100px; line-height: 1; text-box: trim-end text alphabetic; }
+    #nonzero { font-family: BaselineDiagnostic; }
+    #zero { font-family: BaselineDiagnosticAlphabeticZero; }
+</style>
+<div id="nonzero">A</div>
+<div id="zero">A</div>
+<script src="../include.js"></script>
+<script>
+    asyncTest(async done => {
+        await document.fonts.ready;
+        println(nonzero.getBoundingClientRect().height);
+        println(zero.getBoundingClientRect().height);
+        done();
+    });
+</script>
