@@ -185,6 +185,10 @@ fn excludes_subtree(rows: &impl PaintRead, scroller: NodeSlotId, node: NodeSlotI
     })
 }
 
+fn separates_anchor_candidates(rows: &impl PaintRead, node: NodeSlotId) -> bool {
+    style_queries::is_scroll_container(rows, node) && paintable_geometry::has_scrollable_overflow(rows, node)
+}
+
 fn belongs_to_scroller(rows: &impl PaintRead, scroller: NodeSlotId, mut node: NodeSlotId) -> bool {
     if node == scroller || excludes_subtree(rows, scroller, node) {
         return false;
@@ -193,7 +197,7 @@ fn belongs_to_scroller(rows: &impl PaintRead, scroller: NodeSlotId, mut node: No
         if parent == scroller {
             return true;
         }
-        if style_queries::is_scroll_container(rows, parent) || excludes_subtree(rows, scroller, parent) {
+        if separates_anchor_candidates(rows, parent) || excludes_subtree(rows, scroller, parent) {
             return false;
         }
         node = parent;
@@ -309,7 +313,7 @@ fn select_anchor(
                 }
             }
         }
-        if !style_queries::is_scroll_container(rows, node)
+        if !separates_anchor_candidates(rows, node)
             && let Some(child) = rows.node_first_child_if_live(node)
         {
             pending.push(Visit::Examine(child, true));
