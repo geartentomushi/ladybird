@@ -9,9 +9,12 @@
         <div id="html" style="margin: 10%; padding: 15%;"></div>
     </foreignObject>
 </svg>
+<svg style="zoom: 2; padding: 8px 10%">
+    <rect id="inherited-padding" width="20" height="10" style="padding: inherit"></rect>
+</svg>
 <script>
     test(() => {
-        for (const id of ["rect", "zoomed", "nested", "outer", "html"]) {
+        for (const id of ["rect", "zoomed", "nested", "outer", "html", "inherited-padding"]) {
             const style = getComputedStyle(document.getElementById(id));
             println(`${id}: ${style.margin} / ${style.padding}`);
         }
