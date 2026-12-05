@@ -73,6 +73,7 @@ pub enum NativeRuleType {
     Container = 106,
     Scope = 107,
     PositionTry = 108,
+    FontPaletteValues = 109,
 }
 
 // Borrowed payload handles used when creating or inspecting a document-local
@@ -112,6 +113,10 @@ pub(crate) enum RulePayload {
         list: MediaList,
     },
     FontFace(Box<FfiDescriptorBlock>),
+    FontPaletteValues {
+        name: CssString,
+        descriptors: Box<FfiDescriptorBlock>,
+    },
     Page {
         selectors: RefCell<Arc<PageSelectorList>>,
         descriptors: Box<FfiDescriptorBlock>,
@@ -1049,6 +1054,9 @@ fn rule_external_memory_size(rule: &NativeRule) -> usize {
         RulePayload::FontFace(_) | RulePayload::Page { .. } | RulePayload::FunctionDeclarations(_) => {
             size_of::<FfiDescriptorBlock>()
         }
+        RulePayload::FontPaletteValues { name, .. } => {
+            size_of::<FfiDescriptorBlock>().saturating_add(size_of_val(name.units()))
+        }
         RulePayload::Keyframes(name) => {
             let mut size = size_of_val(name.borrow().units());
             let _ = rule.child_rules().unwrap().visit_rules(&mut |frame| {
@@ -1093,6 +1101,10 @@ pub unsafe extern "C" fn rust_rule_payload(rule: &NativeRule) -> FfiRulePayload<
         }
         RulePayload::Media { list, .. } => result.media = std::ptr::from_ref(list),
         RulePayload::FontFace(data) | RulePayload::FunctionDeclarations(data) => result.descriptors = &raw const **data,
+        RulePayload::FontPaletteValues { name, descriptors } => {
+            result.name = FfiUtf16View::from_utf16(name.units());
+            result.descriptors = &raw const **descriptors;
+        }
         RulePayload::Page { selectors, descriptors } => {
             result.page_selectors = Arc::as_ptr(&selectors.borrow());
             result.descriptors = &raw const **descriptors;

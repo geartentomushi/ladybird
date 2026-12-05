@@ -38,7 +38,7 @@ static void report_diagnostics(RustStyleSheetParse const& parse)
 {
     rust_css_syntax_visit_diagnostics(parse.handle(), [](u16 const* values, size_t value_count, FfiSyntaxDiagnostic const* diagnostic_pointer) {
         auto const& diagnostic = *diagnostic_pointer;
-        VERIFY(to_underlying(diagnostic.code) <= to_underlying(FfiSyntaxDiagnosticCode::InvalidRuleContext));
+        VERIFY(to_underlying(diagnostic.code) <= to_underlying(FfiSyntaxDiagnosticCode::FontPaletteValuesPreludeInvalid));
         auto required_value = [&](size_t offset, size_t length) {
             VERIFY(offset != NumericLimits<size_t>::max());
             return utf16_value(values, value_count, offset, length);
@@ -104,6 +104,7 @@ static void report_diagnostics(RustStyleSheetParse const& parse)
         case FfiSyntaxDiagnosticCode::CounterStyleMustBeBlock:
         case FfiSyntaxDiagnosticCode::FontFaceMustBeBlock:
         case FfiSyntaxDiagnosticCode::FontFeatureValuesMustBeBlock:
+        case FfiSyntaxDiagnosticCode::FontPaletteValuesMustBeBlock:
         case FfiSyntaxDiagnosticCode::FunctionMustBeBlock:
         case FfiSyntaxDiagnosticCode::PageMustBeBlock:
         case FfiSyntaxDiagnosticCode::MarginMustBeBlock:
@@ -132,6 +133,7 @@ static void report_diagnostics(RustStyleSheetParse const& parse)
         case FfiSyntaxDiagnosticCode::ImportInvalid:
         case FfiSyntaxDiagnosticCode::KeyframeSelectorsInvalid:
         case FfiSyntaxDiagnosticCode::FontFeatureValuesPreludeInvalid:
+        case FfiSyntaxDiagnosticCode::FontPaletteValuesPreludeInvalid:
         case FfiSyntaxDiagnosticCode::FunctionPreludeInvalid:
         case FfiSyntaxDiagnosticCode::PagePreludeInvalid:
         case FfiSyntaxDiagnosticCode::PropertyPreludeInvalid:
@@ -250,6 +252,8 @@ RustDescriptorBlock Parser::parse_as_descriptor_declaration_block(Utf16View sour
         switch (at_rule_id) {
         case AtRuleID::FontFace:
             return RuleContext::AtFontFace;
+        case AtRuleID::FontPaletteValues:
+            return RuleContext::AtFontPaletteValues;
         case AtRuleID::Function:
             return RuleContext::AtFunction;
         case AtRuleID::Page:

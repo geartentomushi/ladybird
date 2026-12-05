@@ -144,16 +144,21 @@ fn font_family_name_can_be_unquoted(name: &[u16]) -> bool {
     })
 }
 
-fn parse_font_family(context: &ParseContext, values: &[ComponentValue]) -> Option<StyleValueData> {
+pub(crate) fn parse_font_family(
+    context: &ParseContext,
+    values: &[ComponentValue],
+    allow_generic_families: bool,
+) -> Option<StyleValueData> {
     let families = values
         .split(ComponentValue::is_comma)
         .map(|family| {
             let single = family.iter().filter(|value| !value.is_whitespace()).collect::<Vec<_>>();
-            if let Some(keyword) = single
-                .first()
-                .and_then(|value| value.ident())
-                .and_then(keyword_from_ascii_case_insensitive)
-                .filter(|keyword| keyword_to_generic_font_family(*keyword).is_some())
+            if allow_generic_families
+                && let Some(keyword) = single
+                    .first()
+                    .and_then(|value| value.ident())
+                    .and_then(keyword_from_ascii_case_insensitive)
+                    .filter(|keyword| keyword_to_generic_font_family(*keyword).is_some())
             {
                 return (single.len() == 1).then_some(StyleValueData::Keyword { keyword });
             }
@@ -737,7 +742,7 @@ pub(crate) fn parse_font_property(context: &ParseContext, property: u16, values:
         return ParseOutcome::Parsed(StyleValueArc::new(StyleValueData::Keyword { keyword }));
     }
     let parsed = match property {
-        property_id::FONT_FAMILY => parse_font_family(context, values),
+        property_id::FONT_FAMILY => parse_font_family(context, values, true),
         property_id::FONT_STYLE => parse_font_style(context, values),
         property_id::FONT_SIZE_ADJUST => parse_font_size_adjust(context, values),
         property_id::FONT_FEATURE_SETTINGS => parse_font_feature_settings(context, values),
