@@ -28,6 +28,10 @@
         await animationFrame();
         await animationFrame();
         println(`anchor-centered popup still fits: ${top()}`);
+        scroller.scrollTop = 86;
+        await animationFrame();
+        await animationFrame();
+        println(`popup switches when clipped by 1px: ${top()}`);
         done();
     });
 </script>
