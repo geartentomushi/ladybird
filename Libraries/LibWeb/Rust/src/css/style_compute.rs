@@ -3699,10 +3699,28 @@ pub(crate) unsafe fn drive_property_computation(
         } else {
             1.0
         };
+        let root_font_scale = if !zoom.applies_to_lengths
+            && !box_type_input.has_svg_css_box
+            && matches!(
+                inherited_property_id,
+                prop::MARGIN_TOP
+                    | prop::MARGIN_RIGHT
+                    | prop::MARGIN_BOTTOM
+                    | prop::MARGIN_LEFT
+                    | prop::PADDING_TOP
+                    | prop::PADDING_RIGHT
+                    | prop::PADDING_BOTTOM
+                    | prop::PADDING_LEFT
+            ) {
+            zoom.root_effective_zoom.recip()
+        } else {
+            1.0
+        };
         let length_resolution_context = match length_resolution_context {
             Some(context)
                 if !zoom.is_identity()
                     || font_scale != 1.0
+                    || root_font_scale != 1.0
                     || inherited_length_scale != 1.0
                     || (!zoom.applies_to_lengths && svg_viewport_unit_bases.is_some())
                     || computed_writing_mode.is_some_and(|writing_mode| {
@@ -3726,6 +3744,10 @@ pub(crate) unsafe fn drive_property_computation(
                 if font_scale != 1.0 {
                     zoomed_length_resolution_context.font_metrics =
                         scale_font_metrics(zoomed_length_resolution_context.font_metrics, font_scale);
+                }
+                if root_font_scale != 1.0 {
+                    zoomed_length_resolution_context.root_font_metrics =
+                        scale_font_metrics(zoomed_length_resolution_context.root_font_metrics, root_font_scale);
                 }
                 zoomed_length_resolution_context.zoom *= inherited_length_scale;
                 if let Some(writing_mode) = computed_writing_mode {

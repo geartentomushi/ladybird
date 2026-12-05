@@ -11,6 +11,7 @@
 </svg>
 <svg style="zoom: 2; padding: 8px 10%">
     <rect id="inherited-padding" width="20" height="10" style="padding: inherit"></rect>
+    <rect id="rem" width="20" height="10" style="margin: 1rem; padding: calc(2rem + 1px)"></rect>
 </svg>
 <script>
     test(() => {
@@ -18,5 +19,8 @@
             const style = getComputedStyle(document.getElementById(id));
             println(`${id}: ${style.margin} / ${style.padding}`);
         }
+        document.documentElement.style.cssText = "zoom: 2; font-size: 10px";
+        const rem = getComputedStyle(document.getElementById("rem"));
+        println(`rem: ${rem.margin} / ${rem.padding}`);
     });
 </script>
