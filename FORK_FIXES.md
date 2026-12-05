@@ -135,6 +135,11 @@ Status tags:
 - **Fix**: Let workers list and look up same-origin clients and message the selected client with the correct sender and origin. Pages loaded within scope get a controller and are notified when it changes. Clear-Site-Data removes controllers and stops the site's workers, even those still alive after unregistering. Classic script imports use the shared HTTP cache both at install time and during update checks, so stale private copies don't trigger a replacement.
 - **Limits**: Lookup, replies, and `clients.claim()` only reach clients on the registering client's event loop, and results do not track focus recency. Intercepting navigation and worker-script requests is outside this change.
 
+### Give service workers readable POST bodies *(Active; PR pending)*
+- **Issue**: A controlled page's subresource requests with a body, such as a `fetch()` POST, skipped its service worker.
+- **Why it existed**: The interception path accepted only requests without a body, because the worker runs on another thread and cannot use the page's stream.
+- **Fix**: Requests with a reusable body source now reach the worker with a readable body made from those bytes. The original body remains available when the request falls back to the network.
+
 ---
 
 ## Layout & Rendering

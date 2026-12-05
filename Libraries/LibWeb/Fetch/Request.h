@@ -33,7 +33,7 @@ class Request final
 
 public:
     [[nodiscard]] static GC::Ref<Request> create(NonnullRefPtr<Infrastructure::Request>);
-    [[nodiscard]] static GC::Ref<Request> create(NonnullRefPtr<Infrastructure::Request>, Headers::Guard, GC::Ref<DOM::AbortSignal>);
+    [[nodiscard]] static GC::Ref<Request> create(NonnullRefPtr<Infrastructure::Request>, Headers::Guard, GC::Ref<DOM::AbortSignal>, GC::Ptr<Infrastructure::Body> = {});
     static WebIDL::ExceptionOr<GC::Ref<Request>> create_for_constructor(JS::Object&, RequestInfo const& input, Bindings::RequestInit const& init = {});
     static WebIDL::ExceptionOr<GC::Ref<Request>> create_with_settings(HTML::EnvironmentSettingsObject&, RequestInfo const& input, Bindings::RequestInit const& init = {});
 

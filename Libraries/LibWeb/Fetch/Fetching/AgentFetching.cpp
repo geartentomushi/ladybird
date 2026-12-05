@@ -319,15 +319,15 @@ GC::Ref<Infrastructure::FetchController> fetch(JS::Realm& realm, Infrastructure:
     auto* client_window = local_client ? HTML::window_from_global_object(local_client->global_object()) : nullptr;
 
     // AD-HOC: HTTP fetch runs handle fetch for a subresource request of a client with an active service worker, which
-    //         only this agent knows. A request with a body goes on to the network, since its body is not teed over to
-    //         the worker yet.
+    //         only this agent knows.
+    // FIXME: A body without a source needs its stream teed across agents.
     // AD-HOC: A client gets its active service worker from its creation URL before its origin is known, so a client
     //         with another origin, such as a sandboxed iframe, is checked for here.
     if (local_client && local_client->active_service_worker()
         && local_client->origin().is_same_origin(local_client->active_service_worker()->script_url.origin())
         && request.service_workers_mode() == Infrastructure::Request::ServiceWorkersMode::All
         && request.is_subresource_request()
-        && request.body().has<Empty>()) {
+        && (request.body().has<Empty>() || request.body().get<Infrastructure::FetchBody>().source().has_value())) {
         controller->set_service_worker_to_handle_fetch(local_client->active_service_worker(), local_client->id.to_string());
         fetch_params->set_has_service_worker_to_handle_fetch(true);
     }
