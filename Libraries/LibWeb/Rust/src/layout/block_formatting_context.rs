@@ -8116,14 +8116,14 @@ impl<'pass> BlockFormattingContext<'pass> {
         } else {
             remaining_space
         };
-        if clones_box_decorations && space_for_content == CssPixels::default() && border_box_start <= CssPixels::default()
+        if clones_box_decorations
+            && space_for_content == CssPixels::default()
+            && border_box_start <= CssPixels::default()
         {
             return None;
         }
         let fragment_block_size = cells.content_block_size.min(space_for_content);
-        let repeated_decoration = if clones_box_decorations
-            && self.style(node).box_sizing() == box_sizing::BORDER_BOX
-        {
+        let repeated_decoration = if clones_box_decorations && self.style(node).box_sizing() == box_sizing::BORDER_BOX {
             cells.border_box_top(false) + block_end_decoration
         } else {
             CssPixels::default()
