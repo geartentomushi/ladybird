@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<style>
+    .grid {
+        display: inline-grid;
+        grid-template-columns: max-content;
+        justify-items: baseline;
+        font: 20px/20px monospace;
+    }
+    .grid > div {
+        writing-mode: vertical-lr;
+        text-orientation: sideways;
+        width: 20px;
+    }
+    #different > :last-child {
+        width: 60px;
+    }
+</style>
+<div class="grid" id="equal"><div><span>A</span></div><div><span>A</span></div></div>
+<div class="grid" id="different"><div><span>A</span></div><div><span>A</span></div></div>
+<script>
+    test(() => {
+        for (const grid of document.querySelectorAll(".grid")) {
+            const bounds = grid.getBoundingClientRect();
+            const offsets = Array.from(grid.querySelectorAll("span"), span => span.getBoundingClientRect().left - bounds.left);
+            println(`${grid.id}: grid width ${bounds.width}, first-line left offsets ${offsets.join(", ")}`);
+        }
+    });
+</script>

@@ -5851,15 +5851,6 @@ impl<'pass> GridFormattingContext<'pass> {
         let collapsed = metrics.uses_collapsing_borders_model;
         let margin_box_left = metrics.margin_left + metrics.border_box_left(collapsed);
         let border_box_right = margin_box_left + content_inline_size + metrics.border_box_right(collapsed);
-        let style = self.item_style(item);
-        let baseline = if !self.run.pass.frame.is_transposed()
-            && style.writing_mode() == writing_mode::VERTICAL_LR
-            && style.text_orientation() == crate::css::css_enums::text_orientation::SIDEWAYS
-        {
-            baseline.map(|baseline| content_inline_size - baseline)
-        } else {
-            baseline
-        };
         match baseline {
             // https://drafts.csswg.org/css-align-3/#baseline-export
             // NB: A scroll container's content-derived baseline is clamped to its border box.

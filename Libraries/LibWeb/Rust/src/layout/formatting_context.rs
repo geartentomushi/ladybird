@@ -992,6 +992,7 @@ pub(crate) struct DerivedBaselines {
     //     ordinary container derivation must retain the distinct last baseline set.
     pub(crate) inline_alignment: Option<CssPixels>,
     alphabetic_adjustment: AlphabeticBaselines,
+    first_line_mirror: CssPixels,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -1001,15 +1002,20 @@ struct AlphabeticBaselines {
     inline_alignment: CssPixels,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct BaselineAdjustments {
+    alphabetic: AlphabeticBaselines,
+    first_line_mirror: CssPixels,
+}
+
 const _: () = assert!(size_of::<CachedBaselines>() == size_of::<[Option<CssPixels>; 3]>());
 
-/// Baselines retained in layout memos. Keep the extra alphabetic data out of
-/// the entry when the dominant and alphabetic coordinates coincide.
+/// Baselines retained in layout memos. Keep adjustments out of the entry when the coordinates coincide.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct CachedBaselines {
     coordinates: [CssPixels; 3],
     present: u8,
-    alphabetic_adjustment: Option<std::sync::Arc<AlphabeticBaselines>>,
+    adjustments: Option<std::sync::Arc<BaselineAdjustments>>,
 }
 
 impl From<DerivedBaselines> for CachedBaselines {
@@ -1024,8 +1030,12 @@ impl From<DerivedBaselines> for CachedBaselines {
                 cached.present |= 1 << index;
             }
         }
-        if baselines.alphabetic_adjustment != AlphabeticBaselines::default() {
-            cached.alphabetic_adjustment = Some(std::sync::Arc::new(baselines.alphabetic_adjustment));
+        let adjustments = BaselineAdjustments {
+            alphabetic: baselines.alphabetic_adjustment,
+            first_line_mirror: baselines.first_line_mirror,
+        };
+        if adjustments != BaselineAdjustments::default() {
+            cached.adjustments = Some(std::sync::Arc::new(adjustments));
         }
         cached
     }
@@ -1033,18 +1043,18 @@ impl From<DerivedBaselines> for CachedBaselines {
 
 impl CachedBaselines {
     pub(crate) fn heap_size(&self, sizer: &mut crate::heap_size::HeapSizer) -> usize {
-        self.alphabetic_adjustment
-            .as_ref()
-            .map_or(0, |offset| sizer.arc_shallow(offset))
+        self.adjustments.as_ref().map_or(0, |offset| sizer.arc_shallow(offset))
     }
 
     pub(crate) fn derive(&self) -> DerivedBaselines {
         let coordinate = |index: usize| (self.present & (1 << index) != 0).then(|| self.coordinates[index]);
+        let adjustments = self.adjustments.as_deref().copied().unwrap_or_default();
         DerivedBaselines {
             first: coordinate(0),
             last: coordinate(1),
             inline_alignment: coordinate(2),
-            alphabetic_adjustment: self.alphabetic_adjustment.as_deref().copied().unwrap_or_default(),
+            alphabetic_adjustment: adjustments.alphabetic,
+            first_line_mirror: adjustments.first_line_mirror,
         }
     }
 }
@@ -1069,6 +1079,7 @@ pub(crate) struct LineBaselines {
     pub(crate) last: CssPixels,
     pub(crate) inline_alignment: CssPixels,
     alphabetic: AlphabeticBaselines,
+    first_line_mirror: CssPixels,
 }
 
 /// The baselines a line gives its block container where it holds `box_`, a block-level box with `cells` and
@@ -1094,6 +1105,15 @@ pub(crate) fn baselines_of_block_level_box_on_line(
             last: baseline(BaselineSet::Last, BaselinePurpose::Container, alphabetic),
             inline_alignment: baseline(BaselineSet::Last, BaselinePurpose::InlineAlignment, alphabetic),
         },
+        first_line_mirror: if content_baselines.first_line_mirror == CssPixels::default() {
+            CssPixels::default()
+        } else {
+            baseline(
+                BaselineSet::First,
+                BaselinePurpose::Container,
+                content_baselines.with_mirrored_first_line(),
+            ) - baseline(BaselineSet::First, BaselinePurpose::Container, content_baselines)
+        },
     }
 }
 
@@ -1111,6 +1131,13 @@ pub(crate) fn derive_baselines_from_lines(lines: &[line_box::LineBoxData], style
             if !line.has_block_level_box {
                 let alphabetic = line.physical_vertical_end() - line.block_length + line.baseline;
                 let baseline = alphabetic - distance_to_dominant_baseline;
+                let first_line_mirror = if style.writing_mode() == writing_mode::VERTICAL_LR
+                    && style.text_orientation() == text_orientation::SIDEWAYS
+                {
+                    line.mirrored_block_offset(baseline, CssPixels::default()) - baseline
+                } else {
+                    CssPixels::default()
+                };
                 return LineBaselines {
                     first: baseline,
                     last: baseline,
@@ -1120,6 +1147,7 @@ pub(crate) fn derive_baselines_from_lines(lines: &[line_box::LineBoxData], style
                         last: alphabetic,
                         inline_alignment: alphabetic,
                     },
+                    first_line_mirror,
                 };
             }
             assert_eq!(line.fragments.len(), 1);
@@ -1138,6 +1166,7 @@ pub(crate) fn derive_baselines_from_lines(lines: &[line_box::LineBoxData], style
                 last: last.alphabetic.last - last.last,
                 inline_alignment: last.alphabetic.inline_alignment - last.inline_alignment,
             },
+            first_line_mirror: first.first_line_mirror,
         };
     }
 
@@ -1145,6 +1174,11 @@ pub(crate) fn derive_baselines_from_lines(lines: &[line_box::LineBoxData], style
 }
 
 impl DerivedBaselines {
+    fn with_mirrored_first_line(mut self) -> Self {
+        self.first = self.first.map(|first| first + self.first_line_mirror);
+        self
+    }
+
     pub(crate) fn coordinates_for_inline_alignment(
         self,
         facts: NodeFacts<'_>,
@@ -1225,6 +1259,7 @@ impl DerivedBaselines {
         {
             self.first = incoming.first;
             self.alphabetic_adjustment.first = incoming.alphabetic_adjustment.first;
+            self.first_line_mirror = incoming.first_line_mirror;
         }
         if incoming
             .last
@@ -1248,6 +1283,7 @@ impl DerivedBaselines {
     pub(crate) fn fold_in_later_child(&mut self, child: DerivedBaselines) {
         if self.first.is_none() {
             self.alphabetic_adjustment.first = child.alphabetic_adjustment.first;
+            self.first_line_mirror = child.first_line_mirror;
         }
         if child.last.is_some() {
             self.alphabetic_adjustment.last = child.alphabetic_adjustment.last;
@@ -1342,6 +1378,18 @@ pub(crate) fn baselines_laid_out_child_gives_container(
                 inline_alignment,
                 baseline(BaselineSet::Last, BaselinePurpose::InlineAlignment, alphabetic),
             ),
+        },
+        first_line_mirror: if child.content_baselines.first_line_mirror == CssPixels::default() {
+            CssPixels::default()
+        } else {
+            adjustment(
+                first,
+                baseline(
+                    BaselineSet::First,
+                    BaselinePurpose::Container,
+                    child.content_baselines.with_mirrored_first_line(),
+                ),
+            )
         },
     }
 }
@@ -2968,6 +3016,13 @@ fn lay_out_run_root_and_contents<'pass>(
     // Every formatting context reports its content sizes through ChildLayoutResult, so overriding here covers them all
     // rather than one context's root-height path.
     let containment_facts = NodeFacts::new(&body_run.pass, run.box_);
+    let mirror_first_line_for_grid = parent_frame.is_physical()
+        && own_frame.writing_mode() == writing_mode::VERTICAL_LR
+        && containment_facts.style().text_orientation() == text_orientation::SIDEWAYS
+        && containment_facts.parent_is_flex_or_grid_container()
+        && StyleValues::for_node(&pass, pass.parent(box_))
+            .display()
+            .is_grid_inside();
     let lays_out_own_content = run.fragmentainer.is_none();
     if lays_out_own_content && containment_facts.node_has_size_containment() {
         // https://drafts.csswg.org/css-contain-2/#containment-size
@@ -2988,7 +3043,13 @@ fn lay_out_run_root_and_contents<'pass>(
             own_root_after_body.content_inline_size,
             own_frame.writing_mode(),
         );
-        result = result_in_parent_frame(result, own_root_after_body, parent_frame, own_frame);
+        result = result_in_parent_frame(
+            result,
+            own_root_after_body,
+            parent_frame,
+            own_frame,
+            mirror_first_line_for_grid,
+        );
     }
     root.set(own_root_after_body.in_frame(own_frame, parent_frame));
 
@@ -3087,6 +3148,7 @@ fn lay_out_run_root_and_contents<'pass>(
                 root_in_own_frame_left_by_run.content_block_size,
                 parent_frame,
                 own_frame,
+                mirror_first_line_for_grid,
             );
         } else {
             result.baselines = shifted_baselines.into();
@@ -3330,6 +3392,7 @@ fn result_in_parent_frame(
     root_in_own_frame: used_values::RootInputCells,
     parent_frame: geometry::Frame,
     own_frame: geometry::Frame,
+    mirror_first_line_for_grid: bool,
 ) -> ChildLayoutResult {
     if parent_frame.is_orthogonal_to(own_frame) {
         // https://drafts.csswg.org/css-writing-modes-4/#orthogonal-shrink-to-fit
@@ -3343,6 +3406,7 @@ fn result_in_parent_frame(
             root_in_own_frame.content_block_size,
             parent_frame,
             own_frame,
+            mirror_first_line_for_grid,
         );
         // NB: The wrapper's content inline size in its own frame is the border box inline size of its table box.
         let table_box_border_box_inline_size = result.table_wrapper_content_inline_size;
@@ -3367,7 +3431,13 @@ fn orthogonal_flow_baselines(
     content_block_size: CssPixels,
     parent_frame: geometry::Frame,
     own_frame: geometry::Frame,
+    mirror_first_line_for_grid: bool,
 ) -> Option<BaselineCoordinates> {
+    let baselines = if mirror_first_line_for_grid {
+        baselines.with_mirrored_first_line()
+    } else {
+        baselines
+    };
     // NB: The root's baselines lie across its own block axis, which is the horizontal axis of its parent's frame.
     let block_start_is_left = matches!(
         own_frame.side_in(geometry::Side::Top, parent_frame),
@@ -4570,7 +4640,7 @@ mod baseline_tests {
         assert_eq!(CachedBaselines::from(central).heap_size(&mut sizer), 0);
         assert_eq!(
             cached.heap_size(&mut sizer),
-            ARC_HEADER_BYTES + size_of::<AlphabeticBaselines>()
+            ARC_HEADER_BYTES + size_of::<BaselineAdjustments>()
         );
         assert_eq!(cached.clone().heap_size(&mut sizer), 0);
     }
