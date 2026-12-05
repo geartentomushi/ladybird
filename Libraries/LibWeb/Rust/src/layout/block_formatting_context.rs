@@ -5532,7 +5532,12 @@ impl<'pass> BlockFormattingContext<'pass> {
         top_margins_before_child: &mut Option<CollapsedMargins>,
         placement: &mut InFlowBoxPlacement,
         flow_places_box: bool,
-    ) -> (formatting_context::ChildLayout, Option<(CssPixels, CssPixels)>) {
+        continuation: Option<&std::rc::Rc<fragmentation::BlockBreakToken>>,
+    ) -> (
+        formatting_context::ChildLayout,
+        Option<(CssPixels, CssPixels)>,
+        Option<std::rc::Rc<fragmentation::BlockBreakToken>>,
+    ) {
         let node = sized_child.node;
         let available_space = input.available_space;
         let is_table_formatting_context = formatting_context::formatting_context_type_created_by_box(self.facts(node))
@@ -5578,13 +5583,39 @@ impl<'pass> BlockFormattingContext<'pass> {
                 let metrics = self.metrics_of(sized_child);
                 (metrics.border_box_left(false), metrics.border_box_top(false))
             });
+            if !avoids_floats
+                && flow_places_box
+                && self.allows_unforced_breaks()
+                && self.column_flex_can_break_inside(node)
+                && let Some(fragmentainer) = self.run.fragmentainer.as_ref()
+                && let Some(block_size) = fragmentainer.block_size
+            {
+                let block_start = containing_block_rect_in_root_now.y + placement.content_block_offset;
+                let available = block_size - block_start;
+                if available > CssPixels::default() {
+                    let space = fragmentainer.for_child(available, continuation.cloned());
+                    let (layout, outcome) = formatting_context::layout_fragmented_child(
+                        run,
+                        node,
+                        inside_layout_input,
+                        self.metrics_of(sized_child),
+                        &space,
+                        block_container.percentage_block_insets_have_definite_basis,
+                    );
+                    layout.report_percentage_block_size_dependency_of(run, node);
+                    if let Some(shortage) = outcome.minimal_space_shortage {
+                        fragmentainer.note_space_shortage(block_size + shortage);
+                    }
+                    break (layout, pre_run_table_border_box, outcome.outgoing);
+                }
+            }
             let layout = self.layout_inside(run, sized_child, block_container, inside_layout_input, true);
             assert!(
                 layout.result().is_some(),
                 "a block-level box with a formatting context of its own is laid out by its run"
             );
             if !avoids_floats {
-                break (layout, pre_run_table_border_box);
+                break (layout, pre_run_table_border_box, None);
             }
             // https://drafts.csswg.org/css2/#floats
             // The border box of a table, a block-level replaced element, or an element in the normal flow that
@@ -5610,7 +5641,7 @@ impl<'pass> BlockFormattingContext<'pass> {
                     height: border_box_block_size,
                 })
             {
-                break (layout, pre_run_table_border_box);
+                break (layout, pre_run_table_border_box, None);
             }
             self.laid_out_block_size_of_box_avoiding_floats
                 .set(Some((node, border_box_block_size)));
@@ -5623,7 +5654,7 @@ impl<'pass> BlockFormattingContext<'pass> {
                 top_margins_before_child,
             );
             if placement_beside_all_floats == *placement {
-                break (layout, pre_run_table_border_box);
+                break (layout, pre_run_table_border_box, None);
             }
             *placement = placement_beside_all_floats;
         };
@@ -5797,6 +5828,7 @@ impl<'pass> BlockFormattingContext<'pass> {
         let mut fragment_arrival_of_child_with_own_formatting_context = None;
         // NB: A child its own run laid out is placed as that run handed it back, and any other with its cells here.
         let mut child_handed_back_by_its_run = None;
+        let mut column_flex_break = None;
         let mut laid_out_box_handed_back_by_its_run = None;
         let mut own_top_margin_group_of_contents = None;
         if has_independent_formatting_context {
@@ -5807,19 +5839,22 @@ impl<'pass> BlockFormattingContext<'pass> {
                 && node_facts::node_is_fieldset_content_wrapper(facts.data(), facts.computed_values_view_if_styled()))
             .then_some(input.containing_block_constraints.percentage_basis_block_size)
             .flatten();
-            let (layout, pre_run_table_border_box) = self.lay_out_child_with_own_formatting_context_past_floats(
-                run,
-                sized_child,
-                block_container,
-                &input,
-                definite_content_block_size_of_fieldset_to_fill,
-                inline_space_used_before_children_formatted,
-                content_block_offset_before_floats,
-                containing_block_rect_in_root_now,
-                &mut top_margins_before_child,
-                &mut placement,
-                pending_position.is_some(),
-            );
+            let (layout, pre_run_table_border_box, flex_break) = self
+                .lay_out_child_with_own_formatting_context_past_floats(
+                    run,
+                    sized_child,
+                    block_container,
+                    &input,
+                    definite_content_block_size_of_fieldset_to_fill,
+                    inline_space_used_before_children_formatted,
+                    content_block_offset_before_floats,
+                    containing_block_rect_in_root_now,
+                    &mut top_margins_before_child,
+                    &mut placement,
+                    pending_position.is_some(),
+                    continuation.as_ref(),
+                );
+            column_flex_break = flex_break;
             if let Some(position) = pending_position.as_mut() {
                 *position = FfiCssPixelPoint {
                     x: placement.content_inline_offset,
@@ -6086,6 +6121,34 @@ impl<'pass> BlockFormattingContext<'pass> {
             );
             child.geometry.cells = laid_out.cells;
             fragment_facts.breaks.continues_in_next = broken_token_of_box.is_some();
+        }
+
+        if (column_flex_break.is_some()
+            || continuation
+                .as_ref()
+                .is_some_and(|token| matches!(token.resume, fragmentation::BlockResume::InColumnFlex { .. })))
+            && let Some(laid_out) = laid_out_box_handed_back_by_its_run.as_mut()
+            && let Some(child) = child_handed_back_by_its_run.as_mut()
+        {
+            let consumed = continuation
+                .as_ref()
+                .map_or(CssPixels::default(), |token| token.consumed_block_size);
+            if let Some(token) = &column_flex_break {
+                laid_out
+                    .cells
+                    .set_content_block_size(token.consumed_block_size - consumed);
+                laid_out.cells.padding_bottom = CssPixels::default();
+                laid_out.cells.border_bottom = CssPixels::default();
+                laid_out.cells.margin_bottom = CssPixels::default();
+            } else {
+                laid_out
+                    .cells
+                    .set_content_block_size((laid_out.cells.content_block_size - consumed).max(CssPixels::default()));
+            }
+            child.geometry.cells = laid_out.cells;
+            fragment_facts.breaks.decoration_frame = self.run.pass.frame;
+            fragment_facts.breaks.continues_in_next = column_flex_break.is_some();
+            broken_token_of_box = column_flex_break;
         }
 
         self.break_mode.set(break_mode_outside);
@@ -7617,6 +7680,7 @@ impl<'pass> BlockFormattingContext<'pass> {
             Some(
                 fragmentation::BlockResume::AfterChildren
                 | fragmentation::BlockResume::InEmptyFlexContainer { .. }
+                | fragmentation::BlockResume::InColumnFlex { .. }
                 | fragmentation::BlockResume::AtLine { .. },
             ) => {
                 return FragmentationStep::Stop;
@@ -8063,6 +8127,61 @@ impl<'pass> BlockFormattingContext<'pass> {
             && !facts.computed_values_view_if_styled().is_some_and(|style| {
                 style.misc_layout().box_decoration_break == crate::css::css_enums::box_decoration_break::CLONE
                     || fragmentation::effects_need_unbroken_box(style, false)
+            })
+    }
+
+    fn column_flex_can_break_inside(&self, node: Node) -> bool {
+        let facts = self.facts(node);
+        let Some(computed) = facts.computed_values_view_if_styled() else {
+            return false;
+        };
+        let style = self.style(node);
+        self.run.fragmentainer.is_some()
+            && !self.run.pass.first_child(node).is_invalid()
+            && formatting_context::formatting_context_type_created_by_box(facts)
+                == Some(formatting_context::FormattingContextType::Flex)
+            && matches!(
+                style.effective_flex_direction(),
+                flex_direction::COLUMN | flex_direction::COLUMN_REVERSE
+            )
+            && style.flex_wrap() == flex_wrap::NOWRAP
+            && style.writing_mode() == writing_mode::HORIZONTAL_TB
+            && !self
+                .run
+                .pass
+                .frame
+                .is_orthogonal_to(geometry::Frame::of(style.writing_mode()))
+            && !facts.node_has_size_containment()
+            && !facts.has_preferred_aspect_ratio()
+            && !facts.is_scroll_container()
+            && computed.misc_layout().box_decoration_break != box_decoration_break::CLONE
+            && !fragmentation::effects_need_unbroken_box(computed, true)
+            && self.children(node).all(|item| {
+                let facts = self.facts(item);
+                facts.is_block_container()
+                    && self.run.pass.first_child(item).is_invalid()
+                    && !facts.is_absolutely_positioned()
+                    && !facts.node_has_size_containment()
+                    && !facts.lays_out_in_columns()
+                    && !facts.has_preferred_aspect_ratio()
+                    && !facts.is_scroll_container()
+                    && matches!(
+                        formatting_context::formatting_context_type_created_by_box(facts),
+                        None | Some(formatting_context::FormattingContextType::Block)
+                    )
+                    && facts.computed_values_view_if_styled().is_some_and(|style| {
+                        style.misc_layout().box_decoration_break != box_decoration_break::CLONE
+                            && !fragmentation::effects_need_unbroken_box(style, false)
+                    })
+                    && {
+                        let style = self.style(item);
+                        style.writing_mode() == writing_mode::HORIZONTAL_TB
+                            && !fragmentation::avoids_column_break_inside(style.break_inside())
+                            && !fragmentation::is_forced_column_break(style.break_before())
+                            && !fragmentation::is_forced_column_break(style.break_after())
+                            && !fragmentation::avoids_column_break_between(style.break_before())
+                            && !fragmentation::avoids_column_break_between(style.break_after())
+                    }
             })
     }
 
