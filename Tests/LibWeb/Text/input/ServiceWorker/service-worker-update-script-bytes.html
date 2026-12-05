@@ -123,7 +123,13 @@
             const requests = await (await fetch(server.recordedRequestCountURL(target))).json();
             println("Classic redirect update: " + redirect + ", blocked target requests: " + requests +
                 ", original worker kept: " + (registration.active === original));
-            const reports = await (await fetch(server.recordedRequestCountURL(reportURL))).json();
+            const reportCountURL = server.recordedRequestCountURL(reportURL);
+            let reports = 0;
+            // Reporting runs in a separate task from the update.
+            for (let attempt = 0; attempt < 50 && reports === 0; ++attempt) {
+                await timeout(20);
+                reports = await (await fetch(reportCountURL)).json();
+            }
             println("Classic redirect update CSP reports: " + reports);
         } finally {
             frame.remove();
