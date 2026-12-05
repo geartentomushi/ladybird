@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<style>
+    @font-face { font-family: Ahem; src: url("../wpt-import/fonts/Ahem.ttf"); }
+    #grid {
+        display: inline-grid;
+        writing-mode: vertical-lr;
+        width: 120px;
+        grid-template-columns: max-content max-content;
+        grid-template-rows: minmax(0, 160px) 20px;
+        justify-items: baseline;
+        align-items: stretch;
+        font: 20px/20px Ahem;
+    }
+    #grid > div { writing-mode: horizontal-tb; }
+    #stretched { grid-area: 1 / 1; height: 60px; }
+    #stretched > div { padding-top: 25%; }
+    #other { grid-area: 2 / 1; width: 20px; }
+    #grid > #nonbaseline {
+        grid-area: 1 / 2;
+        writing-mode: vertical-lr;
+        justify-self: start;
+        height: 40px;
+        padding-top: 50%;
+    }
+</style>
+<div id="grid">
+    <div id="stretched"><div>A A</div></div>
+    <div id="other">A<br>B<br>C</div>
+    <div id="nonbaseline">A</div>
+</div>
+<script>
+    promiseTest(async () => {
+        await document.fonts.ready;
+        const grid = document.getElementById("grid");
+        const nonbaseline = document.getElementById("nonbaseline");
+        const columns = getComputedStyle(grid).gridTemplateColumns.split(" ");
+        println(`Non-baseline column size: ${columns[1]}`);
+        println(`Non-baseline item height with padding: ${nonbaseline.getBoundingClientRect().height}`);
+    });
+</script>

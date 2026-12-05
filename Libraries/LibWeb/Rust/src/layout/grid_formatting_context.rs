@@ -3036,9 +3036,15 @@ impl<'pass> GridFormattingContext<'pass> {
         let aligned_item_cells =
             check_baseline_shims.then(|| self.items.iter().map(|&item| self.cells_of(item)).collect::<Vec<_>>());
         if check_baseline_shims {
-            // Baseline alignment leaves unused space in the item's used margins. That space
-            // is not part of the item's intrinsic contribution when sizing the columns again.
-            self.resolve_item_metrics(Axis::Column);
+            // Neither alignment space in the used margins nor cyclic percentages contribute to intrinsic track sizing.
+            for (index, &item) in self.items.iter().enumerate() {
+                let inline_basis = if self.item_contributes_to_track_sizing(item, Axis::Column) {
+                    CssPixels::default()
+                } else {
+                    self.containing_block_size(item, Axis::Column)
+                };
+                self.resolve_metrics_of_item_with_inline_basis(index, Axis::Column, inline_basis);
+            }
         }
         // NB: The contributions are taken as in the first column pass, before the items have their used sizes.
         let item_sizes_were_definite: Vec<(bool, bool)> = self
@@ -4329,9 +4335,13 @@ impl<'pass> GridFormattingContext<'pass> {
     }
 
     fn resolve_metrics_of_item(&mut self, item_index: usize, axis: Axis) {
+        let inline_basis = self.containing_block_size(self.items[item_index], Axis::Column);
+        self.resolve_metrics_of_item_with_inline_basis(item_index, axis, inline_basis);
+    }
+
+    fn resolve_metrics_of_item_with_inline_basis(&self, item_index: usize, axis: Axis, inline_basis: CssPixels) {
         let item = self.items[item_index];
         let style = self.item_style(item);
-        let inline_basis = self.containing_block_size(item, Axis::Column);
         let extra_margin = self.subgrid_gap_extra_margin(axis);
         let item_start = item.position(axis);
         let item_end = item_start + item.span(axis) as i32;
