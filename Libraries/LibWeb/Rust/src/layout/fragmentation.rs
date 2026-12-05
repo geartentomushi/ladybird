@@ -310,9 +310,9 @@ pub(crate) struct FragmentainerSpace {
 }
 
 impl FragmentainerSpace {
-    pub(super) fn for_child(&self, block_size: CssPixels, incoming: Option<Rc<BlockBreakToken>>) -> Self {
+    pub(super) fn for_child(&self, block_size: Option<CssPixels>, incoming: Option<Rc<BlockBreakToken>>) -> Self {
         Self {
-            block_size: Some(block_size),
+            block_size,
             honors_forced_breaks: false,
             incoming,
             inline_items: self.inline_items.clone(),

@@ -5588,11 +5588,10 @@ impl<'pass> BlockFormattingContext<'pass> {
                 && self.allows_unforced_breaks()
                 && self.column_flex_can_break_inside(node)
                 && let Some(fragmentainer) = self.run.fragmentainer.as_ref()
-                && let Some(block_size) = fragmentainer.block_size
             {
                 let block_start = containing_block_rect_in_root_now.y + placement.content_block_offset;
-                let available = block_size - block_start;
-                if available > CssPixels::default() {
+                let available = fragmentainer.block_size.map(|size| size - block_start);
+                if available.map_or(continuation.is_some(), |size| size > CssPixels::default()) {
                     let space = fragmentainer.for_child(available, continuation.cloned());
                     let (layout, outcome) = formatting_context::layout_fragmented_child(
                         run,
@@ -5603,7 +5602,9 @@ impl<'pass> BlockFormattingContext<'pass> {
                         block_container.percentage_block_insets_have_definite_basis,
                     );
                     layout.report_percentage_block_size_dependency_of(run, node);
-                    if let Some(shortage) = outcome.minimal_space_shortage {
+                    if let (Some(block_size), Some(shortage)) =
+                        (fragmentainer.block_size, outcome.minimal_space_shortage)
+                    {
                         fragmentainer.note_space_shortage(block_size + shortage);
                     }
                     break (layout, pre_run_table_border_box, outcome.outgoing);

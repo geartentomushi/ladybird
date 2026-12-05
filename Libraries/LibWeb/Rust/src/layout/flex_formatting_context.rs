@@ -4446,9 +4446,6 @@ impl<'pass> FlexFormattingContext<'pass> {
         let Some(fragmentainer) = run.fragmentainer else {
             return false;
         };
-        let Some(available) = fragmentainer.block_size else {
-            return false;
-        };
         let incoming = fragmentainer.incoming.as_deref();
         let first_item = match incoming.map(|token| &token.resume) {
             None => 0,
@@ -4457,6 +4454,7 @@ impl<'pass> FlexFormattingContext<'pass> {
         };
         let consumed = incoming.map_or(CssPixels::default(), |token| token.consumed_block_size);
         let block_size = self.container_cells.content_block_size();
+        let available = fragmentainer.block_size.unwrap_or(block_size - consumed);
         if incoming.is_none() && block_size <= available {
             return false;
         }
