@@ -9,6 +9,17 @@ def main(request, response):
     response.headers.set(b"Cache-Control", b"no-store")
     response.headers.set(b"Content-Type", b"text/javascript")
     response.headers.set(b"Service-Worker-Allowed", b"/")
+    script_type = request.GET.first(b"type")
+    if script_type == b"module soft update CSP":
+        with stash.lock:
+            entry_path = b"/service-worker-update-script-bytes-entry"
+            entry_referrer = stash.take(token, path=entry_path)
+            if b"entry" in request.GET:
+                return b"no request" if entry_referrer is None else entry_referrer
+            if b"dependency" not in request.GET and request.headers.get(b"Service-Worker") == b"script":
+                entry_referrer = request.headers.get(b"Referer", b"no referrer")
+            if entry_referrer is not None:
+                stash.put(token, entry_referrer, path=entry_path)
     with stash.lock:
         version, referrer = stash.take(token) or (1, b"no request")
         if b"referrer" in request.GET:
@@ -19,7 +30,6 @@ def main(request, response):
         if request.GET.first(b"type") == b"classic import CSP" and b"dependency" in request.GET:
             referrer = request.headers.get(b"Referer", b"no referrer")
         stash.put(token, (version, referrer))
-    script_type = request.GET.first(b"type")
     if script_type == b"module soft update CSP":
         if b"dependency" not in request.GET:
             return (

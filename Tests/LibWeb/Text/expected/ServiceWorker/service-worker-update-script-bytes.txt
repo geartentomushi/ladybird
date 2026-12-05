@@ -5,9 +5,11 @@ module: initial reply 1
 module: identical bytes kept worker true
 module: updated reply 2
 module soft update CSP: initial reply 1
+module soft update CSP: entry request: no referrer
 module soft update CSP: identical bytes kept worker true
 module soft update CSP: updated reply 2
 module soft update entry CSP: initial reply 1
+module soft update entry CSP: entry request: no referrer
 module soft update entry CSP: identical bytes kept worker true
 module soft update entry CSP: updated reply 2
 classic import: initial reply 1

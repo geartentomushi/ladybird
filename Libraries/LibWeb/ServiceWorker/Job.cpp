@@ -607,8 +607,12 @@ static GC::Ref<Fetch::Infrastructure::FetchController> fetch_job_script(Job cons
         consume_body->run(response, move(body_bytes));
     });
 
-    if (!script_policy_client(job) && request.policy_container().has<Fetch::Infrastructure::Request::PolicyContainer>())
-        request.set_policy_container(HTML::PolicyContainer::create());
+    if (!script_policy_client(job)) {
+        if (request.policy_container().has<Fetch::Infrastructure::Request::PolicyContainer>())
+            request.set_policy_container(HTML::PolicyContainer::create());
+        if (auto const* referrer = request.referrer().get_pointer<Fetch::Infrastructure::Request::Referrer>(); referrer && *referrer == Fetch::Infrastructure::Request::Referrer::Client)
+            request.set_referrer(Fetch::Infrastructure::Request::Referrer::NoReferrer);
+    }
 
     // FIXME: Soft-Update has no client
     auto& realm = job.client->realm();

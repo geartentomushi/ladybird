@@ -29,7 +29,7 @@
                 status: 200,
                 headers: {
                     "Content-Type": "text/html",
-                    "Referrer-Policy": "unsafe-url",
+                    "Referrer-Policy": policy ? "no-referrer" : "unsafe-url",
                     ...(policy ? { "Content-Security-Policy": policy } : {}),
                 },
                 body: "<!doctype html>",
@@ -50,7 +50,19 @@
                 println(`${label}: initial reply ${await reply(original)}`);
                 if (label === "classic import CSP")
                     await fetch(workerURL + "&referrer=reset");
+                const readEntry = () => fetch(workerURL + "&entry").then(response => response.text());
+                if (policy)
+                    await readEntry();
                 frames.push(await navigate());
+                if (policy) {
+                    let referrer = "no request";
+                    for (let attempt = 0; attempt < 100 && referrer === "no request"; ++attempt) {
+                        referrer = await readEntry();
+                        if (referrer === "no request")
+                            await timeout(20);
+                    }
+                    println(`${label}: entry request: ${referrer === "no request" || referrer === "no referrer" ? referrer : "has referrer"}`);
+                }
                 await navigator.serviceWorker.register(workerURL, options);
                 println(`${label}: identical bytes kept worker ${registration.active === original && !registration.installing && !registration.waiting}`);
                 if (label === "classic import CSP") {
