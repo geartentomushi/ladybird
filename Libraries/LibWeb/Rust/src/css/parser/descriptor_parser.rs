@@ -569,7 +569,7 @@ pub(crate) fn parse_descriptor(
     let mut presence = SubstitutionFunctionsPresence::default();
     collect_arbitrary_substitution_function_presence(values, &mut presence).ok()?;
     let value = if presence.has_any() {
-        if !metadata.allow_arbitrary_substitution_functions {
+        if !metadata.allow_arbitrary_substitution_functions || !declaration_value_is_valid(values) {
             return None;
         }
         unresolved_value(source, values, presence)
