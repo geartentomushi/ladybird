@@ -894,6 +894,23 @@ void FontComputer::forget_font_palette_values_declared_by(RustRuleView const& ru
 
 void FontComputer::forget_font_values_declared_in(StyleSheetState const& sheet)
 {
+    Vector<Utf16FlyString> layered_palette_families;
+    if (m_font_face_snapshot) {
+        HashTable<Utf16FlyString> families;
+        for (auto const& [_, scope] : m_font_face_snapshot->palette_scopes()) {
+            for (auto const& palette : scope.palettes) {
+                if (palette.layer_rank == NumericLimits<size_t>::max())
+                    continue;
+                for (auto const& family : palette.families) {
+                    if (families.set(family) == AK::HashSetResult::InsertedNewEntry)
+                        layered_palette_families.append(family);
+                }
+            }
+        }
+    }
+    if (!layered_palette_families.is_empty())
+        clear_computed_font_cache(layered_palette_families);
+
     Vector<StyleSheetState const*> sheets { &sheet };
     while (!sheets.is_empty()) {
         auto const& current = *sheets.take_last();
