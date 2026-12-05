@@ -4167,7 +4167,7 @@ fn font_metrics_for_length_resolution(style: StyleValues<'_>) -> crate::css::sty
     let font = style.font().first_available_font_metrics();
     crate::css::style_compute::FfiFontMetrics {
         font_size: style.font().font_size_for_lengths(),
-        x_height: CssPixels::nearest_value_for_f32(font.x_height).to_double(),
+        x_height: f64::from(font.x_height),
         cap_height: CssPixels::nearest_value_for_f32(font.cap_height).to_double(),
         zero_advance: CssPixels::nearest_value_for_f32(font.zero_advance).to_double(),
         line_height: style.line_height().to_double(),

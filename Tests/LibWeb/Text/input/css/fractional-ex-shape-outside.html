@@ -1,0 +1,21 @@
+<!doctype html>
+<style>
+    @font-face { font-family: Ahem; src: url(../wpt-import/fonts/Ahem.ttf); }
+    html { font: 16px Ahem; }
+    #ex { shape-outside: circle(50ex); }
+    #rex { font-size: 20px; shape-outside: circle(50rex); }
+</style>
+<div id="ex"></div>
+<div id="rex"></div>
+<script src="../include.js"></script>
+<script>
+    asyncTest(async done => {
+        await document.fonts.load("16px Ahem");
+        for (const id of ["ex", "rex"]) {
+            const shape = getComputedStyle(document.getElementById(id)).shapeOutside;
+            const radius = parseFloat(shape.slice("circle(".length));
+            println(`${id}: ${radius.toFixed(3)}px`);
+        }
+        done();
+    });
+</script>

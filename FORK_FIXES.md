@@ -154,6 +154,11 @@ Status tags:
 - **Why it existed**: The glyph painter turned the text around an enclosing device rectangle whose starting edge could be a pixel away from the snapped background.
 - **Fix**: Use the same device-pixel rounding for the vertical text's starting edge and its background.
 
+### [PR #155](https://github.com/geartentomushi/ladybird/pull/155) — Preserve fractional x-height in CSS lengths *(Active)*
+- **Issue**: Shapes sized or positioned in `ex` units could be slightly too small or offset.
+- **Why it existed**: Ladybird rounded the font's x-height to a layout pixel increment before multiplying it by the CSS length, which magnified small rounding errors.
+- **Fix**: Keep the font's x-height unrounded when resolving `ex` and `rex` lengths.
+
 ### [PR #148](https://github.com/geartentomushi/ladybird/pull/148) — Scale SVG viewports under CSS zoom *(Active)*
 - **Issue**: SVG shapes stayed too small under CSS zoom, including in two CSS masking tests.
 - **Why it existed**: SVG lengths stayed in user units, but the viewport did not apply CSS zoom to those units.

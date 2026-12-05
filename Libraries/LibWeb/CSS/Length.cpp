@@ -367,9 +367,9 @@ double ratio_between_font_relative_unit_and_px(LengthUnit font_relative_unit, Le
     case LengthUnit::Rem:
         return root_font_metrics.font_size;
     case LengthUnit::Ex:
-        return font_metrics.x_height.to_double();
+        return font_metrics.x_height;
     case LengthUnit::Rex:
-        return root_font_metrics.x_height.to_double();
+        return root_font_metrics.x_height;
     case LengthUnit::Cap:
         return font_metrics.cap_height.to_double();
     case LengthUnit::Rcap:

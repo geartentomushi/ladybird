@@ -94,7 +94,7 @@ impl RootFontInputs {
         Self {
             metrics: [
                 font.font_size_for_lengths().to_bits(),
-                drive_font_metric(first_available.x_height).to_bits(),
+                f64::from(first_available.x_height).to_bits(),
                 drive_font_metric(first_available.cap_height).to_bits(),
                 drive_font_metric(first_available.zero_advance).to_bits(),
                 font.line_height_used().to_double().to_bits(),
@@ -1910,7 +1910,7 @@ impl RetainedState {
         let own_length = |line_height: f64| {
             let font_metrics = crate::css::style_compute::FfiFontMetrics {
                 font_size: own_font_size,
-                x_height: drive::drive_font_metric(resolved.x_height),
+                x_height: f64::from(resolved.x_height),
                 cap_height: drive::drive_font_metric(resolved.cap_height),
                 zero_advance: drive::drive_font_metric(resolved.zero_advance),
                 line_height,
@@ -1995,7 +1995,7 @@ impl RetainedState {
             viewport_height: inputs.viewport_height,
             font_metrics: FfiFontMetrics {
                 font_size: parent_font.font_size_for_lengths(),
-                x_height: drive::drive_font_metric(first_available.x_height),
+                x_height: f64::from(first_available.x_height),
                 cap_height: drive::drive_font_metric(first_available.cap_height),
                 zero_advance: drive::drive_font_metric(first_available.zero_advance),
                 line_height: parent_font.line_height_used().to_double(),
