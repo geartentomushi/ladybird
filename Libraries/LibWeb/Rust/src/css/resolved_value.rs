@@ -910,11 +910,13 @@ impl ResolvedValueBox<'_> {
                 Rgba::from_packed(self.element_style.current_color()),
                 Some(&ColorResolutionInput::for_style(self.element_style)),
             ),
-            property_id::FILL
-            | property_id::FLOOD_COLOR
-            | property_id::STOP_COLOR
-            | property_id::STROKE
-            | property_id::TEXT_EMPHASIS_COLOR => resolve_svg_color_style_value(&self.computed(property), &color_input),
+            property_id::FILL | property_id::FLOOD_COLOR | property_id::STOP_COLOR | property_id::STROKE => {
+                resolve_svg_color_style_value(&self.computed(property), &color_input)
+            }
+            property_id::TEXT_EMPHASIS_COLOR => resolve_svg_color_style_value(
+                &self.computed(property),
+                &ColorResolutionInput::for_style(self.element_style),
+            ),
             property_id::COLUMN_RULE_COLOR
                 if !matches!(&*self.computed(property), StyleValueData::ValueList { .. }) =>
             {
