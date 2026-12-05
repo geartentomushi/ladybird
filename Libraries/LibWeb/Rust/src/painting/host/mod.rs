@@ -45,6 +45,13 @@ pub struct FfiGeometryHostCallbacks {
         crate::layout::node_data::NodeSlotId,
         crate::layout::used_values::FfiCssPixelPoint,
     ),
+    adjust_scroll_anchor: extern "C" fn(
+        *mut std::ffi::c_void,
+        &crate::render_state::BegunRead,
+        crate::layout::node_data::NodeSlotId,
+        crate::layout::used_values::FfiCssPixelPoint,
+        crate::layout::used_values::FfiCssPixelPoint,
+    ),
 }
 
 impl FfiGeometryHostCallbacks {
@@ -57,6 +64,21 @@ impl FfiGeometryHostCallbacks {
         offset: crate::layout::used_values::FfiCssPixelPoint,
     ) {
         (self.set_scroll_offset)(self.context, read, slot, offset);
+    }
+
+    pub(crate) fn adjust_scroll_anchor(
+        &self,
+        _: &crate::stage::MainThread,
+        read: &crate::render_state::BegunRead,
+        adjustment: crate::painting::scroll_anchor::AnchorAdjustment,
+    ) {
+        (self.adjust_scroll_anchor)(
+            self.context,
+            read,
+            adjustment.slot,
+            adjustment.previous_offset.into(),
+            adjustment.offset.into(),
+        );
     }
 }
 

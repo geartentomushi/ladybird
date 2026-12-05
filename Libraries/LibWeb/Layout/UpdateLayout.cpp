@@ -20,7 +20,9 @@
 #include <LibWeb/HTML/EventLoop/EventLoop.h>
 #include <LibWeb/HTML/HTMLEmbedElement.h>
 #include <LibWeb/HTML/HTMLImageElement.h>
+#include <LibWeb/HTML/HTMLInputElement.h>
 #include <LibWeb/HTML/HTMLObjectElement.h>
+#include <LibWeb/HTML/HTMLTextAreaElement.h>
 #include <LibWeb/HTML/LocalNavigable.h>
 #include <LibWeb/Layout/LayoutRustFFI.h>
 #include <LibWeb/Layout/Node.h>
@@ -46,6 +48,17 @@ Layout::RustFFI::FfiLayoutUpdateHostCallbacks Document::layout_update_host_callb
             auto navigable = document.navigable();
             bool document_is_active = navigable && navigable->active_document().ptr() == &document;
             auto viewport_rect = document_is_active ? navigable->viewport_rect() : CSSPixelRect {};
+            u32 focused_editable_style_node = 0;
+            if (auto focused = document.focused_area(); focused && is<Element>(*focused)) {
+                auto& element = static_cast<Element&>(*focused);
+                bool is_text_editable = element.is_editable_or_editing_host();
+                if (auto const* input = as_if<HTML::HTMLInputElement>(element))
+                    is_text_editable |= input->can_have_text_editing_cursor() && input->is_mutable();
+                else if (auto const* textarea = as_if<HTML::HTMLTextAreaElement>(element))
+                    is_text_editable |= textarea->is_mutable();
+                if (is_text_editable)
+                    focused_editable_style_node = element.style_node_id().value();
+            }
             return {
                 .document_is_active = document_is_active,
                 .document_needs_layout_tree_build = document.layout_node_arena_if_created() && Layout::RustFFI::render_state_layout_tree_update_marks_need_build(document.layout_node_arena_if_created()->host()),
@@ -57,6 +70,7 @@ Layout::RustFFI::FfiLayoutUpdateHostCallbacks Document::layout_update_host_callb
                 .viewport_inline_size_raw = viewport_rect.width().raw_value(),
                 .viewport_block_size_raw = viewport_rect.height().raw_value(),
                 .document_style_node = document.style_node_id().value(),
+                .focused_editable_style_node = focused_editable_style_node,
                 .has_stale_list_item_counters = !document.m_list_owners_with_stale_item_counters.is_empty(),
             }; },
         .container_query_evaluation_is_pending = [](void* context, Layout::BegunRead const* read) -> bool { return static_cast<Document*>(context)->has_size_containers_needing_evaluation_after_layout(*read); },

@@ -2549,6 +2549,14 @@ impl LayoutNodeArena {
         offset.unwrap_or_default()
     }
 
+    pub(crate) fn scrolled_element_rows(&self) -> impl Iterator<Item = NodeSlotId> + '_ {
+        self.style_node_tables
+            .element_scroll_offsets
+            .keys()
+            .map(|&element| self.bound_row(element))
+            .filter(|row| !row.is_invalid())
+    }
+
     /// Sets the row's `HasScrollOffset` flag from what it is scrolled to, as a row is stamped,
     /// bound or unbound, and as the offset it holds changes. The viewport's row is measured eagerly
     /// anyway, so it never carries the flag.

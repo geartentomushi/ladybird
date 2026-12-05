@@ -1,0 +1,201 @@
+/*
+ * Copyright (c) 2026-present, the Ladybird developers.
+ *
+ * SPDX-License-Identifier: BSD-2-Clause
+ */
+
+use crate::css::css_enums::{positioning, writing_mode};
+use crate::css::css_pixels::{CssPixelPoint, CssPixelRect, CssPixels};
+use crate::css::style::tree::StyleNodeID;
+use crate::layout::LayoutNodeArena;
+use crate::layout::node_data::{NodeKind, NodeSlotId};
+use crate::layout::node_facts;
+use crate::painting::paint_read::{GeometryRead, PaintRead, PaintRow};
+use crate::painting::{paintable_geometry, scroll_snap, style_queries, text_fragment};
+
+#[derive(Clone, Copy)]
+enum Scroller {
+    Viewport,
+    Element(StyleNodeID),
+}
+
+impl Scroller {
+    fn row(self, arena: &LayoutNodeArena) -> NodeSlotId {
+        match self {
+            Self::Viewport => arena.layout_root(),
+            Self::Element(element) => arena.bound_row(element),
+        }
+    }
+}
+
+pub(crate) struct AnchorSnapshot {
+    scroller: Scroller,
+    anchor: StyleNodeID,
+    block_position: CssPixels,
+    offset: CssPixelPoint,
+}
+
+pub(crate) struct AnchorAdjustment {
+    pub(crate) slot: NodeSlotId,
+    pub(crate) previous_offset: CssPixelPoint,
+    pub(crate) offset: CssPixelPoint,
+}
+
+pub(crate) fn capture(arena: &LayoutNodeArena, focused_editable: Option<StyleNodeID>) -> Vec<AnchorSnapshot> {
+    let rows = arena.paintable_rows();
+    std::iter::once(arena.layout_root())
+        .chain(arena.scrolled_element_rows())
+        .filter_map(|scroller| {
+            let offset = arena.row_scroll_offset(scroller);
+            if offset.y == CssPixels::default() || !rows.paintable_row_is_populated(scroller) {
+                return None;
+            }
+            let scroller_identity = if rows.node_kind_if_live(scroller) == Some(NodeKind::Viewport) {
+                Scroller::Viewport
+            } else {
+                Scroller::Element(arena.dom_node_style_node(scroller)?)
+            };
+            let scroller_style = match scroller_identity {
+                Scroller::Viewport => style_queries::document_element_box_under(&rows, scroller)?,
+                Scroller::Element(_) => scroller,
+            };
+            if !style_queries::is_scroll_container(&rows, scroller)
+                || rows.node_style_if_live(scroller_style)?.writing_mode() != writing_mode::HORIZONTAL_TB
+                || scroll_snap::snap_axes_of_scroll_container(&rows, scroller).y
+            {
+                return None;
+            }
+            let scrollport = paintable_geometry::absolute_padding_box_rect(&rows, scroller);
+            let viewing_region = scrollport.translated_by(offset);
+            let preferred = focused_editable.map(|element| arena.bound_row(element)).filter(|&row| {
+                candidate_rect(&rows, row).is_some_and(|rect| rect.intersects(viewing_region))
+                    && belongs_to_scroller(&rows, scroller, row)
+            });
+            let (anchor, rect) = select_anchor(arena, &rows, scroller, preferred, viewing_region)?;
+            Some(AnchorSnapshot {
+                scroller: scroller_identity,
+                anchor,
+                block_position: rect.y - scrollport.y,
+                offset,
+            })
+        })
+        .collect()
+}
+
+impl AnchorSnapshot {
+    pub(crate) fn adjustment(self, arena: &LayoutNodeArena, rows: &impl PaintRead) -> Option<AnchorAdjustment> {
+        let scroller = self.scroller.row(arena);
+        let anchor = arena.bound_row(self.anchor);
+        if !rows.paintable_row_is_populated(scroller)
+            || !style_queries::is_scroll_container(rows, scroller)
+            || arena.row_scroll_offset(scroller) != self.offset
+            || !belongs_to_scroller(rows, scroller, anchor)
+        {
+            return None;
+        }
+        let rect = candidate_rect(rows, anchor)?;
+        let scrollport = paintable_geometry::absolute_padding_box_rect(rows, scroller);
+        let movement = (rect.y - scrollport.y) - self.block_position;
+        (movement != CssPixels::default()).then_some(AnchorAdjustment {
+            slot: scroller,
+            previous_offset: self.offset,
+            offset: CssPixelPoint::new(self.offset.x, self.offset.y + movement),
+        })
+    }
+}
+
+fn excludes_subtree(rows: &impl PaintRead, scroller: NodeSlotId, node: NodeSlotId) -> bool {
+    rows.node_style_if_live(node).is_some_and(|style| {
+        let position = node_facts::node_position(Some(style));
+        matches!(position, positioning::FIXED | positioning::STICKY)
+            || (position == positioning::ABSOLUTE
+                && rows
+                    .node_containing_block_if_live(node)
+                    .is_some_and(|block| !rows.is_inclusive_ancestor_of(scroller, block)))
+            || style_queries::has_css_transform(rows, node, style)
+    })
+}
+
+fn belongs_to_scroller(rows: &impl PaintRead, scroller: NodeSlotId, mut node: NodeSlotId) -> bool {
+    if node == scroller || excludes_subtree(rows, scroller, node) {
+        return false;
+    }
+    while let Some(parent) = rows.node_parent_if_live(node) {
+        if parent == scroller {
+            return true;
+        }
+        if style_queries::is_scroll_container(rows, parent) || excludes_subtree(rows, scroller, parent) {
+            return false;
+        }
+        node = parent;
+    }
+    false
+}
+
+fn candidate_rect(rows: &impl PaintRead, node: NodeSlotId) -> Option<CssPixelRect> {
+    let kind = rows.node_kind_if_live(node)?;
+    let rect = if node_facts::kind_is_text(kind) {
+        let mut bounds = CssPixelRect::default();
+        text_fragment::for_each_fragment_of_nodes(rows, rows.text_fragments(node).as_slice(), |_, _, fragment| {
+            bounds.unite(text_fragment::absolute_rect(rows, fragment));
+            true
+        });
+        bounds
+    } else if rows.paintable_row_is_populated(node) {
+        paintable_geometry::absolute_border_box_rect(rows, node)
+    } else {
+        return None;
+    };
+    (!rect.is_empty()).then_some(rect)
+}
+
+fn select_anchor(
+    arena: &LayoutNodeArena,
+    rows: &impl PaintRead,
+    scroller: NodeSlotId,
+    preferred: Option<NodeSlotId>,
+    region: CssPixelRect,
+) -> Option<(StyleNodeID, CssPixelRect)> {
+    // https://drafts.csswg.org/css-scroll-anchoring-1/#candidate-examination
+    enum Visit {
+        Examine(NodeSlotId, bool),
+        Fallback(StyleNodeID, CssPixelRect),
+    }
+    let mut pending = vec![match preferred {
+        Some(preferred) => Visit::Examine(preferred, false),
+        None => Visit::Examine(rows.node_first_child_if_live(scroller)?, true),
+    }];
+    while let Some(visit) = pending.pop() {
+        let node = match visit {
+            Visit::Examine(node, siblings) => {
+                if siblings && let Some(sibling) = rows.node_next_sibling_if_live(node) {
+                    pending.push(Visit::Examine(sibling, true));
+                }
+                node
+            }
+            Visit::Fallback(anchor, rect) => return Some((anchor, rect)),
+        };
+        if excludes_subtree(rows, scroller, node) {
+            continue;
+        }
+        let non_atomic_inline = rows.node(node).is_some_and(|row| row.is_fragmented_inline());
+        let rect = candidate_rect(rows, node);
+        if rect.is_some_and(|rect| !rect.intersects(region)) && !non_atomic_inline {
+            continue;
+        }
+        if let Some(anchor) = arena.dom_node_style_node(node)
+            && let Some(rect) = rect.filter(|_| !non_atomic_inline)
+        {
+            if region.contains_rect(rect) {
+                return Some((anchor, rect));
+            }
+            pending.push(Visit::Fallback(anchor, rect));
+        }
+        if !style_queries::is_scroll_container(rows, node)
+            && let Some(child) = rows.node_first_child_if_live(node)
+        {
+            pending.push(Visit::Examine(child, true));
+        }
+    }
+    None
+}
