@@ -43,5 +43,10 @@
         anchor.style.top = "10px";
         elementSpacer.style.height = "225px";
         println(`Element offset after a computed inset change: ${scroller.scrollTop}`);
+
+        window.scrollTo(0, 150);
+        pageSpacer.style.height = "225px";
+        window.scrollTo(0, 0);
+        println(`Document offset after an explicit scroll to the origin: ${window.scrollY}`);
     });
 </script>

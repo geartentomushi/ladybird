@@ -8047,6 +8047,9 @@ GC::Ref<WebIDL::Promise> LocalNavigable::perform_a_scroll_of_the_viewport(CSSPix
 {
     // 1. Let doc be the viewport’s associated Document.
     auto doc = active_document();
+    Layout::ForcedReadScope read { *doc };
+    // Layout can adjust the viewport offset before we split the requested scroll between the viewports.
+    doc->update_layout(DOM::UpdateLayoutReason::NavigableViewportScroll);
 
     // AD-HOC: User input keeps the scroll gesture in progress even when this scroll does not move the viewport, such
     //         as when a held scroll key repeats at the scroll extent.
@@ -8148,10 +8151,7 @@ GC::Ref<WebIDL::Promise> LocalNavigable::perform_a_scroll_of_the_viewport(CSSPix
 LocalNavigable::PerformedScroll LocalNavigable::perform_a_scroll_of_the_layout_viewport(CSSPixelPoint delta, Bindings::ScrollBehavior behavior, ScrollTrigger trigger, Optional<CSSPixelPoint> relative_displacement, Painting::ScrollKind scroll_kind, Compositing::ScrollAnimationKind animation_kind, InstantScrollRequester instant_scroll_requester)
 {
     auto doc = active_document();
-
-    // NB: Must update layout before accessing paintables.
     Layout::ForcedReadScope read { *doc };
-    doc->update_layout(DOM::UpdateLayoutReason::NavigableViewportScroll);
 
     auto minimum_scroll_offset = Painting::minimum_scroll_offset(*doc->layout_node(read)).to_type<double>();
     auto maximum_scroll_offset = Painting::maximum_scroll_offset(*doc->layout_node(read)).to_type<double>();
