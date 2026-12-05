@@ -1128,6 +1128,11 @@ impl<'a> ComputedValuesView<'a> {
     }
 
     #[inline]
+    pub(crate) fn overflow_anchor(self) -> u8 {
+        self.bit(StyleBitField::OverflowAnchor)
+    }
+
+    #[inline]
     pub(crate) fn table_layout(self) -> u8 {
         self.bit(StyleBitField::TableLayout)
     }

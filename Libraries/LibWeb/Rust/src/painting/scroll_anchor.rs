@@ -64,7 +64,7 @@ pub(crate) fn capture(arena: &LayoutNodeArena, focused_editable: Option<StyleNod
             let style = rows.node_style_if_live(scroller_style)?;
             if !style_queries::is_scroll_container(&rows, scroller)
                 || style.writing_mode() != writing_mode::HORIZONTAL_TB
-                || style.misc_interaction().overflow_anchor == overflow_anchor::NONE
+                || style.overflow_anchor() == overflow_anchor::NONE
                 || scroll_snap::snap_axes_of_scroll_container(&rows, scroller).y
             {
                 return None;
@@ -169,7 +169,7 @@ fn has_suppression_trigger(
 fn excludes_subtree(rows: &impl PaintRead, scroller: NodeSlotId, node: NodeSlotId) -> bool {
     rows.node_style_if_live(node).is_some_and(|style| {
         let position = node_facts::node_position(Some(style));
-        style.misc_interaction().overflow_anchor == overflow_anchor::NONE
+        style.overflow_anchor() == overflow_anchor::NONE
             || matches!(position, positioning::FIXED | positioning::STICKY)
             || (position == positioning::ABSOLUTE
                 && rows
