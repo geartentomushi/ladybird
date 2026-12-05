@@ -2165,8 +2165,8 @@ impl<'builder, 'context> LineBuilder<'builder, 'context> {
     }
 
     // https://drafts.csswg.org/css-inline-3/#text-box-trim
-    /// How far text-box-trim moves the block-start edge of the line at `line_index` down, if it's the first formatted
-    /// line, and how far it moves its block-end edge up, if it's the last.
+    /// How far text-box-trim moves the block-start edge of the line at `line_index` down if it is the first formatted
+    /// line, and how far it moves its block-end edge up if it is the last.
     fn text_box_trim_of_line(
         &self,
         line_index: usize,
