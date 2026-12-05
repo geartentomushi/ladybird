@@ -204,7 +204,7 @@ Status tags:
 - **Why it existed**: Scroll anchoring searched the entire scrollport, even when scroll padding marked part of it as outside the viewing region.
 - **Fix**: Choose the anchor within the scroll-padding-adjusted viewing region, even when scroll snapping is disabled.
 
-### PR: TBD — Preserve a relative scroll after an anchor adjustment *(Active)*
+### [PR #194](https://github.com/geartentomushi/ladybird/pull/194) — Preserve a relative scroll after an anchor adjustment *(Active)*
 - **Issue**: A page could lose a scripted `scrollBy()` after a same-frame scroll anchor adjustment.
 - **Why it existed**: The compositor used the new scroller's final offset from the frame, but then replaced it with the preceding adjustment.
 - **Fix**: Keep the frame's final offset when it already includes both a jump and a subsequent relative scroll.
