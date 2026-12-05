@@ -599,6 +599,8 @@ ErrorOr<NonnullRefPtr<WebView::CompositorClient>> launch_compositor_process(Byte
     arguments.append(s_ladybird_resource_root);
     if (browser_options.disable_sandbox == DisableSandbox::Yes)
         arguments.append("--disable-sandbox"sv);
+    if (browser_options.disable_font_antialiasing == DisableFontAntialiasing::Yes)
+        arguments.append("--disable-font-antialiasing"sv);
     if (web_content_options.is_test_mode == WebView::IsTestMode::Yes)
         arguments.append("--test-mode"sv);
     arguments.append(ByteString::formatted("--platform-features={}", platform_features));
