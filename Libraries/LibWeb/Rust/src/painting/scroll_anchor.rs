@@ -209,7 +209,8 @@ fn candidate_rect(rows: &impl PaintRead, node: NodeSlotId) -> Option<CssPixelRec
         });
         bounds
     } else if rows.paintable_row_is_populated(node) {
-        paintable_geometry::absolute_border_box_rect(rows, node)
+        paintable_geometry::scrollable_overflow_rect(rows, node)
+            .unwrap_or_else(|| paintable_geometry::absolute_border_box_rect(rows, node))
     } else {
         return None;
     };

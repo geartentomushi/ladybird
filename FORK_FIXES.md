@@ -214,6 +214,11 @@ Status tags:
 - **Why it existed**: The compositor used the new scroller's final offset from the frame, but then replaced it with the preceding adjustment.
 - **Fix**: Keep the frame's final offset when it already includes both a jump and a subsequent relative scroll.
 
+### PR: TBD — Keep visible positioned content anchored in multicolumn layout *(Active)*
+- **Issue**: Visible text inside an absolutely positioned box in a multicolumn layout could jump when content above it grew.
+- **Why it existed**: Anchor selection skipped ancestors whose own box was offscreen, even when their scrollable overflow reached the viewport.
+- **Fix**: Use the scrollable overflow when measuring anchor candidates, so the search can reach visible positioned descendants.
+
 ### [PR #156](https://github.com/geartentomushi/ladybird/pull/156) — Align vertical text at fractional positions *(Active)*
 - **Issue**: Vertical text in some absolutely positioned elements painted a pixel away from its background.
 - **Why it existed**: The glyph painter turned the text around an enclosing device rectangle whose starting edge could be a pixel away from the snapped background.
