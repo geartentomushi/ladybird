@@ -1,0 +1,17 @@
+<!DOCTYPE html>
+<style>
+    @keyframes marks {
+        from, to { text-emphasis-style: open; }
+    }
+    div { animation: marks 1s paused; }
+    #vertical { writing-mode: vertical-rl; }
+</style>
+<div id="horizontal">Horizontal</div>
+<div id="vertical">Vertical</div>
+<script src="../include.js"></script>
+<script>
+    test(() => {
+        for (const id of ["horizontal", "vertical"])
+            println(`${id}: ${getComputedStyle(document.getElementById(id)).textEmphasisStyle}`);
+    });
+</script>
