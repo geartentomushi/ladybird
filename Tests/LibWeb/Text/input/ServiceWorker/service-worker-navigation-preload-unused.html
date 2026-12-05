@@ -5,10 +5,10 @@
         const server = httpTestServer();
         const scope = "/service-worker-navigation-preload-unused-" + uniqueID() + "/";
         const token = uniqueID();
-        const cached = await server.createEcho("GET", scope + "cached.html", {
+        const cached = (await server.createEcho("GET", scope + "cached.html", {
             status: 200, headers: { "Content-Type": "text/html", "Cache-Control": "no-store" },
             body: "Network response", wait_for_unblock: token,
-        });
+        })) + "?track_disconnect=1";
         const script = await server.createEcho("GET", scope + "worker.js", {
             status: 200, headers: { "Content-Type": "text/javascript" },
             body: `
@@ -54,6 +54,16 @@
             const result = new Promise(resolve => channel.port1.onmessage = event => resolve(event.data));
             registration.active.postMessage("probe", [channel.port2]);
             println(await Promise.race([result, timeout(5000).then(() => "Unused preload still pending")]));
+            const deadline = performance.now() + 5000;
+            for (;;) {
+                if ((await fetch(`${server.baseURL}/disconnected/${token}`)).ok) {
+                    println("Server saw the preload disconnect");
+                    break;
+                }
+                if (performance.now() >= deadline)
+                    throw new Error("The server did not see the preload disconnect");
+                await timeout(25);
+            }
         } finally {
             await fetch(`${server.baseURL}/unblock/${token}`);
             channel.port1.close();

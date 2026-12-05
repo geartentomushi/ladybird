@@ -9,6 +9,7 @@ import itertools
 import json
 import logging
 import os
+import select
 import socket
 import socketserver
 import ssl
@@ -50,6 +51,8 @@ Endpoints:
       responding to the handshake.
     - GET /recorded-request-count/<echo path>: Responds with the number of requests the server has seen at <echo path>,
       with any query ignored.
+    - Plain HTTP echo requests with wait_for_unblock and track_disconnect=1 report a closed connection before unblocking
+      via GET /disconnected/<unblock token> (200 if disconnected, 404 otherwise).
     - GET /downloads/<name>: Reports the browser's download of <name> into the --downloads-directory: 404 while
       there is none, 202 while it is in progress, and the downloaded file once it has finished. A <name> longer
       than 188 bytes in UTF-8 gets a 400.
@@ -102,6 +105,7 @@ recorded_request_counts_lock = threading.Lock()
 
 # Named events used by tests that need deterministic delayed responses.
 unblock_events: Dict[str, threading.Event] = {}
+disconnected_echoes: set[str] = set()
 stalled_tls_port = 0
 stalled_tls_connection_count = 0
 
@@ -439,6 +443,8 @@ class TestHTTPRequestHandler(http.server.SimpleHTTPRequestHandler):
 
         if request_path.startswith("/unblock/"):
             self._serve_unblock()
+        elif request_path.startswith("/disconnected/"):
+            self._serve_disconnected()
         elif request_path.startswith("/echo"):
             self.handle_echo()
         elif request_path.startswith("/recorded-request-headers/"):
@@ -588,6 +594,14 @@ class TestHTTPRequestHandler(http.server.SimpleHTTPRequestHandler):
         self.send_header("Access-Control-Allow-Origin", "*")
         self.end_headers()
 
+    def _serve_disconnected(self):
+        token = urllib.parse.unquote(self.path.partition("?")[0][len("/disconnected/") :])
+        self.send_response(200 if token in disconnected_echoes else 404)
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
     def _serve_recorded_request_headers(self):
         echo_path = self.path[len("/recorded-request-headers") :]
         headers = recorded_request_headers.get(echo_path)
@@ -686,7 +700,20 @@ class TestHTTPRequestHandler(http.server.SimpleHTTPRequestHandler):
 
         if echo.wait_for_unblock is not None:
             event = unblock_events.setdefault(echo.wait_for_unblock, threading.Event())
-            event.wait()
+            if query.get("track_disconnect") == ["1"] and not isinstance(self.connection, ssl.SSLSocket):
+                while not event.is_set():
+                    readable, _, _ = select.select([self.connection], [], [], 0.05)
+                    if readable:
+                        try:
+                            if self.connection.recv(1, socket.MSG_PEEK):
+                                event.wait()
+                                break
+                        except ConnectionResetError:
+                            pass
+                        disconnected_echoes.add(echo.wait_for_unblock)
+                        return
+            else:
+                event.wait()
 
         response_headers = echo.headers.copy()
 
