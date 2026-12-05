@@ -5,7 +5,7 @@
  */
 
 use crate::css::computed_value_views::ComputedValuesView;
-use crate::css::css_enums::{overflow_anchor, positioning, writing_mode};
+use crate::css::css_enums::{overflow, overflow_anchor, positioning, writing_mode};
 use crate::css::css_pixels::{CssPixelPoint, CssPixelRect, CssPixels};
 use crate::css::style::tree::StyleNodeID;
 use crate::layout::LayoutNodeArena;
@@ -209,8 +209,16 @@ fn candidate_rect(rows: &impl PaintRead, node: NodeSlotId) -> Option<CssPixelRec
         });
         bounds
     } else if rows.paintable_row_is_populated(node) {
-        paintable_geometry::scrollable_overflow_rect(rows, node)
-            .unwrap_or_else(|| paintable_geometry::absolute_border_box_rect(rows, node))
+        let clips_overflow = rows.node_style_if_live(node).is_some_and(|style| {
+            style.overflow_x() != overflow::VISIBLE
+                || style.overflow_y() != overflow::VISIBLE
+                || style_queries::has_paint_containment(rows, node, style)
+        });
+        if !clips_overflow && let Some(rect) = paintable_geometry::scrollable_overflow_rect(rows, node) {
+            rect
+        } else {
+            paintable_geometry::absolute_border_box_rect(rows, node)
+        }
     } else {
         return None;
     };
