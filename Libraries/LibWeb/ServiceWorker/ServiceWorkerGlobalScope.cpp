@@ -350,7 +350,7 @@ struct NavigationPreloadAbortAlgorithm final : GC::Cell {
     Optional<DOM::AbortSignal::AbortAlgorithmID> id;
     GC::Ptr<Streams::ReadableStream> body_stream;
 
-    void visit_edges(Visitor& visitor) override
+    virtual void visit_edges(Visitor& visitor) override
     {
         Base::visit_edges(visitor);
         visitor.visit(body_stream);
