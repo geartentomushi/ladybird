@@ -632,6 +632,8 @@ Utf16FlyString initiator_type_to_string(Request::InitiatorType initiator_type)
         return "input"_utf16_fly_string;
     case Request::InitiatorType::Link:
         return "link"_utf16_fly_string;
+    case Request::InitiatorType::Navigation:
+        return "navigation"_utf16_fly_string;
     case Request::InitiatorType::Object:
         return "object"_utf16_fly_string;
     case Request::InitiatorType::Ping:

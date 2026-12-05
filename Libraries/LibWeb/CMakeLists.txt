@@ -634,6 +634,7 @@ set(SOURCES
     ServiceWorker/ExtendableEvent.cpp
     ServiceWorker/ExtendableMessageEvent.cpp
     ServiceWorker/FetchEvent.cpp
+    ServiceWorker/NavigationPreloadManager.cpp
     ServiceWorker/HandleFetch.cpp
     ServiceWorker/Job.cpp
     ServiceWorker/NameToCacheMap.cpp

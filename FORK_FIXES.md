@@ -59,6 +59,11 @@ Status tags:
 
 ## Service Workers
 
+### PR pending — Restore navigation preload after service worker interception *(Active)*
+- **Issue**: Navigations failed when a service worker tried to respond with its preloaded network response.
+- **Why it existed**: [PR #125](https://github.com/geartentomushi/ladybird/pull/125) enabled navigation fetch events while `registration.navigationPreload` and the preloaded response were still unimplemented.
+- **Fix**: Share navigation preload settings with the worker, fetch a copy of the navigation in parallel with the event, and expose the streamed response through `event.preloadResponse`.
+
 ### [PR #11](https://github.com/geartentomushi/ladybird/pull/11) — Run service workers through `install` and `activate` *(Active)*
 - **Issue**: Registering a service worker stopped before executing the worker script's `install` and `activate` lifecycle events.
 - **Why it existed**: Service worker registration created metadata without running the worker script or firing `ExtendableEvent` lifecycle transitions.

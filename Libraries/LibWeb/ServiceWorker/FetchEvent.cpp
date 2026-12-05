@@ -240,8 +240,7 @@ FetchEvent::FetchEvent(JS::Realm& realm, Utf16FlyString const& event_name, Exten
     : ExtendableEvent(event_name, event_init, time_stamp)
     , m_realm(realm)
     , m_request(init.request)
-    // FIXME: Resolve with the navigation preload response, once navigation requests are handled.
-    , m_preload_response(WebIDL::create_resolved_promise(realm, JS::js_undefined()))
+    , m_preload_response(init.preload_response ? GC::Ref { *init.preload_response } : WebIDL::create_resolved_promise(realm, JS::js_undefined()))
     , m_client_id(init.client_id)
     , m_resulting_client_id(init.resulting_client_id)
     , m_replaces_client_id(init.replaces_client_id)

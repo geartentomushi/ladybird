@@ -1,0 +1,13 @@
+// https://w3c.github.io/ServiceWorker/#navigationpreloadmanager
+[SecureContext, Exposed=(Window,Worker)]
+interface NavigationPreloadManager {
+    [NewObject, CreatesPromise] Promise<undefined> enable();
+    [NewObject, CreatesPromise] Promise<undefined> disable();
+    [NewObject, CreatesPromise] Promise<undefined> setHeaderValue(ByteString value);
+    [NewObject, CreatesPromise] Promise<NavigationPreloadState> getState();
+};
+
+dictionary NavigationPreloadState {
+    boolean enabled = false;
+    ByteString headerValue;
+};

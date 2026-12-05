@@ -15,6 +15,7 @@
 #include <LibURL/URL.h>
 #include <LibWeb/Bindings/ServiceWorkerRegistration.h>
 #include <LibWeb/Forward.h>
+#include <LibWeb/ServiceWorker/NavigationPreloadSettings.h>
 #include <LibWeb/ServiceWorker/ServiceWorkerRecord.h>
 #include <LibWeb/StorageAPI/StorageKey.h>
 
@@ -61,6 +62,9 @@ public:
     bool is_stale() const;
     bool has_clients(HTML::EventLoop&) const;
 
+    NavigationPreloadSettings& navigation_preload_settings() const { return *m_navigation_preload_settings; }
+    void share_navigation_preload_settings(NonnullRefPtr<NavigationPreloadSettings> settings) { m_navigation_preload_settings = move(settings); }
+
 private:
     Registration(StorageAPI::StorageKey, URL::URL, ServiceWorkerUpdateViaCache);
 
@@ -75,12 +79,7 @@ private:
     Optional<MonotonicTime> m_last_update_check_time;                                           // https://w3c.github.io/ServiceWorker/#dfn-last-update-check-time
     ServiceWorkerUpdateViaCache m_update_via_cache_mode = ServiceWorkerUpdateViaCache::Imports; // https://w3c.github.io/ServiceWorker/#dfn-update-via-cache
     // FIXME: A service worker registration has one or more task queues... https://w3c.github.io/ServiceWorker/#dfn-service-worker-registration-task-queue
-    // FIXME: Spec bug: A service worker registration has an associated NavigationPreloadManager object.
-    //        This can't possibly be true. The association is the other way around.
-
-    // FIXME: Investigate if this is implemented.
-    [[maybe_unused]] bool m_navigation_preload_enabled = { false }; // https://w3c.github.io/ServiceWorker/#service-worker-registration-navigation-preload-enabled-flag
-    ByteString m_navigation_preload_header_value;                   // https://w3c.github.io/ServiceWorker/#service-worker-registration-navigation-preload-header-value
+    NonnullRefPtr<NavigationPreloadSettings> m_navigation_preload_settings { adopt_ref(*new NavigationPreloadSettings) };
 };
 
 struct RegistrationKey {

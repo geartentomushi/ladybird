@@ -29,6 +29,7 @@ public:
         String client_id;
         String resulting_client_id;
         String replaces_client_id;
+        GC::Ptr<WebIDL::Promise> preload_response {};
     };
 
     using OnResponse = GC::Ref<GC::Function<void(RefPtr<Fetch::Infrastructure::Response>)>>;

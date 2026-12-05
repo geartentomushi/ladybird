@@ -7,6 +7,7 @@
 #include <LibFetch/Fetch/Infrastructure/HTTP/MIME.h>
 #include <LibGC/Heap.h>
 #include <LibJS/Runtime/Array.h>
+#include <LibJS/Runtime/Error.h>
 #include <LibWeb/Bindings/WrapperWorld.h>
 #include <LibWeb/CookieStore/CookieStore.h>
 #include <LibWeb/DOM/AbortSignal.h>
@@ -15,9 +16,11 @@
 #include <LibWeb/Fetch/Fetching/Fetching.h>
 #include <LibWeb/Fetch/Headers.h>
 #include <LibWeb/Fetch/Infrastructure/FetchAlgorithms.h>
+#include <LibWeb/Fetch/Infrastructure/FetchController.h>
 #include <LibWeb/Fetch/Infrastructure/HTTP/Bodies.h>
 #include <LibWeb/Fetch/Infrastructure/HTTP/ResponseView.h>
 #include <LibWeb/Fetch/Request.h>
+#include <LibWeb/Fetch/Response.h>
 #include <LibWeb/HTML/EventLoop/EventLoop.h>
 #include <LibWeb/HTML/EventNames.h>
 #include <LibWeb/HTML/MessagePort.h>
@@ -190,6 +193,8 @@ void ServiceWorkerGlobalScope::set_up_service_worker(HTML::ServiceWorkerRegistra
     auto storage_key = StorageAPI::obtain_a_storage_key(HTML::relevant_settings_object(*this));
     VERIFY(storage_key.has_value());
     m_registration = Registration::set(storage_key.release_value(), registration.scope_url, registration.update_via_cache);
+    if (m_thread_link && m_thread_link->navigation_preload_settings())
+        m_registration->share_navigation_preload_settings(*m_thread_link->navigation_preload_settings());
 
     m_service_worker = adopt_ref(*new ServiceWorkerRecord);
     m_service_worker->script_url = url();
@@ -337,7 +342,56 @@ void ServiceWorkerGlobalScope::run_lifecycle_step(HTML::ServiceWorkerLifecycleSt
     }));
 }
 
-// https://w3c.github.io/ServiceWorker/#handle-fetch (step 24)
+struct NavigationPreloadAbortAlgorithm final : RefCounted<NavigationPreloadAbortAlgorithm> {
+    GC_HOLDS_NO_CELL_EDGES;
+
+    Optional<DOM::AbortSignal::AbortAlgorithmID> id;
+};
+
+// https://w3c.github.io/ServiceWorker/#handle-fetch
+static GC::Ref<WebIDL::Promise> start_navigation_preload(ServiceWorkerGlobalScope& scope, Fetch::Infrastructure::Request const& request, DOM::AbortSignal& signal, ByteString const& header_value)
+{
+    auto& realm = scope.realm();
+    if (signal.aborted())
+        return WebIDL::create_rejected_promise(realm, signal.reason());
+
+    // NB: Clone the navigation itself, not the Request exposed to script, to keep its client and cookie context.
+    auto preload_request = request.clone();
+    // The client address belongs to the navigation's agent; the preload uses the original client snapshot.
+    preload_request->set_client({});
+    preload_request->set_initiator_type(Fetch::Infrastructure::Request::InitiatorType::Navigation);
+    preload_request->header_list()->append({ "Service-Worker-Navigation-Preload"sv, header_value });
+    preload_request->set_service_workers_mode(Fetch::Infrastructure::Request::ServiceWorkersMode::None);
+
+    auto promise = WebIDL::create_promise(realm);
+    auto abort_algorithm = adopt_ref(*new NavigationPreloadAbortAlgorithm);
+    Fetch::Infrastructure::FetchAlgorithms::Input algorithms { Fetch::Engine::BodyIntent::DeliverStreamToConsumerAgent };
+    algorithms.process_response = GC::create_function(realm.heap(), GC::captures(promise, signal), [](auto& promise, auto& signal, GC::Ref<Fetch::Infrastructure::ResponseView> response) {
+        if (signal.aborted())
+            return;
+        auto& realm = WebIDL::promise_realm(promise);
+        HTML::TemporaryExecutionContext context { realm, HTML::TemporaryExecutionContext::CallbacksEnabled::Yes };
+        if (response->is_network_error()) {
+            WebIDL::reject_promise(realm, promise, JS::TypeError::create(realm, "Navigation preload failed"_utf16));
+            return;
+        }
+        auto response_object = Fetch::Response::create(response, Fetch::Headers::Guard::Immutable);
+        WebIDL::resolve_promise(realm, promise, Bindings::wrap(Bindings::host_defined_wrapper_world(realm), realm, response_object));
+    });
+    algorithms.process_response_end_of_body = GC::create_function(realm.heap(), GC::captures(signal, abort_algorithm), [](auto& signal, auto& abort_algorithm, GC::Ref<Fetch::Infrastructure::ResponseView>) {
+        if (abort_algorithm->id.has_value())
+            signal.remove_abort_algorithm(abort_algorithm->id.release_value());
+    });
+    auto controller = Fetch::Fetching::fetch(realm, *preload_request, Fetch::Infrastructure::FetchAlgorithms::create(move(algorithms)), Fetch::Fetching::UseParallelQueue::Yes);
+    abort_algorithm->id = signal.add_abort_algorithm(GC::create_function(realm.heap(), GC::captures(controller, signal, promise), [](auto& controller, auto& signal, auto& promise) {
+        auto& realm = WebIDL::promise_realm(promise);
+        controller->abort(realm, signal.reason());
+        WebIDL::reject_promise(realm, promise, signal.reason());
+    }));
+    return promise;
+}
+
+// https://w3c.github.io/ServiceWorker/#create-fetch-event-and-dispatch
 void ServiceWorkerGlobalScope::dispatch_fetch_event(NonnullRefPtr<Fetch::Infrastructure::Request> request, String client_id, String resulting_client_id, NonnullRefPtr<FetchEventAbortSignal> abort_signal, GC::Ref<GC::Function<void(RefPtr<Fetch::Infrastructure::Response>)>> on_response)
 {
     // Queue a task task to run the following substeps:
@@ -350,6 +404,14 @@ void ServiceWorkerGlobalScope::dispatch_fetch_event(NonnullRefPtr<Fetch::Infrast
         //    object's guard which is "immutable", and workerRealm.
         auto signal = DOM::AbortSignal::create();
         abort_signal->follow(*signal, self);
+        GC::Ptr<WebIDL::Promise> preload_response;
+        if (request->is_navigation_request() && request->method() == "GET"sv && self.m_registration && self.has_event_listener(EventNames::fetch)) {
+            auto settings = self.m_registration->navigation_preload_settings().state();
+            if (settings.enabled) {
+                preload_response = start_navigation_preload(self, request, *signal, settings.header_value);
+                WebIDL::mark_promise_as_handled(*preload_response);
+            }
+        }
         GC::Ptr<Fetch::Infrastructure::Body> body;
         if (auto const* request_body = request->body().get_pointer<Fetch::Infrastructure::FetchBody>())
             body = Fetch::safely_extract_body(realm, request_body->source().value()).body;
@@ -359,7 +421,7 @@ void ServiceWorkerGlobalScope::dispatch_fetch_event(NonnullRefPtr<Fetch::Infrast
         //    requestObject, its clientId attribute to client's id, and its resultingClientId attribute to reservedClient's
         //    id if request is a non-subresource request.
         // FIXME: Set replacesClientId.
-        auto event = FetchEvent::create(realm, EventNames::fetch, { .request = request_object, .client_id = move(client_id), .resulting_client_id = move(resulting_client_id), .replaces_client_id = {} });
+        auto event = FetchEvent::create(realm, EventNames::fetch, { .request = request_object, .client_id = move(client_id), .resulting_client_id = move(resulting_client_id), .replaces_client_id = {}, .preload_response = preload_response });
         event->set_cancelable(true);
         event->set_is_trusted(true);
 

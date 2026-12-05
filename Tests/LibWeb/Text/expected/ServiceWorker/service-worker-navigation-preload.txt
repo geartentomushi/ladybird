@@ -1,0 +1,5 @@
+Enabled in worker: true
+Preloaded body
+Navigation preload header: from page
+Preload rejected: AbortError
+No preload
