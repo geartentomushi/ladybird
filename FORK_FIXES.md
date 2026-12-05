@@ -164,7 +164,7 @@ Status tags:
 
 ## Layout & Rendering
 
-### PR #TBD — Restore the build after merging column fragmentation changes *(Active)*
+### [PR #189](https://github.com/geartentomushi/ladybird/pull/189) — Restore the build after merging column fragmentation changes *(Active)*
 - **Issue**: The fork stopped building after two multicolumn layout changes were merged.
 - **Why it existed**: The code that creates space for a continuing flex child did not initialize the new field for collecting absolutely positioned boxes in a column.
 - **Fix**: Leave the field empty for the flex child. The outer column keeps its own collector and receives any pending boxes that belong to it.
