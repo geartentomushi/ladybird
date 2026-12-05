@@ -2,4 +2,6 @@ Enabled in worker: true
 Preloaded body
 Navigation preload header: from page
 Preload rejected: AbortError
+First preload chunk: first
+Preload stream rejected: AbortError
 No preload

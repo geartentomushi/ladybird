@@ -5,6 +5,7 @@
         const server = httpTestServer();
         const directory = "/service-worker-navigation-preload-" + uniqueID();
         const unblockToken = uniqueID();
+        const streamToken = uniqueID();
         const headers = { "Content-Type": "text/html", "Cache-Control": "no-store" };
         const script = await server.createEcho("GET", directory + "/scope/worker.js", {
             status: 200,
@@ -18,7 +19,8 @@
                     abortPort.postMessage("ready");
                 });
                 self.addEventListener("fetch", event => {
-                    if (new URL(event.request.url).pathname.endsWith("/cancelled.html")) {
+                    const path = new URL(event.request.url).pathname;
+                    if (path.endsWith("/cancelled.html")) {
                         event.respondWith(event.preloadResponse.then(
                             response => {
                                 abortPort.postMessage("Preload resolved");
@@ -28,6 +30,22 @@
                                 abortPort.postMessage("Preload rejected: " + error.name);
                                 return Response.error();
                             }));
+                        return;
+                    }
+                    if (path.endsWith("/cancelled-stream.html")) {
+                        event.respondWith((async () => {
+                            try {
+                                const response = await event.preloadResponse;
+                                const reader = response.body.getReader();
+                                const first = await reader.read();
+                                abortPort.postMessage("First preload chunk: " + new TextDecoder().decode(first.value));
+                                const next = await reader.read();
+                                abortPort.postMessage("Second preload read done: " + next.done);
+                            } catch (error) {
+                                abortPort.postMessage("Preload stream rejected: " + error.name);
+                            }
+                            return Response.error();
+                        })());
                         return;
                     }
                     event.respondWith(event.preloadResponse.then(response =>
@@ -40,6 +58,10 @@
         const cancelled = await server.createEcho("GET", directory + "/scope/cancelled.html", {
             status: 200, headers, body: "Unexpected preload response", wait_for_unblock: unblockToken,
         });
+        const cancelledStream = new URL(await server.createEcho("GET", directory + "/scope/cancelled-stream.html", {
+            status: 200, headers, body: "firstsecond",
+        }));
+        cancelledStream.search = `?chunks=5&chunk_unblock_tokens=${streamToken}`;
         const disabled = await server.createEcho("GET", directory + "/scope/disabled.html", { status: 200, headers, body: "Unexpected network load" });
 
         const registration = await navigator.serviceWorker.register(script);
@@ -82,6 +104,22 @@
             println(await aborted);
         } finally {
             await fetch(`${server.baseURL}/unblock/${unblockToken}`);
+        }
+        const requireMessage = async (message, description) => {
+            const result = await Promise.race([message, timeout(5000).then(() => null)]);
+            if (result === null)
+                throw new Error("Timed out waiting for " + description);
+            return result;
+        };
+        try {
+            const firstChunk = nextMessage();
+            iframe.src = cancelledStream;
+            println(await requireMessage(firstChunk, "the first preload chunk"));
+            const rejected = nextMessage();
+            iframe.contentWindow.stop();
+            println(await requireMessage(rejected, "the open preload body to abort"));
+        } finally {
+            await fetch(`${server.baseURL}/unblock/${streamToken}`);
             channel.port1.close();
         }
 

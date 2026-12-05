@@ -40,6 +40,7 @@
 #include <LibWeb/ServiceWorker/ServiceWorkerGlobalScope.h>
 #include <LibWeb/ServiceWorker/ServiceWorkerRegistration.h>
 #include <LibWeb/StorageAPI/StorageKey.h>
+#include <LibWeb/Streams/ReadableStream.h>
 #include <LibWeb/WebIDL/CallbackType.h>
 #include <LibWeb/WebIDL/DOMException.h>
 
@@ -342,11 +343,21 @@ void ServiceWorkerGlobalScope::run_lifecycle_step(HTML::ServiceWorkerLifecycleSt
     }));
 }
 
-struct NavigationPreloadAbortAlgorithm final : RefCounted<NavigationPreloadAbortAlgorithm> {
-    GC_HOLDS_NO_CELL_EDGES;
+struct NavigationPreloadAbortAlgorithm final : GC::Cell {
+    GC_CELL(NavigationPreloadAbortAlgorithm, GC::Cell);
+    GC_DECLARE_ALLOCATOR(NavigationPreloadAbortAlgorithm);
 
     Optional<DOM::AbortSignal::AbortAlgorithmID> id;
+    GC::Ptr<Streams::ReadableStream> body_stream;
+
+    void visit_edges(Visitor& visitor) override
+    {
+        Base::visit_edges(visitor);
+        visitor.visit(body_stream);
+    }
 };
+
+GC_DEFINE_ALLOCATOR(NavigationPreloadAbortAlgorithm);
 
 // https://w3c.github.io/ServiceWorker/#handle-fetch
 static GC::Ref<WebIDL::Promise> start_navigation_preload(ServiceWorkerGlobalScope& scope, Fetch::Infrastructure::Request const& request, DOM::AbortSignal& signal, ByteString const& header_value)
@@ -364,9 +375,9 @@ static GC::Ref<WebIDL::Promise> start_navigation_preload(ServiceWorkerGlobalScop
     preload_request->set_service_workers_mode(Fetch::Infrastructure::Request::ServiceWorkersMode::None);
 
     auto promise = WebIDL::create_promise(realm);
-    auto abort_algorithm = adopt_ref(*new NavigationPreloadAbortAlgorithm);
+    auto abort_algorithm = realm.heap().allocate<NavigationPreloadAbortAlgorithm>();
     Fetch::Infrastructure::FetchAlgorithms::Input algorithms { Fetch::Engine::BodyIntent::DeliverStreamToConsumerAgent };
-    algorithms.process_response = GC::create_function(realm.heap(), GC::captures(promise, signal), [](auto& promise, auto& signal, GC::Ref<Fetch::Infrastructure::ResponseView> response) {
+    algorithms.process_response = GC::create_function(realm.heap(), GC::captures(promise, signal, abort_algorithm), [](auto& promise, auto& signal, auto& abort_algorithm, GC::Ref<Fetch::Infrastructure::ResponseView> response) {
         if (signal.aborted())
             return;
         auto& realm = WebIDL::promise_realm(promise);
@@ -375,18 +386,25 @@ static GC::Ref<WebIDL::Promise> start_navigation_preload(ServiceWorkerGlobalScop
             WebIDL::reject_promise(realm, promise, JS::TypeError::create(realm, "Navigation preload failed"_utf16));
             return;
         }
+        if (auto body = response->body())
+            abort_algorithm->body_stream = body->stream();
         auto response_object = Fetch::Response::create(response, Fetch::Headers::Guard::Immutable);
         WebIDL::resolve_promise(realm, promise, Bindings::wrap(Bindings::host_defined_wrapper_world(realm), realm, response_object));
     });
     algorithms.process_response_end_of_body = GC::create_function(realm.heap(), GC::captures(signal, abort_algorithm), [](auto& signal, auto& abort_algorithm, GC::Ref<Fetch::Infrastructure::ResponseView>) {
+        abort_algorithm->body_stream = nullptr;
         if (abort_algorithm->id.has_value())
             signal.remove_abort_algorithm(abort_algorithm->id.release_value());
     });
     auto controller = Fetch::Fetching::fetch(realm, *preload_request, Fetch::Infrastructure::FetchAlgorithms::create(move(algorithms)), Fetch::Fetching::UseParallelQueue::Yes);
-    abort_algorithm->id = signal.add_abort_algorithm(GC::create_function(realm.heap(), GC::captures(controller, signal, promise), [](auto& controller, auto& signal, auto& promise) {
+    abort_algorithm->id = signal.add_abort_algorithm(GC::create_function(realm.heap(), GC::captures(controller, signal, promise, abort_algorithm), [](auto& controller, auto& signal, auto& promise, auto& abort_algorithm) {
         auto& realm = WebIDL::promise_realm(promise);
-        controller->abort(realm, signal.reason());
-        WebIDL::reject_promise(realm, promise, signal.reason());
+        HTML::TemporaryExecutionContext context { realm, HTML::TemporaryExecutionContext::CallbacksEnabled::Yes };
+        auto reason = signal.reason();
+        controller->abort(realm, reason);
+        WebIDL::reject_promise(realm, promise, reason);
+        if (auto stream = exchange(abort_algorithm->body_stream, nullptr); stream && stream->is_readable())
+            stream->error(reason);
     }));
     return promise;
 }
