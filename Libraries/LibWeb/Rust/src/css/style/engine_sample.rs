@@ -40,7 +40,7 @@ impl RecordFont {
         Self {
             metrics: FfiFontMetrics {
                 font_size: font.font_size_for_lengths(),
-                x_height: drive_font_metric(first_available.x_height),
+                x_height: f64::from(first_available.x_height),
                 cap_height: drive_font_metric(first_available.cap_height),
                 zero_advance: drive_font_metric(first_available.zero_advance),
                 line_height: font.line_height_used().to_double(),
@@ -254,7 +254,7 @@ impl RetainedState {
         let own_font = match font_inputs {
             Some(font) => FfiFontMetrics {
                 font_size: font.font_size,
-                x_height: drive_font_metric(font.font_x_height),
+                x_height: f64::from(font.font_x_height),
                 cap_height: drive_font_metric(font.font_cap_height),
                 zero_advance: drive_font_metric(font.font_zero_advance),
                 line_height: CssPixels::from_raw(font.line_height_used_raw).to_double(),

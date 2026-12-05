@@ -29,7 +29,7 @@ public:
 
         // The computed font size, unrounded, so that em and rem lengths scale it exactly.
         double font_size;
-        CSSPixels x_height;
+        double x_height;
         CSSPixels cap_height;
         CSSPixels zero_advance;
         CSSPixels line_height;

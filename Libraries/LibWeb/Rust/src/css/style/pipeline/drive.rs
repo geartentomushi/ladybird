@@ -252,7 +252,7 @@ impl RetainedState {
                 viewport_height: inputs.viewport_height,
                 font_metrics: FfiFontMetrics {
                     font_size: inherited_size,
-                    x_height: drive_font_metric(resolved.x_height),
+                    x_height: f64::from(resolved.x_height),
                     cap_height: drive_font_metric(resolved.cap_height),
                     zero_advance: drive_font_metric(resolved.zero_advance),
                     line_height,
@@ -513,7 +513,7 @@ impl RetainedState {
                     (
                         FfiFontMetrics {
                             font_size: parent_font.font_size_for_lengths(),
-                            x_height: drive_font_metric(first_available.x_height),
+                            x_height: f64::from(first_available.x_height),
                             cap_height: drive_font_metric(first_available.cap_height),
                             zero_advance: drive_font_metric(first_available.zero_advance),
                             line_height: parent_font.line_height_used().to_double(),
@@ -730,7 +730,7 @@ impl RetainedState {
         }
         let own_metrics = |line_height: f64| FfiFontMetrics {
             font_size,
-            x_height: drive_font_metric(resolved.x_height),
+            x_height: f64::from(resolved.x_height),
             cap_height: drive_font_metric(resolved.cap_height),
             zero_advance: drive_font_metric(resolved.zero_advance),
             line_height,
@@ -822,9 +822,7 @@ impl RetainedState {
     }
 }
 
-/// A font's pixel metric as the drive resolves font-relative units against it: the C++ length
-/// resolution context carries the metrics as `CSSPixels`, so an `ex` resolves against the
-/// fixed-point x-height rather than the font's raw floating-point one.
+/// Cap height and zero advance are stored as `CSSPixels` in the C++ length context.
 pub(in crate::css::style) fn drive_font_metric(value: f32) -> f64 {
     crate::css::css_pixels::CssPixels::nearest_value_for_f32(value).to_double()
 }

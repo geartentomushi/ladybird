@@ -31,7 +31,7 @@ inline ComputedValuesFFI::FfiFontMetrics to_ffi_font_metrics(Length::FontMetrics
 {
     return {
         .font_size = metrics.font_size,
-        .x_height = metrics.x_height.to_double(),
+        .x_height = metrics.x_height,
         .cap_height = metrics.cap_height.to_double(),
         .zero_advance = metrics.zero_advance.to_double(),
         .line_height = metrics.line_height.to_double(),
