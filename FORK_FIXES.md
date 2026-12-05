@@ -174,6 +174,11 @@ Status tags:
 - **Why it existed**: The glyph painter turned the text around an enclosing device rectangle whose starting edge could be a pixel away from the snapped background.
 - **Fix**: Use the same device-pixel rounding for the vertical text's starting edge and its background.
 
+### [PR #172](https://github.com/geartentomushi/ladybird/pull/172) — Continue empty flex containers across columns *(Active)*
+- **Issue**: A tall empty flex box overflowed one column instead of continuing into the next.
+- **Why it existed**: Multicolumn layout treated every independent flex layout as a single unbreakable box.
+- **Fix**: Continue empty flex boxes with sliced decorations at column boundaries. Flex items and flex boxes with cloned decorations still do not fragment.
+
 ### [PR #155](https://github.com/geartentomushi/ladybird/pull/155) — Preserve fractional x-height in CSS lengths *(Active)*
 - **Issue**: Shapes sized or positioned in `ex` units could be slightly too small or offset.
 - **Why it existed**: Ladybird rounded the font's x-height to a layout pixel increment before multiplying it by the CSS length, which magnified small rounding errors.

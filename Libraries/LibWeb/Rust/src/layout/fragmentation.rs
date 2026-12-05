@@ -184,6 +184,9 @@ pub(crate) enum BlockResume {
     },
     InsideChild(Rc<BlockBreakToken>),
     AfterChildren,
+    InEmptyFlexContainer {
+        remaining_block_size: CssPixels,
+    },
     AtLine {
         position: LinePosition,
         child: Option<Rc<BlockBreakToken>>,
@@ -216,7 +219,7 @@ impl BlockResume {
         match self {
             BlockResume::BeforeChild { child, .. } => Some(*child),
             BlockResume::InsideChild(token) => Some(token.node),
-            BlockResume::AfterChildren | BlockResume::AtLine { .. } => None,
+            BlockResume::AfterChildren | BlockResume::InEmptyFlexContainer { .. } | BlockResume::AtLine { .. } => None,
         }
     }
 }
@@ -227,7 +230,7 @@ impl BlockBreakToken {
             BlockResume::BeforeChild { after_forced_break, .. } => *after_forced_break,
             BlockResume::InsideChild(token) => token.follows_forced_break(),
             BlockResume::AtLine { child, .. } => child.as_ref().is_some_and(|token| token.follows_forced_break()),
-            BlockResume::AfterChildren => false,
+            BlockResume::AfterChildren | BlockResume::InEmptyFlexContainer { .. } => false,
         }
     }
 }
