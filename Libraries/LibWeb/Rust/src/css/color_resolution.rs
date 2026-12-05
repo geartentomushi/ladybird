@@ -2078,7 +2078,7 @@ fn resolve_palette_color(value: &StyleValueData, leaves: &mut impl Iterator<Item
             color_type: color_conversion::SRGB,
             components: [color.r, color.g, color.b, color.a].map(|channel| f32::from(channel) / 255.0),
             missing: [false; 4],
-            has_native_components: false,
+            has_native_components: true,
         });
     };
     let default_method = StyleValueData::ColorInterpolationMethod {
@@ -2514,6 +2514,27 @@ mod tests {
         // A 50/50 sRGB mix of black and white; 127.5 rounds half-to-even to 128 through the
         // sRGB construction arm.
         assert_eq!(to_color(&mix, &EMPTY_INPUT), Some(rgb(128, 128, 128)));
+    }
+
+    #[test]
+    fn palette_mix_keeps_transparent_entry_hue() {
+        use crate::css::css_tokenizer::TokenizerInput;
+        use crate::css::parser::value_parser::{ParseContext, ParseOutcome, parse_css_value_from_source};
+        use crate::css::property_metadata::property_id;
+
+        let ParseOutcome::Parsed(mix) = parse_css_value_from_source(
+            &ParseContext::default(),
+            property_id::FONT_PALETTE,
+            TokenizerInput::Latin1(b"palette-mix(in hsl, light, dark)"),
+        ) else {
+            panic!("expected a palette mix");
+        };
+        let mixed = resolve_palette_color(&mix, &mut [0x00ff_0000, 0xff00_00ff].into_iter()).unwrap();
+        // Transparent red and opaque blue take the shorter arc to magenta.
+        assert_eq!(
+            from_converted(mixed.color_type, mixed.components),
+            Rgba::from_packed(0x80ff_00ff)
+        );
     }
 
     #[test]
