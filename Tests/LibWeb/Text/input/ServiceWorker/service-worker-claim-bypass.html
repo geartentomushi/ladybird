@@ -1,0 +1,40 @@
+<!doctype html>
+<script src="../include.js"></script>
+<script>
+    asyncTest(async () => {
+        const server = httpTestServer();
+        const scope = `/service-worker-claim-bypass-${uniqueID()}/`;
+        const workerURL = await server.createEcho("GET", `${scope}worker.js`, {
+            status: 200, headers: { "Content-Type": "text/javascript" },
+            body: `
+                self.addEventListener("message", event => event.waitUntil(
+                    self.clients.claim().then(() => event.source.postMessage("claimed"))
+                ));
+            `,
+        });
+        const pageURL = await server.createEcho("GET", `${scope}page.html`, {
+            status: 200, headers: { "Content-Type": "text/html", "Cache-Control": "no-store" },
+            body: `<!doctype html><script>
+                onload = async () => {
+                    const registration = await navigator.serviceWorker.getRegistration();
+                    const key = "claim-bypass:" + location.pathname;
+                    if (sessionStorage.getItem(key) === null) {
+                        sessionStorage.setItem(key, "yes");
+                        internals.reloadBypassingCacheThroughUIProcess();
+                        return;
+                    }
+                    sessionStorage.removeItem(key);
+                    const message = new Promise(resolve => navigator.serviceWorker.onmessage = resolve);
+                    registration.active.postMessage("claim");
+                    await message;
+                    const controller = navigator.serviceWorker.controller;
+                    await registration.unregister();
+                    internals.signalTestIsDone("controller after claim on bypassed navigation: " + controller + "\\n");
+                };
+            <\/script>`,
+        });
+        const registration = await navigator.serviceWorker.register(workerURL);
+        await waitForCondition(() => registration.active?.state === "activated");
+        location.href = pageURL;
+    });
+</script>

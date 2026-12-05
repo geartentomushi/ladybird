@@ -9,7 +9,7 @@ interface ServiceWorkerContainer : EventTarget {
     [NewObject, CreatesPromise] Promise<(ServiceWorkerRegistration or undefined)> getRegistration(optional USVString clientURL = "");
     [NewObject, CreatesPromise] Promise<FrozenArray<ServiceWorkerRegistration>> getRegistrations();
 
-    [FIXME] undefined startMessages();
+    undefined startMessages();
 
     // events
     attribute EventHandler oncontrollerchange;

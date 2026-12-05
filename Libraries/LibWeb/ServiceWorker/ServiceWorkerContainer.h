@@ -17,10 +17,10 @@
 #include <LibWeb/TrustedTypes/TrustedScriptURL.h>
 #include <LibWeb/WebIDL/ExceptionOr.h>
 #include <LibWeb/WebIDL/Promise.h>
+#include <LibWebCommon/HTML/SerializationRecords.h>
 
 #define ENUMERATE_SERVICE_WORKER_CONTAINER_EVENT_HANDLERS(E)  \
     E(oncontrollerchange, HTML::EventNames::controllerchange) \
-    E(onmessage, HTML::EventNames::message)                   \
     E(onmessageerror, HTML::EventNames::messageerror)
 
 namespace Web::ServiceWorker {
@@ -40,8 +40,13 @@ public:
     void register_(JS::Realm&, TrustedTypes::TrustedScriptURLOrString script_url, RegistrationOptions const&, GC::Ref<WebIDL::Promise>);
 
     static void resolve_ready_promises_after_activation();
+    static void change_controller(HTML::EnvironmentSettingsObject&, Registration&, ServiceWorkerRecord&);
     void get_registration(JS::Realm&, Utf16String const& client_url, GC::Ref<WebIDL::Promise>);
     void get_registrations(JS::Realm&, GC::Ref<WebIDL::Promise>);
+    void start_messages();
+    void enqueue_message(ServiceWorkerRecord&, URL::Origin const&, HTML::SerializedTransferRecord);
+    void set_onmessage(WebIDL::CallbackType*);
+    WebIDL::CallbackType* onmessage();
 
     void start_ready_promise_steps(GC::Ref<WebIDL::Promise>);
     HTML::EnvironmentSettingsObject& service_worker_client() { return m_service_worker_client; }
@@ -63,6 +68,8 @@ private:
         WorkerType, ServiceWorkerUpdateViaCache);
 
     GC::Ref<HTML::EnvironmentSettingsObject> m_service_worker_client;
+    Vector<GC::Ref<GC::Function<void()>>> m_pending_messages;
+    bool m_message_queue_enabled { false };
 };
 
 // For an agent that goes away, whose weak references the cache would keep beyond the end of its heap.

@@ -515,12 +515,18 @@ WebIDL::ExceptionOr<GC::Ref<Document>> Document::create_and_initialize(Type type
     //    and browsingContext's active document's origin is same origin-domain with navigationParams's origin,
     //    then set window to browsingContext's active window.
     VERIFY(browsing_context->active_document());
+    bool const may_be_controlled = !navigation_params.request || navigation_params.request->service_workers_mode() != Fetch::Infrastructure::Request::ServiceWorkersMode::None;
     if (browsing_context->active_document()->is_initial_about_blank()
         && browsing_context->active_document()->origin().is_same_origin_domain(navigation_params.origin)) {
         window = browsing_context->active_window();
-        // INTEROP: Use the loaded document's creation URL for service worker scope matching.
-        if (creation_url->scheme().is_one_of("http"sv, "https"sv))
-            HTML::relevant_settings_object(*window).creation_url = *creation_url;
+        auto& settings = HTML::relevant_settings_object(*window);
+        if (auto reserved_environment = navigation_params.reserved_environment) {
+            WebLocks::migrate_client_id(settings, reserved_environment->id);
+            settings.id = exchange(reserved_environment->id, {});
+        }
+        if (creation_url.has_value())
+            settings.creation_url = *creation_url;
+        settings.execution_ready = false;
     }
     // 7. Otherwise:
     else {
@@ -571,7 +577,7 @@ WebIDL::ExceptionOr<GC::Ref<Document>> Document::create_and_initialize(Type type
             agent_cluster_id,
             agent_cluster_cross_origin_isolation_mode,
             navigation_params.environment_id,
-            !navigation_params.request || navigation_params.request->service_workers_mode() != Fetch::Infrastructure::Request::ServiceWorkersMode::None);
+            may_be_controlled);
     }
 
     // NB: The UI process selects the window's agent even when an initial about:blank Window is reused.
@@ -619,6 +625,7 @@ WebIDL::ExceptionOr<GC::Ref<Document>> Document::create_and_initialize(Type type
     //    allow declarative shadow roots: true
     //    custom element registry: A new CustomElementRegistry object.
     auto document = HTML::HTMLDocument::create(browsing_context->page(), *window);
+    document->m_may_be_controlled_by_service_worker = may_be_controlled;
     document->set_window(*window);
     document->set_document_type(type);
     document->m_content_type = move(content_type);
@@ -6507,7 +6514,10 @@ void Document::destroy()
     }
 
     // 8. Remove document from the owner set of each WorkerGlobalScope object whose set contains document.
-    HTML::relevant_settings_object(*this).release_owned_worker_agents();
+    auto& settings = HTML::relevant_settings_object(*this);
+    if (auto window = this->window(); window && &window->associated_document() == this && !m_window_is_taken_over_after_unload)
+        settings.discard_environment();
+    settings.release_owned_worker_agents();
 
     // FIXME: 9. For each workletGlobalScope in document's worklet global scopes, terminate workletGlobalScope.
 
@@ -7532,7 +7542,10 @@ void Document::make_active()
     }
 
     // 4. Set window's relevant settings object's execution ready flag.
-    HTML::relevant_settings_object(window).execution_ready = true;
+    auto& settings = HTML::relevant_settings_object(window);
+    if (!settings.execution_ready && m_may_be_controlled_by_service_worker)
+        settings.initialize_service_worker_controller();
+    settings.execution_ready = true;
 
     if (m_needs_to_call_page_did_load) {
         navigable()->page().client().page_did_finish_loading(navigable()->id(), id());

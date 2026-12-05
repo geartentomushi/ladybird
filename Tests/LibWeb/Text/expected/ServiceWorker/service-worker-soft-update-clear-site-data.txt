@@ -1,0 +1,4 @@
+navigation received the original controller: true
+clear removed the controller: true
+same-scope registration completed: true
+cleared registration stayed empty: true

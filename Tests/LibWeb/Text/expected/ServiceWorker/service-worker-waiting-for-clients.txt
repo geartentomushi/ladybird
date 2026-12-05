@@ -1,0 +1,7 @@
+original worker controls page: true
+replacement stays waiting: true
+original controller stays: true
+skipWaiting switches controller: true
+skipWaiting during install switches controller: true
+third worker waits: true
+last client leaving activates replacement: true

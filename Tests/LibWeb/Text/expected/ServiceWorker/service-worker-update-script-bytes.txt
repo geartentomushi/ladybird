@@ -1,0 +1,16 @@
+classic: initial reply 1
+classic: identical bytes kept worker true
+classic: updated reply 2
+module: initial reply 1
+module: identical bytes kept worker true
+module: updated reply 2
+classic import: initial reply 1
+classic import: identical bytes kept worker true
+classic import: updated reply 2
+classic import CSP: initial reply 1
+classic import CSP: identical bytes kept worker true
+classic import update: no referrer
+classic import CSP: updated reply NetworkError
+classic import COEP: initial reply 1
+classic import COEP: identical bytes kept worker true
+classic import COEP: updated reply NetworkError

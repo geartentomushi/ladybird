@@ -4,6 +4,8 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
+use core::cell::RefCell;
+
 use ak::Utf16String;
 use libjs_rust::api::{EmbedderCell, EmbedderClass, EmbedderValue, Gc, Realm, Trace, Value, Vm};
 
@@ -47,7 +49,7 @@ pub(crate) struct LockData {
     #[gc(untraced)]
     pub(crate) id: EntryId,
     #[gc(untraced)]
-    pub(crate) client_id: Utf16String,
+    pub(crate) client_id: RefCell<Utf16String>,
     #[gc(untraced)]
     pub(crate) manager_key: LockManagerKey,
     /// The realm of the LockManager object that the lock's request came from.

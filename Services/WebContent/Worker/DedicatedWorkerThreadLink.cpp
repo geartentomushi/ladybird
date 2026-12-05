@@ -7,6 +7,7 @@
 #include <LibCore/EventLoop.h>
 #include <LibWeb/HTML/Scripting/ScriptAbortHandle.h>
 #include <LibWeb/HTML/WorkerAgentParent.h>
+#include <LibWeb/ServiceWorker/Client.h>
 #include <LibWeb/ServiceWorker/FetchEventAbortSignal.h>
 #include <LibWeb/WebLocks/AbstractOperations.h>
 #include <WebContent/Worker/ConnectionFromClient.h>
@@ -163,6 +164,70 @@ void DedicatedWorkerThreadLink::run_service_worker_lifecycle_step(Web::HTML::Ser
 {
     post_to_worker([step, request_id](ConnectionFromClient& connection) {
         connection.run_service_worker_lifecycle_step(step, request_id);
+    });
+}
+
+void DedicatedWorkerThreadLink::query_service_worker_clients(u64 request_id, Optional<Utf16String> id, Web::Bindings::ClientType type, bool include_uncontrolled)
+{
+    post_to_owner([link = NonnullRefPtr { *this }, request_id, id = move(id), type, include_uncontrolled] {
+        bool insecure_client = false;
+        auto clients = Web::HTML::WorkerAgentParent::query_service_worker_clients(link->owner_token(), id, type, include_uncontrolled, insecure_client);
+        link->post_to_worker([request_id, clients = move(clients), insecure_client](ConnectionFromClient& connection) mutable {
+            connection.did_query_service_worker_clients(request_id, move(clients), insecure_client);
+        });
+    });
+}
+
+void DedicatedWorkerThreadLink::claim_service_worker_clients(u64 request_id)
+{
+    post_to_owner([link = NonnullRefPtr { *this }, request_id] {
+        Web::HTML::WorkerAgentParent::claim_service_worker_clients(link->owner_token());
+        link->post_to_worker([request_id](ConnectionFromClient& connection) {
+            connection.did_query_service_worker_clients(request_id, {}, false);
+        });
+    });
+}
+
+void DedicatedWorkerThreadLink::request_service_worker_skip_waiting(u64 request_id)
+{
+    post_to_owner([link = NonnullRefPtr { *this }, request_id] {
+        Web::HTML::WorkerAgentParent::request_service_worker_skip_waiting(link->owner_token());
+        link->post_to_worker([request_id](ConnectionFromClient& connection) {
+            connection.did_query_service_worker_clients(request_id, {}, false);
+        });
+    });
+}
+
+void DedicatedWorkerThreadLink::store_service_worker_script_resource(Web::HTML::ServiceWorkerScriptResource resource)
+{
+    resource.request_url.set_blob_url_entry({});
+    for (auto& url : resource.response_urls)
+        url.set_blob_url_entry({});
+    post_to_owner([owner_token = m_owner_token, resource = move(resource)] mutable {
+        Web::HTML::WorkerAgentParent::store_service_worker_script_resource(owner_token, move(resource));
+    });
+}
+
+void DedicatedWorkerThreadLink::service_worker_message_finished()
+{
+    post_to_owner([owner_token = m_owner_token] {
+        Web::HTML::WorkerAgentParent::service_worker_message_finished(owner_token);
+    });
+}
+
+void DedicatedWorkerThreadLink::post_message_to_service_worker_client(Web::HTML::EnvironmentId id, Web::HTML::SerializedTransferRecord message)
+{
+    message.serialized.same_agent_side_table = nullptr;
+    post_to_owner([owner_token = m_owner_token, id = move(id), message = move(message)] mutable {
+        Web::HTML::WorkerAgentParent::post_message_to_service_worker_client(owner_token, id, move(message));
+    });
+}
+
+void DedicatedWorkerThreadLink::post_message_to_service_worker(Optional<Web::ServiceWorker::ClientSnapshot> source, URL::Origin origin, Web::HTML::SerializedTransferRecord message)
+{
+    message.serialized.same_agent_side_table = nullptr;
+    post_to_worker([source = move(source), origin = move(origin), message = move(message)](ConnectionFromClient& connection) mutable {
+        connection.post_message_to_service_worker(move(source), move(origin), move(message));
     });
 }
 

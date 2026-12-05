@@ -15,6 +15,7 @@
 #include <LibWeb/Forward.h>
 #include <LibWeb/HTML/Scripting/ScriptAbortHandle.h>
 #include <LibWeb/Loader/FileRequest.h>
+#include <LibWeb/ServiceWorker/Client.h>
 #include <LibWeb/WebRTC/RTCRtpScriptTransformer.h>
 #include <LibWebCommon/Forward.h>
 #include <LibWebCommon/HTML/BroadcastChannelMessage.h>
@@ -68,6 +69,8 @@ public:
 
     void run_service_worker_lifecycle_step(Web::HTML::ServiceWorkerLifecycleStep, u64 request_id);
     void dispatch_service_worker_fetch_event(NonnullRefPtr<Web::Fetch::Infrastructure::Request>, String client_id, String resulting_client_id, NonnullRefPtr<Web::ServiceWorker::FetchEventAbortSignal>, u64 request_id);
+    void did_query_service_worker_clients(u64 request_id, Vector<Web::ServiceWorker::ClientSnapshot>, bool insecure_client);
+    void post_message_to_service_worker(Optional<Web::ServiceWorker::ClientSnapshot>, URL::Origin, Web::HTML::SerializedTransferRecord);
 
     void rtc_transform_init(u64 transform_id, Web::HTML::SerializedTransferRecord options_record);
     void rtc_transform_teardown(u64 transform_id);
@@ -112,6 +115,12 @@ private:
     Vector<Web::HTML::ServiceWorkerLifecycleStep> m_pending_service_worker_lifecycle_steps;
     Vector<u64> m_pending_service_worker_lifecycle_step_ids;
     Vector<Function<void()>> m_pending_service_worker_fetch_events;
+    struct PendingServiceWorkerMessage {
+        Optional<Web::ServiceWorker::ClientSnapshot> source;
+        URL::Origin origin;
+        Web::HTML::SerializedTransferRecord message;
+    };
+    Vector<PendingServiceWorkerMessage> m_pending_service_worker_messages;
 
     void run_transform_init(u64 transform_id, Web::HTML::SerializedTransferRecord options_record);
     void begin_closing();

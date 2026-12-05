@@ -4,18 +4,24 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
+#include <LibFetch/Fetch/Infrastructure/HTTP/MIME.h>
 #include <LibGC/Heap.h>
-#include <LibJS/Runtime/NativeFunction.h>
+#include <LibJS/Runtime/Array.h>
+#include <LibWeb/Bindings/WrapperWorld.h>
 #include <LibWeb/CookieStore/CookieStore.h>
 #include <LibWeb/DOM/AbortSignal.h>
 #include <LibWeb/DOM/EventTarget.h>
-#include <LibWeb/DOM/IDLEventListener.h>
+#include <LibWeb/Fetch/Fetching/Fetching.h>
 #include <LibWeb/Fetch/Headers.h>
+#include <LibWeb/Fetch/Infrastructure/FetchAlgorithms.h>
+#include <LibWeb/Fetch/Infrastructure/HTTP/ResponseView.h>
 #include <LibWeb/Fetch/Request.h>
 #include <LibWeb/HTML/EventLoop/EventLoop.h>
 #include <LibWeb/HTML/EventNames.h>
+#include <LibWeb/HTML/MessagePort.h>
 #include <LibWeb/HTML/Scripting/Environments.h>
 #include <LibWeb/HTML/Scripting/TemporaryExecutionContext.h>
+#include <LibWeb/HTML/StructuredSerialize.h>
 #include <LibWeb/HighResolutionTime/TimeOrigin.h>
 #include <LibWeb/Page/Page.h>
 #include <LibWeb/ServiceWorker/Clients.h>
@@ -30,6 +36,7 @@
 #include <LibWeb/ServiceWorker/ServiceWorkerRegistration.h>
 #include <LibWeb/StorageAPI/StorageKey.h>
 #include <LibWeb/WebIDL/CallbackType.h>
+#include <LibWeb/WebIDL/DOMException.h>
 
 namespace Web::ServiceWorker {
 
@@ -47,8 +54,9 @@ void ServiceWorkerGlobalScope::visit_edges(Cell::Visitor& visitor)
     Base::visit_edges(visitor);
 
     visitor.visit(m_cookie_store);
-    visitor.visit(m_message_event_relay);
     visitor.visit(m_clients);
+    for (auto& query : m_pending_client_queries)
+        visitor.visit(query.value.promise);
 }
 
 // https://w3c.github.io/ServiceWorker/#dom-serviceworkerglobalscope-oninstall
@@ -129,9 +137,14 @@ GC::Ref<WebIDL::Promise> ServiceWorkerGlobalScope::skip_waiting()
     //     2. Invoke Try Activate with service worker's containing service worker registration.
     //     3. Resolve promise with undefined.
     // 3. Return promise.
-    // NB: The registration activates a worker as soon as it is installed, since no client is ever controlled by its
-    //     active worker yet. So there's never a waiting worker for the skip waiting flag to promote.
-    return WebIDL::create_resolved_promise(realm(), JS::js_undefined());
+    auto promise = WebIDL::create_promise(realm());
+    auto request_id = m_next_client_query_id++;
+    m_pending_client_queries.set(request_id, PendingClientQuery { promise, ClientRequest::Void });
+    if (m_thread_link)
+        m_thread_link->request_service_worker_skip_waiting(request_id);
+    else
+        did_query_clients(request_id, {}, false);
+    return promise;
 }
 
 // https://w3c.github.io/ServiceWorker/#dom-serviceworkerglobalscope-clients
@@ -166,8 +179,12 @@ GC::Ref<ServiceWorker> ServiceWorkerGlobalScope::service_worker()
     return HTML::relevant_settings_object(*this).get_service_worker_object(m_service_worker.ptr());
 }
 
-void ServiceWorkerGlobalScope::set_up_service_worker(HTML::ServiceWorkerRegistrationSnapshot const& registration)
+void ServiceWorkerGlobalScope::set_up_service_worker(HTML::ServiceWorkerRegistrationSnapshot const& registration, RefPtr<HTML::DedicatedWorkerThreadLink> thread_link)
 {
+    m_thread_link = move(thread_link);
+    m_script_resources = registration.script_resources;
+    m_restarting = registration.initially_active;
+    m_force_bypass_cache = registration.force_bypass_cache;
     auto storage_key = StorageAPI::obtain_a_storage_key(HTML::relevant_settings_object(*this));
     VERIFY(storage_key.has_value());
     m_registration = Registration::set(storage_key.release_value(), registration.scope_url, registration.update_via_cache);
@@ -175,6 +192,60 @@ void ServiceWorkerGlobalScope::set_up_service_worker(HTML::ServiceWorkerRegistra
     m_service_worker = adopt_ref(*new ServiceWorkerRecord);
     m_service_worker->script_url = url();
     m_service_worker->worker_type = type();
+    if (registration.initially_active) {
+        m_service_worker->state = ServiceWorkerState::Activated;
+        m_registration->set_active_worker(m_service_worker);
+    }
+}
+
+// https://w3c.github.io/ServiceWorker/#importscripts
+void ServiceWorkerGlobalScope::fetch_script(NonnullRefPtr<Fetch::Infrastructure::Request> request, HTML::ProcessCustomFetchResponse on_response, bool allow_install_time_fetch)
+{
+    auto& realm = this->realm();
+    for (auto const& resource : m_script_resources) {
+        if (resource.request_url != request->url())
+            continue;
+        auto response = Fetch::Infrastructure::Response::create();
+        response->set_url_list(resource.response_urls);
+        response->set_header_list(HTTP::HeaderList::create(resource.headers));
+        if (resource.opaque)
+            response = Fetch::Infrastructure::OpaqueFilteredResponse::create(move(response));
+        on_response->function()(Fetch::Infrastructure::ResponseView::create(response, nullptr),
+            Core::ImmutableBytes::adopt(resource.body));
+        return;
+    }
+    if (m_restarting || !allow_install_time_fetch || type() == WorkerType::Module
+        || (m_service_worker->state != ServiceWorkerState::Parsed && m_service_worker->state != ServiceWorkerState::Installing)) {
+        on_response->function()(Fetch::Infrastructure::ResponseView::network_error("Installed service worker script resource is missing"_string), Empty {});
+        return;
+    }
+
+    request->set_service_workers_mode(Fetch::Infrastructure::Request::ServiceWorkersMode::None);
+    request->set_bypass_http_memory_cache();
+    if (m_registration->update_via_cache() == Bindings::ServiceWorkerUpdateViaCache::None || m_force_bypass_cache || m_registration->is_stale())
+        request->set_cache_mode(HTTP::CacheMode::NoCache);
+    Fetch::Infrastructure::FetchAlgorithms::Input algorithms { Fetch::Engine::BodyIntent::ConsumeForCallback };
+    algorithms.process_response_consume_body = GC::create_function(heap(), GC::captures(*this, request->url(), on_response), [](auto& scope, auto& request_url, auto& on_response, GC::Ref<Fetch::Infrastructure::ResponseView> response, Fetch::Infrastructure::FetchAlgorithms::BodyBytes body) {
+        auto unfiltered = response->unsafe_response();
+        auto mime_type = Fetch::Infrastructure::extract_mime_type(unfiltered->header_list());
+        auto* bytes = body.template get_pointer<Core::ImmutableBytes>();
+        if (!bytes || !Fetch::Infrastructure::is_ok_status(unfiltered->status()) || !mime_type.has_value() || !mime_type->is_javascript()) {
+            on_response->function()(Fetch::Infrastructure::ResponseView::network_error("Invalid service worker import response"_string), Empty {});
+            return;
+        }
+        HTML::ServiceWorkerScriptResource resource {
+            .request_url = request_url,
+            .response_urls = unfiltered->url_list(),
+            .headers = unfiltered->header_list()->headers(),
+            .body = MUST(ByteBuffer::copy(bytes->bytes())),
+            .opaque = response->is_cors_cross_origin(),
+        };
+        scope.m_script_resources.append(resource);
+        if (scope.m_thread_link)
+            scope.m_thread_link->store_service_worker_script_resource(move(resource));
+        on_response->function()(response, move(body));
+    });
+    Fetch::Fetching::fetch(realm, request, Fetch::Infrastructure::FetchAlgorithms::create(move(algorithms)));
 }
 
 // https://w3c.github.io/ServiceWorker/#installation-algorithm
@@ -295,45 +366,104 @@ void ServiceWorkerGlobalScope::dispatch_fetch_event(NonnullRefPtr<Fetch::Infrast
     }));
 }
 
-// https://w3c.github.io/ServiceWorker/#dom-serviceworker-postmessage-message-options (step 6)
-GC::Ref<DOM::EventTarget> ServiceWorkerGlobalScope::message_event_relay()
+void ServiceWorkerGlobalScope::query_clients(Optional<Utf16String> id, Bindings::ClientType type, bool include_uncontrolled, GC::Ref<WebIDL::Promise> promise)
 {
-    if (m_message_event_relay)
-        return *m_message_event_relay;
+    auto request_id = m_next_client_query_id++;
+    m_pending_client_queries.set(request_id, PendingClientQuery { promise, id.has_value() ? ClientRequest::Get : ClientRequest::MatchAll });
+    if (m_thread_link)
+        m_thread_link->query_service_worker_clients(request_id, move(id), type, include_uncontrolled);
+    else
+        did_query_clients(request_id, {}, false);
+}
 
-    // NB: The inside port fires MessageEvents. The service worker fires functional events named message and
-    //     messageerror using ExtendableMessageEvent instead, so the relay fires one for each MessageEvent it receives.
-    auto& realm = this->realm();
-    m_message_event_relay = DOM::EventTarget::create();
-    for (auto const& event_name : { HTML::EventNames::message, HTML::EventNames::messageerror }) {
-        auto listener_function = JS::NativeFunction::create(
-            realm, GC::create_function(GC::Heap::the(), GC::captures(*this, event_name), [](ServiceWorkerGlobalScope& self, Utf16FlyString& event_name, JS::VM& vm) -> JS::ThrowCompletionOr<JS::Value> {
-                auto& message_event = vm.argument(0).as_object();
+GC::Ref<WebIDL::Promise> ServiceWorkerGlobalScope::claim_clients()
+{
+    auto promise = WebIDL::create_promise(realm());
+    auto request_id = m_next_client_query_id++;
+    m_pending_client_queries.set(request_id, PendingClientQuery { promise, ClientRequest::Void });
+    if (m_thread_link)
+        m_thread_link->claim_service_worker_clients(request_id);
+    else
+        did_query_clients(request_id, {}, false);
+    return promise;
+}
 
-                // 1. Let e be the result of creating an event named message, using ExtendableMessageEvent.
-                // 2. Initialize e's data, origin, source and ports from the message.
-                // FIXME: Make the source a Client, and the origin the origin of the client that posted the message.
-                ExtendableMessageEvent::Init init;
-                init.data = TRY(message_event.get(JS::PropertyKey { "data"_utf16_fly_string }));
-                init.origin = HTML::relevant_settings_object(self).origin().serialize();
-                init.source = TRY(message_event.get(JS::PropertyKey { "source"_utf16_fly_string }));
-                init.ports = TRY(message_event.get(JS::PropertyKey { "ports"_utf16_fly_string }));
-                auto event = ExtendableMessageEvent::create(self.realm(), event_name, init);
-                event->set_is_trusted(true);
+void ServiceWorkerGlobalScope::did_query_clients(u64 request_id, Vector<ClientSnapshot> clients, bool insecure_client)
+{
+    auto query = m_pending_client_queries.take(request_id);
+    if (!query.has_value())
+        return;
 
-                // 3. Dispatch e at the service worker's global object.
-                // NB: This runs inside a listener of the relay. Dispatch in a task of its own, so that microtasks run
-                //     after each listener of e while e is still being dispatched.
-                HTML::queue_global_task(HTML::Task::Source::PostedMessage, self.realm().global_object(), GC::create_function(GC::Heap::the(), GC::captures(self, event), [](ServiceWorkerGlobalScope& self, GC::Ref<ExtendableMessageEvent>& event) {
-                    self.dispatch_event(event);
-                }));
-                return JS::js_undefined();
-            }),
-            0, Utf16FlyString {}, &realm);
-        auto callback = GC::Heap::the().allocate<WebIDL::CallbackType>(*listener_function, realm);
-        m_message_event_relay->add_event_listener(event_name, DOM::IDLEventListener::create(*callback), {});
+    auto& realm = WebIDL::promise_realm(query->promise);
+    HTML::TemporaryExecutionContext context { realm };
+    if (query->request == ClientRequest::Void) {
+        WebIDL::resolve_promise(query->promise, JS::js_undefined());
+        return;
     }
-    return *m_message_event_relay;
+    if (insecure_client) {
+        WebIDL::reject_promise(query->promise, WebIDL::SecurityError::create(realm, "The client is not a secure context"_utf16));
+        return;
+    }
+
+    GC::RootVector<JS::Value> values;
+    auto& world = Bindings::host_defined_wrapper_world(realm);
+    for (auto& client : clients)
+        values.append(Bindings::wrap(world, realm, Client::create(*this, move(client))));
+    if (query->request == ClientRequest::Get) {
+        WebIDL::resolve_promise(query->promise, values.is_empty() ? JS::js_undefined() : values.first());
+        return;
+    }
+    auto array = JS::Array::create_from(realm, values);
+    MUST(array->set_integrity_level(JS::Object::IntegrityLevel::Frozen));
+    WebIDL::resolve_promise(query->promise, array);
+}
+
+void ServiceWorkerGlobalScope::post_message_to_client(HTML::EnvironmentId const& id, HTML::SerializedTransferRecord message)
+{
+    if (m_thread_link)
+        m_thread_link->post_message_to_service_worker_client(id, move(message));
+}
+
+// https://w3c.github.io/ServiceWorker/#dom-serviceworker-postmessage-message-options (step 6)
+void ServiceWorkerGlobalScope::receive_client_message(Optional<ClientSnapshot> source, URL::Origin origin, HTML::SerializedTransferRecord message)
+{
+    auto& realm = this->realm();
+    HTML::TemporaryExecutionContext context { realm };
+    ExtendableMessageEvent::Init init;
+    init.origin = origin.serialize();
+    GC::RootVector<JS::Value> event_values;
+    auto& world = Bindings::host_defined_wrapper_world(realm);
+    if (source.has_value()) {
+        init.source = Bindings::wrap(world, realm, Client::create(*this, source.release_value()));
+        event_values.append(init.source);
+    }
+
+    auto deserialized = HTML::structured_deserialize_with_transfer(message, realm);
+    auto const& type = deserialized.is_exception() ? HTML::EventNames::messageerror : HTML::EventNames::message;
+    GC::RootVector<JS::Value> ports;
+    if (!deserialized.is_exception()) {
+        auto result = deserialized.release_value();
+        init.data = result.deserialized;
+        event_values.append(init.data);
+        for (auto const& item : result.transferred_values) {
+            if (Bindings::impl_from<HTML::MessagePort>(item.ptr()))
+                ports.append(item.ptr());
+        }
+    }
+    auto port_array = JS::Array::create_from(realm, ports);
+    MUST(port_array->set_integrity_level(JS::Object::IntegrityLevel::Frozen));
+    init.ports = port_array;
+    event_values.append(init.ports);
+    auto event = ExtendableMessageEvent::create(realm, type, init);
+    event->set_is_trusted(true);
+    HTML::queue_global_task(HTML::Task::Source::DOMManipulation, realm.global_object(), GC::create_function(GC::Heap::the(), GC::captures(*this, event), [](ServiceWorkerGlobalScope& scope, GC::Ref<ExtendableMessageEvent>& event) {
+        scope.dispatch_event(event);
+        if (scope.m_thread_link) {
+            event->wait_for_extend_lifetime_promises(scope.realm(), GC::create_function(scope.heap(), GC::captures(scope), [](ServiceWorkerGlobalScope& scope, bool) {
+                scope.m_thread_link->service_worker_message_finished();
+            }));
+        }
+    }));
 }
 
 }

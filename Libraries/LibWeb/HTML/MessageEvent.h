@@ -24,6 +24,7 @@ struct MessageEventInit {
     JS::Value data { JS::js_null() };
     GC::RootVector<GC::Ref<MessagePort>> ports {};
     GC::Ptr<MessagePort> source;
+    GC::Ptr<ServiceWorker::ServiceWorker> service_worker_source {};
 };
 
 // The Event of a new trusted MessageEvent in the realm, for the implementation to fire. Its origin is the origin if

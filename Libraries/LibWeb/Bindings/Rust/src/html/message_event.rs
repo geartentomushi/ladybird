@@ -30,6 +30,7 @@ use crate::html::message_port::MessagePort;
 pub(crate) enum MessageEventSource {
     WindowProxy(CppInterface),
     MessagePort(Ref<MessagePort>),
+    ServiceWorker(CppInterface),
 }
 
 /// The dictionary MessageEventInit of HTML/MessageEvent.idl, whose members the bindings convert.

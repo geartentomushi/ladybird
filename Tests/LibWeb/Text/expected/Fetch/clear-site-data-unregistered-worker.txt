@@ -1,0 +1,19 @@
+event-only worker message: holding
+event-only worker unregistered: true
+distinct registrations share scope: true
+second event-only worker message: holding
+second event-only worker unregistered: true
+event-only worker before clearing: activated
+second event-only worker before clearing: activated
+event-only worker after clearing: redundant
+second event-only worker after clearing: redundant
+replacement before clearing: installed
+unregistered: true
+controller retained: true
+fetch before clearing: worker
+message event: holding
+controller after clearing: null
+fetch after clearing: network
+controller changes: 1
+worker state: redundant
+replacement after clearing: redundant

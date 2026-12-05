@@ -14,6 +14,12 @@
 #include <LibWeb/HTML/DedicatedWorkerThreadLink.h>
 #include <LibWebCommon/HTML/WorkerAgentTypes.h>
 
+namespace Web::ServiceWorker {
+
+class Registration;
+
+}
+
 namespace Web::HTML {
 
 using WorkerOptions = Bindings::WorkerOptions;
@@ -36,12 +42,20 @@ public:
     static WEB_API void did_worker_agent_die(WorkerAgentOwnerToken);
     static WEB_API void did_finish_service_worker_lifecycle_step(WorkerAgentOwnerToken, u64 request_id, bool succeeded);
     static WEB_API void did_finish_service_worker_fetch_event(WorkerAgentOwnerToken, u64 request_id, RefPtr<Fetch::Infrastructure::Response>);
+    static WEB_API Vector<ServiceWorker::ClientSnapshot> query_service_worker_clients(WorkerAgentOwnerToken, Optional<Utf16String> const&, Bindings::ClientType, bool include_uncontrolled, bool& insecure_client);
+    static WEB_API void claim_service_worker_clients(WorkerAgentOwnerToken);
+    static WEB_API void request_service_worker_skip_waiting(WorkerAgentOwnerToken);
+    static WEB_API void store_service_worker_script_resource(WorkerAgentOwnerToken, ServiceWorkerScriptResource);
+    static Vector<NonnullRefPtr<ServiceWorker::Registration>> live_service_worker_registrations_for_origin(URL::Origin const&);
+    void service_worker_message_queued();
+    static WEB_API void service_worker_message_finished(WorkerAgentOwnerToken);
+    static WEB_API void post_message_to_service_worker_client(WorkerAgentOwnerToken, EnvironmentId const&, SerializedTransferRecord);
+    static WEB_API void did_write_rtc_transform_encoded_frame(WorkerAgentOwnerToken, u64 transform_id, WebRTC::EncodedFrame);
 
     // Replies with whether a service worker controls the dedicated worker, and with that service worker's response or
     // null for the fetch to go on to the network.
     using DedicatedWorkerFetchReply = Function<void(bool is_controlled, RefPtr<Fetch::Infrastructure::Response>)>;
     static WEB_API void handle_fetch_of_dedicated_worker(WorkerAgentOwnerToken, NonnullRefPtr<Fetch::Infrastructure::Request>, String client_id, bool is_worker_script_fetch, NonnullRefPtr<ServiceWorker::FetchEventAbortSignal>, DedicatedWorkerFetchReply);
-    static WEB_API void did_write_rtc_transform_encoded_frame(WorkerAgentOwnerToken, u64 transform_id, WebRTC::EncodedFrame);
 
     void terminate();
     void terminate_for_site_data_clear();
@@ -49,6 +63,8 @@ public:
     // Fails the step if the service worker's script fails to load or run, or the worker goes away.
     void run_service_worker_lifecycle_step(ServiceWorkerLifecycleStep, GC::Ref<GC::Function<void(bool succeeded)>> on_complete);
     void dispatch_service_worker_fetch_event(NonnullRefPtr<Fetch::Infrastructure::Request>, String client_id, String resulting_client_id, NonnullRefPtr<ServiceWorker::FetchEventAbortSignal>, GC::Ref<GC::Function<void(RefPtr<Fetch::Infrastructure::Response>)>> on_response);
+    bool keeps_service_worker_alive_after_owner_discard() const;
+    bool owner_discarded() const;
 
 protected:
     virtual void visit_edges(Cell::Visitor&) override;
@@ -56,6 +72,7 @@ protected:
 
 public:
     GC::Ptr<MessagePort> outside_port() const { return m_outside_port; }
+    DedicatedWorkerThreadLink* dedicated_worker_thread_link() const { return m_dedicated_worker_thread_link.ptr(); }
 
     void rtc_transform_init(u64 transform_id, SerializedTransferRecord options_record);
     void rtc_transform_teardown(u64 transform_id);
@@ -94,6 +111,7 @@ private:
     GC::Ptr<MessagePort> m_outside_port;
     GC::Ref<EnvironmentSettingsObject> m_outside_settings;
     GC::Ref<DOM::EventTarget> m_worker_event_target;
+    RefPtr<ServiceWorker::Registration> m_registration_with_pending_messages;
 
     HashMap<u64, TransformFrameWrittenCallback> m_transform_frame_callbacks;
 

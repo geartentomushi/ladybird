@@ -1,0 +1,41 @@
+<!doctype html>
+<script src="../include.js"></script>
+<script>
+    promiseTest(async () => {
+        const server = httpTestServer();
+        const scope = `/service-worker-soft-update-discarded-${uniqueID()}/`;
+        const workerURL = `${server.getStaticURL("Text/input/ServiceWorker/service-worker-soft-update-gate.py")}?token=${crypto.randomUUID()}`;
+        const pageURL = await server.createEcho("GET", `${scope}page.html`, {
+            status: 200,
+            headers: { "Content-Type": "text/html" },
+            body: "<!doctype html>",
+        });
+        async function openClient() {
+            const frame = document.createElement("iframe");
+            frame.src = pageURL;
+            const loaded = new Promise(resolve => frame.onload = resolve);
+            document.body.append(frame);
+            await loaded;
+            return frame;
+        }
+
+        const owner = await openClient();
+        const container = owner.contentWindow.navigator.serviceWorker;
+        const options = { scope: server.echoURL(scope) };
+        const registration = await container.register(workerURL, options);
+        await waitForCondition(() => registration.active?.state === "activated");
+        const blocker = container.register(workerURL, { ...options, updateViaCache: "none" });
+        try {
+            while (!(await fetch(`${workerURL}&held`)).ok)
+                await timeout(10);
+
+            const client = await openClient();
+            client.remove();
+        } finally {
+            await fetch(`${workerURL}&release`);
+        }
+        await blocker;
+        println("unregistered after discarding a controlled client: " +
+            await Promise.race([registration.unregister(), timeout(5000).then(() => "timed out")]));
+    });
+</script>

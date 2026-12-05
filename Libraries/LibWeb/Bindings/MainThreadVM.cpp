@@ -756,6 +756,7 @@ void initialize_agent(HTML::AgentType type)
 
         // 15. If loadState is not undefined, then:
         HTML::PerformTheFetchHook perform_fetch;
+        GC::Ptr<HTML::ModuleMap> module_map;
         if (load_state) {
             auto& fetch_context = static_cast<HTML::FetchContext&>(*load_state);
 
@@ -767,6 +768,7 @@ void initialize_agent(HTML::AgentType type)
 
             // For step 13
             perform_fetch = fetch_context.perform_fetch;
+            module_map = fetch_context.module_map;
         }
 
         auto on_single_fetch_complete = HTML::create_on_fetch_script_complete(settings_object->heap(), GC::captures(referrer, settings_object, load_state, module_request, payload), [](auto& referrer, auto& settings_object, auto& load_state, auto& module_request, auto& payload, GC::Ptr<HTML::Script> const& module_script) -> void {
@@ -828,7 +830,7 @@ void initialize_agent(HTML::AgentType type)
         // 16. Fetch a single imported module script given url, fetchClient, destination, fetchOptions, settingsObject, fetchReferrer,
         //     moduleRequest, and onSingleFetchComplete as defined below.
         //     If loadState is not undefined and loadState.[[PerformFetch]] is not null, pass loadState.[[PerformFetch]] along as well.
-        HTML::fetch_single_imported_module_script(settings_object->realm(), url.release_value(), fetch_client, destination, fetch_options, settings_object, fetch_referrer, module_request, perform_fetch, on_single_fetch_complete);
+        HTML::fetch_single_imported_module_script(settings_object->realm(), url.release_value(), fetch_client, destination, fetch_options, settings_object, fetch_referrer, module_request, perform_fetch, on_single_fetch_complete, module_map);
     };
 
     vm.host_unrecognized_date_string = [](Utf16View date) {

@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<script>
+    promiseTest(async () => {
+        const server = httpTestServer();
+        const imageToken = uniqueID();
+        const destinationToken = uniqueID();
+        const unblock = token => fetch(`${server.baseURL}/unblock/${token}`);
+        const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+        const imageResponse = token => ({
+            status: 200,
+            headers: { "Content-Type": "image/png", "Cache-Control": "no-store" },
+            body: png,
+            body_encoding: "base64",
+            wait_for_unblock: token,
+        });
+        const held = await server.createEcho("GET", "/adopted.png", imageResponse(imageToken));
+        const blocker = await server.createEcho("GET", "/destination.png", imageResponse(destinationToken));
+        const initial = new URL(server.getStaticURL("Text/input/Fetch/resources/object-replaced-image.py"));
+        initial.searchParams.set("held", new URL(held).pathname);
+        initial.searchParams.set("png", png);
+
+        async function openFrame(content, request) {
+            const frame = document.createElement("iframe");
+            const loaded = new Promise(resolve => frame.onload = resolve);
+            frame.srcdoc = content;
+            document.body.append(frame);
+            await server.waitForRequest(request);
+            return { frame, loaded };
+        }
+
+        const source = await openFrame(`<!DOCTYPE html><object data="${initial.href.replaceAll("&", "&amp;")}"></object>`, held);
+        const destination = await openFrame(`<!DOCTYPE html><img src="${blocker}">`, blocker);
+        try {
+            destination.frame.contentDocument.adoptNode(source.frame.contentDocument.querySelector("object"));
+            await unblock(destinationToken);
+            println(await Promise.race([source.loaded.then(() => "source loaded"), timeout(1500).then(() => "source load timed out")]));
+            println(await Promise.race([destination.loaded.then(() => "destination loaded early"), timeout(100).then(() => "destination still waiting")]));
+            await unblock(imageToken);
+            await destination.loaded;
+            println("destination loaded");
+        } finally {
+            await unblock(imageToken);
+            await unblock(destinationToken);
+            source.frame.remove();
+            destination.frame.remove();
+        }
+    });
+</script>

@@ -35,8 +35,10 @@
 #include <LibWeb/Infra/SerializedURL.h>
 #include <LibWeb/MixedContent/SettingsObject.h>
 #include <LibWeb/Page/Page.h>
+#include <LibWeb/ServiceWorker/Job.h>
 #include <LibWeb/ServiceWorker/ServiceWorker.h>
 #include <LibWeb/ServiceWorker/ServiceWorkerRegistration.h>
+#include <LibWeb/StorageAPI/StorageKey.h>
 #include <LibWeb/StorageAPI/StorageManager.h>
 #include <LibWeb/WebLocks/LockManager.h>
 #include <LibWebCommon/HTML/PolicyContainers.h>
@@ -80,6 +82,8 @@ EnvironmentSettingsObject::EnvironmentSettingsObject(NonnullOwnPtr<JS::Execution
     responsible_event_loop().register_environment_settings_object({}, *this);
 }
 
+EnvironmentSettingsObject::~EnvironmentSettingsObject() = default;
+
 void EnvironmentSettingsObject::finalize()
 {
     responsible_event_loop().unregister_environment_settings_object({}, *this);
@@ -111,6 +115,38 @@ void EnvironmentSettingsObject::visit_edges(Cell::Visitor& visitor)
     }
 }
 
+void EnvironmentSettingsObject::initialize_service_worker_controller()
+{
+    if (!creation_url.scheme().is_one_of("http"sv, "https"sv) || !is_secure_context(*this))
+        return;
+
+    auto storage_key = StorageAPI::obtain_a_storage_key(*this);
+    if (!storage_key.has_value())
+        return;
+    auto registration = ServiceWorker::Registration::match(*storage_key, creation_url);
+    if (!registration.has_value())
+        return;
+    auto* worker = registration->active_worker();
+    if (worker && first_is_one_of(worker->state, ServiceWorker::ServiceWorkerState::Activating, ServiceWorker::ServiceWorkerState::Activated)) {
+        set_active_service_worker(registration.value(), *worker);
+        ServiceWorker::schedule_soft_update(registration.value(), *this);
+    }
+}
+
+void EnvironmentSettingsObject::set_active_service_worker(ServiceWorker::Registration& registration, ServiceWorker::ServiceWorkerRecord& worker)
+{
+    auto previous_registration = exchange(m_controlling_registration, &registration);
+    m_active_service_worker = &worker;
+    if (previous_registration && previous_registration.ptr() != &registration)
+        ServiceWorker::client_stopped_using_registration(responsible_event_loop(), *previous_registration);
+}
+
+void EnvironmentSettingsObject::clear_active_service_worker()
+{
+    m_active_service_worker = nullptr;
+    m_controlling_registration = nullptr;
+}
+
 void EnvironmentSettingsObject::discard_environment()
 {
     // https://w3c.github.io/ServiceWorker/#ref-for-environment-discarding-steps
@@ -118,6 +154,8 @@ void EnvironmentSettingsObject::discard_environment()
 
     // 1. Set client’s discarded flag.
     set_discarded(true);
+    if (auto registration = exchange(m_controlling_registration, {}))
+        ServiceWorker::client_stopped_using_registration(responsible_event_loop(), *registration);
 }
 
 void EnvironmentSettingsObject::add_owned_worker_agent(WorkerAgentParent& worker_agent)
@@ -135,8 +173,10 @@ void EnvironmentSettingsObject::remove_owned_worker_agent(WorkerAgentParent& wor
 void EnvironmentSettingsObject::release_owned_worker_agents()
 {
     GC::RootVector owned_worker_agents { move(m_owned_worker_agents) };
-    for (auto& worker_agent : owned_worker_agents)
-        worker_agent->terminate();
+    for (auto& worker_agent : owned_worker_agents) {
+        if (!worker_agent->keeps_service_worker_alive_after_owner_discard())
+            worker_agent->terminate();
+    }
 }
 
 JS::ExecutionContext& EnvironmentSettingsObject::realm_execution_context()
@@ -839,7 +879,7 @@ GC::Ref<ServiceWorker::ServiceWorker> EnvironmentSettingsObject::get_service_wor
     // 2. If objectMap[serviceWorker] does not exist, then:
     if (!object_map.contains(service_worker)) {
         // 1. Let serviceWorkerObj be a new ServiceWorker in environment’s Realm, and associate it with serviceWorker.
-        auto service_worker_obj = ServiceWorker::ServiceWorker::create(service_worker);
+        auto service_worker_obj = ServiceWorker::ServiceWorker::create(*this, service_worker);
 
         // 2. Set serviceWorkerObj’s state to serviceWorker’s state.
         service_worker_obj->set_service_worker_state(service_worker->state);

@@ -60,7 +60,7 @@ void WindowEnvironmentSettingsObject::setup(Page& page, URL::URL const& creation
         //    target browsing context, and active service worker to reservedEnvironment's active service worker.
         settings_object->id = reserved_environment->id;
         settings_object->target_browsing_context = reserved_environment->target_browsing_context;
-        settings_object->active_service_worker = reserved_environment->active_service_worker;
+        settings_object->m_active_service_worker = reserved_environment->m_active_service_worker;
 
         // 2. Set reservedEnvironment's id to the empty string.
         reserved_environment->id = {};
@@ -72,7 +72,7 @@ void WindowEnvironmentSettingsObject::setup(Page& page, URL::URL const& creation
         // AD-HOC: An id the UI process already learned stands in for the new unique opaque string.
         settings_object->id = environment_id.has_value() ? environment_id.release_value() : EnvironmentId::generate();
         settings_object->target_browsing_context = nullptr;
-        settings_object->active_service_worker = nullptr;
+        settings_object->m_active_service_worker = nullptr;
     }
 
     // 6. Set settings object's creation URL to creationURL,
@@ -86,12 +86,12 @@ void WindowEnvironmentSettingsObject::setup(Page& page, URL::URL const& creation
     //         the process that fetched the navigation, and only its id reaches the new environment. So a new environment
     //         whose creation URL matches a registration with an active worker is controlled by that worker, as the
     //         reserved client would have been. One whose navigation was fetched without service workers is not.
-    if (may_be_controlled && !settings_object->active_service_worker) {
+    if (may_be_controlled && !settings_object->m_active_service_worker) {
         if (auto storage_key = StorageAPI::obtain_a_storage_key(creation_url.origin()); storage_key.has_value()) {
             if (auto registration = ServiceWorker::Registration::match(*storage_key, creation_url); registration.has_value()) {
                 auto* active_worker = registration->active_worker();
                 if (active_worker && (active_worker->state == ServiceWorker::ServiceWorkerState::Activating || active_worker->state == ServiceWorker::ServiceWorkerState::Activated))
-                    settings_object->active_service_worker = active_worker;
+                    settings_object->m_active_service_worker = active_worker;
             }
         }
     }

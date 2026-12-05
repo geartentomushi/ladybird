@@ -112,7 +112,7 @@ Optional<NavigationLoader::ResponseDocument> NavigationLoader::response_document
         .opener_policy = fetched_navigation_params.opener_policy,
         .embedder_policy = fetched_navigation_params.policy_container.embedder_policy,
         .final_sandboxing_flag_set = fetched_navigation_params.final_sandboxing_flag_set,
-        .environment_id = {},
+        .environment_id = fetched_navigation_params.reserved_environment.map([](auto const& environment) { return environment.id; }),
         .document_id = {},
         .permissions_policy = fetched_navigation_params.permissions_policy,
         .requests_oac = requests_oac,
@@ -777,7 +777,7 @@ void NavigationLoader::set_document(CanonicalDocument const& document, Canonical
             .top_level_origin = {},
         };
     }
-    navigation_params->reserved_environment->id = window.relevant_settings_object().id();
+    navigation_params->reserved_environment->id = document.environment_id();
     navigation_params->agent_cluster_id = window.agent().agent_cluster_id();
     navigation_params->agent_cluster_is_origin_keyed = window.agent().agent_cluster_is_origin_keyed();
     navigation_params->agent_cluster_cross_origin_isolation_mode = window.agent().agent_cluster_cross_origin_isolation_mode();

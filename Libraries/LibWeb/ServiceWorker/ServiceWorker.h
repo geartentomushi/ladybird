@@ -31,13 +31,14 @@ class ServiceWorker : public DOM::EventTarget {
     GC_DECLARE_ALLOCATOR(ServiceWorker);
 
 public:
-    [[nodiscard]] static GC::Ref<ServiceWorker> create(ServiceWorkerRecord*);
+    [[nodiscard]] static GC::Ref<ServiceWorker> create(HTML::EnvironmentSettingsObject&, ServiceWorkerRecord*);
 
     virtual ~ServiceWorker() override;
 
     Utf16String script_url() const;
     ServiceWorkerState service_worker_state() const { return m_state; }
     void set_service_worker_state(ServiceWorkerState state) { m_state = state; }
+    ServiceWorkerRecord* service_worker_record() const { return m_service_worker_record.ptr(); }
 
     WebIDL::ExceptionOr<void> post_message(JS::Realm&, JS::Value message, GC::RootVector<GC::Ref<JS::Object>> const& transfer);
     WebIDL::ExceptionOr<void> post_message(JS::Realm&, JS::Value message, Bindings::StructuredSerializeOptions const&);
@@ -50,8 +51,10 @@ public:
 #undef __ENUMERATE
 
 private:
-    ServiceWorker(ServiceWorkerRecord*);
+    ServiceWorker(HTML::EnvironmentSettingsObject&, ServiceWorkerRecord*);
+    virtual void visit_edges(Cell::Visitor&) override;
 
+    GC::Ref<HTML::EnvironmentSettingsObject> m_relevant_settings_object;
     ServiceWorkerState m_state { ServiceWorkerState::Parsed };
     RefPtr<ServiceWorkerRecord> m_service_worker_record;
 };

@@ -172,13 +172,34 @@ pub(crate) fn terminate_remaining_locks_and_requests_of_client(vm: &Vm, client_i
         objects
             .requests
             .borrow_mut(vm)
-            .retain(|_, request| request.client_id != *client_id);
+            .retain(|_, request| *request.client_id.borrow() != *client_id);
         objects
             .locks
             .borrow_mut(vm)
-            .retain(|_, lock| lock.client_id != *client_id);
+            .retain(|_, lock| *lock.client_id.borrow() != *client_id);
     }
     act_on_notices(vm);
+}
+
+pub(crate) fn migrate_client_id(old_id: &Utf16String, new_id: &Utf16String) {
+    let Some(agent) = AGENT_ID.get() else {
+        return;
+    };
+    lock_table::migrate_client_id(agent, old_id, new_id);
+    if let Some(objects) = existing_agent_objects() {
+        for request in objects.requests.borrow().values() {
+            let mut id = request.client_id.borrow_mut();
+            if *id == *old_id {
+                *id = new_id.clone();
+            }
+        }
+        for lock in objects.locks.borrow().values() {
+            let mut id = lock.client_id.borrow_mut();
+            if *id == *old_id {
+                *id = new_id.clone();
+            }
+        }
+    }
 }
 
 /// Whether the agent of this thread ever used the lock table.

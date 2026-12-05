@@ -32,7 +32,7 @@ use super::text_track_cue::AnyTextTrackCue;
 use super::window::{PostedMessage, queue_posted_message, window_post_message_steps};
 use super::window_or_worker_global_scope::structured_clone;
 use crate::bindings::CallContext;
-use crate::bindings::conversions::UsvString;
+use crate::bindings::conversions::{CppInterface, UsvString};
 use crate::bindings::cpp_cell::{CppCell, LentCppCell, cpp_class};
 use crate::bindings::environment_settings_object::relevant_settings_object;
 use crate::bindings::event_target::CppEventTarget;
@@ -473,6 +473,7 @@ pub unsafe extern "C" fn web_rust_html_create_message_event(
     ports: *const *mut c_void,
     count: usize,
     source: Option<&InterfaceCell>,
+    service_worker_source: Value,
     origin: *const FfiOrigin,
 ) -> *mut c_void {
     let mut event_init = MessageEventInit::new(vm);
@@ -484,6 +485,10 @@ pub unsafe extern "C" fn web_rust_html_create_message_event(
     }
     if let Some(source) = source {
         event_init.source = Some(MessageEventSource::MessagePort(source.object::<MessagePort>()));
+    } else if service_worker_source.is_object() {
+        // SAFETY: The caller provides a live ServiceWorker wrapper or null.
+        let source = unsafe { CppInterface::from_wrapper(service_worker_source.as_object()) };
+        event_init.source = Some(MessageEventSource::ServiceWorker(source));
     }
     // SAFETY: An origin that is not null is lent for the call.
     let origin = (!origin.is_null()).then(|| unsafe { (*origin).to_origin() });

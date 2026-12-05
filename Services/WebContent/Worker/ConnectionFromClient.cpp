@@ -36,6 +36,7 @@
 #include <LibWeb/Platform/ImageCodecPlugin.h>
 #include <LibWeb/Platform/RemoteImageCodecPlugin.h>
 #include <LibWeb/ServiceWorker/FetchEventAbortSignal.h>
+#include <LibWeb/ServiceWorker/ServiceWorkerGlobalScope.h>
 #include <LibWeb/WebRTC/RTCEncodedAudioFrame.h>
 #include <LibWeb/WebRTC/RTCEncodedVideoFrame.h>
 #include <LibWeb/WebRTC/RTCRtpScriptTransformer.h>
@@ -246,6 +247,7 @@ void ConnectionFromClient::release_agent_state()
 
     m_transformers.clear();
     m_pending_transform_inits.clear();
+    m_pending_service_worker_messages.clear();
     m_requested_files.clear();
     m_request_server_died_callback_for_testing = nullptr;
     if (m_compositor_connection)
@@ -348,9 +350,12 @@ void ConnectionFromClient::start_worker(URL::URL url, Web::HTML::WorkerType type
         auto pending_fetch_events = move(connection->m_pending_service_worker_fetch_events);
         for (auto& dispatch : pending_fetch_events)
             dispatch();
+        auto pending_messages = move(connection->m_pending_service_worker_messages);
+        for (auto& message : pending_messages)
+            connection->post_message_to_service_worker(move(message.source), move(message.origin), move(message.message));
     }));
 
-    m_worker_host->run(page(), move(implicit_port), outside_settings, credentials, agent_type, move(origin), move(environment_id), has_process_to_itself, move(service_worker_registration));
+    m_worker_host->run(page(), move(implicit_port), outside_settings, credentials, agent_type, move(origin), move(environment_id), has_process_to_itself, move(service_worker_registration), m_dedicated_worker_thread_link);
 }
 
 void ConnectionFromClient::connect_shared_worker(Web::HTML::TransferDataEncoder message_port, Web::HTML::SerializedEnvironmentSettingsObject outside_settings)
@@ -404,6 +409,26 @@ void ConnectionFromClient::run_service_worker_lifecycle_step(Web::HTML::ServiceW
         if (link)
             link->report_service_worker_lifecycle_step_result_to_owner(request_id, succeeded);
     }));
+}
+
+void ConnectionFromClient::did_query_service_worker_clients(u64 request_id, Vector<Web::ServiceWorker::ClientSnapshot> clients, bool insecure_client)
+{
+    if (m_worker_host) {
+        if (auto* scope = as_if<Web::ServiceWorker::ServiceWorkerGlobalScope>(m_worker_host->global_scope().ptr()))
+            scope->did_query_clients(request_id, move(clients), insecure_client);
+    }
+}
+
+void ConnectionFromClient::post_message_to_service_worker(Optional<Web::ServiceWorker::ClientSnapshot> source, URL::Origin origin, Web::HTML::SerializedTransferRecord message)
+{
+    if (!m_page_host)
+        return;
+    if (!m_worker_host || !m_worker_host->script_has_run()) {
+        m_pending_service_worker_messages.append({ move(source), move(origin), move(message) });
+        return;
+    }
+    if (auto* scope = as_if<Web::ServiceWorker::ServiceWorkerGlobalScope>(m_worker_host->global_scope().ptr()))
+        scope->receive_client_message(move(source), move(origin), move(message));
 }
 
 void ConnectionFromClient::rtc_transform_init(u64 transform_id, Web::HTML::SerializedTransferRecord options_record)

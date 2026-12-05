@@ -6,7 +6,7 @@
 
 use core::ffi::c_void;
 
-use ak::Utf16String;
+use ak::{Span, Utf16String};
 use libjs_rust::api::{Gc, Realm, Trace, Vm};
 
 use crate::bindings::callback::PromiseCallbackFunction;
@@ -97,5 +97,22 @@ pub unsafe extern "C" fn web_rust_web_locks_terminate_remaining_locks_and_reques
     let client_id = Utf16String::from_utf8(&environment.id());
     queue_web_locks_task(vm, environment.realm(), client_id, |vm, client_id| {
         agent::terminate_remaining_locks_and_requests_of_client(vm, &client_id);
+    });
+}
+
+/// # Safety
+///
+/// `environment` must be live and `id` must borrow UTF-8 bytes for the duration of the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn web_rust_web_locks_migrate_client_id(vm: &Vm, environment: *mut c_void, id: Span<'_, u8>) {
+    if !agent::has_agent_id() {
+        return;
+    }
+    // SAFETY: The caller passes a live environment.
+    let environment = unsafe { CppEnvironmentSettingsObject::from_raw(environment) };
+    let new_id = Utf16String::from_utf8(core::str::from_utf8(id.as_slice()).expect("UTF-8 environment ID"));
+    let old_id = Utf16String::from_utf8(&environment.id());
+    queue_web_locks_task(vm, environment.realm(), (old_id, new_id), |_, (old_id, new_id)| {
+        agent::migrate_client_id(&old_id, &new_id);
     });
 }

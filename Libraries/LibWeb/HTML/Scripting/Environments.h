@@ -63,7 +63,7 @@ public:
     GC::Weak<BrowsingContext> target_browsing_context;
 
     // https://html.spec.whatwg.org/multipage/webappapis.html#concept-environment-active-service-worker
-    RefPtr<ServiceWorker::ServiceWorkerRecord> active_service_worker;
+    RefPtr<ServiceWorker::ServiceWorkerRecord> m_active_service_worker;
 
     // https://html.spec.whatwg.org/multipage/webappapis.html#concept-environment-execution-ready-flag
     bool execution_ready { false };
@@ -88,6 +88,7 @@ struct WEB_API EnvironmentSettingsObject : public Environment {
     GC_CELL(EnvironmentSettingsObject, Environment);
 
 public:
+    virtual ~EnvironmentSettingsObject() override;
     virtual void finalize() override;
 
     EnvironmentSettingsObjectAddress address() const { return m_address; }
@@ -158,6 +159,11 @@ public:
 
     GC::Ptr<ServiceWorker::ServiceWorkerRegistration> existing_service_worker_registration_object(ServiceWorker::Registration const&) const;
     GC::Ptr<ServiceWorker::ServiceWorker> existing_service_worker_object(ServiceWorker::ServiceWorkerRecord&) const;
+    void initialize_service_worker_controller();
+    ServiceWorker::ServiceWorkerRecord* active_service_worker() const { return m_active_service_worker.ptr(); }
+    ServiceWorker::Registration const* controlling_registration() const { return m_controlling_registration.ptr(); }
+    void set_active_service_worker(ServiceWorker::Registration&, ServiceWorker::ServiceWorkerRecord&);
+    void clear_active_service_worker();
 
     [[nodiscard]] bool discarded() const { return m_discarded; }
     void set_discarded(bool b) { m_discarded = b; }
@@ -220,6 +226,8 @@ private:
     // An environment settings object has a service worker object map,
     // a map where the keys are service workers and the values are ServiceWorker objects.
     HashMap<ServiceWorker::ServiceWorkerRecord*, GC::Ref<ServiceWorker::ServiceWorker>> m_service_worker_object_map;
+
+    RefPtr<ServiceWorker::Registration> m_controlling_registration;
 
     // https://w3c.github.io/ServiceWorker/#service-worker-client-discarded-flag
     // A service worker client has an associated discarded flag. It is initially unset.

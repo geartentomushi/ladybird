@@ -1,0 +1,7 @@
+controller after reload=false: activated
+client replied after reload=false: controlled=true, message #1
+controller after reload=true: activated
+client replied after reload=true: controlled=true, message #1
+stored import ran before the microtask: true
+network requests for worker.js: 2
+network requests for imported.js: 2

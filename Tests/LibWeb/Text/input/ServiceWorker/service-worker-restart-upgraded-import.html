@@ -1,0 +1,134 @@
+<!doctype html>
+<script src="../include.js"></script>
+<script>
+    promiseTest(async () => {
+        const server = httpTestServer();
+        const httpsOrigin = `https://localhost:${internals.getHttpsEchoServerPort()}`;
+        const headers = { "Content-Type": "text/javascript", "Cache-Control": "no-store" };
+        const moduleScope = `/upgraded-module-import-${uniqueID()}/`;
+        const target = new URL(await server.createEcho("GET", moduleScope + "target.js", {
+            status: 200,
+            headers: { ...headers, "Access-Control-Allow-Origin": "*" },
+            body: "export const reply = 'redirected dependency ran';",
+        }));
+        const redirect = new URL(await server.createEcho("GET", moduleScope + "redirect.js", {
+            status: 302,
+            headers: { Location: httpsOrigin + target.pathname, "Access-Control-Allow-Origin": "*", "Cache-Control": "no-store" },
+        }), httpsOrigin);
+        redirect.protocol = "https:";
+        redirect.port = internals.getHttpsEchoServerPort();
+        const moduleScript = new URL(await server.createEcho("GET", moduleScope + "worker.js", {
+            status: 200,
+            headers: { ...headers, "Content-Security-Policy": "upgrade-insecure-requests; script-src https:" },
+            body: `
+                import { reply } from ${JSON.stringify(redirect.href)};
+                self.onactivate = event => event.waitUntil(clients.claim());
+                let messages = 0;
+                self.onmessage = event => event.ports[0].postMessage(reply + ": message #" + ++messages);
+            `,
+        }));
+        const scope = `/upgraded-import-${uniqueID()}/`;
+        const classicTarget = new URL(await server.createEcho("GET", scope + "target.js", {
+            status: 200, headers, body: "let messages = 0;",
+        }));
+        const dependency = new URL(await server.createEcho("GET", scope + "import.js", {
+            status: 302,
+            headers: { Location: httpsOrigin + classicTarget.pathname, "Cache-Control": "no-store" },
+        }));
+        dependency.protocol = "http:";
+        dependency.port = internals.getHttpsEchoServerPort();
+        const script = await server.createEcho("GET", scope + "worker.js", {
+            status: 200,
+            headers: { ...headers, "Content-Security-Policy": "upgrade-insecure-requests; script-src https:" },
+            body: `
+                importScripts(${JSON.stringify(dependency.href)});
+                self.onactivate = event => event.waitUntil(clients.claim());
+                self.onmessage = event => event.ports[0].postMessage(++messages);
+            `,
+        });
+        async function restart(scope, workerPath, type, label = type, origin = httpsOrigin) {
+            const restartPath = `/restart-owner-${uniqueID()}.html`;
+            const body = `<!doctype html><script>
+                (async () => {
+                    const container = navigator.serviceWorker;
+                    const reloaded = new URLSearchParams(location.search).has("restart");
+                    const workerPath = ${JSON.stringify(workerPath)};
+                    const registration = reloaded
+                        ? await container.getRegistration(new URL(".", new URL(workerPath, location.href)))
+                        : await container.register(workerPath, { type: ${JSON.stringify(type)} });
+                    const ready = registration.active ?? registration.installing ?? registration.waiting;
+                    if (ready.state !== "activated")
+                        await new Promise(resolve => ready.onstatechange = () => ready.state === "activated" && resolve());
+                    const { port1, port2 } = new MessageChannel();
+                    const reply = new Promise(resolve => port1.onmessage = event => resolve(event.data));
+                    ready.postMessage(null, [port2]);
+                    parent.postMessage({ reloaded, reply: await reply }, "*");
+                })().catch(error => parent.postMessage({ error: String(error) }, "*"));
+            <\/script>`;
+            const pageOptions = { status: 200, headers: { "Content-Type": "text/html" }, body };
+            const firstPage = new URL(await server.createEcho("GET", scope + "owner.html", pageOptions));
+            const restartPage = new URL(await server.createEcho("GET", restartPath, pageOptions));
+            const frame = document.createElement("iframe");
+            let onMessage;
+            const completed = new Promise(resolve => {
+                onMessage = event => {
+                    if (event.source !== frame.contentWindow)
+                        return;
+                    const { reloaded, reply, error } = event.data;
+                    println(error ?? `${label}, reloaded=${reloaded}: ${reply}`);
+                    if (error || reloaded)
+                        resolve();
+                    else
+                        frame.src = origin + restartPage.pathname + "?restart";
+                };
+                window.addEventListener("message", onMessage);
+            });
+            frame.src = origin + firstPage.pathname;
+            document.body.append(frame);
+            let replyTimer;
+            const timedOut = new Promise(resolve => {
+                replyTimer = setTimeout(() => {
+                    println("reply timed out");
+                    resolve();
+                }, 5000);
+            });
+            await Promise.race([completed, timedOut]);
+            clearTimeout(replyTimer);
+            window.removeEventListener("message", onMessage);
+            frame.remove();
+        }
+        await restart(moduleScope, moduleScript.pathname, "module");
+        await restart(scope, new URL(script).pathname, "classic");
+        const moduleRequests = await fetch(server.recordedRequestCountURL(target));
+        println(`redirected dependency network requests: ${await moduleRequests.json()}`);
+        const requests = await fetch(server.recordedRequestCountURL(classicTarget));
+        println(`upgraded dependency network requests: ${await requests.json()}`);
+
+        const hstsHost = uniqueLocalhostHostname("sw-hsts");
+        const hstsOrigin = `https://${hstsHost}:${internals.getHttpsEchoServerPort()}`;
+        const hstsScope = `/hsts-import-${uniqueID()}/`;
+        const hstsDependency = new URL(await server.createEcho("GET", hstsScope + "import.js", {
+            status: 200, headers, body: "export let messages = 0;",
+        }));
+        const hstsScript = new URL(await server.createEcho("GET", hstsScope + "worker.js", {
+            status: 200,
+            headers,
+            body: `
+                import "${hstsOrigin.replace("https:", "http:")}${hstsDependency.pathname}";
+                self.onactivate = event => event.waitUntil(clients.claim());
+                let messages = 0;
+                self.onmessage = event => event.ports[0].postMessage(++messages);
+            `,
+        }));
+        internals.setHSTSPolicy(hstsHost, 31536000, false);
+        try {
+            if (!await internals.isKnownHSTSHost(hstsHost))
+                throw new Error("HSTS policy was not installed");
+            await restart(hstsScope, hstsScript.pathname, "module", "HSTS module", hstsOrigin);
+            const hstsRequests = await fetch(server.recordedRequestCountURL(hstsDependency));
+            println(`HSTS dependency network requests: ${await hstsRequests.json()}`);
+        } finally {
+            internals.setHSTSPolicy(hstsHost, 0, false);
+        }
+    });
+</script>

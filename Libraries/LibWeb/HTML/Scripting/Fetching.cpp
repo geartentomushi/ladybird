@@ -98,12 +98,12 @@ static Optional<CompiledScriptCacheKey> compiled_script_cache_key(Fetch::Infrast
 // still happen on the main thread.
 // With a cache key, a program that the cache of compiled scripts has for the source code skips all of this, and
 // otherwise the program goes there before anything runs it.
-static void compile_off_thread(EnvironmentSettingsObject& settings_object, Utf16String source_filename, Utf16String source_text, JS::ProgramType type, size_t line_number_offset, Optional<CompiledScriptCacheKey> cache_key, GC::Ref<GC::Function<void(OffThreadCompiledProgram, NonnullRefPtr<JS::SourceCode const>)>> on_compiled)
+static void compile_off_thread(EnvironmentSettingsObject& settings_object, Utf16String source_filename, Utf16String source_text, JS::ProgramType type, size_t line_number_offset, Optional<CompiledScriptCacheKey> cache_key, GC::Ref<GC::Function<void(OffThreadCompiledProgram, NonnullRefPtr<JS::SourceCode const>)>> on_compiled, GC::Ptr<GC::Function<void()>> discard_steps = {})
 {
     // The script runs in a task of the settings object's global, so never beside a rendering update in flight that holds
     // back the tasks of its document, and the microtasks it queues (e.g. promise reactions from react_to_promise during
     // module linking) are drained after it.
-    auto run_callback = [settings_object = GC::make_root(settings_object), on_compiled = GC::make_root(on_compiled), source_filename = move(source_filename), cache_key](OffThreadCompiledProgram result, Utf16String source_text, RefPtr<JS::SourceCode const> source_code_to_share) mutable {
+    auto run_callback = [settings_object = GC::make_root(settings_object), on_compiled = GC::make_root(on_compiled), discard_steps = GC::make_root(discard_steps), source_filename = move(source_filename), cache_key](OffThreadCompiledProgram result, Utf16String source_text, RefPtr<JS::SourceCode const> source_code_to_share) mutable {
         auto source_code = source_code_to_share
             ? JS::SourceCode::create_sharing_code(move(source_filename), *source_code_to_share)
             : JS::SourceCode::create(move(source_filename), move(source_text));
@@ -112,7 +112,8 @@ static void compile_off_thread(EnvironmentSettingsObject& settings_object, Utf16
             CompiledScriptCache::the().note_linked(*cache_key, *source_code);
         queue_global_task(Task::Source::Networking, settings_object->global_object(), GC::create_function(GC::Heap::the(), GC::captures(on_compiled, move(source_code), move(result)), [](auto& on_compiled, auto& source_code, auto& result) {
             on_compiled->function()(move(result), move(source_code));
-        }));
+        }),
+            Task::Priority::Normal, discard_steps.ptr());
     };
 
     // NB: Text that the cache has no entry for is fingerprinted on the thread pool, beside its compilation.
@@ -649,12 +650,14 @@ WebIDL::ExceptionOr<GC::Ref<ClassicScript>> fetch_a_classic_worker_imported_scri
     auto response_is_not_null = GC::create_function(GC::Heap::the(), GC::captures(holder), [](NonnullRefPtr<ImportedScriptResponseHolder>& holder) -> bool {
         return !!holder->response;
     });
-    if (perform_fetch) {
-        // AD-HOC: The event loop is spun rather than paused, since a perform the fetch hook may queue tasks on it.
-        event_loop.spin_until(response_is_not_null);
-    } else {
-        auto pause_handle = event_loop.pause(EventLoop::UpdateTheRendering::No);
-        Platform::EventLoopPlugin::the().spin_until(response_is_not_null);
+    if (!holder->response) {
+        if (perform_fetch) {
+            // AD-HOC: The event loop is spun rather than paused, since a perform the fetch hook may queue tasks on it.
+            event_loop.spin_until(response_is_not_null);
+        } else {
+            auto pause_handle = event_loop.pause(EventLoop::UpdateTheRendering::No);
+            Platform::EventLoopPlugin::the().spin_until(response_is_not_null);
+        }
     }
     auto response = holder->response;
     auto body_bytes = move(holder->body_bytes);
@@ -719,7 +722,10 @@ WebIDL::ExceptionOr<void> fetch_worklet_module_worker_script_graph(URL::URL cons
     };
 
     // onSingleFetchComplete given result is the following algorithm:
-    auto on_single_fetch_complete = create_on_fetch_script_complete(GC::Heap::the(), GC::captures(realm, fetch_client, destination, perform_fetch, on_complete), [](auto& realm, auto& fetch_client, auto& destination, auto& perform_fetch, auto& on_complete, GC::Ptr<Script> result) {
+    GC::Ptr<ModuleMap> module_map;
+    if (destination == Fetch::Infrastructure::Request::Destination::ServiceWorker)
+        module_map = realm.heap().allocate<ModuleMap>();
+    auto on_single_fetch_complete = create_on_fetch_script_complete(GC::Heap::the(), GC::captures(realm, fetch_client, destination, perform_fetch, on_complete, module_map), [](auto& realm, auto& fetch_client, auto& destination, auto& perform_fetch, auto& on_complete, auto& module_map, GC::Ptr<Script> result) {
         // 1. If result is null, run onComplete with null, and abort these steps.
         if (!result) {
             dbgln("on single fetch complete with nool");
@@ -728,12 +734,12 @@ WebIDL::ExceptionOr<void> fetch_worklet_module_worker_script_graph(URL::URL cons
         }
 
         // 2. Fetch the descendants of and link result given fetchClient, destination, and onComplete. If performFetch was given, pass it along as well.
-        fetch_descendants_of_and_link_a_module_script(realm, as<ModuleScript>(*result), fetch_client, destination, perform_fetch, on_complete);
+        fetch_descendants_of_and_link_a_module_script(realm, as<ModuleScript>(*result), fetch_client, destination, perform_fetch, on_complete, module_map);
     });
 
     // 2. Fetch a single module script given url, fetchClient, destination, options, settingsObject, "client", true,
     //    and onSingleFetchComplete as defined below. If performFetch was given, pass it along as well.
-    fetch_single_module_script(realm, url, fetch_client, destination, options, settings_object, Fetch::Infrastructure::Request::Referrer::Client, {}, TopLevelModule::Yes, move(perform_fetch), on_single_fetch_complete);
+    fetch_single_module_script(realm, url, fetch_client, destination, options, settings_object, Fetch::Infrastructure::Request::Referrer::Client, {}, TopLevelModule::Yes, move(perform_fetch), on_single_fetch_complete, module_map);
 
     return {};
 }
@@ -768,7 +774,7 @@ void fetch_single_module_script(JS::Realm& realm,
     Optional<JS::ModuleRequest> const& module_request,
     TopLevelModule is_top_level,
     PerformTheFetchHook perform_fetch,
-    OnFetchScriptComplete on_complete)
+    OnFetchScriptComplete on_complete, GC::Ptr<ModuleMap> graph_module_map)
 {
     // 1. Let moduleType be "javascript-or-wasm".
     Utf16String module_type = "javascript-or-wasm"_utf16;
@@ -783,7 +789,7 @@ void fetch_single_module_script(JS::Realm& realm,
     VERIFY(module_type_allowed(settings_object, module_type));
 
     // 4. Let moduleMap be settingsObject's module map.
-    auto& module_map = settings_object.module_map();
+    auto& module_map = graph_module_map ? *graph_module_map : settings_object.module_map();
 
     // 5. If moduleMap[(url, moduleType)] is a module script, run onComplete given
     //    moduleMap[(url, moduleType)], and return.
@@ -891,16 +897,23 @@ void fetch_single_module_script(JS::Realm& realm,
                 auto source_filename = utf16_string_from_url_ascii(url_string.view());
 
                 auto cache_key = compiled_script_cache_key(request, url, internal_response->status(), internal_response->header_list(), JS::ProgramType::Module, 0);
+                GC::Ptr<GC::Function<void()>> discard_steps;
+                if (request->destination() == Fetch::Infrastructure::Request::Destination::ServiceWorker) {
+                    discard_steps = GC::create_function(GC::Heap::the(), GC::captures(module_map, url, module_type), [](auto& module_map, auto& url, auto& module_type) {
+                        module_map.complete_fetch(url, module_type, nullptr);
+                    });
+                }
 
                 compile_off_thread(settings_object, move(source_filename), move(source_text), JS::ProgramType::Module, 0, move(cache_key),
-                    GC::create_function(GC::Heap::the(), GC::captures(url, move(url_string), move(response_url), move(module_type_string), options, settings_object), [](URL::URL& url, ByteString& url_string, URL::URL& response_url, Utf16String& module_type_string, ScriptFetchOptions& options, EnvironmentSettingsObject& settings_object, OffThreadCompiledProgram result, NonnullRefPtr<JS::SourceCode const> source_code) {
+                    GC::create_function(GC::Heap::the(), GC::captures(url, move(url_string), move(response_url), move(module_type_string), options, settings_object, module_map), [](URL::URL& url, ByteString& url_string, URL::URL& response_url, Utf16String& module_type_string, ScriptFetchOptions& options, EnvironmentSettingsObject& settings_object, ModuleMap& module_map, OffThreadCompiledProgram result, NonnullRefPtr<JS::SourceCode const> source_code) {
                         auto module_script = result.compiled
                             ? ModuleScript::create_from_pre_compiled(url_string, source_code, settings_object, move(response_url), move(result.compiled)).release_value_but_fixme_should_propagate_errors()
                             : ModuleScript::create_from_pre_parsed(url_string, source_code, settings_object, move(response_url), move(result.parsed)).release_value_but_fixme_should_propagate_errors();
                         if (module_script)
                             module_script->set_fetch_options(options);
-                        settings_object.module_map().complete_fetch(url, module_type_string, module_script);
-                    }));
+                        module_map.complete_fetch(url, module_type_string, module_script);
+                    }),
+                    discard_steps);
                 return;
             }
 
@@ -1013,7 +1026,7 @@ void fetch_single_imported_module_script(JS::Realm& realm,
     Fetch::Infrastructure::Request::ReferrerType referrer,
     JS::ModuleRequest const& module_request,
     PerformTheFetchHook perform_fetch,
-    OnFetchScriptComplete on_complete)
+    OnFetchScriptComplete on_complete, GC::Ptr<ModuleMap> module_map)
 {
     // 1. Assert: moduleRequest.[[Attributes]] does not contain any Record entry such that entry.[[Key]] is not "type",
     //    because we only asked for "type" attributes in HostGetSupportedImportAttributes.
@@ -1032,7 +1045,7 @@ void fetch_single_imported_module_script(JS::Realm& realm,
 
     // 4. Fetch a single module script given url, fetchClient, destination, options, settingsObject, referrer, moduleRequest, false,
     //    and onComplete. If performFetch was given, pass it along as well.
-    fetch_single_module_script(realm, url, fetch_client, destination, options, settings_object, referrer, module_request, TopLevelModule::No, perform_fetch, on_complete);
+    fetch_single_module_script(realm, url, fetch_client, destination, options, settings_object, referrer, module_request, TopLevelModule::No, perform_fetch, on_complete, module_map);
 }
 
 // https://html.spec.whatwg.org/multipage/webappapis.html#fetch-the-descendants-of-and-link-a-module-script
@@ -1041,7 +1054,7 @@ void fetch_descendants_of_and_link_a_module_script(JS::Realm& realm,
     FetchClient const& fetch_client,
     Fetch::Infrastructure::Request::Destination destination,
     PerformTheFetchHook perform_fetch,
-    OnFetchScriptComplete on_complete)
+    OnFetchScriptComplete on_complete, GC::Ptr<ModuleMap> module_map)
 {
     // 1. Let record be moduleScript's record.
     auto record = module_script.record();
@@ -1060,6 +1073,7 @@ void fetch_descendants_of_and_link_a_module_script(JS::Realm& realm,
 
     // 3. Let state be Record { [[ErrorToRethrow]]: null, [[Destination]]: destination, [[PerformFetch]]: null, [[FetchClient]]: fetchClient }.
     auto state = GC::Heap::the().allocate<FetchContext>(JS::js_null(), destination, nullptr, fetch_client);
+    state->module_map = module_map;
 
     // 4. If performFetch was given, set state.[[PerformFetch]] to performFetch.
     state->perform_fetch = perform_fetch;

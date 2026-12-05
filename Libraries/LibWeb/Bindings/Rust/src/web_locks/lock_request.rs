@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
-use core::cell::Cell;
+use core::cell::{Cell, RefCell};
 
 use ak::Utf16String;
 use libjs_rust::api::{EmbedderCell, EmbedderClass, EmbedderValue, Gc, Realm, Trace, Vm};
@@ -26,7 +26,7 @@ pub(crate) struct LockRequest {
     #[gc(untraced)]
     pub(crate) agent: AgentId,
     #[gc(untraced)]
-    pub(crate) client_id: Utf16String,
+    pub(crate) client_id: RefCell<Utf16String>,
     #[gc(untraced)]
     pub(crate) manager_key: LockManagerKey,
     /// The realm of the LockManager object that the request came from, which the objects for the request are made in.
@@ -55,7 +55,7 @@ impl LockRequest {
         Entry {
             id: self.id,
             agent: self.agent,
-            client_id: self.client_id.clone(),
+            client_id: self.client_id.borrow().clone(),
             name: self.name.clone(),
             mode: self.mode,
         }

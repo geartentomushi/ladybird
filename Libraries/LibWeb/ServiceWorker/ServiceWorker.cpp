@@ -7,26 +7,35 @@
 #include <LibGC/Heap.h>
 #include <LibWeb/Bindings/MessagePort.h>
 #include <LibWeb/HTML/EventNames.h>
-#include <LibWeb/HTML/MessagePort.h>
+#include <LibWeb/HTML/Scripting/Environments.h>
 #include <LibWeb/HTML/StructuredSerialize.h>
 #include <LibWeb/HTML/WorkerAgentParent.h>
+#include <LibWeb/ServiceWorker/Client.h>
 #include <LibWeb/ServiceWorker/ServiceWorker.h>
+#include <LibWeb/WebIDL/DOMException.h>
 
 namespace Web::ServiceWorker {
 
 GC_DEFINE_ALLOCATOR(ServiceWorker);
 
-ServiceWorker::ServiceWorker(ServiceWorkerRecord* service_worker_record)
+ServiceWorker::ServiceWorker(HTML::EnvironmentSettingsObject& settings, ServiceWorkerRecord* service_worker_record)
     : DOM::EventTarget()
+    , m_relevant_settings_object(settings)
     , m_service_worker_record(service_worker_record)
 {
 }
 
 ServiceWorker::~ServiceWorker() = default;
 
-GC::Ref<ServiceWorker> ServiceWorker::create(ServiceWorkerRecord* service_worker_record)
+GC::Ref<ServiceWorker> ServiceWorker::create(HTML::EnvironmentSettingsObject& settings, ServiceWorkerRecord* service_worker_record)
 {
-    return GC::Heap::the().allocate<ServiceWorker>(service_worker_record);
+    return GC::Heap::the().allocate<ServiceWorker>(settings, service_worker_record);
+}
+
+void ServiceWorker::visit_edges(Cell::Visitor& visitor)
+{
+    Base::visit_edges(visitor);
+    visitor.visit(m_relevant_settings_object);
 }
 
 // https://w3c.github.io/ServiceWorker/#dom-serviceworker-postmessage-message-transfer
@@ -43,20 +52,21 @@ WebIDL::ExceptionOr<void> ServiceWorker::post_message(JS::Realm& realm, JS::Valu
     //     2. Queue a task on the DOM manipulation task source to run the following steps:
     //         ...
     //         7. Dispatch e at destination.
-    // NB: The agent of the service worker was started with a port entangled with its global scope's inside port, which
-    //     delivers the messages posted to it as message events at the global scope, like the port of a dedicated
-    //     worker does. Posting to the port serializes the message and rethrows any exceptions.
-    // FIXME: Dispatch an ExtendableMessageEvent whose source is a Client or ServiceWorker for the incumbent global.
-    // FIXME: Run the service worker again if it is not running.
-    GC::Ptr<HTML::MessagePort> outside_port;
-    if (m_state != ServiceWorkerState::Redundant && m_service_worker_record && m_service_worker_record->agent)
-        outside_port = m_service_worker_record->agent->outside_port();
-    if (outside_port)
-        return outside_port->post_message(realm, message, transfer);
-
-    // NB: Nothing delivers the message, but it is still serialized, which can throw and detaches the transferred objects.
-    // FIXME: Deliver messages that a service worker posts to its own ServiceWorker object.
-    TRY(HTML::structured_serialize_with_transfer(realm, message, transfer.span()));
+    auto serialized = TRY(HTML::structured_serialize_with_transfer(realm, message, transfer.span()));
+    if (m_state != ServiceWorkerState::Redundant && m_service_worker_record) {
+        if (m_service_worker_record->state == ServiceWorkerState::Activated)
+            m_service_worker_record->run_if_needed(*m_relevant_settings_object);
+        if (m_service_worker_record->state == ServiceWorkerState::Activated
+            && (!m_service_worker_record->agent || !m_service_worker_record->agent->dedicated_worker_thread_link()))
+            return {};
+        if (auto& agent = m_service_worker_record->agent; agent && agent->dedicated_worker_thread_link()) {
+            // The spec uses the incumbent settings object, but Chrome and Firefox use the receiver's
+            // relevant settings object (WPT: service-workers/service-worker/navigate-window.https.html).
+            auto& source = *m_relevant_settings_object;
+            agent->service_worker_message_queued();
+            agent->dedicated_worker_thread_link()->post_message_to_service_worker(ClientSnapshot::from_environment(source), source.origin(), move(serialized));
+        }
+    }
     return {};
 }
 

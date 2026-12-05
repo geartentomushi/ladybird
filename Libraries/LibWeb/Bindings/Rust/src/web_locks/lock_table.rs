@@ -444,6 +444,20 @@ pub(crate) fn terminate_remaining_locks_and_requests_of_client(agent: AgentId, c
     );
 }
 
+pub(crate) fn migrate_client_id(agent: AgentId, old_id: &Utf16String, new_id: &Utf16String) {
+    for manager in lock().managers.values_mut() {
+        for entry in manager
+            .held_lock_set
+            .iter_mut()
+            .chain(manager.lock_request_queue_map.values_mut().flatten())
+        {
+            if entry.agent == agent && entry.client_id == *old_id {
+                entry.client_id = new_id.clone();
+            }
+        }
+    }
+}
+
 /// Terminates the remaining locks and requests of the agent, https://w3c.github.io/web-locks/#termination-of-locks, from
 /// any thread. The table takes no requests from the agent after this.
 pub(crate) fn terminate_remaining_locks_and_requests_of_agent(agent: AgentId) {

@@ -1025,6 +1025,7 @@ public:
         return update_is_fully_active();
     }
     bool is_active() const;
+    bool may_be_controlled_by_service_worker() const { return m_may_be_controlled_by_service_worker; }
     bool observers_consider_fully_active() const { return m_observers_consider_document_fully_active; }
 
     // To call whenever anything that decides if a document is fully active changes: a navigable's parent, its being
@@ -2513,6 +2514,7 @@ private:
     bool m_style_stabilization_has_style_reactions { false };
 
     bool m_needs_to_call_page_did_load { false };
+    bool m_may_be_controlled_by_service_worker { true };
 
     // https://html.spec.whatwg.org/multipage/browsing-the-web.html#scripts-may-run-for-the-newly-created-document
     bool m_ready_to_run_scripts { false };

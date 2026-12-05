@@ -1,0 +1,3 @@
+reused initial window: true
+held after navigation: true
+waiting page acquired the lock: true

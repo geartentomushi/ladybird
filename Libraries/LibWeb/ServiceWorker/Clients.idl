@@ -2,8 +2,13 @@
 [Exposed=ServiceWorker]
 interface Clients {
     // The objects returned will be new instances every time.
-    [FIXME, NewObject] Promise<(Client or undefined)> get(DOMString id);
-    [FIXME, NewObject] Promise<FrozenArray<Client>> matchAll(optional ClientQueryOptions options = {});
+    [NewObject, CreatesPromise] Promise<(Client or undefined)> get(DOMString id);
+    [NewObject, CreatesPromise] Promise<FrozenArray<Client>> matchAll(optional ClientQueryOptions options = {});
     [FIXME, NewObject] Promise<WindowClient?> openWindow(USVString url);
     [NewObject] Promise<undefined> claim();
+};
+
+dictionary ClientQueryOptions {
+    boolean includeUncontrolled = false;
+    ClientType type = "window";
 };

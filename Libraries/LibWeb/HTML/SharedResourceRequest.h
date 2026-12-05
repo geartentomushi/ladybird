@@ -41,6 +41,7 @@ public:
 
     [[nodiscard]] static GC::Ref<SharedResourceRequest> get_or_create(DOM::Document&, URL::URL const&, CORSSettingAttribute);
     [[nodiscard]] static GC::Ref<SharedResourceRequest> get_or_create(DOM::Document&, Fetch::Infrastructure::Request const&, bool apply_image_orientation = true);
+    [[nodiscard]] static GC::Ref<SharedResourceRequest> create_unshared(DOM::Document&, Fetch::Infrastructure::Request const&);
 
     // Creates a private request that decodes a raster image from the body of a response,
     // instead of fetching it. No fetch checks this resource against the policies of the document, so it is only for

@@ -79,6 +79,7 @@ private:
 
 // https://w3c.github.io/ServiceWorker/#schedule-job-algorithm
 void schedule_job(JS::VM&, GC::Ref<Job>);
+void schedule_soft_update(Registration const&, HTML::EnvironmentSettingsObject&);
 
 // The queues of an agent hold roots, which have to go before its heap does.
 void forget_job_queues_of_this_agent();
@@ -98,5 +99,8 @@ void update_worker_state(HTML::EventLoop&, ServiceWorkerRecord&, ServiceWorkerSt
 // https://w3c.github.io/ServiceWorker/#installation-algorithm (steps 8 and 9)
 void fire_update_found(HTML::EventLoop&, Registration&);
 WEB_API void unregister_for_site_data_clear(HTML::EventLoop&, URL::Origin const&);
+
+void try_activate(HTML::EventLoop&, Registration&);
+void client_stopped_using_registration(HTML::EventLoop&, Registration&);
 
 }

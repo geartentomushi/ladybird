@@ -1046,6 +1046,8 @@ using ServiceWorkerUpdateViaCache = Bindings::ServiceWorkerUpdateViaCache;
 using WorkerType = Bindings::WorkerType;
 class Cache;
 class CacheStorage;
+class Client;
+struct ClientSnapshot;
 class Clients;
 class ExtendableEvent;
 class ExtendableMessageEvent;
@@ -1054,6 +1056,7 @@ class ServiceWorkerContainer;
 class ServiceWorkerGlobalScope;
 struct ServiceWorkerRecord;
 class ServiceWorkerRegistration;
+class WindowClient;
 
 }
 

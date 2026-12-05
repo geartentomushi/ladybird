@@ -31,6 +31,16 @@ void Clients::visit_edges(GC::Cell::Visitor& visitor)
     visitor.visit(m_global_scope);
 }
 
+void Clients::get(Utf16String const& id, GC::Ref<WebIDL::Promise> promise)
+{
+    m_global_scope->query_clients(id, Bindings::ClientType::All, true, promise);
+}
+
+void Clients::match_all(Bindings::ClientQueryOptions const& options, GC::Ref<WebIDL::Promise> promise)
+{
+    m_global_scope->query_clients({}, options.type, options.include_uncontrolled, promise);
+}
+
 // https://w3c.github.io/ServiceWorker/#clients-claim
 GC::Ref<WebIDL::Promise> Clients::claim()
 {
@@ -50,10 +60,7 @@ GC::Ref<WebIDL::Promise> Clients::claim()
     //             3. Invoke Notify Controller Change algorithm with client as the argument.
     //     2. Resolve promise with undefined.
     // 4. Return promise.
-    // FIXME: Make the service worker the active service worker of its clients, once service workers can control clients.
-    //        Until then, no client has an active service worker to replace, and fetches from clients still go to the
-    //        network.
-    return WebIDL::create_resolved_promise(realm, JS::js_undefined());
+    return m_global_scope->claim_clients();
 }
 
 }

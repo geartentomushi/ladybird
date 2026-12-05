@@ -7,6 +7,7 @@
 #include <AK/Atomic.h>
 #include <AK/Diagnostics.h>
 #include <AK/HashMap.h>
+#include <AK/QuickSort.h>
 #include <LibFetch/Fetch/Infrastructure/HTTP/Responses.h>
 #include <LibGC/Heap.h>
 #include <LibWeb/Bindings/PrincipalHostDefined.h>
@@ -19,16 +20,22 @@
 #include <LibWeb/HTML/EventLoop/EventLoop.h>
 #include <LibWeb/HTML/EventNames.h>
 #include <LibWeb/HTML/MessagePort.h>
+#include <LibWeb/HTML/Navigator.h>
 #include <LibWeb/HTML/Scripting/Environments.h>
 #include <LibWeb/HTML/Scripting/ExceptionReporter.h>
 #include <LibWeb/HTML/Window.h>
 #include <LibWeb/HTML/Worker.h>
 #include <LibWeb/HTML/WorkerAgentParent.h>
 #include <LibWeb/HTML/WorkerGlobalScope.h>
+#include <LibWeb/HTML/WorkerNavigator.h>
 #include <LibWeb/HighResolutionTime/TimeOrigin.h>
 #include <LibWeb/Page/Page.h>
+#include <LibWeb/ServiceWorker/Client.h>
 #include <LibWeb/ServiceWorker/FetchEventAbortSignal.h>
+#include <LibWeb/ServiceWorker/Job.h>
 #include <LibWeb/ServiceWorker/Registration.h>
+#include <LibWeb/ServiceWorker/ServiceWorker.h>
+#include <LibWeb/ServiceWorker/ServiceWorkerContainer.h>
 #include <LibWeb/ServiceWorker/ServiceWorkerRecord.h>
 #include <LibWeb/StorageAPI/StorageKey.h>
 #include <LibWebCommon/ContentSecurityPolicy/Directives/Names.h>
@@ -232,6 +239,190 @@ void WorkerAgentParent::run_service_worker_lifecycle_step(ServiceWorkerLifecycle
     m_dedicated_worker_thread_link->run_service_worker_lifecycle_step(step, request_id);
 }
 
+static GC::Ptr<ServiceWorker::ServiceWorkerContainer> service_worker_container_for_client(EnvironmentSettingsObject& settings)
+{
+    if (auto* window = window_from_global_object(settings.global_object()))
+        return window->navigator()->service_worker();
+    if (auto* worker = Bindings::worker_global_scope_from_global_object(settings.global_object()))
+        return worker->navigator()->service_worker();
+    return nullptr;
+}
+
+Vector<ServiceWorker::ClientSnapshot> WorkerAgentParent::query_service_worker_clients(WorkerAgentOwnerToken owner_token, Optional<Utf16String> const& id, Bindings::ClientType type, bool include_uncontrolled, bool& insecure_client)
+{
+    auto parent = worker_agent_parents().find(owner_token);
+    if (parent == worker_agent_parents().end() || parent->value->m_agent_type != AgentType::ServiceWorker)
+        return {};
+    auto& agent = *parent->value;
+    auto storage_key = StorageAPI::obtain_a_storage_key(agent.m_url.origin());
+    if (!storage_key.has_value())
+        return {};
+
+    struct Candidate {
+        ServiceWorker::ClientSnapshot snapshot;
+        double time_origin;
+    };
+    Vector<Candidate> candidates;
+    auto& source = static_cast<ServiceWorker::ServiceWorker&>(*agent.m_worker_event_target);
+    // FIXME: The worker's owner can only see the environments on its own event loop.
+    agent.m_outside_settings->responsible_event_loop().for_each_related_environment_settings_object([&](EnvironmentSettingsObject& settings) {
+        if (settings.discarded() || !settings.execution_ready || settings.id.is_empty())
+            return;
+        if (StorageAPI::obtain_a_storage_key(settings) != storage_key)
+            return;
+        if (id.has_value() && id->utf16_view() != settings.id.to_string().bytes_as_string_view())
+            return;
+        auto snapshot = ServiceWorker::ClientSnapshot::from_environment(settings);
+        if (!snapshot.has_value())
+            return;
+        if (!is_secure_context(settings)) {
+            if (id.has_value())
+                insecure_client = true;
+            return;
+        }
+        if (type != Bindings::ClientType::All && type != snapshot->type)
+            return;
+        if (!include_uncontrolled && settings.active_service_worker() != source.service_worker_record())
+            return;
+        auto* window = window_from_global_object(settings.global_object());
+        if (window && !window->associated_document().is_fully_active())
+            return;
+
+        candidates.append({ snapshot.release_value(), settings.time_origin() });
+    });
+    quick_sort(candidates, [](auto const& a, auto const& b) {
+        if (a.snapshot.type == Bindings::ClientType::Window && b.snapshot.type != Bindings::ClientType::Window)
+            return true;
+        if (a.snapshot.type != Bindings::ClientType::Window && b.snapshot.type == Bindings::ClientType::Window)
+            return false;
+        return a.time_origin < b.time_origin;
+    });
+    Vector<ServiceWorker::ClientSnapshot> clients;
+    for (auto& candidate : candidates)
+        clients.append(move(candidate.snapshot));
+    return clients;
+}
+
+void WorkerAgentParent::claim_service_worker_clients(WorkerAgentOwnerToken owner_token)
+{
+    auto parent = worker_agent_parents().find(owner_token);
+    if (parent == worker_agent_parents().end() || !parent->value->m_service_worker_registration.has_value())
+        return;
+    auto& agent = *parent->value;
+    auto key = StorageAPI::obtain_a_storage_key(agent.m_url.origin());
+    if (!key.has_value())
+        return;
+    auto registration = ServiceWorker::Registration::get(*key, agent.m_service_worker_registration->scope_url);
+    auto* worker = static_cast<ServiceWorker::ServiceWorker&>(*agent.m_worker_event_target).service_worker_record();
+    if (!registration.has_value() || !worker || registration->active_worker() != worker)
+        return;
+
+    agent.m_outside_settings->responsible_event_loop().for_each_related_environment_settings_object([&](auto& client) {
+        if (client.discarded() || !client.execution_ready || StorageAPI::obtain_a_storage_key(client) != key || !is_secure_context(client))
+            return;
+        auto& global = client.global_object();
+        if (auto* window = window_from_global_object(global)) {
+            auto const& document = window->associated_document();
+            if (!document.is_fully_active() || !document.may_be_controlled_by_service_worker())
+                return;
+        }
+        if (Bindings::service_worker_global_scope_from_global_object(global))
+            return;
+        auto match = ServiceWorker::Registration::match(*key, client.creation_url);
+        if (match.ptr() == registration.ptr())
+            ServiceWorker::ServiceWorkerContainer::change_controller(client, registration.value(), *worker);
+    });
+}
+
+void WorkerAgentParent::request_service_worker_skip_waiting(WorkerAgentOwnerToken owner_token)
+{
+    auto parent = worker_agent_parents().find(owner_token);
+    if (parent == worker_agent_parents().end() || parent->value->m_agent_type != AgentType::ServiceWorker)
+        return;
+    auto& agent = *parent->value;
+    auto* worker = static_cast<ServiceWorker::ServiceWorker&>(*agent.m_worker_event_target).service_worker_record();
+    if (!worker)
+        return;
+    worker->skip_waiting = true;
+    if (auto registration = worker->registration.strong_ref(); registration && registration->waiting_worker() == worker)
+        ServiceWorker::try_activate(agent.m_outside_settings->responsible_event_loop(), *registration);
+}
+
+void WorkerAgentParent::store_service_worker_script_resource(WorkerAgentOwnerToken owner_token, ServiceWorkerScriptResource resource)
+{
+    auto parent = worker_agent_parents().find(owner_token);
+    if (parent == worker_agent_parents().end() || parent->value->m_agent_type != AgentType::ServiceWorker)
+        return;
+    auto* worker = static_cast<ServiceWorker::ServiceWorker&>(*parent->value->m_worker_event_target).service_worker_record();
+    if (worker && worker->registration_snapshot.has_value())
+        worker->registration_snapshot->script_resources.append(move(resource));
+}
+
+Vector<NonnullRefPtr<ServiceWorker::Registration>> WorkerAgentParent::live_service_worker_registrations_for_origin(URL::Origin const& origin)
+{
+    Vector<NonnullRefPtr<ServiceWorker::Registration>> registrations;
+    for (auto const& entry : worker_agent_parents()) {
+        auto const& agent = *entry.value;
+        if (agent.m_agent_type != AgentType::ServiceWorker || !agent.m_url.origin().is_same_origin(origin))
+            continue;
+        auto* worker = static_cast<ServiceWorker::ServiceWorker&>(*agent.m_worker_event_target).service_worker_record();
+        if (auto registration = worker ? worker->registration.strong_ref() : nullptr)
+            registrations.append(registration.release_nonnull());
+    }
+    return registrations;
+}
+
+bool WorkerAgentParent::keeps_service_worker_alive_after_owner_discard() const
+{
+    if (m_agent_type != AgentType::ServiceWorker)
+        return false;
+    auto* worker = static_cast<ServiceWorker::ServiceWorker&>(*m_worker_event_target).service_worker_record();
+    auto registration = worker ? worker->registration.strong_ref() : nullptr;
+    return registration && (worker->pending_message_events > 0 || registration->waiting_worker() == worker || (registration->active_worker() == worker && (worker->has_pending_events() || registration->has_clients(m_outside_settings->responsible_event_loop()))));
+}
+
+void WorkerAgentParent::service_worker_message_queued()
+{
+    auto* worker = static_cast<ServiceWorker::ServiceWorker&>(*m_worker_event_target).service_worker_record();
+    VERIFY(worker);
+    if (++worker->pending_message_events == 1)
+        m_registration_with_pending_messages = worker->registration.strong_ref();
+}
+
+void WorkerAgentParent::service_worker_message_finished(WorkerAgentOwnerToken owner_token)
+{
+    auto parent = worker_agent_parents().find(owner_token);
+    if (parent == worker_agent_parents().end())
+        return;
+    auto& agent = *parent->value;
+    auto* worker = static_cast<ServiceWorker::ServiceWorker&>(*agent.m_worker_event_target).service_worker_record();
+    if (!worker || --worker->pending_message_events > 0)
+        return;
+    if (auto registration = move(agent.m_registration_with_pending_messages))
+        ServiceWorker::client_stopped_using_registration(agent.m_outside_settings->responsible_event_loop(), *registration);
+}
+
+bool WorkerAgentParent::owner_discarded() const
+{
+    return m_outside_settings->discarded();
+}
+
+void WorkerAgentParent::post_message_to_service_worker_client(WorkerAgentOwnerToken owner_token, EnvironmentId const& id, SerializedTransferRecord message)
+{
+    auto parent = worker_agent_parents().find(owner_token);
+    if (parent == worker_agent_parents().end() || parent->value->m_agent_type != AgentType::ServiceWorker)
+        return;
+    auto& agent = *parent->value;
+    auto origin = agent.m_url.origin();
+    auto& source = static_cast<ServiceWorker::ServiceWorker&>(*agent.m_worker_event_target);
+    auto* worker = source.service_worker_record();
+    auto settings = GC::make_root(agent.m_outside_settings->responsible_event_loop().environment_settings_object_with_id(id));
+    if (!worker || !settings || settings->discarded() || !settings->execution_ready || !settings->origin().is_same_origin(origin))
+        return;
+    if (auto container = service_worker_container_for_client(*settings))
+        container->enqueue_message(*worker, origin, move(message));
+}
+
 void WorkerAgentParent::fail_pending_service_worker_lifecycle_steps()
 {
     auto pending_steps = move(m_pending_service_worker_lifecycle_steps);
@@ -358,6 +549,12 @@ void WorkerAgentParent::forget_agent()
     fail_pending_service_worker_lifecycle_steps();
     fall_back_pending_service_worker_fetch_events();
     m_pending_dedicated_worker_fetches.clear();
+    if (m_agent_type == AgentType::ServiceWorker) {
+        if (auto* worker = static_cast<ServiceWorker::ServiceWorker&>(*m_worker_event_target).service_worker_record())
+            worker->pending_message_events = 0;
+        if (auto registration = move(m_registration_with_pending_messages))
+            ServiceWorker::client_stopped_using_registration(m_outside_settings->responsible_event_loop(), *registration);
+    }
 }
 
 void WorkerAgentParent::dispatch_error_event()

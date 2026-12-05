@@ -11,7 +11,10 @@
 #include <AK/String.h>
 #include <LibFetch/Fetch/Infrastructure/HTTP/Requests.h>
 #include <LibFetch/Fetch/Infrastructure/HTTP/Responses.h>
+#include <LibWeb/Forward.h>
 #include <LibWeb/WebRTC/EncodedFrame.h>
+#include <LibWebCommon/Bindings/Client.h>
+#include <LibWebCommon/HTML/Scripting/EnvironmentId.h>
 #include <LibWebCommon/HTML/SerializationRecords.h>
 
 namespace Web::ServiceWorker {
@@ -21,6 +24,8 @@ class FetchEventAbortSignal;
 }
 
 namespace Web::HTML {
+
+struct ServiceWorkerScriptResource;
 
 enum class ServiceWorkerLifecycleStep : u8 {
     RunScript,
@@ -38,6 +43,13 @@ public:
     virtual void run_service_worker_lifecycle_step(ServiceWorkerLifecycleStep, u64 request_id) = 0;
     // Replies with the service worker's response to the request, or with null for the fetch to go on to the network.
     virtual void dispatch_service_worker_fetch_event(NonnullRefPtr<Fetch::Infrastructure::Request>, String client_id, String resulting_client_id, NonnullRefPtr<ServiceWorker::FetchEventAbortSignal>, u64 request_id) = 0;
+    virtual void query_service_worker_clients(u64 request_id, Optional<Utf16String> id, Bindings::ClientType, bool include_uncontrolled) = 0;
+    virtual void claim_service_worker_clients(u64 request_id) = 0;
+    virtual void request_service_worker_skip_waiting(u64 request_id) = 0;
+    virtual void store_service_worker_script_resource(ServiceWorkerScriptResource) = 0;
+    virtual void service_worker_message_finished() = 0;
+    virtual void post_message_to_service_worker_client(EnvironmentId, SerializedTransferRecord) = 0;
+    virtual void post_message_to_service_worker(Optional<ServiceWorker::ClientSnapshot>, URL::Origin, SerializedTransferRecord) = 0;
 
     virtual void rtc_transform_init(u64 transform_id, SerializedTransferRecord options_record) = 0;
     virtual void rtc_transform_teardown(u64 transform_id) = 0;
