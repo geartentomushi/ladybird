@@ -579,6 +579,11 @@ update_hosts_file_if_needed() {
 execute_wpt() {
     local procs
 
+    # Nightly confirmation can rerun against WebDrivers that predate this option.
+    if "${WEBDRIVER_BINARY}" --help 2>&1 | grep -F -- '--disable-font-antialiasing' >/dev/null; then
+        WPT_ARGS+=( "--webdriver-arg=--disable-font-antialiasing" )
+    fi
+
     ensure_profiles_root
 
     procs=$(make_instances)

@@ -26,6 +26,9 @@ void set_font_rasterizer(FontRasterizer);
 // Keep the font rendering settings used by the test baselines.
 void use_test_font_rendering();
 
+void disable_font_antialiasing();
+bool font_antialiasing_is_disabled();
+
 SkSurfaceProps skia_text_surface_properties(u32 flags, bool allows_lcd_text);
 
 // The Skia font that draws the glyphs of a font at a scale. Empty if Skia cannot load the font's typeface; the caller

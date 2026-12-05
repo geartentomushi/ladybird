@@ -41,6 +41,7 @@ using Compositor::FontRasterizer;
 
 static FontRasterizer s_font_rasterizer { FontRasterizer::Platform };
 static bool s_use_test_font_rendering { false };
+static bool s_disable_font_antialiasing { false };
 
 #if defined(USE_FONTCONFIG)
 static SkFontHinting to_skia_hinting(Gfx::FontHintingStyle style)
@@ -239,6 +240,16 @@ void use_test_font_rendering()
     s_use_test_font_rendering = true;
 }
 
+void disable_font_antialiasing()
+{
+    s_disable_font_antialiasing = true;
+}
+
+bool font_antialiasing_is_disabled()
+{
+    return s_disable_font_antialiasing;
+}
+
 #if defined(AK_OS_LINUX) && defined(USE_FONTCONFIG)
 static SkPixelGeometry configured_pixel_geometry()
 {
@@ -303,6 +314,9 @@ Optional<SkFont> skia_font(Gfx::Font const& font, float scale, [[maybe_unused]] 
             sk_font.setEdging(SkFont::Edging::kSubpixelAntiAlias);
     }
 #endif
+
+    if (s_disable_font_antialiasing)
+        sk_font.setEdging(SkFont::Edging::kAlias);
 
     return sk_font;
 }

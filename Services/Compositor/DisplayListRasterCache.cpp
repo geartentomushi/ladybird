@@ -474,6 +474,8 @@ static sk_sp<SkTextBlob> make_text_blob(Gfx::Font const& font, float scale, Read
     default:
         break;
     }
+    if (font_antialiasing_is_disabled())
+        sk_font.setEdging(SkFont::Edging::kAlias);
 #endif
     SkTextBlobBuilder builder;
     auto const& run = builder.allocRunPos(sk_font, glyphs.size());
