@@ -7,6 +7,9 @@
     <svg id="nested" style="margin: 5%; padding: 6%;"></svg>
     <foreignObject width="80" height="50">
         <div id="html" style="margin: 10%; padding: 15%;"></div>
+        <div style="width: 80px">
+            <svg id="embedded" width="30" height="20" style="margin: 10%; padding: 15%"></svg>
+        </div>
     </foreignObject>
 </svg>
 <svg style="zoom: 2; padding: 8px 10%">
@@ -15,7 +18,7 @@
 </svg>
 <script>
     test(() => {
-        for (const id of ["rect", "zoomed", "nested", "outer", "html", "inherited-padding"]) {
+        for (const id of ["rect", "zoomed", "nested", "outer", "html", "inherited-padding", "embedded"]) {
             const style = getComputedStyle(document.getElementById(id));
             println(`${id}: ${style.margin} / ${style.padding}`);
         }
