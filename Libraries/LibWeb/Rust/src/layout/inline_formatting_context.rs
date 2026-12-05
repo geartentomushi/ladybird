@@ -1728,18 +1728,75 @@ pub(crate) struct TextBoxTrimSides {
 
 impl TextBoxTrimSides {
     pub(crate) fn of_block_container(pass: &LayoutPass<'_>, block_container: Node) -> Self {
-        use crate::css::css_enums::{text_box_trim, writing_mode};
-
-        let style = StyleValues::for_node(pass, block_container);
         // FIXME: Trim the lines of vertical writing modes too.
-        if style.writing_mode() != writing_mode::HORIZONTAL_TB {
+        if StyleValues::for_node(pass, block_container).writing_mode()
+            != crate::css::css_enums::writing_mode::HORIZONTAL_TB
+        {
             return Self::default();
         }
-        let trim = style.text_box_trim();
         Self {
-            start: matches!(trim, text_box_trim::TRIM_START | text_box_trim::TRIM_BOTH),
-            end: matches!(trim, text_box_trim::TRIM_END | text_box_trim::TRIM_BOTH),
+            start: text_box_trim_reaches_lines_of(pass, block_container, true),
+            end: text_box_trim_reaches_lines_of(pass, block_container, false),
         }
+    }
+}
+
+// https://drafts.csswg.org/css-inline-3/#text-box-trim
+fn text_box_trim_reaches_lines_of(pass: &LayoutPass<'_>, block_container: Node, at_start: bool) -> bool {
+    use crate::css::css_enums::text_box_trim;
+
+    let trims_side = if at_start {
+        text_box_trim::TRIM_START
+    } else {
+        text_box_trim::TRIM_END
+    };
+    let mut node = block_container;
+    loop {
+        let style = StyleValues::for_node(pass, node);
+        let trim = style.text_box_trim();
+        if trim == text_box_trim::TRIM_BOTH || trim == trims_side {
+            return true;
+        }
+        // "If there is no such line, or if there is intervening non-zero padding or borders, there is no effect."
+        // NB: A percentage counts as non-zero padding.
+        let (border, padding) = if at_start {
+            (style.border_top_width(), style.padding_top())
+        } else {
+            (style.border_bottom_width(), style.padding_bottom())
+        };
+        if border != CssPixels::default()
+            || padding.contains_percentage()
+            || padding.to_px(CssPixels::default()) != CssPixels::default()
+        {
+            return false;
+        }
+        // NB: An inline-level block container's lines are inside its parent's line, not its parent's first or last.
+        let facts = NodeFacts::new(pass, node);
+        if !facts.is_in_flow() || !facts.display().is_block_outside() {
+            return false;
+        }
+        let parent = pass.parent(node);
+        if parent.is_invalid() {
+            return false;
+        }
+        // NB: Like ::first-line, text-box-trim does not propagate through flex, grid, or table formatting contexts.
+        let parent_display = NodeFacts::new(pass, parent).display();
+        if !parent_display.is_flow_inside() && !parent_display.is_flow_root_inside() {
+            return false;
+        }
+        let is_in_flow_box = |child: &Node| {
+            let facts = NodeFacts::new(pass, *child);
+            !facts.is_text_node() && !facts.is_list_item_marker_box() && facts.is_in_flow()
+        };
+        let edge_child = if at_start {
+            pass.children(parent).find(is_in_flow_box)
+        } else {
+            pass.children_rev(parent).find(is_in_flow_box)
+        };
+        if edge_child != Some(node) {
+            return false;
+        }
+        node = parent;
     }
 }
 

@@ -1,0 +1,9 @@
+mixed: 96
+middle: 40
+padding: 74
+border: 74
+accumulated: 16
+margin: 16
+empty: 26
+flex: 40
+out-of-flow: 16

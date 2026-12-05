@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<link rel="stylesheet" href="../../../Ref/input/wpt-import/fonts/ahem.css">
+<style>
+    body { font: 20px/40px Ahem; }
+    .both { text-box: trim-both cap alphabetic; }
+    .start { text-box: trim-start cap alphabetic; }
+    .end { text-box-trim: trim-end; }
+    .pad { padding-top: 8px; }
+    .border { border-bottom: 4px solid; }
+    .margin { margin-top: 8px; }
+    .flex { display: flex; }
+    .abs { position: absolute; }
+</style>
+<main>
+<div id="mixed" class="both">A<div id="middle">B</div>C</div>
+<div id="padding" class="both"><div class="pad">A</div><div>B</div></div>
+<div id="border" class="both"><div>A</div><div class="border">B</div></div>
+<div id="accumulated" class="start"><div class="end"><div>A</div></div></div>
+<div id="margin" class="both"><div class="margin">A</div></div>
+<div id="empty" class="both"><div></div><div>A</div></div>
+<div id="flex" class="both"><div class="flex"><div>A</div></div></div>
+<div id="out-of-flow" class="both"><div class="abs">A</div><div>B</div><div class="abs">C</div></div>
+</main>
+<script src="../include.js"></script>
+<script>
+    asyncTest(async done => {
+        await document.fonts.ready;
+        for (const element of document.querySelectorAll("main [id]"))
+            println(`${element.id}: ${element.getBoundingClientRect().height}`);
+        done();
+    });
+</script>

@@ -209,6 +209,11 @@ Status tags:
 - **Why it existed**: Ladybird rounded the font's x-height to a layout pixel increment before multiplying it by the CSS length, which magnified small rounding errors.
 - **Fix**: Keep the font's x-height unrounded when resolving `ex` and `rex` lengths.
 
+### PR pending — Trim text across nested horizontal blocks *(Active)*
+- **Issue**: Text inside nested blocks kept extra space at the outer edges, including when a parent mixed text and block children.
+- **Why it existed**: Ladybird only trimmed lines belonging directly to the box that requested trimming.
+- **Fix**: Port the nested edge checks from [upstream Ladybird PR #16986](https://github.com/LadybirdBrowser/ladybird/pull/16986). Trim the first and last lines through eligible child blocks and anonymous wrappers, stopping at intervening padding, borders, or formatting contexts that do not propagate trimming.
+
 ### [PR #166](https://github.com/geartentomushi/ladybird/pull/166) — Trim the first and last lines of horizontal blocks *(Active)*
 - **Issue**: Horizontal blocks kept extra space above the first line and below the last line even when authors requested text box trimming.
 - **Why it existed**: Ladybird understood the CSS properties but did not use them when sizing lines.
