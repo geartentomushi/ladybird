@@ -88,7 +88,15 @@ struct FontFaceSize {
     float points;
     bool apply_size_adjust;
     bool automatic_optical_size;
+    FontFaceSnapshot::PaletteValues const* palette { nullptr };
 };
+
+static NonnullRefPtr<Gfx::Font const> apply_palette(NonnullRefPtr<Gfx::Font const> font, FontFaceSnapshot::PaletteValues const* palette)
+{
+    if (palette)
+        return font->with_palette(palette->index, palette->background, palette->overrides.span());
+    return font;
+}
 
 struct ExplicitVariationAxes {
     bool weight { false };
@@ -144,11 +152,17 @@ static RefPtr<Gfx::FontCascadeListBuilder> font_for_face(FontFaceSnapshot::Face 
     };
     auto font_list = Gfx::FontCascadeListBuilder::create();
     if (face.typeface) {
-        font_list->add(face.typeface->font(point_size, variations, shape_features, synthesis_for_face(face, key, *face.typeface, synthesis_request, variations), metric_overrides), face.unicode_ranges);
+        auto font = face.typeface->font(point_size, variations, shape_features, synthesis_for_face(face, key, *face.typeface, synthesis_request, variations), metric_overrides);
+        font_list->add(apply_palette(move(font), size.palette), face.unicode_ranges);
     } else if (face.has_urls) {
-        font_list->add_pending_face(face.unicode_ranges, face.id, face.rendering_state, [face, key, rendering_typeface = face.rendering_typeface, point_size, variations, shape_features, synthesis_request, metric_overrides]() -> RefPtr<Gfx::Font const> {
-            if (auto typeface = rendering_typeface->get())
-                return typeface->font(point_size, variations, shape_features, synthesis_for_face(face, key, *typeface, synthesis_request, variations), metric_overrides);
+        Optional<FontFaceSnapshot::PaletteValues> palette;
+        if (size.palette)
+            palette = *size.palette;
+        font_list->add_pending_face(face.unicode_ranges, face.id, face.rendering_state, [face, key, rendering_typeface = face.rendering_typeface, point_size, variations, shape_features, synthesis_request, metric_overrides, palette = move(palette)]() -> RefPtr<Gfx::Font const> {
+            if (auto typeface = rendering_typeface->get()) {
+                auto font = typeface->font(point_size, variations, shape_features, synthesis_for_face(face, key, *typeface, synthesis_request, variations), metric_overrides);
+                return apply_palette(move(font), palette.has_value() ? &*palette : nullptr);
+            }
             return {};
         });
     }
@@ -165,7 +179,8 @@ struct MatchingFontCandidate {
     {
         if (system_typeface) {
             auto font_list = Gfx::FontCascadeListBuilder::create();
-            font_list->add(system_typeface->font(size.points, variations, shape_features, system_typeface->synthesis_for(synthesis_request, variations)));
+            auto font = system_typeface->font(size.points, variations, shape_features, system_typeface->synthesis_for(synthesis_request, variations));
+            font_list->add(apply_palette(move(font), size.palette));
             return font_list;
         }
 
@@ -317,6 +332,19 @@ NonnullRefPtr<Gfx::FontCascadeList const> resolve_font_cascade(FontFaceSnapshot 
     auto font_weight = key.font_weight;
     auto const& font_width = key.font_width;
     auto font_optical_sizing = key.font_optical_sizing;
+    auto const& font_palette = key.feature_values[to_underlying(FontResolutionFeatureInput::FontPalette)];
+    FontFaceSnapshot::PaletteValues background_palette;
+    if (font_palette && font_palette->to_keyword() == Keyword::Light)
+        background_palette.background = Gfx::Font::PaletteBackground::Light;
+    else if (font_palette && font_palette->to_keyword() == Keyword::Dark)
+        background_palette.background = Gfx::Font::PaletteBackground::Dark;
+    auto palette_for_family = [&](Utf16FlyString const& family) -> FontFaceSnapshot::PaletteValues const* {
+        if (background_palette.background.has_value())
+            return &background_palette;
+        if (font_palette && font_palette->is_custom_ident())
+            return snapshot.font_palette_values(font_palette->as_custom_ident().custom_ident(), family);
+        return nullptr;
+    };
 
     // FIXME: We round to int here as that is what is expected by our font infrastructure below
     auto weight = round_to<int>(font_weight);
@@ -423,7 +451,8 @@ NonnullRefPtr<Gfx::FontCascadeList const> resolve_font_cascade(FontFaceSnapshot 
             return {};
 
         auto font_list = Gfx::FontCascadeListBuilder::create();
-        font_list->add(typeface->font(face_size.points, variation, shape_features, typeface->synthesis_for(synthesis_request, variation)));
+        auto font = typeface->font(face_size.points, variation, shape_features, typeface->synthesis_for(synthesis_request, variation));
+        font_list->add(apply_palette(move(font), palette_for_family(family)));
         return font_list;
     };
 #endif
@@ -431,6 +460,8 @@ NonnullRefPtr<Gfx::FontCascadeList const> resolve_font_cascade(FontFaceSnapshot 
     auto find_font = [&](Utf16FlyString const& family, FontFamilySource source = FontFamilySource::AuthorAndSystem) -> RefPtr<Gfx::FontCascadeListBuilder> {
         auto const shape_features = shape_features_for(key, &font_feature_values_for_family(family));
         auto const* author_family = source == FontFamilySource::AuthorAndSystem ? snapshot.family(family) : nullptr;
+        auto size = face_size;
+        size.palette = palette_for_family(family);
 
         // An exact key is not necessarily the only match when a width range can also contain the requested width.
         if (author_family && !author_family->has_width_ranges) {
@@ -442,7 +473,7 @@ NonnullRefPtr<Gfx::FontCascadeList const> resolve_font_cascade(FontFaceSnapshot 
                     .width = { font_width.value(), font_width.value() },
                 },
             };
-            if (auto found_font = exact.font_with_point_size(snapshot, face_size, variation, explicit_axes, shape_features, synthesis_request))
+            if (auto found_font = exact.font_with_point_size(snapshot, size, variation, explicit_axes, shape_features, synthesis_request))
                 return found_font;
         }
 
@@ -451,7 +482,7 @@ NonnullRefPtr<Gfx::FontCascadeList const> resolve_font_cascade(FontFaceSnapshot 
         auto platform_family = font_family_name_for_platform(family);
         if (auto system_ui_font_kind = macos_system_ui_font_kind_from_family_name(platform_family.bytes_as_string_view()); system_ui_font_kind.has_value() && !Platform::FontPlugin::the().is_layout_test_mode()) {
             if (author_family) {
-                if (auto author_font = font_matching_algorithm(snapshot, family, author_family, weight, font_width, slope, face_size, variation, explicit_axes, shape_features, synthesis_request, FontFamilySource::AuthorOnly))
+                if (auto author_font = font_matching_algorithm(snapshot, family, author_family, weight, font_width, slope, size, variation, explicit_axes, shape_features, synthesis_request, FontFamilySource::AuthorOnly))
                     return author_font;
             }
             if (auto system_font = find_macos_system_ui_font(system_ui_font_kind.value(), family))
@@ -459,7 +490,7 @@ NonnullRefPtr<Gfx::FontCascadeList const> resolve_font_cascade(FontFaceSnapshot 
         }
 #endif
 
-        if (auto found_font = font_matching_algorithm(snapshot, family, author_family, weight, font_width, slope, face_size, variation, explicit_axes, shape_features, synthesis_request, source); found_font && !found_font->is_empty())
+        if (auto found_font = font_matching_algorithm(snapshot, family, author_family, weight, font_width, slope, size, variation, explicit_axes, shape_features, synthesis_request, source); found_font && !found_font->is_empty())
             return found_font;
 
         return {};

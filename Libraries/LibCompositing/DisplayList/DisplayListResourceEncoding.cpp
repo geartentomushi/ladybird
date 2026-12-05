@@ -23,6 +23,12 @@ ErrorOr<void> encode(Encoder& encoder, Compositing::DisplayListFontDescription c
     TRY(encoder.encode(description.synthesis.bold));
     TRY(encoder.encode(description.synthesis.oblique_angle));
     TRY(encoder.encode(description.is_invisible));
+    TRY(encoder.encode(description.palette.index));
+    TRY(encoder.encode(static_cast<u32>(description.palette.overrides.size())));
+    for (auto const& entry : description.palette.overrides) {
+        TRY(encoder.encode(entry.index));
+        TRY(encoder.encode(entry.color));
+    }
     return {};
 }
 
@@ -39,6 +45,14 @@ ErrorOr<Compositing::DisplayListFontDescription> decode(Decoder& decoder)
     if (!__builtin_isfinite(synthesis.oblique_angle) || AK::fabs(synthesis.oblique_angle) > 90)
         return Error::from_string_literal("Invalid synthetic oblique angle");
     auto is_invisible = TRY(decoder.decode<bool>());
+    auto palette_index = TRY(decoder.decode<u16>());
+    auto override_count = TRY(decoder.decode<u32>());
+    Gfx::FontPalette palette { .index = palette_index, .overrides = {} };
+    for (u32 i = 0; i < override_count; ++i) {
+        auto index = TRY(decoder.decode<u16>());
+        auto color = TRY(decoder.decode<u32>());
+        TRY(palette.overrides.try_append({ index, color }));
+    }
 
     return Compositing::DisplayListFontDescription {
         .id = id,
@@ -47,6 +61,7 @@ ErrorOr<Compositing::DisplayListFontDescription> decode(Decoder& decoder)
         .variation_settings = move(variation_settings),
         .synthesis = synthesis,
         .is_invisible = is_invisible,
+        .palette = move(palette),
     };
 }
 

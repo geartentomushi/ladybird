@@ -9,11 +9,13 @@
  */
 
 #include "FontComputer.h"
+#include <AK/Math.h>
 #include <AK/Platform.h>
 #include <AK/ScopeGuard.h>
 #include <LibGC/RootHashTable.h>
 #include <LibGfx/Font/Font.h>
 #include <LibGfx/Font/FontDatabase.h>
+#include <LibWeb/CSS/CalculationResolutionContext.h>
 #include <LibWeb/CSS/Fetch.h>
 #include <LibWeb/CSS/FontFaceSet.h>
 #include <LibWeb/CSS/FontFaceSnapshot.h>
@@ -23,6 +25,9 @@
 #include <LibWeb/CSS/RustFontFeatureValues.h>
 #include <LibWeb/CSS/StyleComputer.h>
 #include <LibWeb/CSS/StyleSheetState.h>
+#include <LibWeb/CSS/StyleValues/CalculatedStyleValue.h>
+#include <LibWeb/CSS/StyleValues/IntegerStyleValue.h>
+#include <LibWeb/CSS/StyleValues/StyleValueList.h>
 #include <LibWeb/DOM/Document.h>
 #include <LibWeb/DOM/ShadowRoot.h>
 #include <LibWeb/Fetch/Response.h>
@@ -559,6 +564,73 @@ void FontComputer::bump_environment_generation()
     m_font_face_snapshot = nullptr;
 }
 
+static Vector<Utf16FlyString> palette_families(RustDescriptorBlock const& descriptors)
+{
+    Vector<Utf16FlyString> families;
+    auto value = descriptors.descriptor(DescriptorNameAndID::from_id(DescriptorID::FontFamily));
+    if (!value || !value->is_value_list())
+        return families;
+    for (auto const& family : value->as_value_list().values()) {
+        if (!family->is_string() && !family->is_custom_ident())
+            return {};
+        families.append(string_from_style_value(family));
+    }
+    return families;
+}
+
+static Optional<u32> palette_index(StyleValue const& value, CalculationResolutionContext const& context)
+{
+    if (value.is_integer() && value.as_integer().integer() >= 0)
+        return static_cast<u32>(value.as_integer().integer());
+    if (value.is_calculated()) {
+        auto number = value.as_calculated().resolve_number(context);
+        if (number.has_value() && *number >= 0 && *number <= NumericLimits<u32>::max())
+            return static_cast<u32>(AK::floor(*number + 0.5));
+    }
+    return {};
+}
+
+static Vector<FontFaceSnapshot::NamedPalette> collect_font_palettes(DOM::Document const& document)
+{
+    Vector<FontFaceSnapshot::NamedPalette> palettes;
+    CalculationResolutionContext context { .length_resolution_context = Length::ResolutionContext::for_document(document) };
+    document.style_scope().for_each_active_css_style_sheet([&](StyleSheetState const& sheet) {
+        sheet.for_each_effective_rule_data(TraversalOrder::Preorder, [&](RustRuleView const& rule, Utf16View) {
+            if (rule.type() != RustRule::Type::FontPaletteValues)
+                return;
+            auto descriptors = rule.descriptors();
+            auto families = palette_families(descriptors);
+            if (families.is_empty())
+                return;
+
+            FontFaceSnapshot::PaletteValues values;
+            if (auto base = descriptors.descriptor(DescriptorNameAndID::from_id(DescriptorID::BasePalette))) {
+                if (base->to_keyword() == Keyword::Light)
+                    values.background = Gfx::Font::PaletteBackground::Light;
+                else if (base->to_keyword() == Keyword::Dark)
+                    values.background = Gfx::Font::PaletteBackground::Dark;
+                else
+                    values.index = palette_index(*base, context).value_or(0);
+            }
+            if (auto overrides = descriptors.descriptor(DescriptorNameAndID::from_id(DescriptorID::OverrideColors)); overrides && overrides->is_value_list()) {
+                for (auto const& pair : overrides->as_value_list().values()) {
+                    auto const& entries = pair->as_value_list().values();
+                    auto index = palette_index(*entries[0], context);
+                    if (!index.has_value() || *index > NumericLimits<u16>::max())
+                        continue;
+                    auto color = entries[1]->to_color({});
+                    if (!color.has_value())
+                        continue;
+                    values.overrides.remove_all_matching([&](auto const& entry) { return entry.index == *index; });
+                    values.overrides.append({ static_cast<u16>(*index), color->value() });
+                }
+            }
+            palettes.append({ Utf16FlyString { rule.name() }, move(families), move(values) });
+        });
+    });
+    return palettes;
+}
+
 NonnullRefPtr<FontFaceSnapshot const> FontComputer::font_face_snapshot() const
 {
     if (m_font_face_snapshot)
@@ -591,7 +663,7 @@ NonnullRefPtr<FontFaceSnapshot const> FontComputer::font_face_snapshot() const
         }
         table.set(key, move(snapshot_faces));
     }
-    m_font_face_snapshot = FontFaceSnapshot::create(m_environment_generation, move(table), font_feature_values_by_scope());
+    m_font_face_snapshot = FontFaceSnapshot::create(m_environment_generation, move(table), font_feature_values_by_scope(), m_document ? collect_font_palettes(*m_document) : Vector<FontFaceSnapshot::NamedPalette> {});
     return *m_font_face_snapshot;
 }
 
@@ -780,11 +852,20 @@ void FontComputer::forget_font_feature_values_declared_by(RustRuleView const& ru
     }
 }
 
-void FontComputer::forget_font_feature_values_declared_in(StyleSheetState const& sheet)
+void FontComputer::forget_font_palette_values_declared_by(RustRuleView const& rule)
+{
+    auto families = palette_families(rule.descriptors());
+    if (!families.is_empty())
+        clear_computed_font_cache(families);
+}
+
+void FontComputer::forget_font_values_declared_in(StyleSheetState const& sheet)
 {
     for_each_nested_font_rule(sheet.native_rules().handle(), [this](RustRuleView const& rule) {
         if (rule.type() == RustRule::Type::FontFeatureValues)
             forget_font_feature_values_declared_by(rule);
+        else if (rule.type() == RustRule::Type::FontPaletteValues)
+            forget_font_palette_values_declared_by(rule);
     });
 }
 

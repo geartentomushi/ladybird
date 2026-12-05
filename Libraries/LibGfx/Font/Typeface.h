@@ -107,19 +107,43 @@ private:
     }
 };
 
+struct FontPalette {
+    struct Override {
+        u16 index;
+        u32 color;
+
+        bool operator==(Override const&) const = default;
+    };
+
+    u16 index { 0 };
+    Vector<Override> overrides;
+
+    bool operator==(FontPalette const&) const = default;
+    bool is_default() const { return index == 0 && overrides.is_empty(); }
+
+    unsigned hash() const
+    {
+        unsigned hash = index;
+        for (auto const& entry : overrides)
+            hash = pair_int_hash(hash, pair_int_hash(entry.index, entry.color));
+        return hash;
+    }
+};
+
 struct FontCacheKey {
     float point_size;
     Vector<FontVariationAxis> axes;
     Gfx::ShapeFeatures shape_features;
     FontSynthesis synthesis;
     FontMetricOverrides metric_overrides;
+    FontPalette palette;
 
     // Sizes and values compare by their bits, as the hash reads them, so that a key with NaN finds itself.
     bool operator==(FontCacheKey const& other) const
     {
         if (bit_cast<u32>(point_size) != bit_cast<u32>(other.point_size) || axes.size() != other.axes.size() || shape_features != other.shape_features
             || synthesis.bold != other.synthesis.bold || bit_cast<u32>(synthesis.oblique_angle) != bit_cast<u32>(other.synthesis.oblique_angle)
-            || metric_overrides != other.metric_overrides)
+            || metric_overrides != other.metric_overrides || palette != other.palette)
             return false;
         for (size_t index = 0; index < axes.size(); ++index) {
             if (axes[index].tag != other.axes[index].tag || bit_cast<u32>(axes[index].value) != bit_cast<u32>(other.axes[index].value))
@@ -135,7 +159,8 @@ struct FontCacheKey {
             h = pair_int_hash(h, pair_int_hash(axis.tag.to_u32(), bit_cast<u32>(axis.value)));
         h = pair_int_hash(h, Traits<Gfx::ShapeFeatures>::hash(shape_features));
         h = pair_int_hash(h, pair_int_hash(synthesis.bold, bit_cast<u32>(synthesis.oblique_angle)));
-        return pair_int_hash(h, metric_overrides.hash());
+        h = pair_int_hash(h, metric_overrides.hash());
+        return pair_int_hash(h, palette.hash());
     }
 };
 
@@ -180,7 +205,7 @@ public:
     RefPtr<FontDataBacking> font_data_backing() const { return m_font_data; }
     u32 collection_index() const { return m_ttc_index; }
 
-    [[nodiscard]] NonnullRefPtr<Font> font(float point_size, FontVariationSettings const& variations = {}, Gfx::ShapeFeatures const& shape_features = {}, FontSynthesis synthesis = {}, FontMetricOverrides = {}) const;
+    [[nodiscard]] NonnullRefPtr<Font> font(float point_size, FontVariationSettings const& variations = {}, Gfx::ShapeFeatures const& shape_features = {}, FontSynthesis synthesis = {}, FontMetricOverrides = {}, FontPalette const& = {}) const;
     // A font that measures and shapes text like font() but draws nothing. Each call makes a new font.
     [[nodiscard]] NonnullRefPtr<Font> invisible_font(float point_size, FontVariationSettings const& variations = {}, Gfx::ShapeFeatures const& shape_features = {}, FontSynthesis synthesis = {}, FontMetricOverrides = {}) const;
 

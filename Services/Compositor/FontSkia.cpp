@@ -129,11 +129,19 @@ sk_sp<SkTypeface> make_platform_skia_typeface([[maybe_unused]] sk_sp<SkData> con
 #endif
 }
 
-sk_sp<SkTypeface> make_skia_typeface(Gfx::Typeface const& typeface)
+sk_sp<SkTypeface> make_free_type_skia_typeface(sk_sp<SkData> const& data, unsigned collection_index)
+{
+    static NeverDestroyed<sk_sp<SkFontMgr>> font_manager { SkFontMgr_New_Custom_Empty() };
+    return (*font_manager)->makeFromStream(std::make_unique<SkMemoryStream>(data), SkFontArguments {}.setCollectionIndex(static_cast<int>(collection_index)));
+}
+
+sk_sp<SkTypeface> make_skia_typeface(Gfx::Typeface const& typeface, bool use_free_type = false)
 {
 #ifdef AK_OS_MACOS
-    if (auto const* core_text_typeface = as_if<Gfx::TypefaceCoreText>(typeface))
-        return SkMakeTypefaceFromCTFont(core_text_typeface->core_text_font());
+    if (!use_free_type) {
+        if (auto const* core_text_typeface = as_if<Gfx::TypefaceCoreText>(typeface))
+            return SkMakeTypefaceFromCTFont(core_text_typeface->core_text_font());
+    }
 #endif
     auto backing = typeface.font_data_backing();
     if (!backing)
@@ -143,12 +151,13 @@ sk_sp<SkTypeface> make_skia_typeface(Gfx::Typeface const& typeface)
     auto bytes = typeface.font_data();
     auto data = SkData::MakeWithProc(
         bytes.data(), bytes.size(), [](void const*, void* context) { static_cast<Gfx::Typeface::FontDataBacking*>(context)->unref(); }, backing.leak_ref());
-    if (auto skia_typeface = make_platform_skia_typeface(data, typeface))
-        return skia_typeface;
+    if (!use_free_type) {
+        if (auto skia_typeface = make_platform_skia_typeface(data, typeface))
+            return skia_typeface;
+    }
 
     // FreeType also loads some data that the font manager of the platform does not.
-    static NeverDestroyed<sk_sp<SkFontMgr>> font_manager { SkFontMgr_New_Custom_Empty() };
-    if (auto skia_typeface = (*font_manager)->makeFromStream(std::make_unique<SkMemoryStream>(data), SkFontArguments {}.setCollectionIndex(static_cast<int>(typeface.collection_index()))))
+    if (auto skia_typeface = make_free_type_skia_typeface(data, typeface.collection_index()))
         return skia_typeface;
 
     dbgln("Compositor: Skia does not load the typeface of family '{}'", typeface.family());
@@ -161,14 +170,12 @@ sk_sp<SkTypeface> const& skia_typeface(Gfx::Typeface const& typeface)
     return typeface.rasterizer_data([&] { return make<Gfx::TypefaceRasterizerData>(make_skia_typeface(typeface)); }).typeface;
 }
 
-// The typeface of the font's variations. Without variations, or if Skia cannot apply them, it is the typeface itself.
-sk_sp<SkTypeface> typeface_with_variations(Gfx::Font const& font)
+sk_sp<SkTypeface> typeface_for_font(Gfx::Font const& font)
 {
     auto const& typeface = skia_typeface(font.typeface());
-    if (!typeface)
-        return nullptr;
     auto axes = font.variation_settings().to_sorted_list();
-    if (axes.is_empty())
+    auto const& palette = font.palette();
+    if (axes.is_empty() && palette.is_default())
         return typeface;
 
     Vector<SkFontArguments::VariationPosition::Coordinate> coordinates;
@@ -178,8 +185,24 @@ sk_sp<SkTypeface> typeface_with_variations(Gfx::Font const& font)
     SkFontArguments arguments;
     arguments.setVariationDesignPosition({ coordinates.data(), static_cast<int>(coordinates.size()) });
     arguments.setCollectionIndex(static_cast<int>(font.typeface().collection_index()));
-    if (auto clone = typeface->makeClone(arguments))
-        return clone;
+    if (!palette.is_default()) {
+        Vector<SkFontArguments::Palette::Override> overrides;
+        overrides.ensure_capacity(palette.overrides.size());
+        for (auto const& entry : palette.overrides)
+            overrides.unchecked_append({ entry.index, entry.color });
+        // Skia's FreeType backend supports custom CPAL palettes even when the platform backend does not.
+        auto palette_typeface = make_skia_typeface(font.typeface(), true);
+        if (palette_typeface) {
+            arguments.setPalette({ palette.index, overrides.data(), static_cast<int>(overrides.size()) });
+            if (auto clone = palette_typeface->makeClone(arguments))
+                return clone;
+        }
+    }
+    if (typeface && !axes.is_empty()) {
+        arguments.setPalette({});
+        if (auto clone = typeface->makeClone(arguments))
+            return clone;
+    }
     return typeface;
 }
 
@@ -188,7 +211,7 @@ sk_sp<SkTypeface> typeface_with_variations(Gfx::Font const& font)
 // What the compositor keeps with each font.
 struct Gfx::FontRasterizerData final : public Gfx::RasterizerData {
     explicit FontRasterizerData(Font const& font)
-        : typeface(typeface_with_variations(font))
+        : typeface(typeface_for_font(font))
     {
     }
 

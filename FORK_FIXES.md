@@ -625,6 +625,11 @@ Status tags:
 - **Why it existed**: Ladybird did not recognize the property.
 - **Fix**: Parse and serialize `auto` and `none` and compute the property without inheriting it by default. This does not implement scroll anchoring itself.
 
+### [PR pending](https://github.com/geartentomushi/ladybird/pulls) — Paint color fonts with CSS palettes *(Active)*
+- **Issue**: Color glyphs kept their default colors even when the page asked for a different palette.
+- **Why it existed**: Ladybird read the CSS palette settings but did not pass them to the font renderer.
+- **Fix**: Select the requested palette for each matching font and apply author-defined color overrides when painting COLR glyphs.
+
 ### [PR #157](https://github.com/geartentomushi/ladybird/pull/157) — Expose `@font-palette-values` rules to scripts *(Active)*
 - **Issue**: Scripts could not inspect color-font palette definitions through a stylesheet's CSS rules.
 - **Why it existed**: Ladybird dropped `@font-palette-values` rules while parsing.

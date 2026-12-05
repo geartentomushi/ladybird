@@ -11,6 +11,7 @@
 #include <AK/Mutex.h>
 #include <AK/NeverDestroyed.h>
 #include <AK/Vector.h>
+#include <LibGfx/Font/Font.h>
 #include <LibGfx/Font/Typeface.h>
 #include <LibGfx/Font/UnicodeRange.h>
 #include <LibGfx/FontCascadeList.h>
@@ -80,7 +81,22 @@ public:
         bool has_width_ranges { false };
     };
 
-    static NonnullRefPtr<FontFaceSnapshot> create(u64 generation, Table table, NonnullRefPtr<FontFeatureValuesByScope const> font_feature_values) { return adopt_ref(*new FontFaceSnapshot(generation, move(table), move(font_feature_values))); }
+    struct PaletteValues {
+        u32 index { 0 };
+        Optional<Gfx::Font::PaletteBackground> background;
+        Vector<Gfx::FontPalette::Override> overrides;
+    };
+
+    struct NamedPalette {
+        Utf16FlyString name;
+        Vector<Utf16FlyString> families;
+        PaletteValues values;
+    };
+
+    static NonnullRefPtr<FontFaceSnapshot> create(u64 generation, Table table, NonnullRefPtr<FontFeatureValuesByScope const> font_feature_values, Vector<NamedPalette> palettes = {})
+    {
+        return adopt_ref(*new FontFaceSnapshot(generation, move(table), move(font_feature_values), move(palettes)));
+    }
 
     [[nodiscard]] u64 generation() const { return m_generation; }
 
@@ -110,16 +126,26 @@ public:
     // The shadow tree scopes that declare @font-feature-values of their own.
     [[nodiscard]] ReadonlySpan<TreeScopeID> font_feature_values_shadow_scopes() const { return m_font_feature_values->shadow_scopes; }
 
+    [[nodiscard]] PaletteValues const* font_palette_values(Utf16FlyString const& name, Utf16FlyString const& family) const
+    {
+        for (auto const& palette : m_palettes.in_reverse()) {
+            if (palette.name == name && any_of(palette.families, [&](auto const& candidate) { return candidate.equals_ignoring_ascii_case(family); }))
+                return &palette.values;
+        }
+        return nullptr;
+    }
+
 private:
     struct FamilyNameTraits : public Traits<Utf16FlyString> {
         static unsigned hash(Utf16FlyString const& name) { return name.ascii_case_insensitive_hash(); }
         static bool equals(Utf16FlyString const& a, Utf16FlyString const& b) { return a.equals_ignoring_ascii_case(b); }
     };
 
-    FontFaceSnapshot(u64 generation, Table table, NonnullRefPtr<FontFeatureValuesByScope const> font_feature_values)
+    FontFaceSnapshot(u64 generation, Table table, NonnullRefPtr<FontFeatureValuesByScope const> font_feature_values, Vector<NamedPalette> palettes)
         : m_generation(generation)
         , m_table(move(table))
         , m_font_feature_values(move(font_feature_values))
+        , m_palettes(move(palettes))
     {
         for (auto const& entry : m_table) {
             auto& family = m_families.ensure(entry.key.family_name);
@@ -132,6 +158,7 @@ private:
     Table const m_table;
     HashMap<Utf16FlyString, Family, FamilyNameTraits> m_families;
     NonnullRefPtr<FontFeatureValuesByScope const> m_font_feature_values;
+    Vector<NamedPalette> const m_palettes;
 };
 
 }

@@ -35,6 +35,7 @@ struct COMPOSITING_API DisplayListFontDescription {
     Gfx::FontVariationSettings variation_settings;
     Gfx::FontSynthesis synthesis;
     bool is_invisible { false };
+    Gfx::FontPalette palette;
 };
 
 struct TypefaceRegistration {
