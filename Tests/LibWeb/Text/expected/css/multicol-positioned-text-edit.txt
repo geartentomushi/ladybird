@@ -1,2 +1,5 @@
-Second fragment before text edit: 100
+Second fragment before text edit: 0
 Second fragment after text edit: 100
+Tail block position: 75 -> 0
+Edited text: aaaa
+Edited text block size: 15 -> 30
