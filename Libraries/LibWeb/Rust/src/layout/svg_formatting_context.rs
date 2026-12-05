@@ -2616,7 +2616,7 @@ impl<'pass> SvgFormattingContext<'pass> {
         };
         // https://drafts.csswg.org/css-text-decor-4/#text-decoration-inset-property
         // NB: The insets move the ends of the lines at the start and end of all the text, so where the element has
-        //     any, its lines are drawn once that's all laid out, in the places kept for them in the paint order.
+        //     any, its lines are drawn once all of that is laid out, in the places kept for them in the paint order.
         let has_inset =
             decoration_lines.is_some() && self.style(text_box).text_reset().text_decoration_inset.data().is_some();
         let mut deferred_lines: Vec<(usize, std::ops::Range<usize>, bool)> = Vec::new();
