@@ -1256,8 +1256,14 @@ void LocalNavigable::restore_scroll_position_data(SessionHistoryEntry const& ent
 
 void LocalNavigable::clamp_viewport_scroll_offset()
 {
-    if (auto document = active_document())
-        store_scroll_offset({ .node_id = document->unique_id(), .kind = Web::AsyncScrollNodeKind::Viewport }, viewport_scroll_offset_in_scroll_range(*document, m_viewport_scroll_offset), Painting::CompositorScrollRequest::None);
+    if (auto document = active_document()) {
+        auto offset = viewport_scroll_offset_in_scroll_range(*document, m_viewport_scroll_offset);
+        if (offset != m_viewport_scroll_offset) {
+            document->flush_scroll_anchor_adjustments();
+            offset = viewport_scroll_offset_in_scroll_range(*document, m_viewport_scroll_offset);
+        }
+        store_scroll_offset({ .node_id = document->unique_id(), .kind = Web::AsyncScrollNodeKind::Viewport }, offset, Painting::CompositorScrollRequest::None);
+    }
 }
 
 // https://html.spec.whatwg.org/multipage/document-sequences.html#nav-document
