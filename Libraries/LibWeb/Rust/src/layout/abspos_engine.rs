@@ -158,6 +158,7 @@ pub(crate) struct AbsposEngine<'pass> {
     state: &'pass RunState,
     pass: LayoutPass<'pass>,
     fragments: Option<&'pass fragment_tree::RunFragmentBuilder>,
+    position_option_scrollport: Option<Node>,
 }
 
 impl<'pass> AbsposEngine<'pass> {
@@ -166,6 +167,7 @@ impl<'pass> AbsposEngine<'pass> {
             state: run.state,
             pass: run.pass,
             fragments: run.fragments,
+            position_option_scrollport: None,
         }
     }
 
@@ -549,14 +551,41 @@ impl AbsposEngine<'_> {
             .expect("an accepted anchor is placed in the draining subtree and propagated here");
         let fold_into_entry_space =
             self.translation_between_payload_resting_spaces(coordinate_space_box, entry_coordinate_space_box);
+        let scroll_offset = self
+            .position_option_scrollport
+            .map_or_else(FfiCssPixelPoint::default, |scrollport| {
+                self.anchor_scroll_offset_in_scrollport(anchor_box, scrollport)
+            });
         CssPixelRect {
             x: rect.x + fold_into_entry_space.x - entry_containing_block_geometry.content_origin_in_entry_space.x
-                + entry_containing_block_geometry.padding_left,
+                + entry_containing_block_geometry.padding_left
+                - scroll_offset.x,
             y: rect.y + fold_into_entry_space.y - entry_containing_block_geometry.content_origin_in_entry_space.y
-                + entry_containing_block_geometry.padding_top,
+                + entry_containing_block_geometry.padding_top
+                - scroll_offset.y,
             width: rect.width,
             height: rect.height,
         }
+    }
+
+    /// The scroll offsets between the anchor and the scrollport the position option must fit in.
+    fn anchor_scroll_offset_in_scrollport(&self, anchor: Node, scrollport: Node) -> FfiCssPixelPoint {
+        let arena = self.pass.arena();
+        let mut node = anchor;
+        let mut offset = FfiCssPixelPoint::default();
+        while let Some(ancestor) = arena.node_containing_block_if_live(node) {
+            if self.facts(ancestor).is_viewport() && self.facts(node).is_fixed_position() {
+                break;
+            }
+            let scroll = arena.row_scroll_offset(ancestor);
+            offset.x += scroll.x;
+            offset.y += scroll.y;
+            if ancestor == scrollport {
+                break;
+            }
+            node = ancestor;
+        }
+        self.pass.frame.offset_from_physical(offset)
     }
 
     fn anchor_side(
@@ -2945,6 +2974,14 @@ impl<'pass> AbsposEngine<'pass> {
         if entries.is_empty() {
             return styles;
         }
+        // Trial layout uses scrolled anchor geometry. Committed placement remains in the unscrolled
+        // space, so painting can apply the default anchor's scroll shift only once.
+        let trial = AbsposEngine {
+            state: self.state,
+            pass: self.pass,
+            fragments: self.fragments,
+            position_option_scrollport: Some(containing_block),
+        };
         let entry_of = |option: u32| {
             option
                 .checked_sub(1)
@@ -2998,7 +3035,7 @@ impl<'pass> AbsposEngine<'pass> {
                 .iter()
                 .filter_map(|&option| {
                     let style = option_style(option)?;
-                    let size = self.with_position_option_style(node, style, |engine| {
+                    let size = trial.with_position_option_style(node, style, |engine| {
                         let mut child = *child;
                         let (inputs, _) = engine.pending_child_layout_inputs(&mut child);
                         let size = engine.inset_modified_containing_block_size(node, &inputs);
@@ -3056,7 +3093,7 @@ impl<'pass> AbsposEngine<'pass> {
             let Some(style) = option_style(option) else {
                 return false;
             };
-            self.with_position_option_style(node, style, |engine| {
+            trial.with_position_option_style(node, style, |engine| {
                 engine.position_option_fits(child, choice_of(option))
             })
         };
@@ -3101,6 +3138,7 @@ impl<'pass> AbsposEngine<'pass> {
                 state: self.state,
                 pass,
                 fragments: self.fragments,
+                position_option_scrollport: self.position_option_scrollport,
             })
         })
     }

@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<style>
+    #container { position: relative; width: 200px; height: 200px; }
+    #scroller { width: 100%; height: 100%; overflow: auto; scrollbar-width: none; }
+    #anchor { anchor-name: --target; width: 40px; height: 20px; margin-top: 120px; }
+    #popup {
+        position: absolute;
+        position-anchor: --target;
+        left: anchor(left);
+        bottom: anchor(top);
+        width: 40px;
+        height: 60px;
+        position-try-fallbacks: flip-block;
+    }
+</style>
+<div id="container">
+    <div id="scroller">
+        <div id="anchor"></div>
+        <div style="height: 400px"></div>
+    </div>
+    <div id="popup"></div>
+</div>
+<script>
+    asyncTest(async done => {
+        const settle = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        const placement = () => {
+            const a = anchor.getBoundingClientRect();
+            const p = popup.getBoundingClientRect();
+            if (p.bottom === a.top)
+                return "above";
+            if (p.top === a.bottom)
+                return "below";
+            return "not adjacent";
+        };
+
+        await settle();
+        println(`initial: ${placement()}`);
+        scroller.scrollTop = 60;
+        await settle();
+        println(`still fits at the edge: ${placement()}`);
+        scroller.scrollTop = 61;
+        await settle();
+        println(`overflows by one pixel: ${placement()}`);
+        scroller.scrollTop = 60;
+        await settle();
+        println(`both placements fit: ${placement()}`);
+        done();
+    });
+</script>

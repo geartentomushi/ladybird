@@ -2627,10 +2627,21 @@ impl LayoutNodeArena {
         }
     }
 
-    /// The scroll state reads the offsets the rows hold, so it is read again before it is published next whenever one
-    /// of them moves.
+    /// Scrolling updates painting and can change which position option fits an anchored box.
     fn note_scroll_offsets_moved(&mut self) {
         self.paint_state_mut().visual_context.needs_to_refresh_scroll_state = true;
+        if self.position_options_in_use.is_empty() {
+            return;
+        }
+        let positioned_boxes: Vec<_> = self
+            .position_options_in_use
+            .keys()
+            .copied()
+            .filter(|&node| self.slot_is_live(node))
+            .collect();
+        for node in positioned_boxes {
+            self.set_needs_layout_update(node, true);
+        }
     }
 
     /// Record whether the node sits in the user agent shadow tree of the focused text control.
