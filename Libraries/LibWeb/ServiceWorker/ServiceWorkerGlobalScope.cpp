@@ -360,7 +360,7 @@ struct NavigationPreloadAbortAlgorithm final : GC::Cell {
 GC_DEFINE_ALLOCATOR(NavigationPreloadAbortAlgorithm);
 
 // https://w3c.github.io/ServiceWorker/#handle-fetch
-static GC::Ref<WebIDL::Promise> start_navigation_preload(ServiceWorkerGlobalScope& scope, Fetch::Infrastructure::Request const& request, DOM::AbortSignal& signal, ByteString const& header_value)
+static GC::Ref<WebIDL::Promise> start_navigation_preload(ServiceWorkerGlobalScope& scope, Fetch::Infrastructure::Request const& request, DOM::AbortSignal& signal, ByteString const& header_value, GC::Ref<NavigationPreloadAbortAlgorithm> abort_algorithm)
 {
     auto& realm = scope.realm();
     if (signal.aborted())
@@ -375,7 +375,6 @@ static GC::Ref<WebIDL::Promise> start_navigation_preload(ServiceWorkerGlobalScop
     preload_request->set_service_workers_mode(Fetch::Infrastructure::Request::ServiceWorkersMode::None);
 
     auto promise = WebIDL::create_promise(realm);
-    auto abort_algorithm = realm.heap().allocate<NavigationPreloadAbortAlgorithm>();
     Fetch::Infrastructure::FetchAlgorithms::Input algorithms { Fetch::Engine::BodyIntent::DeliverStreamToConsumerAgent };
     algorithms.process_response = GC::create_function(realm.heap(), GC::captures(promise, signal, abort_algorithm), [](auto& promise, auto& signal, auto& abort_algorithm, GC::Ref<Fetch::Infrastructure::ResponseView> response) {
         if (signal.aborted())
@@ -424,11 +423,13 @@ void ServiceWorkerGlobalScope::dispatch_fetch_event(NonnullRefPtr<Fetch::Infrast
         abort_signal->follow(*signal, self);
         GC::Ptr<WebIDL::Promise> preload_response;
         GC::Ptr<DOM::AbortSignal> preload_signal;
+        GC::Ptr<NavigationPreloadAbortAlgorithm> preload_abort_algorithm;
         if (request->is_navigation_request() && request->method() == "GET"sv && self.m_registration && self.has_event_listener(EventNames::fetch)) {
             auto settings = self.m_registration->navigation_preload_settings().state();
             if (settings.enabled) {
                 preload_signal = MUST(DOM::AbortSignal::create_dependent_abort_signal({ { *signal } }));
-                preload_response = start_navigation_preload(self, request, *preload_signal, settings.header_value);
+                preload_abort_algorithm = realm.heap().allocate<NavigationPreloadAbortAlgorithm>();
+                preload_response = start_navigation_preload(self, request, *preload_signal, settings.header_value, *preload_abort_algorithm);
                 WebIDL::mark_promise_as_handled(*preload_response);
             }
         }
@@ -445,7 +446,11 @@ void ServiceWorkerGlobalScope::dispatch_fetch_event(NonnullRefPtr<Fetch::Infrast
         event->set_cancelable(true);
         event->set_is_trusted(true);
         if (preload_signal) {
-            event->set_preload_cleanup(GC::create_function(realm.heap(), GC::captures(preload_signal, realm), [](auto& preload_signal, auto& realm) {
+            event->set_preload_cleanup(GC::create_function(realm.heap(), GC::captures(preload_signal, preload_abort_algorithm, realm), [](auto& preload_signal, auto& abort_algorithm, auto& realm) {
+                if (!abort_algorithm->id.has_value())
+                    return;
+                if (auto stream = abort_algorithm->body_stream; stream && (stream->has_been_locked() || stream->is_disturbed()))
+                    return;
                 preload_signal->signal_abort(JS::js_undefined(), realm.global_object());
             }));
         }

@@ -26,6 +26,7 @@ void web_rust_readable_stream_set_up_with_byte_reading_support(JSVM*, void* real
 u8 web_rust_readable_stream_state(void* stream);
 bool web_rust_readable_stream_is_locked(void* stream);
 bool web_rust_readable_stream_is_disturbed(void* stream);
+bool web_rust_readable_stream_has_been_locked(void* stream);
 bool web_rust_readable_stream_close_requested(void* stream);
 bool web_rust_readable_stream_is_readable_byte_stream(void* stream);
 bool web_rust_readable_stream_desired_size(void* stream, double* desired_size);
@@ -112,6 +113,11 @@ bool ReadableStream::is_locked() const
 bool ReadableStream::is_disturbed() const
 {
     return web_rust_readable_stream_is_disturbed(const_cast<ReadableStream*>(this));
+}
+
+bool ReadableStream::has_been_locked() const
+{
+    return web_rust_readable_stream_has_been_locked(const_cast<ReadableStream*>(this));
 }
 
 bool ReadableStream::close_requested() const

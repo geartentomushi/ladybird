@@ -363,12 +363,11 @@ void FetchEvent::set_potential_response(RefPtr<Fetch::Infrastructure::Response> 
 void FetchEvent::finish_preload()
 {
     auto cleanup = exchange(m_preload_cleanup, nullptr);
-    if (!cleanup || m_preload_response_accessed)
-        return;
-    wait_for_extend_lifetime_promises(*m_realm, GC::create_function(heap(), GC::captures(*this, cleanup), [](auto& event, auto& cleanup, bool) {
-        if (!event.m_preload_response_accessed)
+    if (cleanup) {
+        wait_for_extend_lifetime_promises(*m_realm, GC::create_function(heap(), GC::captures(cleanup), [](auto& cleanup, bool) {
             cleanup->function()();
-    }));
+        }));
+    }
 }
 
 // https://w3c.github.io/ServiceWorker/#handle-fetch (steps 24.4 and on)

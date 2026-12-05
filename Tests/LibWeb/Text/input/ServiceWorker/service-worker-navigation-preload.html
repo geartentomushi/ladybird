@@ -7,6 +7,7 @@
         const unblockToken = uniqueID();
         const streamToken = uniqueID();
         const fallbackToken = uniqueID();
+        const headersToken = uniqueID();
         const headers = { "Content-Type": "text/html", "Cache-Control": "no-store" };
         const script = await server.createEcho("GET", directory + "/scope/worker.js", {
             status: 200,
@@ -22,10 +23,21 @@
                 self.addEventListener("fetch", event => {
                     const path = new URL(event.request.url).pathname;
                     if (path.endsWith("/fallback.html")) {
-                        event.waitUntil(event.preloadResponse.then(
-                            async response => abortPort.postMessage("waitUntil preload: " + await response.text()),
-                            error => abortPort.postMessage("waitUntil preload rejected: " + error.name)));
+                        event.waitUntil((async () => {
+                            await new Promise(resolve => setTimeout(resolve, 25));
+                            try {
+                                const response = await event.preloadResponse;
+                                abortPort.postMessage("waitUntil preload: " + await response.text());
+                            } catch (error) {
+                                abortPort.postMessage("waitUntil preload rejected: " + error.name);
+                            }
+                        })());
                         abortPort.postMessage("Fallback event dispatched");
+                        return;
+                    }
+                    if (path.endsWith("/headers-only.html")) {
+                        event.waitUntil(event.preloadResponse.then(response =>
+                            abortPort.postMessage("Preload header: " + response.headers.get("X-Preload-Test"))));
                         return;
                     }
                     if (path.endsWith("/lazy.html")) {
@@ -90,6 +102,10 @@
         const fallback = await server.createEcho("GET", directory + "/scope/fallback.html", {
             status: 200, headers, body: "Fallback body", wait_for_unblock: fallbackToken,
         });
+        const headersOnly = new URL(await server.createEcho("GET", directory + "/scope/headers-only.html", {
+            status: 200, headers: { ...headers, "X-Preload-Test": "headers only" }, body: "Headers-only fallback body",
+        }));
+        headersOnly.search = `?chunks=1&chunk_unblock_tokens=${headersToken}&track_disconnect=1`;
 
         const registration = await navigator.serviceWorker.register(script);
         const worker = registration.installing || registration.waiting || registration.active;
@@ -159,6 +175,22 @@
             println(await fallbackBody);
         } finally {
             await fetch(`${server.baseURL}/unblock/${fallbackToken}`);
+        }
+        try {
+            const header = nextMessage();
+            const fallbackBody = navigate(headersOnly.href);
+            println(await requireMessage(header, "the preload headers"));
+            const deadline = performance.now() + 5000;
+            while (!(await fetch(`${server.baseURL}/disconnected/${headersToken}`)).ok) {
+                if (performance.now() >= deadline)
+                    throw new Error("The server did not see the headers-only preload disconnect");
+                await timeout(25);
+            }
+            println("Server saw the headers-only preload disconnect");
+            await fetch(`${server.baseURL}/unblock/${headersToken}`);
+            println(await fallbackBody);
+        } finally {
+            await fetch(`${server.baseURL}/unblock/${headersToken}`);
             channel.port1.close();
         }
 

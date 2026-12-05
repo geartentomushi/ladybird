@@ -7,4 +7,7 @@ First preload chunk: first
 Preload stream rejected: AbortError
 waitUntil preload: Fallback body
 Fallback body
+Preload header: headers only
+Server saw the headers-only preload disconnect
+Headers-only fallback body
 No preload

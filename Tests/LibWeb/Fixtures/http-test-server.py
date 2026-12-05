@@ -51,7 +51,7 @@ Endpoints:
       responding to the handshake.
     - GET /recorded-request-count/<echo path>: Responds with the number of requests the server has seen at <echo path>,
       with any query ignored.
-    - Plain HTTP echo requests with wait_for_unblock and track_disconnect=1 report a closed connection before unblocking
+    - Plain HTTP echo requests with wait_for_unblock or chunk_unblock_tokens and track_disconnect=1 report a closed connection before unblocking
       via GET /disconnected/<unblock token> (200 if disconnected, 404 otherwise).
     - GET /downloads/<name>: Reports the browser's download of <name> into the --downloads-directory: 404 while
       there is none, 202 while it is in progress, and the downloaded file once it has finished. A <name> longer
@@ -602,6 +602,26 @@ class TestHTTPRequestHandler(http.server.SimpleHTTPRequestHandler):
         self.send_header("Content-Length", "0")
         self.end_headers()
 
+    def _wait_for_unblock(self, token, query):
+        event = unblock_events.setdefault(token, threading.Event())
+        if query.get("track_disconnect") != ["1"] or isinstance(self.connection, ssl.SSLSocket):
+            event.wait()
+            return True
+
+        while not event.is_set():
+            readable, _, _ = select.select([self.connection], [], [], 0.05)
+            if not readable:
+                continue
+            try:
+                if self.connection.recv(1, socket.MSG_PEEK):
+                    event.wait()
+                    return True
+            except ConnectionResetError:
+                pass
+            disconnected_echoes.add(token)
+            return False
+        return True
+
     def _serve_recorded_request_headers(self):
         echo_path = self.path[len("/recorded-request-headers") :]
         headers = recorded_request_headers.get(echo_path)
@@ -698,22 +718,8 @@ class TestHTTPRequestHandler(http.server.SimpleHTTPRequestHandler):
             self.connection.close()
             return
 
-        if echo.wait_for_unblock is not None:
-            event = unblock_events.setdefault(echo.wait_for_unblock, threading.Event())
-            if query.get("track_disconnect") == ["1"] and not isinstance(self.connection, ssl.SSLSocket):
-                while not event.is_set():
-                    readable, _, _ = select.select([self.connection], [], [], 0.05)
-                    if readable:
-                        try:
-                            if self.connection.recv(1, socket.MSG_PEEK):
-                                event.wait()
-                                break
-                        except ConnectionResetError:
-                            pass
-                        disconnected_echoes.add(echo.wait_for_unblock)
-                        return
-            else:
-                event.wait()
+        if echo.wait_for_unblock is not None and not self._wait_for_unblock(echo.wait_for_unblock, query):
+            return
 
         response_headers = echo.headers.copy()
 
@@ -794,7 +800,8 @@ class TestHTTPRequestHandler(http.server.SimpleHTTPRequestHandler):
                 offset += chunk_size
                 if chunk_index < len(chunk_unblock_tokens) and chunk_unblock_tokens[chunk_index]:
                     token = chunk_unblock_tokens[chunk_index]
-                    unblock_events.setdefault(token, threading.Event()).wait()
+                    if not self._wait_for_unblock(token, query):
+                        return
                 if chunk_delay_ms > 0:
                     time.sleep(chunk_delay_ms / 1000)
             if offset < len(response_body_bytes):
