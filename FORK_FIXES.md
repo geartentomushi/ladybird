@@ -535,7 +535,7 @@ Status tags:
 - **Why it existed**: Ladybird did not recognize the property.
 - **Fix**: Parse and serialize `auto` and `none` and compute the property without inheriting it by default. This does not implement scroll anchoring itself.
 
-### Expose `@font-palette-values` rules to scripts *(Active; PR pending)*
+### [PR #157](https://github.com/geartentomushi/ladybird/pull/157) — Expose `@font-palette-values` rules to scripts *(Active)*
 - **Issue**: Scripts could not inspect color-font palette definitions through a stylesheet's CSS rules.
 - **Why it existed**: Ladybird dropped `@font-palette-values` rules while parsing.
 - **Fix**: Parse the rule and its descriptors and expose them through `CSSFontPaletteValuesRule`. This does not change how fonts are painted.
