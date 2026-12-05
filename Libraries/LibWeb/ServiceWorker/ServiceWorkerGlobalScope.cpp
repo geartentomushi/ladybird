@@ -423,10 +423,12 @@ void ServiceWorkerGlobalScope::dispatch_fetch_event(NonnullRefPtr<Fetch::Infrast
         auto signal = DOM::AbortSignal::create();
         abort_signal->follow(*signal, self);
         GC::Ptr<WebIDL::Promise> preload_response;
+        GC::Ptr<DOM::AbortSignal> preload_signal;
         if (request->is_navigation_request() && request->method() == "GET"sv && self.m_registration && self.has_event_listener(EventNames::fetch)) {
             auto settings = self.m_registration->navigation_preload_settings().state();
             if (settings.enabled) {
-                preload_response = start_navigation_preload(self, request, *signal, settings.header_value);
+                preload_signal = MUST(DOM::AbortSignal::create_dependent_abort_signal({ { *signal } }));
+                preload_response = start_navigation_preload(self, request, *preload_signal, settings.header_value);
                 WebIDL::mark_promise_as_handled(*preload_response);
             }
         }
@@ -445,6 +447,13 @@ void ServiceWorkerGlobalScope::dispatch_fetch_event(NonnullRefPtr<Fetch::Infrast
 
         // 3. Dispatch e at activeWorker's global object.
         self.dispatch_event(event);
+
+        if (preload_signal && !event->preload_response_accessed()) {
+            event->wait_for_extend_lifetime_promises(realm, GC::create_function(realm.heap(), GC::captures(event, preload_signal, realm), [](auto& event, auto& preload_signal, auto& realm, bool) {
+                if (!event->preload_response_accessed())
+                    preload_signal->signal_abort(JS::js_undefined(), realm.global_object());
+            }));
+        }
 
         // 4. Wait for the respond-with entered flag, the wait to respond flag and the respond-with error flag.
         event->wait_for_response(on_response);

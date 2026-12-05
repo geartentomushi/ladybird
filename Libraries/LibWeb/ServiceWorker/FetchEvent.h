@@ -39,7 +39,12 @@ public:
     virtual ~FetchEvent() override;
 
     GC::Ref<Fetch::Request> request() const { return m_request; }
-    GC::Ref<WebIDL::Promise> preload_response() const { return m_preload_response; }
+    GC::Ref<WebIDL::Promise> preload_response()
+    {
+        m_preload_response_accessed = true;
+        return m_preload_response;
+    }
+    bool preload_response_accessed() const { return m_preload_response_accessed; }
     String const& client_id() const { return m_client_id; }
     String const& resulting_client_id() const { return m_resulting_client_id; }
     String const& replaces_client_id() const { return m_replaces_client_id; }
@@ -62,6 +67,7 @@ private:
     GC::Ref<JS::Realm> m_realm;
     GC::Ref<Fetch::Request> m_request;
     GC::Ref<WebIDL::Promise> m_preload_response;
+    bool m_preload_response_accessed { false };
     String m_client_id;
     String m_resulting_client_id;
     String m_replaces_client_id;
