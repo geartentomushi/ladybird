@@ -1784,17 +1784,20 @@ fn text_box_trim_reaches_lines_of(pass: &LayoutPass<'_>, block_container: Node, 
         if !parent_display.is_flow_inside() && !parent_display.is_flow_root_inside() {
             return false;
         }
-        let is_in_flow_box = |child: &Node| {
-            let facts = NodeFacts::new(pass, *child);
-            !facts.is_text_node() && !facts.is_list_item_marker_box() && facts.is_in_flow()
+        let toward_edge = |node| {
+            if at_start {
+                pass.previous_sibling(node)
+            } else {
+                pass.next_sibling(node)
+            }
         };
-        let edge_child = if at_start {
-            pass.children(parent).find(is_in_flow_box)
-        } else {
-            pass.children_rev(parent).find(is_in_flow_box)
-        };
-        if edge_child != Some(node) {
-            return false;
+        let mut sibling = toward_edge(node);
+        while !sibling.is_invalid() {
+            let facts = NodeFacts::new(pass, sibling);
+            if !facts.is_text_node() && !facts.is_list_item_marker_box() && facts.is_in_flow() {
+                return false;
+            }
+            sibling = toward_edge(sibling);
         }
         node = parent;
     }

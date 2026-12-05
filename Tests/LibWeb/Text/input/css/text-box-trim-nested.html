@@ -20,6 +20,15 @@
 <div id="empty" class="both"><div></div><div>A</div></div>
 <div id="flex" class="both"><div class="flex"><div>A</div></div></div>
 <div id="out-of-flow" class="both"><div class="abs">A</div><div>B</div><div class="abs">C</div></div>
+<div class="both">
+    <div class="abs">A</div>
+    <div id="first-in-flow">B</div>
+    <div class="abs">C</div>
+    <div id="middle-in-flow">D</div>
+    <div class="abs">E</div>
+    <div id="last-in-flow">F</div>
+    <div class="abs">G</div>
+</div>
 </main>
 <script src="../include.js"></script>
 <script>

@@ -7,3 +7,6 @@ margin: 16
 empty: 26
 flex: 40
 out-of-flow: 16
+first-in-flow: 30
+middle-in-flow: 40
+last-in-flow: 26
