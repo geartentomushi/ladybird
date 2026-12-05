@@ -184,7 +184,7 @@ Status tags:
 - **Why it existed**: Multicolumn layout treated every independent flex layout as a single unbreakable box.
 - **Fix**: Continue empty flex boxes with sliced decorations at column boundaries. This change did not fragment items or boxes with cloned decorations.
 
-### [PR pending](#layout--rendering) — Continue simple column flex items across columns *(Active)*
+### [PR #185](https://github.com/geartentomushi/ladybird/pull/185) — Continue simple column flex items across columns *(Active)*
 - **Issue**: In a tall, single-line column flexbox, items with no content overflowed the column instead of continuing into the next one.
 - **Why it existed**: The column layout could resume an empty flex container, but it could not resume at an item.
 - **Fix**: Resume the same flex item in the next column without changing its flexed width, then place the remaining items in order. This handles tightly packed items with no contents or block-axis decorations or margins; it does not implement wrapping or forced or avoided item breaks.
