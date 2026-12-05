@@ -159,6 +159,11 @@ Status tags:
 
 ## Layout & Rendering
 
+### Trim the first and last lines of horizontal blocks *(Active; PR pending)*
+- **Issue**: Horizontal blocks kept extra space above the first line and below the last line even when authors requested text box trimming.
+- **Why it existed**: Ladybird understood the CSS properties but did not use them when sizing lines.
+- **Fix**: Port sideshowbarker's line trimming and font metrics from [upstream Ladybird PR #16986](https://github.com/LadybirdBrowser/ladybird/pull/16986). Trim the block's first and last formatted lines to the requested font edges without changing the spacing between lines.
+
 ### [PR #156](https://github.com/geartentomushi/ladybird/pull/156) — Align vertical text at fractional positions *(Active)*
 - **Issue**: Vertical text in some absolutely positioned elements painted a pixel away from its background.
 - **Why it existed**: The glyph painter turned the text around an enclosing device rectangle whose starting edge could be a pixel away from the snapped background.
