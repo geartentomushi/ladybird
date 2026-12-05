@@ -535,7 +535,7 @@ Status tags:
 - **Why it existed**: Ladybird did not recognize the property.
 - **Fix**: Parse and serialize `auto` and `none` and compute the property without inheriting it by default. This does not implement scroll anchoring itself.
 
-### Support `text-emphasis-style` in CSSOM *(Active; PR pending)*
+### Support `text-emphasis-style` in CSSOM *(Active; [PR #163](https://github.com/geartentomushi/ladybird/pull/163))*
 - **Issue**: Style declarations and computed-style queries did not recognize `text-emphasis-style`.
 - **Why it existed**: Ladybird recognized the mark position but not the mark shape, fill, or string.
 - **Fix**: Parse and inherit the mark style and compute the default shape from the writing mode. This does not paint marks.
