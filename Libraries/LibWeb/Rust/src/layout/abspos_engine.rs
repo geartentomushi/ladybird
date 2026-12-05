@@ -767,6 +767,11 @@ impl<'pass> AbsposEngine<'pass> {
         let mut geometry =
             ContainingBlockGeometry::from_box_metrics(&containing_block_cells, content_origin_in_entry_space);
         let (row, style) = self.pass.row_and_style(containing_block);
+        if row.kind.get() == NodeKind::Viewport
+            && crate::painting::style_queries::is_fixed_position(self.pass.arena(), entry.child_box)
+        {
+            return geometry;
+        }
         if let Some(style) = style {
             let gutters = StyleValues::for_layout_box(&self.pass, containing_block, row, style).scrollbar_gutters();
             geometry.padding_left -= gutters.left;

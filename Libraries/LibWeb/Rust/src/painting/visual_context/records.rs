@@ -7,7 +7,9 @@
 //! What the main thread keeps alongside a visual context tree while it builds and updates it: the
 //! document's state, and the records the builder keeps per box.
 
-use super::{ClipNodeIndex, ContextRef, EffectNodeIndex, SpatialNodeIndex, VisualContextTree, dirty, scroll_state};
+use super::{
+    ClipData, ClipNodeIndex, ContextRef, EffectNodeIndex, SpatialNodeIndex, VisualContextTree, dirty, scroll_state,
+};
 use crate::layout::node_data::NodeSlotId;
 use crate::painting::host::FfiCompositorAnimationPublishOutcome;
 use crate::painting::visual_animation::VisualAnimation;
@@ -26,6 +28,7 @@ pub struct VisualContextState {
     pub last_tree_inputs: Option<crate::painting::host::FfiVisualContextTreeInputs>,
     // The viewport's overflow when the tree was last updated. A sticky box finds its scrolling box by it.
     pub last_viewport_overflow: (u8, u8),
+    pub(crate) last_viewport_scrollport_clip: Option<ClipData>,
     pub quarantined_slots_are_releasable: bool,
     // The list the tree was last given, which the next pass compares its own against.
     pub published_compositor_animations: Vec<VisualAnimation>,

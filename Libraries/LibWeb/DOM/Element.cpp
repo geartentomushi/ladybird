@@ -3908,10 +3908,14 @@ static CSSPixelPoint determine_the_scroll_into_view_position(Layout::BegunRead c
             CSSPixels::nearest_value_for(visual_viewport.height()),
         };
         scrolling_box_rect = { visual_viewport.offset(), visible_size };
-        visible_scrollport_rect = scrolling_box_rect;
         if (auto* layout_node = document.layout_node(read)) {
-            scrolling_box_rect = Painting::scroll_snapport_rect(*layout_node, scrolling_box_rect);
+            auto layout_scrollport = Painting::first_fragment_scrollport_rect(*layout_node);
+            scrolling_box_rect = scrolling_box_rect.intersected(layout_scrollport);
+            visible_scrollport_rect = scrolling_box_rect;
+            scrolling_box_rect = Painting::scroll_snapport_rect(*layout_node, visible_scrollport_rect);
             scrolling_box_layout_node = as_if<Layout::NodeWithStyle>(layout_node);
+        } else {
+            visible_scrollport_rect = scrolling_box_rect;
         }
         current_scroll_position = document.navigable()->viewport_scroll_offset();
         if (auto* layout_node = document.layout_node(read))

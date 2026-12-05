@@ -689,6 +689,12 @@ pub(crate) fn update_accumulated_visual_contexts(
         scope = VisualContextUpdateScope::FreshTree;
     }
     let asked_scope = scope;
+    let viewport_scrollport_clip =
+        crate::painting::visual_context::build::viewport_scrollport_clip(&arena.paintable_rows(), viewport, &inputs);
+    if state.last_viewport_scrollport_clip != viewport_scrollport_clip {
+        scope = VisualContextUpdateScope::FreshTree;
+        state.last_viewport_scrollport_clip = viewport_scrollport_clip;
+    }
     let viewport_overflow = arena
         .paintable_rows()
         .node_style_if_live(viewport)

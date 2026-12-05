@@ -4564,12 +4564,16 @@ fn compute_root_layout(input: LayoutStageInput<'_>, should_collect_devtools_layo
         mut stage,
     } = input;
     let root_row = arena.data(root);
-    if let Some(style) = node_facts::node_style_view(root_row) {
-        let gutters = style_values::classic_scrollbar_gutters(arena, root, style, root_row);
-        let zero = CssPixels::default();
-        stage.viewport_inline_size = (stage.viewport_inline_size - gutters.left - gutters.right).max(zero);
-        stage.viewport_block_size = (stage.viewport_block_size - gutters.top - gutters.bottom).max(zero);
-    }
+    let gutters = node_facts::node_style_view(root_row)
+        .map(|style| style_values::classic_scrollbar_gutters(arena, root, style, root_row))
+        .unwrap_or_default();
+    let zero = CssPixels::default();
+    stage.viewport_inline_size = (stage.viewport_inline_size - gutters.left - gutters.right).max(zero);
+    stage.viewport_block_size = (stage.viewport_block_size - gutters.top - gutters.bottom).max(zero);
+    let viewport_content_origin = FfiCssPixelPoint {
+        x: gutters.left,
+        y: gutters.top,
+    };
     let host_findings_outside_runs = super::run_state::HostFindingsSink::default();
     let mut pass = LayoutPass::new(arena, scratch, &host_findings_outside_runs, stage);
     if !should_collect_devtools_layout_data {
@@ -4606,18 +4610,23 @@ fn compute_root_layout(input: LayoutStageInput<'_>, should_collect_devtools_layo
             );
 
             let first_child = pass.first_child(root);
+            let viewport_cells = || {
+                let mut cells = used_values::cells_before_sizing(&pass, root, root_constraints);
+                cells.padding_left = gutters.left;
+                cells.padding_right = gutters.right;
+                cells.padding_top = gutters.top;
+                cells.padding_bottom = gutters.bottom;
+                cells
+            };
             let root_for_layout = if !first_child.is_invalid() && NodeFacts::new(&pass, first_child).is_svg_svg_box() {
-                let mut viewport_cells = used_values::cells_before_sizing(&pass, root, root_constraints);
-                viewport_cells.set_content_inline_size(viewport_inline_size);
-                viewport_cells.set_content_block_size(viewport_block_size);
+                let mut cells = viewport_cells();
+                cells.set_content_inline_size(viewport_inline_size);
+                cells.set_content_block_size(viewport_block_size);
                 place_child(
                     &entry_run,
                     root,
-                    PlacedChild::new(fragment_tree::FragmentGeometry {
-                        cells: viewport_cells,
-                        line_data: None,
-                    }),
-                    FfiCssPixelPoint::default(),
+                    PlacedChild::new(fragment_tree::FragmentGeometry { cells, line_data: None }),
+                    viewport_content_origin,
                     None,
                     None,
                 );
@@ -4625,7 +4634,11 @@ fn compute_root_layout(input: LayoutStageInput<'_>, should_collect_devtools_layo
             } else {
                 root
             };
-            let mut root_cells = used_values::cells_before_sizing(&pass, root_for_layout, root_constraints);
+            let mut root_cells = if root_for_layout == root {
+                viewport_cells()
+            } else {
+                used_values::cells_before_sizing(&pass, root_for_layout, root_constraints)
+            };
             root_cells.set_content_inline_size(viewport_inline_size);
             root_cells.set_content_block_size(viewport_block_size);
             root_cells.has_definite_block_size = true;
@@ -4661,7 +4674,11 @@ fn compute_root_layout(input: LayoutStageInput<'_>, should_collect_devtools_layo
                 &entry_run,
                 root_for_layout,
                 root_layout.placed_child(),
-                FfiCssPixelPoint::default(),
+                if root_for_layout == root {
+                    viewport_content_origin
+                } else {
+                    FfiCssPixelPoint::default()
+                },
                 None,
                 root_layout.into_fragment_arrival(&entry_run),
             );
