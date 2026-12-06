@@ -20,11 +20,15 @@
     }
     @layer base, override;
     @layer base {
-        .lower-layer { border-top-left-radius: 12px; }
+        .lower-layer, .layer-override { border-top-left-radius: 12px; }
     }
     @layer override {
         .lower-layer, .empty-layer {
             border-top-left-radius: revert-layer;
+            border-start-start-radius: revert-layer;
+        }
+        .layer-override {
+            border-top-left-radius: 5px;
             border-start-start-radius: revert-layer;
         }
     }
@@ -35,3 +39,4 @@
 <button class="color-revert-last">Revert border color</button>
 <button class="empty-layer">Revert layer</button>
 <button class="lower-layer">Lower layer</button>
+<button class="layer-override">Layer override</button>
