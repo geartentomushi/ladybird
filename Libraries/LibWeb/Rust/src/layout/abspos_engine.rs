@@ -206,6 +206,7 @@ struct ColumnContainingBlock {
     first_column: usize,
     offset: FfiCssPixelPoint,
     cells: used_values::RootInputCells,
+    first_fragment_cells: used_values::RootInputCells,
     in_flow_input: Option<Box<LayoutInput>>,
     is_fragmented: bool,
     measured_cells: Option<used_values::RootInputCells>,
@@ -248,6 +249,7 @@ impl ColumnAbsposLayout {
                 first_column: column,
                 offset,
                 cells,
+                first_fragment_cells: cells,
                 in_flow_input: None,
                 is_fragmented: false,
                 measured_cells: None,
@@ -318,6 +320,7 @@ pub(super) fn layout_column_abspos(
                     first_column: column_index,
                     offset: block.offset,
                     cells: block.cells,
+                    first_fragment_cells: block.first_fragment_cells,
                     in_flow_input: block.input,
                     is_fragmented: false,
                     measured_cells: None,
@@ -369,6 +372,11 @@ pub(super) fn layout_column_abspos(
             frame: run.pass.frame,
         }
         .without_static_position_in_axes_placed_by_own_insets();
+        let containing_block_content_size = block
+            .first_fragment_cells
+            .box_sides()
+            .in_frame(run.pass.frame, geometry::Frame::PHYSICAL)
+            .content_size;
         column_count = column_count.max(engine.layout_child_in_columns(
             run,
             entry.child_box,
@@ -378,6 +386,7 @@ pub(super) fn layout_column_abspos(
                 block_size,
                 containing_block_column: block.first_column,
                 containing_block_offset: block.offset,
+                containing_block_content_size,
             },
             &mut column_abspos,
         ));
@@ -390,6 +399,7 @@ struct ColumnPlacement {
     block_size: CssPixels,
     containing_block_column: usize,
     containing_block_offset: FfiCssPixelPoint,
+    containing_block_content_size: FfiCssPixelSize,
 }
 
 impl ColumnPlacement {
@@ -593,6 +603,7 @@ impl<'pass> AbsposEngine<'pass> {
                 child,
                 placement.offset_in_containing_block(column, offset.inline_offset, content_start),
                 placement.containing_block_origin(),
+                placement.containing_block_content_size,
                 arrival,
             );
             return column + 1;
@@ -688,6 +699,11 @@ impl<'pass> AbsposEngine<'pass> {
                 content_block_size.min((limit - consumed).max(CssPixels::default()))
             });
             cells.set_content_block_size(content_block_size);
+            if incoming.is_none()
+                && let Some(block) = column_abspos.containing_blocks.get_mut(&node)
+            {
+                block.first_fragment_cells = cells;
+            }
             run.pass.receive_residue(fragment.layout.residue);
             let geometry = fragment_tree::FragmentGeometry {
                 cells,
@@ -726,6 +742,7 @@ impl<'pass> AbsposEngine<'pass> {
                 placed,
                 placement.offset_in_containing_block(column, offset.inline_offset, content_start),
                 placement.containing_block_origin(),
+                placement.containing_block_content_size,
                 arrival,
             );
             if outgoing.is_none() {
@@ -748,6 +765,7 @@ impl<'pass> AbsposEngine<'pass> {
         mut child: formatting_context::PlacedChild,
         offset: FfiCssPixelPoint,
         containing_block_offset: FfiCssPixelPoint,
+        containing_block_content_size: FfiCssPixelSize,
         arrival: Option<fragment_tree::RunRootFragment>,
     ) {
         let fragments = fragment_tree::RunFragmentBuilder::new(&run.pass, inputs.containing_block, None);
@@ -760,7 +778,12 @@ impl<'pass> AbsposEngine<'pass> {
         formatting_context::place_child(&segment, node, child, offset, None, arrival);
         run.fragments
             .expect("column abspos layout builds fragments")
-            .adopt_column_abspos_contents(fragments.take_run_contents(&run.pass), containing_block_offset);
+            .adopt_column_abspos_contents(
+                &run.pass,
+                fragments.take_run_contents(&run.pass),
+                containing_block_offset,
+                containing_block_content_size,
+            );
     }
 
     fn containing_block_geometry_for_pending_child(

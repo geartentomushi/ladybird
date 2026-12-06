@@ -665,6 +665,7 @@ pub(crate) fn place_child(
                 node,
                 coordinate_space_box: node,
                 cells: placed_child.column_containing_block_cells.unwrap_or(geometry.cells),
+                first_fragment_cells: geometry.cells,
                 input: placed_child.column_containing_block_input,
                 offset: FfiCssPixelPoint::default(),
             });

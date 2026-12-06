@@ -2022,11 +2022,18 @@ impl RunFragmentBuilder {
 
     pub(crate) fn adopt_column_abspos_contents(
         &self,
+        pass: &LayoutPass<'_>,
         mut contents: RunContents,
         containing_block_offset: FfiCssPixelPoint,
+        containing_block_content_size: FfiCssPixelSize,
     ) {
         let mut inner = self.inner.borrow_mut();
         inner.holds_links_beside_their_sealed_containing_blocks = true;
+        for link in &mut contents.scoped_descendants {
+            if link.containing_block_size.is_none() && effective_containing_block(pass, link) == contents.node {
+                link.containing_block_size = Some(containing_block_content_size);
+            }
+        }
         inner.top_scope_links.append(&mut contents.scoped_descendants);
         let PayloadsPastRun {
             mut pending_abspos,

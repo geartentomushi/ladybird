@@ -342,6 +342,7 @@ pub(crate) struct ColumnAbsposContainingBlock {
     pub(crate) node: Node,
     pub(crate) coordinate_space_box: Node,
     pub(crate) cells: used_values::RootInputCells,
+    pub(crate) first_fragment_cells: used_values::RootInputCells,
     pub(crate) input: Option<Box<super::geometry::LayoutInput>>,
     pub(crate) offset: FfiCssPixelPoint,
 }
