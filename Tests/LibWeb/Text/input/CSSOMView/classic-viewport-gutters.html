@@ -37,5 +37,10 @@
         root.style.scrollbarWidth = "none";
         println("viewport with hidden scrollbar: " + (document.body.offsetWidth === innerWidth
             && root.clientWidth === innerWidth));
+        root.style.overflow = "scroll hidden";
+        root.style.scrollbarWidth = "auto";
+        println("viewport with only a horizontal scrollbar: " + (root.clientWidth === innerWidth
+            && root.clientHeight === innerHeight - gutter));
+        println("viewport scroll height: " + (root.scrollHeight === root.clientHeight));
     });
 </script>

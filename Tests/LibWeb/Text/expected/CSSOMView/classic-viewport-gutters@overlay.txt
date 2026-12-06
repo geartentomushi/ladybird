@@ -7,3 +7,5 @@ empty viewport gutters: true
 viewport with scrollbar: true
 viewport scroll width: true
 viewport with hidden scrollbar: true
+viewport with only a horizontal scrollbar: true
+viewport scroll height: true
