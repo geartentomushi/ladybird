@@ -6,6 +6,7 @@
 
 #include <AK/Demangle.h>
 #include <AK/ScopeGuard.h>
+#include <AK/StdLibExtras.h>
 #include <LibCore/CrashHandler.h>
 #include <LibCore/DirIterator.h>
 #include <LibCore/StandardPaths.h>
@@ -42,15 +43,17 @@ static ByteString run_panic(PanicMode mode, NativeCrash native_crash = NativeCra
             MUST(FileSystem::remove(directory, FileSystem::RecursionMode::Allowed));
     };
     auto report = MUST(WebView::CrashReport::create(WebView::ProcessType::WebContent));
+    rlim_t core_size_limit = 0;
+#if defined(AK_OS_LINUX)
+    struct rlimit inherited_limit;
+    VERIFY(getrlimit(RLIMIT_CORE, &inherited_limit) == 0);
+    // Linux skips piped core dumps for a limit of exactly one byte, not zero.
+    core_size_limit = min<rlim_t>(1, inherited_limit.rlim_max);
+#endif
     auto pid = fork();
     VERIFY(pid >= 0);
     if (pid == 0) {
-#if defined(AK_OS_LINUX)
-        // Linux skips piped core dumps for a limit of exactly one byte, not zero.
-        struct rlimit limit { 1, 1 };
-#else
-        struct rlimit limit { 0, 0 };
-#endif
+        struct rlimit limit { core_size_limit, core_size_limit };
         VERIFY(setrlimit(RLIMIT_CORE, &limit) == 0);
         MUST(Core::CrashHandler::initialize(report->fd()));
         test_rust_panic(to_underlying(mode));
@@ -67,7 +70,8 @@ static ByteString run_panic(PanicMode mode, NativeCrash native_crash = NativeCra
     }
     EXPECT(WIFSIGNALED(status));
 #if defined(AK_OS_LINUX)
-    EXPECT(!WCOREDUMP(status));
+    if (core_size_limit == 1)
+        EXPECT(!WCOREDUMP(status));
 #endif
     EXPECT_EQ(WTERMSIG(status), native_crash == NativeCrash::Yes ? SIGSEGV : SIGABRT);
     Core::DirIterator iterator(directory, Core::DirIterator::SkipDots);
