@@ -43,6 +43,7 @@ pub(crate) struct BoxSides {
     pub(crate) border: geometry::Sides,
     pub(crate) padding: geometry::Sides,
     pub(crate) collapsing: CollapsingBorders,
+    pub(crate) collapse_frame: geometry::Frame,
 }
 
 impl BoxSides {
@@ -64,6 +65,7 @@ impl BoxSides {
             border: self.border.in_frame(from, to),
             padding: self.padding.in_frame(from, to),
             collapsing: self.collapsing,
+            collapse_frame: self.collapse_frame,
         }
     }
 
@@ -75,12 +77,14 @@ impl BoxSides {
             return self.border;
         }
         let is_table_box = self.collapsing.is_collapsed_borders_table_box();
+        let border = self.border.in_frame(geometry::Frame::PHYSICAL, self.collapse_frame);
         geometry::Sides {
-            top: used_values::collapsed_border_share(self.border.top, true, is_table_box),
-            right: used_values::collapsed_border_share(self.border.right, false, is_table_box),
-            bottom: used_values::collapsed_border_share(self.border.bottom, false, is_table_box),
-            left: used_values::collapsed_border_share(self.border.left, true, is_table_box),
+            top: used_values::collapsed_border_share(border.top, true, is_table_box),
+            right: used_values::collapsed_border_share(border.right, false, is_table_box),
+            bottom: used_values::collapsed_border_share(border.bottom, false, is_table_box),
+            left: used_values::collapsed_border_share(border.left, true, is_table_box),
         }
+        .in_frame(self.collapse_frame, geometry::Frame::PHYSICAL)
     }
 }
 
@@ -1442,7 +1446,7 @@ pub(crate) struct FragmentGeometry {
 impl FragmentGeometry {
     /// Whether `fragment` shows the box as these cells, which `frame` holds, and lines do.
     pub(crate) fn shows_box_of_fragment(&self, fragment: &Fragment, pass: &LayoutPass<'_>) -> bool {
-        fragment.sides == self.cells.box_sides().in_frame(pass.frame, geometry::Frame::PHYSICAL)
+        fragment.sides == self.cells.physical_box_sides(pass.frame)
             && fragment.scrollbar_gutters() == Self::scrollbar_gutters(pass, fragment.node)
             && same_allocation(self.line_data.as_ref(), fragment.line_data.as_ref())
     }
@@ -1575,10 +1579,7 @@ fn snapshot_fragment(
     payload: PendingPayload,
     awaits_containing_block_size: bool,
 ) -> std::sync::Arc<Fragment> {
-    let sides = geometry
-        .cells
-        .box_sides()
-        .in_frame(pass.frame, geometry::Frame::PHYSICAL);
+    let sides = geometry.cells.physical_box_sides(pass.frame);
     let FragmentGeometry { line_data, .. } = geometry;
     let PendingPayload { payload, line_clamp } = payload;
     let mut payload = payload.filter(|payload| !payload.holds_nothing());
@@ -1693,11 +1694,7 @@ fn fragment_of_placed_box(
     payload: PendingPayload,
     contents_shift: FfiCssPixelPoint,
 ) -> std::sync::Arc<Fragment> {
-    let content_size = geometry
-        .cells
-        .box_sides()
-        .in_frame(pass.frame, geometry::Frame::PHYSICAL)
-        .content_size;
+    let content_size = geometry.cells.physical_box_sides(pass.frame).content_size;
     let placed_children = |children: Vec<PendingLink>| {
         children.into_iter().map(move |child| {
             debug_assert!(
@@ -1824,11 +1821,7 @@ impl RunContents {
             holds_links_beside_their_sealed_containing_blocks,
             payloads_past_run,
         } = self;
-        let content_size = geometry
-            .cells
-            .box_sides()
-            .in_frame(pass.frame, geometry::Frame::PHYSICAL)
-            .content_size;
+        let content_size = geometry.cells.physical_box_sides(pass.frame).content_size;
         let mut awaits_containing_block_size = false;
         let mut links: Vec<FragmentLink> = scoped_descendants
             .into_iter()
