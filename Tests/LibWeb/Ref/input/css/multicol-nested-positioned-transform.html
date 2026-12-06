@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<link rel="match" href="../../expected/css/multicol-nested-positioned-transform-ref.html">
+<style>
+    .columns {
+        columns: 2;
+        column-fill: auto;
+        column-gap: 10px;
+        width: 110px;
+        height: 50px;
+        margin-bottom: 10px;
+    }
+    .spacer { height: 100px; }
+    .transform { transform: translateX(5px); }
+    .absolute, .fixed { inset: 0 auto auto 0; width: 50px; height: 100px; }
+    .absolute { position: absolute; }
+    .fixed { position: fixed; background: green; }
+</style>
+<div class="columns">
+    <div class="transform">
+        <div class="spacer" style="background: red"></div>
+        <div class="absolute">
+            <div class="fixed"></div>
+        </div>
+    </div>
+</div>
+<div class="columns">
+    <div style="position: relative">
+        <div class="spacer"></div>
+        <div class="absolute transform" style="background: red">
+            <div class="fixed"></div>
+        </div>
+    </div>
+</div>

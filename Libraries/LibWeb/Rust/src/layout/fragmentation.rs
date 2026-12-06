@@ -435,4 +435,5 @@ pub(crate) struct FragmentainerRunResult {
     pub(crate) contents: Option<super::fragment_tree::RunContents>,
     /// The lines the run laid out in the fragmentainer.
     pub(crate) root_line_data: Option<std::sync::Arc<super::inline_content::InlineContent>>,
+    pub(crate) root_payload: super::fragment_tree::PendingPayload,
 }

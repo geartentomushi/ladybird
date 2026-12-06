@@ -1717,6 +1717,16 @@ impl RunContents {
         geometry: FragmentGeometry,
         root_payload: PendingPayload,
     ) -> RunRootFragment {
+        self.into_run_root_fragment_with_breaks(pass, geometry, root_payload, BreakFacts::default())
+    }
+
+    pub(crate) fn into_run_root_fragment_with_breaks(
+        self,
+        pass: &LayoutPass<'_>,
+        geometry: FragmentGeometry,
+        root_payload: PendingPayload,
+        breaks: BreakFacts,
+    ) -> RunRootFragment {
         let Self {
             node,
             scoped_descendants,
@@ -1755,7 +1765,7 @@ impl RunContents {
                 node,
                 links,
                 geometry,
-                BreakFacts::default(),
+                breaks,
                 root_payload,
                 awaits_containing_block_size,
             ),
