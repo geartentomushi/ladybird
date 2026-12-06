@@ -2986,7 +2986,7 @@ impl<'pass> SvgFormattingContext<'pass> {
             &positions,
             &mut shaped.character_cells,
         );
-        if on_path {
+        if on_path && self.text_writing_mode != writing_mode::HORIZONTAL_TB {
             for cell in &mut shaped.character_cells {
                 cell.paint_rotation = 0.0;
             }
@@ -4208,6 +4208,8 @@ impl<'pass> SvgFormattingContext<'pass> {
                 cell.x += shift.x;
                 cell.y += shift.y;
                 cell.alignment_point_x = cell.x;
+                cell.baseline_x = cell.x;
+                cell.paint_y_scale = 1.0;
                 if cell.is_rtl {
                     cell.alignment_point_x += cell.advance;
                     cell.advance_rotation = 180.0;

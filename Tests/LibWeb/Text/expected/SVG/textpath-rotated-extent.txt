@@ -1,0 +1,2 @@
+Explicit rotation: 45
+Explicit rotation widens the cell: true
