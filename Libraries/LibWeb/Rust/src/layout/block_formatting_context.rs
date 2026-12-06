@@ -164,6 +164,7 @@ pub(crate) struct BlockLevelBoxInFlow<'input> {
 pub(crate) struct BlockContainer {
     pub(crate) node: Node,
     pub(crate) cells: used_values::RootInputCells,
+    pub(crate) has_cloned_block_start_decoration_in_column: bool,
     /// Whether the block-axis percentage insets of the boxes laid out in the container resolve against a definite
     /// block size.
     pub(crate) percentage_block_insets_have_definite_basis: bool,
@@ -175,6 +176,7 @@ impl BlockContainer {
         Self {
             node: run.box_,
             cells: root_cells,
+            has_cloned_block_start_decoration_in_column: false,
             percentage_block_insets_have_definite_basis: run
                 .percentage_block_insets_of_root_children_have_definite_basis(&root_cells),
         }
@@ -190,6 +192,7 @@ impl BlockContainer {
         Self {
             node,
             cells,
+            has_cloned_block_start_decoration_in_column: containing_block.has_cloned_block_start_decoration_in_column,
             percentage_block_insets_have_definite_basis:
                 formatting_context::percentage_block_insets_have_definite_basis_in(
                     pass,
@@ -4533,6 +4536,7 @@ impl<'pass> BlockFormattingContext<'pass> {
                 BlockContainer {
                     node,
                     cells,
+                    has_cloned_block_start_decoration_in_column: false,
                     percentage_block_insets_have_definite_basis: false,
                 },
                 input.clone(),
@@ -6018,8 +6022,19 @@ impl<'pass> BlockFormattingContext<'pass> {
                 y: containing_block_position_in_root.y + content_block_offset,
             };
             self.incoming_container_token.replace(continuation.clone());
-            let node_as_block_container =
+            let mut node_as_block_container =
                 BlockContainer::laid_out_in(&self.run.pass, node, self.metrics_of(sized_child), block_container);
+            if self.is_multicol_container()
+                && facts.computed_values_view_if_styled().is_some_and(|style| {
+                    style.misc_layout().box_decoration_break == box_decoration_break::CLONE
+                })
+            {
+                let cells = node_as_block_container.cells;
+                let (padding, border) =
+                    continuation_block_start_decoration.unwrap_or((cells.padding_top, cells.border_top));
+                node_as_block_container.has_cloned_block_start_decoration_in_column |=
+                    padding != CssPixels::default() || border != CssPixels::default();
+            }
             if is_list_item_box && continuation.is_none() {
                 outside_marker_laid_out_before_contents =
                     Some(self.layout_outside_marker_before_contents(run, node_as_block_container));

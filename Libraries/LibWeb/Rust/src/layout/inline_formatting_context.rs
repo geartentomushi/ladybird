@@ -2068,6 +2068,7 @@ impl<'context> InlineFormattingContext<'context> {
             || fragmentation.fragmentainer_had_content
             || root == self.containing_block
             || !self.facts(root).lays_out_in_columns()
+            || self.block_container.has_cloned_block_start_decoration_in_column
         {
             return false;
         }
@@ -2078,28 +2079,6 @@ impl<'context> InlineFormattingContext<'context> {
             return false;
         }
 
-        // A continued line starts a new column even if its box has preceding siblings in the unfragmented flow.
-        // Only cloned decorations can intervene at the start of a continued block.
-        let mut node = self.containing_block;
-        while node != root {
-            let facts = self.facts(node);
-            if facts.computed_values_view_if_styled().is_some_and(|style| {
-                style.misc_layout().box_decoration_break == crate::css::css_enums::box_decoration_break::CLONE
-            }) {
-                let style = self.style(node);
-                let padding = style.padding_top();
-                if style.border_top_width() != CssPixels::default()
-                    || padding.contains_percentage()
-                    || padding.to_px(CssPixels::default()) != CssPixels::default()
-                {
-                    return false;
-                }
-            }
-            node = self.pass.parent(node);
-            if node.is_invalid() {
-                return false;
-            }
-        }
         true
     }
 
