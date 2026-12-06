@@ -8754,6 +8754,9 @@ impl<'pass> BlockFormattingContext<'pass> {
                 }
                 if let Some(outer) = outer {
                     outer.note_unbreakable_block_size(outcome.tallest_unbreakable_block_size);
+                    if let Some(shortage) = outcome.minimal_space_shortage {
+                        outer.note_space_shortage(column_block_size + shortage);
+                    }
                     let mut outer_outcome = outer.outcome_mut();
                     outer_outcome.overflows |= outcome.overflows;
                     outer_outcome.violates_break_avoidance |= outcome.violates_break_avoidance;
