@@ -49,17 +49,22 @@
                 grid.innerHTML = "<div><span>A</span><br>B</div><div><span>A</span></div>";
                 const [first, second] = grid.children;
                 const edge = reverse ? "top" : "left";
+                const blockDimension = reverse ? "height" : "width";
                 document.body.append(grid);
                 for (const orientation of reverse ? ["mixed"] : ["mixed", "sideways"]) {
                     for (const item of grid.children) {
                         item.style.writingMode = reverse ? "horizontal-tb" : mode;
                         item.style.textOrientation = orientation;
                     }
-                    const offsets = ["none", "trim-start", "trim-end", "trim-both"].map(trim => {
+                    const offsets = [];
+                    const blockSizes = [];
+                    for (const trim of ["none", "trim-start", "trim-end", "trim-both"]) {
                         first.style.textBoxTrim = trim;
-                        return first.firstChild.getBoundingClientRect()[edge] - second.firstChild.getBoundingClientRect()[edge];
-                    });
+                        offsets.push(first.firstChild.getBoundingClientRect()[edge] - second.firstChild.getBoundingClientRect()[edge]);
+                        blockSizes.push(`${trim}: ${first.getBoundingClientRect()[blockDimension]}/${second.getBoundingClientRect()[blockDimension]}`);
+                    }
                     println(`grid ${grid.style.writingMode} / ${first.style.writingMode} ${orientation}: first-line offsets ${offsets.join(", ")}`);
+                    println(`item block sizes (trimmed item/reference): ${blockSizes.join(", ")}`);
                 }
                 grid.remove();
             }
