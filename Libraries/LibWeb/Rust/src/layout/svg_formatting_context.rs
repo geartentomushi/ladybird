@@ -3120,6 +3120,7 @@ impl<'pass> SvgFormattingContext<'pass> {
             shaped: ShapedSvgText,
         }
 
+        let axis = SvgTextAxis::for_writing_mode(self.text_writing_mode);
         let root_style = self.style(root);
         let mut bidi_text: Vec<u16> = Vec::new();
         let mut runs: Vec<BidiTextRun> = Vec::new();
@@ -3193,7 +3194,7 @@ impl<'pass> SvgFormattingContext<'pass> {
         while let Some((_, closing)) = open_closing.pop() {
             bidi_text.extend_from_slice(closing);
         }
-        if runs.is_empty() {
+        if runs.is_empty() || (axis.is_vertical() && !has_bidi_override) {
             return;
         }
 
@@ -3206,7 +3207,15 @@ impl<'pass> SvgFormattingContext<'pass> {
             return;
         }
 
-        let run_positions: Vec<_> = runs.iter().map(|run| self.svg_text_run_positions(run.node)).collect();
+        let run_positions: Vec<Vec<_>> = runs
+            .iter()
+            .map(|run| {
+                self.svg_text_run_positions(run.node)
+                    .into_iter()
+                    .map(|position| axis.logical_position(position))
+                    .collect()
+            })
+            .collect();
 
         let mut chunks: Vec<BidiChunk> = Vec::new();
         for (run_index, run) in runs.iter().enumerate() {
@@ -3310,7 +3319,7 @@ impl<'pass> SvgFormattingContext<'pass> {
                         spacing,
                         text_type,
                         &run_positions[slice.run_index][offset..end],
-                        false,
+                        axis.is_vertical(),
                     );
                     sub_runs.push(BidiSubRun {
                         run_index: slice.run_index,
@@ -3506,9 +3515,7 @@ impl<'pass> SvgFormattingContext<'pass> {
             self.text_chunks.borrow_mut().clear();
             self.first_text_runs.borrow_mut().clear();
             self.bidi_shaped_runs.borrow_mut().clear();
-            if !SvgTextAxis::for_writing_mode(self.text_writing_mode).is_vertical() {
-                self.prepare_svg_bidi_text(text_box);
-            }
+            self.prepare_svg_bidi_text(text_box);
         }
         let parent_scale = if attributes.is_text_element {
             1.0
@@ -3575,9 +3582,16 @@ impl<'pass> SvgFormattingContext<'pass> {
                     if shaped.character_cells.iter().any(|cell| cell.paint_rotation != 0.0) {
                         shaped.glyph_cells = SvgCssPixelRect::default();
                         for cell in &mut shaped.character_cells {
-                            cell.paint_y_scale = 1.0;
-                            cell.baseline_y = cell.alignment_point_y + dominant_baseline_offset;
-                            shaped.glyph_cells.unite(float_rect_to_css_pixels(cell.paint_bounds()));
+                            cell.paint_y_scale = if axis.is_vertical() { glyph_scale } else { 1.0 };
+                            cell.baseline_y = cell.alignment_point_y
+                                + if axis.is_vertical() && cell.rotation == cell.paint_rotation {
+                                    0.0
+                                } else {
+                                    dominant_baseline_offset
+                                };
+                            if !axis.is_vertical() {
+                                shaped.glyph_cells.unite(float_rect_to_css_pixels(cell.paint_bounds()));
+                            }
                         }
                     }
                     (shaped, self.svg_text_run_positions(child))
