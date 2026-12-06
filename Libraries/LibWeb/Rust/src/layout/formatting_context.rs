@@ -739,7 +739,6 @@ pub(crate) struct PlacedChild {
     pub(crate) abspos_layout_inputs: Option<std::sync::Arc<abspos_inputs::AbsposLayoutInputs>>,
     pub(crate) column_containing_block_input: Option<Box<LayoutInput>>,
     pub(crate) column_containing_block_cells: Option<used_values::RootInputCells>,
-    pub(crate) local_abspos_containing_block_cells: Option<Box<used_values::RootInputCells>>,
     /// How far the parent moves the laid out contents of the child, in the frame of the run placing it: the boxes
     /// and lines the child's run laid out, and what that run hands past the child.
     pub(crate) contents_shift: FfiCssPixelPoint,
@@ -756,7 +755,6 @@ impl PlacedChild {
             abspos_layout_inputs: None,
             column_containing_block_input: None,
             column_containing_block_cells: None,
-            local_abspos_containing_block_cells: None,
             contents_shift: FfiCssPixelPoint::default(),
         }
     }
@@ -914,13 +912,7 @@ pub(crate) fn place_child(
         &run.pass,
         node,
         placement,
-        cells_kept_for_contained_abspos(run, node, || {
-            placed_child
-                .local_abspos_containing_block_cells
-                .as_deref()
-                .copied()
-                .unwrap_or(geometry.cells)
-        }),
+        cells_kept_for_contained_abspos(run, node, || geometry.cells),
     );
     let column_abspos = run
         .fragmentainer

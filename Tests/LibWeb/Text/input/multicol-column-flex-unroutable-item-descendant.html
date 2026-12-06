@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<script src="include.js"></script>
+<style>
+    #columns { columns: 2; column-gap: 0; column-fill: auto; width: 100px; height: 100px; }
+    #flex { display: flex; flex-direction: column; height: 200px; }
+    #item { position: relative; flex: none; height: 200px; }
+    #later { height: 50px; break-inside: avoid; }
+    #positioned-clipped { position: absolute; top: 25%; height: 25%; width: 10px; overflow: hidden; }
+</style>
+<div id="columns">
+    <div id="flex"><div id="item">
+        <div style="height: 100px"></div>
+        <div id="later"><div id="positioned-clipped"></div></div>
+    </div></div>
+</div>
+<script>
+    test(() => {
+        const { x: left, y: top } = document.getElementById("columns").getBoundingClientRect();
+        for (const box of document.querySelectorAll("#columns [id]")) {
+            const rects = [...box.getClientRects()].map(({ x, y, width, height }) =>
+                `${x - left},${y - top} ${width}x${height}`);
+            println(`${box.id}: ${rects.join(" | ")}`);
+        }
+    });
+</script>

@@ -162,6 +162,7 @@ pub(super) struct ColumnAbsposEligibility {
     chains_with_descendants: HashSet<Node>,
     chains_with_anchors: HashSet<Node>,
     column_local_anchor_providers: HashSet<Node>,
+    containing_blocks_with_unroutable_children: HashSet<Node>,
     chains_in_nested_columns: HashSet<Node>,
 }
 
@@ -172,6 +173,10 @@ impl ColumnAbsposEligibility {
                 && !(self.chains_with_descendants.contains(chain) && self.chains_with_anchors.contains(chain))
                 && !self.column_local_anchor_providers.contains(chain)
         })
+    }
+
+    pub(super) fn has_unroutable_children(&self, containing_block: Node) -> bool {
+        self.containing_blocks_with_unroutable_children.contains(&containing_block)
     }
 
     fn provides_column_local_anchor(&self, node: Node) -> bool {
@@ -377,6 +382,7 @@ pub(super) fn column_abspos_eligibility(pass: &LayoutPass<'_>) -> ColumnAbsposEl
     let mut chain_column_depths = HashMap::<Node, usize>::default();
     let mut nested_column_chains = Vec::new();
     let mut anchor_query_containing_blocks = HashMap::<Node, ColumnAnchorQueries>::default();
+    let mut containing_blocks = Vec::new();
     while let Some((node, mut ancestors)) = stack.pop() {
         if node != root {
             let sibling = pass.next_sibling(node);
@@ -391,6 +397,9 @@ pub(super) fn column_abspos_eligibility(pass: &LayoutPass<'_>) -> ColumnAbsposEl
             let values = values.unwrap();
             let fixed = values.position() == positioning::FIXED;
             let containing_block = if fixed { ancestors.fixed } else { ancestors.absolute };
+            if !containing_block.is_invalid() {
+                containing_blocks.push((node, containing_block));
+            }
             let chain = eligibility.chain_of.get(&containing_block).copied().unwrap_or(node);
             if chain == node {
                 chain_column_depths.insert(chain, ancestors.column_depth);
@@ -497,6 +506,11 @@ pub(super) fn column_abspos_eligibility(pass: &LayoutPass<'_>) -> ColumnAbsposEl
             eligibility.blocked_chains.insert(outer);
         } else {
             eligibility.chains_in_nested_columns.insert(inner);
+        }
+    }
+    for (child, containing_block) in containing_blocks {
+        if !eligibility.allows(child) {
+            eligibility.containing_blocks_with_unroutable_children.insert(containing_block);
         }
     }
     eligibility
