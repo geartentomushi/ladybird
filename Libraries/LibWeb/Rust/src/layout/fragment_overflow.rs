@@ -151,7 +151,11 @@ pub(crate) fn include_links_held_beside_their_containing_blocks(
         }
     }
     for index in 0..links.len() {
-        let Some(held_beside_indices) = held_beside.get(&links[index].fragment.node) else {
+        // Like commit's holder placement, links beside a containing block belong to its first fragment.
+        if links[index].fragment.breaks.continues_from_previous {
+            continue;
+        }
+        let Some(held_beside_indices) = held_beside.remove(&links[index].fragment.node) else {
             continue;
         };
         let fragment = &links[index].fragment;
@@ -889,6 +893,51 @@ mod tests {
     use crate::css::computed_values::{ComputedLengthPercentageOrAuto, ComputedStyleValueHandle};
     use crate::css::css_enums::overflow;
     use crate::css::style::layout_style::LayoutScratchStyle;
+
+    #[test]
+    fn links_held_beside_a_broken_containing_block_only_contribute_to_its_first_fragment() {
+        let mut arena = LayoutNodeArena::new();
+        let container = arena.allocate_for_test().slot;
+        let child = arena.allocate_for_test().slot;
+        for node in [container, child] {
+            arena.write_shape(node).set_kind(NodeKind::BlockContainer);
+        }
+        arena.insert_child(container, child, NodeSlotId::INVALID);
+        let mut first = FragmentLink::for_test(container);
+        let mut second = FragmentLink::for_test(container);
+        std::sync::Arc::get_mut(&mut first.fragment)
+            .unwrap()
+            .breaks
+            .continues_in_next = true;
+        std::sync::Arc::get_mut(&mut second.fragment)
+            .unwrap()
+            .breaks
+            .continues_from_previous = true;
+        let mut descendant = FragmentLink::for_test(child);
+        let mut continuation = FragmentLink::for_test(child);
+        for link in [&mut descendant, &mut continuation] {
+            let fragment = std::sync::Arc::get_mut(&mut link.fragment).unwrap();
+            fragment.sides.content_size.width = CssPixels::from_integer(20);
+            fragment.sides.content_size.height = CssPixels::from_integer(20);
+            link.offset.x = CssPixels::from_integer(50);
+            link.placement.containing_block = container;
+        }
+        continuation.offset.x = CssPixels::from_integer(100);
+        let mut links = [first, second, descendant, continuation];
+        include_links_held_beside_their_containing_blocks(&arena, NodeSlotId::INVALID, &mut links);
+        assert_eq!(
+            links[0]
+                .fragment
+                .scrollable_overflow
+                .rect_relative_to_padding_box
+                .right(),
+            CssPixels::from_integer(120)
+        );
+        assert!(!links[1].fragment.scrollable_overflow.has_scrollable_overflow);
+        arena
+            .free_subtree(container)
+            .destroy_shells_and_invoke_callbacks(&crate::stage::MainThread::for_test());
+    }
 
     #[test]
     fn discarded_fragment_links_leave_the_containing_block_index() {
