@@ -4429,13 +4429,423 @@ impl<'pass> FlexFormattingContext<'pass> {
         // 16. Align all flex lines (per align-content)
         self.align_all_flex_lines();
 
-        if !self.layout_column_item_fragments(run, container_cross_size_is_auto) {
+        let handled = if self.is_row_layout() {
+            self.layout_row_item_fragments(run, container_cross_size_is_auto)
+        } else {
+            self.layout_column_item_fragments(run, container_cross_size_is_auto)
+        };
+        if !handled {
             self.layout_items_and_derive_baselines(run, container_cross_size_is_auto);
         }
 
         if self.run.collects_devtools_layout_data() {
             self.flex_layout_data = Some(std::sync::Arc::new(self.layout_data_for_devtools()));
         }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn layout_fragmented_row_item(
+        run: &FormattingContextRun<'pass>,
+        fragmentainer: fragmentation::Fragmentainer<'_>,
+        node: Node,
+        input: LayoutInput,
+        cells: used_values::RootInputCells,
+        available: CssPixels,
+        incoming: Option<std::rc::Rc<fragmentation::BlockBreakToken>>,
+        percentage_basis_is_definite: bool,
+    ) -> (formatting_context::ChildLayout, fragmentation::FragmentainerOutcome) {
+        let mut item_space = fragmentainer.for_child(Some(available), incoming);
+        item_space.allows_early_break_requests = true;
+        let (laid_out, outcome) = formatting_context::layout_fragmented_child(
+            run,
+            node,
+            input.clone(),
+            cells,
+            &item_space,
+            percentage_basis_is_definite,
+        );
+        if let Some(early_break_before) = outcome.needs_early_break_before {
+            item_space.early_break_before = Some(early_break_before);
+            item_space.allows_early_break_requests = false;
+            return formatting_context::layout_fragmented_child(
+                run,
+                node,
+                input,
+                cells,
+                &item_space,
+                percentage_basis_is_definite,
+            );
+        }
+        (laid_out, outcome)
+    }
+
+    fn row_flex_item_can_break_inside(&self, node: Node) -> bool {
+        let facts = self.facts(node);
+        let Some(computed) = facts.computed_values_view_if_styled() else {
+            return false;
+        };
+        let style = self.style(node);
+        facts.is_block_container()
+            && !facts.is_replaced_box()
+            && !facts.node_has_size_containment()
+            && !facts.lays_out_in_columns()
+            && !facts.is_scroll_container()
+            && matches!(
+                formatting_context::formatting_context_type_created_by_box(facts),
+                None | Some(formatting_context::FormattingContextType::Block)
+            )
+            && computed.misc_layout().box_decoration_break != box_decoration_break::CLONE
+            && !fragmentation::effects_need_unbroken_box(computed, !self.run.pass.first_child(node).is_invalid())
+            && !self
+                .run
+                .pass
+                .frame
+                .is_orthogonal_to(geometry::Frame::of(style.writing_mode()))
+            && !fragmentation::avoids_column_break_inside(style.break_inside())
+    }
+
+    fn layout_row_item_fragments(
+        &mut self,
+        run: &FormattingContextRun<'pass>,
+        container_cross_size_is_auto: bool,
+    ) -> bool {
+        let Some(fragmentainer) = run.fragmentainer else {
+            return false;
+        };
+        if !self.is_row_layout() || !self.main_axis_is_horizontal() {
+            return false;
+        }
+        let incoming = fragmentainer.incoming.as_deref();
+        let (incoming_pending, items_consumed) = match incoming.map(|token| &token.resume) {
+            None => (None, CssPixels::default()),
+            Some(fragmentation::BlockResume::InRowFlex {
+                pending_items,
+                items_consumed,
+                ..
+            }) => (Some(pending_items.clone()), *items_consumed),
+            _ => return false,
+        };
+        let container_consumed = incoming.map_or(CssPixels::default(), |token| token.consumed_block_size);
+        let container_cells = self.container_cells.get();
+        let block_size = container_cells.content_block_size();
+        let inline_size = container_cells.content_inline_size();
+        let zero = CssPixels::default();
+        let item_count = self.flex_items.len();
+
+        let percentage_basis_is_definite =
+            run.percentage_block_insets_of_root_children_have_definite_basis(&self.container_cells);
+        let mut has_baseline_items = false;
+        for index in 0..item_count {
+            self.treat_used_cross_size_of_item_as_definite(index, container_cross_size_is_auto);
+            self.copy_dimensions_from_flex_item_to_box(index, true, inline_size);
+            if self.item_participates_in_baseline_alignment(index) {
+                has_baseline_items = true;
+            }
+        }
+        if has_baseline_items {
+            let measure_run = FormattingContextRun::new(
+                run.state,
+                run.box_,
+                run.pass,
+                formatting_context::RunMode::Measure,
+                run.treat_block_axis_percentage_insets_as_auto_beyond_root,
+                None,
+            );
+            for index in 0..item_count {
+                if !self.item_participates_in_baseline_alignment(index) {
+                    continue;
+                }
+                let node = self.flex_items[index].box_;
+                let (cells, input) = self.item_run_request(index);
+                let laid_out = formatting_context::layout_inside_child_with_input_cells(
+                    &measure_run,
+                    None,
+                    None,
+                    node,
+                    input,
+                    cells,
+                    None,
+                    false,
+                    percentage_basis_is_definite,
+                );
+                self.flex_item_details[index].orthogonal_flow_baselines = laid_out.orthogonal_flow_baselines();
+                self.flex_item_details[index].content_baselines = laid_out.baselines();
+            }
+            self.resolve_baseline_aligned_items();
+        }
+
+        let Some(available) = fragmentainer.block_size else {
+            return false;
+        };
+
+        if incoming_pending.is_none()
+            && let Some(first_line) = self.flex_lines.first()
+        {
+            let first_line_has_unbreakable_overflow = first_line.items.iter().any(|item_index| {
+                let node = self.flex_items[item_index].box_;
+                if self.row_flex_item_can_break_inside(node) {
+                    return false;
+                }
+                let item_cells = &self.flex_item_details[item_index].cells;
+                let item_bottom = (self.flex_items[item_index].cross_offset
+                    + item_cells.content_block_size
+                    + item_cells.padding_bottom()
+                    + item_cells.border_bottom())
+                .min(block_size);
+                item_bottom > available
+            });
+            if first_line_has_unbreakable_overflow {
+                return false;
+            }
+        }
+
+        fragmentainer.outcome_mut().has_breakable_row_flex_items = true;
+
+        let remaining_container = (block_size - container_consumed).max(zero);
+        let end_decoration = container_cells.border_box_bottom(false);
+        let breaks_before_end_decoration = remaining_container > zero
+            && remaining_container <= available
+            && remaining_container + end_decoration > available;
+        let container_fragment_end = (container_consumed + available).min(block_size);
+        let items_fragment_end = items_consumed + available;
+
+        let pending_items = incoming_pending.unwrap_or_else(|| {
+            (0..item_count)
+                .map(|item_index| fragmentation::RowFlexItemBreak {
+                    item_index,
+                    consumed_block_size: zero,
+                    child_token: None,
+                    has_started: false,
+                })
+                .collect()
+        });
+
+        let mut next_pending: Vec<fragmentation::RowFlexItemBreak> = Vec::new();
+        for entry in pending_items {
+            let index = entry.item_index;
+            let item = &self.flex_items[index];
+            let node = item.box_;
+            let (mut cells, input) = self.item_run_request(index);
+            let total_content = item.cross_size.unwrap_or(cells.content_block_size);
+            let item_top_decoration = cells.border_box_top(false);
+            let item_end_decoration = cells.border_box_bottom(false);
+            let item_content_start = item.cross_offset;
+            let item_border_start = item_content_start - item_top_decoration;
+            let mut offset = self.item_content_offset(index);
+
+            if !entry.has_started {
+                if item_border_start > items_fragment_end
+                    || (item_border_start == items_fragment_end
+                        && (container_fragment_end < block_size
+                            || total_content > zero
+                            || item_top_decoration > zero
+                            || item_end_decoration > zero))
+                {
+                    next_pending.push(entry);
+                    continue;
+                }
+                let content_y = item_content_start - items_consumed;
+                offset.y = content_y;
+                let room = available - content_y;
+                if !self.row_flex_item_can_break_inside(node) {
+                    let item_border_end = content_y + total_content + item_end_decoration;
+                    if item_border_end > available && item_border_start > items_consumed {
+                        next_pending.push(entry);
+                        continue;
+                    }
+                    let laid_out = formatting_context::layout_inside_child_with_input_cells(
+                        run,
+                        None,
+                        None,
+                        node,
+                        input,
+                        cells,
+                        None,
+                        false,
+                        percentage_basis_is_definite,
+                    );
+                    let (arrival, placed_item) = self.take_in_item_layout(run, index, laid_out);
+                    formatting_context::place_child(run, node, placed_item, offset, None, arrival);
+                    continue;
+                }
+                let (laid_out, item_outcome) = Self::layout_fragmented_row_item(
+                    run,
+                    fragmentainer,
+                    node,
+                    input,
+                    cells,
+                    room.max(zero),
+                    None,
+                    percentage_basis_is_definite,
+                );
+                let (arrival, mut placed_item) = self.take_in_item_layout(run, index, laid_out);
+                let box_continues = total_content > room || (total_content == room && item_end_decoration > zero);
+                let child_continues = item_outcome.outgoing.is_some();
+                if box_continues {
+                    let frag_content = room.max(zero);
+                    placed_item.geometry.cells.set_content_block_size(frag_content);
+                    placed_item.geometry.cells.padding_bottom = zero;
+                    placed_item.geometry.cells.border_bottom = zero;
+                    placed_item.geometry.cells.margin_bottom = zero;
+                    let child_token = item_outcome.outgoing.or_else(|| {
+                        Some(std::rc::Rc::new(fragmentation::BlockBreakToken {
+                            node,
+                            consumed_block_size: frag_content,
+                            resume: fragmentation::BlockResume::AfterChildren,
+                            deferred_floats: Vec::new(),
+                        }))
+                    });
+                    next_pending.push(fragmentation::RowFlexItemBreak {
+                        item_index: index,
+                        consumed_block_size: frag_content,
+                        child_token,
+                        has_started: true,
+                    });
+                } else {
+                    placed_item.geometry.cells.set_content_block_size(total_content);
+                    if child_continues {
+                        next_pending.push(fragmentation::RowFlexItemBreak {
+                            item_index: index,
+                            consumed_block_size: total_content,
+                            child_token: item_outcome.outgoing,
+                            has_started: true,
+                        });
+                    }
+                }
+                formatting_context::place_child(
+                    run,
+                    node,
+                    placed_item.with_fragment_facts(run_state::FragmentFactsDecidedByParent {
+                        breaks: fragment_tree::BreakFacts {
+                            continues_from_previous: false,
+                            continues_in_next: box_continues || child_continues,
+                            decoration_frame: run.pass.frame,
+                        },
+                        ..Default::default()
+                    }),
+                    offset,
+                    None,
+                    arrival,
+                );
+            } else {
+                offset.y = zero;
+                let room = available;
+                let remaining_box = (total_content - entry.consumed_block_size).max(zero);
+                let box_already_finished = remaining_box == zero && entry.consumed_block_size >= total_content;
+                cells.margin_top = zero;
+                cells.border_top = zero;
+                cells.padding_top = zero;
+                let (laid_out, item_outcome) = Self::layout_fragmented_row_item(
+                    run,
+                    fragmentainer,
+                    node,
+                    input,
+                    cells,
+                    room.max(zero),
+                    entry.child_token.clone(),
+                    percentage_basis_is_definite,
+                );
+                let (arrival, mut placed_item) = self.take_in_item_layout(run, index, laid_out);
+                placed_item.geometry.cells.padding_top = zero;
+                placed_item.geometry.cells.border_top = zero;
+                placed_item.geometry.cells.margin_top = zero;
+                let box_continues = !box_already_finished
+                    && (remaining_box > room || (remaining_box == room && item_end_decoration > zero));
+                let child_continues = item_outcome.outgoing.is_some();
+                if box_continues {
+                    let frag_content = room.max(zero);
+                    placed_item.geometry.cells.set_content_block_size(frag_content);
+                    placed_item.geometry.cells.padding_bottom = zero;
+                    placed_item.geometry.cells.border_bottom = zero;
+                    placed_item.geometry.cells.margin_bottom = zero;
+                    let next_consumed = entry.consumed_block_size + frag_content;
+                    let child_token = item_outcome.outgoing.or_else(|| {
+                        Some(std::rc::Rc::new(fragmentation::BlockBreakToken {
+                            node,
+                            consumed_block_size: next_consumed,
+                            resume: fragmentation::BlockResume::AfterChildren,
+                            deferred_floats: Vec::new(),
+                        }))
+                    });
+                    next_pending.push(fragmentation::RowFlexItemBreak {
+                        item_index: index,
+                        consumed_block_size: next_consumed,
+                        child_token,
+                        has_started: true,
+                    });
+                } else {
+                    placed_item.geometry.cells.set_content_block_size(remaining_box);
+                    if box_already_finished {
+                        placed_item.geometry.cells.padding_bottom = zero;
+                        placed_item.geometry.cells.border_bottom = zero;
+                        placed_item.geometry.cells.margin_bottom = zero;
+                    }
+                    if child_continues {
+                        next_pending.push(fragmentation::RowFlexItemBreak {
+                            item_index: index,
+                            consumed_block_size: total_content,
+                            child_token: item_outcome.outgoing,
+                            has_started: true,
+                        });
+                    }
+                }
+                formatting_context::place_child(
+                    run,
+                    node,
+                    placed_item.with_fragment_facts(run_state::FragmentFactsDecidedByParent {
+                        breaks: fragment_tree::BreakFacts {
+                            continues_from_previous: true,
+                            continues_in_next: box_continues || child_continues,
+                            decoration_frame: run.pass.frame,
+                        },
+                        ..Default::default()
+                    }),
+                    offset,
+                    None,
+                    arrival,
+                );
+            }
+        }
+
+        let container_box_continues =
+            !container_cross_size_is_auto && (container_fragment_end < block_size || breaks_before_end_decoration);
+        if container_box_continues || !next_pending.is_empty() {
+            if container_box_continues {
+                fragmentainer.note_space_shortage(if breaks_before_end_decoration {
+                    remaining_container + end_decoration
+                } else {
+                    remaining_container
+                });
+            }
+            let next_items_consumed = if !container_box_continues
+                && !next_pending.is_empty()
+                && next_pending.iter().all(|entry| !entry.has_started)
+            {
+                next_pending
+                    .iter()
+                    .map(|entry| {
+                        let i = entry.item_index;
+                        self.flex_items[i].cross_offset - self.flex_item_details[i].cells.border_box_top(false)
+                    })
+                    .min()
+                    .map_or(items_fragment_end, |earliest| earliest.max(items_fragment_end))
+            } else {
+                items_fragment_end
+            };
+            fragmentainer.outcome_mut().outgoing = Some(std::rc::Rc::new(fragmentation::BlockBreakToken {
+                node: run.box_,
+                consumed_block_size: container_fragment_end,
+                resume: fragmentation::BlockResume::InRowFlex {
+                    pending_items: next_pending,
+                    items_consumed: next_items_consumed,
+                    padding_top: container_cells.padding_top(),
+                    border_top: container_cells.border_top(),
+                    box_ended: !container_box_continues,
+                },
+                deferred_floats: Vec::new(),
+            }));
+        }
+        true
     }
 
     fn layout_column_item_fragments(
@@ -4895,6 +5305,13 @@ impl<'pass> FlexFormattingContext<'pass> {
     fn parent_did_dimension(&self, root_after_epilogue: used_values::RootInputCells) {
         // NB: The static positions of the abspos children use the container as the run sized it.
         self.container_cells.set(root_after_epilogue);
+        if self
+            .run
+            .fragmentainer
+            .is_some_and(|fragmentainer| fragmentainer.incoming.is_some())
+        {
+            return;
+        }
         for child in self.run.pass.children(self.run.box_) {
             let facts = self.facts(child);
             if facts.is_box() && facts.is_absolutely_positioned() {

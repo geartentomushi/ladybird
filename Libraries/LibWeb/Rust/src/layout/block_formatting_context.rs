@@ -5599,7 +5599,7 @@ impl<'pass> BlockFormattingContext<'pass> {
             if !avoids_floats
                 && flow_places_box
                 && self.allows_unforced_breaks()
-                && self.column_flex_can_break_inside(node)
+                && (self.column_flex_can_break_inside(node) || self.row_flex_can_break_inside(node))
                 && let Some(fragmentainer) = self.run.fragmentainer.as_ref()
             {
                 let block_start = containing_block_rect_in_root_now.y + placement.content_block_offset;
@@ -5607,11 +5607,18 @@ impl<'pass> BlockFormattingContext<'pass> {
                 if available.is_none_or(|size| size > CssPixels::default()) {
                     let space = fragmentainer.for_child(available, continuation.cloned());
                     let mut cells = self.metrics_of(sized_child);
-                    if let Some(fragmentation::BlockResume::InColumnFlex {
-                        padding_top,
-                        border_top,
-                        ..
-                    }) = continuation.map(|token| &token.resume)
+                    if let Some(
+                        fragmentation::BlockResume::InColumnFlex {
+                            padding_top,
+                            border_top,
+                            ..
+                        }
+                        | fragmentation::BlockResume::InRowFlex {
+                            padding_top,
+                            border_top,
+                            ..
+                        },
+                    ) = continuation.map(|token| &token.resume)
                     {
                         cells.padding_top = *padding_top;
                         cells.border_top = *border_top;
@@ -5881,7 +5888,8 @@ impl<'pass> BlockFormattingContext<'pass> {
                 );
             if let Some(outcome) = flex_outcome {
                 column_flex_break = outcome.outgoing;
-                has_breakable_column_flex_items = outcome.has_breakable_column_flex_items;
+                has_breakable_column_flex_items =
+                    outcome.has_breakable_column_flex_items || outcome.has_breakable_row_flex_items;
             }
             if let Some(position) = pending_position.as_mut() {
                 *position = FfiCssPixelPoint {
@@ -6152,30 +6160,50 @@ impl<'pass> BlockFormattingContext<'pass> {
         }
 
         if (column_flex_break.is_some()
-            || continuation
-                .as_ref()
-                .is_some_and(|token| matches!(token.resume, fragmentation::BlockResume::InColumnFlex { .. })))
+            || continuation.as_ref().is_some_and(|token| {
+                matches!(
+                    token.resume,
+                    fragmentation::BlockResume::InColumnFlex { .. } | fragmentation::BlockResume::InRowFlex { .. }
+                )
+            }))
             && let Some(laid_out) = laid_out_box_handed_back_by_its_run.as_mut()
             && let Some(child) = child_handed_back_by_its_run.as_mut()
         {
             let consumed = continuation
                 .as_ref()
                 .map_or(CssPixels::default(), |token| token.consumed_block_size);
+            let total_block_size = laid_out.cells.content_block_size;
             if continuation.is_some() {
                 laid_out.cells.padding_top = CssPixels::default();
                 laid_out.cells.border_top = CssPixels::default();
             }
+            let continued_after_row_box_ended = continuation.as_ref().is_some_and(|token| {
+                matches!(
+                    token.resume,
+                    fragmentation::BlockResume::InRowFlex { box_ended: true, .. }
+                )
+            });
             if let Some(token) = &column_flex_break {
-                laid_out
-                    .cells
-                    .set_content_block_size(token.consumed_block_size - consumed);
-                laid_out.cells.padding_bottom = CssPixels::default();
-                laid_out.cells.border_bottom = CssPixels::default();
-                laid_out.cells.margin_bottom = CssPixels::default();
+                let fragment_content_size = (token.consumed_block_size - consumed).max(CssPixels::default());
+                laid_out.cells.set_content_block_size(fragment_content_size);
+                let row_box_ended_here = matches!(
+                    token.resume,
+                    fragmentation::BlockResume::InRowFlex { box_ended: true, .. }
+                ) && !continued_after_row_box_ended;
+                if !row_box_ended_here {
+                    laid_out.cells.padding_bottom = CssPixels::default();
+                    laid_out.cells.border_bottom = CssPixels::default();
+                    laid_out.cells.margin_bottom = CssPixels::default();
+                }
             } else {
                 laid_out
                     .cells
-                    .set_content_block_size((laid_out.cells.content_block_size - consumed).max(CssPixels::default()));
+                    .set_content_block_size((total_block_size - consumed).max(CssPixels::default()));
+                if continued_after_row_box_ended {
+                    laid_out.cells.padding_bottom = CssPixels::default();
+                    laid_out.cells.border_bottom = CssPixels::default();
+                    laid_out.cells.margin_bottom = CssPixels::default();
+                }
             }
             child.geometry.cells = laid_out.cells;
             fragment_facts.breaks.decoration_frame = self.run.pass.frame;
@@ -7148,7 +7176,7 @@ impl<'pass> BlockFormattingContext<'pass> {
             fragment_identity: placed.fragment.identity,
         };
         if let Some(fragmentainer) = self.run.fragmentainer.as_ref() {
-            if broke_inside || in_open_top_margin_group {
+            if broke_inside || in_open_top_margin_group || self.row_flex_can_break_inside(node) {
                 return;
             }
             let border_box_block_size = used.border_box_block_size(false);
@@ -7716,6 +7744,7 @@ impl<'pass> BlockFormattingContext<'pass> {
                 fragmentation::BlockResume::AfterChildren
                 | fragmentation::BlockResume::InEmptyFlexContainer { .. }
                 | fragmentation::BlockResume::InColumnFlex { .. }
+                | fragmentation::BlockResume::InRowFlex { .. }
                 | fragmentation::BlockResume::AtLine { .. },
             ) => {
                 return FragmentationStep::Stop;
@@ -7930,9 +7959,17 @@ impl<'pass> BlockFormattingContext<'pass> {
                 break None;
             }
             let facts = self.facts(current);
-            if !facts.is_block_container()
-                || facts.children_are_inline()
-                || formatting_context::formatting_context_type_created_by_box(facts).is_some()
+            let can_descend_into_row_flex = is_break_before && self.row_flex_can_break_inside(current);
+            let is_row_flex_item = is_break_before
+                && chain
+                    .len()
+                    .checked_sub(2)
+                    .is_some_and(|parent_index| self.row_flex_can_break_inside(chain[parent_index].0));
+            if !can_descend_into_row_flex
+                && (!facts.is_block_container()
+                    || facts.children_are_inline()
+                    || (!is_row_flex_item
+                        && formatting_context::formatting_context_type_created_by_box(facts).is_some()))
             {
                 break None;
             }
@@ -8166,6 +8203,32 @@ impl<'pass> BlockFormattingContext<'pass> {
                 style.misc_layout().box_decoration_break == crate::css::css_enums::box_decoration_break::CLONE
                     || fragmentation::effects_need_unbroken_box(style, false)
             })
+    }
+
+    fn row_flex_can_break_inside(&self, node: Node) -> bool {
+        let facts = self.facts(node);
+        let Some(computed) = facts.computed_values_view_if_styled() else {
+            return false;
+        };
+        let style = self.style(node);
+        self.run.fragmentainer.is_some()
+            && !self.run.pass.first_child(node).is_invalid()
+            && formatting_context::formatting_context_type_created_by_box(facts)
+                == Some(formatting_context::FormattingContextType::Flex)
+            && matches!(
+                style.effective_flex_direction(),
+                flex_direction::ROW | flex_direction::ROW_REVERSE
+            )
+            && !self
+                .run
+                .pass
+                .frame
+                .is_orthogonal_to(geometry::Frame::of(style.writing_mode()))
+            && !facts.node_has_size_containment()
+            && !facts.has_preferred_aspect_ratio()
+            && !facts.is_scroll_container()
+            && computed.misc_layout().box_decoration_break != box_decoration_break::CLONE
+            && !fragmentation::effects_need_unbroken_box(computed, true)
     }
 
     fn column_flex_can_break_inside(&self, node: Node) -> bool {
