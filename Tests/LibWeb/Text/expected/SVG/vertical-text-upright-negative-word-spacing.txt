@@ -1,0 +1,2 @@
+Horizontal space advance is zero: true
+Upright space advances by one em minus word-spacing: true
