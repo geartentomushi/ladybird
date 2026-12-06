@@ -13,6 +13,7 @@
 use super::planned_build::{UnitCommit, commit_plan, run_post_commit_events};
 use super::*;
 use crate::layout::layout_node_arena::PlannedLinks;
+use crate::layout::ruby_formatting_context;
 use crate::layout::tree_plan::box_fact;
 use crate::layout::tree_plan::planner::{ListWindow, PlanContext, Planner, SubtreePlan, UnitPlanning};
 
@@ -61,9 +62,10 @@ pub(super) fn update_child_list(
             .install_published_style_in_kept_box(host_calls, element, root);
     }
     let reasons = host.arena().layout_tree_update_reuse_reasons(element);
-    let rebuild_ruby_columns = host.arena().style_view(root).is_some_and(|style| {
-        style.display().is_ruby_inside() && style.writing_mode() == crate::css::css_enums::writing_mode::HORIZONTAL_TB
-    });
+    let rebuild_ruby_columns = host
+        .arena()
+        .style_view(root)
+        .is_some_and(ruby_formatting_context::lays_out_ruby_columns);
     let mut unit = UnitPlanning {
         keeps_pseudo_element_boxes: reasons
             & (layout_tree_update_reuse_reason::PSEUDO_ELEMENT_CHANGE | layout_tree_update_reuse_reason::RESTYLE)
