@@ -4581,6 +4581,15 @@ impl<'pass> FlexFormattingContext<'pass> {
                     .iter()
                     .any(|item| self.row_flex_item_can_break_inside(item.box_))
             {
+                for (index, item) in self.flex_items.iter().enumerate() {
+                    if !self.row_flex_item_can_break_inside(item.box_) {
+                        let item_cells = &self.flex_item_details[index].cells;
+                        let item_size = item.cross_size.unwrap_or(item_cells.content_block_size)
+                            + item_cells.border_box_top(false)
+                            + item_cells.border_box_bottom(false);
+                        fragmentainer.note_unbreakable_block_size(item_size);
+                    }
+                }
                 fragmentainer.outcome_mut().has_breakable_row_flex_items = true;
             }
             return false;
@@ -4663,9 +4672,13 @@ impl<'pass> FlexFormattingContext<'pass> {
                 let room = available - content_y;
                 if !self.row_flex_item_can_break_inside(node) {
                     let item_border_end = content_y + total_content + item_end_decoration;
-                    if item_border_end > available && item_border_start > items_consumed {
-                        next_pending.push(entry);
-                        continue;
+                    if item_border_end > available {
+                        fragmentainer.note_space_shortage(item_border_end);
+                        if item_border_start > items_consumed {
+                            next_pending.push(entry);
+                            continue;
+                        }
+                        fragmentainer.outcome_mut().overflows = true;
                     }
                     let laid_out = formatting_context::layout_inside_child_with_input_cells(
                         run,
