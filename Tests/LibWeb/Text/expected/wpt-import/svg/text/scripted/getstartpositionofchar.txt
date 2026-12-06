@@ -2,10 +2,9 @@ Harness status: OK
 
 Found 5 tests
 
-1 Pass
-4 Fail
-Fail	vertical-rl
-Fail	vertical-lr
-Fail	sideways-rl
-Fail	sideways-lr
+5 Pass
+Pass	vertical-rl
+Pass	vertical-lr
+Pass	sideways-rl
+Pass	sideways-lr
 Pass	tspan

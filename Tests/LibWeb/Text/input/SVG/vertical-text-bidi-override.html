@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<style>
+    @font-face {
+        font-family: Ahem;
+        src: url("../../../Ref/data/fonts/Ahem.ttf");
+    }
+    text { font: 20px Ahem; unicode-bidi: bidi-override; direction: rtl; }
+</style>
+<svg width="300" height="200">
+    <text id="down" x="60" y="100" style="writing-mode: sideways-rl">AB<tspan>C</tspan></text>
+    <text id="up" x="130" y="100" style="writing-mode: sideways-lr">AB<tspan>C</tspan></text>
+    <text id="vertical" x="200" y="100" style="writing-mode: vertical-rl; text-orientation: sideways">AB<tspan>C</tspan></text>
+</svg>
+<script>
+asyncTest(async done => {
+    await document.fonts.ready;
+    for (const text of [down, up, vertical]) {
+        const positions = [0, 1, 2].map(index => {
+            const start = text.getStartPositionOfChar(index);
+            const end = text.getEndPositionOfChar(index);
+            return `${Math.round(start.y)} → ${Math.round(end.y)}`;
+        });
+        println(text.id + ": " + positions.join(", "));
+    }
+    done();
+});
+</script>

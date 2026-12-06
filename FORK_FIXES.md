@@ -196,6 +196,11 @@ Status tags:
 - **Why it existed**: The renderer positioned glyphs but did not apply their resolved rotation.
 - **Fix**: Rotate each typographic character about its origin, adding the explicit angle to the path direction for text on a path.
 
+### [PR #238](https://github.com/geartentomushi/ladybird/pull/238) — Lay out vertical SVG text *(Active)*
+- **Issue**: SVG text with a vertical or sideways writing mode still advanced horizontally.
+- **Why it existed**: SVG reported the character orientation but positioned its glyphs on a horizontal baseline.
+- **Fix**: Position and size text along the inline axis, paint upright or sideways glyphs as appropriate, and publish the resulting character geometry to the SVG DOM methods.
+
 ### [PR #219](https://github.com/geartentomushi/ladybird/pull/219) — Keep text-input block size across writing modes *(Active)*
 - **Issue**: Primitive text inputs (`text`, `email`, `password`, `search`, `tel`, `url`, `number`) were 4px too wide in vertical and sideways writing modes compared to their horizontal height.
 - **Why it existed**: The default stylesheet used physical `padding: 1px 3px`, which left 3px of padding on the left and right edges (the block axis) in vertical writing modes instead of 1px.

@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<style>
+    @font-face {
+        font-family: Ahem;
+        src: url("../../../Ref/data/fonts/Ahem.ttf");
+    }
+    svg { font: 20px Ahem, sans-serif; writing-mode: vertical-rl; }
+</style>
+<svg width="300" height="160">
+    <text id="sample" x="100" y="80" rotate="90" textLength="60" lengthAdjust="spacingAndGlyphs">X</text>
+</svg>
+<script>
+asyncTest(async done => {
+    await document.fonts.ready;
+    const extent = sample.getExtentOfChar(0);
+    println("Extent includes the stretched glyph: " + (extent.y < 110 && extent.bottom > 110));
+    println("Hit inside the stretched glyph: " + sample.getCharNumAtPosition({x: 90, y: 110}));
+    println("Miss outside the stretched glyph: " + sample.getCharNumAtPosition({x: 90, y: 135}));
+    done();
+});
+</script>

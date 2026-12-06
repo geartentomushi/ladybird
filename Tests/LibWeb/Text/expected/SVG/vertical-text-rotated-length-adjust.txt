@@ -1,0 +1,3 @@
+Extent includes the stretched glyph: true
+Hit inside the stretched glyph: 0
+Miss outside the stretched glyph: -1

@@ -1,0 +1,9 @@
+Harness status: OK
+
+Found 4 tests
+
+4 Pass
+Pass	horizontal-tb
+Pass	vertical-lr
+Pass	vertical-rl
+Pass	sideways-rl
