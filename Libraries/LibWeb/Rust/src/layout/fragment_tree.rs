@@ -160,6 +160,7 @@ pub(crate) struct SvgColorGlyph {
     pub(crate) x: f32,
     pub(crate) y: f32,
     pub(crate) glyph_id: u32,
+    pub(crate) rotation: Option<(libgfx_rust::AffineTransform, libgfx_rust::FloatRect)>,
 }
 
 #[derive(Clone, Default)]

@@ -2418,6 +2418,7 @@ impl<'pass> SvgFormattingContext<'pass> {
         text: &[u16],
         baseline_start: FfiFloatPoint,
         text_length_spacing: f32,
+        positions: &[SvgTextPosition],
     ) -> ShapedSvgText {
         let mut shaped_text = ShapedSvgText {
             runs: Vec::new(),
@@ -2430,6 +2431,7 @@ impl<'pass> SvgFormattingContext<'pass> {
         let letter_spacing = style.letter_spacing().to_double() as f32 + text_length_spacing;
         let word_spacing = style.word_spacing().to_double() as f32;
         Self::for_each_svg_font_run(style, text, |font, run_text| {
+            let run_offset = shaped_text.character_cells.len();
             let run_start_x = baseline_start.x + shaped_text.advance;
             let shaped = libgfx_rust::text_layout::shape_text(
                 font,
@@ -2469,9 +2471,32 @@ impl<'pass> SvgFormattingContext<'pass> {
             if baseline_start.y != 0.0 {
                 glyphs.shift_baseline(baseline_start.y);
             }
+            let mut rotations = Vec::new();
+            if positions[run_offset..][..run_text.len()]
+                .iter()
+                .any(|position| position.rotation.is_some_and(|angle| angle != 0.0))
+            {
+                let mut cluster_origin: Option<libgfx_rust::text_layout::PlacedGlyph> = None;
+                rotations.extend(glyphs.placed().map(|glyph| {
+                    if cluster_origin.is_none_or(|origin| origin.cluster_start != glyph.cluster_start) {
+                        cluster_origin = Some(glyph);
+                    }
+                    let origin = cluster_origin.unwrap();
+                    libgfx_rust::path::GlyphRotation {
+                        degrees: positions[run_offset + glyph.cluster_start as usize]
+                            .rotation
+                            .unwrap_or(0.0),
+                        offset: FloatPoint {
+                            x: glyph.x - origin.x,
+                            y: glyph.y - origin.y,
+                        },
+                    }
+                }));
+            }
             shaped_text.runs.push(libgfx_rust::path::GlyphRun {
                 font: font.clone(),
                 glyphs,
+                rotations,
             });
         });
         shaped_text
@@ -2493,7 +2518,7 @@ impl<'pass> SvgFormattingContext<'pass> {
             spacing
         };
         let style = self.style(self.parent(node));
-        let mut shaped = self.shape_svg_text(style, text, baseline_start, spacing);
+        let mut shaped = self.shape_svg_text(style, text, baseline_start, spacing, &positions);
         let writing_mode = style.writing_mode();
         let mut rotation = 0.0;
         for (index, cell) in shaped.character_cells.iter_mut().enumerate() {
@@ -2774,15 +2799,25 @@ impl<'pass> SvgFormattingContext<'pass> {
                     let glyphs = run
                         .glyphs
                         .placed()
-                        .filter(|placed| placed.glyph.should_paint())
-                        .map(|placed| {
+                        .enumerate()
+                        .filter(|(_, placed)| placed.glyph.should_paint())
+                        .map(|(index, placed)| {
                             let x = placed.x * glyph_scale;
                             let cell = FloatRect::new(x, placed.y, placed.glyph.advance, facts.ascent + facts.descent);
-                            bounds = Some(united_even_if_empty(bounds, cell));
+                            let rotation = run
+                                .rotations
+                                .get(index)
+                                .filter(|rotation| rotation.degrees != 0.0)
+                                .map(|rotation| rotation.around(x, placed.y + facts.ascent, glyph_scale));
+                            bounds = Some(united_even_if_empty(
+                                bounds,
+                                rotation.map_or(cell, |rotation| rotation.map_rect(cell)),
+                            ));
                             fragment_tree::SvgColorGlyph {
                                 x,
                                 y: placed.y,
                                 glyph_id: u32::from(placed.glyph.glyph_id),
+                                rotation: rotation.map(|rotation| (rotation, cell)),
                             }
                         })
                         .collect();
@@ -2911,7 +2946,11 @@ impl<'pass> SvgFormattingContext<'pass> {
             let mut color_glyph_runs = Vec::new();
             let path = match part {
                 SvgTextPaintPart::Glyphs(runs) => {
-                    let path = libgfx_rust::path::Path::from_glyph_runs(&runs);
+                    let path = if runs.iter().all(|run| run.rotations.is_empty()) {
+                        scale_glyphs(libgfx_rust::path::Path::from_glyph_runs(&runs))
+                    } else {
+                        libgfx_rust::path::Path::from_scaled_glyph_runs(&runs, glyph_scale)
+                    };
                     if paints_as_one_path {
                         glyph_outlines = path;
                         break;
@@ -2927,15 +2966,15 @@ impl<'pass> SvgFormattingContext<'pass> {
                     color_glyph_runs = runs;
                     libgfx_rust::path::Path::new()
                 }
-                SvgTextPaintPart::DecorationLines(lines) => lines,
+                SvgTextPaintPart::DecorationLines(lines) => scale_glyphs(lines),
             };
             segments.push(fragment_tree::SvgTextSegment {
                 after_child,
-                path: scale_glyphs(path),
+                path,
                 color_glyph_runs,
             });
         }
-        contents.path = scale_glyphs(glyph_outlines);
+        contents.path = glyph_outlines;
         // NB: The cells of the color glyphs are where 'textLength' moves the glyphs to already.
         contents.path.append_path(&color_glyph_cells);
         if !paints_as_one_path {

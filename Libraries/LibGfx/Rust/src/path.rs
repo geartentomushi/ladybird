@@ -42,6 +42,58 @@ unsafe extern "C" {
 pub struct GlyphRun {
     pub font: crate::font::FontHandle,
     pub glyphs: crate::text_layout::GlyphBuffer,
+    pub rotations: Vec<GlyphRotation>,
+}
+
+/// The rotation and the offset from the typographic character's origin, in glyph order.
+#[derive(Clone, Copy)]
+pub struct GlyphRotation {
+    pub degrees: f32,
+    pub offset: FloatPoint,
+}
+
+impl GlyphRotation {
+    fn sincos(self) -> (f32, f32) {
+        let (sine, cosine) = ak::math::sincos(f64::from(self.degrees).to_radians());
+        (sine as f32, cosine as f32)
+    }
+
+    /// Rotates an already positioned glyph about its typographic character's origin.
+    pub fn around(self, x: f32, y: f32, scale_x: f32) -> AffineTransform {
+        let (sine, cosine) = self.sincos();
+        let x = x - self.offset.x * scale_x;
+        let y = y - self.offset.y;
+        AffineTransform {
+            values: [
+                cosine,
+                sine,
+                -sine,
+                cosine,
+                x - x * cosine + y * sine,
+                y - x * sine - y * cosine,
+            ],
+        }
+    }
+
+    fn place(self, x: f32, y: f32, tangent: FloatPoint, scale_x: f32) -> AffineTransform {
+        let (sine, cosine) = self.sincos();
+        let rotated = FloatPoint {
+            x: tangent.x * cosine - tangent.y * sine,
+            y: tangent.y * cosine + tangent.x * sine,
+        };
+        let dx = self.offset.x * scale_x;
+        let dy = self.offset.y;
+        AffineTransform {
+            values: [
+                rotated.x * scale_x,
+                rotated.y * scale_x,
+                -rotated.y,
+                rotated.x,
+                x + (rotated.x - tangent.x) * dx - (rotated.y - tangent.y) * dy,
+                y + (rotated.y - tangent.y) * dx + (rotated.x - tangent.x) * dy,
+            ],
+        }
+    }
 }
 
 struct GlyphOutlineSink<'a> {
@@ -265,6 +317,10 @@ impl Path {
 
     /// The outlines of the given glyphs, as one path.
     pub fn from_glyph_runs(runs: &[GlyphRun]) -> Path {
+        Self::from_scaled_glyph_runs(runs, 1.0)
+    }
+
+    pub fn from_scaled_glyph_runs(runs: &[GlyphRun], scale_x: f32) -> Path {
         let mut geometry = PathGeometry::new();
         for run in runs {
             if run.font.is_invisible() {
@@ -274,8 +330,16 @@ impl Path {
             let transforms: Vec<_> = run
                 .glyphs
                 .placed()
-                .map(|glyph| AffineTransform {
-                    values: [1.0, 0.0, 0.0, 1.0, glyph.x, glyph.y + ascent],
+                .enumerate()
+                .map(|(index, glyph)| {
+                    let x = glyph.x * scale_x;
+                    let y = glyph.y + ascent;
+                    match run.rotations.get(index).filter(|rotation| rotation.degrees != 0.0) {
+                        Some(rotation) => rotation.place(x, y, FloatPoint { x: 1.0, y: 0.0 }, scale_x),
+                        None => AffineTransform {
+                            values: [scale_x, 0.0, 0.0, 1.0, x, y],
+                        },
+                    }
                 })
                 .collect();
             append_glyph_outlines(&mut geometry, &run.font, &run.glyphs, &transforms);
@@ -307,7 +371,7 @@ impl Path {
             let ascent = run.font.facts().ascent;
             let mut glyphs = Vec::with_capacity(run.glyphs.len());
             let mut transforms = Vec::with_capacity(run.glyphs.len());
-            for placed in run.glyphs.placed() {
+            for (index, placed) in run.glyphs.placed().enumerate() {
                 let half_advance = placed.glyph.advance / 2.0;
                 let midpoint_distance = offset + placed.x + half_advance;
                 // "Glyphs whose midpoint-on-the-path are off the path are not rendered."
@@ -320,16 +384,16 @@ impl Path {
                 // A glyph's y is the top of its em box, an ascent above its baseline.
                 let baseline_shift = placed.y + ascent;
                 let normal = (-tangent.y, tangent.x);
-                transforms.push(AffineTransform {
-                    values: [
-                        tangent.x,
-                        tangent.y,
-                        normal.0,
-                        normal.1,
-                        midpoint.x - tangent.x * half_advance + normal.0 * baseline_shift,
-                        midpoint.y - tangent.y * half_advance + normal.1 * baseline_shift,
-                    ],
-                });
+                let x = midpoint.x - tangent.x * half_advance + normal.0 * baseline_shift;
+                let y = midpoint.y - tangent.y * half_advance + normal.1 * baseline_shift;
+                transforms.push(
+                    match run.rotations.get(index).filter(|rotation| rotation.degrees != 0.0) {
+                        Some(rotation) => rotation.place(x, y, tangent, 1.0),
+                        None => AffineTransform {
+                            values: [tangent.x, tangent.y, normal.0, normal.1, x, y],
+                        },
+                    },
+                );
                 glyphs.push(placed.glyph);
             }
             append_glyph_outlines(&mut geometry, &run.font, &glyphs, &transforms);

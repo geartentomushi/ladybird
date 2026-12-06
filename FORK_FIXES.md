@@ -174,6 +174,11 @@ Status tags:
 - **Why it existed**: `text-overflow` checked physical `overflow-x` instead of the logical inline-axis overflow, always created ellipsis markers with `is_upright: false`, and trimmed upright glyph clusters using horizontal glyph advances instead of their 1em upright vertical advance.
 - **Fix**: Check `overflow-y` in vertical writing modes, shape and position upright ellipsis markers using the existing upright-text path, and measure kept upright clusters using their 1em upright advance.
 
+### Paint explicit SVG text rotation *(Active; PR pending)*
+- **Issue**: SVG text ignored the `rotate` attribute when painted.
+- **Why it existed**: The renderer positioned glyphs but did not apply their resolved rotation.
+- **Fix**: Rotate each typographic character about its origin, adding the explicit angle to the path direction for text on a path.
+
 ### [PR #219](https://github.com/geartentomushi/ladybird/pull/219) — Keep text-input block size across writing modes *(Active)*
 - **Issue**: Primitive text inputs (`text`, `email`, `password`, `search`, `tel`, `url`, `number`) were 4px too wide in vertical and sideways writing modes compared to their horizontal height.
 - **Why it existed**: The default stylesheet used physical `padding: 1px 3px`, which left 3px of padding on the left and right edges (the block axis) in vertical writing modes instead of 1px.
