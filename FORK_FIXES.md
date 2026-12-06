@@ -310,6 +310,11 @@ Status tags:
 - **Why it existed**: Scripted focus used the host's whole border box as the scroll target.
 - **Fix**: Use the selection focus in the host as the scroll target when it has a caret rectangle; otherwise keep the element-box behavior.
 
+### PR: TBD — Align scroll targets inside CSS-scaled scrollers *(Active)*
+- **Issue**: Focusing or scrolling to an element inside a scaled scroll container could overshoot and leave the target out of view.
+- **Why it existed**: Scroll-into-view used viewport distances as local scroll offsets, and passed unscaled movement to outer scroll containers.
+- **Fix**: Align in the scroller's local space for axis-aligned CSS scales, and map the resulting movement back to viewport space before aligning outer scrollers.
+
 ### [PR #156](https://github.com/geartentomushi/ladybird/pull/156) — Align vertical text at fractional positions *(Active)*
 - **Issue**: Vertical text in some absolutely positioned elements painted a pixel away from its background.
 - **Why it existed**: The glyph painter turned the text around an enclosing device rectangle whose starting edge could be a pixel away from the snapped background.

@@ -1,0 +1,4 @@
+Focus centers target: true
+Focus local offset: 420
+Target aligned inside both scrollers: true
+Nested local offsets: 500, 500

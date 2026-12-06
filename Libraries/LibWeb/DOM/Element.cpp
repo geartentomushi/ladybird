@@ -23,6 +23,7 @@
 #include <LibGC/WeakHashMap.h>
 #include <LibGfx/Bitmap.h>
 #include <LibGfx/DecodedImageFrame.h>
+#include <LibGfx/Matrix.h>
 #include <LibJS/Runtime/Array.h>
 #include <LibJS/Runtime/Object.h>
 #include <LibURL/Parser.h>
@@ -3905,7 +3906,22 @@ WebIDL::ExceptionOr<void> Element::insert_adjacent_text(Utf16View where, Utf16Vi
 }
 
 // https://drafts.csswg.org/cssom-view-1/#determine-the-scroll-into-view-position
-static CSSPixelPoint determine_the_scroll_into_view_position(Layout::BegunRead const& read, ScrollIntoViewTarget target, CSSPixelRect target_bounding_border_box, Element::ScrollLogicalPosition block, Element::ScrollLogicalPosition inline_, Node& scrolling_box, ScrollIntoViewMode scroll_mode)
+static Gfx::FloatPoint scroll_into_view_viewport_scale(Layout::Node const& scrolling_box)
+{
+    auto mapping = Painting::viewport_mapping(scrolling_box.document());
+    if (!Painting::has_accumulated_visual_context(scrolling_box))
+        return { 1, 1 };
+    Gfx::FloatMatrix4x4 matrix;
+    Layout::RustFFI::viewport_mapping_matrix_to_viewport(mapping, Painting::accumulated_visual_context(scrolling_box).spatial, Layout::RustFFI::ViewportSpace::LayoutViewport, &matrix);
+
+    // Only undo scales that preserve the axes of the viewport bounding rectangles.
+    if (matrix[0, 1] != 0 || matrix[1, 0] != 0 || matrix[3, 0] != 0 || matrix[3, 1] != 0 || matrix[3, 3] != 1
+        || !__builtin_isfinite(matrix[0, 0]) || !__builtin_isfinite(matrix[1, 1]) || matrix[0, 0] == 0 || matrix[1, 1] == 0)
+        return { 1, 1 };
+    return { matrix[0, 0], matrix[1, 1] };
+}
+
+static CSSPixelPoint determine_the_scroll_into_view_position(Layout::BegunRead const& read, ScrollIntoViewTarget target, CSSPixelRect target_bounding_border_box, Element::ScrollLogicalPosition block, Element::ScrollLogicalPosition inline_, Node& scrolling_box, Gfx::FloatPoint viewport_scale, ScrollIntoViewMode scroll_mode)
 {
     // To determine the scroll-into-view position of a target, which is an Element, pseudo-element, or Range, with a
     // block flow direction position block, an inline base direction position inline, and a scrolling box scrolling box,
@@ -3944,6 +3960,20 @@ static CSSPixelPoint determine_the_scroll_into_view_position(Layout::BegunRead c
         scrolling_box_rect = Painting::rect_to_viewport(*layout_node, Painting::scroll_snapport_rect(*layout_node), Layout::RustFFI::ViewportSpace::LayoutViewport);
         if (scroll_mode == ScrollIntoViewMode::IfNeeded)
             visible_scrollport_rect = Painting::rect_to_viewport(*layout_node, Painting::first_fragment_scrollport_rect(*layout_node), Layout::RustFFI::ViewportSpace::LayoutViewport);
+        if (viewport_scale != Gfx::FloatPoint { 1, 1 }) {
+            auto origin = scrolling_box_rect.location();
+            auto to_scroll_space = [&](CSSPixelRect const& rect) {
+                auto x = [&](CSSPixels edge) { return CSSPixels::nearest_value_for((edge.to_double() - origin.x().to_double()) / viewport_scale.x()); };
+                auto y = [&](CSSPixels edge) { return CSSPixels::nearest_value_for((edge.to_double() - origin.y().to_double()) / viewport_scale.y()); };
+                auto left = x(viewport_scale.x() > 0 ? rect.left() : rect.right());
+                auto top = y(viewport_scale.y() > 0 ? rect.top() : rect.bottom());
+                return CSSPixelRect { left, top, x(viewport_scale.x() > 0 ? rect.right() : rect.left()) - left, y(viewport_scale.y() > 0 ? rect.bottom() : rect.top()) - top };
+            };
+            target_bounding_border_box = to_scroll_space(target_bounding_border_box);
+            scrolling_box_rect = to_scroll_space(scrolling_box_rect);
+            if (scroll_mode == ScrollIntoViewMode::IfNeeded)
+                visible_scrollport_rect = to_scroll_space(visible_scrollport_rect);
+        }
     } else {
         return {};
     }
@@ -4209,19 +4239,22 @@ void scroll_a_target_into_view(Layout::BegunRead const& read, ScrollIntoViewTarg
         // 2. Let position be the scroll position resulting from running the steps to determine the scroll-into-view
         //    position of target with behavior as the scroll behavior, block as the block flow position, inline as the
         //    inline base direction position and scrolling box as the scrolling box.
-        auto position = determine_the_scroll_into_view_position(read, current_target, target_bounding_border_box, block, inline_, scrolling_box, scroll_mode);
+        auto const* layout_node = scrolling_box.is_document() ? nullptr : scrolling_box.layout_node(read);
+        auto viewport_scale = layout_node && Painting::has_committed_box(*layout_node) ? scroll_into_view_viewport_scale(*layout_node) : Gfx::FloatPoint { 1, 1 };
+        auto position = determine_the_scroll_into_view_position(read, current_target, target_bounding_border_box, block, inline_, scrolling_box, viewport_scale, scroll_mode);
 
         // AD-HOC: A smooth scroll leaves the scrolling box at its old scroll position while the outer scrolling boxes
         //         are considered, so move the target to where this scroll is going to leave it. The viewport is always
         //         the outermost scrolling box, so its own scroll cannot affect a later iteration.
-        if (!scrolling_box.is_document()) {
-            if (auto const* layout_node = scrolling_box.layout_node(read); layout_node && Painting::has_committed_box(*layout_node)) {
-                target_bounding_border_box.translate_by(Painting::presented_scroll_offset(*layout_node, Painting::scroll_offset(*layout_node)) - Painting::clamp_scroll_offset(*layout_node, position));
-                auto scrollport_rect = Painting::rect_to_viewport(*layout_node, Painting::first_fragment_scrollport_rect(*layout_node), Layout::RustFFI::ViewportSpace::LayoutViewport);
-                auto visible_rect = target_bounding_border_box.intersected(scrollport_rect);
-                if (!visible_rect.is_empty())
-                    target_bounding_border_box = visible_rect;
-            }
+        if (layout_node && Painting::has_committed_box(*layout_node)) {
+            auto delta = Painting::presented_scroll_offset(*layout_node, Painting::scroll_offset(*layout_node)) - Painting::clamp_scroll_offset(*layout_node, position);
+            target_bounding_border_box.translate_by(
+                CSSPixels::nearest_value_for(delta.x().to_double() * viewport_scale.x()),
+                CSSPixels::nearest_value_for(delta.y().to_double() * viewport_scale.y()));
+            auto scrollport_rect = Painting::rect_to_viewport(*layout_node, Painting::first_fragment_scrollport_rect(*layout_node), Layout::RustFFI::ViewportSpace::LayoutViewport);
+            auto visible_rect = target_bounding_border_box.intersected(scrollport_rect);
+            if (!visible_rect.is_empty())
+                target_bounding_border_box = visible_rect;
         }
 
         // 3. If position is not the same as scrolling box's current scroll position, then:
