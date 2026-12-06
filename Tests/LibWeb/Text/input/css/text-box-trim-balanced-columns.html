@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<link rel="stylesheet" href="../../../Ref/input/wpt-import/fonts/ahem.css">
+<style>
+    #columns {
+        columns: 2;
+        column-gap: 20px;
+        column-fill: balance;
+        width: 220px;
+        font: 20px/40px Ahem;
+        orphans: 1;
+        widows: 1;
+        text-box: trim-both cap alphabetic;
+    }
+</style>
+<div id="columns"><span>A</span><br><span>B</span></div>
+<script src="../include.js"></script>
+<script>
+    asyncTest(async done => {
+        await document.fonts.ready;
+        const columns = document.getElementById("columns");
+        const origin = columns.getBoundingClientRect();
+        println(`Balanced height: ${origin.height}`);
+        for (const span of columns.querySelectorAll("span")) {
+            const rect = span.getBoundingClientRect();
+            println(`${span.textContent}: ${rect.left - origin.left}/${rect.top - origin.top}`);
+        }
+        done();
+    });
+</script>

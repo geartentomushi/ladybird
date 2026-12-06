@@ -118,6 +118,7 @@ pub(crate) struct LineBoxData {
     /// The block-axis shift that mirroring gives the contents of a start-trimmed line.
     pub(super) mirrored_trim_shift: CssPixels,
     pub(super) forced_break_clearance: Option<CssPixels>,
+    pub(super) text_box_trim_end: Option<CssPixels>,
     /// Preserved space separators at the visual line end that do not count for alignment or justification.
     pub(super) hanging_space_inline_size: CssPixels,
     pub(super) hanging_space_fragments: Vec<usize>,
@@ -139,6 +140,16 @@ impl std::ops::DerefMut for LineBoxData {
 }
 
 impl LineBoxData {
+    pub(super) fn text_box_trim_end(&self) -> Option<CssPixels> {
+        let trim = self.text_box_trim_end?;
+        // A clearing break must stay below the floats even if trimming moves its line's end up.
+        Some(
+            self.forced_break_clearance
+                .filter(|&clearance| clearance > self.block_start)
+                .map_or(trim, |clearance| trim.min(self.block_end - clearance)),
+        )
+    }
+
     pub(crate) fn note_text_overflow_elision(
         &mut self,
         cut_fragment_start: CssPixels,
@@ -173,6 +184,7 @@ impl LineBoxData {
             placed_inline_start: CssPixels::default(),
             mirrored_trim_shift: CssPixels::default(),
             forced_break_clearance: None,
+            text_box_trim_end: None,
             hanging_space_inline_size: CssPixels::default(),
             hanging_space_fragments: Vec::new(),
             bidi_reordered: false,
