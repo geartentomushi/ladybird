@@ -33,6 +33,7 @@ use crate::layout::node_data::{
     pseudo_kind_of,
 };
 use crate::layout::node_facts;
+use crate::layout::ruby_formatting_context;
 use crate::layout::tree_builder::{
     ComputedContentType, ElementLayoutKind, FfiPseudoElement, PseudoElementDecision, PseudoElementFacts,
     node_kind_for_display, node_kind_for_element_box_kind, pseudo_element_decision, used_display_of_box,
@@ -2560,10 +2561,10 @@ impl<'a> Planner<'a> {
                         == 0));
         let planned = self.tree.node(node);
         let (kind, flags, facts) = (planned.kind(), planned.flags(), planned.facts());
-        let is_horizontal_ruby = self.tree.style_of(node).is_some_and(|style| {
-            style.display().is_ruby_inside()
-                && style.writing_mode() == crate::css::css_enums::writing_mode::HORIZONTAL_TB
-        });
+        let lays_out_ruby_columns = self
+            .tree
+            .style_of(node)
+            .is_some_and(ruby_formatting_context::lays_out_ruby_columns);
         let is_ruby_annotation_level = kind == NodeKind::BlockContainer
             && self.tree.ruby_internal_display(node)
                 == Some(crate::css::css_enums::display_internal::RUBY_TEXT_CONTAINER);
@@ -2698,7 +2699,7 @@ impl<'a> Planner<'a> {
                         NodeKind::InlineNode | NodeKind::ListItemBox | NodeKind::FrameSetBox | NodeKind::FieldSetBox
                     )
                     && flags & NodeFlag::UsesButtonLayout as u32 == 0
-                    && !is_horizontal_ruby
+                    && !lays_out_ruby_columns
                     && !is_ruby_annotation_level
                     && facts & box_fact::TABULAR_CONTAINER == 0
                     && !is_table_column_group
@@ -2804,7 +2805,7 @@ impl<'a> Planner<'a> {
         self.in_column_group_list = enclosing_in_column_group_list;
         let is_unit_list = std::mem::replace(&mut self.in_unit_list, enclosing_in_unit_list);
         self.fix_up_tables_in_child_list(node, is_unit_list);
-        if is_horizontal_ruby {
+        if lays_out_ruby_columns {
             self.tree.wrap_ruby_columns(node, engine);
         } else if is_ruby_annotation_level {
             self.tree.wrap_ruby_annotation_units(node, engine);
@@ -4350,8 +4351,7 @@ fn prepare_element(
                     && arena.flat_tree_parent(element).is_some_and(|parent| {
                         engine.element_layout_inputs(parent).record.is_some_and(|record| {
                             let style = crate::css::computed_value_views::ComputedValuesView::of(record.payloads);
-                            style.display().is_ruby_inside()
-                                && style.writing_mode() == crate::css::css_enums::writing_mode::HORIZONTAL_TB
+                            ruby_formatting_context::lays_out_ruby_columns(style)
                         })
                     }) =>
             {

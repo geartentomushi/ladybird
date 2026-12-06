@@ -352,7 +352,7 @@ impl FfiLayoutTreeUpdateMark {
 
 impl LayoutNodeArena {
     pub(super) fn ruby_annotation_owner(&self, node: StyleNodeID) -> Option<StyleNodeID> {
-        use crate::css::css_enums::{display_internal, writing_mode};
+        use crate::css::css_enums::display_internal;
         let is_level = |element| {
             let row = self.bound_row(element);
             !row.is_invalid()
@@ -367,9 +367,8 @@ impl LayoutNodeArena {
             self.layout_parent_with_box(node).filter(|&parent| is_level(parent))?
         };
         self.layout_parent_with_box(level).filter(|&parent| {
-            self.style_view(self.bound_row(parent)).is_some_and(|style| {
-                style.display().is_ruby_inside() && style.writing_mode() == writing_mode::HORIZONTAL_TB
-            })
+            self.style_view(self.bound_row(parent))
+                .is_some_and(super::ruby_formatting_context::lays_out_ruby_columns)
         })
     }
 

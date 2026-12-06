@@ -14,9 +14,17 @@ use super::{
     ParticipationInParentFormattingContext, line_builder::TextLayoutBounds, style_values::StyleValues, used_values,
 };
 use crate::css::computed_value_views::ComputedValuesView;
-use crate::css::css_enums::{direction, display_internal, keyword};
+use crate::css::css_enums::{direction, display_internal, keyword, writing_mode};
 use crate::css::css_pixels::CssPixels;
 use crate::css::style_value::StyleValueData;
+
+pub(super) fn lays_out_ruby_columns(style: ComputedValuesView<'_>) -> bool {
+    style.display().is_ruby_inside()
+        && matches!(
+            style.writing_mode(),
+            writing_mode::HORIZONTAL_TB | writing_mode::VERTICAL_RL | writing_mode::VERTICAL_LR
+        )
+}
 
 fn annotation_box(pass: &super::LayoutPass<'_>, wrapper: Node) -> Node {
     let facts = NodeFacts::new(pass, wrapper);
@@ -310,7 +318,9 @@ impl<'pass> FormattingContextAlgorithm<'pass> for RubyColumnFormattingContext {
                 )
             });
             let cells = layout.cells();
-            let top = if under {
+            // In vertical-lr the frame's block axis points right, which is line-over.
+            let at_block_end = under ^ (run.pass.frame.writing_mode() == writing_mode::VERTICAL_LR);
+            let top = if at_block_end {
                 let top = base_height - half_leading + below;
                 below += cells.content_block_size;
                 top
