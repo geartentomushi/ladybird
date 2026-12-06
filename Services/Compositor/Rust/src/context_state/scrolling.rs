@@ -562,16 +562,18 @@ impl ContextState {
                 .async_scroll_tree
                 .scroll_offset_for_node(scroll_node_index, &self.scroll_state_snapshot)
                 .unwrap();
-            let mut instant_scroll_destination = offset_before_instant_scroll;
-            if let Some(jump_offset) = scroll_request.jump_offset {
-                instant_scroll_destination = self
-                    .async_scroll_tree
-                    .clamped_scroll_offset_for_node(scroll_node_index, jump_offset);
-            }
             // A box new to this context took its offset from the frame's snapshot, which has the frame's scrolls in it.
             let offset_has_the_request_in_it = self
                 .scroll_nodes_seeded_by_last_frame
                 .contains(&scroll_request.stable_node_id);
+            let mut instant_scroll_destination = offset_before_instant_scroll;
+            if let Some(jump_offset) = scroll_request.jump_offset
+                && !(offset_has_the_request_in_it && scroll_request.relative_scroll.is_some())
+            {
+                instant_scroll_destination = self
+                    .async_scroll_tree
+                    .clamped_scroll_offset_for_node(scroll_node_index, jump_offset);
+            }
             if let Some(relative_scroll) = &scroll_request.relative_scroll
                 && !offset_has_the_request_in_it
             {
@@ -1221,6 +1223,23 @@ mod tests {
             smooth_scroll: None,
             takes_over_from_momentum: false,
         }
+    }
+
+    #[test]
+    fn a_seeded_scroller_preserves_the_offset_after_a_jump_and_relative_scroll() {
+        let mut test = WheelTest::new(AsyncScrollNodeKind::Element);
+        test.context.has_async_scrolling_state = true;
+        let final_offset = FloatPoint { x: 0.0, y: 100.0 };
+        test.context.scroll_state_snapshot = scroll_state_with_offset(test.node_index, final_offset);
+        test.context.keep_scroll_offsets_of_known_nodes(&HashMap::new());
+        let mut request = scroll_request_jumping_to(1, FloatPoint { x: 0.0, y: 200.0 });
+        request.relative_scroll = Some(RequestedRelativeScroll {
+            delta: FloatPoint { x: 0.0, y: -100.0 },
+            lower_bound: FloatPoint::default(),
+            upper_bound: FloatPoint { x: 0.0, y: 500.0 },
+        });
+        test.context.apply_scroll_requests(&[request], MonotonicTime::default());
+        assert_eq!(test.offset(), final_offset);
     }
 
     #[test]
