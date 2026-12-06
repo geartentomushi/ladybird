@@ -8721,7 +8721,10 @@ impl<'pass> BlockFormattingContext<'pass> {
             let supports_abspos = supports_abspos && column_block_size > CssPixels::default();
             let mut column_abspos = Vec::new();
             let mut flow_root_overflow = std::mem::take(&mut continuing_flow_root_overflow);
-            while !in_flow_has_ended {
+            loop {
+                if in_flow_has_ended {
+                    break;
+                }
                 let origin = column_origin(column_index, row_block_offset);
                 let is_last_allowed_column = column_index + 1 >= fragmentation::MAXIMUM_COLUMN_COUNT;
                 let ColumnLayout {
