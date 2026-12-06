@@ -2,8 +2,8 @@ Harness status: OK
 
 Found 37 tests
 
-33 Pass
-4 Fail
+34 Pass
+3 Fail
 Pass	Can set 'text-overflow' to CSS-wide keywords: initial
 Pass	Can set 'text-overflow' to CSS-wide keywords: inherit
 Pass	Can set 'text-overflow' to CSS-wide keywords: unset
@@ -39,5 +39,5 @@ Pass	Setting 'text-overflow' to a transform: translate(50%, 50%) throws TypeErro
 Pass	Setting 'text-overflow' to a transform: perspective(10em) throws TypeError
 Pass	Setting 'text-overflow' to a transform: translate3d(0px, 1px, 2px) translate(0px, 1px) rotate3d(1, 2, 3, 45deg) rotate(45deg) scale3d(1, 2, 3) scale(1, 2) skew(1deg, 1deg) skewX(1deg) skewY(45deg) perspective(1px) matrix3d(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16) matrix(1, 2, 3, 4, 5, 6) throws TypeError
 Fail	'text-overflow' does not support 'clip ellipsis'
-Fail	'text-overflow' does not support '"..."'
+Pass	'text-overflow' does not support '"..."'
 Fail	'text-overflow' does not support 'fade(1px, 50%)'
