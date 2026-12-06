@@ -2449,11 +2449,12 @@ int Element::client_width() const
     const_cast<Document&>(document()).update_layout_if_needed_for_node(*this, UpdateLayoutReason::ElementClientWidth);
 
     // 1. If the element has no associated CSS layout box or if the CSS layout box is inline, return zero.
+    // NB: A table's box is its table wrapper box, which contains its captions.
     Optional<ScopedForcedContentVisibilityLayout> forced_layout;
-    auto const* layout_node = this->layout_node(read);
+    auto const* layout_node = principal_layout_node(read);
     if (!layout_node) {
         forced_layout.emplace(*this, UpdateLayoutReason::ElementClientWidth);
-        layout_node = this->layout_node(read);
+        layout_node = principal_layout_node(read);
     }
     if (!layout_node || layout_node->is_fragmented_inline() || !Painting::has_committed_box(*layout_node))
         return 0;
@@ -2482,11 +2483,12 @@ int Element::client_height() const
     const_cast<Document&>(document()).update_layout_if_needed_for_node(*this, UpdateLayoutReason::ElementClientHeight);
 
     // 1. If the element has no associated CSS layout box or if the CSS layout box is inline, return zero.
+    // NB: A table's box is its table wrapper box, which contains its captions.
     Optional<ScopedForcedContentVisibilityLayout> forced_layout;
-    auto const* layout_node = this->layout_node(read);
+    auto const* layout_node = principal_layout_node(read);
     if (!layout_node) {
         forced_layout.emplace(*this, UpdateLayoutReason::ElementClientHeight);
-        layout_node = this->layout_node(read);
+        layout_node = principal_layout_node(read);
     }
     if (!layout_node || layout_node->is_fragmented_inline() || !Painting::has_committed_box(*layout_node))
         return 0;
@@ -3457,11 +3459,12 @@ int Element::scroll_width()
         return max(viewport_scrolling_area_width, viewport_width);
 
     // 6. If the element does not have any associated box return zero and terminate these steps.
+    // NB: A table's box is its table wrapper box, which contains its captions.
     Optional<ScopedForcedContentVisibilityLayout> forced_layout;
-    auto const* layout_node = this->layout_node(read);
+    auto const* layout_node = principal_layout_node(read);
     if (!layout_node || element_is_skipping_its_contents(*this)) {
         forced_layout.emplace(*this, UpdateLayoutReason::ElementScrollWidth, true);
-        layout_node = this->layout_node(read);
+        layout_node = principal_layout_node(read);
     }
     if (!layout_node || !Painting::has_committed_box(*layout_node))
         return 0;
@@ -3509,11 +3512,12 @@ int Element::scroll_height()
         return max(viewport_scrolling_area_height, viewport_height);
 
     // 6. If the element does not have any associated box return zero and terminate these steps.
+    // NB: A table's box is its table wrapper box, which contains its captions.
     Optional<ScopedForcedContentVisibilityLayout> forced_layout;
-    auto const* layout_node = this->layout_node(read);
+    auto const* layout_node = principal_layout_node(read);
     if (!layout_node || element_is_skipping_its_contents(*this)) {
         forced_layout.emplace(*this, UpdateLayoutReason::ElementScrollHeight, true);
-        layout_node = this->layout_node(read);
+        layout_node = principal_layout_node(read);
     }
     if (!layout_node || !Painting::has_committed_box(*layout_node))
         return 0;
