@@ -38,5 +38,17 @@ test(() => {
     destination.moveBefore(body, null);
     cell.style.borderBlockStart = "2px dashed";
     printBorders(destination);
+
+    function printFrame() {
+        const style = getComputedStyle(destination);
+        println([style.borderTopStyle, style.borderRightStyle, style.borderBottomStyle, style.borderLeftStyle].join(" "));
+    }
+    destination.setAttribute("frame", "BOX");
+    printFrame();
+    destination.setAttribute("border", "10");
+    destination.setAttribute("frame", "hsides");
+    printFrame();
+    destination.removeAttribute("frame");
+    printFrame();
 });
 </script>

@@ -938,6 +938,7 @@ pub(crate) const TABLE: ElementSteps = ElementSteps {
                 "bordercolor",
                 "cellpadding",
                 "cellspacing",
+                "frame",
                 "height",
                 "rules",
                 "width",
@@ -951,7 +952,6 @@ pub(crate) const TABLE: ElementSteps = ElementSteps {
 fn table_presentational_hints(element: Element<'_>, hints: &mut PresentationalHints) {
     if table_rules(element).is_some() {
         hints.set(property_id::BORDER_COLLAPSE, keyword_value(keyword::COLLAPSE));
-        // A nonzero border attribute still draws the outer frame.
         for property in [
             property_id::BORDER_TOP_STYLE,
             property_id::BORDER_RIGHT_STYLE,
@@ -1022,6 +1022,36 @@ fn table_presentational_hints(element: Element<'_>, hints: &mut PresentationalHi
                 ] {
                     hints.set(property, color.clone());
                 }
+            }
+        }
+    }
+    // The frame hint comes after the rules and border hints.
+    if let Some(frame) = attribute_in_no_namespace(element, "frame") {
+        let value = frame.units();
+        let visible_sides = [
+            ("void", [false, false, false, false]),
+            ("above", [true, false, false, false]),
+            ("below", [false, false, true, false]),
+            ("hsides", [true, false, true, false]),
+            ("lhs", [false, false, false, true]),
+            ("rhs", [false, true, false, false]),
+            ("vsides", [false, true, false, true]),
+            ("box", [true, true, true, true]),
+            ("border", [true, true, true, true]),
+        ]
+        .into_iter()
+        .find_map(|(name, sides)| equals_ignoring_case(value, name).then_some(sides));
+        if let Some(visible_sides) = visible_sides {
+            for (property, visible) in [
+                property_id::BORDER_TOP_STYLE,
+                property_id::BORDER_RIGHT_STYLE,
+                property_id::BORDER_BOTTOM_STYLE,
+                property_id::BORDER_LEFT_STYLE,
+            ]
+            .into_iter()
+            .zip(visible_sides)
+            {
+                hints.set(property, keyword_value(if visible { keyword::OUTSET } else { keyword::HIDDEN }));
             }
         }
     }
