@@ -11,6 +11,7 @@ use crate::css::style::tree::StyleNodeID;
 use crate::css::style_value::{AnchorPayload, AnchorSizePayload};
 use crate::painting::paint_read::{GeometryRead, PaintRead};
 use box_alignment::{AxisDirections, OverflowSafety, SelfAlignment, SelfKeyword, SelfPosition};
+use formatting_context::RunMode;
 
 pub(crate) fn aligned_static_offset(
     static_position_rect: abspos_inputs::StaticPositionRect,
@@ -119,6 +120,200 @@ impl ContainingBlockGeometry {
     }
 }
 
+pub(super) fn can_fragment_in_columns(pass: &LayoutPass<'_>, entry: &abspos_inputs::PendingAbsposChild) -> bool {
+    let node = entry.child_box;
+    let facts = NodeFacts::new(pass, node);
+    let style = StyleValues::for_node(pass, node);
+    let containing_style = StyleValues::for_node(pass, entry.containing_block());
+    let anchor = style.anchor();
+    let marker = facts.list_item_marker();
+    !facts.is_fixed_position()
+        && !facts.is_replaced_box()
+        && !facts.lays_out_in_columns()
+        && !facts.uses_button_layout()
+        && (marker.is_invalid() || NodeFacts::new(pass, marker).list_marker_is_inside())
+        && style.display().is_flow_inside()
+        && style.overflow_x() == overflow::VISIBLE
+        && style.overflow_y() == overflow::VISIBLE
+        && containing_style.overflow_x() == overflow::VISIBLE
+        && containing_style.overflow_y() == overflow::VISIBLE
+        && style.direction() == direction::LTR
+        && containing_style.direction() == direction::LTR
+        && formatting_context::frame_established_by(pass, node) == pass.frame
+        && formatting_context::frame_established_by(pass, entry.containing_block()) == pass.frame
+        && entry.inline_containing_block().is_invalid()
+        && entry.containing_block_info_override.is_none()
+        && !facts.is_anchor_candidate()
+        && anchor.position_try_fallbacks.length == 0
+        && anchor.position_area.length == 0
+        && !style.inset_top().contains_anchor_function()
+        && !style.inset_bottom().contains_anchor_function()
+        && !style.inset_left().contains_anchor_function()
+        && !style.inset_right().contains_anchor_function()
+        && !uses_anchor_size_or_center(style)
+}
+
+fn uses_anchor_size_or_center(style: StyleValues<'_>) -> bool {
+    style.align_self() == align_self::ANCHOR_CENTER
+        || style.justify_self() == justify_self::ANCHOR_CENTER
+        || [
+            style.unresolved_width(),
+            style.unresolved_min_width(),
+            style.unresolved_max_width(),
+            style.unresolved_height(),
+            style.unresolved_min_height(),
+            style.unresolved_max_height(),
+        ]
+        .into_iter()
+        .any(ComputedSize::contains_anchor_function)
+        || [
+            style.unresolved_margin_top(),
+            style.unresolved_margin_right(),
+            style.unresolved_margin_bottom(),
+            style.unresolved_margin_left(),
+        ]
+        .into_iter()
+        .filter_map(ComputedLengthPercentageOrAuto::length_percentage)
+        .any(|length| length.contains_anchor_function())
+}
+
+fn has_forced_column_break(pass: LayoutPass<'_>, node: Node) -> bool {
+    let mut children = vec![pass.children(node)];
+    while let Some(siblings) = children.last_mut() {
+        let Some(child) = siblings.next() else {
+            children.pop();
+            continue;
+        };
+        let facts = NodeFacts::new(&pass, child);
+        if !facts.is_flow_layout_participant() || facts.is_floating() {
+            continue;
+        }
+        let style = StyleValues::for_node(&pass, child);
+        if fragmentation::is_forced_column_break(style.break_before())
+            || fragmentation::is_forced_column_break(style.break_after())
+        {
+            return true;
+        }
+        if !facts.lays_out_in_columns() {
+            children.push(pass.children(child));
+        }
+    }
+    false
+}
+
+pub(super) fn layout_column_abspos(
+    run: &FormattingContextRun<'_>,
+    columns: Vec<fragmentation::ColumnAbspos>,
+    geometry: fragmentation::ColumnGeometry,
+    block_size: CssPixels,
+) -> usize {
+    struct ContainingBlock {
+        first_column: usize,
+        offset: FfiCssPixelPoint,
+        cells: used_values::RootInputCells,
+        input: Box<LayoutInput>,
+        is_fragmented: bool,
+        measured_cells: Option<used_values::RootInputCells>,
+    }
+    let mut containing_blocks = HashMap::<Node, ContainingBlock>::default();
+    let mut entries = Vec::new();
+    for (column_index, column) in columns.into_iter().enumerate() {
+        for block in column.containing_blocks {
+            containing_blocks
+                .entry(block.node)
+                .and_modify(|block| block.is_fragmented = true)
+                .or_insert(ContainingBlock {
+                    first_column: column_index,
+                    offset: block.offset,
+                    cells: block.cells,
+                    input: block.input,
+                    is_fragmented: false,
+                    measured_cells: None,
+                });
+        }
+        entries.extend(column.entries.into_iter().map(|entry| (column_index, entry)));
+    }
+
+    let mut column_count = 0;
+    for (static_column, mut entry) in entries {
+        let Some(block) = containing_blocks.get_mut(&entry.containing_block()) else {
+            continue;
+        };
+        let mut cells = block.cells;
+        if block.is_fragmented {
+            let measured = block.measured_cells.get_or_insert_with(|| {
+                formatting_context::measure_column_containing_block(
+                    run,
+                    entry.containing_block(),
+                    (*block.input).clone(),
+                )
+            });
+            cells.set_content_block_size(measured.content_block_size);
+        }
+        let start_in_flow = block_size * block.first_column + block.offset.y;
+        entry.static_position_rect = formatting_context::translate_static_position_rect(
+            entry.static_position_rect,
+            FfiCssPixelPoint {
+                x: -block.offset.x,
+                y: block_size * static_column - start_in_flow,
+            },
+        );
+        let engine = AbsposEngine::for_run(run);
+        let inputs = abspos_inputs::AbsposLayoutInputs {
+            containing_block: entry.containing_block(),
+            inline_containing_block: Node::INVALID,
+            static_position_rect: entry.static_position_rect,
+            containing_block_info: engine.base_containing_block_info(
+                entry.child_box,
+                None,
+                &ContainingBlockGeometry::from_box_metrics(&cells, FfiCssPixelPoint::default()),
+                None,
+            ),
+            resolved_anchor_insets: None,
+            resolved_anchor_sizes: Default::default(),
+            position_option: None,
+            placed_in_columns: true,
+            frame: run.pass.frame,
+        }
+        .without_static_position_in_axes_placed_by_own_insets();
+        column_count = column_count.max(engine.layout_child_in_columns(
+            run,
+            entry.child_box,
+            std::sync::Arc::new(inputs),
+            ColumnPlacement {
+                geometry,
+                block_size,
+                containing_block_column: block.first_column,
+                containing_block_offset: block.offset,
+            },
+        ));
+    }
+    column_count
+}
+
+struct ColumnPlacement {
+    geometry: fragmentation::ColumnGeometry,
+    block_size: CssPixels,
+    containing_block_column: usize,
+    containing_block_offset: FfiCssPixelPoint,
+}
+
+impl ColumnPlacement {
+    fn containing_block_origin(&self) -> FfiCssPixelPoint {
+        FfiCssPixelPoint {
+            x: self.containing_block_offset.x + self.geometry.pitch() * self.containing_block_column,
+            y: self.containing_block_offset.y,
+        }
+    }
+
+    fn offset_in_containing_block(&self, column: usize, x: CssPixels, y: CssPixels) -> FfiCssPixelPoint {
+        FfiCssPixelPoint {
+            x: x + self.geometry.pitch() * column - self.geometry.pitch() * self.containing_block_column,
+            y: y - self.containing_block_offset.y,
+        }
+    }
+}
+
 /// An absolutely positioned box this engine sizes: its cells, held in `frame`, the used insets the engine resolves for
 /// it, and the anchor-size() resolutions its style reads.
 #[derive(Clone, Copy)]
@@ -167,6 +362,261 @@ impl<'pass> AbsposEngine<'pass> {
             pass: run.pass,
             fragments: run.fragments,
         }
+    }
+
+    fn layout_child_in_columns(
+        &self,
+        run: &FormattingContextRun<'pass>,
+        node: Node,
+        inputs: std::sync::Arc<abspos_inputs::AbsposLayoutInputs>,
+        placement: ColumnPlacement,
+    ) -> usize {
+        let (available_space, constraints) = out_of_flow_root_space(&inputs);
+        let cells = used_values::cells_before_sizing(&self.pass, node, ContainingBlockConstraints::default());
+        let sizing_input = LayoutInput::new(
+            available_space,
+            constraints,
+            ParticipationInParentFormattingContext::AbsolutelyPositioned(inputs.clone()),
+        );
+        let sizing_run = FormattingContextRun {
+            mode: RunMode::Measure,
+            fragments: None,
+            ..run.clone()
+        };
+        let measured = formatting_context::layout_inside_child_with_input_cells(
+            &sizing_run,
+            None,
+            None,
+            node,
+            sizing_input.clone(),
+            cells,
+            None,
+            false,
+            true,
+        );
+        measured.report_percentage_block_size_dependency_of(run, node);
+        let used_insets = measured
+            .out_of_flow_root_used_insets()
+            .expect("an abspos run resolves its insets");
+        let metrics = measured.cells();
+        let style = self.style(node);
+        let fits_fragmented_contents = sizing_context::is_plain_auto(style.height())
+            && (style.inset_top().is_auto() || style.inset_bottom().is_auto());
+        let max_height = style.max_height();
+        let content_size_limit = (!max_height.is_auto()
+            && !self
+                .sizing()
+                .should_treat_max_block_size_as_none(node, available_space.block_size, constraints))
+        .then(|| {
+            let cells = Cell::new(metrics);
+            let insets = Cell::new(used_insets);
+            let sized = OutOfFlowBox::new(
+                sizing_context::SizedCells::new(node, &cells, self.pass.frame),
+                &insets,
+                None,
+            );
+            self.calculate_inner_size(
+                sized,
+                SizingAxis::Block,
+                max_height,
+                available_space,
+                constraints,
+                &inputs,
+            )
+            .max(metrics.content_block_size)
+        });
+        let offset = self.used_abspos_content_offset(node, &inputs, &metrics, used_insets);
+        let block_start = placement.block_size * placement.containing_block_column
+            + placement.containing_block_offset.y
+            + offset.block_offset
+            - metrics.border_box_top(false);
+        let is_empty_block_end_edge = style.inset_top().is_auto()
+            && !style.inset_bottom().is_auto()
+            && metrics.content_block_size == CssPixels::default()
+            && metrics.border_box_top(false) + metrics.border_box_bottom(false) == CssPixels::default();
+        let column_start = if is_empty_block_end_edge {
+            block_start.raw_value().saturating_sub(1)
+        } else {
+            block_start.raw_value()
+        };
+        let mut column = ((column_start.max(0) / placement.block_size.raw_value()) as usize)
+            .min(fragmentation::MAXIMUM_COLUMN_COUNT - 1);
+        let mut block_start_in_column = block_start - placement.block_size * column;
+        let laid_out_content_block_size = measured
+            .result()
+            .map_or(CssPixels::default(), |result| result.automatic_content_block_size);
+        let space_after_start = placement.block_size - block_start_in_column - metrics.border_box_top(false);
+
+        if metrics.content_block_size.max(laid_out_content_block_size) + metrics.border_box_bottom(false)
+            <= space_after_start
+            && !has_forced_column_break(self.pass, node)
+        {
+            let laid_out = formatting_context::layout_inside_child_with_input_cells(
+                run,
+                None,
+                None,
+                node,
+                sizing_input,
+                cells,
+                None,
+                false,
+                true,
+            );
+            self.place_column_fragment(
+                run,
+                node,
+                &inputs,
+                used_insets,
+                laid_out.placed_child(),
+                placement.offset_in_containing_block(
+                    column,
+                    offset.inline_offset,
+                    block_start_in_column + metrics.border_box_top(false),
+                ),
+                placement.containing_block_origin(),
+                laid_out.into_fragment_arrival(run),
+            );
+            return column + 1;
+        }
+
+        let inside_space = metrics.available_inner_space_or_constraints_from(available_space);
+        let body_input = LayoutInput::new(inside_space, constraints, ParticipationInParentFormattingContext::Root);
+        let mut incoming = None;
+        let mut consumed = CssPixels::default();
+        let inline_items = Default::default();
+        let box_layouts = Default::default();
+        loop {
+            let mut cells = metrics;
+            if incoming.is_some() {
+                cells.border_top = CssPixels::default();
+                cells.padding_top = CssPixels::default();
+                cells.margin_top = CssPixels::default();
+            }
+            let content_start = block_start_in_column + cells.border_box_top(false);
+            let capacity = (placement.block_size - content_start).max(CssPixels::default());
+            let is_last_allowed_column = column + 1 == fragmentation::MAXIMUM_COLUMN_COUNT;
+            let mut early_break_before = None;
+            let mut attempts = 0;
+            let fragment = loop {
+                let space = fragmentation::FragmentainerSpace {
+                    block_size: (!is_last_allowed_column).then_some(capacity),
+                    honors_forced_breaks: !is_last_allowed_column,
+                    incoming: incoming.clone(),
+                    inline_items: std::rc::Rc::clone(&inline_items),
+                    box_layouts: std::rc::Rc::clone(&box_layouts),
+                    keeps_box_layouts: false,
+                    early_break_before,
+                    allows_early_break_requests: attempts < 16,
+                    column_abspos: None,
+                };
+                let fragment = formatting_context::run_fragmentainer(
+                    run,
+                    node,
+                    inputs.containing_block,
+                    metrics,
+                    true,
+                    body_input.clone(),
+                    &space,
+                );
+                if let Some(node) = fragment.outcome.needs_early_break_before {
+                    early_break_before = Some(node);
+                    attempts += 1;
+                } else {
+                    break fragment;
+                }
+            };
+            let mut outgoing = fragment.outcome.outgoing;
+            let remaining = (metrics.content_block_size - consumed).max(CssPixels::default());
+            if outgoing.is_none() && remaining > capacity && !is_last_allowed_column {
+                outgoing = Some(std::rc::Rc::new(fragmentation::BlockBreakToken {
+                    node,
+                    consumed_block_size: CssPixels::default(),
+                    deferred_floats: Vec::new(),
+                    resume: fragmentation::BlockResume::AfterChildren,
+                }));
+            }
+            let content_block_size = if outgoing.is_some() {
+                cells.padding_bottom = CssPixels::default();
+                cells.border_bottom = CssPixels::default();
+                cells.margin_bottom = CssPixels::default();
+                if !fits_fragmented_contents {
+                    remaining.min(capacity)
+                } else {
+                    capacity
+                }
+            } else if fits_fragmented_contents {
+                remaining
+                    .max(fragment.layout.outcome.automatic_content_block_size)
+                    .max(fragment.outcome.content_block_end)
+            } else {
+                remaining
+            };
+            let content_block_size = content_size_limit.map_or(content_block_size, |limit| {
+                content_block_size.min((limit - consumed).max(CssPixels::default()))
+            });
+            cells.set_content_block_size(content_block_size);
+            run.pass.receive_residue(fragment.layout.residue);
+            let geometry = fragment_tree::FragmentGeometry {
+                cells,
+                line_data: fragment.root_line_data,
+            };
+            let root = fragment
+                .contents
+                .expect("the positioned fragmentainer builds fragments")
+                .into_run_root_fragment(&run.pass, geometry.clone(), fragment_tree::PendingPayload::default());
+            let placed = formatting_context::PlacedChild::new(geometry).with_fragment_facts(
+                run_state::FragmentFactsDecidedByParent {
+                    breaks: fragment_tree::BreakFacts {
+                        continues_from_previous: incoming.is_some(),
+                        continues_in_next: outgoing.is_some(),
+                        decoration_frame: run.pass.frame,
+                    },
+                    ..Default::default()
+                },
+            );
+            self.place_column_fragment(
+                run,
+                node,
+                &inputs,
+                used_insets,
+                placed,
+                placement.offset_in_containing_block(column, offset.inline_offset, content_start),
+                placement.containing_block_origin(),
+                Some(root),
+            );
+            if outgoing.is_none() {
+                return column + 1;
+            }
+            incoming = outgoing;
+            consumed += content_block_size;
+            column += 1;
+            block_start_in_column = CssPixels::default();
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn place_column_fragment(
+        &self,
+        run: &FormattingContextRun<'pass>,
+        node: Node,
+        inputs: &std::sync::Arc<abspos_inputs::AbsposLayoutInputs>,
+        used_insets: run_state::UsedInsets,
+        mut child: formatting_context::PlacedChild,
+        offset: FfiCssPixelPoint,
+        containing_block_offset: FfiCssPixelPoint,
+        arrival: Option<fragment_tree::RunRootFragment>,
+    ) {
+        let fragments = fragment_tree::RunFragmentBuilder::new(&run.pass, inputs.containing_block, None);
+        let segment = FormattingContextRun {
+            fragments: Some(&fragments),
+            ..run.clone()
+        };
+        child.facts_decided_by_parent.used_insets = used_insets;
+        child.abspos_layout_inputs = Some(inputs.clone());
+        formatting_context::place_child(&segment, node, child, offset, None, arrival);
+        run.fragments
+            .expect("column abspos layout builds fragments")
+            .adopt_column_abspos_contents(fragments.take_run_contents(&run.pass), containing_block_offset);
     }
 
     fn containing_block_geometry_for_pending_child(
@@ -2843,6 +3293,45 @@ impl<'pass> AbsposEngine<'pass> {
         }
     }
 
+    fn used_abspos_content_offset(
+        &self,
+        node: Node,
+        inputs: &abspos_inputs::AbsposLayoutInputs,
+        metrics: &used_values::RootInputCells,
+        used_insets: run_state::UsedInsets,
+    ) -> geometry::LogicalOffset {
+        let collapsed = metrics.uses_collapsing_borders_model();
+        let margin_box_size = geometry::LogicalSize {
+            inline_size: metrics.margin_box_inline_size(collapsed),
+            block_size: metrics.margin_box_block_size(collapsed),
+        };
+        let static_offset = aligned_static_offset(
+            inputs.static_position_rect,
+            margin_box_size.inline_size,
+            margin_box_size.block_size,
+        );
+        let placement_insets = self.placement_inset_offsets(node, inputs, used_insets, margin_box_size);
+        let mut offset = geometry::LogicalOffset {
+            inline_offset: if inputs.containing_block_info.inline_placement.mode
+                == abspos_inputs::AbsposAxisMode::StaticPosition
+            {
+                static_offset.inline_offset
+            } else {
+                inputs.containing_block_info.rect.offset.inline_offset + placement_insets.inline_offset
+            },
+            block_offset: if inputs.containing_block_info.block_placement.mode
+                == abspos_inputs::AbsposAxisMode::StaticPosition
+            {
+                static_offset.block_offset
+            } else {
+                inputs.containing_block_info.rect.offset.block_offset + placement_insets.block_offset
+            },
+        };
+        offset.inline_offset += metrics.margin_left() + metrics.border_box_left(collapsed);
+        offset.block_offset += metrics.margin_top() + metrics.border_box_top(collapsed);
+        offset
+    }
+
     /// Lays out and places `node`, kept with the cells `cells` for its run, with the inputs `inputs`, where its insets
     /// compensate for the scroll shift `default_scroll_shift`, and returns the block end of its border box in its
     /// containing block.
@@ -2883,34 +3372,7 @@ impl<'pass> AbsposEngine<'pass> {
 
         let metrics = laid_out.cells();
         let collapsed = metrics.uses_collapsing_borders_model();
-        let margin_box_size = geometry::LogicalSize {
-            inline_size: metrics.margin_box_inline_size(collapsed),
-            block_size: metrics.margin_box_block_size(collapsed),
-        };
-        let static_offset = aligned_static_offset(
-            inputs.static_position_rect,
-            margin_box_size.inline_size,
-            margin_box_size.block_size,
-        );
-        let placement_insets = self.placement_inset_offsets(node, &inputs, used_insets, margin_box_size);
-        let mut used_offset = geometry::LogicalOffset {
-            inline_offset: if inputs.containing_block_info.inline_placement.mode
-                == abspos_inputs::AbsposAxisMode::StaticPosition
-            {
-                static_offset.inline_offset
-            } else {
-                inputs.containing_block_info.rect.offset.inline_offset + placement_insets.inline_offset
-            },
-            block_offset: if inputs.containing_block_info.block_placement.mode
-                == abspos_inputs::AbsposAxisMode::StaticPosition
-            {
-                static_offset.block_offset
-            } else {
-                inputs.containing_block_info.rect.offset.block_offset + placement_insets.block_offset
-            },
-        };
-        used_offset.inline_offset += metrics.margin_left() + metrics.border_box_left(collapsed);
-        used_offset.block_offset += metrics.margin_top() + metrics.border_box_top(collapsed);
+        let used_offset = self.used_abspos_content_offset(node, &inputs, &metrics, used_insets);
         // https://drafts.csswg.org/css-anchor-position-1/#position-area
         // The used value of any auto inset properties and auto margin properties resolves to 0.
         // https://drafts.csswg.org/css-anchor-position-1/#anchor-center
@@ -3400,6 +3862,7 @@ impl<'pass> AbsposEngine<'pass> {
             resolved_anchor_insets: resolved,
             resolved_anchor_sizes,
             position_option: None,
+            placed_in_columns: false,
             frame: self.pass.frame,
         }
         .without_static_position_in_axes_placed_by_own_insets();
