@@ -207,12 +207,13 @@ NonnullRefPtr<Font> Typeface::font(float point_size, FontVariationSettings const
     RefPtr<Font> font;
     {
         MutexLocker locker { m_fonts_mutex };
-        FontCacheKey key { point_size, variations.to_sorted_list(), shape_features, synthesis, metric_overrides, palette };
+        FontCacheKey key { point_size, variations.to_sorted_list(), shape_features, synthesis, metric_overrides, {} };
 
         // A font that another thread is destroying cannot be referenced any more, and a new font replaces it.
-        if (auto it = m_fonts.find(key); it != m_fonts.end() && it->value->try_ref())
+        if (auto it = m_fonts.find(key.hash_with_palette(palette), [&](auto const& entry) { return entry.key.matches(key, palette); }); it != m_fonts.end() && it->value->try_ref())
             return adopt_ref(*it->value);
 
+        key.palette = palette;
         font = adopt_ref(*new Font(*this, point_size, point_size, variations, shape_features, synthesis, metric_overrides, palette));
         m_fonts.set(move(key), font.ptr());
     }
@@ -230,9 +231,9 @@ NonnullRefPtr<Font> Typeface::invisible_font(float point_size, FontVariationSett
 void Typeface::forget_font(Font const& font) const
 {
     MutexLocker locker { m_fonts_mutex };
-    FontCacheKey key { font.point_size(), font.variation_settings().to_sorted_list(), font.features(), font.synthesis(), font.m_metric_overrides, font.palette() };
+    FontCacheKey key { font.point_size(), font.variation_settings().to_sorted_list(), font.features(), font.synthesis(), font.m_metric_overrides, {} };
     // Invisible variants are not in the cache, and a newer font may have replaced this one.
-    if (auto it = m_fonts.find(key); it != m_fonts.end() && it->value == &font)
+    if (auto it = m_fonts.find(key.hash_with_palette(font.palette()), [&](auto const& entry) { return entry.key.matches(key, font.palette()); }); it != m_fonts.end() && it->value == &font)
         m_fonts.remove(it);
 }
 

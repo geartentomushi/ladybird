@@ -115,6 +115,17 @@ TEST_CASE(typeface_keeps_font_metric_overrides_per_font)
     EXPECT_EQ(invisible->pixel_metrics().descent, 0.0f);
 }
 
+TEST_CASE(typeface_keeps_palette_overrides_per_font)
+{
+    auto typeface = MUST(Gfx::Typeface::try_load_from_mapped_file(MUST(Core::MappedFile::map(TEST_INPUT("fonts/text.ttf"sv))), 0));
+    Gfx::FontPalette first { 1, { { 0, 0xff123456 } } };
+    Gfx::FontPalette second { 1, { { 0, 0xffabcdef } } };
+    auto font = typeface->font(12, {}, {}, {}, {}, first);
+    EXPECT_EQ(typeface->font(12, {}, {}, {}, {}, first)->id(), font->id());
+    EXPECT_NE(typeface->font(12, {}, {}, {}, {}, second)->id(), font->id());
+    EXPECT_NE(typeface->font(12)->id(), font->id());
+}
+
 // The pending faces of the tests, by number: the period each is in, and how many times each was resolved.
 static HashMap<u64, Gfx::PendingFontState> s_face_states;
 static HashMap<u64, u32> s_face_resolves;
