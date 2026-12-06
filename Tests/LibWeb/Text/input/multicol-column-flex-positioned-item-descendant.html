@@ -5,10 +5,13 @@
     #flex { display: flex; flex-direction: column; height: 200px; }
     #item { position: relative; flex: none; height: 200px; }
     .block { height: 200px; }
-    #positioned { position: absolute; top: 25%; height: 25%; width: 10px; }
+    .positioned { position: absolute; top: 25%; height: 25%; width: 10px; }
 </style>
 <div id="columns">
-    <div id="flex"><div id="item"><div class="block"><div id="positioned"></div></div></div></div>
+    <div id="flex"><div id="item"><div class="block">
+        <div id="positioned" class="positioned"></div>
+        <div id="positioned-clipped" class="positioned" style="overflow: hidden"></div>
+    </div></div></div>
 </div>
 <script>
     test(() => {

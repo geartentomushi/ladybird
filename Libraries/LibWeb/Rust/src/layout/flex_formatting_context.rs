@@ -5178,6 +5178,11 @@ impl<'pass> FlexFormattingContext<'pass> {
                 child_breaks.push(child_break);
             }
             let item_facts = self.facts(node);
+            if node_facts::has_flag(item_facts.data(), NodeFlag::EstablishesAbsolutePositionContainingBlock)
+                || node_facts::has_flag(item_facts.data(), NodeFlag::EstablishesFixedPositionContainingBlock)
+            {
+                placed_item.local_abspos_containing_block_cells = Some(Box::new(placed_item.geometry.cells));
+            }
             if fragmentainer.space().column_abspos.is_some()
                 && (item_facts.is_relatively_positioned()
                     || node_facts::has_flag(item_facts.data(), NodeFlag::EstablishesFixedPositionContainingBlock))
