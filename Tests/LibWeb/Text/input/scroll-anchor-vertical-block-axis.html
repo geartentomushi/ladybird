@@ -23,6 +23,9 @@
             before.className = "line";
             columns.prepend(before);
             println(`${scroller.style.writingMode}: ${scroller.scrollLeft}, ${scroller.scrollTop}; shift ${line.getBoundingClientRect().left - start}`);
+            columns.prepend(before.cloneNode());
+            scroller.scrollTop = 40;
+            println(`${scroller.style.writingMode} scrollTop setter: ${scroller.scrollLeft}, ${scroller.scrollTop}; shift ${line.getBoundingClientRect().left - start}`);
         }
     });
 </script>

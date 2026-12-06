@@ -1977,6 +1977,8 @@ void Window::scroll(ScrollToOptions const& options, GC::Ptr<WebIDL::Promise> pro
         Layout::ForcedReadScope read { *document };
         document->update_layout(DOM::UpdateLayoutReason::WindowScroll);
         document->flush_scroll_anchor_adjustments(CSS::StyleNodeID {});
+        if (!options.left.has_value())
+            x = navigable->viewport_rect().x().to_double();
         if (!options.top.has_value())
             y = navigable->viewport_rect().y().to_double();
 

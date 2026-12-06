@@ -1,2 +1,4 @@
 vertical-lr: 150, 20; shift 0
+vertical-lr scrollTop setter: 200, 40; shift 0
 vertical-rl: -150, 20; shift 0
+vertical-rl scrollTop setter: -200, 40; shift 0

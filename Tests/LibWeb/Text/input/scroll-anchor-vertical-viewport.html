@@ -14,6 +14,9 @@
             before.style.blockSize = "50px";
             doc.body.prepend(before);
             println(`Viewport: ${win.scrollX}, ${win.scrollY}; shift ${anchor.getBoundingClientRect().right - start}`);
+            doc.body.prepend(before.cloneNode());
+            win.scroll({ top: 40 });
+            println(`Viewport scroll({ top }): ${win.scrollX}, ${win.scrollY}; shift ${anchor.getBoundingClientRect().right - start}`);
             done();
         };
         frame.srcdoc = `<!DOCTYPE html><style>
