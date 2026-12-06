@@ -1,0 +1,4 @@
+Plain resizer draws lines: true
+Promoted resizer draws the same lines: true
+No lines without a resizer: true
+Grip returns after re-enabling resize: true

@@ -227,6 +227,7 @@ enum PaintOrderFlag {
     HasZIndex,
     AtomicInlineContent,
     FormsContainingBlockForChildren,
+    HasResizer,
 }
 
 impl PaintOrderInputs {
@@ -244,6 +245,16 @@ impl PaintOrderInputs {
 
     pub(crate) fn forms_containing_block_for_children(self) -> bool {
         self.has(PaintOrderFlag::FormsContainingBlockForChildren)
+    }
+
+    pub(crate) fn has_resizer(self) -> bool {
+        self.has(PaintOrderFlag::HasResizer)
+    }
+
+    pub(crate) fn with_resizer(mut self, has_resizer: bool) -> Self {
+        let flag = PaintOrderFlag::HasResizer as u32;
+        self.flags = (self.flags & !(1 << flag)) | (u32::from(has_resizer) << flag);
+        self
     }
 
     fn z_index(self) -> Option<i32> {
@@ -315,6 +326,7 @@ impl PaintOrderInputs {
             ),
             (Box, kind == Some(NodeKind::Box)),
             (SvgRoot, kind == Some(NodeKind::SVGSVGBox)),
+            (HasResizer, crate::painting::chrome_geometry::has_resizer(arena, row)),
             (CollapsedBorders, collapsed_borders),
             (HiddenColumns, hidden_columns),
             (HasZIndex, z_index.is_some()),
@@ -696,7 +708,7 @@ impl<R: PaintRead, LeavesOut: PlanLeavesOut> PaintOrderBuilder<'_, R, LeavesOut>
         }
 
         self.append_box_phase(PaintPhase::Outline);
-        if self.paint_overlay {
+        if self.paint_overlay || self.inputs(paintable).has_resizer() {
             self.append_box_phase(PaintPhase::Overlay);
         }
     }
