@@ -12,12 +12,21 @@ TEST_CASE(property_list_matches_property_ids)
 {
     auto property_list = Web::CSS::property_list();
     auto first = to_underlying(Web::CSS::first_property_id);
-    auto last = to_underlying(Web::CSS::last_property_id);
+    auto last = to_underlying(Web::CSS::last_public_longhand_property_id);
     EXPECT_EQ(property_list.size(), static_cast<size_t>(last - first + 1));
 
     for (size_t i = 0; i < property_list.size(); ++i) {
         auto property_id = static_cast<Web::CSS::PropertyID>(first + i);
         EXPECT_EQ(Web::CSS::string_from_property_id(property_id).to_utf16_string().to_utf8(), property_list[i].name);
         EXPECT_EQ(Web::CSS::is_inherited_property(property_id), property_list[i].is_inherited);
+    }
+}
+
+TEST_CASE(internal_properties_are_not_exposed_by_name)
+{
+    using namespace Web::CSS;
+    for (auto id = to_underlying(last_public_longhand_property_id) + 1; id <= to_underlying(last_property_id); ++id) {
+        auto property = static_cast<PropertyID>(id);
+        EXPECT(!property_id_from_string(string_from_property_id(property)).has_value());
     }
 }

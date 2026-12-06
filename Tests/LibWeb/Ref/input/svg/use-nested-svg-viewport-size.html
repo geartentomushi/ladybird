@@ -1,0 +1,13 @@
+<!doctype html>
+<link rel="match" href="../../expected/svg/use-nested-svg-viewport-size-ref.html">
+<svg width="240" height="120">
+    <defs>
+        <svg id="target" width="40" height="30" style="width: 100px; height: 100px">
+            <rect width="100%" height="100%" fill="green"/>
+        </svg>
+        <g id="group"><use href="#target"/></g>
+    </defs>
+    <use href="#target"/>
+    <use href="#target" x="60" width="50" height="20"/>
+    <use href="#group" x="120"/>
+</svg>

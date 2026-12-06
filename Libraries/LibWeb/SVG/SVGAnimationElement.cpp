@@ -326,6 +326,8 @@ void SVGAnimationElement::update_animation()
     auto property_id = target_property();
     if (!property_id.has_value())
         return;
+    if (auto size_property = target->svg_viewport_size_property(CSS::string_from_property_id(*property_id)); size_property.has_value() && !CSS::svg_element_has_css_layout_box(*target))
+        property_id = size_property;
     auto keyframes = this->keyframes(*target, *property_id);
     if (keyframes.is_empty())
         return;

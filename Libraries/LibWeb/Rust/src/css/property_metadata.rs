@@ -423,7 +423,15 @@ mod tests {
     #[test]
     fn resolves_property_names() {
         for (index, name) in PROPERTY_NAMES.iter().enumerate() {
-            assert_eq!(property_id_from_name(&utf16(name)), Some(index as u16 + 1), "{name}");
+            let id = index as u16 + 1;
+            if matches!(
+                id,
+                property_id::_LIBWEB_SVG_VIEWPORT_WIDTH | property_id::_LIBWEB_SVG_VIEWPORT_HEIGHT
+            ) {
+                assert_eq!(property_id_from_name(&utf16(name)), None, "{name}");
+            } else {
+                assert_eq!(property_id_from_name(&utf16(name)), Some(index as u16 + 1), "{name}");
+            }
         }
         for &(name, property_id) in &PROPERTY_NAME_LOOKUP {
             assert_eq!(property_id_from_name(&utf16(name)), Some(property_id), "{name}");

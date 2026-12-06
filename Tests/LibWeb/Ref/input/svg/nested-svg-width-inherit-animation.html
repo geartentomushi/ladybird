@@ -1,0 +1,28 @@
+<!doctype html>
+<html class="reftest-wait">
+<link rel="match" href="../../expected/svg/nested-svg-width-inherit-animation-ref.html">
+<style>
+    svg { display: block; }
+    @keyframes inherited-size {
+        from { width: 20px; }
+        to { width: inherit; }
+    }
+</style>
+<svg width="100" height="100">
+    <svg id="animated" width="50" height="100" style="width: 50px; animation: inherited-size 1s linear -1s both paused">
+        <rect width="100%" height="100%" fill="green"/>
+    </svg>
+</svg>
+<script>
+    addEventListener("load", () => {
+        if (getComputedStyle(animated).width !== "100px")
+            document.body.style.backgroundColor = "red";
+        document.documentElement.classList.remove("reftest-wait");
+    });
+</script>
+<svg width="100" height="100">
+    <svg width="30" height="100" style="width: inherit">
+        <set attributeName="width" to="50"/>
+        <rect width="100%" height="100%" fill="green"/>
+    </svg>
+</svg>

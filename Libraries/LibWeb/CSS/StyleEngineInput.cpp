@@ -61,6 +61,7 @@
 #include <LibWeb/SVG/SVGMaskElement.h>
 #include <LibWeb/SVG/SVGPatternElement.h>
 #include <LibWeb/SVG/SVGSwitchElement.h>
+#include <LibWeb/SVG/TagNames.h>
 #include <LibWeb/StyleValueRustFFI.h>
 
 namespace Web::CSS {
@@ -1301,13 +1302,19 @@ bool svg_element_has_css_layout_box(DOM::Element const& element)
 {
     if (element.namespace_uri() != Namespace::SVG || element.local_name() != "svg"sv)
         return false;
-    for (auto ancestor = element.parent_element(); ancestor; ancestor = ancestor->parent_element()) {
+    auto const* child = &element;
+    while (auto ancestor = child->parent_element()) {
+        child = ancestor.ptr();
         if (ancestor->namespace_uri() != Namespace::SVG)
             continue;
         if (ancestor->local_name() == "foreignObject"sv)
-            break;
+            return true;
         if (ancestor->local_name() == "svg"sv)
             return false;
+    }
+    if (auto const* shadow_root = as_if<DOM::ShadowRoot>(child->parent())) {
+        if (auto const* host = shadow_root->host())
+            return host->namespace_uri() != Namespace::SVG || host->local_name() != SVG::TagNames::use;
     }
     return true;
 }
@@ -1754,6 +1761,9 @@ void record_element_moved(DOM::Element& element, DOM::Node* old_parent, DOM::Ele
                 StyleEngineFFI::style_engine_set_element_adjustment_facts(style_engine->host(), descendant->style_node_id(), element_style_adjustment_facts(*descendant));
                 StyleEngineFFI::style_engine_set_element_box_kind(style_engine->host(), descendant->style_node_id(), to_underlying(box_kind_for_layout(*descendant)));
                 style_engine->record_derived_element_style_input_change(descendant->style_node_id(), StyleEngine::RecomputeStyle);
+                if (descendant->local_name() == SVG::TagNames::svg
+                    && (descendant->has_attribute(HTML::AttributeNames::width) || descendant->has_attribute(HTML::AttributeNames::height)))
+                    republish_presentational_hints(*descendant);
             }
             // A table cell's hints come from the table it is now under.
             if (auto* descendant = as_if<DOM::Element>(node); descendant && descendant->namespace_uri() == Namespace::HTML && descendant->style_node_id() != no_style_node

@@ -168,7 +168,7 @@ size_t CSSStyleProperties::length() const
             return 0;
         if (!element_exposes_computed_style(owner_node()->element()))
             return 0;
-        return number_of_longhand_properties + computed_custom_property_names().size();
+        return number_of_public_longhand_properties + computed_custom_property_names().size();
     }
 
     return properties().size() + custom_properties().size();
@@ -184,8 +184,8 @@ Utf16String CSSStyleProperties::item(size_t index) const
         return {};
 
     if (is_computed()) {
-        if (index >= number_of_longhand_properties)
-            return computed_custom_property_names()[index - number_of_longhand_properties].to_utf16_string();
+        if (index >= number_of_public_longhand_properties)
+            return computed_custom_property_names()[index - number_of_public_longhand_properties].to_utf16_string();
         auto property_id = static_cast<PropertyID>(index + to_underlying(first_longhand_property_id));
         return string_from_property_id(property_id).to_utf16_string();
     }
@@ -937,12 +937,14 @@ Optional<Utf16String> CSSStyleProperties::serialized_computed_value_from_stored_
 
 // https://svgwg.org/svg2-draft/geometry.html#Sizing
 // The CSS width and height properties are used for sizing some SVG elements. Specifically, they are used to size
-// ‘rect’, ‘svg’, ‘image’ and ‘foreignObject’.
+// ‘rect’, outermost ‘svg’, ‘image’ and ‘foreignObject’.
 static bool svg_sizing_properties_apply(DOM::Element const& element)
 {
     if (!element.is_svg_element())
         return true;
-    return element.local_name().is_one_of(SVG::TagNames::rect, SVG::TagNames::svg, SVG::TagNames::image, SVG::TagNames::foreignObject);
+    if (element.local_name() == SVG::TagNames::svg)
+        return svg_element_has_css_layout_box(element);
+    return element.local_name().is_one_of(SVG::TagNames::rect, SVG::TagNames::image, SVG::TagNames::foreignObject);
 }
 
 RefPtr<StyleValue const> CSSStyleProperties::style_value_for_computed_property(Layout::NodeWithStyle const& layout_node, PropertyID property_id) const

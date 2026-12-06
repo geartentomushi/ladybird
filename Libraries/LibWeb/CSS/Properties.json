@@ -1,4 +1,36 @@
 {
+  "-libweb-svg-viewport-height": {
+    "internal": true,
+    "style-group": "SVGResetValues",
+    "animation-type": "by-computed-value",
+    "inherited": false,
+    "initial": "100%",
+    "requires-computation": "cascaded-value",
+    "valid-types": [
+      "length [0,∞]",
+      "percentage [0,∞]"
+    ],
+    "percentages-resolve-to": "length",
+    "quirks": [
+      "unitless-length"
+    ]
+  },
+  "-libweb-svg-viewport-width": {
+    "internal": true,
+    "style-group": "SVGResetValues",
+    "animation-type": "by-computed-value",
+    "inherited": false,
+    "initial": "100%",
+    "requires-computation": "cascaded-value",
+    "valid-types": [
+      "length [0,∞]",
+      "percentage [0,∞]"
+    ],
+    "percentages-resolve-to": "length",
+    "quirks": [
+      "unitless-length"
+    ]
+  },
   "-moz-appearance": {
     "legacy-alias-for": "appearance"
   },

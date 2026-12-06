@@ -982,6 +982,8 @@ pub struct SVGResetValues {
     pub ry: ComputedLengthPercentageOrAuto,
     pub x: ComputedStyleValueHandle,
     pub y: ComputedStyleValueHandle,
+    pub viewport_width: ComputedLengthPercentageOrAuto,
+    pub viewport_height: ComputedLengthPercentageOrAuto,
     pub stop_color: StyleColor,
     pub stop_opacity: f32,
     pub flood_color: StyleColor,

@@ -15,7 +15,7 @@
         frame.onload = () => {
             const container = frame.contentDocument.getElementById("container");
             for (const width of [75, 100, 101]) {
-                container.style.width = `${width}px`;
+                container.setAttribute("width", `${width}px`);
                 const style = frame.contentWindow.getComputedStyle(container.firstElementChild);
                 println(`${width}px: ${!!style.getPropertyValue("--matched")}`);
             }

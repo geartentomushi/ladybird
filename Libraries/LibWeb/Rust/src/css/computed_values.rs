@@ -6128,6 +6128,8 @@ impl SVGResetValues {
             ry: ComputedLengthPercentageOrAuto::auto(),
             x: zero.clone(),
             y: zero,
+            viewport_width: ComputedLengthPercentageOrAuto::new(false, ComputedStyleValueHandle::percentage(100.0)),
+            viewport_height: ComputedLengthPercentageOrAuto::new(false, ComputedStyleValueHandle::percentage(100.0)),
             stop_color: crate::css::computed_value_types::StyleColor::rgba(OPAQUE_BLACK_BGRA),
             stop_opacity: 1.0,
             flood_color: crate::css::computed_value_types::StyleColor::rgba(OPAQUE_BLACK_BGRA),

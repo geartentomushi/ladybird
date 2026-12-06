@@ -164,6 +164,11 @@ Status tags:
 
 ## Layout & Rendering
 
+### [PR #209](https://github.com/geartentomushi/ladybird/pull/209) — Size animated nested SVG viewports from XML attributes *(Active)*
+- **Issue**: A nested SVG could grow to the outer SVG's width when CSS animated its width to `inherit`.
+- **Why it existed**: Nested viewports used the same computed CSS sizing properties as outer SVG boxes, so CSS could override the XML dimensions.
+- **Fix**: Size nested viewports independently from their width and height attributes, including when an SVG animation changes either attribute.
+
 ### [PR #189](https://github.com/geartentomushi/ladybird/pull/189) — Restore the build after merging column fragmentation changes *(Active)*
 - **Issue**: The fork stopped building after two multicolumn layout changes were merged.
 - **Why it existed**: The code that creates space for a continuing flex child did not initialize the new field for collecting absolutely positioned boxes in a column.
