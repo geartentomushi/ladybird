@@ -177,6 +177,15 @@ impl MulticolLayoutData {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct RowFlexItemBreak {
+    pub(crate) item_index: usize,
+    pub(crate) consumed_block_size: CssPixels,
+    pub(crate) child_token: Option<Rc<BlockBreakToken>>,
+    pub(crate) has_started: bool,
+    pub(crate) box_ended: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum BlockResume {
     BeforeChild {
         child: Node,
@@ -191,6 +200,13 @@ pub(crate) enum BlockResume {
         item_index: usize,
         padding_top: CssPixels,
         border_top: CssPixels,
+    },
+    InRowFlex {
+        pending_items: Vec<RowFlexItemBreak>,
+        items_consumed: CssPixels,
+        padding_top: CssPixels,
+        border_top: CssPixels,
+        box_ended: bool,
     },
     AtLine {
         position: LinePosition,
@@ -227,6 +243,7 @@ impl BlockResume {
             BlockResume::AfterChildren
             | BlockResume::InEmptyFlexContainer { .. }
             | BlockResume::InColumnFlex { .. }
+            | BlockResume::InRowFlex { .. }
             | BlockResume::AtLine { .. } => None,
         }
     }
@@ -240,7 +257,8 @@ impl BlockBreakToken {
             BlockResume::AtLine { child, .. } => child.as_ref().is_some_and(|token| token.follows_forced_break()),
             BlockResume::AfterChildren
             | BlockResume::InEmptyFlexContainer { .. }
-            | BlockResume::InColumnFlex { .. } => false,
+            | BlockResume::InColumnFlex { .. }
+            | BlockResume::InRowFlex { .. } => false,
         }
     }
 }
@@ -285,6 +303,7 @@ impl ColumnBoxLayouts {
 pub(crate) struct FragmentainerOutcome {
     pub(crate) outgoing: Option<Rc<BlockBreakToken>>,
     pub(super) has_breakable_column_flex_items: bool,
+    pub(super) has_breakable_row_flex_items: bool,
     pub(crate) needs_early_break_before: Option<Node>,
     pub(crate) minimal_space_shortage: Option<CssPixels>,
     pub(crate) tallest_unbreakable_block_size: CssPixels,
