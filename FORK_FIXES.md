@@ -204,6 +204,11 @@ Status tags:
 - **Why it existed**: The column layout could resume an empty flex container, but it could not resume at an item.
 - **Fix**: Resume the same flex item in the next column without changing its flexed width, then place the remaining items in order. This handles tightly packed items with no contents or block-axis decorations or margins; it does not implement wrapping or forced or avoided item breaks.
 
+### [PR #196](https://github.com/geartentomushi/ladybird/pull/196) — Continue row flex lines and parallel item streams across columns *(Active)*
+- **Issue**: Row-direction flex containers (`flex-direction: row` / `row-reverse`) inside multicolumn layouts overflowed a single column instead of continuing their flex lines and parallel item streams into the next columns.
+- **Why it existed**: Multicolumn layout could only resume empty flex containers and simple single-line column flex containers; row flex containers had no continuation token or per-item stream resumption.
+- **Fix**: Added `BlockResume::InRowFlex` and row item-stream fragmentation in `FlexFormattingContext` and `BlockFormattingContext` to slice row flex lines and parallel items across fragmentainers, preserving item break tokens, aspect-ratio-expanded cross sizes, end decorations, and propagated `break-before` breaks. This takes `css/css-break/flexbox/` from 58 to 90 passing WPTs (+32, 0 regressions; 22/27 of F1; the remaining 5 F1 tests need out-of-flow absolute descendants inside fragmented flex items, tracked separately).
+
 ### [PR #155](https://github.com/geartentomushi/ladybird/pull/155) — Preserve fractional x-height in CSS lengths *(Active)*
 - **Issue**: Shapes sized or positioned in `ex` units could be slightly too small or offset.
 - **Why it existed**: Ladybird rounded the font's x-height to a layout pixel increment before multiplying it by the CSS length, which magnified small rounding errors.
