@@ -5,8 +5,8 @@
  */
 
 use crate::css::css_pixels::{CssPixelRect, CssPixels};
-use crate::layout::geometry::{Frame, Side};
 use crate::layout::fragment_tree::SvgMarkerPlacement;
+use crate::layout::geometry::{Frame, Side};
 use crate::layout::node_data::{NodeKind, NodeSlotId};
 use crate::painting::display_list::builder::PendingInlineClip;
 use crate::painting::display_list::commands::ContextRef;
@@ -662,9 +662,7 @@ impl<O: Observer> PaintRecorder<'_, O> {
             }
 
             let consumer_clip = crate::painting::visual_context::node_values::overflow_clip_rect(self.source, marker)
-                .map(|rect| {
-                    viewport_to_recorded_space.map_rect(self.converter.enclosing_device_rect(rect).to_float())
-                })
+                .map(|rect| viewport_to_recorded_space.map_rect(self.converter.enclosing_device_rect(rect).to_float()))
                 .or_else(|| self.svg_resource_walk.map(|walk| walk.consumer_clip_rect))
                 .unwrap_or_else(crate::painting::display_list::placement::extent_limit_rect);
 
@@ -786,11 +784,11 @@ impl<O: Observer> PaintRecorder<'_, O> {
         }
 
         let clip_path_depth = self.recorder.ambient_inline_clip_depth();
+        // A marker's own clip-path applies to each rendered instance; other resources apply theirs where they are used.
         if let Some((path, _, winding_rule)) = &facts.clip_path
-            && !self
-                .source
-                .node_kind_if_live(svg_box)
-                .is_some_and(crate::layout::node_facts::kind_is_svg_resource_box)
+            && !self.source.node_kind_if_live(svg_box).is_some_and(|kind| {
+                kind != NodeKind::SVGMarkerBox && crate::layout::node_facts::kind_is_svg_resource_box(kind)
+            })
         {
             self.recorder
                 .push_ambient_inline_clips(&[PendingInlineClip::intersecting_path(
