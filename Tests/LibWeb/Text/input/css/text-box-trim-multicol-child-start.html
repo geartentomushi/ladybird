@@ -12,11 +12,19 @@
         widows: 1;
         text-box: trim-start cap alphabetic;
     }
+    .clone-width-dependent { height: 100px; }
+    .clone-width-dependent > div:last-child {
+        box-decoration-break: clone;
+        padding-top: calc(20px - 20%);
+    }
+    #clone-calc-narrow { width: 120px; }
 </style>
 <div class="columns" id="anonymous"><div></div><span>A</span><br><span>B</span><br><span>C</span><br><span>D</span></div>
 <div class="columns" id="nested"><div></div><div><div><span>A</span><br><span>B</span><br><span>C</span><br><span>D</span></div></div></div>
 <div class="columns" id="clone-zero-percent"><div></div><div style="box-decoration-break: clone; padding-top: 0%"><div><span>A</span><br><span>B</span><br><span>C</span><br><span>D</span></div></div></div>
 <div class="columns" id="clone-zero-calc"><div></div><div style="box-decoration-break: clone; padding-top: calc(0px + 0%)"><div><span>A</span><br><span>B</span><br><span>C</span><br><span>D</span></div></div></div>
+<div class="columns clone-width-dependent" id="clone-calc-wide"><div></div><div><div><span>A</span><br><span>B</span><br><span>C</span><br><span>D</span></div></div></div>
+<div class="columns clone-width-dependent" id="clone-calc-narrow"><div></div><div><div><span>A</span><br><span>B</span><br><span>C</span><br><span>D</span></div></div></div>
 <script src="../include.js"></script>
 <script>
     asyncTest(async done => {
