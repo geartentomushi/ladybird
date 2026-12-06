@@ -231,18 +231,6 @@ impl ColumnAbsposLayout {
         if pass.first_child(node).is_invalid() {
             return false;
         }
-        let mut fixed_containing_block = abspos_inputs::ContainingBlockSearch::starting_at(node, true);
-        pass.arena()
-            .continue_containing_block_search(&mut fixed_containing_block, run.box_);
-        if !node_facts::has_flag(
-            NodeFacts::new(pass, node).data(),
-            NodeFlag::EstablishesFixedPositionContainingBlock,
-        ) && !self
-            .containing_blocks
-            .contains_key(&fixed_containing_block.containing_block)
-        {
-            return false;
-        }
         self.containing_blocks.insert(
             node,
             ColumnContainingBlock {
@@ -354,33 +342,15 @@ pub(super) fn layout_column_abspos(
                 y: block_size * static_column - start_in_flow,
             },
         );
-        let engine = AbsposEngine::for_run(run);
-        let inputs = abspos_inputs::AbsposLayoutInputs {
-            containing_block: entry.containing_block(),
-            inline_containing_block: Node::INVALID,
-            static_position_rect: entry.static_position_rect,
-            containing_block_info: engine.base_containing_block_info(
-                entry.child_box,
-                None,
-                &ContainingBlockGeometry::from_box_metrics(&cells, FfiCssPixelPoint::default()),
-                None,
-            ),
-            resolved_anchor_insets: None,
-            resolved_anchor_sizes: Default::default(),
-            position_option: None,
-            placed_in_columns: true,
-            frame: run.pass.frame,
-        }
-        .without_static_position_in_axes_placed_by_own_insets();
         let containing_block_content_size = block
             .first_fragment_cells
             .box_sides()
             .in_frame(run.pass.frame, geometry::Frame::PHYSICAL)
             .content_size;
-        column_count = column_count.max(engine.layout_child_in_columns(
+        column_count = column_count.max(AbsposEngine::for_run(run).layout_child_in_columns(
             run,
-            entry.child_box,
-            std::sync::Arc::new(inputs),
+            entry,
+            cells,
             ColumnPlacement {
                 geometry,
                 block_size,
@@ -394,6 +364,7 @@ pub(super) fn layout_column_abspos(
     column_count
 }
 
+#[derive(Clone, Copy)]
 struct ColumnPlacement {
     geometry: fragmentation::ColumnGeometry,
     block_size: CssPixels,
@@ -480,11 +451,31 @@ impl<'pass> AbsposEngine<'pass> {
     fn layout_child_in_columns(
         &self,
         run: &FormattingContextRun<'pass>,
-        node: Node,
-        inputs: std::sync::Arc<abspos_inputs::AbsposLayoutInputs>,
+        entry: abspos_inputs::PendingAbsposChild,
+        containing_block_cells: used_values::RootInputCells,
         placement: ColumnPlacement,
         column_abspos: &mut ColumnAbsposLayout,
     ) -> usize {
+        let node = entry.child_box;
+        let inputs = std::sync::Arc::new(
+            abspos_inputs::AbsposLayoutInputs {
+                containing_block: entry.containing_block(),
+                inline_containing_block: Node::INVALID,
+                static_position_rect: entry.static_position_rect,
+                containing_block_info: self.base_containing_block_info(
+                    node,
+                    None,
+                    &ContainingBlockGeometry::from_box_metrics(&containing_block_cells, FfiCssPixelPoint::default()),
+                    None,
+                ),
+                resolved_anchor_insets: None,
+                resolved_anchor_sizes: Default::default(),
+                position_option: None,
+                placed_in_columns: true,
+                frame: run.pass.frame,
+            }
+            .without_static_position_in_axes_placed_by_own_insets(),
+        );
         let (available_space, constraints) = out_of_flow_root_space(&inputs);
         let cells = used_values::cells_before_sizing(&self.pass, node, ContainingBlockConstraints::default());
         let sizing_input = LayoutInput::new(
