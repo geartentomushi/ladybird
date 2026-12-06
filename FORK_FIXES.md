@@ -167,6 +167,13 @@ Status tags:
 
 ---
 
+## HTML Forms & Controls
+
+### [PR #251](https://github.com/geartentomushi/ladybird/pull/251) — Early upstream pick: rebuild select shadow trees *(Active)*
+- **Issue**: Changing a `<select>` from a sized list box to a multiple list box could crash WebContent.
+- **Why it existed**: The list box's manually assigned options remained attached to the old shadow tree after the tree was discarded, so rebuilding the list box later tried to resolve a slot whose shadow root no longer had a host.
+- **Fix**: Upstream commit [`581d3691feb`](https://github.com/LadybirdBrowser/ladybird/commit/581d3691feb2667e9cc411216424e8b3edf08945) clears the old slot assignment and replaces the children of the existing shadow root instead of discarding it. The fork picked this upstream fix early; drop this entry once the upstream sync includes the commit.
+
 ## Layout & Rendering
 
 ### [PR #242](https://github.com/geartentomushi/ladybird/pull/242) — Match author-styled dropdowns to `appearance: menulist-button` *(Active)*
@@ -213,6 +220,11 @@ Status tags:
 - **Issue**: Clipped text showed no author-supplied overflow marker.
 - **Why it existed**: Inline layout only drew the built-in ellipsis.
 - **Fix**: Shape and place the string at the overflowing edge, and clip to whole characters for an empty marker.
+
+### [PR #249](https://github.com/geartentomushi/ladybird/pull/249) — Accumulate SVG motion paths across repeats *(Active)*
+- **Issue**: SVG objects with cumulative motion jumped back to the original path on every repeat.
+- **Why it existed**: The browser sampled the position within one repeat, without adding the offsets from completed repeats or honoring the total repeat duration.
+- **Fix**: Add the path endpoint once per completed repeat, leave the angle unchanged by accumulation, and stop repeating at the specified duration.
 
 ### [PR #209](https://github.com/geartentomushi/ladybird/pull/209) — Size animated nested SVG viewports from XML attributes *(Active)*
 - **Issue**: A nested SVG could grow to the outer SVG's width when CSS animated its width to `inherit`.
@@ -319,6 +331,11 @@ Status tags:
 - **Issue**: Focusing a partly visible contenteditable host could jump to the middle of the editing area even though the caret was already visible.
 - **Why it existed**: Scripted focus used the host's whole border box as the scroll target.
 - **Fix**: Use the selection focus in the host as the scroll target when it has a caret rectangle; otherwise keep the element-box behavior.
+
+### PR: TBD — Align scroll targets inside CSS-scaled scrollers *(Active)*
+- **Issue**: Focusing or scrolling to an element inside a scaled scroll container could overshoot and leave the target out of view.
+- **Why it existed**: Scroll-into-view used viewport distances as local scroll offsets, and passed unscaled movement to outer scroll containers.
+- **Fix**: Align in the scroller's local space for axis-aligned CSS scales, and map the resulting movement back to viewport space before aligning outer scrollers.
 
 ### [PR #156](https://github.com/geartentomushi/ladybird/pull/156) — Align vertical text at fractional positions *(Active)*
 - **Issue**: Vertical text in some absolutely positioned elements painted a pixel away from its background.

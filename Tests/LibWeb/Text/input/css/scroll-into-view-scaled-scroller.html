@@ -1,0 +1,73 @@
+<!doctype html>
+<script src="../include.js"></script>
+<style>
+    .scroller { width: 220px; height: 180px; overflow: auto; transform-origin: top left; }
+    .spacer { height: 500px; }
+    .target { height: 20px; }
+    #single, #inner { transform: scale(1.25, 2); }
+    #outer { transform: scale(0.8, 0.75); }
+    #nearlyEqual { height: 180px; transform: scaleY(0.99996); transform-origin: top; }
+    #nearlyEqualInline { width: 220px; margin-left: 500px; transform: scaleX(0.999967); transform-origin: left; }
+</style>
+<div id="single" class="scroller">
+    <div class="spacer"></div>
+    <div id="focusTarget" class="target" tabindex="0">Focus target</div>
+    <div class="spacer"></div>
+</div>
+<div id="outer" class="scroller">
+    <div class="spacer"></div>
+    <div id="inner" class="scroller">
+        <div class="spacer"></div>
+        <div id="nestedTarget" class="target">Nested target</div>
+        <div class="spacer"></div>
+    </div>
+    <div class="spacer"></div>
+</div>
+<script>
+    test(() => {
+        const center = element => {
+            const { top, bottom } = element.getBoundingClientRect();
+            return (top + bottom) / 2;
+        };
+        focusTarget.focus();
+        println(`Focus centers target: ${Math.abs(center(focusTarget) - center(single)) <= 1}`);
+        println(`Focus local offset: ${Math.round(single.scrollTop)}`);
+
+        nestedTarget.scrollIntoView({ block: "start" });
+        const targetTop = nestedTarget.getBoundingClientRect().top;
+        println(`Target aligned inside both scrollers: ${[inner, outer].every(scroller => Math.abs(scroller.getBoundingClientRect().top - targetTop) <= 1)}`);
+        println(`Nested local offsets: ${Math.round(inner.scrollTop)}, ${Math.round(outer.scrollTop)}`);
+
+        outer.scrollTop = inner.scrollTop = 0;
+        inner.style.transform = "scale(1, -1)";
+        inner.style.transformOrigin = "center";
+        nestedTarget.scrollIntoView({ block: "start" });
+        const reflectedTarget = nestedTarget.getBoundingClientRect();
+        println(`Reflected target aligned inside both scrollers: ${Math.abs(reflectedTarget.bottom - inner.getBoundingClientRect().bottom) <= 1 && Math.abs(reflectedTarget.top - outer.getBoundingClientRect().top) <= 1}`);
+        println(`Reflected local offsets: ${Math.round(inner.scrollTop)}, ${Math.round(outer.scrollTop)}`);
+
+        single.scrollTop = 0;
+        single.innerHTML = '<div class="spacer"></div><div id="nearlyEqual">Nearly scrollport-sized target</div><div class="spacer"></div>';
+        const nearlyEqual = document.getElementById("nearlyEqual");
+        const scrollport = single.getBoundingClientRect();
+        const before = nearlyEqual.getBoundingClientRect();
+        println(`Fractional target starts shorter and offscreen: ${before.height < scrollport.height && before.top > scrollport.bottom}`);
+        nearlyEqual.scrollIntoView({ block: "nearest" });
+        println(`Nearest reveals fractional target: ${Math.abs(nearlyEqual.getBoundingClientRect().top - scrollport.top) <= 1}`);
+
+        single.scrollTop = 0;
+        nearlyEqual.style.transform = "none";
+        println(`Equal-size target starts offscreen: ${nearlyEqual.getBoundingClientRect().height === scrollport.height && nearlyEqual.getBoundingClientRect().top > single.getBoundingClientRect().bottom}`);
+        nearlyEqual.scrollIntoView({ block: "nearest" });
+        println(`Nearest leaves exactly equal-size target unchanged: ${single.scrollTop === 0}`);
+
+        single.style.transform = "scale(2)";
+        single.innerHTML = '<div id="nearlyEqualInline" class="target">Nearly scrollport-wide target</div>';
+        const nearlyEqualInline = document.getElementById("nearlyEqualInline");
+        const inlineScrollport = single.getBoundingClientRect();
+        const inlineBefore = nearlyEqualInline.getBoundingClientRect();
+        println(`Fractional inline target starts narrower and offscreen: ${inlineBefore.width < inlineScrollport.width && inlineBefore.left > inlineScrollport.right}`);
+        nearlyEqualInline.scrollIntoView({ inline: "nearest", block: "nearest" });
+        println(`Nearest reveals fractional inline target: ${Math.abs(nearlyEqualInline.getBoundingClientRect().left - inlineScrollport.left) <= 1}`);
+    });
+</script>

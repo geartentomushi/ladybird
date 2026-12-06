@@ -7554,12 +7554,15 @@ pub unsafe extern "C" fn rust_sample_animation_effects_for_commit_styles(
         .iter()
         .filter(|effect| effect.description.keyframes().len() >= 2)
         .filter_map(|effect| {
-            Some(crate::css::animation::SampledAnimationEffect {
-                description: effect.description.clone(),
-                current_key: effect
+            Some(crate::css::animation::SampledAnimationEffect::new(
+                effect.description.clone(),
+                effect
                     .timing
                     .endpoint_inclusive_key(effect.description.timing_function.as_easing())?,
-            })
+                &effect.timing,
+                Default::default(),
+                crate::animations::timing::EndpointInclusiveActiveInterval::Yes,
+            ))
         })
         .collect();
     // SAFETY: Guaranteed by the caller.
@@ -7758,12 +7761,16 @@ fn host_sampled_effects(input: &AnimationSampleInput, engine: &mut crate::css::s
                 .iter()
                 .any(|described| std::sync::Arc::ptr_eq(described.description(), &effect.description));
             debug_assert!(described, "the host describes every effect it samples");
-            (described && effect.description.keyframes().len() >= 2).then_some(
-                crate::css::animation::SampledAnimationEffect {
-                    description: effect.description.clone(),
-                    current_key: key?,
-                },
-            )
+            if !described || effect.description.keyframes().len() < 2 {
+                return None;
+            }
+            Some(crate::css::animation::SampledAnimationEffect::new(
+                effect.description.clone(),
+                key?,
+                &effect.timing,
+                Default::default(),
+                crate::animations::timing::EndpointInclusiveActiveInterval::No,
+            ))
         })
         .collect()
 }

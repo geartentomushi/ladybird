@@ -1,0 +1,9 @@
+partial: (20.0, 20.0), rotation 60
+partial: (45.0, 40.0), rotation 60
+plain: (15.0, 20.0), rotation 0
+plain: (45.0, 40.0), rotation 0
+plain: (15.0, 20.0), rotation 0
+partial: (80.0, 60.0), rotation 60
+plain: (30.0, 20.0), rotation 0
+referenced: (-16.0, 10.0), rotation 0
+durationOnly: (90.0, 60.0), rotation 0
