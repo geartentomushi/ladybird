@@ -1770,7 +1770,12 @@ impl FragmentainerLineLimit {
                 self.minimum_line_block_size
                     .map_or(line_block_size, |minimum| minimum.min(line_block_size)),
             );
-            if root_block_offset + line.block_end > self.block_size {
+            let trim = if context.fragment_trim_sides.end {
+                line.text_box_trim_end().unwrap_or_default()
+            } else {
+                CssPixels::default()
+            };
+            if root_block_offset + line.block_end - trim > self.block_size {
                 self.lines_past_end += 1;
             }
         }
@@ -1824,8 +1829,8 @@ pub(crate) struct InlineFormattingContext<'context> {
     /// The floats among the lines laid out ahead of them, to balance the lines.
     floats_laid_out_ahead_of_lines: RefCell<HashMap<Node, block_formatting_context::FloatLaidOutAheadOfItsPosition>>,
     text_box_trim_sides: TextBoxTrimSides,
-    /// The latest formatted line and how far text-box-trim moves its block-end edge up if it is the last one.
-    text_box_trim_end_of_latest_formatted_line: Cell<Option<(usize, CssPixels)>>,
+    fragment_trim_sides: TextBoxTrimSides,
+    line_root_has_continuation: Cell<bool>,
 }
 
 /// Whether text-box-trim trims the block-start side of the first formatted line of an inline formatting context, and
@@ -1839,17 +1844,23 @@ pub(crate) struct TextBoxTrimSides {
 pub(super) type TextBoxTrimMemo = crate::fast_hash::FastMap<(Node, bool), bool>;
 
 impl TextBoxTrimSides {
+    fn of_style(style: StyleValues<'_>) -> Self {
+        use crate::css::css_enums::text_box_trim;
+
+        let trim = style.text_box_trim();
+        Self {
+            start: matches!(trim, text_box_trim::TRIM_START | text_box_trim::TRIM_BOTH),
+            end: matches!(trim, text_box_trim::TRIM_END | text_box_trim::TRIM_BOTH),
+        }
+    }
+
     pub(crate) fn of_block_container(pass: &LayoutPass<'_>, block_container: Node) -> Self {
-        use crate::css::css_enums::{text_box_trim, writing_mode};
+        use crate::css::css_enums::writing_mode;
 
         let style = StyleValues::for_node(pass, block_container);
         match style.writing_mode() {
             writing_mode::VERTICAL_LR | writing_mode::VERTICAL_RL => {
-                let trim = style.text_box_trim();
-                return Self {
-                    start: matches!(trim, text_box_trim::TRIM_START | text_box_trim::TRIM_BOTH),
-                    end: matches!(trim, text_box_trim::TRIM_END | text_box_trim::TRIM_BOTH),
-                };
+                return Self::of_style(style);
             }
             writing_mode::HORIZONTAL_TB => {}
             _ => return Self::default(),
@@ -1988,7 +1999,8 @@ impl<'context> InlineFormattingContext<'context> {
             used_insets_of_floats: RefCell::new(HashMap::default()),
             floats_laid_out_ahead_of_lines: RefCell::new(HashMap::default()),
             text_box_trim_sides,
-            text_box_trim_end_of_latest_formatted_line: Cell::new(None),
+            fragment_trim_sides: TextBoxTrimSides::default(),
+            line_root_has_continuation: Cell::new(false),
         }
     }
 
@@ -1996,34 +2008,21 @@ impl<'context> InlineFormattingContext<'context> {
         self.text_box_trim_sides
     }
 
-    pub(crate) fn set_text_box_trim_end_of_formatted_line(&self, line_index: usize, trim: CssPixels) {
-        self.text_box_trim_end_of_latest_formatted_line
-            .set(Some((line_index, trim)));
+    pub(super) fn trims_fragment_start(&self) -> bool {
+        self.fragment_trim_sides.start
     }
 
     // https://drafts.csswg.org/css-inline-3/#text-box-trim
     // "trim the block-end side of the last formatted line to the specified metric of its root inline box."
     fn last_formatted_line_end_trim(&self, lines: &[line_box::LineBoxData]) -> Option<(usize, CssPixels)> {
-        let (latest_formatted_line, mut trim) = self.text_box_trim_end_of_latest_formatted_line.get()?;
         let last_formatted_line = lines.iter().rposition(|line| line.counts_toward_widows_and_orphans())?;
-        if last_formatted_line != latest_formatted_line
-            || lines[last_formatted_line..]
-                .iter()
-                .any(|line| line.block_level_box.is_some())
+        if lines[last_formatted_line..]
+            .iter()
+            .any(|line| line.block_level_box.is_some())
         {
             return None;
         }
-        {
-            let line = &lines[last_formatted_line];
-            // A clearing break must stay below the floats even if trimming moves its line's end up.
-            if let Some(clearance) = line
-                .forced_break_clearance
-                .filter(|&clearance| clearance > line.block_start)
-            {
-                trim = trim.min(line.block_end - clearance);
-            }
-        }
-        Some((last_formatted_line, trim))
+        Some((last_formatted_line, lines[last_formatted_line].text_box_trim_end()?))
     }
 
     fn trim_block_end_of_last_formatted_line(&mut self) {
@@ -2152,7 +2151,6 @@ impl<'context> InlineFormattingContext<'context> {
             current_line_index,
             current_line: data.line_boxes[current_line_index].clone(),
             floating_box_count: self.parent.floating_box_count(),
-            text_box_trim_end_of_latest_formatted_line: self.text_box_trim_end_of_latest_formatted_line.get(),
         });
         false
     }
@@ -2674,6 +2672,7 @@ impl<'context> InlineFormattingContext<'context> {
                 placed_inline_start: CssPixels::default(),
                 mirrored_trim_shift: CssPixels::default(),
                 forced_break_clearance: None,
+                text_box_trim_end: None,
                 hanging_space_inline_size: CssPixels::default(),
                 hanging_space_fragments: Vec::new(),
                 bidi_reordered: false,
@@ -3563,7 +3562,6 @@ impl<'context> InlineFormattingContext<'context> {
         StateBeforeFindingLineBreaks {
             parent: self.parent.state_before_finding_line_breaks(),
             block_axis_float_clearance: self.block_axis_float_clearance.get(),
-            text_box_trim_end_of_latest_formatted_line: self.text_box_trim_end_of_latest_formatted_line.get(),
         }
     }
 
@@ -3571,8 +3569,6 @@ impl<'context> InlineFormattingContext<'context> {
     fn restore_state_after_finding_line_breaks(&self, state: StateBeforeFindingLineBreaks) {
         self.parent.restore_state_after_finding_line_breaks(state.parent);
         self.block_axis_float_clearance.set(state.block_axis_float_clearance);
-        self.text_box_trim_end_of_latest_formatted_line
-            .set(state.text_box_trim_end_of_latest_formatted_line);
     }
 
     /// Finds the heights that line fitting needs before placing floats or atomic content. Trials stop at block-level
@@ -4397,11 +4393,21 @@ impl<'context> InlineFormattingContext<'context> {
 
     pub(crate) fn generate_line_boxes(&mut self, mut iterator: inline_level_iterator::InlineLevelIterator) {
         self.fragmented_inlines_in_pre_order = iterator.fragmented_inlines_in_pre_order(self);
-        self.text_box_trim_end_of_latest_formatted_line.set(None);
+        self.line_root_has_continuation.set(false);
         let fragmentation = self.parent.line_root_fragmentation(self.containing_block);
         let resume = fragmentation.as_ref().and_then(|fragmentation| fragmentation.resume);
         self.fragments_lines
             .set(fragmentation.is_some() && !self.parent.has_line_clamp());
+        let facts = self.facts(self.containing_block);
+        self.fragment_trim_sides = if self.fragments_lines.get()
+            && (facts.lays_out_in_columns()
+                || facts.computed_values_view_if_styled().is_some_and(|style| {
+                    style.misc_layout().box_decoration_break == crate::css::css_enums::box_decoration_break::CLONE
+                })) {
+            TextBoxTrimSides::of_style(self.style(self.containing_block))
+        } else {
+            TextBoxTrimSides::default()
+        };
         self.interrupting_child_to_resume.replace(
             fragmentation
                 .as_ref()
@@ -4615,8 +4621,6 @@ impl<'context> InlineFormattingContext<'context> {
                 data.line_boxes.push(state_at_clamp_point.current_line);
             }
             line_builder = state_at_clamp_point.line_builder;
-            self.text_box_trim_end_of_latest_formatted_line
-                .set(state_at_clamp_point.text_box_trim_end_of_latest_formatted_line);
             floating_boxes_after_clamp_point = self
                 .parent
                 .take_floating_boxes_from(state_at_clamp_point.floating_box_count);
@@ -4700,7 +4704,8 @@ impl<'context> InlineFormattingContext<'context> {
             }
         }
 
-        if self.parent.keeps_column_box_layouts()
+        if !self.fragment_trim_sides.end
+            && self.parent.keeps_column_box_layouts()
             && let Some(last_line) = self.line_data().line_boxes.iter().rfind(|line| !line.is_empty())
         {
             let end_trim = if stopped_at_line_limit || interrupted_at.is_some() {
@@ -4816,11 +4821,23 @@ impl<'context> InlineFormattingContext<'context> {
                 .map(|(_, node)| node)
                 .collect();
             if kept_lines_end.is_some() || !deferred.is_empty() {
+                self.line_root_has_continuation.set(true);
                 let stop_token =
                     self.parent
                         .break_line_root_before_line(self.containing_block, stop, deferred, interrupting_child);
                 self.fragmentainer_stop_token.replace(stop_token);
             }
+        }
+        if self.fragment_trim_sides.end
+            && self.parent.keeps_column_box_layouts()
+            && let Some(last_line) = self.line_data().line_boxes.iter().rfind(|line| !line.is_empty())
+        {
+            let end_trim = self
+                .last_formatted_line_end_trim(&self.line_data().line_boxes)
+                .map_or(CssPixels::default(), |(_, trim)| trim);
+            self.parent.note_column_content_block_end(
+                self.content_box_position_in_bfc_root().y + last_line.block_end - end_trim,
+            );
         }
         if let Some(consumed_item_nodes) = consumed_item_nodes {
             let present_inline_boxes = lines_are_fragmented.then(|| {
@@ -4966,7 +4983,7 @@ impl<'context> InlineFormattingContext<'context> {
         if uses_token_ink_metrics && let [line] = self.line_data.get_mut().line_boxes.as_mut_slice() {
             math_formatting_context::size_token_line_to_ink(line);
         }
-        if self.text_box_trim_sides.end && self.fragmentainer_stop_token.borrow().is_none() {
+        if self.text_box_trim_sides.end && (self.fragment_trim_sides.end || !self.line_root_has_continuation.get()) {
             self.trim_block_end_of_last_formatted_line();
         }
         if self.run.fragments.is_some() {
@@ -5172,10 +5189,14 @@ impl<'context> InlineFormattingContext<'context> {
         for index in 0..line_count {
             let (unbreakable_block_size, block_end, is_empty) = {
                 let line = &self.line_data().line_boxes[index];
-                let trimmed_end = line.block_end
-                    - end_trim
+                let trim = if self.fragment_trim_sides.end {
+                    line.text_box_trim_end()
+                } else {
+                    end_trim
                         .filter(|&(last_formatted_line, _)| index == last_formatted_line)
-                        .map_or(CssPixels::default(), |(_, trim)| trim);
+                        .map(|(_, trim)| trim)
+                };
+                let trimmed_end = line.block_end - trim.unwrap_or_default();
                 (
                     (!line.block_level_box.is_some_and(|block| block.can_break_inside))
                         .then_some(trimmed_end - line.block_start),
@@ -5369,7 +5390,6 @@ impl<'context> InlineFormattingContext<'context> {
 struct StateBeforeFindingLineBreaks {
     parent: block_formatting_context::StateBeforeFindingLineBreaks,
     block_axis_float_clearance: CssPixels,
-    text_box_trim_end_of_latest_formatted_line: Option<(usize, CssPixels)>,
 }
 
 #[derive(Clone, Default)]
@@ -5424,7 +5444,6 @@ struct LineBuildingState<'builder, 'context> {
     current_line_index: usize,
     current_line: line_box::LineBoxData,
     floating_box_count: usize,
-    text_box_trim_end_of_latest_formatted_line: Option<(usize, CssPixels)>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

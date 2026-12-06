@@ -295,6 +295,11 @@ Status tags:
 - **Why it existed**: Ladybird rounded the font's x-height to a layout pixel increment before multiplying it by the CSS length, which magnified small rounding errors.
 - **Fix**: Keep the font's x-height unrounded when resolving `ex` and `rex` lengths.
 
+### Trim text at column fragment edges *(Active; PR pending)*
+- **Issue**: Text box trimming treated a multicolumn line list as one continuous box.
+- **Why it existed**: The root-line trimming from [upstream Ladybird PR #16986](https://github.com/LadybirdBrowser/ladybird/pull/16986) did not account for fragment boundaries.
+- **Fix**: Trim a multicolumn container's own lines per column, and trim a fragmented block's own lines per fragment with `box-decoration-break: clone`. Consider the final line's trimmed edge when fitting lines in a column.
+
 ### Trim the content edges of vertical inline boxes *(Active; PR pending)*
 - **Issue**: Inline boxes in `vertical-rl` and `vertical-lr` ignored `text-box-trim` when sizing their content area.
 - **Why it existed**: The inline box sizing code only used the font metrics from [upstream Ladybird PR #16986](https://github.com/LadybirdBrowser/ladybird/pull/16986) in horizontal writing.

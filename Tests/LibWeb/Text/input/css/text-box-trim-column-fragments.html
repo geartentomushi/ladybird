@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<link rel="stylesheet" href="../../../Ref/input/wpt-import/fonts/ahem.css">
+<style>
+    .columns {
+        columns: 3;
+        column-gap: 20px;
+        column-fill: auto;
+        width: 340px;
+        height: 105px;
+        font: 20px/40px Ahem;
+        orphans: 1;
+        widows: 1;
+    }
+    .trim { text-box: trim-both cap alphabetic; }
+    .clone { box-decoration-break: clone; }
+</style>
+<div class="columns trim" id="multicol"><span>A</span><br><span>B</span><br><span>C</span><br><span>D</span><br><span>E</span><br><span>F</span></div>
+<div class="columns" id="sliced"><div class="trim"><span>A</span><br><span>B</span><br><span>C</span><br><span>D</span><br><span>E</span><br><span>F</span></div></div>
+<div class="columns" id="cloned"><div class="trim clone"><span>A</span><br><span>B</span><br><span>C</span><br><span>D</span><br><span>E</span><br><span>F</span></div></div>
+<script src="../include.js"></script>
+<script>
+    asyncTest(async done => {
+        await document.fonts.ready;
+        for (const columns of [multicol, sliced, cloned]) {
+            const origin = columns.getBoundingClientRect();
+            const positions = [...columns.querySelectorAll("span")].map(span => {
+                const rect = span.getBoundingClientRect();
+                return `${rect.left - origin.left}/${rect.top - origin.top}`;
+            });
+            println(`${columns.id}: ${positions.join(" ")}`);
+        }
+        done();
+    });
+</script>

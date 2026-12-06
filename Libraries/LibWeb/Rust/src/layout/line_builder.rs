@@ -2155,6 +2155,7 @@ impl<'builder, 'context> LineBuilder<'builder, 'context> {
                 CssPixels::default()
             };
             line.block_length = latest - earliest - text_box_trim_start;
+            line.text_box_trim_end = text_box_trim_end;
             line.block_start = current_block_offset;
             line.block_end = current_block_offset + line.block_length;
             // Retain the advance used by begin_new_line, so a reused prefix resumes at the same position.
@@ -2163,9 +2164,6 @@ impl<'builder, 'context> LineBuilder<'builder, 'context> {
             // baseline fallback must include it as well to share their coordinate space.
             line.baseline =
                 first_unshifted_text_baseline.unwrap_or(line_box_baseline + block_offset) + normal_subtree_shift;
-        }
-        if let Some(trim) = text_box_trim_end {
-            self.context().set_text_box_trim_end_of_formatted_line(line_index, trim);
         }
         if register_after_start_trim {
             let block_end = self.line(line_index).block_end;
@@ -2201,8 +2199,9 @@ impl<'builder, 'context> LineBuilder<'builder, 'context> {
         } else {
             (over_trim, under_trim)
         };
-        let is_first_formatted_line = !self.is_continuation && self.lines_known_to_hold_no_content.is_some();
-        let start = if sides.start && is_first_formatted_line {
+        let at_trim_start = (!self.is_continuation || self.context().trims_fragment_start())
+            && self.lines_known_to_hold_no_content.is_some();
+        let start = if sides.start && at_trim_start {
             start_trim
         } else {
             CssPixels::default()
