@@ -48,6 +48,17 @@
         const clientTop = topScroll.clientTop;
         const gutter = 100 - document.getElementById("ltr").firstElementChild.offsetWidth;
         const expectClassic = new URLSearchParams(location.search).has("classic");
+        const dynamic = document.getElementById("ltr").cloneNode(true);
+        dynamic.removeAttribute("id");
+        dynamic.style.scrollbarGutter = "auto";
+        document.body.append(dynamic);
+        const child = dynamic.firstElementChild;
+        const initialWidth = child.offsetWidth;
+        dynamic.style.scrollbarGutter = "stable both-edges";
+        const bothEdgesWidth = child.offsetWidth;
+        dynamic.style.scrollbarWidth = "none";
+        const hiddenScrollbarWidth = child.offsetWidth;
+        dynamic.remove();
         println(`mode: ${gutter === (expectClassic ? 15 : 0)}`);
         println("client left: " + (clientLeft === 2 + gutter
             && document.getElementById("rtl").clientLeft === 0));
@@ -85,10 +96,7 @@
         println("narrow border-box scrollport: " + (narrowBorderBox.offsetWidth === 14
             && narrowBorderBox.clientWidth === (expectClassic ? 4 : 10)));
         println("replaced element: " + (document.getElementById("replaced").clientWidth === 100));
-        const dynamic = document.getElementById("ltr");
-        dynamic.style.scrollbarGutter = "stable both-edges";
-        println("dynamic gutter: " + (dynamic.firstElementChild.offsetWidth === 100 - 2 * gutter));
-        dynamic.style.scrollbarWidth = "none";
-        println("dynamic scrollbar width: " + (dynamic.firstElementChild.offsetWidth === 100));
+        println("dynamic gutter: " + (initialWidth === 100 && bothEdgesWidth === 100 - 2 * gutter));
+        println("dynamic scrollbar width: " + (hiddenScrollbarWidth === 100));
     });
 </script>
