@@ -1,2 +1,3 @@
 Response status: 200
 Body rejected: TypeError
+Fetch after Early Hints rejected: TypeError
