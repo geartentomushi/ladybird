@@ -1,0 +1,12 @@
+<!DOCTYPE html>
+<link rel="match" href="../../expected/css/multicol-transformed-flow-root-min-height-ref.html">
+<style>
+    .columns { columns: 2; column-gap: 0; column-fill: auto; width: 200px; height: 100px; }
+    .root { display: flow-root; transform: translateX(0); min-height: 150px; background: green; }
+    .fixed { position: fixed; inset: 0 auto auto 0; width: 10px; height: 150px; background: green; }
+    .next { height: 10px; background: blue; }
+</style>
+<div class="columns">
+    <div class="root"><div style="height: 10px"></div><div class="fixed"></div></div>
+    <div class="next"></div>
+</div>
