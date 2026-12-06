@@ -8,3 +8,5 @@ own-start: 0/0 0/40 120/10 120/50
 nested-own-start: 0/15 0/55 120/10 120/50
 own-start-clone: 0/0 0/40 120/0 120/40
 own-end: 0/0 0/40 120/0 120/40
+clone-inside-slice: 0/0 0/40 0/80 120/0 120/40 120/80
+slice-inside-clone: 0/0 0/40 0/80 120/10 120/50 240/10

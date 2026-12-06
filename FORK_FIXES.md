@@ -373,7 +373,7 @@ Status tags:
 ### Preserve the start inset of sliced children in continued columns *(Active; PR pending)*
 - **Issue**: A continued child block could lose its start inset even though its own start trim was limited to its first fragment.
 - **Why it existed**: The resumed-column trim ignored start trimming requested by an intervening sliced block. The line metrics come from [upstream Ladybird PR #16986](https://github.com/LadybirdBrowser/ladybird/pull/16986).
-- **Fix**: Keep the inset if a child or intervening ancestor requests start trim with sliced decorations. Continue trimming eligible column starts through cloned or end-only children, per the [CSS Inline 3 trim rules](https://drafts.csswg.org/css-inline-3/#text-box-trim), [CSS Fragmentation decoration rules](https://drafts.csswg.org/css-break-3/#break-decoration), and the [multicolumn model](https://drafts.csswg.org/css-multicol-1/#the-multi-column-model).
+- **Fix**: Use the decoration mode of the closest block requesting start trim. Keep the inset for sliced decorations, and continue trimming eligible column starts through cloned or end-only children, per the [CSS Inline 3 trim rules](https://drafts.csswg.org/css-inline-3/#text-box-trim), [CSS Fragmentation decoration rules](https://drafts.csswg.org/css-break-3/#break-decoration), and the [multicolumn model](https://drafts.csswg.org/css-multicol-1/#the-multi-column-model).
 
 ### Account for text trim when fitting continued lines at column ends *(Active; PR pending)*
 - **Issue**: A line inside a continued child block or anonymous wrapper could be pushed to the next column even when it fit after column-end trimming.

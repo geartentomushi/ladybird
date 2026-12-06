@@ -2218,11 +2218,9 @@ impl<'context> InlineFormattingContext<'context> {
                 return false;
             }
             if TextBoxTrimSides::of_style(self.style(node)).start
-                && self.facts(node).computed_values_view_if_styled().is_some_and(|style| {
-                    style.misc_layout().box_decoration_break == crate::css::css_enums::box_decoration_break::SLICE
-                })
+                && let Some(style) = self.facts(node).computed_values_view_if_styled()
             {
-                return false;
+                return style.misc_layout().box_decoration_break == crate::css::css_enums::box_decoration_break::CLONE;
             }
             node = self.pass.parent(node);
         }
