@@ -5619,8 +5619,12 @@ impl<'pass> BlockFormattingContext<'pass> {
                 (metrics.border_box_left(false), metrics.border_box_top(false))
             });
             let multicol = self.nested_multicol_can_break_inside(node);
+            let resuming_multicol = continuation.is_some_and(|token| {
+                matches!(token.resume, fragmentation::BlockResume::InMulticol(_))
+            });
             let block_start = containing_block_rect_in_root_now.y + placement.content_block_offset;
             if (!avoids_floats
+                || resuming_multicol
                 || (multicol
                     && self.floats.borrow().iter().all(|float| {
                         float.margin_box_rect_in_root_coordinate_space.bottom()
@@ -5655,11 +5659,14 @@ impl<'pass> BlockFormattingContext<'pass> {
                 } else {
                     false
                 };
-                if available.is_none_or(|size| size > CssPixels::default())
+                if (resuming_multicol || available.is_none_or(|size| size > CssPixels::default()))
                     && (!multicol || available.is_some() || continuation.is_some())
                     && !multicol_fits_fresh_column
                 {
-                    let mut space = fragmentainer.for_child(available, continuation.cloned());
+                    let mut space = fragmentainer.for_child(
+                        available.map(|size| size.max(CssPixels::default())),
+                        continuation.cloned(),
+                    );
                     space.has_content_before_root =
                         self.fragmentainer_has_content.get() && fragmentainer.allows_early_break_requests;
                     space.is_multicol_child = multicol;
