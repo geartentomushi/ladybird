@@ -5661,6 +5661,12 @@ impl<'pass> BlockFormattingContext<'pass> {
                 } else {
                     false
                 };
+                if resuming_multicol
+                    && avoids_floats
+                    && available.is_some_and(|size| size <= CssPixels::default())
+                {
+                    fragmentainer.request_early_break_before(node);
+                }
                 if (resuming_multicol || available.is_none_or(|size| size > CssPixels::default()))
                     && (!multicol || available.is_some() || continuation.is_some())
                     && !multicol_fits_without_splitting
@@ -7897,6 +7903,13 @@ impl<'pass> BlockFormattingContext<'pass> {
             }
             Some(fragmentation::BlockResume::InsideChild(token)) => {
                 debug_assert_eq!(token.node, child);
+                if fragmentainer.early_break_before == Some(child)
+                    && matches!(token.resume, fragmentation::BlockResume::InMulticol(_))
+                {
+                    state.container_stop_token =
+                        self.stop_fragmentainer(fragmentainer, block_container, state.resume.take().unwrap());
+                    return FragmentationStep::Stop;
+                }
                 self.pending_continuation_token.replace(Some(token.clone()));
                 state.resume = None;
                 return FragmentationStep::LayOut;
