@@ -18,6 +18,7 @@
 #include <LibWebCommon/Page/InputEvent.h>
 #include <LibWebCommon/UIEvents/KeyCode.h>
 #include <LibWebCommon/UIEvents/MouseButton.h>
+#include <LibWebCommon/WebView/ConsoleOutput.h>
 #include <LibWebView/Application.h>
 #include <LibWebView/BrowsingSession.h>
 #include <LibWebView/CookieJar.h>
@@ -147,13 +148,27 @@ TEST_CASE(browser_history_traversal)
     auto url_a = URL::Parser::basic_parse("data:text/html,<title>A</title>first"sv).release_value();
     auto url_b = URL::Parser::basic_parse("data:text/html,<title>B</title>second"sv).release_value();
     auto url_c = URL::Parser::basic_parse("data:text/html,<title>C</title>third"sv).release_value();
-    auto url_d = URL::Parser::basic_parse("data:text/html,<title>D</title><script>window.preventNextKeydown=true;addEventListener('keydown',e=>{if(window.preventNextKeydown){window.preventNextKeydown=false;e.preventDefault()}});window.preventNextMouseup=true;addEventListener('mouseup',e=>{if(window.preventNextMouseup){window.preventNextMouseup=false;e.preventDefault()}})</script>fourth"sv).release_value();
+    auto url_d = URL::Parser::basic_parse("data:text/html,<title>D</title><script>window.preventNextKeydown=true;addEventListener('keydown',e=>{if(window.preventNextKeydown){window.preventNextKeydown=false;e.preventDefault()}});window.preventNextMouseup=true;addEventListener('mouseup',e=>{if(window.preventNextMouseup){window.preventNextMouseup=false;e.preventDefault()}});console.log('D handlers ready')</script>fourth"sv).release_value();
+    size_t input_handlers_ready = 0;
+    view->on_console_message = [&](WebView::ConsoleOutput output) {
+        auto const* log = output.output.get_pointer<WebView::ConsoleLog>();
+        if (log && log->arguments.size() == 1 && log->arguments[0].is_string() && log->arguments[0].as_string() == "D handlers ready"sv)
+            ++input_handlers_ready;
+    };
+    view->start_sending_console_output(true, false);
 
     auto view_is_at = [&](URL::URL const& url) { return view->url().serialize() == url.serialize(); };
     // Waiting for the load count as well as the URL keeps the next step from racing the destination document.
     auto wait_until_at = [&](URL::URL const& url, size_t new_loads = 1) {
         expected_loads += new_loads;
         Core::EventLoop::current().spin_until([&]() { return loads_finished >= expected_loads && view_is_at(url); });
+    };
+    size_t expected_input_handlers_ready = 0;
+    auto wait_until_d_accepts_input = [&] {
+        wait_until_at(url_d);
+        // A completed history traversal can restore the URL before the parser installs the input handlers.
+        ++expected_input_handlers_ready;
+        Core::EventLoop::current().spin_until([&] { return input_handlers_ready >= expected_input_handlers_ready; });
     };
 
     view->load_from_browser_ui(url_a);
@@ -163,7 +178,7 @@ TEST_CASE(browser_history_traversal)
     view->load_from_browser_ui(url_c);
     wait_until_at(url_c);
     view->load_from_browser_ui(url_d);
-    wait_until_at(url_d);
+    wait_until_d_accepts_input();
 
     auto back_menu_items = view->session_history_traversal_items(-1);
     VERIFY(back_menu_items.size() == 3);
@@ -186,7 +201,7 @@ TEST_CASE(browser_history_traversal)
     wait_until_at(url_c);
 
     view->traverse_the_history_by_delta(1);
-    wait_until_at(url_d);
+    wait_until_d_accepts_input();
 
     // Page D consumes the first keydown, so only the second press may traverse. A consumed press that wrongly
     // traversed would shift every traversal below by one entry and leave the final wait stuck short of C.
@@ -201,7 +216,8 @@ TEST_CASE(browser_history_traversal)
     wait_until_at(url_c);
 
     view->traverse_the_history_by_delta(1);
-    wait_until_at(url_d);
+    wait_until_d_accepts_input();
+    view->on_console_message = nullptr;
 
     // Page D cancels the first mouseup, so only the second back button press may traverse.
     press_history_traversal_button(*view, Web::UIEvents::MouseButton::Backward);
