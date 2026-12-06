@@ -5537,7 +5537,11 @@ impl<'pass> BlockFormattingContext<'pass> {
                 top_margins_before_child: top_margins_before_child.filter(|_| !introduced_clearance),
             },
         );
-        unplaced.child_to_place.column_containing_block_input = column_containing_block_input;
+        unplaced.child_to_place.column_containing_block_input = column_containing_block_input.filter(|_| {
+            style.flex_wrap() == flex_wrap::NOWRAP
+                || unplaced.has_breakable_column_flex_items
+                || !self.column_flex_can_break_inside(node)
+        });
         Some(self.place_laid_out_block_level_box(sized_child, unplaced, in_flow_reuse, interrupted_inline_content))
     }
 
@@ -8394,7 +8398,6 @@ impl<'pass> BlockFormattingContext<'pass> {
                 style.effective_flex_direction(),
                 flex_direction::COLUMN | flex_direction::COLUMN_REVERSE
             )
-            && style.flex_wrap() == flex_wrap::NOWRAP
             && style.writing_mode() == writing_mode::HORIZONTAL_TB
             && !self
                 .run

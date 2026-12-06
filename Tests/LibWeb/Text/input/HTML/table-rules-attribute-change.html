@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<table id="source" border="1">
+  <colgroup></colgroup>
+  <tbody><tr><td></td></tr></tbody>
+</table>
+<table id="destination" rules="cols"></table>
+<script>
+test(() => {
+    const source = document.getElementById("source");
+    const destination = document.getElementById("destination");
+    const [group, body] = source.children;
+    const row = body.rows[0];
+    const cell = row.cells[0];
+
+    function printBorders(table) {
+        println([
+            getComputedStyle(table).borderCollapse,
+            getComputedStyle(table).borderTopStyle,
+            getComputedStyle(group).borderInlineStartStyle,
+            getComputedStyle(body).borderBlockStartStyle,
+            getComputedStyle(row).borderBlockStartStyle,
+            getComputedStyle(cell).borderBlockStartStyle,
+            getComputedStyle(cell).borderInlineStartStyle,
+        ].join(" "));
+    }
+
+    printBorders(source);
+    source.setAttribute("rules", "groups");
+    printBorders(source);
+    source.setAttribute("rules", "ROWS");
+    printBorders(source);
+    source.removeAttribute("rules");
+    printBorders(source);
+
+    source.setAttribute("rules", "groups");
+    destination.moveBefore(group, null);
+    destination.moveBefore(body, null);
+    cell.style.borderBlockStart = "2px dashed";
+    printBorders(destination);
+
+    function printFrame() {
+        const style = getComputedStyle(destination);
+        println([style.borderTopStyle, style.borderRightStyle, style.borderBottomStyle, style.borderLeftStyle].join(" "));
+    }
+    destination.setAttribute("frame", "BOX");
+    printFrame();
+    destination.setAttribute("border", "10");
+    destination.setAttribute("frame", "hsides");
+    printFrame();
+    destination.removeAttribute("frame");
+    printFrame();
+
+    const clone = destination.cloneNode(true);
+    document.body.append(clone);
+    println(getComputedStyle(clone.querySelector("td")).borderInlineEndStyle);
+    clone.setAttributeNS("urn:test", "rules", "all");
+    const newCell = clone.rows[0].insertCell();
+    println(getComputedStyle(newCell).borderBlockEndStyle);
+    clone.removeAttributeNS(null, "rules");
+    println(getComputedStyle(clone.querySelector("td")).borderInlineEndStyle);
+});
+</script>

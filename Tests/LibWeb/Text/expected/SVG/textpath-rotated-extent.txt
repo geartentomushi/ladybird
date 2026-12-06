@@ -1,0 +1,3 @@
+Explicit rotation: 45
+Explicit rotation widens the cell: true
+Rotated cell shift: 0, 20

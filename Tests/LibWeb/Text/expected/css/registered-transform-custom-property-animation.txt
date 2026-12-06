@@ -1,0 +1,16 @@
+Implicit transform-function endpoint: translateX(150px)
+Additive transform-list: translateX(100px) scale(2) translateX(250px) scale(3.5)
+Invalid transform-list without another effect: translateX(100px) scale(2)
+Additive transform-list over an invalid effect: translateX(250px) scale(3.5)
+Keyword endpoint before midpoint: none
+Keyword endpoint after midpoint: translateX(200px)
+Mixed scale units: scale(2)
+Built-in transform mixed scale units: matrix(2, 0, 0, 2, 0, 0)
+Accumulated zero scale: scale(2, 2)
+Skew with an omitted angle: skew(20deg, 10deg)
+Comma-separated transforms interpolate pairwise: matrix3d(2.5, 0, 0, 0, 0, 2.5, 0, 0, 0, 0, 1, 0, 50, 0, 0, 1), scale(3)
+Comma-separated transforms with different lengths: translateX(200px), scale(4)
+Transform from an attribute: translateX(150px)
+Additive transform over a transform from an attribute: translateX(150px) scale(3)
+Matrix fallback starts a CSS transition: true
+Transition between unlike transform functions: matrix3d(2.5, 0, 0, 0, 0, 2.5, 0, 0, 0, 0, 1, 0, 0, 0, 50, 1)

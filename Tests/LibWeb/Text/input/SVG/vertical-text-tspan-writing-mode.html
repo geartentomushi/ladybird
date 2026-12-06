@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<style>
+    @font-face {
+        font-family: Ahem;
+        src: url("../../../Ref/data/fonts/Ahem.ttf");
+    }
+    svg { font: 20px Ahem, sans-serif; writing-mode: vertical-rl; }
+</style>
+<svg width="300" height="160">
+    <text x="100" y="40">X<tspan id="sample" style="writing-mode: horizontal-tb">X</tspan></text>
+    <text x="160" y="40" style="writing-mode: horizontal-tb">X<tspan id="horizontal" style="writing-mode: vertical-rl">X</tspan></text>
+    <text x="220" y="120" style="writing-mode: sideways-lr; text-orientation: upright">X<tspan id="sideways" style="writing-mode: vertical-rl">X</tspan></text>
+</svg>
+<script>
+asyncTest(async done => {
+    await document.fonts.ready;
+    for (const span of [sample, horizontal, sideways])
+        println(span.getRotationOfChar(0));
+    done();
+});
+</script>

@@ -23,9 +23,11 @@ namespace Web::SVG {
 static Gfx::AffineTransform glyph_cell_rotation(Layout::RustFFI::FfiSvgTextCharacterCell const& cell, float direction)
 {
     Gfx::AffineTransform transform;
-    transform.translate(cell.x, cell.baseline_y);
+    transform.translate(cell.baseline_x, cell.baseline_y);
+    transform.scale(1, cell.paint_y_scale);
     transform.rotate_radians(AK::to_radians(direction * cell.paint_rotation));
-    transform.translate(-cell.x, -cell.baseline_y);
+    transform.scale(1, 1 / cell.paint_y_scale);
+    transform.translate(-cell.baseline_x, -cell.baseline_y);
     return transform;
 }
 
@@ -75,9 +77,7 @@ static float sub_string_length(ReadonlySpan<Layout::RustFFI::FfiSvgTextCharacter
         //    1. Add the advance of the typographic character to length, adjusted for any font kerning in effect.
         //    2. If the letter-spacing or word-spacing properties contributed space just after the typographic
         //       character, then add that space to length.
-        // NB: A cell's width is its typographic character's advance, plus any letter-spacing and word-spacing layout
-        //     put just after it.
-        length += cells[index].width;
+        length += cells[index].advance;
     }
 
     // 5. Return length.
@@ -163,7 +163,7 @@ WebIDL::ExceptionOr<GC::Ref<Geometry::DOMPoint>> SVGTextContentElement::get_star
     // FIXME: The glyph cells of text on a path are measured before the glyphs are laid along the path, so the point
     //        isn't on the path.
     // 4. Return a newly created, detached SVGPoint object representing the point p.
-    return Geometry::DOMPoint::create(cluster.is_rtl ? cluster.x + cluster.width : cluster.x, cluster.alignment_point_y);
+    return Geometry::DOMPoint::create(cluster.alignment_point_x, cluster.alignment_point_y);
 }
 
 // https://svgwg.org/svg2-draft/text.html#__svg__SVGTextContentElement__getEndPositionOfChar
@@ -183,12 +183,16 @@ WebIDL::ExceptionOr<GC::Ref<Geometry::DOMPoint>> SVGTextContentElement::get_end_
     // 3. Let p be the alignment point of cluster that correspond to the character at index charnum, in the coordinate
     //    system of the current element.
     // 4. Let direction be a unit vector in the direction of the cluster's advance. [...]
-    // FIXME: Every advance is taken to run along the x axis, which holds for the left-to-right horizontal text that
-    //        layout shapes, off a path.
     // 5. Let advance be cluster's advance.
     // 6. Set p to p + advance · direction.
     // 7. Return a newly created, detached SVGPoint object representing the point p.
-    return Geometry::DOMPoint::create(cluster.is_rtl ? cluster.x : cluster.x + cluster.width, cluster.alignment_point_y);
+    Gfx::FloatPoint advance { cluster.advance, 0 };
+    if (cluster.advance_rotation != 0) {
+        Gfx::AffineTransform rotation;
+        rotation.rotate_radians(AK::to_radians(cluster.advance_rotation));
+        advance = rotation.map(advance);
+    }
+    return Geometry::DOMPoint::create(cluster.alignment_point_x + advance.x(), cluster.alignment_point_y + advance.y());
 }
 
 // https://svgwg.org/svg2-draft/text.html#__svg__SVGTextContentElement__getExtentOfChar

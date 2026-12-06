@@ -18,6 +18,12 @@
         padding-top: calc(20px - 20%);
     }
     #clone-calc-narrow { width: 120px; }
+    .own-start { text-box-trim: trim-start; }
+    .own-end { text-box-trim: trim-end; }
+    .clone { box-decoration-break: clone; }
+    #nested-own-start { height: 90px; }
+    .spacer { height: 5px; }
+    .nested-decoration-order { height: 110px; }
 </style>
 <div class="columns" id="anonymous"><div></div><span>A</span><br><span>B</span><br><span>C</span><br><span>D</span></div>
 <div class="columns" id="nested"><div></div><div><div><span>A</span><br><span>B</span><br><span>C</span><br><span>D</span></div></div></div>
@@ -25,6 +31,13 @@
 <div class="columns" id="clone-zero-calc"><div></div><div style="box-decoration-break: clone; padding-top: calc(0px + 0%)"><div><span>A</span><br><span>B</span><br><span>C</span><br><span>D</span></div></div></div>
 <div class="columns clone-width-dependent" id="clone-calc-wide"><div></div><div><div><span>A</span><br><span>B</span><br><span>C</span><br><span>D</span></div></div></div>
 <div class="columns clone-width-dependent" id="clone-calc-narrow"><div></div><div><div><span>A</span><br><span>B</span><br><span>C</span><br><span>D</span></div></div></div>
+<div class="columns" id="own-start"><div class="own-start"><span>A</span><br><span>B</span><br><span>C</span><br><span>D</span></div></div>
+<div class="columns" id="nested-own-start"><div class="own-start"><div class="spacer"></div><div><span>A</span><br><span>B</span><br><span>C</span><br><span>D</span></div></div></div>
+<div class="columns" id="nested-own-start-no-spacer"><div class="own-start"><div><span>A</span><br><span>B</span><br><span>C</span><br><span>D</span></div></div></div>
+<div class="columns" id="own-start-clone"><div class="own-start clone"><span>A</span><br><span>B</span><br><span>C</span><br><span>D</span></div></div>
+<div class="columns" id="own-end"><div class="own-end"><span>A</span><br><span>B</span><br><span>C</span><br><span>D</span></div></div>
+<div class="columns nested-decoration-order" id="clone-inside-slice"><div class="own-start"><div class="own-start clone"><div><span>A</span><br><span>B</span><br><span>C</span><br><span>D</span><br><span>E</span><br><span>F</span></div></div></div></div>
+<div class="columns nested-decoration-order" id="slice-inside-clone"><div class="own-start clone"><div class="own-start"><div><span>A</span><br><span>B</span><br><span>C</span><br><span>D</span><br><span>E</span><br><span>F</span></div></div></div></div>
 <script src="../include.js"></script>
 <script>
     asyncTest(async done => {

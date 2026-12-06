@@ -1,0 +1,8 @@
+flex: 0,0 50x100 | 50,0 50x100
+full: 0,0 25x100 | 50,0 25x100
+short: 75,50 25x50
+multi-item: 0,0 50x100 | 50,0 50x100
+first-line-last: 50,50 25x50
+first-line-first: 0,0 25x100 | 50,0 25x50
+second-line-last: 75,60 25x40
+second-line-first: 25,40 25x60 | 75,0 25x60

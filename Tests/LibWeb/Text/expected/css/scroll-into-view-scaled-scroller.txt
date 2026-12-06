@@ -7,6 +7,6 @@ Reflected local offsets: 500, 660
 Fractional target starts shorter and offscreen: true
 Nearest reveals fractional target: true
 Equal-size target starts offscreen: true
-Nearest leaves exactly equal-size target unchanged: true
+Nearest reveals exactly equal-size target: true
 Fractional inline target starts narrower and offscreen: true
 Nearest reveals fractional inline target: true

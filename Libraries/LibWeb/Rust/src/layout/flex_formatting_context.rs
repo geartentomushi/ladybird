@@ -4913,13 +4913,13 @@ impl<'pass> FlexFormattingContext<'pass> {
             return false;
         };
         let incoming = fragmentainer.incoming.as_deref();
-        let (first_item, unused_fragment_space) = match incoming.map(|token| &token.resume) {
-            None => (0, CssPixels::default()),
+        let (first_items, unused_fragment_space) = match incoming.map(|token| &token.resume) {
+            None => (&[][..], CssPixels::default()),
             Some(fragmentation::BlockResume::InColumnFlex {
-                item_index,
+                next_items,
                 unused_fragment_space,
                 ..
-            }) => (*item_index, *unused_fragment_space),
+            }) => (next_items.as_slice(), *unused_fragment_space),
             _ => unreachable!("a flex container continues with its item stream"),
         };
         let consumed = incoming.map_or(CssPixels::default(), |token| token.consumed_block_size);
@@ -4931,33 +4931,39 @@ impl<'pass> FlexFormattingContext<'pass> {
         let end_decoration = container_cells.border_box_bottom(false);
         let zero = CssPixels::default();
         let inline_size = self.container_cells.content_inline_size();
-        let item_count = self.flex_items.len();
-        let reverse = self.is_direction_reverse();
-        let index_in_block_order = |position| if reverse { item_count - 1 - position } else { position };
-        let mut items_block_end = zero;
+        let reverse_wrap = self.flex_lines.len() > 1 && self.is_direction_reverse();
         let mut tallest_padding = zero;
-        for position in 0..item_count {
-            let index = index_in_block_order(position);
-            self.treat_used_cross_size_of_item_as_definite(index, container_cross_size_is_auto);
-            self.copy_dimensions_from_flex_item_to_box(index, false, inline_size);
-            let cells = self.flex_item_details[index].cells;
-            let item = &self.flex_items[index];
-            let style = self.flex_item_details[index].inputs.style;
-            if item.main_offset - cells.padding_top != items_block_end + item.margins.main_before
-                || cells.margin_top < zero
-                || cells.margin_bottom < zero
-                || (cells.margin_top != zero && style.margin_top().contains_percentage())
-                || (cells.margin_bottom != zero && style.margin_bottom().contains_percentage())
-                || cells.border_top != zero
-                || cells.border_bottom != zero
-            {
+        for line_index in 0..self.flex_lines.len() {
+            let mut items_block_end = zero;
+            for (position, index) in self.flex_lines[line_index].items.iter().enumerate() {
+                self.treat_used_cross_size_of_item_as_definite(index, container_cross_size_is_auto);
+                self.copy_dimensions_from_flex_item_to_box(index, false, inline_size);
+                let cells = self.flex_item_details[index].cells;
+                let item = &self.flex_items[index];
+                let style = self.flex_item_details[index].inputs.style;
+                let item_start = item.main_offset - cells.padding_top;
+                let expected_start = items_block_end + item.margins.main_before;
+                let starts_later = reverse_wrap && position == 0 && item_start > expected_start;
+                if (item_start != expected_start && !starts_later)
+                    || cells.margin_top < zero
+                    || cells.margin_bottom < zero
+                    || (cells.margin_top != zero && style.margin_top().contains_percentage())
+                    || (cells.margin_bottom != zero && style.margin_bottom().contains_percentage())
+                    || cells.border_top != zero
+                    || cells.border_bottom != zero
+                {
+                    return false;
+                }
+                items_block_end =
+                    item.main_offset + cells.content_block_size + cells.padding_bottom + item.margins.main_after;
+                tallest_padding = tallest_padding.max(cells.padding_top).max(cells.padding_bottom);
+            }
+            if items_block_end > block_size {
                 return false;
             }
-            items_block_end =
-                item.main_offset + cells.content_block_size + cells.padding_bottom + item.margins.main_after;
-            tallest_padding = tallest_padding.max(cells.padding_top).max(cells.padding_bottom);
         }
-        if items_block_end > block_size {
+        // A padding deferral in one flex line must not shorten another line's fragment.
+        if self.flex_lines.len() > 1 && tallest_padding > zero {
             return false;
         }
         fragmentainer.outcome_mut().has_breakable_column_flex_items = true;
@@ -4972,9 +4978,81 @@ impl<'pass> FlexFormattingContext<'pass> {
         let mut fragment_end = (consumed + available).min(block_size);
         let percentage_basis_is_definite =
             run.percentage_block_insets_of_root_children_have_definite_basis(&self.container_cells);
+        let mut next_items = Vec::with_capacity(self.flex_lines.len());
+        let mut items_fit = true;
+        for line_index in 0..self.flex_lines.len() {
+            let items = self.flex_lines[line_index].items;
+            let first_item = first_items.get(line_index).copied().unwrap_or_default();
+            let Some((next_item, line_fragment_end)) = self.layout_column_flex_line_fragment(
+                run,
+                fragmentainer,
+                items,
+                first_item,
+                consumed,
+                fragment_end,
+                percentage_basis_is_definite,
+            ) else {
+                return false;
+            };
+            fragment_end = line_fragment_end;
+            items_fit &= next_item == items.len();
+            next_items.push(next_item);
+        }
+        let box_fits = remaining_box <= available;
+        let breaks_before_end_decoration = fragmentainer.block_size.is_some()
+            && end_decoration > zero
+            && if box_fits {
+                remaining_box > zero && remaining_box + end_decoration > available
+            } else {
+                fragment_end == block_size
+            };
+        if !box_fits || !items_fit || breaks_before_end_decoration {
+            let mut outcome = fragmentainer.outcome_mut();
+            let painted_block_size = outcome
+                .column_flex_fragment_block_size
+                .unwrap_or(fragment_end - consumed);
+            let unused_fragment_space = if container_cells.has_definite_block_size() {
+                outcome.column_flex_fragment_block_size = Some(painted_block_size.min(remaining_box));
+                unused_fragment_space + (painted_block_size - (fragment_end - consumed)).max(zero)
+            } else {
+                zero
+            };
+            drop(outcome);
+            fragmentainer.note_space_shortage(if breaks_before_end_decoration && fragment_end == block_size {
+                remaining_content + end_decoration
+            } else {
+                remaining_content
+            });
+            fragmentainer.outcome_mut().outgoing = Some(std::rc::Rc::new(fragmentation::BlockBreakToken {
+                node: run.box_,
+                consumed_block_size: fragment_end,
+                resume: fragmentation::BlockResume::InColumnFlex {
+                    next_items,
+                    unused_fragment_space,
+                    padding_top: container_cells.padding_top(),
+                    border_top: container_cells.border_top(),
+                },
+                deferred_floats: Vec::new(),
+            }));
+        }
+        true
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn layout_column_flex_line_fragment(
+        &mut self,
+        run: &FormattingContextRun<'pass>,
+        fragmentainer: fragmentation::Fragmentainer<'_>,
+        items: FlexLineItems,
+        first_item: usize,
+        consumed: CssPixels,
+        mut fragment_end: CssPixels,
+        percentage_basis_is_definite: bool,
+    ) -> Option<(usize, CssPixels)> {
+        let zero = CssPixels::default();
         let mut next_item = first_item;
-        while next_item < item_count {
-            let index = index_in_block_order(next_item);
+        while next_item < items.len() {
+            let index = items.at(next_item);
             let item = &self.flex_items[index];
             let node = item.box_;
             let (cells, input) = self.item_run_request(index);
@@ -4995,8 +5073,8 @@ impl<'pass> FlexFormattingContext<'pass> {
                     fragment_end = item_start;
                     break;
                 }
-                if incoming.is_none() && next_item == 0 && fragmentainer.has_content_before_root {
-                    return false;
+                if fragmentainer.incoming.is_none() && next_item == 0 && fragmentainer.has_content_before_root {
+                    return None;
                 }
                 fragment_end = item_content_start;
             }
@@ -5008,8 +5086,8 @@ impl<'pass> FlexFormattingContext<'pass> {
                     fragmentainer.outcome_mut().column_flex_fragment_block_size = Some(fragment_end - consumed);
                     fragment_end = item_fragment_start;
                     break;
-                } else if incoming.is_none() && next_item == 0 && fragmentainer.has_content_before_root {
-                    return false;
+                } else if fragmentainer.incoming.is_none() && next_item == 0 && fragmentainer.has_content_before_root {
+                    return None;
                 } else {
                     fragment_end = item_end;
                 }
@@ -5062,45 +5140,7 @@ impl<'pass> FlexFormattingContext<'pass> {
             }
             next_item += 1;
         }
-        let box_fits = remaining_box <= available;
-        let items_fit = next_item == item_count;
-        let breaks_before_end_decoration = fragmentainer.block_size.is_some()
-            && end_decoration > zero
-            && if box_fits {
-                remaining_box > zero && remaining_box + end_decoration > available
-            } else {
-                fragment_end == block_size
-            };
-        if !box_fits || !items_fit || breaks_before_end_decoration {
-            let mut outcome = fragmentainer.outcome_mut();
-            let painted_block_size = outcome
-                .column_flex_fragment_block_size
-                .unwrap_or(fragment_end - consumed);
-            let unused_fragment_space = if container_cells.has_definite_block_size() {
-                outcome.column_flex_fragment_block_size = Some(painted_block_size.min(remaining_box));
-                unused_fragment_space + (painted_block_size - (fragment_end - consumed)).max(zero)
-            } else {
-                zero
-            };
-            drop(outcome);
-            fragmentainer.note_space_shortage(if breaks_before_end_decoration && fragment_end == block_size {
-                remaining_content + end_decoration
-            } else {
-                remaining_content
-            });
-            fragmentainer.outcome_mut().outgoing = Some(std::rc::Rc::new(fragmentation::BlockBreakToken {
-                node: run.box_,
-                consumed_block_size: fragment_end,
-                resume: fragmentation::BlockResume::InColumnFlex {
-                    item_index: next_item,
-                    unused_fragment_space,
-                    padding_top: container_cells.padding_top(),
-                    border_top: container_cells.border_top(),
-                },
-                deferred_floats: Vec::new(),
-            }));
-        }
-        true
+        Some((next_item, fragment_end))
     }
 
     fn treat_used_cross_size_of_item_as_definite(&mut self, index: usize, container_cross_size_is_auto: bool) {

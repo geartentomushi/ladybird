@@ -682,6 +682,12 @@ fn table_col_presentational_hints(element: Element<'_>, hints: &mut Presentation
             hints.set(property_id::WIDTH, dimension_value(width));
         }
     }
+
+    if units_equal_ascii(element.local_name().units(), "colgroup")
+        && table_parent(element).and_then(table_rules) == Some(TableRules::Groups)
+    {
+        table_rule_edges(hints, TABLE_INLINE_EDGES, keyword::SOLID);
+    }
 }
 
 pub(crate) const TEXT_AREA: ElementSteps = ElementSteps {
@@ -850,11 +856,87 @@ fn table_child_align_hint(hints: &mut PresentationalHints, value: Utf16StringUni
     }
 }
 
-/// The border of a table, which its border attribute gives, or zero.
-fn table_border(table: Element<'_>) -> u32 {
-    attribute(table, "border")
-        .and_then(|border| parse_non_negative_integer(&code_units(border.units())))
-        .unwrap_or(0)
+fn table_border_width(value: Utf16StringUnits<'_>) -> u32 {
+    parse_non_negative_integer(&code_units(value)).unwrap_or(1)
+}
+
+// https://html.spec.whatwg.org/multipage/rendering.html#tables-2
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+enum TableRules {
+    None = 1,
+    Groups,
+    Rows,
+    Cols,
+    All,
+}
+
+fn table_rules(table: Element<'_>) -> Option<TableRules> {
+    const STATES: [Option<TableRules>; 6] = [
+        None,
+        Some(TableRules::None),
+        Some(TableRules::Groups),
+        Some(TableRules::Rows),
+        Some(TableRules::Cols),
+        Some(TableRules::All),
+    ];
+    STATES[usize::from(table.core().class_state())]
+}
+
+pub(crate) fn table_rules_class_state(value: Option<Utf16StringUnits<'_>>) -> u8 {
+    let Some(value) = value else {
+        return 0;
+    };
+    [
+        ("none", TableRules::None),
+        ("groups", TableRules::Groups),
+        ("rows", TableRules::Rows),
+        ("cols", TableRules::Cols),
+        ("all", TableRules::All),
+    ]
+    .into_iter()
+    .find_map(|(name, rules)| equals_ignoring_case(value, name).then_some(rules as u8))
+    .unwrap_or(0)
+}
+
+fn table_parent(element: Element<'_>) -> Option<Element<'_>> {
+    let parent = element.node().parent()?;
+    (parent.class_id() == NodeClassId::HTMLTableElement).then(|| parent.as_element().expect("a table is an element"))
+}
+
+fn row_table(row: Element<'_>) -> Option<Element<'_>> {
+    let parent = row.node().parent()?;
+    if parent.class_id() == NodeClassId::HTMLTableSectionElement {
+        table_parent(parent.as_element().expect("a table section is an element"))
+    } else {
+        table_parent(row)
+    }
+}
+
+const TABLE_BLOCK_EDGES: [(u16, u16); 2] = [
+    (
+        property_id::BORDER_BLOCK_START_WIDTH,
+        property_id::BORDER_BLOCK_START_STYLE,
+    ),
+    (property_id::BORDER_BLOCK_END_WIDTH, property_id::BORDER_BLOCK_END_STYLE),
+];
+const TABLE_INLINE_EDGES: [(u16, u16); 2] = [
+    (
+        property_id::BORDER_INLINE_START_WIDTH,
+        property_id::BORDER_INLINE_START_STYLE,
+    ),
+    (
+        property_id::BORDER_INLINE_END_WIDTH,
+        property_id::BORDER_INLINE_END_STYLE,
+    ),
+];
+
+fn table_rule_edges(hints: &mut PresentationalHints, edges: [(u16, u16); 2], style: u16) {
+    let width = px_value(1.0);
+    for (width_property, style_property) in edges {
+        hints.set(width_property, width.clone());
+        hints.set(style_property, keyword_value(style));
+    }
 }
 
 pub(crate) const TABLE: ElementSteps = ElementSteps {
@@ -869,7 +951,9 @@ pub(crate) const TABLE: ElementSteps = ElementSteps {
                 "bordercolor",
                 "cellpadding",
                 "cellspacing",
+                "frame",
                 "height",
+                "rules",
                 "width",
             ],
         )
@@ -879,6 +963,18 @@ pub(crate) const TABLE: ElementSteps = ElementSteps {
 };
 
 fn table_presentational_hints(element: Element<'_>, hints: &mut PresentationalHints) {
+    if table_rules(element).is_some() {
+        hints.set(property_id::BORDER_COLLAPSE, keyword_value(keyword::COLLAPSE));
+        for property in [
+            property_id::BORDER_TOP_STYLE,
+            property_id::BORDER_RIGHT_STYLE,
+            property_id::BORDER_BOTTOM_STYLE,
+            property_id::BORDER_LEFT_STYLE,
+        ] {
+            hints.set(property, keyword_value(keyword::HIDDEN));
+        }
+    }
+
     for (name, field) in attribute_fields(element) {
         let value = field.units();
         if units_equal_ascii(name, "width") {
@@ -911,18 +1007,18 @@ fn table_presentational_hints(element: Element<'_>, hints: &mut PresentationalHi
                 hints.set(property_id::BORDER_SPACING, px_value(f64::from(spacing)));
             }
         } else if units_equal_ascii(name, "border") {
-            let border = parse_non_negative_integer(&code_units(value)).unwrap_or(0);
-            if border != 0 {
-                let width = px_value(f64::from(border));
-                for (style_property, width_property) in [
-                    (property_id::BORDER_LEFT_STYLE, property_id::BORDER_LEFT_WIDTH),
-                    (property_id::BORDER_TOP_STYLE, property_id::BORDER_TOP_WIDTH),
-                    (property_id::BORDER_RIGHT_STYLE, property_id::BORDER_RIGHT_WIDTH),
-                    (property_id::BORDER_BOTTOM_STYLE, property_id::BORDER_BOTTOM_WIDTH),
-                ] {
+            let border = table_border_width(value);
+            let width = px_value(f64::from(border));
+            for (style_property, width_property) in [
+                (property_id::BORDER_LEFT_STYLE, property_id::BORDER_LEFT_WIDTH),
+                (property_id::BORDER_TOP_STYLE, property_id::BORDER_TOP_WIDTH),
+                (property_id::BORDER_RIGHT_STYLE, property_id::BORDER_RIGHT_WIDTH),
+                (property_id::BORDER_BOTTOM_STYLE, property_id::BORDER_BOTTOM_WIDTH),
+            ] {
+                if border != 0 {
                     hints.set(style_property, keyword_value(keyword::OUTSET));
-                    hints.set(width_property, width.clone());
                 }
+                hints.set(width_property, width.clone());
             }
         } else if units_equal_ascii(name, "bordercolor") {
             // https://html.spec.whatwg.org/multipage/rendering.html#tables-2:attr-table-bordercolor
@@ -939,6 +1035,39 @@ fn table_presentational_hints(element: Element<'_>, hints: &mut PresentationalHi
                 ] {
                     hints.set(property, color.clone());
                 }
+            }
+        }
+    }
+    // The frame hint comes after the rules and border hints.
+    if let Some(frame) = attribute_in_no_namespace(element, "frame") {
+        let value = frame.units();
+        let visible_sides = [
+            ("void", [false, false, false, false]),
+            ("above", [true, false, false, false]),
+            ("below", [false, false, true, false]),
+            ("hsides", [true, false, true, false]),
+            ("lhs", [false, false, false, true]),
+            ("rhs", [false, true, false, false]),
+            ("vsides", [false, true, false, true]),
+            ("box", [true, true, true, true]),
+            ("border", [true, true, true, true]),
+        ]
+        .into_iter()
+        .find_map(|(name, sides)| equals_ignoring_case(value, name).then_some(sides));
+        if let Some(visible_sides) = visible_sides {
+            for (property, visible) in [
+                property_id::BORDER_TOP_STYLE,
+                property_id::BORDER_RIGHT_STYLE,
+                property_id::BORDER_BOTTOM_STYLE,
+                property_id::BORDER_LEFT_STYLE,
+            ]
+            .into_iter()
+            .zip(visible_sides)
+            {
+                hints.set(
+                    property,
+                    keyword_value(if visible { keyword::OUTSET } else { keyword::HIDDEN }),
+                );
             }
         }
     }
@@ -969,6 +1098,15 @@ fn table_section_or_row_presentational_hints(element: Element<'_>, hints: &mut P
             //         vertical-align value is mapped instead, the same as for cells, for web compatibility.
             css_value_hint(element, hints, value, property_id::VERTICAL_ALIGN);
         }
+    }
+
+    let has_rule = if element.node().class_id() == NodeClassId::HTMLTableRowElement {
+        row_table(element).and_then(table_rules) == Some(TableRules::Rows)
+    } else {
+        table_parent(element).and_then(table_rules) == Some(TableRules::Groups)
+    };
+    if has_rule {
+        table_rule_edges(hints, TABLE_BLOCK_EDGES, keyword::SOLID);
     }
 }
 
@@ -1037,7 +1175,27 @@ fn table_cell_presentational_hints(element: Element<'_>, hints: &mut Presentatio
         }
     }
 
-    if table_border(table) == 0 {
+    if let Some(row) = element.node().parent()
+        && row.class_id() == NodeClassId::HTMLTableRowElement
+        && row_table(row.as_element().expect("a table row is an element")) == Some(table)
+        && let Some(rules) = table_rules(table)
+    {
+        let block_style = if rules == TableRules::All {
+            keyword::SOLID
+        } else {
+            keyword::NONE
+        };
+        let inline_style = if matches!(rules, TableRules::Cols | TableRules::All) {
+            keyword::SOLID
+        } else {
+            keyword::NONE
+        };
+        table_rule_edges(hints, TABLE_BLOCK_EDGES, block_style);
+        table_rule_edges(hints, TABLE_INLINE_EDGES, inline_style);
+        return;
+    }
+
+    if attribute(table, "border").is_none_or(|border| table_border_width(border.units()) == 0) {
         return;
     }
     // INTEROP: Like other browsers, a bordered table's cells inherit their border colour, which the table's sections

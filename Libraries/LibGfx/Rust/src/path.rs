@@ -10,6 +10,7 @@ use std::sync::OnceLock;
 use crate::geometry::{FloatPoint, FloatSize};
 use crate::matrix::AffineTransform;
 use crate::paint_enums::WindingRule;
+pub use arcs::elliptical_arc_tangent_angles;
 use geometry::PathGeometry;
 pub use geometry::PathVerb;
 pub use measure::{ContourMeasure, PathVertex};

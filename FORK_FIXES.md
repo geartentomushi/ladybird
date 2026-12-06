@@ -201,10 +201,20 @@ Status tags:
 - **Why it existed**: The renderer positioned glyphs but did not apply their resolved rotation.
 - **Fix**: Rotate each typographic character about its origin, adding the explicit angle to the path direction for text on a path.
 
+### [PR #238](https://github.com/geartentomushi/ladybird/pull/238) — Lay out vertical SVG text *(Active)*
+- **Issue**: SVG text with a vertical or sideways writing mode still advanced horizontally.
+- **Why it existed**: SVG reported the character orientation but positioned its glyphs on a horizontal baseline.
+- **Fix**: Position and size text along the inline axis, paint upright or sideways glyphs as appropriate, and publish the resulting character geometry to the SVG DOM methods.
+
 ### [PR #219](https://github.com/geartentomushi/ladybird/pull/219) — Keep text-input block size across writing modes *(Active)*
 - **Issue**: Primitive text inputs (`text`, `email`, `password`, `search`, `tel`, `url`, `number`) were 4px too wide in vertical and sideways writing modes compared to their horizontal height.
 - **Why it existed**: The default stylesheet used physical `padding: 1px 3px`, which left 3px of padding on the left and right edges (the block axis) in vertical writing modes instead of 1px.
 - **Fix**: Switched the default text-input rule to logical `padding-block: 1px; padding-inline: 3px;` so block-axis padding stays 1px in every writing mode.
+
+### [PR #237](https://github.com/geartentomushi/ladybird/pull/237) — Place and paint SVG path markers *(Active)*
+- **Issue**: `<marker>` elements referenced by `marker-start`, `marker-mid` and `marker-end` on paths, lines, polylines and polygons were never drawn, so arrowheads and dots on charts and diagrams were missing.
+- **Why it existed**: The marker properties reached computed style ([PR #230](https://github.com/geartentomushi/ladybird/pull/230)), but layout built no boxes for referenced markers and painting never placed them at the shape's vertices.
+- **Fix**: Cherry-picked the placement and painting commits of upstream's unmerged [LadybirdBrowser/ladybird#16396](https://github.com/LadybirdBrowser/ladybird/pull/16396) (and the upstream fix it relies on for resource-content percentages), keeping their authorship: markers are laid out as SVG resources, sized from `markerWidth`/`markerHeight`/`markerUnits`, fitted with `viewBox`, positioned by `refX`/`refY`, rotated by `orient` (angles, `auto`, `auto-start-reverse` along lines, Béziers and arcs), clipped to their viewport and repainted when the marker or its target changes. Adapted to the fork's local mask layers and recorder.
 
 ### [PR #221](https://github.com/geartentomushi/ladybird/pull/221) — Report SVG text character rotation *(Active)*
 - **Issue**: Scripts could not call `getRotationOfChar()` on SVG text.
@@ -215,6 +225,11 @@ Status tags:
 - **Issue**: Forms directly inside a table, table section, or row rendered as blocks.
 - **Why it existed**: The default stylesheet was missing the HTML rendering rule for those forms.
 - **Fix**: Apply the [HTML tables rule](https://html.spec.whatwg.org/multipage/rendering.html#tables-2) only in HTML documents, so the listed direct children are hidden even if the page declares an important display value. XHTML documents keep their previous behavior.
+
+### [PR #245](https://github.com/geartentomushi/ladybird/pull/245) — Honor the legacy table `rules` attribute *(Active)*
+- **Issue**: Tables with `rules` did not draw the requested lines between rows, columns, cells, or groups.
+- **Why it existed**: The attribute set border colors but did not select collapsed borders or give lines to the correct table parts.
+- **Fix**: Apply the HTML presentational hints to the table and its matching rows, cells, and groups, while preserving explicit page styles and the outer border from the `border` attribute.
 
 ### Render CSS text-overflow strings *(Active; PR pending)*
 - **Issue**: Clipped text showed no author-supplied overflow marker.
@@ -337,6 +352,11 @@ Status tags:
 - **Why it existed**: Scroll-into-view used viewport distances as local scroll offsets, and passed unscaled movement to outer scroll containers.
 - **Fix**: Align in the scroller's local space for axis-aligned CSS scales, and map the resulting movement back to viewport space before aligning outer scrollers.
 
+### [PR #257](https://github.com/geartentomushi/ladybird/pull/257) — Reveal offscreen targets as large as the scrollport *(Active)*
+- **Issue**: Nearest alignment left an offscreen target hidden when it was exactly as tall or as wide as the visible area, unlike Chrome and Firefox.
+- **Why it existed**: CSSOM View's nearest-alignment steps distinguish smaller and larger targets but leave equal sizes unspecified.
+- **Fix**: Treat equal sizes as smaller for alignment. This is an early pick of the equal-size fix in [unmerged upstream PR #17190](https://github.com/LadybirdBrowser/ladybird/pull/17190); drop the fork pick during the upstream sync once the fix lands.
+
 ### [PR #156](https://github.com/geartentomushi/ladybird/pull/156) — Align vertical text at fractional positions *(Active)*
 - **Issue**: Vertical text in some absolutely positioned elements painted a pixel away from its background.
 - **Why it existed**: The glyph painter turned the text around an enclosing device rectangle whose starting edge could be a pixel away from the snapped background.
@@ -387,10 +407,20 @@ Status tags:
 - **Why it existed**: The column flex item stream rejected nonzero item margins.
 - **Fix**: Count fixed margins as space between item fragments, allowing that space to continue across column boundaries without creating item boxes in columns occupied only by margins.
 
+### [PR #246](https://github.com/geartentomushi/ladybird/pull/246) — Continue wrapped column flex items across columns *(Active)*
+- **Issue**: Wrapped column flexboxes with simple items stayed in a single column instead of continuing into later columns.
+- **Why it existed**: Column flex fragmentation only accepted a single item stream.
+- **Fix**: Continue each flex line's item stream at the same column break, retaining a separate item cursor for each line. Defer cases that need independent padding breaks or fragmented item contents.
+
 ### [PR #155](https://github.com/geartentomushi/ladybird/pull/155) — Preserve fractional x-height in CSS lengths *(Active)*
 - **Issue**: Shapes sized or positioned in `ex` units could be slightly too small or offset.
 - **Why it existed**: Ladybird rounded the font's x-height to a layout pixel increment before multiplying it by the CSS length, which magnified small rounding errors.
 - **Fix**: Keep the font's x-height unrounded when resolving `ex` and `rex` lengths.
+
+### Preserve the start inset of sliced children in continued columns *(Active; PR pending)*
+- **Issue**: A continued child block could lose its start inset even though its own start trim was limited to its first fragment.
+- **Why it existed**: The resumed-column trim ignored start trimming requested by an intervening sliced block. The line metrics come from [upstream Ladybird PR #16986](https://github.com/LadybirdBrowser/ladybird/pull/16986).
+- **Fix**: Use the decoration mode of the closest block requesting start trim. Keep the inset for sliced decorations, and continue trimming eligible column starts through cloned or end-only children, per the [CSS Inline 3 trim rules](https://drafts.csswg.org/css-inline-3/#text-box-trim), [CSS Fragmentation decoration rules](https://drafts.csswg.org/css-break-3/#break-decoration), and the [multicolumn model](https://drafts.csswg.org/css-multicol-1/#the-multi-column-model).
 
 ### Account for text trim when fitting continued lines at column ends *(Active; PR pending)*
 - **Issue**: A line inside a continued child block or anonymous wrapper could be pushed to the next column even when it fit after column-end trimming.
@@ -828,10 +858,20 @@ Status tags:
 
 ## CSSOM & Style Performance
 
+### Keep native widget frames after CSS rollback *(Active; PR pending)*
+- **Issue**: Form controls could lose their native frame when author styles reverted both a logical border property and its physical counterpart.
+- **Why it existed**: The cascade treated an internal default used to reset the pair as an author value that disables native appearance.
+- **Fix**: Keep applying the default to the property pair without attributing it to the author. Values from a lower author layer still disable native appearance.
+
 ### [PR #230](https://github.com/geartentomushi/ladybird/pull/230) — Parse the SVG `marker` properties *(Active)*
 - **Issue**: `marker`, `marker-start`, `marker-mid` and `marker-end` were unknown, so style declarations, SVG `marker-*` attributes and `getComputedStyle()` ignored them (computed `marker: none` failed).
 - **Why it existed**: The properties were never added to the CSS property list; upstream has them only in its unmerged SVG marker painting PR ([LadybirdBrowser/ladybird#16396](https://github.com/LadybirdBrowser/ladybird/pull/16396)).
 - **Fix**: Cherry-picked that PR's cascade commits: the three inherited `none | <url>` longhands, the `marker` shorthand that sets all three, and the SVG presentation attributes. Markers are still not placed or painted.
+
+### Interpolate registered transform custom properties *(Active; PR pending)*
+- **Issue**: Registered transform custom properties jumped to the end value instead of animating smoothly.
+- **Why it existed**: The custom-property animation path did not recognize transform functions or transform lists as values it could interpolate.
+- **Fix**: Use the transform interpolation rules for registered transform values, including matrix fallback for differing functions, and combine additive transform lists without treating invalid values as transforms.
 
 ### Parse CSS text-overflow strings *(Active; PR pending)*
 - **Issue**: Style declarations and computed-style queries rejected string values for `text-overflow`.
@@ -997,6 +1037,11 @@ Status tags:
 
 ## Loading, Compatibility & Web APIs
 
+### [PR #250](https://github.com/geartentomushi/ladybird/pull/250) — Expose mutable `ViewTransition.types` (`ViewTransitionTypeSet`) *(Active)*
+- **Issue**: Scripts using View Transitions Level 2 could not read or mutate `transition.types` because `ViewTransitionTypeSet` and `ViewTransition.types` were missing, and calling `document.startViewTransition()` on an idle or detached document could hang without settling.
+- **Why it existed**: `ViewTransition` did not expose a `types` `setlike<DOMString>` object, and `Document::start_view_transition()` neither requested a rendering update for pending transition operations nor skipped transitions on non-fully-active documents.
+- **Fix**: Added the `ViewTransitionTypeSet` WebIDL `setlike<DOMString>` interface with per-wrapper-world cached `JS::Set` synchronization, exposed `[SameObject] readonly attribute ViewTransitionTypeSet types` on `ViewTransition`, and made `Document::start_view_transition()` skip non-fully-active documents and schedule a rendering update for active transitions.
+
 ### [PR #142](https://github.com/geartentomushi/ladybird/pull/142) — Avoid crashing when a nested navigation starts during focus reset *(Active)*
 - **Issue**: Pages where a failing `navigation` intercept handler resets focus and a `blur` listener starts another intercepted navigation crashed `WebContent` on `VERIFY(event == m_ongoing_navigate_event)` (reproduced by WPT `/css/css-navigation/tentative/navigation-source-nested-navigation.html`).
 - **Why it existed**: `Navigation::process_navigate_event_handler_failure` called `event->finish(false)` before clearing `m_ongoing_navigate_event`, and then ran `abort_a_navigate_event`, which unconditionally cleared `m_ongoing_navigate_event`, rejected `m_ongoing_api_method_tracker`, and rejected/cleared `m_transition` — clobbering the newly started nested navigation's state. The success path similarly resolved and cleared `m_transition` without checking whether a nested navigation had replaced it.
@@ -1062,10 +1107,20 @@ Status tags:
 
 ## Testing, Tooling & Linters
 
+### [PR #255](https://github.com/geartentomushi/ladybird/pull/255) — Finish the redirect before stopping its fetch *(Active)*
+- **Issue**: The HSTS redirect test sometimes failed with an unexpected stop request.
+- **Why it existed**: The test could stop the original request before the client handled its completion.
+- **Fix**: Backport [upstream PR #16854](https://github.com/LadybirdBrowser/ladybird/pull/16854) so the client handles the redirect's completion before the test stops the fetch.
+
 ### PR: TBD — Keep visible WebDriver targets in place when typing *(Active)*
 - **Issue**: WebDriver moved the page when typing into a field that was already visible.
 - **Why it existed**: Element Send Keys scrolled to its target without checking whether it was already in view.
 - **Fix**: Scroll only when the target is not in view, as the WebDriver specification requires.
+
+### [PR #256](https://github.com/geartentomushi/ladybird/pull/256) — Wait for the history test page's input handlers *(Active)*
+- **Issue**: The browser history traversal test sometimes timed out after sending Back.
+- **Why it existed**: The test could send both Back presses before the page installed the handler meant to cancel the first one.
+- **Fix**: Wait for the test page to report that its handlers are installed before exercising Back with the keyboard or mouse.
 
 ### Compare against the previous fork nightly *(Active)*
 - **Issue**: Nightly comparisons kept using the first baseline, and WPT regression candidates could not rerun on its browser.

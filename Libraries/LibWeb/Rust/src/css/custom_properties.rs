@@ -809,7 +809,7 @@ impl CustomPropertyRegistry {
         let contains_attr_tainted_values = value.contains_attr_tainted_values();
 
         let Some(parsed) = self.parse_custom_property_value_for_finalization(syntax_registration, value) else {
-            return Ok((invalid_fallback(), RegisteredValueReads::default()));
+            return Err(invalid_fallback());
         };
 
         if syntax_registration.is_none() {
@@ -855,7 +855,7 @@ impl CustomPropertyRegistry {
 
 /// A registered value an attr() substituted into, where `tainted` says it did, which stays
 /// tainted as an unresolved value carrying what it computed to.
-fn attr_tainted(value: RetainedStyleValueData, tainted: bool) -> RetainedStyleValueData {
+pub(crate) fn attr_tainted(value: RetainedStyleValueData, tainted: bool) -> RetainedStyleValueData {
     if !tainted {
         return value;
     }

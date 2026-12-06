@@ -5507,6 +5507,7 @@ fn convert_transform_pair_to_common_primitive(
     from_arguments: &RetainedStyleValueDataList,
     to_function: u8,
     to_arguments: &RetainedStyleValueDataList,
+    preserve_matching_functions: bool,
 ) -> Option<(u8, Vec<RetainedStyleValueData>, Vec<RetainedStyleValueData>)> {
     if matches!(
         (from_function, to_function),
@@ -5519,6 +5520,42 @@ fn convert_transform_pair_to_common_primitive(
         )
     ) {
         return None;
+    }
+    if from_function == TRANSFORM_FUNCTION_SKEW
+        && to_function == TRANSFORM_FUNCTION_SKEW
+        && from_arguments.as_slice().len() != to_arguments.as_slice().len()
+    {
+        let skew_arguments = |arguments: &RetainedStyleValueDataList| match arguments.as_slice() {
+            [x] => Some(vec![
+                x.clone_retained(),
+                RetainedStyleValueData::from_owned(StyleValueData::Angle { value: 0.0, unit: 0 }),
+            ]),
+            [x, y] => Some(vec![x.clone_retained(), y.clone_retained()]),
+            _ => None,
+        };
+        return Some((
+            from_function,
+            skew_arguments(from_arguments)?,
+            skew_arguments(to_arguments)?,
+        ));
+    }
+    // Registered values expose the interpolated function directly, not a resolved transform matrix.
+    if preserve_matching_functions
+        && from_function == to_function
+        && from_arguments.as_slice().len() == to_arguments.as_slice().len()
+    {
+        let clone_arguments = |arguments: &RetainedStyleValueDataList| {
+            arguments
+                .as_slice()
+                .iter()
+                .map(RetainedStyleValueData::clone_retained)
+                .collect()
+        };
+        return Some((
+            from_function,
+            clone_arguments(from_arguments),
+            clone_arguments(to_arguments),
+        ));
     }
     // https://drafts.csswg.org/css-transforms-2/#interpolation-of-transform-functions
     // If both transform functions share a primitive in the two-dimensional space, both transform functions get
@@ -6260,9 +6297,13 @@ fn interpolate_transform_list_impl(
             transformations.push(transformation);
             continue;
         }
-        let Some((transform_function, from_arguments, to_arguments)) =
-            convert_transform_pair_to_common_primitive(*from_function, from_arguments, *to_function, to_arguments)
-        else {
+        let Some((transform_function, from_arguments, to_arguments)) = convert_transform_pair_to_common_primitive(
+            *from_function,
+            from_arguments,
+            *to_function,
+            to_arguments,
+            property_id == crate::css::property_metadata::property_id::CUSTOM,
+        ) else {
             // https://drafts.csswg.org/css-transforms-2/#interpolation-of-transform-functions
             // The transform functions <matrix()>, matrix3d() and perspective() get converted into 4x4 matrices first and
             // interpolated as defined in section Interpolation of Matrices afterwards.
@@ -6336,7 +6377,11 @@ fn interpolate_transform_list_impl(
         for (from, to) in from_arguments.iter().zip(to_arguments) {
             if matches!(
                 transform_function,
-                TRANSFORM_FUNCTION_TRANSLATE | TRANSFORM_FUNCTION_TRANSLATE_3D
+                TRANSFORM_FUNCTION_TRANSLATE
+                    | TRANSFORM_FUNCTION_TRANSLATE_3D
+                    | TRANSFORM_FUNCTION_TRANSLATE_X
+                    | TRANSFORM_FUNCTION_TRANSLATE_Y
+                    | TRANSFORM_FUNCTION_TRANSLATE_Z
             ) {
                 arguments.push(interpolate_translate_component(
                     property_id,
@@ -6344,6 +6389,22 @@ fn interpolate_transform_list_impl(
                     to.data(),
                     delta,
                 )?);
+                continue;
+            }
+            if matches!(
+                transform_function,
+                TRANSFORM_FUNCTION_SCALE
+                    | TRANSFORM_FUNCTION_SCALE_X
+                    | TRANSFORM_FUNCTION_SCALE_Y
+                    | TRANSFORM_FUNCTION_SCALE_Z
+                    | TRANSFORM_FUNCTION_SCALE_3D
+            ) {
+                arguments.push(retained_number(interpolate_f64(
+                    resolve_transform_scale_component(context, from.data())?,
+                    resolve_transform_scale_component(context, to.data())?,
+                    delta,
+                    None,
+                )));
                 continue;
             }
             arguments.push(interpolate_scalar_value(property_id, from.data(), to.data(), delta, &[]).into_value()?);
@@ -6378,6 +6439,78 @@ fn transform_list_values(value: &StyleValueData) -> Option<(&[RetainedStyleValue
         }
         _ => None,
     }
+}
+
+fn is_registered_transform_list(value: &StyleValueData) -> bool {
+    matches!(value, StyleValueData::ValueList { values, separator: 0, .. }
+        if !values.as_slice().is_empty()
+            && values.as_slice().iter().all(|value| matches!(value.data(), StyleValueData::Transformation(_))))
+}
+
+fn interpolate_registered_transform(
+    context: Option<&FfiAnimationContext>,
+    from: &StyleValueData,
+    to: &StyleValueData,
+    delta: f64,
+) -> Option<StyleValueData> {
+    use crate::css::property_metadata::property_id::CUSTOM;
+
+    // A registered custom property's computed value cannot depend on the reference box
+    // of the element (which may not be the element consuming it as a transform).
+    let context = context.map(|context| FfiAnimationContext {
+        has_transform_reference_box: false,
+        ..*context
+    });
+    match (from, to) {
+        (StyleValueData::Transformation(_), StyleValueData::Transformation(_)) => {
+            let single = |value: &StyleValueData| {
+                transform_list_from_values(vec![RetainedStyleValueData::from_owned(value.clone())], 0, true)
+            };
+            let result = interpolate_transform_list(context.as_ref(), CUSTOM, &single(from), &single(to), delta)??;
+            let (values, _, _) = transform_list_values(&result)?;
+            Some(values.first()?.data().clone())
+        }
+        _ if is_registered_transform_list(from) && is_registered_transform_list(to) => {
+            interpolate_transform_list(context.as_ref(), CUSTOM, from, to, delta)?
+        }
+        (
+            StyleValueData::ValueList {
+                values: from,
+                separator: 1,
+                collapsible,
+            },
+            StyleValueData::ValueList {
+                values: to,
+                separator: 1,
+                ..
+            },
+        ) if from.as_slice().len() == to.as_slice().len() => {
+            let values = from
+                .as_slice()
+                .iter()
+                .zip(to.as_slice())
+                .map(|(from, to)| match (from.data(), to.data()) {
+                    (from @ StyleValueData::Transformation(_), to @ StyleValueData::Transformation(_)) => {
+                        interpolate_registered_transform(context.as_ref(), from, to, delta)
+                            .map(RetainedStyleValueData::from_owned)
+                    }
+                    _ => None,
+                })
+                .collect::<Option<Vec<_>>>()?;
+            Some(transform_list_from_values(values, 1, *collapsible))
+        }
+        _ => None,
+    }
+}
+
+fn unwrap_attr_tainted_transform_endpoint(value: &StyleValueData) -> (&StyleValueData, bool) {
+    if let StyleValueData::Unresolved(payload) = value
+        && payload.contains_attr_tainted_values
+        && let Some(parsed) = payload.parsed_value.optional_data()
+    {
+        return (parsed, true);
+    }
+    (value, false)
 }
 
 fn transform_list_from_values(values: Vec<RetainedStyleValueData>, separator: u8, collapsible: bool) -> StyleValueData {
@@ -6652,6 +6785,7 @@ fn accumulate_transform_functions_impl(
         underlying_arguments,
         *animated_function,
         animated_arguments,
+        false,
     )?;
     let arguments = match transform_function {
         TRANSFORM_FUNCTION_ROTATE_3D => accumulate_rotate_3d(
@@ -6665,8 +6799,8 @@ fn accumulate_transform_functions_impl(
             .zip(&animated_arguments)
             .map(|(underlying, animated)| {
                 Some(retained_number(
-                    resolve_animation_number(context, underlying.data())?
-                        + resolve_animation_number(context, animated.data())?
+                    resolve_transform_scale_component(context, underlying.data())?
+                        + resolve_transform_scale_component(context, animated.data())?
                         - 1.0,
                 ))
             })
@@ -6887,6 +7021,15 @@ fn resolve_animation_number(context: Option<&FfiAnimationContext>, value: &Style
             .and_then(|context| crate::css::calc::resolve_calculated_number_with_context(value, &context))
             .or_else(|| crate::css::calc::resolve_calculated_number_without_context(value)),
         _ => None,
+    }
+}
+
+fn resolve_transform_scale_component(context: Option<&FfiAnimationContext>, value: &StyleValueData) -> Option<f64> {
+    match value {
+        StyleValueData::Percentage { value } => Some(*value / 100.0),
+        value => resolve_animation_number(context, value).or_else(|| {
+            crate::css::calc::resolve_calculated_percentage_without_context(value).map(|value| value / 100.0)
+        }),
     }
 }
 
@@ -8155,6 +8298,15 @@ pub(crate) fn interpolate_value(
     if property_id == crate::css::property_metadata::property_id::CUSTOM {
         // https://drafts.css-houdini.org/css-properties-values-api/#animation-behavior-of-custom-properties
         // When referenced by animations and transitions, custom property values interpolate by computed value, in accordance with the type that they parsed as.
+        // Transform functions and transform lists instead interpolate as per the transform property.
+        let (transform_from, from_tainted) = unwrap_attr_tainted_transform_endpoint(from);
+        let (transform_to, to_tainted) = unwrap_attr_tainted_transform_endpoint(to);
+        if let Some(value) = interpolate_registered_transform(context, transform_from, transform_to, delta) {
+            return handled_retained_value(crate::css::custom_properties::attr_tainted(
+                RetainedStyleValueData::from_owned(value),
+                from_tainted || to_tainted,
+            ));
+        }
         let result = interpolate_scalar_value(property_id, from, to, delta, &[]);
         if !result.handled || result.value.is_none() && context.is_some_and(|context| context.allow_discrete) {
             return discrete_value(context, from, to, delta);
@@ -8589,6 +8741,26 @@ fn composite_batch_value<'a>(
         composite_offset_rotate(underlying, animated).map_or_else(handled_without_value, owned)
     } else if property_id == crate::css::property_metadata::property_id::TRANSFORM {
         composite_transform_list(context, underlying, animated, operation).map_or_else(handled_without_value, owned)
+    } else if property_id == crate::css::property_metadata::property_id::CUSTOM {
+        let (underlying_transform, underlying_tainted) = unwrap_attr_tainted_transform_endpoint(underlying);
+        let (animated_transform, animated_tainted) = unwrap_attr_tainted_transform_endpoint(animated);
+        if is_registered_transform_list(underlying_transform) && is_registered_transform_list(animated_transform) {
+            let context = FfiAnimationContext {
+                has_transform_reference_box: false,
+                ..*context
+            };
+            composite_transform_list(&context, underlying_transform, animated_transform, operation).map_or_else(
+                handled_without_value,
+                |value| {
+                    handled_retained_value(crate::css::custom_properties::attr_tainted(
+                        RetainedStyleValueData::from_owned(value),
+                        underlying_tainted || animated_tainted,
+                    ))
+                },
+            )
+        } else {
+            composite_scalar_value(underlying, animated, operation)
+        }
     } else if is_gap_decoration_list_property(property_id) {
         combine_gap_decoration_lists(underlying, animated, &|underlying, animated| {
             if let (Some(underlying), Some(animated)) = (
@@ -9082,7 +9254,16 @@ impl AnimatedCustomProperties {
                 CustomPropertyValueToFinalize::StyleValue(value),
                 finalization,
             )
-            .unwrap_or_else(|fallback| (fallback, Default::default()))
+            .unwrap_or_else(|fallback| {
+                // As with cyclic intervals, do not add the unset fallback to an animation above
+                // an invalid transform list in the effect stack.
+                let value = if is_registered_transform_list(fallback.data()) {
+                    RetainedStyleValueData::shared_keyword(crate::css::css_enums::keyword::UNSET).clone()
+                } else {
+                    fallback
+                };
+                (value, Default::default())
+            })
     }
 }
 

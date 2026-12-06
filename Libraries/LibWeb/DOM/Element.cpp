@@ -1629,7 +1629,7 @@ void Element::apply_style_main_effects(Layout::BegunRead const& read, CSS::MainE
         CSS::record_waiting_children_may_be_revealed(*this);
 
     if (has_flag(effects, CSS::MainEffects::SvgReferences)) {
-        // The resources an SVG graphics element's `mask`, `clip-path`, `fill` and `stroke` name are published beside its
+        // The resources named by an SVG graphics element's computed style are published beside its
         // attributes for the layout tree build to resolve, so they follow every record the element takes.
         if (Layout::element_publishes_svg_style_references(*this)) {
             Layout::publish_svg_style_references(*this);
@@ -3934,7 +3934,6 @@ static CSSPixelPoint determine_the_scroll_into_view_position(Layout::BegunRead c
     CSSPixelRect scrolling_box_rect;
     CSSPixelRect visible_scrollport_rect;
     CSSPixelPoint current_scroll_position;
-    Gfx::Size<double> unrounded_size_difference;
     Layout::NodeWithStyle const* scrolling_box_layout_node = nullptr;
     if (scrolling_box.is_document()) {
         auto& document = scrolling_box.document();
@@ -3966,10 +3965,6 @@ static CSSPixelPoint determine_the_scroll_into_view_position(Layout::BegunRead c
         if (scroll_mode == ScrollIntoViewMode::IfNeeded)
             visible_scrollport_rect = Painting::rect_to_viewport(*layout_node, Painting::first_fragment_scrollport_rect(*layout_node), Layout::RustFFI::ViewportSpace::LayoutViewport);
         if (viewport_scale != Gfx::FloatPoint { 1, 1 }) {
-            unrounded_size_difference = {
-                (target_bounding_border_box.width() - scrolling_box_rect.width()).to_double() / __builtin_fabs(viewport_scale.x()),
-                (target_bounding_border_box.height() - scrolling_box_rect.height()).to_double() / __builtin_fabs(viewport_scale.y()),
-            };
             auto origin = scrolling_box_rect.location();
             auto to_scroll_space = [&](CSSPixelRect const& rect) {
                 auto x = [&](CSSPixels edge) { return CSSPixels::nearest_value_for((edge.to_double() - origin.x().to_double()) / viewport_scale.x()); };
@@ -4032,7 +4027,6 @@ static CSSPixelPoint determine_the_scroll_into_view_position(Layout::BegunRead c
         [](Range*) -> Element const* { return nullptr; },
         [](CaretScrollIntoViewTarget caret) -> Element const* { return caret.host; });
     if (margin_element) {
-        auto target_size_without_margin = target_bounding_border_box.size();
         auto scroll_margin = margin_element->computed_style()->scroll_margin();
         auto scroll_margin_top = scroll_margin.top().to_px_or_zero(CSSPixels { 0 });
         auto scroll_margin_right = scroll_margin.right().to_px_or_zero(CSSPixels { 0 });
@@ -4043,9 +4037,6 @@ static CSSPixelPoint determine_the_scroll_into_view_position(Layout::BegunRead c
         target_bounding_border_box.set_right(target_bounding_border_box.right() + scroll_margin_left + scroll_margin_right);
         target_bounding_border_box.set_bottom(target_bounding_border_box.bottom() + scroll_margin_top + scroll_margin_bottom);
         target_bounding_border_box.set_left(target_bounding_border_box.left() - scroll_margin_left);
-
-        unrounded_size_difference.set_width(unrounded_size_difference.width() + (target_bounding_border_box.width() - target_size_without_margin.width()).to_double());
-        unrounded_size_difference.set_height(unrounded_size_difference.height() + (target_bounding_border_box.height() - target_size_without_margin.height()).to_double());
     }
 
     // 2. Let scrolling box edge A be the beginning edge in the block flow direction of scrolling box, and
@@ -4083,14 +4074,6 @@ static CSSPixelPoint determine_the_scroll_into_view_position(Layout::BegunRead c
     // 9. Let scrolling box width be the distance between scrolling box edge C and scrolling box edge D.
     CSSPixels scrolling_box_width = scrolling_box_edge_d - scrolling_box_edge_c;
 
-    auto is_offscreen_and_rounded_to_scrollport_size = [&](bool horizontal, CSSPixels start, CSSPixels end, CSSPixels scrollport_start, CSSPixels scrollport_end) {
-        auto scale = horizontal ? viewport_scale.x() : viewport_scale.y();
-        return scale != 1 && scale != -1
-            && (horizontal ? unrounded_size_difference.width() : unrounded_size_difference.height()) < 0
-            && end - start == scrollport_end - scrollport_start
-            && (end <= scrollport_start || start >= scrollport_end);
-    };
-
     // 10. Let position be the scroll position scrolling box would have by following these steps:
     auto position = [&]() -> CSSPixelPoint {
         // NB: These are distances to scroll along the block flow and inline base directions.
@@ -4112,21 +4095,21 @@ static CSSPixelPoint determine_the_scroll_into_view_position(Layout::BegunRead c
         }
         // 4. Otherwise, block is "nearest":
         else {
+            // INTEROP: CSSOM View §6.1 step 10.4 does not cover equal sizes. Treat ties as smaller,
+            //          as Chrome and Firefox do. For a tie, aligning either edge gives the same position.
             // If element edge A and element edge B are both outside scrolling box edge A and scrolling box edge B
             if (element_edge_a <= scrolling_box_edge_a && element_edge_b >= scrolling_box_edge_b) {
                 // Do nothing.
-            } else if (is_offscreen_and_rounded_to_scrollport_size(block_axis_is_horizontal, element_edge_a, element_edge_b, scrolling_box_edge_a, scrolling_box_edge_b)) {
-                block_delta += element_edge_a - scrolling_box_edge_a;
             }
             // If element edge A is outside scrolling box edge A and element height is less than scrolling box height
             // If element edge B is outside scrolling box edge B and element height is greater than scrolling box height
-            else if ((element_edge_a <= scrolling_box_edge_a && element_height < scrolling_box_height) || (element_edge_b >= scrolling_box_edge_b && element_height > scrolling_box_height)) {
+            else if ((element_edge_a <= scrolling_box_edge_a && element_height <= scrolling_box_height) || (element_edge_b >= scrolling_box_edge_b && element_height > scrolling_box_height)) {
                 // Align element edge A with scrolling box edge A.
                 block_delta += element_edge_a - scrolling_box_edge_a;
             }
             // If element edge A is outside scrolling box edge A and element height is greater than scrolling box height
             // If element edge B is outside scrolling box edge B and element height is less than scrolling box height
-            else if ((element_edge_b >= scrolling_box_edge_b && element_height < scrolling_box_height) || (element_edge_a <= scrolling_box_edge_a && element_height > scrolling_box_height)) {
+            else if ((element_edge_b >= scrolling_box_edge_b && element_height <= scrolling_box_height) || (element_edge_a <= scrolling_box_edge_a && element_height > scrolling_box_height)) {
                 // Align element edge B with scrolling box edge B.
                 block_delta += element_edge_b - scrolling_box_edge_b;
             }
@@ -4150,18 +4133,16 @@ static CSSPixelPoint determine_the_scroll_into_view_position(Layout::BegunRead c
             // If element edge C and element edge D are both outside scrolling box edge C and scrolling box edge D
             if (element_edge_c <= scrolling_box_edge_c && element_edge_d >= scrolling_box_edge_d) {
                 // Do nothing.
-            } else if (is_offscreen_and_rounded_to_scrollport_size(!block_axis_is_horizontal, element_edge_c, element_edge_d, scrolling_box_edge_c, scrolling_box_edge_d)) {
-                inline_delta += element_edge_c - scrolling_box_edge_c;
             }
             // If element edge C is outside scrolling box edge C and element width is less than scrolling box width
             // If element edge D is outside scrolling box edge D and element width is greater than scrolling box width
-            else if ((element_edge_c <= scrolling_box_edge_c && element_width < scrolling_box_width) || (element_edge_d >= scrolling_box_edge_d && element_width > scrolling_box_width)) {
+            else if ((element_edge_c <= scrolling_box_edge_c && element_width <= scrolling_box_width) || (element_edge_d >= scrolling_box_edge_d && element_width > scrolling_box_width)) {
                 // Align element edge C with scrolling box edge C.
                 inline_delta += element_edge_c - scrolling_box_edge_c;
             }
             // If element edge C is outside scrolling box edge C and element width is greater than scrolling box width
             // If element edge D is outside scrolling box edge D and element width is less than scrolling box width
-            else if ((element_edge_d >= scrolling_box_edge_d && element_width < scrolling_box_width) || (element_edge_c <= scrolling_box_edge_c && element_width > scrolling_box_width)) {
+            else if ((element_edge_d >= scrolling_box_edge_d && element_width <= scrolling_box_width) || (element_edge_c <= scrolling_box_edge_c && element_width > scrolling_box_width)) {
                 // Align element edge D with scrolling box edge D.
                 inline_delta += element_edge_d - scrolling_box_edge_d;
             }
@@ -5061,7 +5042,7 @@ void Element::replace_installed_style(Layout::BegunRead const& read, CSS::Instal
     if ((child_style_arrivals_wait() || descendant_style_arrival_pending()) && m_installed_style && !m_installed_style.display_is_none()
         && was_display_none)
         CSS::record_waiting_children_may_be_revealed(*this);
-    // The resources an SVG graphics element's `mask`, `clip-path`, `fill` and `stroke` name are published beside its
+    // The resources named by an SVG graphics element's computed style are published beside its
     // attributes for the layout tree build to resolve, so they follow every record the element takes.
     auto const style_names_svg_resources = is<SVG::SVGGraphicsElement>(*this)
         || (!is<SVG::SVGElement>(*this) && ((held_before && Layout::clip_path_is_url(held_before)) || Layout::clip_path_is_url(m_installed_style) || Layout::has_local_mask_layers(*this, held_before) || Layout::has_local_mask_layers(*this, m_installed_style)));

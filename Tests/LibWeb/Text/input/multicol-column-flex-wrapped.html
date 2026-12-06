@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<script src="include.js"></script>
+<style>
+    #columns { columns: 2; column-gap: 0; column-fill: auto; width: 100px; height: 100px; }
+    #flex { display: flex; flex-flow: column wrap; height: 200px; }
+    #flex > div { flex: none; }
+</style>
+<div id="columns">
+    <div id="flex">
+        <div id="first-line-start" style="height: 150px"></div>
+        <div id="first-line-end" style="height: 50px"></div>
+        <div id="second-line-start" style="height: 60px"></div>
+        <div id="second-line-end" style="height: 140px"></div>
+    </div>
+</div>
+<script>
+    test(() => {
+        const origin = document.getElementById("columns").getBoundingClientRect();
+        for (const box of document.querySelectorAll("#columns [id]")) {
+            const rects = [...box.getClientRects()].map(({ x, y, width, height }) =>
+                `${x - origin.x},${y - origin.y} ${width}x${height}`);
+            println(`${box.id}: ${rects.join(" | ")}`);
+        }
+    });
+</script>

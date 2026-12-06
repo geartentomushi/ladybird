@@ -1,0 +1,11 @@
+separate outset none none none inset inset
+collapse outset solid solid none none none
+collapse outset none none solid none none
+separate outset none none none inset inset
+collapse hidden none none none dashed solid
+outset outset outset outset
+outset hidden outset hidden
+outset outset outset outset
+solid
+none
+inset

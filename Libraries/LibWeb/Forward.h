@@ -1177,6 +1177,7 @@ class URLSearchParams;
 namespace Web::ViewTransition {
 
 class ViewTransition;
+class ViewTransitionTypeSet;
 
 }
 

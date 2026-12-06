@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<style>
+    @font-face {
+        font-family: TestFont;
+        src: url("../wpt-import/fonts/noto/noto-sans-v8-latin-regular.woff");
+    }
+    text { font: 1000px TestFont; }
+</style>
+<svg width="300" height="160">
+    <text id="horizontal">X X</text>
+    <text id="upright" style="writing-mode: vertical-rl; text-orientation: upright">X X</text>
+</svg>
+<script>
+asyncTest(async done => {
+    await document.fonts.ready;
+    const spaceWidth = horizontal.getSubStringLength(1, 1);
+    horizontal.style.wordSpacing = upright.style.wordSpacing = -spaceWidth + "px";
+    println("Horizontal space advance is zero: " + (horizontal.getSubStringLength(1, 1) === 0));
+    const advance = upright.getStartPositionOfChar(2).y - upright.getStartPositionOfChar(1).y;
+    println("Upright space advances by one em minus word-spacing: " + (advance === 1000 - spaceWidth));
+    done();
+});
+</script>

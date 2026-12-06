@@ -770,6 +770,7 @@ set(SOURCES
     UIEvents/UIEvent.cpp
     UIEvents/WheelEvent.cpp
     ViewTransition/ViewTransition.cpp
+    ViewTransition/ViewTransitionTypeSet.cpp
     WebLocks/AbstractOperations.cpp
     WebLocks/LockManager.cpp
     WebLocks/NavigatorLocks.cpp
