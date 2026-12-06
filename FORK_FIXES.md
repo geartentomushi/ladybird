@@ -1012,6 +1012,11 @@ Status tags:
 
 ## Loading, Compatibility & Web APIs
 
+### [PR #250](https://github.com/geartentomushi/ladybird/pull/250) — Expose mutable `ViewTransition.types` (`ViewTransitionTypeSet`) *(Active)*
+- **Issue**: Scripts using View Transitions Level 2 could not read or mutate `transition.types` because `ViewTransitionTypeSet` and `ViewTransition.types` were missing, and calling `document.startViewTransition()` on an idle or detached document could hang without settling.
+- **Why it existed**: `ViewTransition` did not expose a `types` `setlike<DOMString>` object, and `Document::start_view_transition()` neither requested a rendering update for pending transition operations nor skipped transitions on non-fully-active documents.
+- **Fix**: Added the `ViewTransitionTypeSet` WebIDL `setlike<DOMString>` interface with per-wrapper-world cached `JS::Set` synchronization, exposed `[SameObject] readonly attribute ViewTransitionTypeSet types` on `ViewTransition`, and made `Document::start_view_transition()` skip non-fully-active documents and schedule a rendering update for active transitions.
+
 ### [PR #142](https://github.com/geartentomushi/ladybird/pull/142) — Avoid crashing when a nested navigation starts during focus reset *(Active)*
 - **Issue**: Pages where a failing `navigation` intercept handler resets focus and a `blur` listener starts another intercepted navigation crashed `WebContent` on `VERIFY(event == m_ongoing_navigate_event)` (reproduced by WPT `/css/css-navigation/tentative/navigation-source-nested-navigation.html`).
 - **Why it existed**: `Navigation::process_navigate_event_handler_failure` called `event->finish(false)` before clearing `m_ongoing_navigate_event`, and then ran `abort_a_navigate_event`, which unconditionally cleared `m_ongoing_navigate_event`, rejected `m_ongoing_api_method_tracker`, and rejected/cleared `m_transition` — clobbering the newly started nested navigation's state. The success path similarly resolved and cleared `m_transition` without checking whether a nested navigation had replaced it.

@@ -1,0 +1,9 @@
+instanceof: true
+sameObject: true
+initial size: 0
+added: ["slide","forward"] size=2
+has slide: true, has missing: false
+delete forward: true, delete again: false
+deduped: ["slide",".","","123"]
+after finish: ["slide",".","","123","after-finish"]
+after clear: [] size=0

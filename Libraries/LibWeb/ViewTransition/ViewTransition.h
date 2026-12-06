@@ -97,6 +97,8 @@ public:
     GC::Ref<WebIDL::Promise> finished() const { return m_finished_promise; }
     // https://drafts.csswg.org/css-view-transitions-1/#dom-viewtransition-skiptransition
     void skip_transition();
+    // https://drafts.csswg.org/css-view-transitions-2/#dom-viewtransition-types
+    GC::Ref<ViewTransitionTypeSet> types() const { return m_types; }
 
     // https://drafts.csswg.org/css-view-transitions-1/#setup-view-transition
     void setup_view_transition();
@@ -174,6 +176,9 @@ private:
 
     // https://drafts.csswg.org/css-view-transitions-1/#viewtransition-initial-snapshot-containing-block-size
     Optional<CSSPixelSize> m_initial_snapshot_containing_block_size;
+
+    // https://drafts.csswg.org/css-view-transitions-2/#viewtransition-active-types
+    GC::Ref<ViewTransitionTypeSet> m_types;
 };
 
 }

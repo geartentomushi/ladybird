@@ -11953,7 +11953,7 @@ GC::Ptr<ViewTransition::ViewTransition> Document::start_view_transition(GC::Ptr<
 
     // 4. If document’s visibility state is "hidden", then skip transition with an "InvalidStateError" DOMException,
     //    and return transition.
-    if (m_visibility_state == HTML::VisibilityState::Hidden) {
+    if (!is_fully_active() || m_visibility_state == HTML::VisibilityState::Hidden) {
         transition->skip_the_view_transition(WebIDL::InvalidStateError::create("The document's visibility state is \"hidden\""_utf16));
         return transition;
     }
@@ -11965,6 +11965,10 @@ GC::Ptr<ViewTransition::ViewTransition> Document::start_view_transition(GC::Ptr<
 
     // 6. Set document’s active view transition to transition.
     m_active_view_transition = transition;
+
+    // Schedule a rendering update so perform_pending_transition_operations() runs even when the document is otherwise idle.
+    set_rendering_pending(*this, RenderingPendingReason::NeedsRenderingUpdate, 1);
+    page().client().request_frame_for(*this);
 
     // 7. Return transition.
     return transition;

@@ -22,6 +22,7 @@
 #include <LibWeb/Layout/Node.h>
 #include <LibWeb/Painting/BoxViews.h>
 #include <LibWeb/ViewTransition/ViewTransition.h>
+#include <LibWeb/ViewTransition/ViewTransitionTypeSet.h>
 #include <LibWeb/WebIDL/AbstractOperations.h>
 #include <LibWeb/WebIDL/Promise.h>
 
@@ -76,7 +77,7 @@ ViewTransition::ViewTransition(GC::Ref<DOM::Document> document, GC::Ref<WebIDL::
     , m_update_callback_done_promise(update_callback_done_promise)
     , m_finished_promise(finished_promise)
     , m_transition_root_pseudo_element(GC::Heap::the().allocate<DOM::SyntheticPseudoElementTreeNode>(CSS::PseudoElement::ViewTransition))
-
+    , m_types(ViewTransitionTypeSet::create())
 {
 }
 
@@ -93,6 +94,7 @@ void ViewTransition::visit_edges(GC::Cell::Visitor& visitor)
     visitor.visit(m_update_callback_done_promise);
     visitor.visit(m_finished_promise);
     visitor.visit(m_transition_root_pseudo_element);
+    visitor.visit(m_types);
 }
 
 void CapturedElement::visit_edges(Cell::Visitor& visitor)
