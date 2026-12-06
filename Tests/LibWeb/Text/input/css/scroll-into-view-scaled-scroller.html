@@ -6,6 +6,7 @@
     .target { height: 20px; }
     #single, #inner { transform: scale(1.25, 2); }
     #outer { transform: scale(0.8, 0.75); }
+    #nearlyEqual { height: 180px; transform: scaleY(0.99996); transform-origin: top; }
 </style>
 <div id="single" class="scroller">
     <div class="spacer"></div>
@@ -35,5 +36,22 @@
         const targetTop = nestedTarget.getBoundingClientRect().top;
         println(`Target aligned inside both scrollers: ${[inner, outer].every(scroller => Math.abs(scroller.getBoundingClientRect().top - targetTop) <= 1)}`);
         println(`Nested local offsets: ${Math.round(inner.scrollTop)}, ${Math.round(outer.scrollTop)}`);
+
+        outer.scrollTop = inner.scrollTop = 0;
+        inner.style.transform = "scale(1, -1)";
+        inner.style.transformOrigin = "center";
+        nestedTarget.scrollIntoView({ block: "start" });
+        const reflectedTarget = nestedTarget.getBoundingClientRect();
+        println(`Reflected target aligned inside both scrollers: ${Math.abs(reflectedTarget.bottom - inner.getBoundingClientRect().bottom) <= 1 && Math.abs(reflectedTarget.top - outer.getBoundingClientRect().top) <= 1}`);
+        println(`Reflected local offsets: ${Math.round(inner.scrollTop)}, ${Math.round(outer.scrollTop)}`);
+
+        single.scrollTop = 0;
+        single.innerHTML = '<div class="spacer"></div><div id="nearlyEqual">Nearly scrollport-sized target</div><div class="spacer"></div>';
+        const nearlyEqual = document.getElementById("nearlyEqual");
+        const scrollport = single.getBoundingClientRect();
+        const before = nearlyEqual.getBoundingClientRect();
+        println(`Fractional target starts shorter and offscreen: ${before.height < scrollport.height && before.top > scrollport.bottom}`);
+        nearlyEqual.scrollIntoView({ block: "nearest" });
+        println(`Nearest reveals fractional target: ${Math.abs(nearlyEqual.getBoundingClientRect().top - scrollport.top) <= 1}`);
     });
 </script>

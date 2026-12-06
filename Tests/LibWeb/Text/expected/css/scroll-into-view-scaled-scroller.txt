@@ -2,3 +2,7 @@ Focus centers target: true
 Focus local offset: 420
 Target aligned inside both scrollers: true
 Nested local offsets: 500, 500
+Reflected target aligned inside both scrollers: true
+Reflected local offsets: 500, 660
+Fractional target starts shorter and offscreen: true
+Nearest reveals fractional target: true

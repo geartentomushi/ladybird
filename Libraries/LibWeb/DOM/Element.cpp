@@ -4070,6 +4070,13 @@ static CSSPixelPoint determine_the_scroll_into_view_position(Layout::BegunRead c
     // 9. Let scrolling box width be the distance between scrolling box edge C and scrolling box edge D.
     CSSPixels scrolling_box_width = scrolling_box_edge_d - scrolling_box_edge_c;
 
+    auto is_scaled_offscreen_at_scrollport_size = [&](bool horizontal, CSSPixels start, CSSPixels end, CSSPixels scrollport_start, CSSPixels scrollport_end) {
+        auto scale = horizontal ? viewport_scale.x() : viewport_scale.y();
+        return scale != 1 && scale != -1
+            && end - start == scrollport_end - scrollport_start
+            && (end <= scrollport_start || start >= scrollport_end);
+    };
+
     // 10. Let position be the scroll position scrolling box would have by following these steps:
     auto position = [&]() -> CSSPixelPoint {
         // NB: These are distances to scroll along the block flow and inline base directions.
@@ -4094,6 +4101,8 @@ static CSSPixelPoint determine_the_scroll_into_view_position(Layout::BegunRead c
             // If element edge A and element edge B are both outside scrolling box edge A and scrolling box edge B
             if (element_edge_a <= scrolling_box_edge_a && element_edge_b >= scrolling_box_edge_b) {
                 // Do nothing.
+            } else if (is_scaled_offscreen_at_scrollport_size(block_axis_is_horizontal, element_edge_a, element_edge_b, scrolling_box_edge_a, scrolling_box_edge_b)) {
+                block_delta += element_edge_a - scrolling_box_edge_a;
             }
             // If element edge A is outside scrolling box edge A and element height is less than scrolling box height
             // If element edge B is outside scrolling box edge B and element height is greater than scrolling box height
@@ -4127,6 +4136,8 @@ static CSSPixelPoint determine_the_scroll_into_view_position(Layout::BegunRead c
             // If element edge C and element edge D are both outside scrolling box edge C and scrolling box edge D
             if (element_edge_c <= scrolling_box_edge_c && element_edge_d >= scrolling_box_edge_d) {
                 // Do nothing.
+            } else if (is_scaled_offscreen_at_scrollport_size(!block_axis_is_horizontal, element_edge_c, element_edge_d, scrolling_box_edge_c, scrolling_box_edge_d)) {
+                inline_delta += element_edge_c - scrolling_box_edge_c;
             }
             // If element edge C is outside scrolling box edge C and element width is less than scrolling box width
             // If element edge D is outside scrolling box edge D and element width is greater than scrolling box width
