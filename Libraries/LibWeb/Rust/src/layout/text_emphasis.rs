@@ -16,6 +16,8 @@ use libgfx_rust::font::{FontHandle, emoji_presentation_for_code_point};
 use libgfx_rust::text_layout::{ShapedText, TextType, shape_text};
 
 pub(crate) const SCALE: f32 = 0.5;
+// Each placement records its own glyphs, so bound the size of an author-supplied mark.
+const MAX_MARK_CODE_UNITS: usize = 256;
 
 pub(crate) struct Mark<'a> {
     pub text: &'a [u16],
@@ -38,8 +40,7 @@ impl<'a> Mark<'a> {
         let text = match value {
             StyleValueData::String { string, .. } => {
                 let text = string.units();
-                let end = super::text_chunker::GraphemeSegmenter::new(text).next_boundary(0, false)?;
-                &text[..end]
+                first_mark_grapheme(text)?
             }
             value => {
                 let (open, shape) = match value {
