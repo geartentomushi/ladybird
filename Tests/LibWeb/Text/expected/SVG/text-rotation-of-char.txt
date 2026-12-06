@@ -2,6 +2,8 @@ nested rotate lists: 5 -30 -30 20 20; span: -30 -30
 after mutations: 25 10 15 20 20; span: 10 15
 surrogate pair: 45 45 60
 rtl cluster: 10 10 30
+distinct ligature angles: 30 60; separate cells: true
+identical ligature angles: 30 30; shared cell: true
 text along a corner: 0 105; span: 105
 ordinary at -1: IndexSizeError
 ordinary at 5: IndexSizeError

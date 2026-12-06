@@ -9,19 +9,25 @@
         font-family: Naskh;
         src: url("../../../Ref/input/wpt-import/fonts/noto/NotoNaskhArabic-regular.woff2");
     }
+    @font-face {
+        font-family: MPlus;
+        src: url("../wpt-import/fonts/mplus-1p-regular.woff");
+    }
     svg { font: 20px Ahem; }
 </style>
 <svg width="400" height="200">
     <text id="ordinary" rotate="5 10 15 20">  A<tspan rotate="-30">BC</tspan>DE</text>
     <text id="pair" rotate="45 60">&#x1F600;A</text>
     <text id="rtl" style="font-family: Naskh" direction="rtl" rotate="10 20 30">ب&#x064E;ت</text>
+    <text id="ligature" style="font-family: MPlus" rotate="30 60">fi</text>
+    <text id="same-angle" style="font-family: MPlus" rotate="30">fi</text>
     <path id="corner" d="M0 80 H20 V180"/>
     <text id="on-path" rotate="0 15"><textPath href="#corner" startOffset="5">A<tspan>B</tspan></textPath></text>
     <text id="hidden" display="none">A</text>
 </svg>
 <script>
     asyncTest(async done => {
-        await Promise.all([document.fonts.load("20px Ahem"), document.fonts.load("20px Naskh")]);
+        await Promise.all(["Ahem", "Naskh", "MPlus"].map(font => document.fonts.load("20px " + font)));
         const ordinary = document.getElementById("ordinary");
         const span = ordinary.querySelector("tspan");
         const pair = document.getElementById("pair");
@@ -35,6 +41,10 @@
         println(`after mutations: ${rotations(ordinary)}; span: ${rotations(span)}`);
         println(`surrogate pair: ${rotations(pair)}`);
         println(`rtl cluster: ${rotations(rtl)}`);
+        const ligature = document.getElementById("ligature");
+        const sameAngle = document.getElementById("same-angle");
+        println(`distinct ligature angles: ${rotations(ligature)}; separate cells: ${ligature.getStartPositionOfChar(0).x !== ligature.getStartPositionOfChar(1).x}`);
+        println(`identical ligature angles: ${rotations(sameAngle)}; shared cell: ${sameAngle.getStartPositionOfChar(0).x === sameAngle.getStartPositionOfChar(1).x}`);
         println(`text along a corner: ${rotations(onPath)}; span: ${rotations(onPath.querySelector("tspan"))}`);
         for (const [element, index] of [[ordinary, -1], [ordinary, 5], [document.getElementById("hidden"), 0]]) {
             try {
