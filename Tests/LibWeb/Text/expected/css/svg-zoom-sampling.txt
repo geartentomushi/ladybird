@@ -13,6 +13,11 @@ stroke-width keyframes: 6px, 10px
 rem stroke-width samples: 6px, 8px, 10px
 rem stroke-width keyframes: 6px, 10px
 rem stroke-width committed: 8px
+rem stroke-width before transition: 6px
+rem-implicit samples: 6px, 8px, 10px
+rem-implicit keyframes: 6px, 10px
+rem-transition samples: 6px, 8px, 10px
+rem-transition keyframes: 6px, 10px
 outer SVG at 0ms: 6px, 12px
 outer SVG at 500ms: 8px, 16px
 outer SVG at 1000ms: 10px, 20px

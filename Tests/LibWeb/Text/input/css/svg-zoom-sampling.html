@@ -14,6 +14,12 @@
         from { stroke-width: .6rem; }
         to { stroke-width: 1rem; }
     }
+    #rem-implicit, #rem-transition { stroke-width: .6rem; }
+    #rem-implicit { animation: rem-implicit 1s linear both paused; }
+    #rem-transition { transition: stroke-width 1s linear; }
+    @keyframes rem-implicit {
+        to { stroke-width: 1rem; }
+    }
     #outer { zoom: 1; animation: outer-box 1s linear both paused; }
     @keyframes outer-box {
         from { margin-top: 6px; padding-left: 12px; }
@@ -26,6 +32,8 @@
 </svg>
 <svg style="zoom: 1">
     <rect id="rem-stroke" width="10" height="10"></rect>
+    <rect id="rem-implicit" width="10" height="10"></rect>
+    <rect id="rem-transition" width="10" height="10"></rect>
 </svg>
 <svg id="outer" width="100" height="100"></svg>
 <script>
@@ -64,6 +72,21 @@
         animation.currentTime = 500;
         animation.commitStyles();
         println(`rem stroke-width committed: ${target.style.strokeWidth}`);
+
+        const remTransition = document.getElementById("rem-transition");
+        println(`rem stroke-width before transition: ${getComputedStyle(remTransition).strokeWidth}`);
+        remTransition.style.strokeWidth = "1rem";
+        getComputedStyle(remTransition).strokeWidth;
+        for (const target of [document.getElementById("rem-implicit"), remTransition]) {
+            const animation = target.getAnimations()[0];
+            animation.pause();
+            const samples = [0, 500, 1000].map(time => {
+                animation.currentTime = time;
+                return getComputedStyle(target).strokeWidth;
+            });
+            println(`${target.id} samples: ${samples.join(", ")}`);
+            println(`${target.id} keyframes: ${animation.effect.getKeyframes().map(frame => frame.strokeWidth).join(", ")}`);
+        }
 
         const outer = document.getElementById("outer");
         const boxAnimation = outer.getAnimations()[0];

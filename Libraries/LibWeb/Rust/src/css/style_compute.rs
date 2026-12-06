@@ -3752,9 +3752,9 @@ pub(crate) unsafe fn drive_property_computation(
                     | prop::PADDING_BOTTOM
                     | prop::PADDING_LEFT
             );
-        let is_svg_stroke_animation = animation_svg_box.is_some() && inherited_property_id == prop::STROKE_WIDTH;
+        let is_svg_stroke_width = inherited_property_id == prop::STROKE_WIDTH;
         let root_font_scale =
-            if !root_font_is_unzoomed && !zoom.applies_to_lengths && (is_boxless_spacing || is_svg_stroke_animation) {
+            if !root_font_is_unzoomed && !zoom.applies_to_lengths && (is_boxless_spacing || is_svg_stroke_width) {
                 zoom.root_effective_zoom.recip()
             } else {
                 1.0

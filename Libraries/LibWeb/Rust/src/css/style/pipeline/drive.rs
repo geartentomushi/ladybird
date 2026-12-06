@@ -612,10 +612,7 @@ impl RetainedState {
             default_font_size_raw: medium_font_size_raw,
             root_effective_zoom: inputs.root_effective_zoom,
         };
-        let root_font_is_unzoomed = inputs.root_effective_zoom != 1.0
-            && environment.box_type_input.is_svg_element
-            && !environment.box_type_input.has_svg_css_box
-            && inputs.has_svg_document_element;
+        let root_font_is_unzoomed = inputs.has_svg_document_element;
         // The root metrics a phase resolves against: the document's, except for the document
         // element itself, whose font phase reads the initial font and whose line-height phase
         // reads its own font; its remaining phase reads the document's metrics as they stand,
