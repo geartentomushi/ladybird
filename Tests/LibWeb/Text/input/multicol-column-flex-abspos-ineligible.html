@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<script src="include.js"></script>
+<style>
+    body { margin: 0; }
+    .columns { columns: 5; column-gap: 0; column-fill: auto; width: 250px; height: 100px; }
+    #flex { display: flex; flex-direction: column; position: relative; height: 250px; }
+    #positioned { position: absolute; top: 0; width: 50px; height: 50%; overflow: hidden; }
+</style>
+<div class="columns">
+    <div id="flex">
+        <div style="height: 100px"></div>
+        <div style="height: 150px"></div>
+        <div id="positioned"></div>
+    </div>
+</div>
+<script>
+    test(() => {
+        println(`Flex fragments: ${document.getElementById("flex").getClientRects().length}`);
+        println(`Positioned height: ${document.getElementById("positioned").getBoundingClientRect().height}`);
+    });
+</script>

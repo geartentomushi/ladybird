@@ -344,6 +344,7 @@ pub(crate) struct FragmentainerSpace {
     pub(crate) keeps_box_layouts: bool,
     pub(crate) early_break_before: Option<Node>,
     pub(crate) allows_early_break_requests: bool,
+    pub(super) supports_column_abspos: bool,
     pub(crate) column_abspos: Option<RefCell<ColumnAbspos>>,
     pub(super) flow_root_overflow: Vec<FlowRootOverflow>,
 }
@@ -375,6 +376,7 @@ impl FragmentainerSpace {
             keeps_box_layouts: false,
             early_break_before: None,
             allows_early_break_requests: false,
+            supports_column_abspos: self.supports_column_abspos,
             column_abspos: self.column_abspos.is_some().then(Default::default),
             flow_root_overflow: Vec::new(),
         }

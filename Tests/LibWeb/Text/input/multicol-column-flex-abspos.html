@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<script src="include.js"></script>
+<style>
+    body { margin: 0; }
+    .columns { columns: 5; column-gap: 0; column-fill: auto; width: 100px; height: 100px; }
+    .flex { display: flex; flex-direction: column; position: relative; }
+</style>
+<div class="columns">
+    <div class="flex" id="flex">
+        <div id="first" style="height: 100px"></div>
+        <div id="second" style="height: 150px"></div>
+        <div id="positioned" style="position: absolute; top: 150px; width: 20px; height: 150px"></div>
+    </div>
+</div>
+<script>
+    test(() => {
+        for (const box of document.querySelectorAll(".flex, .flex > div")) {
+            const rects = [...box.getClientRects()].map(({ x, y, width, height }) => `${x},${y} ${width}x${height}`);
+            println(`${box.id}: ${rects.join(" | ")}`);
+        }
+    });
+</script>

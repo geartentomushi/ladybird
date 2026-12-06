@@ -165,7 +165,7 @@ pub(super) struct ColumnAbsposEligibility {
 }
 
 impl ColumnAbsposEligibility {
-    fn allows(&self, node: Node) -> bool {
+    pub(super) fn allows(&self, node: Node) -> bool {
         self.chain_of.get(&node).is_some_and(|chain| {
             !self.blocked_chains.contains(chain)
                 && !(self.chains_with_descendants.contains(chain) && self.chains_with_anchors.contains(chain))
@@ -1023,6 +1023,7 @@ impl<'pass> AbsposEngine<'pass> {
                     keeps_box_layouts: false,
                     early_break_before,
                     allows_early_break_requests: attempts < 16,
+                    supports_column_abspos: false,
                     column_abspos: None,
                     flow_root_overflow: Vec::new(),
                 };
