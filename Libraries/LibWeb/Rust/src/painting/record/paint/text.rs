@@ -1653,13 +1653,13 @@ mod tests {
 
     #[test]
     fn cached_grapheme_boundaries_preserve_context_at_span_edges() {
-        let text: Vec<u16> = "a\u{301}b🇦🇧🇨🇩".encode_utf16().collect();
+        let text: Vec<u16> = "a\r\nb\r\nc".encode_utf16().collect();
         let content = EmphasisGraphemeBoundaries::new(&text);
-        assert_eq!(content.next_grapheme_boundary(1, true), Some(2));
-        assert_eq!(content.next_grapheme_boundary(4, true), Some(7));
-        assert_eq!(content.next_grapheme_boundary(7, true), Some(7));
-        assert_eq!(content.next_grapheme_boundary(7, false), Some(11));
-        assert_eq!(content.next_grapheme_boundary(11, false), None);
+        assert_eq!(content.next_grapheme_boundary(1, true), Some(1));
+        assert_eq!(content.next_grapheme_boundary(2, true), Some(3));
+        assert_eq!(content.next_grapheme_boundary(3, false), Some(4));
+        assert_eq!(content.next_grapheme_boundary(5, true), Some(6));
+        assert_eq!(content.next_grapheme_boundary(7, false), None);
     }
 
     #[test]
