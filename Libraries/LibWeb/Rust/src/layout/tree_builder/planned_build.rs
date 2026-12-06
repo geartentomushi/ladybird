@@ -345,6 +345,17 @@ fn commit_row_one_by_one(
                 }
             }
         }
+        OneByOneRowSource::RubyAnnotationLevelFragment(source, element) => {
+            let source = resolve_style_parent(source);
+            let record = host.arena().node_style_record(source);
+            let taken = host.arena_mut().allocate_preallocated_row(slot);
+            assert_eq!(host.arena_mut().allocate_unbound(), slot);
+            host.arena_mut()
+                .stamp_dom_row(slot, NodeKind::BlockContainer, Some(element));
+            host.arena_mut().stamp_published_style(slot, record);
+            host.arena_mut().note_rows_share_dom_node(source, slot);
+            host.arena_mut().give_back_planned_row(slot, taken, !derived_on_commit);
+        }
         OneByOneRowSource::Text(text) => {
             stamped_by_builder = false;
             if row.facts & box_fact::PARENT_HOLDS_HIGHLIGHT_STYLE != 0

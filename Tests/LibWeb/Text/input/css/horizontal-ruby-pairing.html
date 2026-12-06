@@ -4,6 +4,8 @@
     div { font: 24px/2 monospace; }
     rt { font: 12px/1 monospace; }
     #justified { width: 260px; text-align-last: justify; }
+    .narrow { width: 70px; font-size: 20px; }
+    #narrow-nowrap { white-space: nowrap; }
 </style>
 <div><ruby><rb>AAAA</rb><rb>BB</rb><rt>a</rt><rt>b</rt></ruby></div>
 <div><ruby>
@@ -24,6 +26,8 @@
 <div><ruby dir="ltr"><rb>AAAA</rb><rb>BB</rb><rtc id="rtl-level" dir="rtl"><rt>a</rt><rt>bbbbbbbb</rt></rtc></ruby></div>
 <div><ruby dir="rtl"><rb>AAAA</rb><rb>BB</rb><rtc id="ltr-level" dir="ltr"><rt>a</rt><rt>bbbbbbbb</rt></rtc></ruby></div>
 <div id="justified"><ruby><rb>AAAA</rb><rb>BB</rb><rtc><rt>a</rt><rt>bbbbbbbb</rt></rtc></ruby></div>
+<div class="narrow" id="narrow"><ruby><rb>AAAA</rb> <rb>BBBB</rb> <rtc><rt>aa</rt><rt>bb</rt></rtc></ruby></div>
+<div class="narrow" id="narrow-nowrap"><ruby><rb>AAAA</rb> <rb>BBBB</rb> <rtc><rt>aa</rt><rt>bb</rt></rtc></ruby></div>
 <script>
     test(() => {
         const center = rect => (rect.left + rect.right) / 2;
@@ -62,5 +66,18 @@
             justified.getBoundingClientRect().width) < 1}`);
         println(`Justification preserves pairing: ${justifiedBases.every((base, index) =>
             Math.abs(center(base.getBoundingClientRect()) - center(justifiedReadings[index].getBoundingClientRect())) < 1)}`);
+        for (const id of ["narrow", "narrow-nowrap"]) {
+            const ruby = document.getElementById(id).querySelector("ruby");
+            const bases = Array.from(ruby.querySelectorAll("rb"), node => node.getBoundingClientRect());
+            const readings = Array.from(ruby.querySelectorAll("rt"), node => node.getBoundingClientRect());
+            const wraps = id === "narrow";
+            println(`Bases wrap only when allowed: ${(bases[1].top > bases[0].top) === wraps}`);
+            println(`Readings wrap with their bases: ${(readings[1].top > readings[0].top) === wraps &&
+                bases.every((base, index) => Math.abs(center(base) - center(readings[index])) < 1)}`);
+            const level = ruby.querySelector("rtc").getBoundingClientRect();
+            println(`The annotation container covers both readings: ${readings.every(reading =>
+                level.top <= reading.top && level.bottom >= reading.bottom &&
+                level.left <= reading.left && level.right >= reading.right)}`);
+        }
     });
 </script>

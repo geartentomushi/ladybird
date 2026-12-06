@@ -759,6 +759,16 @@ pub(crate) fn apply_to_fragments(
         if !supports_ruby_justification || fragment.is_fully_truncated {
             return None;
         }
+        if fragment.is_atomic_inline {
+            let node = fragment.layout_node;
+            let facts = context.facts(node);
+            if node_facts::node_is_ruby_column(facts.data(), facts.computed_values_view_if_styled())
+                && ruby_formatting_context::base_wrappers(context.pass, node).count() == 1
+                && ruby_formatting_context::has_paired_annotation_level(context.pass, node)
+            {
+                return Some((context.pass.parent(node), node));
+            }
+        }
         let mut node = fragment.style_source;
         while !node.is_invalid() && node != context.containing_block {
             let parent = context.pass.parent(node);
@@ -856,8 +866,12 @@ pub(crate) fn apply_to_fragments(
             let diff = fragment.justify_spaces(&mut space_sizes, || {
                 context.style(style_source).letter_spacing().to_double() as f32
             });
-            let ruby_extra =
+            let mut ruby_extra =
                 (0..ruby_spaces).fold(CssPixels::default(), |extra, _| extra + space_sizes.next().unwrap());
+            let mut bare_extra = bare_extra.get(&index).copied().unwrap_or_default();
+            if fragment.is_atomic_inline {
+                ruby_extra += std::mem::take(&mut bare_extra);
+            }
             if ruby_extra > CssPixels::default() {
                 let node = fragment.layout_node;
                 let cells = context.hold_atomic_inline(node);
@@ -867,7 +881,6 @@ pub(crate) fn apply_to_fragments(
                 fragment.box_cells = Some(cells);
                 fragment.inline_length += ruby_extra;
             }
-            let bare_extra = bare_extra.get(&index).copied().unwrap_or_default();
             fragment.inline_length += bare_extra;
             let diff = diff + ruby_extra + bare_extra;
             if diff == CssPixels::default() {

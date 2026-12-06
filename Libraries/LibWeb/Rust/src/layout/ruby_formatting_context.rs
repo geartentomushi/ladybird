@@ -150,6 +150,13 @@ pub(super) fn base_wrappers(
         .take_while(move |&wrapper| !is_annotation_wrapper(&pass, wrapper))
 }
 
+pub(super) fn has_paired_annotation_level(pass: super::LayoutPass<'_>, column: Node) -> bool {
+    pass.children(column).any(|child| {
+        let facts = NodeFacts::new(&pass, child);
+        is_paired_annotation_level(facts.data(), facts.computed_values_view_if_styled())
+    })
+}
+
 pub(super) fn column_share(excess: CssPixels, index: usize, count: usize) -> CssPixels {
     let boundary = |i| i64::from(excess.raw_value()) * i as i64 / count as i64;
     CssPixels::from_raw((boundary(index + 1) - boundary(index)) as i32)

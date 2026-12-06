@@ -383,6 +383,46 @@ impl PlanTree {
                     });
                     self.wrap_ruby_annotation_range(column, start, end);
                 }
+            } else if annotations.iter().all(|&(level, _)| {
+                self.ruby_internal_display(level) == Some(display_internal::RUBY_TEXT_CONTAINER)
+                    && self.node(level).kind() == NodeKind::BlockContainer
+                    && !self.node(level).has_flag(NodeFlag::ChildrenAreInline)
+                    && !self.node(level).first_child().is_invalid()
+                    && self.style_node(level).is_some()
+            }) {
+                let mut columns = Vec::new();
+                for end in bases.into_iter().skip(1).chain(std::iter::once(child)) {
+                    let column = self.ruby_column(ruby, first_base);
+                    self.wrap_ruby_base_range(column, first_base, end);
+                    first_base = end;
+                    columns.push(column);
+                }
+                for (level, end) in annotations {
+                    let whitespace = self.node(level).next_sibling();
+                    let mut unit = self.node(level).first_child();
+                    let mut index = 0;
+                    while !unit.is_invalid() {
+                        let next = self.node(unit).next_sibling();
+                        if index == columns.len() {
+                            let column = self.ruby_column(ruby, level);
+                            self.wrap_ruby_base_range(column, level, level);
+                            columns.push(column);
+                        }
+                        let fragment = if index == 0 {
+                            self.move_child(level, columns[index]);
+                            level
+                        } else {
+                            let fragment = self.ruby_annotation_level_fragment(level, columns[index]);
+                            self.move_child(unit, fragment);
+                            fragment
+                        };
+                        if next.is_invalid() && whitespace != end {
+                            self.wrap_ruby_range(self.node(fragment).last_child(), whitespace, end);
+                        }
+                        unit = next;
+                        index += 1;
+                    }
+                }
             } else {
                 let column = self.ruby_column(ruby, first_base);
                 for end in bases.into_iter().skip(1).chain(std::iter::once(child)) {
@@ -420,6 +460,30 @@ impl PlanTree {
             FfiDisplay::outside_and_inside(display_outside::INLINE, display_inside::RUBY, false),
             AnonymousStyleKind::RubyColumn,
         )
+    }
+
+    fn ruby_annotation_level_fragment(&mut self, source: NodeSlotId, column: NodeSlotId) -> NodeSlotId {
+        let element = self
+            .style_node(source)
+            .expect("a split annotation level has an element");
+        let mut row = PlanNode::new(
+            NodeKind::BlockContainer,
+            self.node(source).flags(),
+            super::box_facts_of_display(FfiDisplay::internal(display_internal::RUBY_TEXT_CONTAINER))
+                | box_fact::HAS_STYLE,
+        );
+        row.style = self.node(source).row.style.get();
+        let slot = self.push(row);
+        self.attach(column, slot, NodeSlotId::INVALID);
+        if !self.node(slot).has_fact(box_fact::DERIVED_ON_COMMIT) {
+            self.derive_subtree_on_commit(slot);
+        }
+        self.rows_committed_one_by_one.push(RowCommittedOneByOne {
+            slot,
+            facts: self.node(slot).facts(),
+            source: OneByOneRowSource::RubyAnnotationLevelFragment(source, element),
+        });
+        slot
     }
 
     fn wrap_ruby_base_range(&mut self, column: NodeSlotId, start: NodeSlotId, end: NodeSlotId) {

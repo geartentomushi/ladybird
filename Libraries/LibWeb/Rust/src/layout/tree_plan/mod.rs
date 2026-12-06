@@ -137,6 +137,7 @@ pub(crate) enum OneByOneRowSource {
         record: u64,
         style_facts: u32,
     },
+    RubyAnnotationLevelFragment(NodeSlotId, StyleNodeID),
     /// The box of a text node.
     Text(StyleNodeID),
     /// The box of a pseudo-element of an element, which the walk decided as `decision`.
@@ -147,10 +148,15 @@ pub(crate) enum OneByOneRowSource {
     },
     /// The anonymous inline box a text node under a `display: contents` element renders in, which takes its style from
     /// `record`.
-    DisplayContentsTextWrapper { text: StyleNodeID, record: u64 },
+    DisplayContentsTextWrapper {
+        text: StyleNodeID,
+        record: u64,
+    },
     /// An anonymous block container, which takes its style from `style_parent`, the box it was made below: a wrapper
     /// a button's or a fieldset's contents go into later keeps the style it would have had there.
-    AnonymousWrapper { style_parent: NodeSlotId },
+    AnonymousWrapper {
+        style_parent: NodeSlotId,
+    },
     /// An anonymous box a button's or a fieldset's layout asks for around its contents, which takes its style from
     /// `style_parent`, the box of the button or the fieldset, as `style_kind` says.
     ContentsWrapper {
@@ -165,7 +171,9 @@ pub(crate) enum OneByOneRowSource {
     },
     /// The table wrapper box of `table`, which takes the table's outer properties: the commit gives the table's box
     /// what is left of its style.
-    TableWrapper { table: NodeSlotId },
+    TableWrapper {
+        table: NodeSlotId,
+    },
     /// An image the generated content of the pseudo-element of kind `generated_for` of `generator` shows, as an inline
     /// box that takes its style from `style_box`, the pseudo-element's box or the list marker it nests.
     GeneratedImage {
@@ -175,7 +183,10 @@ pub(crate) enum OneByOneRowSource {
         image: GeneratedImage,
     },
     /// The list marker the list-item pseudo-element of kind `generated_for` of `generator` nests.
-    NestedListMarker { generator: StyleNodeID, generated_for: u8 },
+    NestedListMarker {
+        generator: StyleNodeID,
+        generated_for: u8,
+    },
 }
 
 /// Which image a row of generated content shows, see [`OneByOneRowSource::GeneratedImage`].
