@@ -397,30 +397,41 @@ impl PlanTree {
                     first_base = end;
                     columns.push(column);
                 }
+                for (level, _) in &annotations {
+                    let count = std::iter::successors(Some(self.node(*level).first_child()), |&unit| {
+                        let next = self.node(unit).next_sibling();
+                        (!next.is_invalid()).then_some(next)
+                    })
+                    .count();
+                    while columns.len() < count {
+                        let column = self.ruby_column(ruby, child);
+                        self.wrap_ruby_base_range(column, child, child);
+                        columns.push(column);
+                    }
+                }
                 for (level, end) in annotations {
                     let whitespace = self.node(level).next_sibling();
                     let mut unit = self.node(level).first_child();
-                    let mut index = 0;
-                    while !unit.is_invalid() {
-                        let next = self.node(unit).next_sibling();
-                        if index == columns.len() {
-                            let column = self.ruby_column(ruby, level);
-                            self.wrap_ruby_base_range(column, level, level);
-                            columns.push(column);
-                        }
+                    for (index, &column) in columns.iter().enumerate() {
+                        let next = if unit.is_invalid() {
+                            unit
+                        } else {
+                            self.node(unit).next_sibling()
+                        };
                         let fragment = if index == 0 {
-                            self.move_child(level, columns[index]);
+                            self.move_child(level, column);
                             level
                         } else {
-                            let fragment = self.ruby_annotation_level_fragment(level, columns[index]);
-                            self.move_child(unit, fragment);
+                            let fragment = self.ruby_annotation_level_fragment(level, column);
+                            if !unit.is_invalid() {
+                                self.move_child(unit, fragment);
+                            }
                             fragment
                         };
-                        if next.is_invalid() && whitespace != end {
+                        if !unit.is_invalid() && next.is_invalid() && whitespace != end {
                             self.wrap_ruby_range(self.node(fragment).last_child(), whitespace, end);
                         }
                         unit = next;
-                        index += 1;
                     }
                 }
             } else {

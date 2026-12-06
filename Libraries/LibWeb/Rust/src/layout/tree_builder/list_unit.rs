@@ -61,11 +61,14 @@ pub(super) fn update_child_list(
             .install_published_style_in_kept_box(host_calls, element, root);
     }
     let reasons = host.arena().layout_tree_update_reuse_reasons(element);
+    let rebuild_ruby_columns = host.arena().style_view(root).is_some_and(|style| {
+        style.display().is_ruby_inside() && style.writing_mode() == crate::css::css_enums::writing_mode::HORIZONTAL_TB
+    });
     let mut unit = UnitPlanning {
         keeps_pseudo_element_boxes: reasons
             & (layout_tree_update_reuse_reason::PSEUDO_ELEMENT_CHANGE | layout_tree_update_reuse_reason::RESTYLE)
             == 0,
-        fresh_from_entry: u32::MAX,
+        fresh_from_entry: if rebuild_ruby_columns { 0 } else { u32::MAX },
         verifies_kept_boxes: cfg!(debug_assertions) || kept_box_verification_is_enabled(),
         window: bounded_window(host, root, element, reasons, &place.marked_children),
     };

@@ -39,7 +39,6 @@ fn is_annotation_wrapper(pass: &super::LayoutPass<'_>, wrapper: Node) -> bool {
 pub(super) fn is_paired_annotation_level(data: &NodeData, style: Option<ComputedValuesView<'_>>) -> bool {
     data.kind.get() == NodeKind::BlockContainer
         && !super::node_facts::has_flag(data, NodeFlag::ChildrenAreInline)
-        && !data.first_child.get().is_invalid()
         && style.is_some_and(|style| {
             let display = style.display();
             display.is_internal_ruby() && display.internal == display_internal::RUBY_TEXT_CONTAINER
@@ -290,6 +289,9 @@ impl<'pass> FormattingContextAlgorithm<'pass> for RubyColumnFormattingContext {
                 _ => false,
             };
             previous_under = Some(under);
+            if layout.is_none() && run.pass.first_child(wrapper).is_invalid() {
+                continue;
+            }
             let layout = layout.unwrap_or_else(|| {
                 lay_out_child(
                     run,

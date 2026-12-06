@@ -74,7 +74,12 @@
             println(`Bases wrap only when allowed: ${(bases[1].top > bases[0].top) === wraps}`);
             println(`Readings wrap with their bases: ${(readings[1].top > readings[0].top) === wraps &&
                 bases.every((base, index) => Math.abs(center(base) - center(readings[index])) < 1)}`);
-            const level = ruby.querySelector("rtc").getBoundingClientRect();
+            const annotation = ruby.querySelector("rtc");
+            const fragments = [...annotation.getClientRects()];
+            println(`Annotation fragments follow reading order: ${fragments.length === readings.length &&
+                fragments.every((fragment, index) => Math.abs(center(fragment) - center(readings[index])) < 1 &&
+                    fragment.top <= readings[index].top && fragment.bottom >= readings[index].bottom)}`);
+            const level = annotation.getBoundingClientRect();
             println(`The annotation container covers both readings: ${readings.every(reading =>
                 level.top <= reading.top && level.bottom >= reading.bottom &&
                 level.left <= reading.left && level.right >= reading.right)}`);

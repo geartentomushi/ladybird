@@ -17,7 +17,9 @@ Justification expands the paired tracks: true
 Justification preserves pairing: true
 Bases wrap only when allowed: true
 Readings wrap with their bases: true
+Annotation fragments follow reading order: true
 The annotation container covers both readings: true
 Bases wrap only when allowed: true
 Readings wrap with their bases: true
+Annotation fragments follow reading order: true
 The annotation container covers both readings: true
