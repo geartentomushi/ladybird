@@ -289,7 +289,14 @@ impl<'pass> FormattingContextAlgorithm<'pass> for RubyColumnFormattingContext {
                 _ => false,
             };
             previous_under = Some(under);
-            if layout.is_none() && run.pass.first_child(wrapper).is_invalid() {
+            if layout.is_none()
+                && run.pass.first_child(wrapper).is_invalid()
+                && run
+                    .pass
+                    .arena()
+                    .dom_node_style_node(wrapper)
+                    .is_some_and(|element| run.pass.arena().bound_row(element) != wrapper)
+            {
                 continue;
             }
             let layout = layout.unwrap_or_else(|| {

@@ -1,0 +1,9 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<div><ruby><rb>base</rb><rtc id="empty"></rtc></ruby></div>
+<script>
+    test(() => {
+        const rects = document.getElementById("empty").getClientRects();
+        println(`An empty annotation level has one box: ${rects.length === 1}`);
+    });
+</script>
