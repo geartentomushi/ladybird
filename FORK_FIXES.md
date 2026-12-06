@@ -169,7 +169,7 @@ Status tags:
 
 ## Layout & Rendering
 
-### Paint collapsed table borders on the correct axes in vertical writing modes *(Active; PR pending)*
+### [PR #252](https://github.com/geartentomushi/ladybird/pull/252) — Paint collapsed table borders on the correct axes in vertical writing modes *(Active)*
 - **Issue**: In vertical tables, collapsed borders could run along the wrong cell edges or outside the table.
 - **Why it existed**: Layout resolved the borders in the table's writing mode, but painting treated the resulting grid as horizontal.
 - **Fix**: Convert the border grid and its offsets to physical coordinates before painting.
