@@ -31,6 +31,15 @@ static Gfx::AffineTransform glyph_cell_rotation(Layout::RustFFI::FfiSvgTextChara
     return transform;
 }
 
+static Gfx::AffineTransform glyph_cell_path_transform(Layout::RustFFI::FfiSvgTextCharacterCell const& cell)
+{
+    Gfx::AffineTransform transform;
+    transform.translate(cell.path_position_x, cell.path_position_y);
+    transform.rotate_radians(AK::to_radians(cell.path_rotation));
+    transform.translate(-cell.x, -cell.alignment_point_y);
+    return transform;
+}
+
 SVGTextContentElement::SVGTextContentElement(DOM::RustMadePrefix prefix)
     : SVGGraphicsElement(prefix)
 {
@@ -160,10 +169,11 @@ WebIDL::ExceptionOr<GC::Ref<Geometry::DOMPoint>> SVGTextContentElement::get_star
 
     // 3. Let p be the alignment point of the typographic character that correspond to the character at index charnum,
     //    in the coordinate system of the current element.
-    // FIXME: The glyph cells of text on a path are measured before the glyphs are laid along the path, so the point
-    //        isn't on the path.
     // 4. Return a newly created, detached SVGPoint object representing the point p.
-    return Geometry::DOMPoint::create(cluster.alignment_point_x, cluster.alignment_point_y);
+    Gfx::FloatPoint position { cluster.alignment_point_x, cluster.alignment_point_y };
+    if (cluster.has_path_position)
+        position = glyph_cell_path_transform(cluster).map(position);
+    return Geometry::DOMPoint::create(position.x(), position.y());
 }
 
 // https://svgwg.org/svg2-draft/text.html#__svg__SVGTextContentElement__getEndPositionOfChar
@@ -192,7 +202,10 @@ WebIDL::ExceptionOr<GC::Ref<Geometry::DOMPoint>> SVGTextContentElement::get_end_
         rotation.rotate_radians(AK::to_radians(cluster.advance_rotation));
         advance = rotation.map(advance);
     }
-    return Geometry::DOMPoint::create(cluster.alignment_point_x + advance.x(), cluster.alignment_point_y + advance.y());
+    Gfx::FloatPoint position { cluster.alignment_point_x + advance.x(), cluster.alignment_point_y + advance.y() };
+    if (cluster.has_path_position)
+        position = glyph_cell_path_transform(cluster).map(position);
+    return Geometry::DOMPoint::create(position.x(), position.y());
 }
 
 // https://svgwg.org/svg2-draft/text.html#__svg__SVGTextContentElement__getExtentOfChar
@@ -215,11 +228,13 @@ WebIDL::ExceptionOr<GC::Ref<Geometry::DOMRect>> SVGTextContentElement::get_exten
     //    cell for cluster.
     // 4. Let rect be the rectangle that forms the tightest bounding box around quad in the current element's
     //    coordinate system.
-    // FIXME: The glyph cells of text on a path are measured before the glyphs are laid along the path, so they are
-    //        neither moved onto it nor rotated along it.
     Gfx::FloatRect rect { cluster.x, cluster.y, cluster.width, cluster.height };
+    Gfx::AffineTransform transform;
+    if (cluster.has_path_position)
+        transform = glyph_cell_path_transform(cluster);
     if (cluster.paint_rotation != 0)
-        rect = glyph_cell_rotation(cluster, 1).map(rect);
+        transform.multiply(glyph_cell_rotation(cluster, 1));
+    rect = transform.map(rect);
 
     // 5. Return a newly created DOMRect object representing the rectangle rect.
     return Geometry::DOMRect::create(rect);
@@ -306,8 +321,15 @@ WebIDL::Long SVGTextContentElement::get_char_num_at_position(Bindings::DOMPointI
             continue;
         Gfx::FloatRect glyph_cell { cell.x, cell.y, cell.width, cell.height };
         Gfx::FloatPoint position { static_cast<float>(point.x), static_cast<float>(point.y) };
-        if (cell.paint_rotation != 0)
+        if (cell.has_path_position) {
+            auto inverse = glyph_cell_path_transform(cell).inverse();
+            if (!inverse.has_value())
+                continue;
+            position = inverse->map(position);
+        }
+        if (cell.paint_rotation != 0) {
             position = glyph_cell_rotation(cell, -1).map(position);
+        }
         if (glyph_cell.contains(position))
             result = static_cast<WebIDL::Long>(charnum);
     }

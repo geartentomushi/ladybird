@@ -105,6 +105,7 @@ pub(crate) enum LayoutChange {
         points: Box<[FfiFloatPoint]>,
         text_positions: Box<[FfiSvgTextPosition]>,
         text_rotations: ak::Utf16String,
+        text_path_data: ak::Utf16String,
     },
     /// The parsed MathML attributes a MathML element published, which its layout reads.
     MathAttributeFacts {
@@ -339,8 +340,16 @@ impl LayoutChange {
                 points,
                 text_positions,
                 text_rotations,
+                text_path_data,
             } => {
-                arena.set_style_node_svg_attribute_facts(element, *facts, &points, &text_positions, text_rotations);
+                arena.set_style_node_svg_attribute_facts(
+                    element,
+                    *facts,
+                    &points,
+                    &text_positions,
+                    text_rotations,
+                    text_path_data,
+                );
             }
             Self::MathAttributeFacts { element, facts } => arena.set_style_node_math_attribute_facts(element, *facts),
             Self::SvgStyleReferences { element, references } => {
@@ -778,9 +787,11 @@ pub unsafe extern "C" fn render_state_set_svg_attribute_facts(
     points: ak::Span<'_, FfiFloatPoint>,
     text_positions: ak::Span<'_, FfiSvgTextPosition>,
     text_rotations: usize,
+    text_path_data: usize,
 ) {
-    // SAFETY: The caller transfers its ownership of the raw string.
+    // SAFETY: The caller transfers its ownership of the raw strings.
     let text_rotations = unsafe { ak::Utf16String::from_raw_owned(text_rotations) };
+    let text_path_data = unsafe { ak::Utf16String::from_raw_owned(text_path_data) };
     let Some(element) = StyleNodeID::from_raw(element) else {
         return;
     };
@@ -790,6 +801,7 @@ pub unsafe extern "C" fn render_state_set_svg_attribute_facts(
         points: points.as_slice().into(),
         text_positions: text_positions.as_slice().into(),
         text_rotations,
+        text_path_data,
     };
     queue(host, change);
 }

@@ -839,6 +839,12 @@ Status tags:
 - **Why it existed**: SVG text layout shaped every run left-to-right with `TextType::Common` without running the Unicode Bidirectional Algorithm, walked shaped glyphs assuming code-unit order, and returned `(x, y)` / `(x + width, y)` for start and end positions regardless of character direction.
 - **Fix**: Resolved bidi levels and visual run order per SVG text chunk using ICU, shaped each directional run with explicit `Ltr`/`Rtl` direction, populated logical-index character cells with visual positions and `is_rtl` flags, flipped `text-anchor` for RTL direction, and swapped start/end edges for RTL characters in `SVGTextContentElement`.
 
+### PR #TBD — Support inline SVG text paths *(Active)*
+- **Issue**: SVG `<textPath>` ignored inline path data and used only referenced geometry.
+- **Why it existed**: Layout received the reference but not the `path` attribute, and start/end character queries returned positions from before path placement.
+- **Fix**: Prefer inline path data when it has valid segments, relayout when it changes, and report the character positions along the chosen path.
+- **Out of scope**: SMIL animation of `path` and `startOffset` remains unsupported; three assertions in `textpath-path-attr-smil.tentative.html` remain for follow-up.
+
 ---
 
 ## CSSOM & Style Performance

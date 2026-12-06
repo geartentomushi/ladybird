@@ -20,15 +20,20 @@ void SVGTextPathElement::attribute_changed(Utf16FlyString const& name, Optional<
 {
     Base::attribute_changed(name, old_value, value, namespace_);
 
-    if (name == SVG::AttributeNames::startOffset)
+    if (!namespace_.has_value() && name == AttributeNames::startOffset)
         m_start_offset = parse_number_percentage(value.value_or({}));
+
+    if (old_value != value
+        && ((!namespace_.has_value() && name.is_one_of(AttributeNames::path, AttributeNames::startOffset, AttributeNames::href))
+            || (namespace_ == Namespace::XLink && name == AttributeNames::href)))
+        set_needs_layout_update(DOM::SetNeedsLayoutReason::StyleChange);
 }
 
 Optional<Utf16String> SVGTextPathElement::href_attribute_value() const
 {
-    if (has_attribute(AttributeNames::href))
-        return get_attribute(AttributeNames::href);
-    return get_attribute(AttributeNames::xlink_href);
+    if (auto href = get_attribute_ns({}, AttributeNames::href); href.has_value())
+        return href;
+    return get_attribute_ns(Namespace::XLink, AttributeNames::href);
 }
 
 void SVGTextPathElement::visit_edges(Cell::Visitor& visitor)

@@ -600,6 +600,9 @@ void publish_svg_attribute_facts(DOM::Element& element)
     auto points = svg_shape_points(element);
     Vector<RustFFI::FfiSvgTextPosition> text_positions;
     Utf16String text_rotations;
+    Utf16String text_path_data;
+    if (is<SVG::SVGTextPathElement>(element))
+        text_path_data = element.get_attribute_ns({}, SVG::AttributeNames::path).value_or({});
     if (auto const* text_element = as_if<SVG::SVGTextPositioningElement>(element)) {
         auto positioning = text_element->parsed_text_positioning();
         text_rotations = text_element->get_attribute_value(SVG::AttributeNames::rotate);
@@ -624,7 +627,8 @@ void publish_svg_attribute_facts(DOM::Element& element)
         build_svg_attribute_facts(element),
         ReadonlySpan<RustFFI::FfiFloatPoint> { reinterpret_cast<RustFFI::FfiFloatPoint const*>(points.data()), points.size() },
         text_positions.span(),
-        move(text_rotations).into_raw());
+        move(text_rotations).into_raw(),
+        move(text_path_data).into_raw());
 }
 
 // The unit of a published MathML length. Mirrors Rust `math_length_unit`.

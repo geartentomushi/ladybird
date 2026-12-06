@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<svg width="500" height="300" xmlns:xlink="http://www.w3.org/1999/xlink">
+    <defs>
+        <path id="a" d="M20 40H450"/>
+        <path id="b" d="M20 60H450"/>
+    </defs>
+    <text><textPath href="#a" xlink:href="#b">Hello</textPath></text>
+</svg>
+<script>
+    test(() => {
+        const text = document.querySelector("textPath");
+        const position = () => {
+            const { x, y } = text.getStartPositionOfChar(0);
+            println(`${Math.round(x)}, ${Math.round(y)}`);
+        };
+        position();
+        text.setAttribute("path", "M30 100H450");
+        position();
+        const { x, y, width, height } = text.getExtentOfChar(0);
+        println(x === 30 && y < 100 && y + height > 90);
+        println(text.getCharNumAtPosition({ x: x + width / 2, y: y + height / 2 }));
+        text.setAttribute("path", "M40 160H450 L100");
+        position();
+        text.setAttribute("path", "invalid");
+        position();
+        text.setAttribute("path", "M50 200");
+        println(text.getNumberOfChars() === 0 || text.getStartPositionOfChar(0).y !== 40);
+        text.removeAttribute("path");
+        text.removeAttribute("href");
+        position();
+    });
+</script>

@@ -56,6 +56,10 @@ pub struct FfiSvgTextCharacterCell {
     pub starts_typographic_character: bool,
     /// Whether the character's resolved bidirectional level is right-to-left.
     pub is_rtl: bool,
+    pub has_path_position: bool,
+    pub path_position_x: f32,
+    pub path_position_y: f32,
+    pub path_rotation: f32,
 }
 
 impl FfiSvgTextCharacterCell {
@@ -4408,11 +4412,9 @@ impl<'pass> SvgFormattingContext<'pass> {
     }
 
     /// The glyph outlines a <textPath> renders: its whole subtree's text, shaped from the origin
-    /// and then laid along the shape its `href` names. Each run of text is shaped in the style of
+    /// and then laid along its inline or referenced path. Each run of text is shaped in the style of
     /// the element it's in. Also returns the glyph cell of each of its characters.
     /// https://svgwg.org/svg2-draft/text.html#TextPathElement
-    /// FIXME: The character cells are those of the text shaped from the origin; they aren't moved
-    ///        onto the path, so only their advances and rotations are meaningful.
     /// Where some of its own text follows a child element, also returns the parts its path paints in.
     fn svg_text_path_box_path(
         &self,
@@ -4423,7 +4425,14 @@ impl<'pass> SvgFormattingContext<'pass> {
         Option<Vec<fragment_tree::SvgTextSegment>>,
     ) {
         let empty = || libgfx_rust::path::Path::new();
-        let Some(shape_path) = self.svg_referenced_shape_path(text_path_box) else {
+        // https://svgwg.org/svg2-draft/text.html#TextPathElementPathAttribute
+        let inline_path = self.run.pass.arena().svg_text_path(text_path_box);
+        let referenced_path = if inline_path.is_none() {
+            self.svg_referenced_shape_path(text_path_box)
+        } else {
+            None
+        };
+        let Some(shape_path) = inline_path.or(referenced_path.as_ref()) else {
             self.text_on_path_glyphs.borrow_mut().clear();
             return (empty(), Vec::new(), None);
         };
@@ -4486,6 +4495,7 @@ impl<'pass> SvgFormattingContext<'pass> {
                 cell.x += shift.x;
                 cell.y += shift.y;
                 cell.alignment_point_x = cell.x;
+                cell.alignment_point_y = shift_off_path + shift.y;
                 cell.baseline_x = cell.x;
                 cell.baseline_y = baseline_y + shift.y;
                 cell.paint_y_scale = 1.0;
@@ -4545,14 +4555,22 @@ impl<'pass> SvgFormattingContext<'pass> {
                     90.0
                 };
                 let mut path_rotation = 0.0;
+                let mut path_position = (0.0, 0.0);
                 for (index, cell) in cells.iter_mut().enumerate() {
                     if index == 0 || cell.starts_typographic_character {
-                        let distance = start_offset + cell.x + cell.width / 2.0;
-                        let (_, tangent) = contour.position_and_tangent(distance);
-                        path_rotation = math::atan2(f64::from(tangent.y), f64::from(tangent.x)).to_degrees() as f32
-                            - inline_axis_rotation;
+                        let half_advance = cell.width / 2.0;
+                        let distance = start_offset + cell.x + half_advance;
+                        let (midpoint, tangent) = contour.position_and_tangent(distance);
+                        path_rotation = math::atan2(f64::from(tangent.y), f64::from(tangent.x)).to_degrees() as f32;
+                        path_position = (
+                            midpoint.x - tangent.x * half_advance - tangent.y * cell.alignment_point_y,
+                            midpoint.y - tangent.y * half_advance + tangent.x * cell.alignment_point_y,
+                        );
                     }
-                    cell.rotation += path_rotation;
+                    cell.has_path_position = true;
+                    (cell.path_position_x, cell.path_position_y) = path_position;
+                    cell.path_rotation = path_rotation;
+                    cell.rotation += path_rotation - inline_axis_rotation;
                 }
             }
             let first_cell = character_cells.len();

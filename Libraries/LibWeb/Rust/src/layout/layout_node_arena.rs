@@ -1080,6 +1080,7 @@ struct StyleNodeTables {
     /// One entry per addressable character covered by a text positioning element's attribute lists.
     svg_text_positions: CowMap<StyleNodeID, std::sync::Arc<[super::svg_formatting_context::FfiSvgTextPosition]>>,
     svg_text_rotations: SvgTextRotationLists,
+    svg_text_paths: CowMap<StyleNodeID, Arc<libgfx_rust::path::Path>>,
     /// The elements carrying each anchor name, in tree order. The DOM's registry republishes a
     /// name's list whenever it changes.
     anchor_name_elements: CowMap<ScopedAnchorName, Vec<StyleNodeID>>,
@@ -2831,6 +2832,7 @@ impl LayoutNodeArena {
             svg_points,
             svg_text_positions,
             svg_text_rotations,
+            svg_text_paths,
             anchor_name_elements,
             implicit_anchor_elements,
             implicit_anchor_candidates,
@@ -2848,6 +2850,7 @@ impl LayoutNodeArena {
         svg_points.remove(&style_node);
         svg_text_positions.remove(&style_node);
         svg_text_rotations.remove(style_node);
+        svg_text_paths.remove(&style_node);
         math_attribute_facts.remove(&style_node);
         implicit_anchor_elements.retain(|element, anchor| *element != style_node && *anchor != style_node);
         let removed_implicit_anchor = implicit_anchor_candidates.remove(&style_node);
@@ -4010,6 +4013,13 @@ impl LayoutNodeArena {
         self.style_node_tables.svg_text_rotations.get(self.node_style_node(id)?)
     }
 
+    pub(crate) fn svg_text_path(&self, id: NodeSlotId) -> Option<&libgfx_rust::path::Path> {
+        self.style_node_tables
+            .svg_text_paths
+            .get(&self.node_style_node(id)?)
+            .map(Arc::as_ref)
+    }
+
     /// The element an SVG reference resolves to, named by the atom its URL fragment interned to.
     /// `SVGGraphicsElement::resolve_fragment_identifier_to_element` asks the document first and the
     /// shadow tree the referring element sits in second, so the lookup is made in that order.
@@ -4050,6 +4060,7 @@ impl LayoutNodeArena {
         points: &[super::svg_formatting_context::FfiFloatPoint],
         text_positions: &[super::svg_formatting_context::FfiSvgTextPosition],
         text_rotations: ak::Utf16String,
+        text_path_data: ak::Utf16String,
     ) {
         let retained = Self::published_reference_atoms(&facts);
         let replaced = self
@@ -4075,6 +4086,12 @@ impl LayoutNodeArena {
         self.style_node_tables
             .svg_text_rotations
             .set(style_node, text_rotations);
+        let paths = &mut self.style_node_tables.svg_text_paths;
+        if let Some(path) = crate::svg::parse_svg_path_data(text_path_data.as_units()).filter(|path| !path.is_empty()) {
+            paths.insert(style_node, Arc::new(path.to_gfx_path()));
+        } else {
+            paths.remove(&style_node);
+        }
     }
 
     /// Replace only the resource names the element's style carries.
