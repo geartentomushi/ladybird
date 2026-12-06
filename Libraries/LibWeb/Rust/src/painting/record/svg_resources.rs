@@ -773,9 +773,7 @@ impl<O: Observer> PaintRecorder<'_, O> {
                 continue;
             }
             let clip_depth = self.recorder.ambient_inline_clip_depth();
-            // The clip path supplies its own coverage. A tight transformed bounds clip would cut
-            // into it; the enclosing resource already bounds the group.
-            if mask.origin != MaskLayerOrigin::SvgClip || mask.rect.is_empty() {
+            if mask.origin != MaskLayerOrigin::SvgClip {
                 self.recorder
                     .push_ambient_inline_clips(&[transformed_int_rect_clip(to_enclosing_space, mask.rect)]);
             }
@@ -862,6 +860,8 @@ impl<O: Observer> PaintRecorder<'_, O> {
                 group,
                 IsolatedGroupEffects {
                     clip_rect: walk.consumer_clip_rect,
+                    clip_geometry_bounds: (mask.origin == MaskLayerOrigin::SvgClip)
+                        .then(|| to_enclosing_space.map_rect(mask.rect.to_float())),
                     opacity: 1.0,
                     filter: None,
                     compositing_and_blending_operator: CompositingAndBlendingOperator::Normal,
@@ -875,6 +875,7 @@ impl<O: Observer> PaintRecorder<'_, O> {
                 group,
                 IsolatedGroupEffects {
                     clip_rect: walk.consumer_clip_rect,
+                    clip_geometry_bounds: None,
                     opacity: effects.opacity,
                     filter: effects.filter,
                     compositing_and_blending_operator: effects.blend_mode,

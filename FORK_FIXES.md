@@ -655,7 +655,7 @@ Status tags:
 ### Antialias SVG clip paths inside transformed groups *(Active; PR pending)*
 - **Issue**: Edges clipped with `clip-path: url(#…)` could look jagged inside transformed SVG groups, including in SVG images.
 - **Why it existed**: The renderer applied the clip path's transformed bounds as an extra clip, cutting into the edge pixels the path had already antialiased.
-- **Fix**: Bound inline clip masks in whole device pixels and let the clip path alone set edge coverage inside SVG images.
+- **Fix**: Bound clip mask layers in whole device pixels, so the clip path alone sets edge coverage in inline SVG and SVG images.
 
 ### [PR #14](https://github.com/geartentomushi/ladybird/pull/14) — Align flex items by their last baselines *(Active)*
 - **Issue**: Flex containers using `align-items: last baseline` or `align-self: last baseline` misaligned items.

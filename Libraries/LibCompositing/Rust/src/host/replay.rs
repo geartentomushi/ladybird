@@ -4,7 +4,9 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
-use crate::display_list::commands::{ClipMode, DisplayListCommandType, ReplayClip, ReplayLayer, ReplayMask};
+use crate::display_list::commands::{
+    ClipMode, DisplayListCommandType, OptionalFloatRect, ReplayClip, ReplayLayer, ReplayMask,
+};
 use crate::display_list::replay::ReplayPainter;
 use libgfx_rust::path::Path;
 use libgfx_rust::path::ffi::PathGeometryData;
@@ -86,6 +88,7 @@ pub struct SurfaceDraw {
 #[repr(C)]
 pub struct IsolatedGroup {
     pub clip_rect: FloatRect,
+    pub clip_geometry_bounds: OptionalFloatRect,
     pub opacity: f32,
     pub compositing_and_blending_operator: CompositingAndBlendingOperator,
     pub filter_bytes: *const u8,

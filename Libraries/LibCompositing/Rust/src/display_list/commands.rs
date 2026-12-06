@@ -1381,6 +1381,7 @@ impl DisplayListCommand for PaintVectorImage {
 #[repr(C)]
 pub struct DrawIsolatedGroup {
     pub clip_rect: FloatRect,
+    pub clip_geometry_bounds: OptionalFloatRect,
     pub content: DisplayListDataSpan,
     pub mask: DisplayListDataSpan,
     pub filter: DisplayListDataSpan,
@@ -1390,6 +1391,7 @@ pub struct DrawIsolatedGroup {
 }
 display_list_record_fields!(DrawIsolatedGroup {
     clip_rect,
+    clip_geometry_bounds,
     content,
     mask,
     filter,

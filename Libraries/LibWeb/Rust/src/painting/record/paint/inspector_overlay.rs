@@ -72,6 +72,7 @@ fn paint_drag_image<O: Observer>(recorder: &mut PaintRecorder<'_, O>, drag_image
         group,
         IsolatedGroupEffects {
             clip_rect: rect,
+            clip_geometry_bounds: None,
             opacity: DRAG_IMAGE_OPACITY,
             filter: None,
             compositing_and_blending_operator: CompositingAndBlendingOperator::Normal,

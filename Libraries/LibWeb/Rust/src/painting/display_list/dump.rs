@@ -1488,6 +1488,7 @@ mod tests {
         builder.append(&fill, &[], ContextRef::default());
         let group_command = DrawIsolatedGroup {
             clip_rect: libgfx_rust::FloatRect::new(0.0, 0.0, 10.0, 10.0),
+            clip_geometry_bounds: Default::default(),
             content: builder.group_content_span(&group),
             mask: DisplayListDataSpan::default(),
             filter: DisplayListDataSpan::default(),

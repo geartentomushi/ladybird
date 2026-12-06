@@ -292,6 +292,7 @@ mod tests {
     fn a_field_with_a_neutral_value_of_its_own_is_neutral_only_at_that_value() {
         let mut group = DrawIsolatedGroup {
             clip_rect: FloatRect::default(),
+            clip_geometry_bounds: Default::default(),
             content: DisplayListDataSpan::default(),
             mask: DisplayListDataSpan::default(),
             filter: DisplayListDataSpan::default(),

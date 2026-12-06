@@ -1252,6 +1252,7 @@ fn paint_decoration_shadow<O: Observer>(
         group,
         crate::painting::display_list::recorder::IsolatedGroupEffects {
             clip_rect: clip_rect.to_float(),
+            clip_geometry_bounds: None,
             opacity: 1.0,
             filter: Some(Arc::new(
                 libgfx_rust::filter::Filter::gaussian_blur(standard_deviation, standard_deviation, None).serialize(),

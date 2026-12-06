@@ -491,6 +491,11 @@ fn validate_command_fields(
         T::DrawLine => p.enum_at::<LineStyle>(offset_of!(DrawLine, style))?,
         T::DrawRect => p.bool_at(offset_of!(DrawRect, rough))?,
         T::DrawIsolatedGroup => {
+            validate_optional_at(
+                p,
+                offset_of!(DrawIsolatedGroup, clip_geometry_bounds),
+                offset_of!(OptionalFloatRect, has_value),
+            )?;
             nested.add(offset_of!(DrawIsolatedGroup, content))?;
             nested.add(offset_of!(DrawIsolatedGroup, mask))?;
             // A group without a filter has an empty span.
@@ -882,6 +887,7 @@ mod tests {
                 group,
                 &DrawIsolatedGroup {
                     clip_rect: IntRect::new(0, 0, 10, 10).to_float(),
+                    clip_geometry_bounds: Default::default(),
                     content,
                     mask: DisplayListDataSpan::default(),
                     filter,
@@ -925,6 +931,7 @@ mod tests {
             group,
             &DrawIsolatedGroup {
                 clip_rect: IntRect::new(0, 0, 10, 10).to_float(),
+                clip_geometry_bounds: Default::default(),
                 content,
                 mask: DisplayListDataSpan::default(),
                 filter: DisplayListDataSpan::default(),
