@@ -129,11 +129,11 @@ pub(super) fn can_fragment_in_columns(pass: &LayoutPass<'_>, entry: &abspos_inpu
     if !entry.inline_containing_block().is_invalid() || entry.containing_block_info_override.is_some() {
         return false;
     }
+    let node = entry.child_box;
     if pass.frame.is_physical() {
-        return pass.column_abspos_eligibility().allows(entry.child_box);
+        return pass.column_abspos_eligibility().allows(node);
     }
 
-    let node = entry.child_box;
     let facts = NodeFacts::new(pass, node);
     let style = StyleValues::for_node(pass, node);
     let containing_block = entry.containing_block();
@@ -150,6 +150,7 @@ pub(super) fn can_fragment_in_columns(pass: &LayoutPass<'_>, entry: &abspos_inpu
         && !style.inset_left().contains_anchor_function()
         && !style.inset_right().contains_anchor_function()
         && !uses_anchor_size_or_center(style)
+        && !pass.column_abspos_eligibility().provides_column_local_anchor(node)
 }
 
 #[derive(Default)]
@@ -158,6 +159,7 @@ pub(super) struct ColumnAbsposEligibility {
     blocked_chains: HashSet<Node>,
     chains_with_descendants: HashSet<Node>,
     chains_with_anchors: HashSet<Node>,
+    column_local_anchor_providers: HashSet<Node>,
 }
 
 impl ColumnAbsposEligibility {
@@ -165,7 +167,14 @@ impl ColumnAbsposEligibility {
         self.chain_of.get(&node).is_some_and(|chain| {
             !self.blocked_chains.contains(chain)
                 && !(self.chains_with_descendants.contains(chain) && self.chains_with_anchors.contains(chain))
+                && !self.column_local_anchor_providers.contains(chain)
         })
+    }
+
+    fn provides_column_local_anchor(&self, node: Node) -> bool {
+        self.chain_of
+            .get(&node)
+            .is_some_and(|chain| self.column_local_anchor_providers.contains(chain))
     }
 }
 
@@ -188,6 +197,8 @@ pub(super) fn column_abspos_eligibility(pass: &LayoutPass<'_>) -> ColumnAbsposEl
 
     // A chain shares one eligibility bit so a child cannot be laid out against only one fragment of its parent.
     let mut stack = vec![(root, ColumnAbsposAncestors::default())];
+    let mut anchor_candidates = Vec::new();
+    let mut anchor_query_containing_blocks = HashSet::new();
     while let Some((node, mut ancestors)) = stack.pop() {
         if node != root {
             let sibling = pass.next_sibling(node);
@@ -211,11 +222,15 @@ pub(super) fn column_abspos_eligibility(pass: &LayoutPass<'_>) -> ColumnAbsposEl
             }
             eligibility.chain_of.insert(node, chain);
             let facts = NodeFacts::new(pass, node);
+            let queries_anchor = uses_column_abspos_anchor(values);
+            if queries_anchor && !containing_block.is_invalid() {
+                anchor_query_containing_blocks.insert(containing_block);
+            }
             let uses_inline_containing_block =
                 ancestors.has_inline_containing_block || arena.inline_box_lifted_out_of(node).is_some();
             if uses_inline_containing_block
                 || facts.is_anchor_candidate()
-                || uses_column_abspos_anchor(values)
+                || queries_anchor
                 || !column_abspos_box_is_eligible(pass, node, containing_block, &facts, values)
             {
                 eligibility.blocked_chains.insert(chain);
@@ -225,10 +240,14 @@ pub(super) fn column_abspos_eligibility(pass: &LayoutPass<'_>) -> ColumnAbsposEl
             }
             ancestors.chain = chain;
         }
-        if !ancestors.chain.is_invalid()
-            && (arena.node_is_anchor_candidate(node) || values.is_some_and(uses_column_abspos_anchor))
-        {
-            eligibility.chains_with_anchors.insert(ancestors.chain);
+        if !ancestors.chain.is_invalid() {
+            let is_anchor_candidate = arena.node_is_anchor_candidate(node);
+            if is_anchor_candidate {
+                anchor_candidates.push((node, ancestors.chain));
+            }
+            if is_anchor_candidate || values.is_some_and(uses_column_abspos_anchor) {
+                eligibility.chains_with_anchors.insert(ancestors.chain);
+            }
         }
 
         if node_facts::has_flag(data, NodeFlag::EstablishesAbsolutePositionContainingBlock) {
@@ -246,6 +265,21 @@ pub(super) fn column_abspos_eligibility(pass: &LayoutPass<'_>) -> ColumnAbsposEl
         let child = pass.first_child(node);
         if !child.is_invalid() {
             stack.push((child, ancestors));
+        }
+    }
+
+    // Queries inside a column run need anchor geometry before the later column continuation pass.
+    // Queries whose containing block is the multicol itself run after that pass.
+    if !anchor_query_containing_blocks.is_empty() {
+        for (anchor, chain) in anchor_candidates {
+            let mut ancestor = pass.parent(anchor);
+            while !ancestor.is_invalid() && !NodeFacts::new(pass, ancestor).lays_out_in_columns() {
+                if anchor_query_containing_blocks.contains(&ancestor) {
+                    eligibility.column_local_anchor_providers.insert(chain);
+                    break;
+                }
+                ancestor = pass.parent(ancestor);
+            }
         }
     }
     eligibility
