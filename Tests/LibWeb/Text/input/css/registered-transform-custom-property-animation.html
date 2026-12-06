@@ -6,6 +6,10 @@
     @property --optional-transform { syntax: "<transform-list> | none"; inherits: false; initial-value: none; }
     @property --scale-list { syntax: "<transform-list>"; inherits: false; initial-value: scale(3); }
     @property --comma-transforms { syntax: "<transform-function>#"; inherits: false; initial-value: scale(1), scale(2); }
+    @keyframes attr-transform-list {
+        from { --operations: translateX(100px); }
+        to { --operations: translateX(attr(data-translation px)); }
+    }
 </style>
 <div id="target" data-translation="200"></div>
 <script>
@@ -78,6 +82,13 @@
         halfway(attr);
         print("Transform from an attribute", "--operation");
         attr.cancel();
+
+        target.style.animation = "attr-transform-list 1s linear -0.5s paused";
+        const additive = target.animate({ "--operations": ["scale(2)", "scale(4)"] }, options);
+        halfway(additive);
+        print("Additive transform over a transform from an attribute", "--operations");
+        additive.cancel();
+        target.style.removeProperty("animation");
 
         target.style.setProperty("--operation", "translateZ(100px)");
         getComputedStyle(target).getPropertyValue("--operation");

@@ -8709,15 +8709,26 @@ fn composite_batch_value<'a>(
         composite_offset_rotate(underlying, animated).map_or_else(handled_without_value, owned)
     } else if property_id == crate::css::property_metadata::property_id::TRANSFORM {
         composite_transform_list(context, underlying, animated, operation).map_or_else(handled_without_value, owned)
-    } else if property_id == crate::css::property_metadata::property_id::CUSTOM
-        && is_registered_transform_list(underlying)
-        && is_registered_transform_list(animated)
-    {
-        let context = FfiAnimationContext {
-            has_transform_reference_box: false,
-            ..*context
-        };
-        composite_transform_list(&context, underlying, animated, operation).map_or_else(handled_without_value, owned)
+    } else if property_id == crate::css::property_metadata::property_id::CUSTOM {
+        let (underlying_transform, underlying_tainted) = unwrap_attr_tainted_transform_endpoint(underlying);
+        let (animated_transform, animated_tainted) = unwrap_attr_tainted_transform_endpoint(animated);
+        if is_registered_transform_list(underlying_transform) && is_registered_transform_list(animated_transform) {
+            let context = FfiAnimationContext {
+                has_transform_reference_box: false,
+                ..*context
+            };
+            composite_transform_list(&context, underlying_transform, animated_transform, operation).map_or_else(
+                handled_without_value,
+                |value| {
+                    handled_retained_value(crate::css::custom_properties::attr_tainted(
+                        RetainedStyleValueData::from_owned(value),
+                        underlying_tainted || animated_tainted,
+                    ))
+                },
+            )
+        } else {
+            composite_scalar_value(underlying, animated, operation)
+        }
     } else if is_gap_decoration_list_property(property_id) {
         combine_gap_decoration_lists(underlying, animated, &|underlying, animated| {
             if let (Some(underlying), Some(animated)) = (
