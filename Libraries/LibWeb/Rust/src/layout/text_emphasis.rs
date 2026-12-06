@@ -27,6 +27,11 @@ pub(crate) struct Mark<'a> {
     pub upright: bool,
 }
 
+pub(crate) struct UprightInk {
+    pub cross: (f32, f32),
+    pub inline_center: f32,
+}
+
 pub(crate) fn uses_auto_position(style: ComputedValuesView<'_>) -> bool {
     matches!(
         style.text_emphasis_value(property_id::TEXT_EMPHASIS_POSITION),
@@ -122,12 +127,15 @@ impl<'a> Mark<'a> {
         shape_text(font, self.text, TextType::Common, 0.0, 0.0, 0.0)
     }
 
-    pub(crate) fn upright_ink(&self, font: &FontHandle, shape: &ShapedText) -> Option<(f32, f32)> {
+    pub(crate) fn upright_ink(&self, font: &FontHandle, shape: &ShapedText) -> Option<UprightInk> {
         if !self.upright {
             return None;
         }
-        let [left, _, width, _] = glyph_run_ink_bounding_box(font, shape.glyphs(), 1.0);
-        (width > 0.0).then_some((left - shape.width() / 2.0, width))
+        let [left, top, width, height] = glyph_run_ink_bounding_box(font, shape.glyphs(), 1.0);
+        (width > 0.0).then_some(UprightInk {
+            cross: (left - shape.width() / 2.0, width),
+            inline_center: top + height / 2.0,
+        })
     }
 
     pub(crate) fn cross_offset(

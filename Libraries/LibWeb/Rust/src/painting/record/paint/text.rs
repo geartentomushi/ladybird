@@ -1488,7 +1488,7 @@ pub(crate) fn text_emphasis_ink(
         &mark,
         base_extent,
         (&font, &shape),
-        upright_base_center_delta(run, fragment, style),
+        upright_base_ascent(run),
     );
     let bounds = libgfx_rust::text_layout::glyph_run_bounding_box(&font, shape.glyphs(), 1.0);
     let first = placement.bounds_at(bounds, 0.0);
@@ -1560,17 +1560,11 @@ struct EmphasisPlacement {
     scale: f32,
 }
 
-fn upright_base_center_delta(
-    run: &crate::painting::paintable_data::GlyphRunRecord,
-    fragment: &FragmentRecord,
-    style: crate::css::computed_value_views::ComputedValuesView<'_>,
-) -> f32 {
+fn upright_base_ascent(run: &crate::painting::paintable_data::GlyphRunRecord) -> f32 {
     if !run.is_upright {
         return 0.0;
     }
-    let facts = run.font.facts();
-    let advance = facts.pixel_size + style.letter_spacing().to_float();
-    fragment.baseline.to_float() + (facts.ascent + facts.descent - advance) / 2.0
+    run.font.facts().ascent
 }
 
 impl EmphasisPlacement {
@@ -1581,22 +1575,26 @@ impl EmphasisPlacement {
         mark: &text_emphasis::Mark<'_>,
         base_extent: CssPixels,
         shape: (&libgfx_rust::font::FontHandle, &libgfx_rust::text_layout::ShapedText),
-        upright_base_center_delta: f32,
+        upright_base_ascent: f32,
     ) -> Self {
         let scale = converter.device_pixels_per_css_pixel();
         let anchor = converter.enclosing_device_rect(rect);
         let (font, shape) = shape;
         let metrics = text_emphasis::Metrics::new(font);
+        let ink = mark.upright_ink(font, shape);
         let cross_offset = mark
-            .cross_offset(base_extent, &metrics, mark.upright_ink(font, shape))
+            .cross_offset(base_extent, &metrics, ink.as_ref().map(|ink| ink.cross))
             .to_float();
         let (mut baseline, orientation) = if mark.upright {
             let x = rect.right() - fragment.baseline;
-            let y = rect.y + (metrics.ascent - metrics.descent) / 2;
+            let center = ink.map_or_else(
+                || (metrics.descent - metrics.ascent).to_float() / 2.0,
+                |ink| ink.inline_center,
+            );
             (
                 FloatPoint {
                     x: (x.to_double() * scale) as f32 - cross_offset * scale as f32,
-                    y: ((y.to_double() + f64::from(upright_base_center_delta)) * scale) as f32,
+                    y: ((rect.y.to_double() + f64::from(upright_base_ascent - center)) * scale) as f32,
                 },
                 GlyphRunOrientation::Horizontal,
             )
@@ -1708,7 +1706,7 @@ fn emphasis_glyphs<O: Observer>(
         &mark,
         base_extent,
         (&font, &shape),
-        upright_base_center_delta(run, fragment, style),
+        upright_base_ascent(run),
     );
     let font_id = FontResourceId(recorder.register_font(&font));
     let boundaries = recorder

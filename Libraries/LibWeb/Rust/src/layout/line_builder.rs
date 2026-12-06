@@ -1430,7 +1430,7 @@ impl<'builder, 'context> LineBuilder<'builder, 'context> {
             let font = mark.font(*style);
             let metrics = super::text_emphasis::Metrics::new(&font);
             let ink = if mark.upright {
-                mark.upright_ink(&font, &mark.shape(&font))
+                mark.upright_ink(&font, &mark.shape(&font)).map(|ink| ink.cross)
             } else {
                 None
             };
