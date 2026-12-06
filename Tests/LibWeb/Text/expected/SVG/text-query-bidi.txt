@@ -1,0 +1,16 @@
+ltr Hebrew: PASS
+ltr Latin, then Hebrew: PASS
+ltr Hebrew, then Latin: PASS
+ltr Hebrew and Latin in a tspan: PASS
+ltr Arabic: PASS
+ltr Latin, then Arabic: PASS
+ltr Arabic, then Latin: PASS
+ltr Arabic and Latin in a tspan: PASS
+rtl Hebrew: PASS
+rtl Latin, then Hebrew: PASS
+rtl Hebrew, then Latin: PASS
+rtl Hebrew and Latin in a tspan: PASS
+rtl Arabic: PASS
+rtl Latin, then Arabic: PASS
+rtl Arabic, then Latin: PASS
+rtl Arabic and Latin in a tspan: PASS

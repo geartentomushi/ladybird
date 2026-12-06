@@ -79,6 +79,7 @@
 #include <LibWeb/DOM/MutationObserver.h>
 #include <LibWeb/DOM/MutationType.h>
 #include <LibWeb/DOM/NamedNodeMap.h>
+#include <LibWeb/DOM/Position.h>
 #include <LibWeb/DOM/Range.h>
 #include <LibWeb/DOM/RootedNodeList.h>
 #include <LibWeb/DOM/SelectorQuery.h>
@@ -2448,11 +2449,12 @@ int Element::client_width() const
     const_cast<Document&>(document()).update_layout_if_needed_for_node(*this, UpdateLayoutReason::ElementClientWidth);
 
     // 1. If the element has no associated CSS layout box or if the CSS layout box is inline, return zero.
+    // NB: A table's box is its table wrapper box, which contains its captions.
     Optional<ScopedForcedContentVisibilityLayout> forced_layout;
-    auto const* layout_node = this->layout_node(read);
+    auto const* layout_node = principal_layout_node(read);
     if (!layout_node) {
         forced_layout.emplace(*this, UpdateLayoutReason::ElementClientWidth);
-        layout_node = this->layout_node(read);
+        layout_node = principal_layout_node(read);
     }
     if (!layout_node || layout_node->is_fragmented_inline() || !Painting::has_committed_box(*layout_node))
         return 0;
@@ -2481,11 +2483,12 @@ int Element::client_height() const
     const_cast<Document&>(document()).update_layout_if_needed_for_node(*this, UpdateLayoutReason::ElementClientHeight);
 
     // 1. If the element has no associated CSS layout box or if the CSS layout box is inline, return zero.
+    // NB: A table's box is its table wrapper box, which contains its captions.
     Optional<ScopedForcedContentVisibilityLayout> forced_layout;
-    auto const* layout_node = this->layout_node(read);
+    auto const* layout_node = principal_layout_node(read);
     if (!layout_node) {
         forced_layout.emplace(*this, UpdateLayoutReason::ElementClientHeight);
-        layout_node = this->layout_node(read);
+        layout_node = principal_layout_node(read);
     }
     if (!layout_node || layout_node->is_fragmented_inline() || !Painting::has_committed_box(*layout_node))
         return 0;
@@ -3456,11 +3459,12 @@ int Element::scroll_width()
         return max(viewport_scrolling_area_width, viewport_width);
 
     // 6. If the element does not have any associated box return zero and terminate these steps.
+    // NB: A table's box is its table wrapper box, which contains its captions.
     Optional<ScopedForcedContentVisibilityLayout> forced_layout;
-    auto const* layout_node = this->layout_node(read);
+    auto const* layout_node = principal_layout_node(read);
     if (!layout_node || element_is_skipping_its_contents(*this)) {
         forced_layout.emplace(*this, UpdateLayoutReason::ElementScrollWidth, true);
-        layout_node = this->layout_node(read);
+        layout_node = principal_layout_node(read);
     }
     if (!layout_node || !Painting::has_committed_box(*layout_node))
         return 0;
@@ -3508,11 +3512,12 @@ int Element::scroll_height()
         return max(viewport_scrolling_area_height, viewport_height);
 
     // 6. If the element does not have any associated box return zero and terminate these steps.
+    // NB: A table's box is its table wrapper box, which contains its captions.
     Optional<ScopedForcedContentVisibilityLayout> forced_layout;
-    auto const* layout_node = this->layout_node(read);
+    auto const* layout_node = principal_layout_node(read);
     if (!layout_node || element_is_skipping_its_contents(*this)) {
         forced_layout.emplace(*this, UpdateLayoutReason::ElementScrollHeight, true);
-        layout_node = this->layout_node(read);
+        layout_node = principal_layout_node(read);
     }
     if (!layout_node || !Painting::has_committed_box(*layout_node))
         return 0;
@@ -3987,8 +3992,12 @@ static CSSPixelPoint determine_the_scroll_into_view_position(Layout::BegunRead c
 
     // AD-HOC: The spec doesn't specify when to do this, but we need to apply scroll-margin and scroll-margin to target
     //         bounding border box (https://drafts.csswg.org/cssom-view-1/#example-51af1565).
-    if (target.has<Element*>()) {
-        auto scroll_margin = target.get<Element*>()->computed_style()->scroll_margin();
+    auto const* margin_element = target.visit(
+        [](Element* element) -> Element const* { return element; },
+        [](Range*) -> Element const* { return nullptr; },
+        [](CaretScrollIntoViewTarget caret) -> Element const* { return caret.host; });
+    if (margin_element) {
+        auto scroll_margin = margin_element->computed_style()->scroll_margin();
         auto scroll_margin_top = scroll_margin.top().to_px_or_zero(CSSPixels { 0 });
         auto scroll_margin_right = scroll_margin.right().to_px_or_zero(CSSPixels { 0 });
         auto scroll_margin_bottom = scroll_margin.bottom().to_px_or_zero(CSSPixels { 0 });
@@ -4131,7 +4140,8 @@ void scroll_a_target_into_view(Layout::BegunRead const& read, ScrollIntoViewTarg
     auto target_document = [](ScrollIntoViewTarget current_target) -> Document& {
         return current_target.visit(
             [](Element* element) -> Document& { return element->document(); },
-            [](Range* range) -> Document& { return range->start_container()->document(); });
+            [](Range* range) -> Document& { return range->start_container()->document(); },
+            [](CaretScrollIntoViewTarget caret) -> Document& { return caret.node->document(); });
     };
 
     // AD-HOC: This algorithm is also invoked by internal navigation and parser tasks, which do
@@ -4159,21 +4169,15 @@ void scroll_a_target_into_view(Layout::BegunRead const& read, ScrollIntoViewTarg
     bool reached_container = false;
 
     auto target_is_fixed_to_the_viewport = [&](ScrollIntoViewTarget current_target) {
-        return current_target.visit(
-            [&](Element* element) {
-                for (Node const* node = element; node; node = node->flat_tree_parent()) {
-                    if (is_fixed_to_the_viewport(*node))
-                        return true;
-                }
-                return false;
-            },
-            [&](Range* range) {
-                for (auto* node = range->start_container().ptr(); node; node = node->flat_tree_parent()) {
-                    if (is_fixed_to_the_viewport(*node))
-                        return true;
-                }
-                return false;
-            });
+        auto const* node = current_target.visit(
+            [](Element* element) -> Node const* { return element; },
+            [](Range* range) -> Node const* { return range->start_container().ptr(); },
+            [](CaretScrollIntoViewTarget caret) -> Node const* { return caret.node; });
+        for (; node; node = node->flat_tree_parent()) {
+            if (is_fixed_to_the_viewport(*node))
+                return true;
+        }
+        return false;
     };
 
     auto get_target_bounding_border_box = [](ScrollIntoViewTarget current_target) {
@@ -4195,7 +4199,8 @@ void scroll_a_target_into_view(Layout::BegunRead const& read, ScrollIntoViewTarg
                     CSSPixels::nearest_value_for(rect.width()),
                     CSSPixels::nearest_value_for(rect.height()),
                 };
-            });
+            },
+            [](CaretScrollIntoViewTarget caret) { return caret.rect; });
     };
     auto target_bounding_border_box = get_target_bounding_border_box(current_target);
 
@@ -4265,7 +4270,8 @@ void scroll_a_target_into_view(Layout::BegunRead const& read, ScrollIntoViewTarg
     for (;;) {
         auto* ancestor = current_target.visit(
             [](Element* element) -> Node* { return element->flat_tree_parent(); },
-            [](Range* range) -> Node* { return range->common_ancestor_container().ptr(); });
+            [](Range* range) -> Node* { return range->common_ancestor_container().ptr(); },
+            [](CaretScrollIntoViewTarget caret) { return caret.node; });
 
         auto const target_is_fixed = target_is_fixed_to_the_viewport(current_target);
         for (; ancestor && !ancestor->is_document(); ancestor = ancestor->flat_tree_parent()) {
@@ -4286,7 +4292,7 @@ void scroll_a_target_into_view(Layout::BegunRead const& read, ScrollIntoViewTarg
 
         // Element scrolling retains CSSOM View's per-document behavior. Text-fragment ranges
         // additionally bubble through same-origin iframe containers to bring the match into view.
-        if (current_target.has<Element*>())
+        if (!current_target.has<Range*>())
             break;
 
         auto navigable = document.navigable();
@@ -4347,7 +4353,20 @@ void Element::scroll_into_view(Element::ScrollIntoViewOptions const& options, GC
 
     // 8. Scroll the element into view with behavior, block, inline, and container. Let scrollPromise be the Promise
     //    returned from this step.
-    scroll_a_target_into_view(read, ScrollIntoViewTarget { this }, behavior, block, inline_, container, promise, scroll_mode);
+    ScrollIntoViewTarget target { this };
+    if (scroll_mode == ScrollIntoViewMode::IfNeededAtSelectionFocus) {
+        scroll_mode = ScrollIntoViewMode::IfNeeded;
+        auto selection = document().get_selection();
+        auto focus_node = selection ? selection->focus_node() : nullptr;
+        if (focus_node && is_shadow_including_inclusive_ancestor_of(*focus_node)) {
+            auto position = Position::create(*focus_node, selection->focus_offset(), selection->focus_affinity());
+            document().flush_scroll_anchor_adjustments();
+            auto caret_rect = Painting::paintable_caret_rect_at_position(read, document(), *position, Painting::viewport_mapping(document()));
+            if (caret_rect.has_value())
+                target = CaretScrollIntoViewTarget { this, focus_node.ptr(), *caret_rect };
+        }
+    }
+    scroll_a_target_into_view(read, target, behavior, block, inline_, container, promise, scroll_mode);
 
     // FIXME: 9. Optionally perform some other action that brings the element to the user’s attention.
 }

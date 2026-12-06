@@ -6,6 +6,7 @@
 
 use crate::font::{FontFacts, FontHandle};
 use crate::geometry::FloatRect;
+pub use crate::text_shaping::cluster_takes_letter_spacing;
 use crate::{glyph_ink, text_shaping};
 use hashbrown::hash_map::EntryRef;
 use std::sync::Arc;

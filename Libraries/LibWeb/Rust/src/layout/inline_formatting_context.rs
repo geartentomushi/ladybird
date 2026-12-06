@@ -61,8 +61,12 @@ fn truncate_line_at_glyph_boundary(
     Some((index + 1, fragment.inline_offset + inline_size))
 }
 
-/// The ellipsis that text-overflow: ellipsis draws, shaped in the font its block container's style gives it.
-struct TextOverflowEllipsis {
+struct TextOverflowMarker {
+    runs: Vec<TextOverflowRun>,
+    width: f32,
+}
+
+struct TextOverflowRun {
     glyphs: libgfx_rust::text_layout::GlyphBuffer,
     font: libgfx_rust::font::FontHandle,
     width: f32,
@@ -70,11 +74,22 @@ struct TextOverflowEllipsis {
     is_upright: bool,
 }
 
-impl TextOverflowEllipsis {
-    fn of_block(context: &InlineFormattingContext<'_>) -> Self {
+impl TextOverflowMarker {
+    fn of_block(context: &InlineFormattingContext<'_>, line: &line_box::LineBoxData) -> Self {
         // https://drafts.csswg.org/css-overflow-4/#ellipsing-details
         // "The ellipsis is styled and baseline-aligned according to the block."
         let style = context.style(context.containing_block);
+        if let crate::css::style_value::StyleValueData::String { string, .. } =
+            context.style(context.text_overflow_source()).text_overflow()
+        {
+            let text = crate::css::serialize::with_fly_string_units(string, |units| match units {
+                crate::css::serialize::StringUnits::Ascii(bytes) => {
+                    bytes.iter().map(|&byte| u16::from(byte)).collect::<Vec<_>>()
+                }
+                crate::css::serialize::StringUnits::Utf16(units) => units.to_vec(),
+            });
+            return Self::shape_string(style, line.direction, text);
+        }
         let font_list = style.frozen_font_list();
         let first_available_font = style
             .font()
@@ -122,12 +137,78 @@ impl TextOverflowEllipsis {
         } else {
             shaped.width()
         };
-        Self {
+        let run = TextOverflowRun {
             width,
             glyphs,
             font,
             length_in_code_units: text.len(),
             is_upright,
+        };
+        Self {
+            width: run.width,
+            runs: vec![run],
+        }
+    }
+
+    fn shape_string(style: StyleValues<'_>, base_direction: u8, mut text: Vec<u16>) -> Self {
+        let is_forced_break = |unit| matches!(unit, 0x0a..=0x0d | 0x85 | 0x2028 | 0x2029);
+        text.dedup_by(|next, previous| is_forced_break(*next) && is_forced_break(*previous));
+        for unit in &mut text {
+            if is_forced_break(*unit) || *unit == u16::from(b'\t') {
+                *unit = u16::from(b' ');
+            }
+        }
+        let (levels, indices) = bidi::resolve_isolated_line(&text, base_direction);
+        let chunked = text_chunker::chunk_text(text_chunker::TextChunkInputs {
+            text: &text,
+            frozen_font_list: style.frozen_font_list(),
+            white_space_collapse: white_space_collapse::PRESERVE,
+            word_break: style.word_break(),
+            line_break: style.line_break(),
+            line_break_language: text_chunker::LineBreakLanguage::Other,
+            breaks_after_soft_hyphen: false,
+            font_variant_emoji: style.font_variant_emoji(),
+            should_wrap_lines: false,
+            should_respect_linebreaks: false,
+            bidi_levels: Some(&levels),
+            splits_at_orientation_changes: false,
+        });
+        let mut chunks: Vec<_> = chunked.iter().collect();
+        chunks.sort_by_key(|chunk| {
+            indices[chunk.start()..chunk.start() + chunk.length()]
+                .iter()
+                .min()
+                .copied()
+        });
+        let runs: Vec<_> = chunks
+            .into_iter()
+            .map(|chunk| {
+                let font = chunked.font_of(chunk).clone();
+                let text_type = if bidi::direction_of_level(chunk.bidi_level) == direction::RTL {
+                    libgfx_rust::text_layout::TextType::Rtl
+                } else {
+                    libgfx_rust::text_layout::TextType::Ltr
+                };
+                let shaped = libgfx_rust::text_layout::shape_text(
+                    &font,
+                    &text[chunk.start()..chunk.start() + chunk.length()],
+                    text_type,
+                    0.0,
+                    style.letter_spacing().to_double() as f32,
+                    style.word_spacing().to_double() as f32,
+                );
+                TextOverflowRun {
+                    width: shaped.width(),
+                    glyphs: shaped.into_glyphs(),
+                    font,
+                    length_in_code_units: chunk.length(),
+                    is_upright: false,
+                }
+            })
+            .collect();
+        Self {
+            width: runs.iter().map(|run| run.width).sum(),
+            runs,
         }
     }
 
@@ -135,8 +216,35 @@ impl TextOverflowEllipsis {
         CssPixels::nearest_value_for_f32(self.width)
     }
 
-    /// The fragment that draws the ellipsis at `inline_offset` on `line`, next to the text of `layout_node` that it
-    /// stands for, from `start`.
+    fn insert_fragments(
+        mut self,
+        context: &InlineFormattingContext<'_>,
+        line: &mut line_box::LineBoxData,
+        index: usize,
+        layout_node: Node,
+        start: usize,
+        inline_offset: CssPixels,
+    ) -> usize {
+        if line.uses_last_line_alignment.is_none() && context.atomic_items_are_right_to_left {
+            self.runs.reverse();
+        }
+        let count = self.runs.len();
+        let mut run_offset = 0.0;
+        let fragments: Vec<_> = self
+            .runs
+            .into_iter()
+            .map(|run| {
+                let offset = inline_offset + CssPixels::nearest_value_for_f32(run_offset);
+                run_offset += run.width;
+                run.into_fragment(context, line, layout_node, start, offset)
+            })
+            .collect();
+        line.fragments.splice(index..index, fragments);
+        count
+    }
+}
+
+impl TextOverflowRun {
     fn into_fragment(
         self,
         context: &InlineFormattingContext<'_>,
@@ -147,7 +255,7 @@ impl TextOverflowEllipsis {
     ) -> line_box_fragment::LineBoxFragmentData {
         let style_source = context.containing_block;
         let style = context.style(style_source);
-        let inline_size = self.inline_size();
+        let inline_size = CssPixels::nearest_value_for_f32(self.width);
         let mut fragment = line_box_fragment::LineBoxFragmentData::new(
             layout_node,
             start,
@@ -269,7 +377,7 @@ fn apply_text_overflow_to_line(line: &mut line_box::LineBoxData, context: &Inlin
     if line.inline_length <= available_inline_size || line.fragments.is_empty() {
         return;
     }
-    let ellipsis = TextOverflowEllipsis::of_block(context);
+    let ellipsis = TextOverflowMarker::of_block(context, line);
     // NB: The end edge of a right-to-left line is its left end. Its fragments are laid out from the left, in logical
     //     order, and placing the line aligns its right end with the right edge of the line box, past its indent. So
     //     on a line that's placed already, what overflows is left of where the line box starts; on one that isn't,
@@ -328,7 +436,7 @@ fn hide_fragment_for_text_overflow(
 fn apply_text_overflow_at_right_edge(
     line: &mut line_box::LineBoxData,
     context: &InlineFormattingContext<'_>,
-    ellipsis: TextOverflowEllipsis,
+    ellipsis: TextOverflowMarker,
     right_edge: CssPixels,
     available_inline_size: CssPixels,
 ) {
@@ -369,8 +477,7 @@ fn apply_text_overflow_at_right_edge(
             }
             line.fragments[index].has_text_overflow_ellipsis = true;
             let layout_node = line.fragments[index].layout_node;
-            let ellipsis_fragment = ellipsis.into_fragment(context, line, layout_node, 0, ellipsis_offset);
-            line.fragments.insert(index + 1, ellipsis_fragment);
+            ellipsis.insert_fragments(context, line, index + 1, layout_node, 0, ellipsis_offset);
             line.inline_length = available_inline_size;
             line.clamp_static_position_markers_to_inline_end();
             break;
@@ -411,8 +518,7 @@ fn apply_text_overflow_at_right_edge(
         for &later in &order[position + 1..] {
             hide_fragment_for_text_overflow(&mut line.fragments[later], context);
         }
-        let ellipsis_fragment = ellipsis.into_fragment(context, line, layout_node, ellipsis_start, ellipsis_offset);
-        line.fragments.insert(index + 1, ellipsis_fragment);
+        ellipsis.insert_fragments(context, line, index + 1, layout_node, ellipsis_start, ellipsis_offset);
         line.inline_length = available_inline_size;
         line.clamp_static_position_markers_to_inline_end();
         break;
@@ -424,7 +530,7 @@ fn apply_text_overflow_at_right_edge(
 fn apply_text_overflow_at_left_edge(
     line: &mut line_box::LineBoxData,
     context: &InlineFormattingContext<'_>,
-    ellipsis: TextOverflowEllipsis,
+    ellipsis: TextOverflowMarker,
     left_edge: CssPixels,
     shift: CssPixels,
     available_inline_size: CssPixels,
@@ -467,8 +573,7 @@ fn apply_text_overflow_at_left_edge(
             }
             line.fragments[index].has_text_overflow_ellipsis = true;
             let layout_node = line.fragments[index].layout_node;
-            let ellipsis_fragment = ellipsis.into_fragment(context, line, layout_node, 0, ellipsis_offset);
-            line.fragments.insert(index, ellipsis_fragment);
+            let inserted = ellipsis.insert_fragments(context, line, index, layout_node, 0, ellipsis_offset);
             if shift != CssPixels::default() {
                 for fragment in &mut line.fragments {
                     fragment.inline_offset -= shift;
@@ -478,7 +583,7 @@ fn apply_text_overflow_at_left_edge(
                 }
             }
             line.note_text_overflow_elision(
-                line.fragments[index + 1].inline_offset,
+                line.fragments[index + inserted].inline_offset,
                 original_inline_length,
                 Some(CssPixels::default()),
             );
@@ -524,8 +629,7 @@ fn apply_text_overflow_at_left_edge(
         for &earlier in &order[..position] {
             hide_fragment_for_text_overflow(&mut line.fragments[earlier], context);
         }
-        let ellipsis_fragment = ellipsis.into_fragment(context, line, layout_node, ellipsis_start, ellipsis_offset);
-        line.fragments.insert(index, ellipsis_fragment);
+        let inserted = ellipsis.insert_fragments(context, line, index, layout_node, ellipsis_start, ellipsis_offset);
         if shift != CssPixels::default() {
             for fragment in &mut line.fragments {
                 fragment.inline_offset -= shift;
@@ -535,7 +639,7 @@ fn apply_text_overflow_at_left_edge(
             }
         }
         line.note_text_overflow_elision(
-            line.fragments[index + 1].inline_offset,
+            line.fragments[index + inserted].inline_offset,
             original_inline_length,
             Some(kept_start_px),
         );
@@ -1820,7 +1924,7 @@ impl FragmentainerLineLimit {
                 self.minimum_line_block_size
                     .map_or(line_block_size, |minimum| minimum.min(line_block_size)),
             );
-            let trim = if context.fragment_trim_sides.end {
+            let trim = if context.fragment_trim_sides.end || context.trims_column_end_at_line_break {
                 line.text_box_trim_end().unwrap_or_default()
             } else {
                 CssPixels::default()
@@ -1880,6 +1984,8 @@ pub(crate) struct InlineFormattingContext<'context> {
     floats_laid_out_ahead_of_lines: RefCell<HashMap<Node, block_formatting_context::FloatLaidOutAheadOfItsPosition>>,
     text_box_trim_sides: TextBoxTrimSides,
     fragment_trim_sides: TextBoxTrimSides,
+    trims_column_end_at_line_break: bool,
+    ends_column_at_line_break: Cell<bool>,
     line_root_has_continuation: Cell<bool>,
 }
 
@@ -2050,6 +2156,8 @@ impl<'context> InlineFormattingContext<'context> {
             floats_laid_out_ahead_of_lines: RefCell::new(HashMap::default()),
             text_box_trim_sides,
             fragment_trim_sides: TextBoxTrimSides::default(),
+            trims_column_end_at_line_break: false,
+            ends_column_at_line_break: Cell::new(false),
             line_root_has_continuation: Cell::new(false),
         }
     }
@@ -2060,6 +2168,51 @@ impl<'context> InlineFormattingContext<'context> {
 
     pub(super) fn trims_fragment_start(&self) -> bool {
         self.fragment_trim_sides.start
+    }
+
+    pub(super) fn measures_line_end_trim(&self) -> bool {
+        self.text_box_trim_sides.end || self.trims_column_end_at_line_break
+    }
+
+    fn can_trim_column_end_at_line_break(&self) -> bool {
+        let root = self.run.box_;
+        let column_style = self.style(root);
+        if root == self.containing_block
+            || !self.facts(root).lays_out_in_columns()
+            || self.block_container.has_cloned_block_end_decoration_in_column
+            || column_style.writing_mode() != crate::css::css_enums::writing_mode::HORIZONTAL_TB
+            || !TextBoxTrimSides::of_style(column_style).end
+        {
+            return false;
+        }
+        let mut node = self.containing_block;
+        while node != root {
+            if node.is_invalid() || TextBoxTrimSides::of_style(self.style(node)).end {
+                return false;
+            }
+            node = self.pass.parent(node);
+        }
+        true
+    }
+
+    fn trims_start_of_resumed_column(&self, fragmentation: &fragmentation::LineRootFragmentation) -> bool {
+        let root = self.run.box_;
+        if fragmentation.resume.is_none()
+            || fragmentation.fragmentainer_had_content
+            || root == self.containing_block
+            || !self.facts(root).lays_out_in_columns()
+            || self.block_container.has_cloned_block_start_decoration_in_column
+        {
+            return false;
+        }
+        let column_style = self.style(root);
+        if column_style.writing_mode() != crate::css::css_enums::writing_mode::HORIZONTAL_TB
+            || !TextBoxTrimSides::of_style(column_style).start
+        {
+            return false;
+        }
+
+        true
     }
 
     // https://drafts.csswg.org/css-inline-3/#text-box-trim
@@ -2675,10 +2828,60 @@ impl<'context> InlineFormattingContext<'context> {
 
     fn text_overflow_applies(&self) -> bool {
         let facts = self.facts(self.containing_block);
+        let source = self.text_overflow_source();
+        if self.facts(source).is_anonymous() {
+            return false;
+        }
+        if facts.is_in_user_agent_shadow_tree()
+            && source != self.containing_block
+            && matches!(
+                self.pass.node_data(source).kind.get(),
+                NodeKind::TextAreaBox | NodeKind::TextInputBox
+            )
+        {
+            let arena = self.pass.arena();
+            return matches!(
+                self.style(source).text_overflow(),
+                crate::css::style_value::StyleValueData::String { .. }
+            ) && node_facts::node_applies_text_overflow_ellipsis(
+                self.facts(source).computed_values_view_if_styled(),
+            ) && !arena.node_is_in_focused_text_control(self.containing_block)
+                && arena.row_scroll_offset(source) == CssPixelPoint::default()
+                && arena.row_scroll_offset(self.containing_block) == CssPixelPoint::default();
+        }
         if facts.is_anonymous() {
             return facts.inherits_text_overflow_ellipsis();
         }
         node_facts::node_applies_text_overflow_ellipsis(facts.computed_values_view_if_styled())
+    }
+
+    fn text_overflow_source(&self) -> Node {
+        if self.facts(self.containing_block).is_in_user_agent_shadow_tree()
+            && self
+                .pass
+                .children(self.containing_block)
+                .any(|child| self.facts(child).is_text_control_text())
+        {
+            let mut ancestor = self.pass.parent(self.containing_block);
+            while !ancestor.is_invalid() {
+                if matches!(
+                    self.pass.node_data(ancestor).kind.get(),
+                    NodeKind::TextAreaBox | NodeKind::TextInputBox
+                ) {
+                    return ancestor;
+                }
+                ancestor = self.pass.parent(ancestor);
+            }
+        }
+        let mut source = self.containing_block;
+        while self.facts(source).is_anonymous() {
+            let parent = self.pass.parent(source);
+            if parent.is_invalid() {
+                break;
+            }
+            source = parent;
+        }
+        source
     }
 
     fn reusable_atomic_line_prefix(
@@ -4444,6 +4647,7 @@ impl<'context> InlineFormattingContext<'context> {
     pub(crate) fn generate_line_boxes(&mut self, mut iterator: inline_level_iterator::InlineLevelIterator) {
         self.fragmented_inlines_in_pre_order = iterator.fragmented_inlines_in_pre_order(self);
         self.line_root_has_continuation.set(false);
+        self.ends_column_at_line_break.set(false);
         let fragmentation = self.parent.line_root_fragmentation(self.containing_block);
         let resume = fragmentation.as_ref().and_then(|fragmentation| fragmentation.resume);
         self.fragments_lines
@@ -4458,6 +4662,16 @@ impl<'context> InlineFormattingContext<'context> {
         } else {
             TextBoxTrimSides::default()
         };
+        self.trims_column_end_at_line_break = self.fragments_lines.get() && self.can_trim_column_end_at_line_break();
+        if self.fragments_lines.get()
+            && !self.fragment_trim_sides.start
+            && fragmentation
+                .as_ref()
+                .is_some_and(|fragmentation| self.trims_start_of_resumed_column(fragmentation))
+        {
+            self.fragment_trim_sides.start = true;
+            self.text_box_trim_sides.start = true;
+        }
         self.interrupting_child_to_resume.replace(
             fragmentation
                 .as_ref()
@@ -4468,7 +4682,7 @@ impl<'context> InlineFormattingContext<'context> {
         //     text-box-trim trimmed it.
         let (reused_lines, reused_item_count) = if self.parent.has_line_clamp()
             || self.text_box_trim_sides.start
-            || self.text_box_trim_sides.end
+            || self.measures_line_end_trim()
             || resume.is_some()
             || optimizes_line_breaks
             || self.parent.pending_outside_marker_line().is_some()
@@ -4755,6 +4969,7 @@ impl<'context> InlineFormattingContext<'context> {
         }
 
         if !self.fragment_trim_sides.end
+            && !self.trims_column_end_at_line_break
             && self.parent.keeps_column_box_layouts()
             && let Some(last_line) = self.line_data().line_boxes.iter().rfind(|line| !line.is_empty())
         {
@@ -4778,6 +4993,8 @@ impl<'context> InlineFormattingContext<'context> {
                 let (dropped_atomic_inlines, next_line_start) =
                     self.keep_lines_of_fragmentainer(&fragmentation, stopped_at_line_limit || interrupted_at.is_some());
                 kept_lines_end = next_line_start;
+                self.ends_column_at_line_break
+                    .set(self.trims_column_end_at_line_break && next_line_start.is_some());
                 if let Some((line_index, position, continuation)) = interrupted_at
                     && line_index < self.line_data().line_boxes.len()
                 {
@@ -4878,13 +5095,19 @@ impl<'context> InlineFormattingContext<'context> {
                 self.fragmentainer_stop_token.replace(stop_token);
             }
         }
-        if self.fragment_trim_sides.end
+        if (self.fragment_trim_sides.end || self.trims_column_end_at_line_break)
             && self.parent.keeps_column_box_layouts()
             && let Some(last_line) = self.line_data().line_boxes.iter().rfind(|line| !line.is_empty())
         {
-            let end_trim = self
-                .last_formatted_line_end_trim(&self.line_data().line_boxes)
-                .map_or(CssPixels::default(), |(_, trim)| trim);
+            let end_trim = if self.fragment_trim_sides.end
+                || self.ends_column_at_line_break.get()
+                || (self.text_box_trim_sides.end && !self.line_root_has_continuation.get())
+            {
+                self.last_formatted_line_end_trim(&self.line_data().line_boxes)
+                    .map_or(CssPixels::default(), |(_, trim)| trim)
+            } else {
+                CssPixels::default()
+            };
             self.parent.note_column_content_block_end(
                 self.content_box_position_in_bfc_root().y + last_line.block_end - end_trim,
             );
@@ -5033,7 +5256,10 @@ impl<'context> InlineFormattingContext<'context> {
         if uses_token_ink_metrics && let [line] = self.line_data.get_mut().line_boxes.as_mut_slice() {
             math_formatting_context::size_token_line_to_ink(line);
         }
-        if self.text_box_trim_sides.end && (self.fragment_trim_sides.end || !self.line_root_has_continuation.get()) {
+        if self.ends_column_at_line_break.get()
+            || (self.text_box_trim_sides.end
+                && (self.fragment_trim_sides.end || !self.line_root_has_continuation.get()))
+        {
             self.trim_block_end_of_last_formatted_line();
         }
         if self.run.fragments.is_some() {
@@ -5222,11 +5448,14 @@ impl<'context> InlineFormattingContext<'context> {
         fragmentation: &fragmentation::LineRootFragmentation,
         stopped_at_line_limit: bool,
     ) -> (Vec<Node>, Option<fragmentation::LinePosition>) {
-        let (line_count, end_trim) = {
+        let (line_count, last_formatted_line, end_trim) = {
             let data = self.line_data();
             (
                 data.line_boxes.len(),
-                if stopped_at_line_limit {
+                data.line_boxes
+                    .iter()
+                    .rposition(|line| line.counts_toward_widows_and_orphans()),
+                if stopped_at_line_limit || !self.text_box_trim_sides.end {
                     None
                 } else {
                     self.last_formatted_line_end_trim(&data.line_boxes)
@@ -5242,7 +5471,10 @@ impl<'context> InlineFormattingContext<'context> {
                 let outer_end_trim = end_trim
                     .filter(|&(last_formatted_line, _)| index == last_formatted_line)
                     .map_or_else(CssPixels::default, |(_, trim)| trim);
-                let trim = if self.fragment_trim_sides.end {
+                let trim = if self.fragment_trim_sides.end
+                    || (self.trims_column_end_at_line_break
+                        && (stopped_at_line_limit || last_formatted_line.is_some_and(|last| index < last)))
+                {
                     line.text_box_trim_end().unwrap_or_default()
                 } else {
                     outer_end_trim

@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<meta charset="utf-8">
+<style>
+.shaped {
+    font: 40px serif;
+    white-space: pre;
+}
+</style>
+<svg id="svg" width="800" height="100"></svg>
+<div id="spans"></div>
+<script src="../include.js"></script>
+<script>
+test(() => {
+    const samples = [
+        ["Hebrew", "שלום עולם"],
+        ["Latin, then Hebrew", "abc שלום def"],
+        ["Hebrew, then Latin", "שלום abc עולם"],
+        ["Hebrew and Latin in a tspan", "שלום <abc> עולם"],
+        ["Arabic", "مرحبا بالعالم"],
+        ["Latin, then Arabic", "abc مرحبا def"],
+        ["Arabic, then Latin", "مرحبا abc عالم"],
+        ["Arabic and Latin in a tspan", "مرحبا <abc> عالم"],
+    ];
+    const isRTL = ch => /[\u0590-\u05FF\u0600-\u06FF]/.test(ch);
+    const approx = (a, b, eps = 2) => Math.abs(a - b) <= eps;
+
+    for (const direction of ["ltr", "rtl"]) {
+        for (const [name, text] of samples) {
+            const textElement = document.createElementNS("http://www.w3.org/2000/svg", "text");
+            textElement.setAttribute("class", "shaped");
+            textElement.setAttribute("x", "400");
+            textElement.setAttribute("y", "50");
+            textElement.setAttribute("direction", direction);
+            for (const [index, part] of text.split(/[<>]/).entries()) {
+                if (index % 2) {
+                    const tspan = document.createElementNS("http://www.w3.org/2000/svg", "tspan");
+                    tspan.textContent = part;
+                    textElement.appendChild(tspan);
+                } else {
+                    textElement.appendChild(document.createTextNode(part));
+                }
+            }
+            svg.appendChild(textElement);
+
+            const span = document.createElement("span");
+            span.className = "shaped";
+            span.dir = direction;
+            span.textContent = text.replace(/[<>]/g, "");
+            spans.appendChild(span);
+
+            const range = document.createRange();
+            const spanLeft = span.getBoundingClientRect().left;
+            const cells = [...span.firstChild.data].map((character, index) => {
+                range.setStart(span.firstChild, index);
+                range.setEnd(span.firstChild, index + 1);
+                const rect = range.getBoundingClientRect();
+                return { character, left: rect.left - spanLeft, width: rect.width };
+            });
+            const bbox = textElement.getBBox();
+            const textLeft = bbox.x;
+            const anchorEdge = direction === "rtl" ? bbox.x + bbox.width : bbox.x;
+
+            let ok = textElement.getNumberOfChars() === cells.length && approx(anchorEdge, 400);
+            for (let i = 0; i < cells.length; ++i) {
+                const extent = textElement.getExtentOfChar(i);
+                if (!approx(extent.x - textLeft, cells[i].left) || !approx(extent.width, cells[i].width))
+                    ok = false;
+                if (cells[i].character !== " ") {
+                    const start = textElement.getStartPositionOfChar(i).x - textLeft;
+                    const end = textElement.getEndPositionOfChar(i).x - textLeft;
+                    const [startEdge, endEdge] = isRTL(cells[i].character)
+                        ? [cells[i].left + cells[i].width, cells[i].left]
+                        : [cells[i].left, cells[i].left + cells[i].width];
+                    if (!approx(start, startEdge) || !approx(end, endEdge))
+                        ok = false;
+                }
+                if (i < cells.length - 1) {
+                    const point = new DOMPoint(extent.x + extent.width / 2, extent.y + extent.height / 2);
+                    if (textElement.getCharNumAtPosition(point) !== i)
+                        ok = false;
+                }
+            }
+            println(`${direction} ${name}: ${ok ? "PASS" : "FAIL"}`);
+        }
+    }
+});
+</script>

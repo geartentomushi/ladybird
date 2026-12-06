@@ -6,6 +6,7 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
+#include <AK/GenericShorthands.h>
 #include <AK/QuickSort.h>
 #include <AK/TypeCasts.h>
 #include <AK/Vector.h>
@@ -21,6 +22,7 @@
 #include <LibWeb/HTML/Focus.h>
 #include <LibWeb/HTML/HTMLAreaElement.h>
 #include <LibWeb/HTML/HTMLDialogElement.h>
+#include <LibWeb/HTML/HTMLElement.h>
 #include <LibWeb/HTML/HTMLInputElement.h>
 #include <LibWeb/HTML/HTMLSlotElement.h>
 #include <LibWeb/HTML/LocalNavigable.h>
@@ -937,6 +939,13 @@ void run_focusing_steps(GC::Ptr<DOM::Node> new_focus_target, GC::Ptr<DOM::Node> 
         scroll_options.block = Bindings::ScrollLogicalPosition::Center;
         scroll_options.inline_ = Bindings::ScrollLogicalPosition::Center;
         scroll_mode = DOM::ScrollIntoViewMode::IfNeeded;
+        if (focus_trigger == FocusTrigger::Script) {
+            auto const* html_element = as_if<HTMLElement>(focused_element);
+            if (html_element && html_element->is_editing_host()
+                && first_is_one_of(html_element->content_editable_state(), ContentEditableState::True, ContentEditableState::PlaintextOnly)) {
+                scroll_mode = DOM::ScrollIntoViewMode::IfNeededAtSelectionFocus;
+            }
+        }
     } else {
         scroll_options.block = Bindings::ScrollLogicalPosition::Nearest;
         scroll_options.inline_ = Bindings::ScrollLogicalPosition::Nearest;

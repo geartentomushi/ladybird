@@ -169,10 +169,15 @@ Status tags:
 
 ## Layout & Rendering
 
-### Match author-styled dropdowns to `appearance: menulist-button` *(Active; PR pending)*
+### [PR #242](https://github.com/geartentomushi/ladybird/pull/242) — Match author-styled dropdowns to `appearance: menulist-button` *(Active)*
 - **Issue**: Drop-down selects with `appearance: menulist-button` could still show a rounded native frame, unlike drop-down selects styled with an author background or border.
 - **Why it existed**: Painting treated `menulist-button` like `auto` even though HTML defines it to use the drop-down's non-native appearance.
 - **Fix**: Paint these drop-downs with their CSS borders and backgrounds, preserving their chevrons and leaving list boxes and other controls unchanged.
+
+### [PR #241](https://github.com/geartentomushi/ladybird/pull/241) — Include table captions in table size measurements *(Active)*
+- **Issue**: For a table with a caption, scripts reading `clientWidth`/`clientHeight` or `scrollWidth`/`scrollHeight` got the size of the table grid alone, without the caption. A table that holds only a caption also came out 2px too big in every measurement, including `offsetWidth`/`offsetHeight`.
+- **Why it existed**: Those properties measured the inner table box instead of the outer box that holds both the table and its captions (the box `offsetWidth` already used). Separately, table layout added the gap between cells (`border-spacing`) even when the table had no columns.
+- **Fix**: Measure the outer table box for client and scroll sizes too, and lay out a table with no columns (such as one holding only a caption) without any cell spacing, as the CSS Tables spec says. Chrome and Firefox give the same caption-table sizes. A table with columns but no rows still gets the spacing; Chrome and Firefox disagree on that case.
 
 ### [PR #234](https://github.com/geartentomushi/ladybird/pull/234) — Keep scroll dimensions of layout-contained boxes *(Active)*
 - **Issue**: A layout-contained box could report zero scroll width or height even when a child extended thousands of pixels in that direction.
@@ -203,6 +208,11 @@ Status tags:
 - **Issue**: Forms directly inside a table, table section, or row rendered as blocks.
 - **Why it existed**: The default stylesheet was missing the HTML rendering rule for those forms.
 - **Fix**: Apply the [HTML tables rule](https://html.spec.whatwg.org/multipage/rendering.html#tables-2) only in HTML documents, so the listed direct children are hidden even if the page declares an important display value. XHTML documents keep their previous behavior.
+
+### Render CSS text-overflow strings *(Active; PR pending)*
+- **Issue**: Clipped text showed no author-supplied overflow marker.
+- **Why it existed**: Inline layout only drew the built-in ellipsis.
+- **Fix**: Shape and place the string at the overflowing edge, and clip to whole characters for an empty marker.
 
 ### [PR #209](https://github.com/geartentomushi/ladybird/pull/209) — Size animated nested SVG viewports from XML attributes *(Active)*
 - **Issue**: A nested SVG could grow to the outer SVG's width when CSS animated its width to `inherit`.
@@ -305,6 +315,11 @@ Status tags:
 - **Why it existed**: Scroll anchoring only ran in horizontal writing mode and measured movement from the top edge.
 - **Fix**: Measure from the scroller's block-start edge and adjust only its block-axis scroll offset.
 
+### PR: TBD — Reveal the caret when script focuses an editor *(Active)*
+- **Issue**: Focusing a partly visible contenteditable host could jump to the middle of the editing area even though the caret was already visible.
+- **Why it existed**: Scripted focus used the host's whole border box as the scroll target.
+- **Fix**: Use the selection focus in the host as the scroll target when it has a caret rectangle; otherwise keep the element-box behavior.
+
 ### [PR #156](https://github.com/geartentomushi/ladybird/pull/156) — Align vertical text at fractional positions *(Active)*
 - **Issue**: Vertical text in some absolutely positioned elements painted a pixel away from its background.
 - **Why it existed**: The glyph painter turned the text around an enclosing device rectangle whose starting edge could be a pixel away from the snapped background.
@@ -350,10 +365,25 @@ Status tags:
 - **Why it existed**: The flex fragmentation check treated out-of-flow children as flex items, and the column layout did not register breakable column flexboxes as containing blocks for positioned children.
 - **Fix**: Check only in-flow flex items for continuation, and register eligible column flexboxes with the existing positioned-child column layout.
 
+### [PR #236](https://github.com/geartentomushi/ladybird/pull/236) — Continue fixed block-axis margins on column flex items *(Active)*
+- **Issue**: Positive fixed block-axis item margins stopped single-line column flexboxes from continuing across columns.
+- **Why it existed**: The column flex item stream rejected nonzero item margins.
+- **Fix**: Count fixed margins as space between item fragments, allowing that space to continue across column boundaries without creating item boxes in columns occupied only by margins.
+
 ### [PR #155](https://github.com/geartentomushi/ladybird/pull/155) — Preserve fractional x-height in CSS lengths *(Active)*
 - **Issue**: Shapes sized or positioned in `ex` units could be slightly too small or offset.
 - **Why it existed**: Ladybird rounded the font's x-height to a layout pixel increment before multiplying it by the CSS length, which magnified small rounding errors.
 - **Fix**: Keep the font's x-height unrounded when resolving `ex` and `rex` lengths.
+
+### Account for text trim when fitting continued lines at column ends *(Active; PR pending)*
+- **Issue**: A line inside a continued child block or anonymous wrapper could be pushed to the next column even when it fit after column-end trimming.
+- **Why it existed**: The fork's column fitting did not use the column-end trim for these lines. The line metrics come from [upstream Ladybird PR #16986](https://github.com/LadybirdBrowser/ladybird/pull/16986).
+- **Fix**: Consider the trimmed edge when choosing a line break at the end of a horizontal column, and trim the retained line at that break. Preserve the child's own end trim and do not trim through retained block-end decoration, per [CSS Inline 3 §6.2](https://drafts.csswg.org/css-inline-3/#text-box-trim) and the [multicolumn model](https://drafts.csswg.org/css-multicol-1/#the-multi-column-model).
+
+### Trim text at column starts through continued blocks *(Active; PR pending)*
+- **Issue**: The first line of a continued child block or anonymous wrapper kept its top half-leading at a new column start.
+- **Why it existed**: The root-line trimming from [upstream Ladybird PR #16986](https://github.com/LadybirdBrowser/ladybird/pull/16986) and the fork's column trimming did not carry the column's start edge through a continuation.
+- **Fix**: Apply the column's start trim to its resumed line when no content or retained block decoration intervenes, per [CSS Inline 3 §6.2](https://drafts.csswg.org/css-inline-3/#text-box-trim) and the [multicolumn model](https://drafts.csswg.org/css-multicol-1/#the-multi-column-model).
 
 ### Trim text at column fragment edges *(Active; PR pending)*
 - **Issue**: Text box trimming treated a multicolumn line list as one continuous box.
@@ -771,6 +801,11 @@ Status tags:
 - **Issue**: An absolutely positioned box inside a column could lose its anchor's position and size.
 - **Why it existed**: Column continuation delayed laying out the positioned box that contained the anchor until after the other box looked it up.
 - **Fix**: Lay out anchor providers before lookups that happen inside the column, while still allowing continuations when lookups happen after column layout.
+
+### [PR #228](https://github.com/geartentomushi/ladybird/pull/228) — Expose visual SVG character geometry for bidirectional text *(Active)*
+- **Issue**: SVG text query APIs (`getExtentOfChar`, `getStartPositionOfChar`, `getEndPositionOfChar`) returned left-to-right logical coordinates instead of visual positions for Hebrew, Arabic, and mixed-direction text, and `direction="rtl"` anchored `text-anchor` on the wrong edge.
+- **Why it existed**: SVG text layout shaped every run left-to-right with `TextType::Common` without running the Unicode Bidirectional Algorithm, walked shaped glyphs assuming code-unit order, and returned `(x, y)` / `(x + width, y)` for start and end positions regardless of character direction.
+- **Fix**: Resolved bidi levels and visual run order per SVG text chunk using ICU, shaped each directional run with explicit `Ltr`/`Rtl` direction, populated logical-index character cells with visual positions and `is_rtl` flags, flipped `text-anchor` for RTL direction, and swapped start/end edges for RTL characters in `SVGTextContentElement`.
 
 ---
 

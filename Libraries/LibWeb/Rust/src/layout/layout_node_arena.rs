@@ -2674,6 +2674,56 @@ impl LayoutNodeArena {
         while let Some(row) = cursor {
             cursor = self.next_row_sharing_dom_node_with(bound_row, row);
             self.refresh_has_scroll_offset_flag(row);
+            if (previous_offset.unwrap_or_default() == CssPixelPoint::default()) != (offset == CssPixelPoint::default())
+            {
+                let host = self.text_control_with_overflow_string(row);
+                if !host.is_invalid() {
+                    self.invalidate_text_control_marker(row);
+                }
+            }
+        }
+    }
+
+    fn text_control_with_overflow_string(&self, mut row: NodeSlotId) -> NodeSlotId {
+        while !row.is_invalid() {
+            let data = self.data(row);
+            if matches!(data.kind.get(), NodeKind::TextAreaBox | NodeKind::TextInputBox) {
+                return if self.style_view(row).is_some_and(|style| {
+                    matches!(
+                        style.text_overflow(),
+                        crate::css::style_value::StyleValueData::String { .. }
+                    )
+                }) {
+                    row
+                } else {
+                    NodeSlotId::INVALID
+                };
+            }
+            if !super::node_facts::has_flag(data, NodeFlag::IsInUserAgentShadowTree) {
+                break;
+            }
+            row = data.parent.get();
+        }
+        NodeSlotId::INVALID
+    }
+
+    fn invalidate_text_control_marker(&mut self, row: NodeSlotId) {
+        let mut pending = vec![row];
+        while let Some(row) = pending.pop() {
+            let data = self.data(row);
+            if super::node_facts::kind_is_text(data.kind.get())
+                && super::node_facts::has_flag(data, NodeFlag::ProducesLineBoxFragmentWhenEmpty)
+            {
+                if let Some(line_root) = self.node_containing_block_if_live(row) {
+                    self.set_needs_layout_update(line_root, true);
+                }
+                continue;
+            }
+            let mut child = data.first_child.get();
+            while !child.is_invalid() {
+                pending.push(child);
+                child = self.data(child).next_sibling.get();
+            }
         }
     }
 
@@ -2748,6 +2798,9 @@ impl LayoutNodeArena {
             {
                 self.invalidate_fragments_of_self_and_ancestors_for_change_that_sizes_no_box(line_root);
                 self.request_fragment_overflow_recalculation(line_root);
+                if !self.text_control_with_overflow_string(row).is_invalid() {
+                    self.set_needs_layout_update(line_root, true);
+                }
             }
             row = self.next_rows_with_same_style_node[row.slot_index() as usize];
         }
@@ -2866,8 +2919,25 @@ impl LayoutNodeArena {
         payloads: Option<LayoutStyleRef>,
         previous_payloads: Option<Option<LayoutStyleRef>>,
     ) {
+        let mut text_control_marker_changed = false;
         let keeps_layout_inputs = match previous_payloads {
             Some(previous) => {
+                if matches!(
+                    self.data(slot).kind.get(),
+                    NodeKind::TextAreaBox | NodeKind::TextInputBox
+                ) && let (Some(previous), Some(new)) = (previous, payloads)
+                    && previous != new
+                {
+                    // SAFETY: The caller holds both style records alive for the comparison.
+                    let (old, new) = unsafe { (previous.view(), new.view()) };
+                    let (old_marker, new_marker) = (old.text_overflow(), new.text_overflow());
+                    text_control_marker_changed =
+                        (matches!(old_marker, crate::css::style_value::StyleValueData::String { .. })
+                            || matches!(new_marker, crate::css::style_value::StyleValueData::String { .. }))
+                            && (old_marker != new_marker
+                                || super::node_facts::node_applies_text_overflow_ellipsis(Some(old))
+                                    != super::node_facts::node_applies_text_overflow_ellipsis(Some(new)));
+                }
                 if let (Some(previous), Some(new), Some(node)) = (previous, payloads, self.dom_node_style_node(slot)) {
                     self.note_scroll_anchor_style_change(node, previous, new);
                 }
@@ -2883,6 +2953,9 @@ impl LayoutNodeArena {
         self.enroll_node_for_svg_paint_resources_sync(slot);
         if !keeps_layout_inputs {
             self.invalidate_fragments_and_intrinsic_sizes_of_self_and_ancestors(slot);
+        }
+        if text_control_marker_changed {
+            self.invalidate_text_control_marker(slot);
         }
     }
 

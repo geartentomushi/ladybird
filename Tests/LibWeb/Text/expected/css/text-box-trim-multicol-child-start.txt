@@ -1,0 +1,6 @@
+anonymous: 0/10 0/50 120/0 120/40
+nested: 0/10 0/50 120/0 120/40
+clone-zero-percent: 0/10 0/50 120/0 120/40
+clone-zero-calc: 0/10 0/50 120/0 120/40
+clone-calc-wide: 0/10 0/50 120/0 120/40
+clone-calc-narrow: 0/20 0/60 70/10 70/50

@@ -38,6 +38,50 @@ pub(super) fn resolved_level(level: u8) -> u8 {
     level & LEVEL_MASK
 }
 
+pub(super) fn resolve_isolated_line(text: &[u16], base_direction: u8) -> (Vec<u8>, Vec<i32>) {
+    let mut levels = vec![0; text.len()];
+    let mut indices = vec![0; text.len()];
+    if !text.is_empty() {
+        let length = i32::try_from(text.len()).expect("a bidi line fits in 32 bits");
+        let base_level = u8::from(base_direction == direction::RTL);
+        // SAFETY: The buffers contain length elements and both calls use them synchronously.
+        unsafe {
+            unicode_bidi_resolve_paragraph(text.as_ptr(), length, base_level, false, levels.as_mut_ptr());
+            unicode_bidi_reorder_line(levels.as_ptr(), length, base_level, indices.as_mut_ptr());
+        }
+    }
+    (levels, indices)
+}
+
+pub(super) fn bidi_controls_for_style(bidi: u8, direction: u8) -> (&'static [u16], &'static [u16]) {
+    let controls = Controls::for_style(bidi, direction);
+    (controls.opening, controls.closing)
+}
+
+pub(super) fn resolve_single_paragraph(text: &[u16], base_level: u8, first_strong: bool) -> (Box<[u8]>, u8, bool) {
+    if text.is_empty() {
+        return (Box::new([]), base_level, base_level == 0);
+    }
+    let length = i32::try_from(text.len()).expect("bidi paragraph length fits in 32 bits");
+    let mut levels = vec![0; text.len()].into_boxed_slice();
+    // SAFETY: Both buffers contain length elements and the call only uses them synchronously.
+    let ResolvedParagraph { base_level, .. } =
+        unsafe { unicode_bidi_resolve_paragraph(text.as_ptr(), length, base_level, first_strong, levels.as_mut_ptr()) };
+    let is_unidirectional_ltr = base_level == 0
+        && levels
+            .iter()
+            .all(|&level| level == PARAGRAPH_SEPARATOR_LEVEL || level & 1 == 0);
+    (levels, base_level, is_unidirectional_ltr)
+}
+
+pub(super) fn reorder_line_levels(paragraph_levels: &[u8], base_level: u8) -> (Vec<i32>, usize) {
+    let mut indices = vec![0; paragraph_levels.len()];
+    let length = i32::try_from(paragraph_levels.len()).expect("a bidi line fits in its paragraph");
+    // SAFETY: Both buffers contain length elements and the call only uses them synchronously.
+    let trailing_start =
+        unsafe { unicode_bidi_reorder_line(paragraph_levels.as_ptr(), length, base_level, indices.as_mut_ptr()) };
+    (indices, trailing_start as usize)
+}
 pub(super) fn preserves_newlines(collapse: u8) -> bool {
     matches!(
         collapse,

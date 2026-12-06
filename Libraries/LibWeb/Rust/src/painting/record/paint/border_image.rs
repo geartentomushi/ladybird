@@ -700,7 +700,6 @@ pub(crate) fn paint_border_image<O: Observer>(
 }
 
 /// Paints the nine pieces of the image `values` describe, and returns whether it painted it.
-#[expect(clippy::too_many_arguments)]
 pub(crate) fn paint_nine_piece_image<O: Observer>(
     recorder: &mut PaintRecorder<'_, O>,
     paintable: NodeSlotId,
