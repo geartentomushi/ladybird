@@ -15,6 +15,9 @@ use box_alignment::{AxisDirections, OverflowSafety, SelfAlignment, SelfKeyword, 
 use formatting_context::RunMode;
 use std::collections::VecDeque;
 
+// The base style and up to 31 fallback options.
+const POSITION_OPTIONS_LIST_LIMIT: usize = 32;
+
 pub(crate) fn aligned_static_offset(
     static_position_rect: abspos_inputs::StaticPositionRect,
     margin_box_inline_size: CssPixels,
@@ -123,13 +126,161 @@ impl ContainingBlockGeometry {
 }
 
 pub(super) fn can_fragment_in_columns(pass: &LayoutPass<'_>, entry: &abspos_inputs::PendingAbsposChild) -> bool {
+    if !entry.inline_containing_block().is_invalid() || entry.containing_block_info_override.is_some() {
+        return false;
+    }
+    if pass.frame.is_physical() {
+        return pass.column_abspos_eligibility().allows(entry.child_box);
+    }
+
     let node = entry.child_box;
     let facts = NodeFacts::new(pass, node);
     let style = StyleValues::for_node(pass, node);
-    let containing_style = StyleValues::for_node(pass, entry.containing_block());
+    let containing_block = entry.containing_block();
+    let containing_style = StyleValues::for_node(pass, containing_block);
     let anchor = style.anchor();
+    column_abspos_styles_are_eligible(pass, &facts, style, containing_block, containing_style)
+        && formatting_context::frame_established_by(pass, node) == pass.frame
+        && formatting_context::frame_established_by(pass, containing_block) == pass.frame
+        && !facts.is_anchor_candidate()
+        && anchor.position_try_fallbacks.length == 0
+        && anchor.position_area.length == 0
+        && !style.inset_top().contains_anchor_function()
+        && !style.inset_bottom().contains_anchor_function()
+        && !style.inset_left().contains_anchor_function()
+        && !style.inset_right().contains_anchor_function()
+        && !uses_anchor_size_or_center(style)
+}
+
+#[derive(Default)]
+pub(super) struct ColumnAbsposEligibility {
+    chain_of: HashMap<Node, Node>,
+    blocked_chains: HashSet<Node>,
+    chains_with_descendants: HashSet<Node>,
+    chains_with_anchors: HashSet<Node>,
+}
+
+impl ColumnAbsposEligibility {
+    fn allows(&self, node: Node) -> bool {
+        self.chain_of.get(&node).is_some_and(|chain| {
+            !self.blocked_chains.contains(chain)
+                && !(self.chains_with_descendants.contains(chain) && self.chains_with_anchors.contains(chain))
+        })
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+struct ColumnAbsposAncestors {
+    absolute: Node,
+    absolute_chain: Node,
+    fixed: Node,
+    chain: Node,
+    has_inline_containing_block: bool,
+}
+
+pub(super) fn column_abspos_eligibility(pass: &LayoutPass<'_>) -> ColumnAbsposEligibility {
+    let arena = pass.arena();
+    let root = arena.layout_root();
+    let mut eligibility = ColumnAbsposEligibility::default();
+    if root.is_invalid() {
+        return eligibility;
+    }
+
+    // A chain shares one eligibility bit so a child cannot be laid out against only one fragment of its parent.
+    let mut stack = vec![(root, ColumnAbsposAncestors::default())];
+    while let Some((node, mut ancestors)) = stack.pop() {
+        if node != root {
+            let sibling = pass.next_sibling(node);
+            if !sibling.is_invalid() {
+                stack.push((sibling, ancestors));
+            }
+        }
+        let data = pass.node_data(node);
+        let kind = data.kind.get();
+        let values = node_facts::node_style_view(data);
+        if node_facts::kind_is_box(kind) && values.is_some_and(ComputedValuesView::is_absolutely_positioned) {
+            let values = values.unwrap();
+            let fixed = values.position() == positioning::FIXED;
+            let containing_block = if fixed { ancestors.fixed } else { ancestors.absolute };
+            let chain = eligibility.chain_of.get(&containing_block).copied().unwrap_or(node);
+            if chain != node {
+                eligibility.chains_with_descendants.insert(chain);
+            } else if !fixed && !ancestors.absolute_chain.is_invalid() {
+                // A split only routes pending entries whose containing block is the split box itself.
+                eligibility.blocked_chains.insert(ancestors.absolute_chain);
+            }
+            eligibility.chain_of.insert(node, chain);
+            let facts = NodeFacts::new(pass, node);
+            let uses_inline_containing_block =
+                ancestors.has_inline_containing_block || arena.inline_box_lifted_out_of(node).is_some();
+            if uses_inline_containing_block
+                || facts.is_anchor_candidate()
+                || uses_column_abspos_anchor(values)
+                || !column_abspos_box_is_eligible(pass, node, containing_block, &facts, values)
+            {
+                eligibility.blocked_chains.insert(chain);
+            }
+            if uses_inline_containing_block && !ancestors.chain.is_invalid() {
+                eligibility.blocked_chains.insert(ancestors.chain);
+            }
+            ancestors.chain = chain;
+        }
+        if !ancestors.chain.is_invalid()
+            && (arena.node_is_anchor_candidate(node) || values.is_some_and(uses_column_abspos_anchor))
+        {
+            eligibility.chains_with_anchors.insert(ancestors.chain);
+        }
+
+        if node_facts::has_flag(data, NodeFlag::EstablishesAbsolutePositionContainingBlock) {
+            if node_facts::kind_is_box(kind) {
+                ancestors.absolute = node;
+                ancestors.absolute_chain = ancestors.chain;
+                ancestors.has_inline_containing_block = false;
+            } else if kind == NodeKind::InlineNode {
+                ancestors.has_inline_containing_block = true;
+            }
+        }
+        if node_facts::has_flag(data, NodeFlag::EstablishesFixedPositionContainingBlock) {
+            ancestors.fixed = node;
+        }
+        let child = pass.first_child(node);
+        if !child.is_invalid() {
+            stack.push((child, ancestors));
+        }
+    }
+    eligibility
+}
+
+fn column_abspos_box_is_eligible(
+    pass: &LayoutPass<'_>,
+    node: Node,
+    containing_block: Node,
+    facts: &NodeFacts<'_>,
+    values: ComputedValuesView<'_>,
+) -> bool {
+    let Some(containing_values) = (!containing_block.is_invalid())
+        .then(|| node_facts::node_style_view(pass.node_data(containing_block)))
+        .flatten()
+    else {
+        return false;
+    };
+    let style = StyleValues::new(values).for_kind(pass.node_data(node).kind.get());
+    let containing_style = StyleValues::new(containing_values).for_kind(pass.node_data(containing_block).kind.get());
+    column_abspos_styles_are_eligible(pass, facts, style, containing_block, containing_style)
+        && !containing_style.display().is_grid_inside()
+        && geometry::Frame::of(style.writing_mode()).is_physical()
+        && geometry::Frame::of(containing_style.writing_mode()).is_physical()
+}
+
+fn column_abspos_styles_are_eligible(
+    pass: &LayoutPass<'_>,
+    facts: &NodeFacts<'_>,
+    style: StyleValues<'_>,
+    containing_block: Node,
+    containing_style: StyleValues<'_>,
+) -> bool {
     let marker = facts.list_item_marker();
-    (!facts.is_fixed_position() || !NodeFacts::new(pass, entry.containing_block()).is_viewport())
+    (!facts.is_fixed_position() || !NodeFacts::new(pass, containing_block).is_viewport())
         && !facts.is_replaced_box()
         && !facts.lays_out_in_columns()
         && !facts.uses_button_layout()
@@ -141,18 +292,19 @@ pub(super) fn can_fragment_in_columns(pass: &LayoutPass<'_>, entry: &abspos_inpu
         && containing_style.overflow_y() == overflow::VISIBLE
         && style.direction() == direction::LTR
         && containing_style.direction() == direction::LTR
-        && formatting_context::frame_established_by(pass, node) == pass.frame
-        && formatting_context::frame_established_by(pass, entry.containing_block()) == pass.frame
-        && entry.inline_containing_block().is_invalid()
-        && entry.containing_block_info_override.is_none()
-        && !facts.is_anchor_candidate()
-        && anchor.position_try_fallbacks.length == 0
-        && anchor.position_area.length == 0
-        && !style.inset_top().contains_anchor_function()
-        && !style.inset_bottom().contains_anchor_function()
-        && !style.inset_left().contains_anchor_function()
-        && !style.inset_right().contains_anchor_function()
-        && !uses_anchor_size_or_center(style)
+}
+
+fn uses_column_abspos_anchor(values: ComputedValuesView<'_>) -> bool {
+    let anchor = values.anchor();
+    let style = StyleValues::new(values);
+    matches!(anchor.position_anchor_type, 2 | 3)
+        || anchor.position_try_fallbacks.length != 0
+        || anchor.position_area.length != 0
+        || style.inset_top().contains_anchor_function()
+        || style.inset_bottom().contains_anchor_function()
+        || style.inset_left().contains_anchor_function()
+        || style.inset_right().contains_anchor_function()
+        || uses_anchor_size_or_center(style)
 }
 
 fn uses_anchor_size_or_center(style: StyleValues<'_>) -> bool {
@@ -232,17 +384,19 @@ impl ColumnAbsposLayout {
         if pass.first_child(node).is_invalid() {
             return false;
         }
-        let mut fixed_containing_block = abspos_inputs::ContainingBlockSearch::starting_at(node, true);
-        pass.arena()
-            .continue_containing_block_search(&mut fixed_containing_block, run.box_);
-        if !node_facts::has_flag(
-            NodeFacts::new(pass, node).data(),
-            NodeFlag::EstablishesFixedPositionContainingBlock,
-        ) && !self
-            .containing_blocks
-            .contains_key(&fixed_containing_block.containing_block)
-        {
-            return false;
+        if !pass.frame.is_physical() {
+            let mut fixed_containing_block = abspos_inputs::ContainingBlockSearch::starting_at(node, true);
+            pass.arena()
+                .continue_containing_block_search(&mut fixed_containing_block, run.box_);
+            if !node_facts::has_flag(
+                NodeFacts::new(pass, node).data(),
+                NodeFlag::EstablishesFixedPositionContainingBlock,
+            ) && !self
+                .containing_blocks
+                .contains_key(&fixed_containing_block.containing_block)
+            {
+                return false;
+            }
         }
         self.containing_blocks.insert(
             node,
@@ -355,33 +509,15 @@ pub(super) fn layout_column_abspos(
                 y: block_size * static_column - start_in_flow,
             },
         );
-        let engine = AbsposEngine::for_run(run);
-        let inputs = abspos_inputs::AbsposLayoutInputs {
-            containing_block: entry.containing_block(),
-            inline_containing_block: Node::INVALID,
-            static_position_rect: entry.static_position_rect,
-            containing_block_info: engine.base_containing_block_info(
-                entry.child_box,
-                None,
-                &ContainingBlockGeometry::from_box_metrics(&cells, FfiCssPixelPoint::default()),
-                None,
-            ),
-            resolved_anchor_insets: None,
-            resolved_anchor_sizes: Default::default(),
-            position_option: None,
-            placed_in_columns: true,
-            frame: run.pass.frame,
-        }
-        .without_static_position_in_axes_placed_by_own_insets();
         let containing_block_content_size = block
             .first_fragment_cells
             .box_sides()
             .in_frame(run.pass.frame, geometry::Frame::PHYSICAL)
             .content_size;
-        column_count = column_count.max(engine.layout_child_in_columns(
+        column_count = column_count.max(AbsposEngine::for_run(run).layout_child_in_columns(
             run,
-            entry.child_box,
-            std::sync::Arc::new(inputs),
+            entry,
+            cells,
             ColumnPlacement {
                 geometry,
                 block_size,
@@ -395,6 +531,7 @@ pub(super) fn layout_column_abspos(
     column_count
 }
 
+#[derive(Clone, Copy)]
 struct ColumnPlacement {
     geometry: fragmentation::ColumnGeometry,
     block_size: CssPixels,
@@ -481,11 +618,31 @@ impl<'pass> AbsposEngine<'pass> {
     fn layout_child_in_columns(
         &self,
         run: &FormattingContextRun<'pass>,
-        node: Node,
-        inputs: std::sync::Arc<abspos_inputs::AbsposLayoutInputs>,
+        entry: abspos_inputs::PendingAbsposChild,
+        containing_block_cells: used_values::RootInputCells,
         placement: ColumnPlacement,
         column_abspos: &mut ColumnAbsposLayout,
     ) -> usize {
+        let node = entry.child_box;
+        let inputs = std::sync::Arc::new(
+            abspos_inputs::AbsposLayoutInputs {
+                containing_block: entry.containing_block(),
+                inline_containing_block: Node::INVALID,
+                static_position_rect: entry.static_position_rect,
+                containing_block_info: self.base_containing_block_info(
+                    node,
+                    None,
+                    &ContainingBlockGeometry::from_box_metrics(&containing_block_cells, FfiCssPixelPoint::default()),
+                    None,
+                ),
+                resolved_anchor_insets: None,
+                resolved_anchor_sizes: Default::default(),
+                position_option: None,
+                placed_in_columns: true,
+                frame: run.pass.frame,
+            }
+            .without_static_position_in_axes_placed_by_own_insets(),
+        );
         let (available_space, constraints) = out_of_flow_root_space(&inputs);
         let cells = used_values::cells_before_sizing(&self.pass, node, ContainingBlockConstraints::default());
         let sizing_input = LayoutInput::new(
@@ -3779,9 +3936,6 @@ impl<'pass> AbsposEngine<'pass> {
             )
         };
 
-        // Implementations may choose to impose an implementation-defined limit on the length of position options
-        // lists, to limit the amount of excess layout work that may be required. This limit must be at least five.
-        const POSITION_OPTIONS_LIST_LIMIT: usize = 32;
         // NB: Each option is an entry of the position options list, the base styles first.
         let entries = arena.with_style_store(|engine| {
             engine.position_option_entries(style_node, base_style_record, POSITION_OPTIONS_LIST_LIMIT - 1)

@@ -8,6 +8,7 @@ use crate::cow_map::CowMap;
 use crate::css::css_enums::{overflow, positioning, writing_mode};
 use crate::css::css_pixels::{CssPixelPoint, CssPixelRect, CssPixels};
 use crate::css::display::FfiDisplay;
+use crate::fast_hash::FastMap;
 use crate::layout::LayoutNodeArena;
 use crate::layout::fragment_tree::{Fragment, FragmentLink, OuterLinks, SvgPayload};
 use crate::layout::geometry::{Frame, Side, Sides};
@@ -740,37 +741,28 @@ impl LayoutNodeArena {
         }
     }
 
-    fn committed_links_in_containing_block_fragment(
-        &self,
-        node: NodeSlotId,
-        containing_block_fragment: u32,
-        links: &mut Vec<FragmentLink>,
-    ) {
+    fn for_each_committed_box_fragment(&self, node: NodeSlotId, mut visit: impl FnMut(u32, &FragmentLink)) {
         let side_data = self.committed_side_data(node);
-        if side_data.containing_block_fragment == containing_block_fragment
-            && let Some(link) = self
-                .paintable_rows
-                .committed_fragment_link_cloned(node.slot_index(), node.generation())
-        {
-            links.push(link);
+        self.with_committed_fragment_link(node, |link| {
+            if let Some(link) = link {
+                visit(side_data.containing_block_fragment, link);
+            }
+        });
+        for fragment in side_data.box_fragments() {
+            visit(fragment.containing_block_fragment, &fragment.link);
         }
-        links.extend(
-            side_data
-                .box_fragments()
-                .iter()
-                .filter(|fragment| fragment.containing_block_fragment == containing_block_fragment)
-                .map(|fragment| fragment.link.clone()),
-        );
     }
 
-    pub(crate) fn links_in_containing_block_fragment(
+    fn is_committed_child_of(&self, child: NodeSlotId, node: NodeSlotId) -> bool {
+        self.slot_is_live(child)
+            && self.paintable_row_is_populated(child)
+            && self.paintable_data(child).containing_block == node
+    }
+
+    pub(crate) fn held_overflow_links_by_containing_fragment(
         &self,
         node: NodeSlotId,
-        link: &FragmentLink,
-        fragment_index: u32,
-    ) -> Vec<FragmentLink> {
-        let mut met = crate::fast_hash::FastSet::default();
-        let mut contained = Vec::new();
+    ) -> FastMap<u32, Vec<FragmentLink>> {
         let holder_fragment = self
             .committed_link_holder(node)
             .map(|(holder, _)| holder)
@@ -786,23 +778,44 @@ impl LayoutNodeArena {
             .flat_map(|holder_fragment| holder_fragment.children.iter())
             .filter(|held| held.placement.containing_block == node)
             .map(|held| held.fragment.node);
-        let candidates = contained_links(&link.fragment)
-            .map(|contained_link| contained_link.fragment.node)
-            .chain(links_held_beside)
-            .chain(
-                self.links_held_apart_from_their_containing_blocks
-                    .held_apart_from(node)
-                    .iter()
-                    .copied(),
-            );
+        let candidates = links_held_beside.chain(
+            self.links_held_apart_from_their_containing_blocks
+                .held_apart_from(node)
+                .iter()
+                .copied(),
+        );
+        let mut met = crate::fast_hash::FastSet::default();
+        let mut by_fragment = FastMap::<_, Vec<_>>::default();
         for candidate in candidates {
-            if met.insert(candidate)
-                && self.slot_is_live(candidate)
-                && self.paintable_row_is_populated(candidate)
-                && self.paintable_data(candidate).containing_block == node
-            {
-                self.committed_links_in_containing_block_fragment(candidate, fragment_index, &mut contained);
+            if met.insert(candidate) && self.is_committed_child_of(candidate, node) {
+                self.for_each_committed_box_fragment(candidate, |fragment_index, link| {
+                    by_fragment.entry(fragment_index).or_default().push(link.clone());
+                });
             }
+        }
+        by_fragment
+    }
+
+    pub(crate) fn links_in_containing_block_fragment(
+        &self,
+        node: NodeSlotId,
+        link: &FragmentLink,
+        fragment_index: u32,
+        held: &FastMap<u32, Vec<FragmentLink>>,
+    ) -> Vec<FragmentLink> {
+        let mut met = crate::fast_hash::FastSet::default();
+        let mut contained = Vec::new();
+        for candidate in contained_links(&link.fragment).map(|link| link.fragment.node) {
+            if met.insert(candidate) && self.is_committed_child_of(candidate, node) {
+                self.for_each_committed_box_fragment(candidate, |index, link| {
+                    if index == fragment_index {
+                        contained.push(link.clone());
+                    }
+                });
+            }
+        }
+        if let Some(held) = held.get(&fragment_index) {
+            contained.extend(held.iter().filter(|link| !met.contains(&link.fragment.node)).cloned());
         }
         contained
     }
@@ -812,8 +825,9 @@ impl LayoutNodeArena {
         node: NodeSlotId,
         link: &FragmentLink,
         fragment_index: u32,
+        held: &FastMap<u32, Vec<FragmentLink>>,
     ) -> FragmentScrollableOverflow {
-        let contained = self.links_in_containing_block_fragment(node, link, fragment_index);
+        let contained = self.links_in_containing_block_fragment(node, link, fragment_index, held);
         scrollable_overflow_of(self, &link.fragment, contained.iter())
     }
 
@@ -839,7 +853,8 @@ impl LayoutNodeArena {
         };
         let had_scrollable_overflow = self.has_scrollable_overflow_in_any_fragment(node);
         let mut changed = false;
-        let overflow = self.recalculated_fragment_overflow(node, &link, 0);
+        let held = self.held_overflow_links_by_containing_fragment(node);
+        let overflow = self.recalculated_fragment_overflow(node, &link, 0, &held);
         if overflow != link.fragment.scrollable_overflow {
             let fragment = std::sync::Arc::new(link.fragment.with_scrollable_overflow(overflow));
             self.paintable_rows
@@ -855,7 +870,7 @@ impl LayoutNodeArena {
             let mut recalculated = (*box_fragments).clone();
             let mut any_changed = false;
             for (index, box_fragment) in recalculated.iter_mut().enumerate() {
-                let overflow = self.recalculated_fragment_overflow(node, &box_fragment.link, index as u32 + 1);
+                let overflow = self.recalculated_fragment_overflow(node, &box_fragment.link, index as u32 + 1, &held);
                 if overflow != box_fragment.link.fragment.scrollable_overflow {
                     box_fragment.link.fragment =
                         std::sync::Arc::new(box_fragment.link.fragment.with_scrollable_overflow(overflow));
@@ -963,6 +978,54 @@ mod tests {
                 .right(),
             CssPixels::default()
         );
+        arena
+            .free_subtree(container)
+            .destroy_shells_and_invoke_callbacks(&crate::stage::MainThread::for_test());
+    }
+
+    #[test]
+    fn committed_held_overflow_links_follow_their_containing_fragment() {
+        use crate::painting::paintable_data::CommittedBoxFragment;
+        use std::sync::Arc;
+
+        let mut arena = LayoutNodeArena::new();
+        let container = arena.allocate_for_test().slot;
+        let child = arena.allocate_for_test().slot;
+        arena.insert_child(container, child, NodeSlotId::INVALID);
+        for node in [container, child] {
+            arena.write_shape(node).set_kind(NodeKind::BlockContainer);
+            arena.populate_paintable_row(node);
+        }
+        arena.paintable_rows_mut().paintable_data_mut(child).containing_block = container;
+        arena.note_whether_link_is_held_apart_from_its_containing_block(child, container, true);
+        let mut first = FragmentLink::for_test(child);
+        first.placement.containing_block = container;
+        arena.set_committed_fragment_link(child, first.clone(), None);
+        let mut second = first.clone();
+        second.offset.x = CssPixels::from_integer(40);
+        arena.committed_side_data_mut(child).box_fragments = Some(Arc::new(vec![CommittedBoxFragment {
+            link: second.clone(),
+            containing_block_fragment: 1,
+        }]));
+
+        let held = arena.held_overflow_links_by_containing_fragment(container);
+        assert_eq!(held.len(), 2);
+        assert_eq!(held[&0][0].offset, first.offset);
+        assert_eq!(held[&1][0].offset, second.offset);
+        let mut owner = FragmentLink::for_test(container);
+        assert!(
+            arena
+                .links_in_containing_block_fragment(container, &owner, 2, &held)
+                .is_empty()
+        );
+        let links = arena.links_in_containing_block_fragment(container, &owner, 1, &held);
+        assert_eq!(links.len(), 1);
+        assert_eq!(links[0].offset, second.offset);
+        Arc::get_mut(&mut owner.fragment).unwrap().children.push(second.clone());
+        let links = arena.links_in_containing_block_fragment(container, &owner, 1, &held);
+        assert_eq!(links.len(), 1);
+        assert_eq!(links[0].offset, second.offset);
+
         arena
             .free_subtree(container)
             .destroy_shells_and_invoke_callbacks(&crate::stage::MainThread::for_test());

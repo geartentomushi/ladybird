@@ -2488,6 +2488,7 @@ impl RunFragmentBuilder {
     pub(crate) fn take_abspos_contained_by_root(
         &self,
         pass: &LayoutPass<'_>,
+        should_take: impl Fn(&abspos_inputs::PendingAbsposChild) -> bool,
     ) -> Vec<abspos_inputs::PendingAbsposChild> {
         let root = self.root_node;
         let mut inner = self.inner.borrow_mut();
@@ -2497,6 +2498,7 @@ impl RunFragmentBuilder {
                 .extract_if(.., |entry| {
                     entry.containing_block() == root
                         && placements.chain_of_space_reaches(entry.coordinate_space_box, root, pass)
+                        && should_take(entry)
                 })
                 .collect()
         });

@@ -1,0 +1,13 @@
+<!DOCTYPE html>
+<link rel="match" href="../expected/multicol-positioned-descendant-overflow-column.html">
+<style>
+    .columns { columns: 2; column-fill: auto; column-gap: 0; width: 100px; height: 100px; }
+    .containing-block { position: relative; }
+    .parent { position: absolute; width: 50px; }
+    .child { position: absolute; top: 50px; width: 100%; height: 250px; background: green; }
+</style>
+<div class="columns">
+    <div class="containing-block">
+        <div class="parent"><div class="child"></div></div>
+    </div>
+</div>

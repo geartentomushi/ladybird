@@ -3475,7 +3475,16 @@ fn lay_out_run_root_and_contents<'pass>(
         });
     let laid_out_abspos_contained_by_root = lays_out_abspos_contained_by_root
         && run.fragmentainer.is_none()
-        && lay_out_abspos_contained_by_run_root(body_run, root_in_own_frame_left_by_run, own_frame);
+        && lay_out_abspos_contained_by_run_root(
+            body_run,
+            root_in_own_frame_left_by_run,
+            own_frame,
+            matches!(
+                &input.participation,
+                ParticipationInParentFormattingContext::AbsolutelyPositioned(inputs)
+                    if inputs.placed_in_columns && inputs.frame.is_physical()
+            ),
+        );
     // NB: The root's descendants are laid out in the frame the root establishes. A fragmentainer has no fragment of its
     //     own, so the run hands what it laid out there to the run of the box the fragmentainer belongs to. Any other
     //     run builds its root's fragment around what it laid out inside it.
@@ -3592,11 +3601,15 @@ fn lay_out_abspos_contained_by_run_root(
     body_run: &FormattingContextRun,
     root_in_own_frame: used_values::RootInputCells,
     own_frame: geometry::Frame,
+    defer_column_abspos: bool,
 ) -> bool {
     let Some(fragments) = body_run.fragments else {
         return false;
     };
-    let mut batch = fragments.take_abspos_contained_by_root(&body_run.pass);
+    let should_take = |entry: &abspos_inputs::PendingAbsposChild| {
+        !defer_column_abspos || !abspos_engine::can_fragment_in_columns(&body_run.pass, entry)
+    };
+    let mut batch = fragments.take_abspos_contained_by_root(&body_run.pass, should_take);
     if batch.is_empty() {
         return false;
     }
@@ -3608,7 +3621,7 @@ fn lay_out_abspos_contained_by_run_root(
     //     whose containing block is the root.
     while !batch.is_empty() {
         lay_out_pending_abspos_children(body_run, batch);
-        batch = fragments.take_abspos_contained_by_root(&body_run.pass);
+        batch = fragments.take_abspos_contained_by_root(&body_run.pass, should_take);
     }
     true
 }
