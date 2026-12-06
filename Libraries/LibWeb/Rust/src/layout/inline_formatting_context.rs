@@ -217,7 +217,7 @@ impl TextOverflowMarker {
     }
 
     fn insert_fragments(
-        self,
+        mut self,
         context: &InlineFormattingContext<'_>,
         line: &mut line_box::LineBoxData,
         index: usize,
@@ -225,6 +225,9 @@ impl TextOverflowMarker {
         start: usize,
         inline_offset: CssPixels,
     ) -> usize {
+        if line.uses_last_line_alignment.is_none() && context.atomic_items_are_right_to_left {
+            self.runs.reverse();
+        }
         let count = self.runs.len();
         let mut run_offset = 0.0;
         let fragments: Vec<_> = self
