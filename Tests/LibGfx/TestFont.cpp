@@ -115,6 +115,20 @@ TEST_CASE(typeface_keeps_font_metric_overrides_per_font)
     EXPECT_EQ(invisible->pixel_metrics().descent, 0.0f);
 }
 
+TEST_CASE(scaled_font_scales_metric_overrides)
+{
+    auto typeface = MUST(Gfx::Typeface::try_load_from_mapped_file(MUST(Core::MappedFile::map(TEST_INPUT("fonts/text.ttf"sv))), 0));
+    Gfx::FontMetricOverrides overrides { .ascent = 24.0f, .descent = 6.0f, .line_gap = 4.0f };
+    auto font = typeface->font(12, {}, {}, {}, overrides);
+    for (auto variant : { font, font->invisible_variant() }) {
+        auto scaled = variant->scaled(0.5f);
+        EXPECT_EQ(scaled->pixel_metrics().ascent, 12.0f);
+        EXPECT_EQ(scaled->pixel_metrics().descent, 3.0f);
+        EXPECT_EQ(scaled->pixel_metrics().line_gap, 2.0f);
+        EXPECT_EQ(scaled->is_invisible(), variant->is_invisible());
+    }
+}
+
 TEST_CASE(typeface_keeps_palette_overrides_per_font)
 {
     auto typeface = MUST(Gfx::Typeface::try_load_from_mapped_file(MUST(Core::MappedFile::map(TEST_INPUT("fonts/text.ttf"sv))), 0));
