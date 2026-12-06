@@ -325,7 +325,7 @@ Status tags:
 - **Why it existed**: The flex fragmentation check treated out-of-flow children as flex items, and the column layout did not register breakable column flexboxes as containing blocks for positioned children.
 - **Fix**: Check only in-flow flex items for continuation, and register eligible column flexboxes with the existing positioned-child column layout.
 
-### Continue fixed block-axis margins on column flex items *(Active)*
+### [PR #236](https://github.com/geartentomushi/ladybird/pull/236) — Continue fixed block-axis margins on column flex items *(Active)*
 - **Issue**: Positive fixed block-axis item margins stopped single-line column flexboxes from continuing across columns.
 - **Why it existed**: The column flex item stream rejected nonzero item margins.
 - **Fix**: Count fixed margins as space between item fragments, allowing that space to continue across column boundaries without creating item boxes in columns occupied only by margins.
