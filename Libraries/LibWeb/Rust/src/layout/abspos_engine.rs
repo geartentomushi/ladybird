@@ -198,7 +198,7 @@ pub(super) fn column_abspos_eligibility(pass: &LayoutPass<'_>) -> ColumnAbsposEl
     // A chain shares one eligibility bit so a child cannot be laid out against only one fragment of its parent.
     let mut stack = vec![(root, ColumnAbsposAncestors::default())];
     let mut anchor_candidates = Vec::new();
-    let mut anchor_query_containing_blocks = HashSet::new();
+    let mut anchor_query_containing_blocks = HashSet::default();
     while let Some((node, mut ancestors)) = stack.pop() {
         if node != root {
             let sibling = pass.next_sibling(node);
