@@ -6437,6 +6437,32 @@ fn interpolate_registered_transform(
         _ if is_registered_transform_list(from) && is_registered_transform_list(to) => {
             interpolate_transform_list(context.as_ref(), CUSTOM, from, to, delta)?
         }
+        (
+            StyleValueData::ValueList {
+                values: from,
+                separator: 1,
+                collapsible,
+            },
+            StyleValueData::ValueList {
+                values: to,
+                separator: 1,
+                ..
+            },
+        ) if from.as_slice().len() == to.as_slice().len() => {
+            let values = from
+                .as_slice()
+                .iter()
+                .zip(to.as_slice())
+                .map(|(from, to)| match (from.data(), to.data()) {
+                    (from @ StyleValueData::Transformation(_), to @ StyleValueData::Transformation(_)) => {
+                        interpolate_registered_transform(context.as_ref(), from, to, delta)
+                            .map(RetainedStyleValueData::from_owned)
+                    }
+                    _ => None,
+                })
+                .collect::<Option<Vec<_>>>()?;
+            Some(transform_list_from_values(values, 1, *collapsible))
+        }
         _ => None,
     }
 }

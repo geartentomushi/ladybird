@@ -5,6 +5,7 @@
     @property --operations { syntax: "<transform-list>"; inherits: false; initial-value: translateX(100px) scale(2); }
     @property --optional-transform { syntax: "<transform-list> | none"; inherits: false; initial-value: none; }
     @property --scale-list { syntax: "<transform-list>"; inherits: false; initial-value: scale(3); }
+    @property --comma-transforms { syntax: "<transform-function>#"; inherits: false; initial-value: scale(1), scale(2); }
 </style>
 <div id="target"></div>
 <script>
@@ -62,6 +63,16 @@
         halfway(skew);
         print("Skew with an omitted angle", "--operation");
         skew.cancel();
+
+        const comma = target.animate({ "--comma-transforms": ["translateX(100px), scale(2)", "scale(4), scale(4)"] }, 1000);
+        halfway(comma);
+        print("Comma-separated transforms interpolate pairwise", "--comma-transforms");
+        comma.cancel();
+
+        const differentLengths = target.animate({ "--comma-transforms": ["translateX(100px)", "translateX(200px), scale(4)"] }, 1000);
+        halfway(differentLengths);
+        print("Comma-separated transforms with different lengths", "--comma-transforms");
+        differentLengths.cancel();
 
         target.style.setProperty("--operation", "translateZ(100px)");
         getComputedStyle(target).getPropertyValue("--operation");
