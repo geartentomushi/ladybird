@@ -125,10 +125,30 @@ impl ContainingBlockGeometry {
 }
 
 pub(super) fn can_fragment_in_columns(pass: &LayoutPass<'_>, entry: &abspos_inputs::PendingAbsposChild) -> bool {
-    pass.frame.is_physical()
-        && entry.inline_containing_block().is_invalid()
-        && entry.containing_block_info_override.is_none()
-        && pass.column_abspos_eligibility().allows(entry.child_box)
+    if !entry.inline_containing_block().is_invalid() || entry.containing_block_info_override.is_some() {
+        return false;
+    }
+    if pass.frame.is_physical() {
+        return pass.column_abspos_eligibility().allows(entry.child_box);
+    }
+
+    let node = entry.child_box;
+    let facts = NodeFacts::new(pass, node);
+    let style = StyleValues::for_node(pass, node);
+    let containing_block = entry.containing_block();
+    let containing_style = StyleValues::for_node(pass, containing_block);
+    let anchor = style.anchor();
+    column_abspos_styles_are_eligible(pass, &facts, style, containing_block, containing_style)
+        && formatting_context::frame_established_by(pass, node) == pass.frame
+        && formatting_context::frame_established_by(pass, containing_block) == pass.frame
+        && !facts.is_anchor_candidate()
+        && anchor.position_try_fallbacks.length == 0
+        && anchor.position_area.length == 0
+        && !style.inset_top().contains_anchor_function()
+        && !style.inset_bottom().contains_anchor_function()
+        && !style.inset_left().contains_anchor_function()
+        && !style.inset_right().contains_anchor_function()
+        && !uses_anchor_size_or_center(style)
 }
 
 #[derive(Default)]
@@ -245,6 +265,19 @@ fn column_abspos_box_is_eligible(
     };
     let style = StyleValues::new(values).for_kind(pass.node_data(node).kind.get());
     let containing_style = StyleValues::new(containing_values).for_kind(pass.node_data(containing_block).kind.get());
+    column_abspos_styles_are_eligible(pass, facts, style, containing_block, containing_style)
+        && !containing_style.display().is_grid_inside()
+        && geometry::Frame::of(style.writing_mode()).is_physical()
+        && geometry::Frame::of(containing_style.writing_mode()).is_physical()
+}
+
+fn column_abspos_styles_are_eligible(
+    pass: &LayoutPass<'_>,
+    facts: &NodeFacts<'_>,
+    style: StyleValues<'_>,
+    containing_block: Node,
+    containing_style: StyleValues<'_>,
+) -> bool {
     let marker = facts.list_item_marker();
     (!facts.is_fixed_position() || !NodeFacts::new(pass, containing_block).is_viewport())
         && !facts.is_replaced_box()
@@ -252,15 +285,12 @@ fn column_abspos_box_is_eligible(
         && !facts.uses_button_layout()
         && (marker.is_invalid() || NodeFacts::new(pass, marker).list_marker_is_inside())
         && style.display().is_flow_inside()
-        && !containing_style.display().is_grid_inside()
         && style.overflow_x() == overflow::VISIBLE
         && style.overflow_y() == overflow::VISIBLE
         && containing_style.overflow_x() == overflow::VISIBLE
         && containing_style.overflow_y() == overflow::VISIBLE
         && style.direction() == direction::LTR
         && containing_style.direction() == direction::LTR
-        && geometry::Frame::of(style.writing_mode()).is_physical()
-        && geometry::Frame::of(containing_style.writing_mode()).is_physical()
 }
 
 fn uses_column_abspos_anchor(values: ComputedValuesView<'_>) -> bool {
@@ -352,6 +382,20 @@ impl ColumnAbsposLayout {
         let pass = &run.pass;
         if pass.first_child(node).is_invalid() {
             return false;
+        }
+        if !pass.frame.is_physical() {
+            let mut fixed_containing_block = abspos_inputs::ContainingBlockSearch::starting_at(node, true);
+            pass.arena()
+                .continue_containing_block_search(&mut fixed_containing_block, run.box_);
+            if !node_facts::has_flag(
+                NodeFacts::new(pass, node).data(),
+                NodeFlag::EstablishesFixedPositionContainingBlock,
+            ) && !self
+                .containing_blocks
+                .contains_key(&fixed_containing_block.containing_block)
+            {
+                return false;
+            }
         }
         self.containing_blocks.insert(
             node,

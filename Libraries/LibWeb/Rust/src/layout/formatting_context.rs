@@ -3333,7 +3333,8 @@ fn lay_out_run_root_and_contents<'pass>(
             own_frame,
             matches!(
                 &input.participation,
-                ParticipationInParentFormattingContext::AbsolutelyPositioned(inputs) if inputs.placed_in_columns
+                ParticipationInParentFormattingContext::AbsolutelyPositioned(inputs)
+                    if inputs.placed_in_columns && inputs.frame.is_physical()
             ),
         );
     // NB: The root's descendants are laid out in the frame the root establishes. A fragmentainer has no fragment of its
