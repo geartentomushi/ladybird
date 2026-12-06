@@ -457,6 +457,7 @@ fn validate_command_fields(
             p.array_span_at::<DisplayListGlyph>(offset_of!(PaintTextShadow, emphasis_glyphs))?;
             p.array_span_at::<TextShadowLayer>(offset_of!(PaintTextShadow, layers))?;
             p.enum_at::<GlyphRunOrientation>(offset_of!(PaintTextShadow, orientation))?;
+            p.enum_at::<GlyphRunOrientation>(offset_of!(PaintTextShadow, emphasis_orientation))?;
         }
         T::PaintPathBoxShadow => {
             p.span_at(offset_of!(PaintPathBoxShadow, shape_path_data))?;

@@ -964,6 +964,11 @@ Status tags:
 - **Why it existed**: The inline layout treated the bases and annotations as one sequence.
 - **Fix**: Pair horizontal ruby bases and readings in document order, including individual readings within an explicit annotation container, without counting intervening whitespace. Place annotations on the side selected by `ruby-position`. Share a wide spanning annotation’s excess width among its base columns and add justification opportunities at base boundaries so the bases align with their unannotated counterparts on a justified line.
 
+### PR pending — Paint emphasis marks in vertical text *(Active)*
+- **Issue**: CSS emphasis marks did not paint in vertical or sideways text.
+- **Why it existed**: The layout and paint code only placed marks along horizontal lines.
+- **Fix**: Reserve space and place marks on the chosen side of the vertical line, preserving mark orientation and sharing the text's shadow layers. Ruby-specific emphasis remains out of scope.
+
 ### [PR #216](https://github.com/geartentomushi/ladybird/pull/216) — Paint emphasis marks in horizontal text *(Active)*
 - **Issue**: Horizontal text did not display CSS emphasis marks even when the properties were present in computed style.
 - **Why it existed**: Inline layout and text painting did not use the computed emphasis style, color, or position.

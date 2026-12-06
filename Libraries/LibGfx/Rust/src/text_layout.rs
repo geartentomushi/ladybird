@@ -230,7 +230,11 @@ pub fn glyph_run_bounding_box(font: &FontHandle, glyphs: &GlyphBuffer, scale: f3
 /// `glyph_run_bounding_box()`, as x, y, width and height. Empty if no painted glyph has ink.
 #[must_use]
 pub fn glyph_run_ink_bounding_box(font: &FontHandle, glyphs: &GlyphBuffer, scale: f32) -> [f32; 4] {
-    glyph_ink::ink_bounding_box(font, glyphs.placed(), scale)
+    glyph_ink_bounding_box(font, glyphs.placed(), scale)
+}
+
+pub fn glyph_ink_bounding_box(font: &FontHandle, glyphs: impl Iterator<Item = PlacedGlyph>, scale: f32) -> [f32; 4] {
+    glyph_ink::ink_bounding_box(font, glyphs, scale)
 }
 
 /// Where the ink of the glyphs crosses the band from `y_top` to `y_bottom`, as pairs of left and right edges, leaving out

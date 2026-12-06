@@ -5,7 +5,7 @@
  */
 
 use crate::css::computed_value_views::ComputedValuesView;
-use crate::css::css_enums::{keyword, writing_mode};
+use crate::css::css_enums::{keyword, text_orientation, writing_mode};
 use crate::css::css_pixels::CssPixels;
 use crate::css::property_metadata::property_id;
 use crate::css::style_value::StyleValueData;
@@ -13,7 +13,9 @@ use icu_normalizer::DecomposingNormalizer;
 use icu_properties::CodePointMapData;
 use icu_properties::props::{GeneralCategory, GeneralCategoryGroup};
 use libgfx_rust::font::{FontHandle, emoji_presentation_for_code_point};
-use libgfx_rust::text_layout::{GlyphBuffer, ShapedText, TextType, glyph_run_ink_bounding_box, shape_text};
+use libgfx_rust::text_layout::{
+    GlyphBuffer, ShapedText, TextType, glyph_ink_bounding_box, glyph_run_ink_bounding_box, shape_text,
+};
 
 pub(crate) const SCALE: f32 = 0.5;
 // Each placement records its own glyphs, so bound the size of an author-supplied mark.
@@ -22,6 +24,7 @@ const MAX_MARK_CODE_UNITS: usize = 256;
 pub(crate) struct Mark<'a> {
     pub text: &'a [u16],
     pub under: bool,
+    pub upright: bool,
 }
 
 pub(crate) fn uses_auto_position(style: ComputedValuesView<'_>) -> bool {
@@ -33,9 +36,7 @@ pub(crate) fn uses_auto_position(style: ComputedValuesView<'_>) -> bool {
 
 impl<'a> Mark<'a> {
     pub(crate) fn for_style(style: ComputedValuesView<'a>, auto_under: bool) -> Option<Self> {
-        if style.writing_mode() != writing_mode::HORIZONTAL_TB {
-            return None;
-        }
+        let mode = style.writing_mode();
         let value = style.text_emphasis_value(property_id::TEXT_EMPHASIS_STYLE)?;
         let text = match value {
             StyleValueData::String { string, .. } => {
@@ -76,18 +77,30 @@ impl<'a> Mark<'a> {
             }
         };
         let position = style.text_emphasis_value(property_id::TEXT_EMPHASIS_POSITION);
-        let horizontal_position = match position {
-            Some(StyleValueData::ValueList { values, .. }) => values.as_slice().first()?.optional_data(),
-            position => position,
+        let (horizontal, vertical) = match position {
+            Some(StyleValueData::ValueList { values, .. }) => {
+                let [horizontal, vertical] = values.as_slice() else {
+                    return None;
+                };
+                (horizontal.optional_data(), vertical.optional_data())
+            }
+            position => (position, None),
         };
-        let under = auto_under
-            || matches!(
-                horizontal_position,
-                Some(StyleValueData::Keyword {
-                    keyword: keyword::UNDER
-                })
-            );
-        Some(Self { text, under })
+        let under = match mode {
+            writing_mode::HORIZONTAL_TB | writing_mode::SIDEWAYS_RL | writing_mode::SIDEWAYS_LR => {
+                auto_under
+                    || matches!(
+                        horizontal,
+                        Some(StyleValueData::Keyword {
+                            keyword: keyword::UNDER
+                        })
+                    )
+            }
+            _ => matches!(vertical, Some(StyleValueData::Keyword { keyword: keyword::LEFT })),
+        };
+        let upright = matches!(mode, writing_mode::VERTICAL_RL | writing_mode::VERTICAL_LR)
+            && style.text_orientation() != text_orientation::SIDEWAYS;
+        Some(Self { text, under, upright })
     }
 
     pub(crate) fn font(&self, style: ComputedValuesView<'_>) -> FontHandle {
@@ -105,8 +118,11 @@ impl<'a> Mark<'a> {
         shape_text(font, self.text, TextType::Common, 0.0, 0.0, 0.0)
     }
 
-    pub(crate) fn baseline_offset(&self, base_extent: CssPixels, font: &FontHandle) -> CssPixels {
-        let metrics = Metrics::new(font);
+    pub(crate) fn cross_offset(&self, base_extent: CssPixels, metrics: &Metrics) -> CssPixels {
+        if self.upright {
+            let center = base_extent + (metrics.ascent + metrics.descent) / 2;
+            return if self.under { center } else { -center };
+        }
         if self.under {
             base_extent + metrics.ascent
         } else {
@@ -154,6 +170,7 @@ pub(crate) fn base_font_extent(
     font: &FontHandle,
     glyphs: &GlyphBuffer,
     under: bool,
+    upright: bool,
 ) -> CssPixels {
     let metric = super::line_builder::font_metric_in_whole_pixels;
     let primary = if under {
@@ -165,11 +182,28 @@ pub(crate) fn base_font_extent(
         return metric(primary);
     }
     // A fallback font's metrics can be larger even when none of its ink protrudes on this side.
-    let [_, top, _, height] = glyph_run_ink_bounding_box(font, glyphs, 1.0);
-    if height <= 0.0 {
-        return metric(primary);
-    }
-    let ink = if under { top + height } else { -top };
+    let ink = if upright {
+        let [left, _, width, _] = glyph_ink_bounding_box(
+            font,
+            glyphs.placed().map(|mut placed| {
+                placed.x = -placed.glyph.advance / 2.0;
+                placed.y = 0.0;
+                placed
+            }),
+            1.0,
+        );
+        if width <= 0.0 {
+            return metric(primary);
+        }
+        let center = (metric(style.font_ascent()) - metric(style.font_descent())).to_float() / 2.0;
+        if under { -center - left } else { center + left + width }
+    } else {
+        let [_, top, _, height] = glyph_run_ink_bounding_box(font, glyphs, 1.0);
+        if height <= 0.0 {
+            return metric(primary);
+        }
+        if under { top + height } else { -top }
+    };
     metric(primary).max(CssPixels::nearest_value_for_f32(ink).ceil())
 }
 

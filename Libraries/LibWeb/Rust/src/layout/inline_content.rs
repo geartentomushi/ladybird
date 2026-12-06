@@ -334,6 +334,10 @@ impl GlyphRunRecord {
             None => callback(&ClusterGeometry::of(self)),
         }
     }
+
+    pub(crate) fn upright_emphasis_geometry(&self, letter_spacing: f32) -> ClusterGeometry {
+        ClusterGeometry::with_upright_advance(self, Some(self.font.facts().pixel_size + letter_spacing))
+    }
 }
 
 /// Where each cluster of a glyph run lies along the inline axis, in logical order, with offsets in code units of the
@@ -400,14 +404,25 @@ impl ClusterGeometry {
     }
 
     fn of(run: &GlyphRunRecord) -> Self {
+        Self::with_upright_advance(run, None)
+    }
+
+    fn with_upright_advance(run: &GlyphRunRecord, upright_advance: Option<f32>) -> Self {
         let mut clusters: Vec<ClusterExtent> = Vec::new();
         let mut pen = 0.0f32;
         for placed in run.glyphs.placed() {
-            // NB: Upright glyphs are placed across the line, so their advances give their inline positions.
-            let left = if run.is_upright { pen } else { placed.x };
-            let right = left + placed.glyph.advance;
-            pen += placed.glyph.advance;
             let length = placed.glyph.length_in_code_units();
+            // NB: Upright glyphs are placed across the line, so their advances give their inline positions.
+            let (left, right) = if let Some(advance) = upright_advance {
+                if length == 0 || !placed.glyph.should_paint() {
+                    continue;
+                }
+                (placed.y, placed.y + advance)
+            } else {
+                let left = if run.is_upright { pen } else { placed.x };
+                (left, left + placed.glyph.advance)
+            };
+            pen += placed.glyph.advance;
             if length > 0 {
                 let start = placed.cluster_start as usize;
                 clusters.push(ClusterExtent {
