@@ -204,7 +204,7 @@ Status tags:
 - **Why it existed**: Inline layout only drew the built-in ellipsis.
 - **Fix**: Shape and place the string at the overflowing edge, and clip to whole characters for an empty marker.
 
-### Accumulate SVG motion paths across repeats *(Active; PR pending)*
+### [PR #249](https://github.com/geartentomushi/ladybird/pull/249) — Accumulate SVG motion paths across repeats *(Active)*
 - **Issue**: SVG objects with cumulative motion jumped back to the original path on every repeat.
 - **Why it existed**: The browser sampled the position within one repeat, without adding the offsets from completed repeats or honoring the total repeat duration.
 - **Fix**: Add the path endpoint once per completed repeat, leave the angle unchanged by accumulation, and stop repeating at the specified duration.
