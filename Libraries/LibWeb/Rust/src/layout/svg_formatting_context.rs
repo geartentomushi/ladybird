@@ -170,8 +170,6 @@ fn path_of_rects(rects: &[FloatRect]) -> libgfx_rust::path::Path {
 /// A unit of a writing system - such as a Latin alphabetic letter (including its diacritics),
 /// Hangul syllable, Chinese ideographic character, Myanmar syllable cluster - that is indivisible
 /// with respect to a particular typographic operation [...]
-/// FIXME: The glyphs are taken to be in code unit order, which holds for the left-to-right text
-///        this layout shapes.
 fn append_svg_text_character_cells(
     cells: &mut Vec<FfiSvgTextCharacterCell>,
     glyphs: &libgfx_rust::text_layout::GlyphBuffer,
@@ -181,45 +179,9 @@ fn append_svg_text_character_cells(
     height: f32,
     spacing_after_each_character: f32,
 ) {
-    let placed: Vec<_> = glyphs.placed().collect();
-    let mut covered = 0usize;
-    let mut index = 0usize;
-    while index < placed.len() && covered < length_in_code_units {
-        let first = placed[index];
-        // A glyph that maps to no code unit of its own (a combining mark's, e.g.) belongs to the
-        // typographic character before it, so it extends that character's cell. One at the start
-        // of the run has no character before it, so it joins the character after it instead.
-        let mut next = index + 1;
-        let mut code_units = first.glyph.length_in_code_units();
-        while next < placed.len() && (placed[next].glyph.length_in_code_units() == 0 || code_units == 0) {
-            code_units += placed[next].glyph.length_in_code_units();
-            next += 1;
-        }
-        let end_x = placed.get(next).map_or(run_end_x, |glyph| glyph.x);
-        let code_units = code_units.max(1).min(length_in_code_units - covered);
-        let cell = FfiSvgTextCharacterCell {
-            x: first.x,
-            y: top,
-            width: end_x - first.x - spacing_after_each_character,
-            height,
-            alignment_point_y: 0.0,
-            rotation: 0.0,
-            starts_typographic_character: true,
-        };
-        cells.push(cell);
-        cells.extend(std::iter::repeat_n(
-            FfiSvgTextCharacterCell {
-                starts_typographic_character: false,
-                ..cell
-            },
-            code_units - 1,
-        ));
-        covered += code_units;
-        index = next;
-    }
-    // A code unit no glyph accounts for gets an empty cell at the run's end, so that indices keep
-    // lining up with the characters.
-    cells.extend(std::iter::repeat_n(
+    let start = cells.len();
+    cells.resize(
+        start + length_in_code_units,
         FfiSvgTextCharacterCell {
             x: run_end_x,
             y: top,
@@ -229,8 +191,41 @@ fn append_svg_text_character_cells(
             rotation: 0.0,
             starts_typographic_character: false,
         },
-        length_in_code_units - covered,
-    ));
+    );
+    let mut glyphs = glyphs.placed().peekable();
+    while let Some(first) = glyphs.next() {
+        let cluster_start = first.cluster_start as usize;
+        if cluster_start >= length_in_code_units {
+            continue;
+        }
+        while glyphs
+            .next_if(|glyph| glyph.cluster_start == first.cluster_start)
+            .is_some()
+        {}
+        let end_x = glyphs.peek().map_or(run_end_x, |glyph| glyph.x);
+        let code_units = first
+            .glyph
+            .length_in_code_units()
+            .min(length_in_code_units - cluster_start);
+        if code_units == 0 {
+            continue;
+        }
+        let cell = FfiSvgTextCharacterCell {
+            x: first.x,
+            y: top,
+            width: end_x - first.x - spacing_after_each_character,
+            height,
+            alignment_point_y: 0.0,
+            rotation: 0.0,
+            starts_typographic_character: true,
+        };
+        let cluster = &mut cells[start + cluster_start..][..code_units];
+        cluster[0] = cell;
+        cluster[1..].fill(FfiSvgTextCharacterCell {
+            starts_typographic_character: false,
+            ..cell
+        });
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
