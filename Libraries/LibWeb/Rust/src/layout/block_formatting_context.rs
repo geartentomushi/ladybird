@@ -165,6 +165,7 @@ pub(crate) struct BlockContainer {
     pub(crate) node: Node,
     pub(crate) cells: used_values::RootInputCells,
     pub(crate) has_cloned_block_start_decoration_in_column: bool,
+    pub(crate) has_cloned_block_end_decoration_in_column: bool,
     /// Whether the block-axis percentage insets of the boxes laid out in the container resolve against a definite
     /// block size.
     pub(crate) percentage_block_insets_have_definite_basis: bool,
@@ -177,6 +178,7 @@ impl BlockContainer {
             node: run.box_,
             cells: root_cells,
             has_cloned_block_start_decoration_in_column: false,
+            has_cloned_block_end_decoration_in_column: false,
             percentage_block_insets_have_definite_basis: run
                 .percentage_block_insets_of_root_children_have_definite_basis(&root_cells),
         }
@@ -193,6 +195,7 @@ impl BlockContainer {
             node,
             cells,
             has_cloned_block_start_decoration_in_column: containing_block.has_cloned_block_start_decoration_in_column,
+            has_cloned_block_end_decoration_in_column: containing_block.has_cloned_block_end_decoration_in_column,
             percentage_block_insets_have_definite_basis:
                 formatting_context::percentage_block_insets_have_definite_basis_in(
                     pass,
@@ -4537,6 +4540,7 @@ impl<'pass> BlockFormattingContext<'pass> {
                     node,
                     cells,
                     has_cloned_block_start_decoration_in_column: false,
+                    has_cloned_block_end_decoration_in_column: false,
                     percentage_block_insets_have_definite_basis: false,
                 },
                 input.clone(),
@@ -6034,6 +6038,8 @@ impl<'pass> BlockFormattingContext<'pass> {
                     continuation_block_start_decoration.unwrap_or((cells.padding_top, cells.border_top));
                 node_as_block_container.has_cloned_block_start_decoration_in_column |=
                     padding != CssPixels::default() || border != CssPixels::default();
+                node_as_block_container.has_cloned_block_end_decoration_in_column |=
+                    cells.padding_bottom != CssPixels::default() || cells.border_bottom != CssPixels::default();
             }
             if is_list_item_box && continuation.is_none() {
                 outside_marker_laid_out_before_contents =

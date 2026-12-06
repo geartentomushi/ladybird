@@ -1234,14 +1234,21 @@ void republish_presentational_hints(DOM::Element& element)
     record_element_declarations_changed(element, ElementDeclarationKind::SvgPresentationAttribute, true, true);
 }
 
+static bool can_take_table_rules_hint(DOM::Element const& element)
+{
+    return element.namespace_uri() == Namespace::HTML
+        && first_is_one_of(element.local_name(), HTML::TagNames::colgroup, HTML::TagNames::thead, HTML::TagNames::tbody, HTML::TagNames::tfoot, HTML::TagNames::tr, HTML::TagNames::td, HTML::TagNames::th);
+}
+
 static bool element_has_presentational_hints_to_publish(DOM::Element const& element, ElementKind const& kind)
 {
+    if (can_take_table_rules_hint(element))
+        return true;
     if (has_flag(kind.open_facts, ElementOpenFacts::PresentationalHints)) {
         if (element.publishes_presentational_hints_on_arrival())
             return true;
-        // A table cell can take hints from its table's border and cellpadding, and an image from its
-        // <picture>'s <source>, without a presentational attribute of its own.
-        if (element.namespace_uri() == Namespace::HTML && first_is_one_of(element.local_name(), HTML::TagNames::td, HTML::TagNames::th, HTML::TagNames::img))
+        // An image can take hints from its <picture>'s <source>.
+        if (element.namespace_uri() == Namespace::HTML && element.local_name() == HTML::TagNames::img)
             return true;
         // The cascade also reads the width and height attributes of an element that supports them.
         if (element.supports_dimension_attributes()
@@ -1765,9 +1772,9 @@ void record_element_moved(DOM::Element& element, DOM::Node* old_parent, DOM::Ele
                     && (descendant->has_attribute(HTML::AttributeNames::width) || descendant->has_attribute(HTML::AttributeNames::height)))
                     republish_presentational_hints(*descendant);
             }
-            // A table cell's hints come from the table it is now under.
-            if (auto* descendant = as_if<DOM::Element>(node); descendant && descendant->namespace_uri() == Namespace::HTML && descendant->style_node_id() != no_style_node
-                && first_is_one_of(descendant->local_name(), HTML::TagNames::td, HTML::TagNames::th))
+            // Table parts take hints from the table they are now under.
+            if (auto* descendant = as_if<DOM::Element>(node); descendant && descendant->style_node_id() != no_style_node
+                && can_take_table_rules_hint(*descendant))
                 republish_presentational_hints(*descendant);
             return TraversalDecision::Continue;
         });
@@ -3117,6 +3124,13 @@ void record_element_attribute_changed(DOM::Element& element, Utf16FlyString cons
     if ((name == HTML::AttributeNames::border || name == HTML::AttributeNames::cellpadding) && is<HTML::HTMLTableElement>(element)) {
         element.for_each_in_subtree_of_type<HTML::HTMLTableCellElement>([](auto& cell) {
             republish_presentational_hints(cell);
+            return TraversalDecision::Continue;
+        });
+    }
+    if (name == HTML::AttributeNames::rules && !namespace_uri.has_value() && is<HTML::HTMLTableElement>(element)) {
+        element.for_each_in_subtree_of_type<DOM::Element>([](DOM::Element& descendant) {
+            if (can_take_table_rules_hint(descendant))
+                republish_presentational_hints(descendant);
             return TraversalDecision::Continue;
         });
     }

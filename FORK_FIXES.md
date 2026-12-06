@@ -167,12 +167,24 @@ Status tags:
 
 ---
 
+## HTML Forms & Controls
+
+### [PR #251](https://github.com/geartentomushi/ladybird/pull/251) — Early upstream pick: rebuild select shadow trees *(Active)*
+- **Issue**: Changing a `<select>` from a sized list box to a multiple list box could crash WebContent.
+- **Why it existed**: The list box's manually assigned options remained attached to the old shadow tree after the tree was discarded, so rebuilding the list box later tried to resolve a slot whose shadow root no longer had a host.
+- **Fix**: Upstream commit [`581d3691feb`](https://github.com/LadybirdBrowser/ladybird/commit/581d3691feb2667e9cc411216424e8b3edf08945) clears the old slot assignment and replaces the children of the existing shadow root instead of discarding it. The fork picked this upstream fix early; drop this entry once the upstream sync includes the commit.
+
 ## Layout & Rendering
 
 ### [PR #252](https://github.com/geartentomushi/ladybird/pull/252) — Paint collapsed table borders on the correct axes in vertical writing modes *(Active)*
 - **Issue**: In vertical tables, collapsed borders could run along the wrong cell edges or outside the table.
 - **Why it existed**: Layout resolved the borders in the table's writing mode, but painting treated the resulting grid as horizontal.
 - **Fix**: Convert the border grid and its offsets to physical coordinates before painting.
+
+### [PR #241](https://github.com/geartentomushi/ladybird/pull/241) — Include table captions in table size measurements *(Active)*
+- **Issue**: For a table with a caption, scripts reading `clientWidth`/`clientHeight` or `scrollWidth`/`scrollHeight` got the size of the table grid alone, without the caption. A table that holds only a caption also came out 2px too big in every measurement, including `offsetWidth`/`offsetHeight`.
+- **Why it existed**: Those properties measured the inner table box instead of the outer box that holds both the table and its captions (the box `offsetWidth` already used). Separately, table layout added the gap between cells (`border-spacing`) even when the table had no columns.
+- **Fix**: Measure the outer table box for client and scroll sizes too, and lay out a table with no columns (such as one holding only a caption) without any cell spacing, as the CSS Tables spec says. Chrome and Firefox give the same caption-table sizes. A table with columns but no rows still gets the spacing; Chrome and Firefox disagree on that case.
 
 ### [PR #234](https://github.com/geartentomushi/ladybird/pull/234) — Keep scroll dimensions of layout-contained boxes *(Active)*
 - **Issue**: A layout-contained box could report zero scroll width or height even when a child extended thousands of pixels in that direction.
@@ -204,10 +216,20 @@ Status tags:
 - **Why it existed**: The default stylesheet was missing the HTML rendering rule for those forms.
 - **Fix**: Apply the [HTML tables rule](https://html.spec.whatwg.org/multipage/rendering.html#tables-2) only in HTML documents, so the listed direct children are hidden even if the page declares an important display value. XHTML documents keep their previous behavior.
 
+### [PR #245](https://github.com/geartentomushi/ladybird/pull/245) — Honor the legacy table `rules` attribute *(Active)*
+- **Issue**: Tables with `rules` did not draw the requested lines between rows, columns, cells, or groups.
+- **Why it existed**: The attribute set border colors but did not select collapsed borders or give lines to the correct table parts.
+- **Fix**: Apply the HTML presentational hints to the table and its matching rows, cells, and groups, while preserving explicit page styles and the outer border from the `border` attribute.
+
 ### Render CSS text-overflow strings *(Active; PR pending)*
 - **Issue**: Clipped text showed no author-supplied overflow marker.
 - **Why it existed**: Inline layout only drew the built-in ellipsis.
 - **Fix**: Shape and place the string at the overflowing edge, and clip to whole characters for an empty marker.
+
+### [PR #249](https://github.com/geartentomushi/ladybird/pull/249) — Accumulate SVG motion paths across repeats *(Active)*
+- **Issue**: SVG objects with cumulative motion jumped back to the original path on every repeat.
+- **Why it existed**: The browser sampled the position within one repeat, without adding the offsets from completed repeats or honoring the total repeat duration.
+- **Fix**: Add the path endpoint once per completed repeat, leave the angle unchanged by accumulation, and stop repeating at the specified duration.
 
 ### [PR #209](https://github.com/geartentomushi/ladybird/pull/209) — Size animated nested SVG viewports from XML attributes *(Active)*
 - **Issue**: A nested SVG could grow to the outer SVG's width when CSS animated its width to `inherit`.
@@ -315,6 +337,11 @@ Status tags:
 - **Why it existed**: Scripted focus used the host's whole border box as the scroll target.
 - **Fix**: Use the selection focus in the host as the scroll target when it has a caret rectangle; otherwise keep the element-box behavior.
 
+### PR: TBD — Align scroll targets inside CSS-scaled scrollers *(Active)*
+- **Issue**: Focusing or scrolling to an element inside a scaled scroll container could overshoot and leave the target out of view.
+- **Why it existed**: Scroll-into-view used viewport distances as local scroll offsets, and passed unscaled movement to outer scroll containers.
+- **Fix**: Align in the scroller's local space for axis-aligned CSS scales, and map the resulting movement back to viewport space before aligning outer scrollers.
+
 ### [PR #156](https://github.com/geartentomushi/ladybird/pull/156) — Align vertical text at fractional positions *(Active)*
 - **Issue**: Vertical text in some absolutely positioned elements painted a pixel away from its background.
 - **Why it existed**: The glyph painter turned the text around an enclosing device rectangle whose starting edge could be a pixel away from the snapped background.
@@ -369,6 +396,11 @@ Status tags:
 - **Issue**: Shapes sized or positioned in `ex` units could be slightly too small or offset.
 - **Why it existed**: Ladybird rounded the font's x-height to a layout pixel increment before multiplying it by the CSS length, which magnified small rounding errors.
 - **Fix**: Keep the font's x-height unrounded when resolving `ex` and `rex` lengths.
+
+### Account for text trim when fitting continued lines at column ends *(Active; PR pending)*
+- **Issue**: A line inside a continued child block or anonymous wrapper could be pushed to the next column even when it fit after column-end trimming.
+- **Why it existed**: The fork's column fitting did not use the column-end trim for these lines. The line metrics come from [upstream Ladybird PR #16986](https://github.com/LadybirdBrowser/ladybird/pull/16986).
+- **Fix**: Consider the trimmed edge when choosing a line break at the end of a horizontal column, and trim the retained line at that break. Preserve the child's own end trim and do not trim through retained block-end decoration, per [CSS Inline 3 §6.2](https://drafts.csswg.org/css-inline-3/#text-box-trim) and the [multicolumn model](https://drafts.csswg.org/css-multicol-1/#the-multi-column-model).
 
 ### Trim text at column starts through continued blocks *(Active; PR pending)*
 - **Issue**: The first line of a continued child block or anonymous wrapper kept its top half-leading at a new column start.

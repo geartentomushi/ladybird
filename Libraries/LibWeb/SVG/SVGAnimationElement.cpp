@@ -7,6 +7,7 @@
 #include <LibWeb/SVG/SVGAnimationElement.h>
 
 #include <AK/Math.h>
+#include <AK/NumericLimits.h>
 #include <LibWeb/CSS/PropertyNameAndID.h>
 #include <LibWeb/CSS/StyleEngineInput.h>
 #include <LibWeb/CSS/StyleValues/StyleValue.h>
@@ -67,7 +68,7 @@ void SVGAnimationElement::moved_from(IsSubtreeRoot is_subtree_root, GC::Ptr<Node
 void SVGAnimationElement::attribute_changed(Utf16FlyString const& name, Optional<Utf16String> const& old_value, Optional<Utf16String> const& value, Optional<Utf16FlyString> const& namespace_)
 {
     Base::attribute_changed(name, old_value, value, namespace_);
-    if (first_is_one_of(name, AttributeNames::attributeName, AttributeNames::begin, AttributeNames::dur, AttributeNames::fill, AttributeNames::repeatCount) && !namespace_.has_value())
+    if (first_is_one_of(name, AttributeNames::attributeName, AttributeNames::begin, AttributeNames::dur, AttributeNames::fill, AttributeNames::repeatCount, AttributeNames::repeatDur) && !namespace_.has_value())
         update_animation();
 }
 
@@ -125,12 +126,12 @@ double SVGAnimationElement::simple_duration() const
 }
 
 // https://svgwg.org/specs/animations/#RepeatCountAttribute
-double SVGAnimationElement::repeat_count() const
+Optional<double> SVGAnimationElement::repeat_count() const
 {
     // Specifies the number of iterations of the animation function. It can have the following attribute values:
     auto repeat_count = get_attribute(AttributeNames::repeatCount);
     if (!repeat_count.has_value())
-        return 1;
+        return {};
 
     // <number>
     //     This is a (base 10) "floating point" numeric value that specifies the number of iterations. It can include
@@ -146,8 +147,19 @@ double SVGAnimationElement::repeat_count() const
     if (*repeat_count == "indefinite"sv)
         return AK::Infinity<double>;
 
-    // NB: SMIL Animation ignores a value with any error in its syntax, which leaves a single iteration.
-    return 1;
+    // NB: SMIL Animation ignores a value with any error in its syntax.
+    return {};
+}
+
+// https://svgwg.org/specs/animations/#RepeatDurAttribute
+Optional<double> SVGAnimationElement::repeat_duration() const
+{
+    auto value = get_attribute(AttributeNames::repeatDur);
+    if (!value.has_value())
+        return {};
+    if (*value == "indefinite"sv)
+        return AK::Infinity<double>;
+    return parse_clock_value_in_milliseconds(*value);
 }
 
 // https://svgwg.org/specs/animations/#FillAttribute
@@ -246,7 +258,9 @@ bool SVGAnimationElement::is_active_at(double time) const
     auto begin_time = interval_begin_time();
     if (!begin_time.has_value() || time < *begin_time)
         return false;
-    auto active_end = *begin_time + simple_duration() * repeat_count();
+    auto repeat_duration = this->repeat_duration();
+    auto count = repeat_count().value_or(repeat_duration.has_value() ? AK::Infinity<double> : 1);
+    auto active_end = *begin_time + min(simple_duration() * count, repeat_duration.value_or(AK::Infinity<double>));
     if (auto end_time = interval_end_time(); end_time.has_value())
         active_end = min(active_end, *end_time);
     return time < active_end;
@@ -340,27 +354,40 @@ void SVGAnimationElement::update_animation()
     // FIXME: Resolve the interval from the other timing attributes.
     // FIXME: A running animation requests a rendering update on every frame, even when its output cannot change, as
     //        with an indefinite one. This keeps the rendering loop running for as long as such an animation is active.
+    auto duration = simple_duration();
+    auto repeat_duration = this->repeat_duration();
+    auto count = repeat_count().value_or(repeat_duration.has_value() ? AK::Infinity<double> : 1);
+    auto duration_limit = repeat_duration.value_or(AK::Infinity<double>);
+    if (auto end_time = interval_end_time(); end_time.has_value())
+        duration_limit = min(duration_limit, *end_time - *begin_time);
+
     Animations::RustFFI::SpecifiedEffectTiming timing {
         .start_delay = *begin_time,
         .end_delay = 0,
-        .iteration_duration = { .is_auto = false, .milliseconds = simple_duration() },
+        .iteration_duration = { .is_auto = false, .milliseconds = duration },
         .iteration_start = 0,
-        .iteration_count = repeat_count(),
+        .iteration_count = count,
         .fill_mode = static_cast<Animations::RustFFI::FillMode>(to_underlying(fill_mode())),
         .playback_direction = Animations::RustFFI::PlaybackDirection::Normal,
     };
     Optional<CSS::EasingFunction> timing_function;
 
-    // NB: An end time cuts the active duration short. With an indefinite simple duration, the animation holds the
-    //     value at its start for the active duration that remains.
-    if (auto end_time = interval_end_time(); end_time.has_value()) {
-        auto active_duration = *end_time - *begin_time;
-        if (isinf(timing.iteration_duration.milliseconds)) {
-            timing.iteration_duration.milliseconds = active_duration;
+    // https://www.w3.org/TR/smil-animation/#ComputingActiveDur
+    if (isfinite(duration_limit)) {
+        if (isinf(duration)) {
+            // NB: With an indefinite simple duration, the animation holds its starting value.
+            timing.iteration_duration.milliseconds = duration_limit;
             timing.iteration_count = 1;
             timing_function = CSS::EasingFunction::parse("linear(0, 0)"_utf16);
         } else {
-            timing.iteration_count = min(timing.iteration_count, active_duration / timing.iteration_duration.milliseconds);
+            auto duration_limited_count = duration_limit / duration;
+            auto nearest_integer = AK::round(duration_limited_count);
+            // Equivalent clock values can round differently when converted to milliseconds.
+            if (isfinite(duration_limited_count) && nearest_integer >= 1
+                && AK::fabs(duration_limited_count - nearest_integer) <= nearest_integer * NumericLimits<double>::epsilon()) {
+                duration_limited_count = nearest_integer;
+            }
+            timing.iteration_count = min(timing.iteration_count, duration_limited_count);
         }
     }
 
@@ -375,6 +402,7 @@ void SVGAnimationElement::update_animation()
         .timing_function = timing_function.has_value() ? &timing_function_descriptor : nullptr,
         .timing_function_serialization = timing_function_serialization.raw_identity(),
         .begin_time = *begin_time,
+        .accumulates_motion_path_translation = accumulates_motion_path_translation(),
     };
     m_animation = Animations::AnimationRef::adopt(*Animations::RustFFI::animations_smil_animation_create(&description, Animations::web_animation_perform_host_effect));
     CSS::record_attr_names_read_by_keyframes(*target, keyframe_set);

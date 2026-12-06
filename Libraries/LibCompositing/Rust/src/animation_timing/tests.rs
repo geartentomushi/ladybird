@@ -338,6 +338,19 @@ fn progress_fills_at_the_ends() {
 }
 
 #[test]
+fn progress_fills_at_the_end_of_a_fractional_duration() {
+    let timing = AnimationEffectTiming {
+        fill_mode: FillMode::Forwards,
+        iteration_duration: ms(0.1),
+        iteration_count: 3.0,
+        ..one_second()
+    };
+    let resolved = resolved_at(&timing, &playing(1.0), &document_timeline(1.0));
+    assert_eq!(simple_iteration_progress(&timing, &resolved), Some(1.0));
+    assert_eq!(current_iteration(&timing, &resolved), Some(2.0));
+}
+
+#[test]
 fn a_hold_time_wins_over_the_timeline() {
     let animation = AnimationPlayback {
         hold_time: Some(ms(500.0)).into(),

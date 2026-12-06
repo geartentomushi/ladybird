@@ -1502,11 +1502,19 @@ impl<'pass> TableFormattingContext<'pass> {
         participant_box.content_offset.set(content_offset);
     }
 
+    /// https://drafts.csswg.org/css-tables-3/#table-layout-algorithm
+    /// A table whose row/column grid has no slot is laid out as an empty table, whose size is that of its
+    /// borders, paddings and captions, without any border spacing.
+    /// FIXME: A grid with columns but no rows has no slot either, but its columns are still sized here.
+    fn is_empty_table(&self) -> bool {
+        self.columns.is_empty()
+    }
+
     fn border_spacing_inline(&self) -> CssPixels {
         let style = self.style(self.run.box_);
         // When a table is laid out in collapsed-borders mode, the border-spacing of the table-root is ignored (as if it was set to 0px):
         // https://www.w3.org/TR/css-tables-3/#collapsed-style-overrides
-        if style.border_collapse() != BORDER_COLLAPSE_SEPARATE {
+        if style.border_collapse() != BORDER_COLLAPSE_SEPARATE || self.is_empty_table() {
             CssPixels::default()
         } else {
             style.border_spacing_horizontal()
@@ -1517,7 +1525,7 @@ impl<'pass> TableFormattingContext<'pass> {
         let style = self.style(self.run.box_);
         // When a table is laid out in collapsed-borders mode, the border-spacing of the table-root is ignored (as if it was set to 0px):
         // https://www.w3.org/TR/css-tables-3/#collapsed-style-overrides
-        if style.border_collapse() != BORDER_COLLAPSE_SEPARATE {
+        if style.border_collapse() != BORDER_COLLAPSE_SEPARATE || self.is_empty_table() {
             CssPixels::default()
         } else {
             style.border_spacing_vertical()

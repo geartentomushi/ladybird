@@ -23,6 +23,7 @@
 #include <LibGC/WeakHashMap.h>
 #include <LibGfx/Bitmap.h>
 #include <LibGfx/DecodedImageFrame.h>
+#include <LibGfx/Matrix.h>
 #include <LibJS/Runtime/Array.h>
 #include <LibJS/Runtime/Object.h>
 #include <LibURL/Parser.h>
@@ -2449,11 +2450,12 @@ int Element::client_width() const
     const_cast<Document&>(document()).update_layout_if_needed_for_node(*this, UpdateLayoutReason::ElementClientWidth);
 
     // 1. If the element has no associated CSS layout box or if the CSS layout box is inline, return zero.
+    // NB: A table's box is its table wrapper box, which contains its captions.
     Optional<ScopedForcedContentVisibilityLayout> forced_layout;
-    auto const* layout_node = this->layout_node(read);
+    auto const* layout_node = principal_layout_node(read);
     if (!layout_node) {
         forced_layout.emplace(*this, UpdateLayoutReason::ElementClientWidth);
-        layout_node = this->layout_node(read);
+        layout_node = principal_layout_node(read);
     }
     if (!layout_node || layout_node->is_fragmented_inline() || !Painting::has_committed_box(*layout_node))
         return 0;
@@ -2482,11 +2484,12 @@ int Element::client_height() const
     const_cast<Document&>(document()).update_layout_if_needed_for_node(*this, UpdateLayoutReason::ElementClientHeight);
 
     // 1. If the element has no associated CSS layout box or if the CSS layout box is inline, return zero.
+    // NB: A table's box is its table wrapper box, which contains its captions.
     Optional<ScopedForcedContentVisibilityLayout> forced_layout;
-    auto const* layout_node = this->layout_node(read);
+    auto const* layout_node = principal_layout_node(read);
     if (!layout_node) {
         forced_layout.emplace(*this, UpdateLayoutReason::ElementClientHeight);
-        layout_node = this->layout_node(read);
+        layout_node = principal_layout_node(read);
     }
     if (!layout_node || layout_node->is_fragmented_inline() || !Painting::has_committed_box(*layout_node))
         return 0;
@@ -3457,11 +3460,12 @@ int Element::scroll_width()
         return max(viewport_scrolling_area_width, viewport_width);
 
     // 6. If the element does not have any associated box return zero and terminate these steps.
+    // NB: A table's box is its table wrapper box, which contains its captions.
     Optional<ScopedForcedContentVisibilityLayout> forced_layout;
-    auto const* layout_node = this->layout_node(read);
+    auto const* layout_node = principal_layout_node(read);
     if (!layout_node || element_is_skipping_its_contents(*this)) {
         forced_layout.emplace(*this, UpdateLayoutReason::ElementScrollWidth, true);
-        layout_node = this->layout_node(read);
+        layout_node = principal_layout_node(read);
     }
     if (!layout_node || !Painting::has_committed_box(*layout_node))
         return 0;
@@ -3509,11 +3513,12 @@ int Element::scroll_height()
         return max(viewport_scrolling_area_height, viewport_height);
 
     // 6. If the element does not have any associated box return zero and terminate these steps.
+    // NB: A table's box is its table wrapper box, which contains its captions.
     Optional<ScopedForcedContentVisibilityLayout> forced_layout;
-    auto const* layout_node = this->layout_node(read);
+    auto const* layout_node = principal_layout_node(read);
     if (!layout_node || element_is_skipping_its_contents(*this)) {
         forced_layout.emplace(*this, UpdateLayoutReason::ElementScrollHeight, true);
-        layout_node = this->layout_node(read);
+        layout_node = principal_layout_node(read);
     }
     if (!layout_node || !Painting::has_committed_box(*layout_node))
         return 0;
@@ -3905,7 +3910,22 @@ WebIDL::ExceptionOr<void> Element::insert_adjacent_text(Utf16View where, Utf16Vi
 }
 
 // https://drafts.csswg.org/cssom-view-1/#determine-the-scroll-into-view-position
-static CSSPixelPoint determine_the_scroll_into_view_position(Layout::BegunRead const& read, ScrollIntoViewTarget target, CSSPixelRect target_bounding_border_box, Element::ScrollLogicalPosition block, Element::ScrollLogicalPosition inline_, Node& scrolling_box, ScrollIntoViewMode scroll_mode)
+static Gfx::FloatPoint scroll_into_view_viewport_scale(Layout::Node const& scrolling_box)
+{
+    auto mapping = Painting::viewport_mapping(scrolling_box.document());
+    if (!Painting::has_accumulated_visual_context(scrolling_box))
+        return { 1, 1 };
+    Gfx::FloatMatrix4x4 matrix;
+    Layout::RustFFI::viewport_mapping_matrix_to_viewport(mapping, Painting::accumulated_visual_context(scrolling_box).spatial, Layout::RustFFI::ViewportSpace::LayoutViewport, &matrix);
+
+    // Only undo scales that preserve the axes of the viewport bounding rectangles.
+    if (matrix[0, 1] != 0 || matrix[1, 0] != 0 || matrix[3, 0] != 0 || matrix[3, 1] != 0 || matrix[3, 3] != 1
+        || !__builtin_isfinite(matrix[0, 0]) || !__builtin_isfinite(matrix[1, 1]) || matrix[0, 0] == 0 || matrix[1, 1] == 0)
+        return { 1, 1 };
+    return { matrix[0, 0], matrix[1, 1] };
+}
+
+static CSSPixelPoint determine_the_scroll_into_view_position(Layout::BegunRead const& read, ScrollIntoViewTarget target, CSSPixelRect target_bounding_border_box, Element::ScrollLogicalPosition block, Element::ScrollLogicalPosition inline_, Node& scrolling_box, Gfx::FloatPoint viewport_scale, ScrollIntoViewMode scroll_mode)
 {
     // To determine the scroll-into-view position of a target, which is an Element, pseudo-element, or Range, with a
     // block flow direction position block, an inline base direction position inline, and a scrolling box scrolling box,
@@ -3914,6 +3934,7 @@ static CSSPixelPoint determine_the_scroll_into_view_position(Layout::BegunRead c
     CSSPixelRect scrolling_box_rect;
     CSSPixelRect visible_scrollport_rect;
     CSSPixelPoint current_scroll_position;
+    Gfx::Size<double> unrounded_size_difference;
     Layout::NodeWithStyle const* scrolling_box_layout_node = nullptr;
     if (scrolling_box.is_document()) {
         auto& document = scrolling_box.document();
@@ -3944,6 +3965,24 @@ static CSSPixelPoint determine_the_scroll_into_view_position(Layout::BegunRead c
         scrolling_box_rect = Painting::rect_to_viewport(*layout_node, Painting::scroll_snapport_rect(*layout_node), Layout::RustFFI::ViewportSpace::LayoutViewport);
         if (scroll_mode == ScrollIntoViewMode::IfNeeded)
             visible_scrollport_rect = Painting::rect_to_viewport(*layout_node, Painting::first_fragment_scrollport_rect(*layout_node), Layout::RustFFI::ViewportSpace::LayoutViewport);
+        if (viewport_scale != Gfx::FloatPoint { 1, 1 }) {
+            unrounded_size_difference = {
+                (target_bounding_border_box.width() - scrolling_box_rect.width()).to_double() / __builtin_fabs(viewport_scale.x()),
+                (target_bounding_border_box.height() - scrolling_box_rect.height()).to_double() / __builtin_fabs(viewport_scale.y()),
+            };
+            auto origin = scrolling_box_rect.location();
+            auto to_scroll_space = [&](CSSPixelRect const& rect) {
+                auto x = [&](CSSPixels edge) { return CSSPixels::nearest_value_for((edge.to_double() - origin.x().to_double()) / viewport_scale.x()); };
+                auto y = [&](CSSPixels edge) { return CSSPixels::nearest_value_for((edge.to_double() - origin.y().to_double()) / viewport_scale.y()); };
+                auto left = x(viewport_scale.x() > 0 ? rect.left() : rect.right());
+                auto top = y(viewport_scale.y() > 0 ? rect.top() : rect.bottom());
+                return CSSPixelRect { left, top, x(viewport_scale.x() > 0 ? rect.right() : rect.left()) - left, y(viewport_scale.y() > 0 ? rect.bottom() : rect.top()) - top };
+            };
+            target_bounding_border_box = to_scroll_space(target_bounding_border_box);
+            scrolling_box_rect = to_scroll_space(scrolling_box_rect);
+            if (scroll_mode == ScrollIntoViewMode::IfNeeded)
+                visible_scrollport_rect = to_scroll_space(visible_scrollport_rect);
+        }
     } else {
         return {};
     }
@@ -3993,6 +4032,7 @@ static CSSPixelPoint determine_the_scroll_into_view_position(Layout::BegunRead c
         [](Range*) -> Element const* { return nullptr; },
         [](CaretScrollIntoViewTarget caret) -> Element const* { return caret.host; });
     if (margin_element) {
+        auto target_size_without_margin = target_bounding_border_box.size();
         auto scroll_margin = margin_element->computed_style()->scroll_margin();
         auto scroll_margin_top = scroll_margin.top().to_px_or_zero(CSSPixels { 0 });
         auto scroll_margin_right = scroll_margin.right().to_px_or_zero(CSSPixels { 0 });
@@ -4003,6 +4043,9 @@ static CSSPixelPoint determine_the_scroll_into_view_position(Layout::BegunRead c
         target_bounding_border_box.set_right(target_bounding_border_box.right() + scroll_margin_left + scroll_margin_right);
         target_bounding_border_box.set_bottom(target_bounding_border_box.bottom() + scroll_margin_top + scroll_margin_bottom);
         target_bounding_border_box.set_left(target_bounding_border_box.left() - scroll_margin_left);
+
+        unrounded_size_difference.set_width(unrounded_size_difference.width() + (target_bounding_border_box.width() - target_size_without_margin.width()).to_double());
+        unrounded_size_difference.set_height(unrounded_size_difference.height() + (target_bounding_border_box.height() - target_size_without_margin.height()).to_double());
     }
 
     // 2. Let scrolling box edge A be the beginning edge in the block flow direction of scrolling box, and
@@ -4040,6 +4083,14 @@ static CSSPixelPoint determine_the_scroll_into_view_position(Layout::BegunRead c
     // 9. Let scrolling box width be the distance between scrolling box edge C and scrolling box edge D.
     CSSPixels scrolling_box_width = scrolling_box_edge_d - scrolling_box_edge_c;
 
+    auto is_offscreen_and_rounded_to_scrollport_size = [&](bool horizontal, CSSPixels start, CSSPixels end, CSSPixels scrollport_start, CSSPixels scrollport_end) {
+        auto scale = horizontal ? viewport_scale.x() : viewport_scale.y();
+        return scale != 1 && scale != -1
+            && (horizontal ? unrounded_size_difference.width() : unrounded_size_difference.height()) < 0
+            && end - start == scrollport_end - scrollport_start
+            && (end <= scrollport_start || start >= scrollport_end);
+    };
+
     // 10. Let position be the scroll position scrolling box would have by following these steps:
     auto position = [&]() -> CSSPixelPoint {
         // NB: These are distances to scroll along the block flow and inline base directions.
@@ -4064,6 +4115,8 @@ static CSSPixelPoint determine_the_scroll_into_view_position(Layout::BegunRead c
             // If element edge A and element edge B are both outside scrolling box edge A and scrolling box edge B
             if (element_edge_a <= scrolling_box_edge_a && element_edge_b >= scrolling_box_edge_b) {
                 // Do nothing.
+            } else if (is_offscreen_and_rounded_to_scrollport_size(block_axis_is_horizontal, element_edge_a, element_edge_b, scrolling_box_edge_a, scrolling_box_edge_b)) {
+                block_delta += element_edge_a - scrolling_box_edge_a;
             }
             // If element edge A is outside scrolling box edge A and element height is less than scrolling box height
             // If element edge B is outside scrolling box edge B and element height is greater than scrolling box height
@@ -4097,6 +4150,8 @@ static CSSPixelPoint determine_the_scroll_into_view_position(Layout::BegunRead c
             // If element edge C and element edge D are both outside scrolling box edge C and scrolling box edge D
             if (element_edge_c <= scrolling_box_edge_c && element_edge_d >= scrolling_box_edge_d) {
                 // Do nothing.
+            } else if (is_offscreen_and_rounded_to_scrollport_size(!block_axis_is_horizontal, element_edge_c, element_edge_d, scrolling_box_edge_c, scrolling_box_edge_d)) {
+                inline_delta += element_edge_c - scrolling_box_edge_c;
             }
             // If element edge C is outside scrolling box edge C and element width is less than scrolling box width
             // If element edge D is outside scrolling box edge D and element width is greater than scrolling box width
@@ -4209,19 +4264,22 @@ void scroll_a_target_into_view(Layout::BegunRead const& read, ScrollIntoViewTarg
         // 2. Let position be the scroll position resulting from running the steps to determine the scroll-into-view
         //    position of target with behavior as the scroll behavior, block as the block flow position, inline as the
         //    inline base direction position and scrolling box as the scrolling box.
-        auto position = determine_the_scroll_into_view_position(read, current_target, target_bounding_border_box, block, inline_, scrolling_box, scroll_mode);
+        auto const* layout_node = scrolling_box.is_document() ? nullptr : scrolling_box.layout_node(read);
+        auto viewport_scale = layout_node && Painting::has_committed_box(*layout_node) ? scroll_into_view_viewport_scale(*layout_node) : Gfx::FloatPoint { 1, 1 };
+        auto position = determine_the_scroll_into_view_position(read, current_target, target_bounding_border_box, block, inline_, scrolling_box, viewport_scale, scroll_mode);
 
         // AD-HOC: A smooth scroll leaves the scrolling box at its old scroll position while the outer scrolling boxes
         //         are considered, so move the target to where this scroll is going to leave it. The viewport is always
         //         the outermost scrolling box, so its own scroll cannot affect a later iteration.
-        if (!scrolling_box.is_document()) {
-            if (auto const* layout_node = scrolling_box.layout_node(read); layout_node && Painting::has_committed_box(*layout_node)) {
-                target_bounding_border_box.translate_by(Painting::presented_scroll_offset(*layout_node, Painting::scroll_offset(*layout_node)) - Painting::clamp_scroll_offset(*layout_node, position));
-                auto scrollport_rect = Painting::rect_to_viewport(*layout_node, Painting::first_fragment_scrollport_rect(*layout_node), Layout::RustFFI::ViewportSpace::LayoutViewport);
-                auto visible_rect = target_bounding_border_box.intersected(scrollport_rect);
-                if (!visible_rect.is_empty())
-                    target_bounding_border_box = visible_rect;
-            }
+        if (layout_node && Painting::has_committed_box(*layout_node)) {
+            auto delta = Painting::presented_scroll_offset(*layout_node, Painting::scroll_offset(*layout_node)) - Painting::clamp_scroll_offset(*layout_node, position);
+            target_bounding_border_box.translate_by(
+                CSSPixels::nearest_value_for(delta.x().to_double() * viewport_scale.x()),
+                CSSPixels::nearest_value_for(delta.y().to_double() * viewport_scale.y()));
+            auto scrollport_rect = Painting::rect_to_viewport(*layout_node, Painting::first_fragment_scrollport_rect(*layout_node), Layout::RustFFI::ViewportSpace::LayoutViewport);
+            auto visible_rect = target_bounding_border_box.intersected(scrollport_rect);
+            if (!visible_rect.is_empty())
+                target_bounding_border_box = visible_rect;
         }
 
         // 3. If position is not the same as scrolling box's current scroll position, then:

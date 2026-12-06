@@ -64,6 +64,7 @@ use super::strings::units_start_with_ascii;
 use super::tree_version::bump_dom_tree_version;
 use super::tree_version::dom_tree_version;
 use crate::css::style::dom_inputs;
+use crate::html::presentational_hints::table_rules_class_state;
 use crate::stage::MainThread;
 use ak::Utf16StringUnits;
 
@@ -473,6 +474,18 @@ pub(super) fn handle_attribute_changes(
         if staged_first_input {
             hooks::style_engine_staged_first_input(main_thread, element.document());
         }
+    }
+    if value_changed
+        && element.class_id() == NodeClassId::HTMLTableElement
+        && parts.namespace().is_none()
+        && matches!(parts.local_name().units(), Utf16StringUnits::Ascii(b"rules"))
+    {
+        // SAFETY: The caller holds a reference to the new value.
+        let value = new_value.map(|raw| unsafe { BorrowedString::from_raw(raw) });
+        element
+            .element_core()
+            .expect("a table is an element")
+            .set_class_state(table_rules_class_state(value.as_ref().map(BorrowedString::units)));
     }
     // NB: The style engine hears of a change to an attribute of an element that is connected or that it styles, which
     //     the attribute change steps tell it of where they run.

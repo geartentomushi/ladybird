@@ -1,7 +1,12 @@
-top-caption: rect 0,0 20x20, rects 1, offset 20x20, cell y=10 h=10
-bottom-caption: rect 5,25 24x24, rects 1, offset 24x24, cell y=2 h=10
-no-caption: rect 0,54 24x14, rects 1, offset 24x14, cell y=2 h=10
-inline-table: rect 0,68 20x20, rects 1, offset 20x20, cell y=10 h=10
-flex-item: rect 0,90 20x40, rects 1, offset 20x40, cell y=10 h=30
-grid-item: rect 0,130 200x40, rects 1, offset 200x40, cell y=10 h=30
+top-caption: rect 0,0 20x20, rects 1, offset 20x20, client 20x20, scroll 20x20, cell y=10 h=10
+bottom-caption: rect 5,25 24x24, rects 1, offset 24x24, client 24x24, scroll 24x24, cell y=2 h=10
+no-caption: rect 0,54 24x14, rects 1, offset 24x14, client 24x14, scroll 24x14, cell y=2 h=10
+inline-table: rect 0,68 20x20, rects 1, offset 20x20, client 20x20, scroll 20x20, cell y=10 h=10
+flex-item: rect 0,90 20x40, rects 1, offset 20x40, client 20x40, scroll 20x40, cell y=10 h=30
+grid-item: rect 0,130 200x40, rects 1, offset 200x40, client 200x40, scroll 200x40, cell y=10 h=30
+caption-only: rect 0,170 40x50, rects 1, offset 40x50, client 40x50, scroll 40x50
+caption-margin: rect 0,220 46x54, rects 1, offset 46x54, client 46x54, scroll 46x54
+overflowing-caption: rect 0,274 20x20, rects 1, offset 20x20, client 20x20, scroll 100x20, cell y=10 h=10
+contained-table: rect 0,294 20x20, rects 1, offset 20x20, client 20x20, scroll 100x20, cell y=10 h=10
 caption: 20x10
+contained-table-parent: scroll 50x20

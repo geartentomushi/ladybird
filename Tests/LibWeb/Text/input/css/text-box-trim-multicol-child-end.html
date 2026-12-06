@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<link rel="stylesheet" href="../../../Ref/input/wpt-import/fonts/ahem.css">
+<style>
+    .columns {
+        columns: 2;
+        column-gap: 20px;
+        column-fill: auto;
+        width: 220px;
+        height: 105px;
+        font: 20px/40px Ahem;
+        orphans: 1;
+        widows: 1;
+        text-box: trim-both cap alphabetic;
+    }
+    .spacer { height: 15px; background: lightgray; }
+    #orphans {
+        height: 90px;
+        orphans: 2;
+        text-box-trim: trim-end;
+    }
+</style>
+<div class="columns" id="anonymous"><span>A</span><br><span>B</span><br><span>C</span><br><span>D</span><br><span>E</span><div class="spacer"></div></div>
+<div class="columns" id="orphans"><div class="spacer"></div><span>A</span><br><span>B</span><br><span>C</span><br><span>D</span></div>
+<script src="../include.js"></script>
+<script>
+    asyncTest(async done => {
+        await document.fonts.ready;
+        for (const columns of document.querySelectorAll(".columns")) {
+            const origin = columns.getBoundingClientRect();
+            const positions = Array.from(columns.querySelectorAll("span, .spacer"), item => {
+                const rect = item.getBoundingClientRect();
+                return `${rect.left - origin.left}/${rect.top - origin.top}`;
+            });
+            println(`${columns.id}: ${positions.join(" ")}`);
+        }
+        done();
+    });
+</script>
