@@ -87,7 +87,7 @@ impl<'a> Mark<'a> {
             position => (position, None),
         };
         let under = match mode {
-            writing_mode::HORIZONTAL_TB | writing_mode::SIDEWAYS_RL | writing_mode::SIDEWAYS_LR => {
+            writing_mode::HORIZONTAL_TB => {
                 auto_under
                     || matches!(
                         horizontal,
@@ -96,7 +96,11 @@ impl<'a> Mark<'a> {
                         })
                     )
             }
-            _ => matches!(vertical, Some(StyleValueData::Keyword { keyword: keyword::LEFT })),
+            _ => {
+                let left = matches!(vertical, Some(StyleValueData::Keyword { keyword: keyword::LEFT }));
+                // Sideways-lr turns the glyphs counterclockwise, so their descent faces right.
+                left ^ (mode == writing_mode::SIDEWAYS_LR)
+            }
         };
         let upright = matches!(mode, writing_mode::VERTICAL_RL | writing_mode::VERTICAL_LR)
             && style.text_orientation() != text_orientation::SIDEWAYS;

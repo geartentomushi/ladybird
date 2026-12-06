@@ -2,6 +2,10 @@ Upright marks grow the line: true
 Sideways marks grow the line: true
 Wide fallback ink increases mark clearance: true
 Upright marks align with their base glyphs: true
+lrRight: marks on expected side and centered across the marked span: true
+lrLeft: marks on expected side and centered across the marked span: true
+rlRight: marks on expected side and centered across the marked span: true
+rlLeft: marks on expected side and centered across the marked span: true
 upright: 1 shadow commands
 3 text glyphs + 3 mark glyphs (Horizontal): rgb(0, 0, 255), rgb(255, 0, 0)
 Blur groups: 0

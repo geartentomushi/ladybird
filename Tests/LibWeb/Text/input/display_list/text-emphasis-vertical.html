@@ -45,6 +45,10 @@
         font-size: 8px;
         white-space: nowrap;
     }
+    .lr { writing-mode: sideways-lr; }
+    .rl { writing-mode: sideways-rl; }
+    .left { text-emphasis-position: over left; }
+    .off { text-emphasis-style: none; }
 </style>
 <div class="sample" id="plain">abc</div>
 <div class="sample marked" id="upright">abc</div>
@@ -52,6 +56,10 @@
 <div class="sample" id="primary">a</div>
 <div class="sample" id="fallback">b</div>
 <div class="sample marked" id="long"></div>
+<div class="sample marked lr" id="lrRight">abc<span class="off">abc</span></div>
+<div class="sample marked lr left" id="lrLeft">abc</div>
+<div class="sample marked rl" id="rlRight">abc</div>
+<div class="sample marked rl left" id="rlLeft">abc</div>
 <script>
     asyncTest(async done => {
         document.getElementById("long").textContent = "a".repeat(512);
@@ -69,6 +77,16 @@
         const inkTop = line => Number(line?.match(/glyph_bounding_rect=\[-?\d+,(-?\d+)/)?.[1]);
         const topDelta = inkTop(uprightRuns[1]) - inkTop(uprightRuns[0]);
         println(`Upright marks align with their base glyphs: ${topDelta >= 0 && topDelta < 16}`);
+        for (const [id, left] of [["lrRight", false], ["lrLeft", true], ["rlRight", false], ["rlLeft", true]]) {
+            const runs = lines.filter(line => line.includes(`#${id}.sample.marked.`) && line.includes("DrawGlyphRun"));
+            const bounds = line => line?.match(/glyph_bounding_rect=\[(-?\d+),(-?\d+) (\d+)x(\d+)\]/)?.slice(1).map(Number);
+            const base = bounds(runs[0]);
+            const marks = bounds(runs[1]);
+            const correctSide = base && marks && (left ? marks[0] + marks[2] <= base[0] : marks[0] >= base[0] + base[2]);
+            const aligned = base && marks && Math.abs((base[1] + base[3] / 2) - (marks[1] + marks[3] / 2)) <= 1 &&
+                Math.abs(base[3] - marks[3] - 16) <= 1 && runs[1].includes(" glyphs=3 ");
+            println(`${id}: marks on expected side and centered across the marked span: ${!!(correctSide && aligned)}`);
+        }
         for (const id of ["upright", "sideways", "long"]) {
             const own = lines.filter(line => line.includes(`#${id}.sample.marked `));
             const shadows = own.filter(line => line.includes("PaintTextShadow"));
