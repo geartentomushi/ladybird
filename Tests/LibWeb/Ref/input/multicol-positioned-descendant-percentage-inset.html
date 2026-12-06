@@ -1,0 +1,14 @@
+<!DOCTYPE html>
+<link rel="match" href="../expected/multicol-positioned-descendant-percentage-inset.html">
+<style>
+    .columns { columns: 2; column-fill: auto; column-gap: 0; width: 200px; height: 100px; }
+    .containing-block { position: relative; }
+    .parent, .middle { position: absolute; width: 100px; height: 150px; }
+    .anchor { anchor-name: --unused; }
+    .child { position: absolute; top: 50%; width: 10px; height: 10px; overflow: hidden; background: green; }
+</style>
+<div class="columns">
+    <div class="containing-block">
+        <div class="parent"><div class="middle"><div class="anchor"></div><div class="child"></div></div></div>
+    </div>
+</div>

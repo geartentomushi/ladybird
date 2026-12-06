@@ -9,7 +9,6 @@ use crate::css::style::layout_style::LayoutStyle;
 use crate::css::style::position_try::PositionOptionStyle;
 use crate::css::style::tree::StyleNodeID;
 use crate::css::style_value::{AnchorPayload, AnchorSizePayload};
-use crate::fast_hash::FastSet;
 use crate::painting::paint_read::{GeometryRead, PaintRead};
 use box_alignment::{AxisDirections, OverflowSafety, SelfAlignment, SelfKeyword, SelfPosition};
 use formatting_context::RunMode;
@@ -126,172 +125,155 @@ impl ContainingBlockGeometry {
 }
 
 pub(super) fn can_fragment_in_columns(pass: &LayoutPass<'_>, entry: &abspos_inputs::PendingAbsposChild) -> bool {
-    let node = entry.child_box;
-    let facts = NodeFacts::new(pass, node);
-    let style = StyleValues::for_node(pass, node);
-    let containing_style = StyleValues::for_node(pass, entry.containing_block());
-    let anchor = style.anchor();
+    pass.frame.is_physical()
+        && entry.inline_containing_block().is_invalid()
+        && entry.containing_block_info_override.is_none()
+        && pass.column_abspos_eligibility().allows(entry.child_box)
+}
+
+#[derive(Default)]
+pub(super) struct ColumnAbsposEligibility {
+    chain_of: HashMap<Node, Node>,
+    blocked_chains: HashSet<Node>,
+    chains_with_descendants: HashSet<Node>,
+    chains_with_anchors: HashSet<Node>,
+}
+
+impl ColumnAbsposEligibility {
+    fn allows(&self, node: Node) -> bool {
+        self.chain_of.get(&node).is_some_and(|chain| {
+            !self.blocked_chains.contains(chain)
+                && !(self.chains_with_descendants.contains(chain) && self.chains_with_anchors.contains(chain))
+        })
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+struct ColumnAbsposAncestors {
+    absolute: Node,
+    absolute_chain: Node,
+    fixed: Node,
+    chain: Node,
+    has_inline_containing_block: bool,
+}
+
+pub(super) fn column_abspos_eligibility(pass: &LayoutPass<'_>) -> ColumnAbsposEligibility {
+    let arena = pass.arena();
+    let root = arena.layout_root();
+    let mut eligibility = ColumnAbsposEligibility::default();
+    if root.is_invalid() {
+        return eligibility;
+    }
+
+    // A chain shares one eligibility bit so a child cannot be laid out against only one fragment of its parent.
+    let mut stack = vec![(root, ColumnAbsposAncestors::default())];
+    while let Some((node, mut ancestors)) = stack.pop() {
+        if node != root {
+            let sibling = pass.next_sibling(node);
+            if !sibling.is_invalid() {
+                stack.push((sibling, ancestors));
+            }
+        }
+        let data = pass.node_data(node);
+        let kind = data.kind.get();
+        let values = node_facts::node_style_view(data);
+        if node_facts::kind_is_box(kind) && values.is_some_and(ComputedValuesView::is_absolutely_positioned) {
+            let values = values.unwrap();
+            let fixed = values.position() == positioning::FIXED;
+            let containing_block = if fixed { ancestors.fixed } else { ancestors.absolute };
+            let chain = eligibility.chain_of.get(&containing_block).copied().unwrap_or(node);
+            if chain != node {
+                eligibility.chains_with_descendants.insert(chain);
+            } else if !fixed && !ancestors.absolute_chain.is_invalid() {
+                // A split only routes pending entries whose containing block is the split box itself.
+                eligibility.blocked_chains.insert(ancestors.absolute_chain);
+            }
+            eligibility.chain_of.insert(node, chain);
+            let facts = NodeFacts::new(pass, node);
+            let uses_inline_containing_block =
+                ancestors.has_inline_containing_block || arena.inline_box_lifted_out_of(node).is_some();
+            if uses_inline_containing_block
+                || facts.is_anchor_candidate()
+                || uses_column_abspos_anchor(values)
+                || !column_abspos_box_is_eligible(pass, node, containing_block, &facts, values)
+            {
+                eligibility.blocked_chains.insert(chain);
+            }
+            if uses_inline_containing_block && !ancestors.chain.is_invalid() {
+                eligibility.blocked_chains.insert(ancestors.chain);
+            }
+            ancestors.chain = chain;
+        }
+        if !ancestors.chain.is_invalid()
+            && (arena.node_is_anchor_candidate(node) || values.is_some_and(uses_column_abspos_anchor))
+        {
+            eligibility.chains_with_anchors.insert(ancestors.chain);
+        }
+
+        if node_facts::has_flag(data, NodeFlag::EstablishesAbsolutePositionContainingBlock) {
+            if node_facts::kind_is_box(kind) {
+                ancestors.absolute = node;
+                ancestors.absolute_chain = ancestors.chain;
+                ancestors.has_inline_containing_block = false;
+            } else if kind == NodeKind::InlineNode {
+                ancestors.has_inline_containing_block = true;
+            }
+        }
+        if node_facts::has_flag(data, NodeFlag::EstablishesFixedPositionContainingBlock) {
+            ancestors.fixed = node;
+        }
+        let child = pass.first_child(node);
+        if !child.is_invalid() {
+            stack.push((child, ancestors));
+        }
+    }
+    eligibility
+}
+
+fn column_abspos_box_is_eligible(
+    pass: &LayoutPass<'_>,
+    node: Node,
+    containing_block: Node,
+    facts: &NodeFacts<'_>,
+    values: ComputedValuesView<'_>,
+) -> bool {
+    let Some(containing_values) = (!containing_block.is_invalid())
+        .then(|| node_facts::node_style_view(pass.node_data(containing_block)))
+        .flatten()
+    else {
+        return false;
+    };
+    let style = StyleValues::new(values).for_kind(pass.node_data(node).kind.get());
+    let containing_style = StyleValues::new(containing_values).for_kind(pass.node_data(containing_block).kind.get());
     let marker = facts.list_item_marker();
-    (!facts.is_fixed_position() || !NodeFacts::new(pass, entry.containing_block()).is_viewport())
+    (!facts.is_fixed_position() || !NodeFacts::new(pass, containing_block).is_viewport())
         && !facts.is_replaced_box()
         && !facts.lays_out_in_columns()
         && !facts.uses_button_layout()
         && (marker.is_invalid() || NodeFacts::new(pass, marker).list_marker_is_inside())
         && style.display().is_flow_inside()
+        && !containing_style.display().is_grid_inside()
         && style.overflow_x() == overflow::VISIBLE
         && style.overflow_y() == overflow::VISIBLE
         && containing_style.overflow_x() == overflow::VISIBLE
         && containing_style.overflow_y() == overflow::VISIBLE
         && style.direction() == direction::LTR
         && containing_style.direction() == direction::LTR
-        && formatting_context::frame_established_by(pass, node) == pass.frame
-        && formatting_context::frame_established_by(pass, entry.containing_block()) == pass.frame
-        && entry.inline_containing_block().is_invalid()
-        && entry.containing_block_info_override.is_none()
-        && !facts.is_anchor_candidate()
-        && anchor.position_try_fallbacks.length == 0
-        && anchor.position_area.length == 0
-        && !style.inset_top().contains_anchor_function()
-        && !style.inset_bottom().contains_anchor_function()
-        && !style.inset_left().contains_anchor_function()
-        && !style.inset_right().contains_anchor_function()
-        && !uses_anchor_size_or_center(style)
+        && geometry::Frame::of(style.writing_mode()).is_physical()
+        && geometry::Frame::of(containing_style.writing_mode()).is_physical()
 }
 
-pub(super) fn can_defer_column_abspos_descendant(
-    pass: &LayoutPass<'_>,
-    entry: &abspos_inputs::PendingAbsposChild,
-) -> bool {
-    can_fragment_in_columns(pass, entry) && !pass.column_abspos_anchor_ancestors().contains(&entry.child_box)
-}
-
-pub(super) fn column_abspos_anchor_ancestors(pass: &LayoutPass<'_>) -> FastSet<Node> {
-    let arena = pass.arena();
-    let root = arena.layout_root();
-    let mut ancestors = FastSet::default();
-    if root.is_invalid() {
-        return ancestors;
-    }
-    let mut names = FastSet::default();
-    let mut implicit = FastSet::default();
-    arena.for_each_node_in_layout_subtree_in_pre_order(root, |node| {
-        let Some(values) = node_facts::node_style_view(pass.node_data(node)) else {
-            return;
-        };
-        if !values.is_absolutely_positioned() {
-            return;
-        }
-        let mut collect_references = |values: ComputedValuesView<'_>| {
-            let style = StyleValues::new(values);
-            let anchor = values.anchor();
-            // An explicit position-anchor can also affect scroll compensation and position-visibility.
-            let mut default_anchor = anchor.position_anchor_type == 3
-                || !anchor.position_area.as_slice().is_empty()
-                || style.align_self() == align_self::ANCHOR_CENTER
-                || style.justify_self() == justify_self::ANCHOR_CENTER;
-            let mut reference = |name: Option<usize>| {
-                if let Some(name) = name {
-                    names.insert(name);
-                } else {
-                    default_anchor = true;
-                }
-            };
-            for inset in [
-                style.inset_top(),
-                style.inset_right(),
-                style.inset_bottom(),
-                style.inset_left(),
-            ] {
-                inset.visit_anchor_references(&mut reference);
-            }
-            for size in [
-                style.unresolved_width(),
-                style.unresolved_min_width(),
-                style.unresolved_max_width(),
-                style.unresolved_height(),
-                style.unresolved_min_height(),
-                style.unresolved_max_height(),
-            ] {
-                if size.contains_anchor_function() {
-                    size.length_percentage().visit_anchor_references(&mut reference);
-                }
-            }
-            for length in [
-                style.unresolved_margin_top(),
-                style.unresolved_margin_right(),
-                style.unresolved_margin_bottom(),
-                style.unresolved_margin_left(),
-            ]
-            .into_iter()
-            .filter_map(ComputedLengthPercentageOrAuto::length_percentage)
-            {
-                length.visit_anchor_references(&mut reference);
-            }
-            if default_anchor {
-                match anchor.position_anchor_type {
-                    3 => {
-                        names.insert(values.position_anchor_name());
-                    }
-                    0 if anchor.position_area.as_slice().is_empty() => (),
-                    0 | 2 => {
-                        if let Some(element) = arena.implicit_anchor_element(node) {
-                            implicit.insert(arena.bound_row(element));
-                        }
-                    }
-                    _ => (),
-                }
-            }
-        };
-        collect_references(values);
-        if values.anchor().position_try_fallbacks.length == 0 {
-            return;
-        }
-        let Some(style_node) = arena.node_style_node(node) else {
-            return;
-        };
-        let record = arena.node_style_record(node);
-        let containing_block = arena
-            .node_containing_block_if_live(node)
-            .and_then(|node| arena.style_view(node));
-        let (writing_mode, direction) = containing_block
-            .map_or((writing_mode::HORIZONTAL_TB, direction::LTR), |style| {
-                (style.writing_mode(), style.direction())
-            });
-        arena.with_style_store(|engine| {
-            for (index, _) in engine.position_option_entries(style_node, record, POSITION_OPTIONS_LIST_LIMIT - 1) {
-                if let Some(PositionOptionStyle::Applied(style)) =
-                    engine.position_option_style(style_node, record, index, writing_mode, direction)
-                {
-                    // SAFETY: The applied style stays live during the reads and no style view escapes the call.
-                    collect_references(unsafe { style.payloads_for_style_reads().view() });
-                }
-            }
-        });
-    });
-    if names.is_empty() && implicit.is_empty() {
-        return ancestors;
-    }
-    arena.for_each_node_in_layout_subtree_in_pre_order(root, |node| {
-        if !arena.node_is_anchor_candidate(node) {
-            return;
-        }
-        let referenced = implicit.contains(&node)
-            || node_facts::node_style_view(pass.node_data(node)).is_some_and(|style| {
-                style
-                    .anchor()
-                    .anchor_names
-                    .raws()
-                    .iter()
-                    .any(|name| names.contains(name))
-            });
-        if referenced {
-            let mut ancestor = pass.parent(node);
-            while !ancestor.is_invalid() && ancestors.insert(ancestor) {
-                ancestor = pass.parent(ancestor);
-            }
-        }
-    });
-    ancestors
+fn uses_column_abspos_anchor(values: ComputedValuesView<'_>) -> bool {
+    let anchor = values.anchor();
+    let style = StyleValues::new(values);
+    matches!(anchor.position_anchor_type, 2 | 3)
+        || anchor.position_try_fallbacks.length != 0
+        || anchor.position_area.length != 0
+        || style.inset_top().contains_anchor_function()
+        || style.inset_bottom().contains_anchor_function()
+        || style.inset_left().contains_anchor_function()
+        || style.inset_right().contains_anchor_function()
+        || uses_anchor_size_or_center(style)
 }
 
 fn uses_anchor_size_or_center(style: StyleValues<'_>) -> bool {
@@ -414,7 +396,7 @@ impl ColumnAbsposLayout {
                                 NodeFacts::new(&run.pass, containing_block).data(),
                                 NodeFlag::EstablishesFixedPositionContainingBlock,
                             ))
-                            && can_defer_column_abspos_descendant(&run.pass, &resolved)
+                            && can_fragment_in_columns(&run.pass, &resolved)
                     });
                     if collects {
                         *entry = resolved;

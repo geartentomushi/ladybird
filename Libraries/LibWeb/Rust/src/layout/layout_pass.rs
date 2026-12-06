@@ -330,10 +330,10 @@ impl<'arena> LayoutPass<'arena> {
         })
     }
 
-    pub(super) fn column_abspos_anchor_ancestors(&self) -> &'arena crate::fast_hash::FastSet<Node> {
+    pub(super) fn column_abspos_eligibility(&self) -> &'arena super::abspos_engine::ColumnAbsposEligibility {
         self.scratch
-            .column_abspos_anchor_ancestors
-            .get_or_init(|| super::abspos_engine::column_abspos_anchor_ancestors(self))
+            .column_abspos_eligibility
+            .get_or_init(|| super::abspos_engine::column_abspos_eligibility(self))
     }
 
     /// The layouts of in-flow blocks, kept for the passes after the one that laid them out, unless this pass view is

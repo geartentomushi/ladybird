@@ -31,7 +31,7 @@ pub(crate) struct LayoutScratch {
     /// Effective trim on each edge in the physical frame, valid only for the current stage's styles and box tree.
     pub(super) text_box_trim_memo: std::sync::Mutex<inline_formatting_context::TextBoxTrimMemo>,
     fragment_builder_scratch: fragment_tree::FragmentBuilderScratch,
-    pub(super) column_abspos_anchor_ancestors: std::sync::OnceLock<crate::fast_hash::FastSet<Node>>,
+    pub(super) column_abspos_eligibility: std::sync::OnceLock<super::abspos_engine::ColumnAbsposEligibility>,
 }
 
 impl LayoutScratch {
@@ -238,7 +238,7 @@ impl LayoutScratch {
 
     /// Brings the run memos up to date with what the arena's writes since the last call did to their boxes.
     pub(super) fn apply_memo_invalidations(&mut self, arena: &mut LayoutNodeArena) {
-        self.column_abspos_anchor_ancestors.take();
+        self.column_abspos_eligibility.take();
         let slot_count = arena.slot_capacity();
         self.intrinsic_size_caches.cover_slots(slot_count);
         self.text_memos.cover_text_states(arena.text_state_capacity());
