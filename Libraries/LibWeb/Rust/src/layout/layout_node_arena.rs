@@ -1321,6 +1321,7 @@ pub(crate) struct LayoutNodeArena {
     /// is the only one built for its node links to nothing. The chain lives on the rows rather than
     /// under a key so that it survives the node's identity being retired and re-issued.
     next_rows_built_for_same_node: ForkVec<NodeSlotId>,
+    previous_rows_built_for_same_node: ForkVec<NodeSlotId>,
     /// What writes since the layout stage last looked did to the boxes its run memos hold entries of.
     memo_invalidations: super::memo_invalidations::MemoInvalidations,
     /// How many slots the arena held when the layout stage last took the memo invalidations. A box in a slot past
@@ -1435,6 +1436,7 @@ impl LayoutNodeArena {
             + self.pre_order_labels.row_bytes()
             + self.free_list.row_bytes()
             + self.next_rows_built_for_same_node.row_bytes()
+            + self.previous_rows_built_for_same_node.row_bytes()
             + self.replaced_content_facts.heap_size(&mut report.sizer, |_, _| 0);
         report.add(LayoutMemoryOwner::ArenaColumns, bytes);
         let rendered_text = |rendered: &Arc<super::rendered_text::RenderedText>,
@@ -1523,6 +1525,7 @@ impl LayoutNodeArena {
             svg_paint_resources: crate::painting::svg_paint_resources::SvgPaintResources::default(),
             paint_fact_writes: 0,
             next_rows_built_for_same_node: ForkVec::default(),
+            previous_rows_built_for_same_node: ForkVec::default(),
             memo_invalidations: Default::default(),
             slots_when_memo_invalidations_were_taken: 0,
             layout_trace: super::trace::TraceRecord::default(),
@@ -1776,6 +1779,7 @@ impl LayoutNodeArena {
         self.style_nodes.resize_with_default(end);
         self.next_rows_with_same_style_node.resize_with_default(end);
         self.next_rows_built_for_same_node.resize_with_default(end);
+        self.previous_rows_built_for_same_node.resize_with_default(end);
         self.pre_order_labels.resize_with_default(end);
         for index in (previous_end..end).rev() {
             self.free_list.push(free_slot_entry(index as u32, 0));
@@ -1815,6 +1819,7 @@ impl LayoutNodeArena {
             self.style_nodes.push(None);
             self.next_rows_with_same_style_node.push(NodeSlotId::INVALID);
             self.next_rows_built_for_same_node.push(NodeSlotId::INVALID);
+            self.previous_rows_built_for_same_node.push(NodeSlotId::INVALID);
             self.pre_order_labels.push(0);
             index
         };
@@ -5240,16 +5245,14 @@ impl LayoutNodeArena {
         );
         // The added row goes in behind the bound row's predecessor, at the end of the ring as seen from the bound row, so
         // adding a row does not change which row takes the binding over when the bound row is freed.
-        let mut predecessor = bound_row;
-        loop {
-            let next = self.next_rows_built_for_same_node[predecessor.slot_index() as usize];
-            if next.is_invalid() || next == bound_row {
-                break;
-            }
-            predecessor = next;
-        }
-        self.next_rows_built_for_same_node[added_row.slot_index() as usize] = bound_row;
+        let bound_index = bound_row.slot_index() as usize;
+        let added_index = added_row.slot_index() as usize;
+        let previous = self.previous_rows_built_for_same_node[bound_index];
+        let predecessor = if previous.is_invalid() { bound_row } else { previous };
+        self.next_rows_built_for_same_node[added_index] = bound_row;
         self.next_rows_built_for_same_node[predecessor.slot_index() as usize] = added_row;
+        self.previous_rows_built_for_same_node[added_index] = predecessor;
+        self.previous_rows_built_for_same_node[bound_index] = added_row;
     }
 
     /// The rows built for the same DOM node as `id`, starting with `id`.
@@ -5274,22 +5277,19 @@ impl LayoutNodeArena {
             &mut self.next_rows_built_for_same_node[id.slot_index() as usize],
             NodeSlotId::INVALID,
         );
+        let predecessor = std::mem::replace(
+            &mut self.previous_rows_built_for_same_node[id.slot_index() as usize],
+            NodeSlotId::INVALID,
+        );
         if successor.is_invalid() {
             return;
         }
-        // Close the ring behind the row that is leaving.
-        let mut predecessor = successor;
-        loop {
-            let link = &mut self.next_rows_built_for_same_node[predecessor.slot_index() as usize];
-            if *link == id {
-                *link = if predecessor == successor {
-                    NodeSlotId::INVALID
-                } else {
-                    successor
-                };
-                break;
-            }
-            predecessor = *link;
+        if predecessor == successor {
+            self.next_rows_built_for_same_node[successor.slot_index() as usize] = NodeSlotId::INVALID;
+            self.previous_rows_built_for_same_node[successor.slot_index() as usize] = NodeSlotId::INVALID;
+        } else {
+            self.next_rows_built_for_same_node[predecessor.slot_index() as usize] = successor;
+            self.previous_rows_built_for_same_node[successor.slot_index() as usize] = predecessor;
         }
         // The node stays bound to one of the rows that still share it.
         let Some(node) = self.bound_node_of(id) else {

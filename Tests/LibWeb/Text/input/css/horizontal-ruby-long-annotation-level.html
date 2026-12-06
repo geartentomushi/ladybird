@@ -1,0 +1,18 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<style>
+    ruby { white-space: nowrap; }
+</style>
+<div id="container"></div>
+<script>
+    test(() => {
+        const count = 512;
+        const container = document.getElementById("container");
+        container.innerHTML = "<ruby>" + "<rb>A</rb>".repeat(count) +
+            "<rtc>" + "<rt>reading</rt>".repeat(count) + "</rtc></ruby>";
+        const level = container.querySelector("rtc");
+        const rects = [...level.getClientRects()];
+        println(`All fragments of a long level are present and ordered: ${rects.length === count &&
+            rects.every((rect, index) => index === 0 || rect.left > rects[index - 1].left)}`);
+    });
+</script>
