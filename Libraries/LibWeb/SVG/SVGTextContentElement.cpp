@@ -152,7 +152,7 @@ WebIDL::ExceptionOr<GC::Ref<Geometry::DOMPoint>> SVGTextContentElement::get_star
     // FIXME: The glyph cells of text on a path are measured before the glyphs are laid along the path, so the point
     //        isn't on the path.
     // 4. Return a newly created, detached SVGPoint object representing the point p.
-    return Geometry::DOMPoint::create(cluster.x, cluster.alignment_point_y);
+    return Geometry::DOMPoint::create(cluster.is_rtl ? cluster.x + cluster.width : cluster.x, cluster.alignment_point_y);
 }
 
 // https://svgwg.org/svg2-draft/text.html#__svg__SVGTextContentElement__getEndPositionOfChar
@@ -177,7 +177,7 @@ WebIDL::ExceptionOr<GC::Ref<Geometry::DOMPoint>> SVGTextContentElement::get_end_
     // 5. Let advance be cluster's advance.
     // 6. Set p to p + advance · direction.
     // 7. Return a newly created, detached SVGPoint object representing the point p.
-    return Geometry::DOMPoint::create(cluster.x + cluster.width, cluster.alignment_point_y);
+    return Geometry::DOMPoint::create(cluster.is_rtl ? cluster.x : cluster.x + cluster.width, cluster.alignment_point_y);
 }
 
 // https://svgwg.org/svg2-draft/text.html#__svg__SVGTextContentElement__getExtentOfChar
