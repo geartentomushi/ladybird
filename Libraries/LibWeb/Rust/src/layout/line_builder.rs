@@ -2049,22 +2049,29 @@ impl<'builder, 'context> LineBuilder<'builder, 'context> {
         let current_block_offset = self.current_block_offset;
         let (text_box_trim_start, text_box_trim_end) =
             self.text_box_trim_of_line(line_index, earliest, latest, line_box_baseline);
+        // A vertical-lr line mirrors its fragments within the line's shortened extent.
+        let mirrors_line = self.containing_style().writing_mode() == writing_mode::VERTICAL_LR;
+        let trim_shift = if mirrors_line {
+            CssPixels::default()
+        } else {
+            -text_box_trim_start
+        };
 
         let refitted = self.float_fit_height() > CssPixels::default();
         let normal_subtree_shift = if has_line_relative_aligned_subtree || refitted {
             self.current_block_offset - earliest
         } else {
             CssPixels::default()
-        } - text_box_trim_start;
+        } + trim_shift;
         for subtree in &mut aligned_subtrees {
             subtree.shift = if subtree.alignment == vertical_align::TOP {
                 self.current_block_offset - subtree.block_start
             } else {
                 self.current_block_offset + latest - earliest - subtree.block_end
-            } - text_box_trim_start;
+            } + trim_shift;
         }
 
-        if has_line_relative_aligned_subtree || refitted || text_box_trim_start != CssPixels::default() {
+        if has_line_relative_aligned_subtree || refitted || trim_shift != CssPixels::default() {
             for fragment_index in 0..fragment_count {
                 let style_source = self.line(line_index).fragments[fragment_index].style_source;
                 let shift = self.subtree_shift_for_box(style_source, &aligned_subtrees, normal_subtree_shift);
@@ -2143,6 +2150,11 @@ impl<'builder, 'context> LineBuilder<'builder, 'context> {
         }
         {
             let mut line = self.line_mut(line_index);
+            line.mirrored_trim_shift = if mirrors_line {
+                -text_box_trim_start
+            } else {
+                CssPixels::default()
+            };
             line.block_length = latest - earliest - text_box_trim_start;
             line.block_start = current_block_offset;
             line.block_end = current_block_offset + line.block_length;
@@ -2182,13 +2194,21 @@ impl<'builder, 'context> LineBuilder<'builder, 'context> {
         // FIXME: Floats among the trimmed lines should move with them, too.
         let (over, under) = text_box_edge_metrics(self.containing_style());
         let baseline = self.current_block_offset + line_box_baseline;
+        let over_trim = baseline - over - earliest;
+        let under_trim = latest - (baseline + under);
+        // In vertical-lr, line-under is block-start and line-over is block-end.
+        let (start_trim, end_trim) = if self.containing_style().writing_mode() == writing_mode::VERTICAL_LR {
+            (under_trim, over_trim)
+        } else {
+            (over_trim, under_trim)
+        };
         let is_first_formatted_line = !self.is_continuation && self.lines_known_to_hold_no_content.is_some();
         let start = if sides.start && is_first_formatted_line {
-            baseline - over - earliest
+            start_trim
         } else {
             CssPixels::default()
         };
-        let end = sides.end.then(|| latest - (baseline + under));
+        let end = sides.end.then_some(end_trim);
         (start, end)
     }
 

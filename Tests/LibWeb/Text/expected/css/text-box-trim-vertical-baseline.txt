@@ -1,0 +1,18 @@
+mixed none: text offset 0
+mixed trim-start: text offset 0
+mixed trim-end: text offset 0
+sideways none: text offset 0
+sideways trim-start: text offset 0
+sideways trim-end: text offset 0
+grid horizontal-tb / vertical-rl mixed: first-line offsets 10, 10, 10, 10
+item block sizes (trimmed item/reference): none: 80/80, trim-start: 70/80, trim-end: 66/80, trim-both: 56/80
+grid horizontal-tb / vertical-rl sideways: first-line offsets 4, 4, 4, 4
+item block sizes (trimmed item/reference): none: 80/80, trim-start: 70/80, trim-end: 66/80, trim-both: 56/80
+grid vertical-rl / horizontal-tb mixed: first-line offsets 16, 16, 16, 16
+item block sizes (trimmed item/reference): none: 80/80, trim-start: 70/80, trim-end: 66/80, trim-both: 56/80
+grid horizontal-tb / vertical-lr mixed: first-line offsets 10, 10, 10, 10
+item block sizes (trimmed item/reference): none: 80/80, trim-start: 66/80, trim-end: 70/80, trim-both: 56/80
+grid horizontal-tb / vertical-lr sideways: first-line offsets 4, 4, 4, 4
+item block sizes (trimmed item/reference): none: 80/80, trim-start: 66/80, trim-end: 70/80, trim-both: 56/80
+grid vertical-lr / horizontal-tb mixed: first-line offsets 16, 16, 16, 16
+item block sizes (trimmed item/reference): none: 80/80, trim-start: 70/80, trim-end: 66/80, trim-both: 56/80

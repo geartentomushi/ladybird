@@ -1730,11 +1730,19 @@ pub(super) type TextBoxTrimMemo = crate::fast_hash::FastMap<(Node, bool), bool>;
 
 impl TextBoxTrimSides {
     pub(crate) fn of_block_container(pass: &LayoutPass<'_>, block_container: Node) -> Self {
-        // FIXME: Trim the lines of vertical writing modes too.
-        if StyleValues::for_node(pass, block_container).writing_mode()
-            != crate::css::css_enums::writing_mode::HORIZONTAL_TB
-        {
-            return Self::default();
+        use crate::css::css_enums::{text_box_trim, writing_mode};
+
+        let style = StyleValues::for_node(pass, block_container);
+        match style.writing_mode() {
+            writing_mode::VERTICAL_LR | writing_mode::VERTICAL_RL => {
+                let trim = style.text_box_trim();
+                return Self {
+                    start: matches!(trim, text_box_trim::TRIM_START | text_box_trim::TRIM_BOTH),
+                    end: matches!(trim, text_box_trim::TRIM_END | text_box_trim::TRIM_BOTH),
+                };
+            }
+            writing_mode::HORIZONTAL_TB => {}
+            _ => return Self::default(),
         }
         let mut memo = pass.text_box_trim_memo();
         Self {
@@ -2552,6 +2560,7 @@ impl<'context> InlineFormattingContext<'context> {
                 block_level_box: None,
                 uses_last_line_alignment: None,
                 placed_inline_start: CssPixels::default(),
+                mirrored_trim_shift: CssPixels::default(),
                 forced_break_clearance: None,
                 hanging_space_inline_size: CssPixels::default(),
                 hanging_space_fragments: Vec::new(),
@@ -4720,6 +4729,7 @@ impl<'context> InlineFormattingContext<'context> {
                 continue;
             }
             let fragment_count = self.line_data().line_boxes[line_index].fragments.len();
+            let mirrored_trim_shift = self.line_data().line_boxes[line_index].mirrored_trim_shift;
             for fragment_index in 0..fragment_count {
                 let fragment = &self.line_data().line_boxes[line_index].fragments[fragment_index];
                 if !fragment.is_atomic_inline {
@@ -4736,7 +4746,7 @@ impl<'context> InlineFormattingContext<'context> {
                     self.placed_atomic_inline(fragment.layout_node),
                     FfiCssPixelPoint {
                         x: x + relative_insets.offset_x,
-                        y: y + relative_insets.offset_y,
+                        y: y + relative_insets.offset_y + mirrored_trim_shift,
                     },
                     Some(used_values::LineBoxFragmentCoordinate {
                         line_box_index: line_index,

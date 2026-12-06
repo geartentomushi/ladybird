@@ -1250,10 +1250,12 @@ pub(crate) fn derive_baselines_from_lines(lines: &[line_box::LineBoxData], style
                 let alphabetic = line.physical_vertical_end() - line.block_length + line.baseline;
                 let baseline = alphabetic - distance_to_dominant_baseline;
                 let first_line_mirror = if uses_sideways_vertical_lr(style) {
-                    line.mirrored_block_offset(baseline, CssPixels::default()) - baseline
+                    line.mirrored_block_offset(baseline, CssPixels::default()) - (baseline + line.mirrored_trim_shift)
                 } else {
                     CssPixels::default()
                 };
+                let baseline = baseline + line.mirrored_trim_shift;
+                let alphabetic = alphabetic + line.mirrored_trim_shift;
                 return LineBaselines {
                     first: baseline,
                     last: baseline,

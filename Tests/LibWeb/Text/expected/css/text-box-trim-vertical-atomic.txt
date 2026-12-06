@@ -1,0 +1,3 @@
+none: image 14, text 10
+trim-start: image 0, text -4
+trim-end: image 14, text 10
