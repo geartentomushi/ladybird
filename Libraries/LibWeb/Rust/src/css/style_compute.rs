@@ -8018,6 +8018,12 @@ fn finish_animation_sample(
             .unwrap_or(environment.color_scheme_input.preferred_color_scheme),
         draw_random_base_value: None,
         style_sheets: None,
+        document_base_url: Some(if environment.document_base_url_length == 0 {
+            &[]
+        } else {
+            // SAFETY: The environment borrows the live document base URL for the sample.
+            unsafe { ak::slice_from_raw_parts(environment.document_base_url, environment.document_base_url_length) }
+        }),
     };
     let mut custom_value_reads = crate::css::custom_properties::RegisteredValueReads::default();
     let custom_values = resolved

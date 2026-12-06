@@ -623,6 +623,7 @@ pub(crate) struct CustomPropertyFinalization<'a> {
     /// the key's element is null.
     pub(crate) draw_random_base_value: Option<&'a DrawRandomBaseValue<'a>>,
     pub(crate) style_sheets: Option<&'a CustomPropertyStyleSheets<'a>>,
+    pub(crate) document_base_url: Option<&'a [u8]>,
 }
 
 pub(crate) type CustomPropertyStyleSheets<'a> = FastMap<usize, crate::css::absolutize::StyleSheetResourceContext<'a>>;
@@ -828,13 +829,14 @@ impl CustomPropertyRegistry {
             None
         };
 
+        let document_base_url = finalization.document_base_url.unwrap_or(&self.document_base_url);
         // Longhands substitute these values before the element's lengths are available. A typed
         // URL must already be absolute so reparsing the substitution cannot use the consumer's base.
         let Some(length) = finalization.length else {
             let base_url = style_sheet_resource_context
                 .map(|context| context.base_url)
                 .filter(|base_url| !base_url.is_empty())
-                .unwrap_or(&self.document_base_url);
+                .unwrap_or(document_base_url);
             let parsed = match crate::css::absolutize::absolutize_registered_urls(parsed.data(), base_url) {
                 crate::css::absolutize::Absolutized::Changed(value) => value,
                 crate::css::absolutize::Absolutized::Unchanged => parsed,
@@ -852,7 +854,7 @@ impl CustomPropertyRegistry {
             resolved_viewport_relative_length: Cell::new(false),
             tree_counting: finalization.tree_counting,
             random_base_values: &random_base_values,
-            document_base_url: &self.document_base_url,
+            document_base_url,
             style_sheet_resource_context,
             current_color: None,
         };

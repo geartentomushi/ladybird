@@ -1126,6 +1126,7 @@ impl RetainedState {
             random_base_values: &[],
             draw_random_base_value: Some(&draw_random_base_value),
             style_sheets: Some(&style_sheets),
+            document_base_url: Some(&self.document_resource_contexts.document_base_url),
             ..finalization
         };
         let (resolved, _) = resolve_declared_custom_properties(

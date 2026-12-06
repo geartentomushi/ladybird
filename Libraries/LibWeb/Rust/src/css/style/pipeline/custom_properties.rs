@@ -402,6 +402,7 @@ impl RetainedState {
             color_scheme: computed.as_ref().map_or(0, |context| context.color_scheme),
             draw_random_base_value: computed.is_some().then_some(&draw_random_base_value as _),
             style_sheets: Some(&style_sheets),
+            document_base_url: Some(&self.document_resource_contexts.document_base_url),
         };
         let (store, reads) = resolve_declared_custom_properties(
             &cascaded_store,
