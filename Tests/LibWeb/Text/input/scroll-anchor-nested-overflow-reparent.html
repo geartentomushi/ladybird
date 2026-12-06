@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<style>
+    #outer { width: 300px; height: 160px; overflow: auto; }
+    #source { height: 300px; }
+    #spacer { height: 120px; overflow-anchor: none; }
+    #panel { height: 100px; overflow: auto; }
+    .tail { height: 300px; }
+</style>
+<script src="include.js"></script>
+<div id="outer">
+    <div id="source">
+        <div id="spacer"></div>
+        <div id="anchor">Reading line</div>
+    </div>
+    <div id="panel"><div class="tail"></div></div>
+    <div class="tail"></div>
+</div>
+<script>
+    test(() => {
+        outer.scrollTop = 100;
+        const before = anchor.getBoundingClientRect().top;
+        println(`Panel is initially scrollable: ${panel.scrollHeight > panel.clientHeight}`);
+        panel.moveBefore(anchor, panel.firstElementChild);
+        println(`Outer offset: ${outer.scrollTop}`);
+        println(`Anchor movement: ${anchor.getBoundingClientRect().top - before}`);
+    });
+</script>

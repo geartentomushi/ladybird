@@ -260,6 +260,11 @@ Status tags:
 - **Why it existed**: Anchor selection skipped ancestors whose own box was offscreen, even when their scrollable overflow reached the viewport.
 - **Fix**: Use the scrollable overflow when measuring anchor candidates, so the search can reach visible positioned descendants.
 
+### [PR #192](https://github.com/geartentomushi/ladybird/pull/192) — Keep visible content anchored through nested overflow boxes *(Active)*
+- **Issue**: Content could jump inside a scrolled panel when a nested overflow box gained content.
+- **Why it existed**: The outer panel stopped searching for an anchor at every nested scroll container, even when its contents fit without scrolling.
+- **Fix**: Search through nested scroll containers that have no scrollable overflow, while leaving independently scrollable contents to their own container.
+
 ### [PR #156](https://github.com/geartentomushi/ladybird/pull/156) — Align vertical text at fractional positions *(Active)*
 - **Issue**: Vertical text in some absolutely positioned elements painted a pixel away from its background.
 - **Why it existed**: The glyph painter turned the text around an enclosing device rectangle whose starting edge could be a pixel away from the snapped background.
