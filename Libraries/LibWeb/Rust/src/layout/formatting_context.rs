@@ -255,8 +255,35 @@ struct FragmentainerRunParts {
 #[derive(Clone, Copy)]
 pub(super) enum FragmentedChild {
     Flex,
+    Multicol,
     FlowRoot { may_detach_overflow: bool },
     FlowRootOverflow,
+}
+
+pub(super) fn measure_unfragmented_child(
+    run: &FormattingContextRun,
+    child: Node,
+    input: LayoutInput,
+    cells: used_values::RootInputCells,
+    percentage_block_insets_have_definite_basis: bool,
+) -> used_values::RootInputCells {
+    let facts = NodeFacts::new(&run.pass, child);
+    let plan = child_run_plan(
+        run,
+        child,
+        formatting_context_type_created_by_box(facts),
+        input,
+        true,
+        percentage_block_insets_have_definite_basis,
+    );
+    let request = RunRequest {
+        mode: RunMode::Measure,
+        caller: RunCaller::ResultQuery,
+        ..RunRequest::of_child(run, child, plan, cells)
+    };
+    let mut measured = layout(run.pass, &request, RunSideInputs::default());
+    run.pass.receive_residue(measured.take_residue());
+    measured.cells()
 }
 
 pub(super) fn layout_fragmented_child(
@@ -308,7 +335,32 @@ pub(super) fn layout_fragmented_child(
         }
     }
     let mut breaks = fragment_tree::BreakFacts::default();
-    if !matches!(kind, FragmentedChild::Flex) {
+    if matches!(kind, FragmentedChild::Multicol) {
+        let consumed = fragmentainer
+            .incoming
+            .as_ref()
+            .map_or(CssPixels::default(), |token| token.consumed_block_size);
+        let cells = &mut layout.cells;
+        if fragmentainer.incoming.is_some() {
+            cells.padding_top = CssPixels::default();
+            cells.border_top = CssPixels::default();
+        }
+        if cells.has_definite_block_size() {
+            cells.set_content_block_size((cells.content_block_size - consumed).max(CssPixels::default()));
+        }
+        if let Some(token) = &outcome.outgoing {
+            cells.set_content_block_size(token.consumed_block_size - consumed);
+            cells.padding_bottom = CssPixels::default();
+            cells.border_bottom = CssPixels::default();
+            cells.margin_bottom = CssPixels::default();
+        }
+        breaks = fragment_tree::BreakFacts {
+            continues_from_previous: fragmentainer.incoming.is_some(),
+            continues_in_next: outcome.outgoing.is_some(),
+            decoration_frame: run.pass.frame,
+            ..Default::default()
+        };
+    } else if !matches!(kind, FragmentedChild::Flex) {
         let consumed = fragmentainer
             .incoming
             .as_ref()
@@ -396,7 +448,10 @@ pub(super) fn layout_fragmented_child(
             clones_decoration: false,
         };
     }
-    layout.fragment = contents.map(|contents| {
+    layout.fragment = contents.map(|mut contents| {
+        if matches!(kind, FragmentedChild::Multicol) && breaks.continues_from_previous {
+            contents.attach_column_abspos_to_local_containing_fragments(&run.pass);
+        }
         contents.into_run_root_fragment_with_breaks(
             &run.pass,
             fragment_tree::FragmentGeometry {
