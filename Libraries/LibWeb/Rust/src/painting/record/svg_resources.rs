@@ -674,13 +674,30 @@ impl<O: Observer> PaintRecorder<'_, O> {
             viewport_to_recorded_space = multiply_affine(enclosing, viewport_to_recorded_space);
         }
 
-        let consumer_clip = crate::painting::visual_context::node_values::overflow_clip_rect(self.source, marker)
-            .map(|rect| viewport_to_recorded_space.map_rect(self.converter.enclosing_device_rect(rect).to_float()))
+        let clip_depth = self.recorder.ambient_inline_clip_depth();
+        let viewport_clip =
+            crate::painting::visual_context::node_values::overflow_clip_rect(self.source, marker).map(|rect| {
+                let rect = FloatRect::new(
+                    rect.x.to_float() * device_scale,
+                    rect.y.to_float() * device_scale,
+                    rect.width.to_float() * device_scale,
+                    rect.height.to_float() * device_scale,
+                );
+                // The viewport turns with the marker, and its edges need antialiasing like any other clip path.
+                self.recorder
+                    .push_ambient_inline_clips(&[PendingInlineClip::intersecting_path(
+                        &transformed_rect_path(viewport_to_recorded_space, rect),
+                        libgfx_rust::WindingRule::Nonzero,
+                    )]);
+                viewport_to_recorded_space.map_rect(rect)
+            });
+        let consumer_clip = viewport_clip
             .or_else(|| self.svg_resource_walk.map(|walk| walk.consumer_clip_rect))
             .unwrap_or_else(crate::painting::display_list::placement::extent_limit_rect);
 
         // The placement supplies the root transform. Paint the marker as ordinary SVG content.
         self.walk_svg_resource(marker, viewport_to_recorded_space, false, false, consumer_clip);
+        self.recorder.truncate_ambient_inline_clips(clip_depth);
     }
 
     pub(crate) fn walk_svg_resource(
