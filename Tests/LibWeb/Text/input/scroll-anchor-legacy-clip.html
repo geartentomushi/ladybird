@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<style>
+    #scroller { position: relative; overflow: auto; width: 200px; height: 120px; }
+    #clipped { position: absolute; width: 100px; height: 40px; clip: rect(0px, 100px, 40px, 0px); }
+    #clipped div { margin-top: 130px; }
+    #spacer { height: 140px; overflow-anchor: none; }
+    #tail { height: 500px; }
+</style>
+<script src="include.js"></script>
+<div id="scroller">
+    <div id="clipped"><div>Clipped</div></div>
+    <div id="spacer"></div>
+    <div id="anchor">Visible anchor</div>
+    <div id="tail"></div>
+</div>
+<script>
+    test(() => {
+        scroller.scrollTop = 110;
+        const before = anchor.getBoundingClientRect().top;
+        spacer.style.height = "190px";
+        const offset = scroller.scrollTop;
+        const shift = anchor.getBoundingClientRect().top - before;
+        println(`Scroll offset: ${offset}`);
+        println(`Anchor movement: ${shift}`);
+    });
+</script>
