@@ -169,7 +169,7 @@ Status tags:
 
 ## Layout & Rendering
 
-### [PR #TBD](https://github.com/geartentomushi/ladybird/pull/TBD) — Keep scroll dimensions of layout-contained boxes *(Active)*
+### [PR #234](https://github.com/geartentomushi/ladybird/pull/234) — Keep scroll dimensions of layout-contained boxes *(Active)*
 - **Issue**: A layout-contained box could report zero scroll width or height even when a child extended thousands of pixels in that direction.
 - **Why it existed**: Ladybird counted some child extents only when scrolling was enabled, so changing the box's overflow setting could change its reported dimensions.
 - **Fix**: Count those extents when measuring the contained box itself, without letting them enlarge an ancestor's scrolling area.
