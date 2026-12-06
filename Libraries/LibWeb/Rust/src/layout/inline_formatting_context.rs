@@ -5189,17 +5189,24 @@ impl<'context> InlineFormattingContext<'context> {
         for index in 0..line_count {
             let (unbreakable_block_size, block_end, is_empty) = {
                 let line = &self.line_data().line_boxes[index];
+                let outer_end_trim = end_trim
+                    .filter(|&(last_formatted_line, _)| index == last_formatted_line)
+                    .map_or_else(CssPixels::default, |(_, trim)| trim);
                 let trim = if self.fragment_trim_sides.end {
-                    line.text_box_trim_end()
+                    line.text_box_trim_end().unwrap_or_default()
                 } else {
-                    end_trim
-                        .filter(|&(last_formatted_line, _)| index == last_formatted_line)
-                        .map(|(_, trim)| trim)
+                    outer_end_trim
                 };
-                let trimmed_end = line.block_end - trim.unwrap_or_default();
+                let trimmed_end = line.block_end - trim;
+                // Balancing measures the run before choosing which lines end a column.
+                let unbreakable_end = if fragmentation.block_size.is_none() {
+                    line.block_end - outer_end_trim
+                } else {
+                    trimmed_end
+                };
                 (
                     (!line.block_level_box.is_some_and(|block| block.can_break_inside))
-                        .then_some(trimmed_end - line.block_start),
+                        .then_some(unbreakable_end - line.block_start),
                     root_block_offset + trimmed_end,
                     !line.counts_toward_widows_and_orphans(),
                 )
