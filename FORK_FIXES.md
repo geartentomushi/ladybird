@@ -355,7 +355,7 @@ Status tags:
 - **Why it existed**: The column flex item stream rejected nonzero item margins.
 - **Fix**: Count fixed margins as space between item fragments, allowing that space to continue across column boundaries without creating item boxes in columns occupied only by margins.
 
-### Continue wrapped column flex items across columns *(Active; PR pending)*
+### [PR #246](https://github.com/geartentomushi/ladybird/pull/246) — Continue wrapped column flex items across columns *(Active)*
 - **Issue**: Wrapped column flexboxes with simple items stayed in a single column instead of continuing into later columns.
 - **Why it existed**: Column flex fragmentation only accepted a single item stream.
 - **Fix**: Continue each flex line's item stream at the same column break, retaining a separate item cursor for each line. Defer cases that need independent padding breaks or fragmented item contents.
