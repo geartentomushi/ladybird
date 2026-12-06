@@ -1,0 +1,2 @@
+<p id="paragraph">Read <ruby>漢<rt>kan</rt></ruby> today.</p>
+<p>Left <ruby>a<rt>reading</rt></ruby> right</p>
