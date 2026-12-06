@@ -1,0 +1,5 @@
+visible: vertical=0x2000, horizontal=2004x4, ancestor=100x100
+hidden: vertical=0x2000, horizontal=2004x4, ancestor=100x100
+auto: vertical=0x2000, horizontal=2004x4, ancestor=100x100
+scroll: vertical=0x2000, horizontal=2004x4, ancestor=100x100
+clip: vertical=0x2000, horizontal=2004x4, ancestor=100x100
