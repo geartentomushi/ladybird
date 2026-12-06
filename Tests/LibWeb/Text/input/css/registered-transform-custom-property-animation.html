@@ -58,6 +58,11 @@
         print("Accumulated zero scale", "--scale-list");
         zeroScale.cancel();
 
+        const skew = target.animate({ "--operation": ["skew(40deg)", "skew(0deg, 20deg)"] }, 1000);
+        halfway(skew);
+        print("Skew with an omitted angle", "--operation");
+        skew.cancel();
+
         target.style.setProperty("--operation", "translateZ(100px)");
         getComputedStyle(target).getPropertyValue("--operation");
         target.style.transition = "--operation 1s linear";

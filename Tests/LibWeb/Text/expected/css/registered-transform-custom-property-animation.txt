@@ -6,5 +6,6 @@ Keyword endpoint before midpoint: none
 Keyword endpoint after midpoint: translateX(200px)
 Mixed scale units: scale(2)
 Accumulated zero scale: scale(2)
+Skew with an omitted angle: skew(20deg, 10deg)
 Matrix fallback starts a CSS transition: true
 Transition between unlike transform functions: matrix3d(2.5, 0, 0, 0, 0, 2.5, 0, 0, 0, 0, 1, 0, 0, 0, 50, 1)

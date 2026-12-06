@@ -5489,6 +5489,20 @@ fn convert_transform_pair_to_common_primitive(
     ) {
         return None;
     }
+    if from_function == TRANSFORM_FUNCTION_SKEW
+        && to_function == TRANSFORM_FUNCTION_SKEW
+        && from_arguments.as_slice().len() != to_arguments.as_slice().len()
+    {
+        let skew_arguments = |arguments: &RetainedStyleValueDataList| match arguments.as_slice() {
+            [x] => Some(vec![
+                x.clone_retained(),
+                RetainedStyleValueData::from_owned(StyleValueData::Angle { value: 0.0, unit: 0 }),
+            ]),
+            [x, y] => Some(vec![x.clone_retained(), y.clone_retained()]),
+            _ => None,
+        };
+        return Some((from_function, skew_arguments(from_arguments)?, skew_arguments(to_arguments)?));
+    }
     // Registered values expose the interpolated function directly, not a resolved transform matrix.
     if preserve_matching_functions
         && from_function == to_function
