@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<script src="include.js"></script>
+<style>
+    body { margin: 0; }
+    .columns { columns: 5; column-gap: 0; column-fill: auto; width: 250px; height: 100px; }
+    #flex { display: flex; flex-direction: column; position: sticky; }
+    #positioned { position: absolute; top: 150px; width: 50px; height: 20px; }
+</style>
+<div class="columns">
+    <div id="flex">
+        <div style="height: 100px"></div>
+        <div style="height: 150px"></div>
+        <div id="positioned"></div>
+    </div>
+</div>
+<script>
+    test(() => {
+        println(`Flex fragments: ${document.getElementById("flex").getClientRects().length}`);
+        const { x, y } = document.getElementById("positioned").getBoundingClientRect();
+        println(`Positioned offset: ${x},${y}`);
+    });
+</script>

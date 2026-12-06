@@ -5499,12 +5499,7 @@ impl<'pass> BlockFormattingContext<'pass> {
         } else {
             CssPixels::default()
         };
-        let column_containing_block_input = (self
-            .run
-            .fragmentainer
-            .is_some_and(|fragmentainer| fragmentainer.space().column_abspos.is_some())
-            && (facts.is_relatively_positioned()
-                || node_facts::has_flag(facts.data(), NodeFlag::EstablishesFixedPositionContainingBlock))
+        let column_containing_block_input = (self.can_register_column_containing_block(facts)
             && (formatting_context::formatting_context_type_created_by_box(facts).is_none()
                 || self.row_flex_can_break_inside(node)
                 || self.column_flex_can_break_inside(node)
@@ -8350,6 +8345,14 @@ impl<'pass> BlockFormattingContext<'pass> {
             })
     }
 
+    fn can_register_column_containing_block(&self, facts: NodeFacts<'_>) -> bool {
+        self.run
+            .fragmentainer
+            .is_some_and(|fragmentainer| fragmentainer.space().column_abspos.is_some())
+            && (facts.is_relatively_positioned()
+                || node_facts::has_flag(facts.data(), NodeFlag::EstablishesFixedPositionContainingBlock))
+    }
+
     fn column_flex_can_break_inside(&self, node: Node) -> bool {
         let facts = self.facts(node);
         let Some(computed) = facts.computed_values_view_if_styled() else {
@@ -8382,7 +8385,8 @@ impl<'pass> BlockFormattingContext<'pass> {
             && items.peek().is_some()
             && self.children(node).all(|child| {
                 !self.facts(child).is_absolutely_positioned()
-                    || self.run.pass.column_abspos_eligibility().allows(child)
+                    || (self.can_register_column_containing_block(facts)
+                        && self.run.pass.column_abspos_eligibility().allows(child))
             })
             && items.all(|item| {
                 let facts = self.facts(item);
