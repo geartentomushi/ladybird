@@ -391,7 +391,8 @@ fn include_text_paint_effects(
     let Some(style) = source.node_style_if_live(fragment.style_source) else {
         return;
     };
-    if let Some(emphasis) = text::text_emphasis_ink(source, fragment, style, rect) {
+    let emphasis_ink = text::text_emphasis_ink(source, fragment, style, rect);
+    if let Some(emphasis) = emphasis_ink {
         bounds.unite(emphasis);
     }
     let stroke_reach = text_stroke_reach(style);
@@ -412,6 +413,9 @@ fn include_text_paint_effects(
     }
     for &(reach, offset_x, offset_y) in &shadows {
         bounds.unite(inflated(rect, reach).translated(offset_x, offset_y));
+        if let Some(emphasis) = emphasis_ink {
+            bounds.unite(inflated(emphasis, reach).translated(offset_x, offset_y));
+        }
     }
     let mut highlights = Vec::new();
     for styles in [
@@ -436,6 +440,9 @@ fn include_text_paint_effects(
                 shadow.layer.offset_y,
             );
             bounds.unite(inflated(rect, reach).translated(offset_x, offset_y));
+            if let Some(emphasis) = emphasis_ink {
+                bounds.unite(inflated(emphasis, reach).translated(offset_x, offset_y));
+            }
             shadows.push((reach, offset_x, offset_y));
         }
         if answer.facts.has_text_decoration {

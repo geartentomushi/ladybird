@@ -1135,6 +1135,8 @@ fn paint_text_shadow<O: Observer>(
             orientation,
             ForceDarkRole::None,
         );
+        let style = recorder.source.node_style_if_live(fragment.style_source).unwrap();
+        paint_text_emphasis(recorder, fragment, span, style, fragment_absolute_rect, Some(layers));
     };
 
     // https://drafts.csswg.org/css-text-decor-4/#text-shadow-property
@@ -1457,6 +1459,7 @@ fn paint_text_emphasis<O: Observer>(
     span: &RenderSpan,
     style: crate::css::computed_value_views::ComputedValuesView<'_>,
     rect: CssPixelRect,
+    shadow_layers: Option<&[TextShadowLayer]>,
 ) {
     let source = recorder.source;
     let Some(mark) = fragment_emphasis(source, fragment, style) else {
@@ -1503,25 +1506,49 @@ fn paint_text_emphasis<O: Observer>(
                     bounds[2],
                     bounds[3],
                 ]));
-                recorder.recorder.draw_glyph_run(
-                    baseline,
-                    GlyphRunForRecording {
-                        font_smoothing: style.inherited_text().font_smoothing,
-                        font_id,
-                        glyphs: shape
-                            .glyphs()
-                            .placed()
-                            .filter(|placed| placed.glyph.should_paint())
-                            .map(DisplayListGlyph::from),
-                    },
-                    color,
-                    0.0,
-                    glyph_bounds,
-                    scale,
-                    GlyphRunOrientation::Horizontal,
-                    glyph_bounds,
-                    ForceDarkRole::Foreground,
-                );
+                let mark_run = GlyphRunForRecording {
+                    font_smoothing: style.inherited_text().font_smoothing,
+                    font_id,
+                    glyphs: shape
+                        .glyphs()
+                        .placed()
+                        .filter(|placed| placed.glyph.should_paint())
+                        .map(DisplayListGlyph::from),
+                };
+                if let Some(layers) = shadow_layers {
+                    let mut shadow_bounds = IntRect::default();
+                    for layer in layers {
+                        let margin = layer.blur_radius * 2;
+                        shadow_bounds = shadow_bounds.united(IntRect::new(
+                            glyph_bounds.x + layer.rounded_offset.x - margin,
+                            glyph_bounds.y + layer.rounded_offset.y - margin,
+                            glyph_bounds.width + margin * 2,
+                            glyph_bounds.height + margin * 2,
+                        ));
+                    }
+                    recorder.recorder.paint_text_shadow(
+                        layers,
+                        shadow_bounds,
+                        glyph_bounds,
+                        baseline,
+                        mark_run,
+                        scale,
+                        GlyphRunOrientation::Horizontal,
+                        ForceDarkRole::None,
+                    );
+                } else {
+                    recorder.recorder.draw_glyph_run(
+                        baseline,
+                        mark_run,
+                        color,
+                        0.0,
+                        glyph_bounds,
+                        scale,
+                        GlyphRunOrientation::Horizontal,
+                        glyph_bounds,
+                        ForceDarkRole::Foreground,
+                    );
+                }
             }
             start = next;
         }
