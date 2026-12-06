@@ -1479,54 +1479,52 @@ fn paint_text_emphasis<O: Observer>(
     let mark_baseline = rect.y + fragment.baseline + mark.baseline_offset(style, &run.font, &font);
     let font_id = FontResourceId(recorder.register_font(&font));
     let end = fragment.start + span.end_code_unit;
-    source.with_grapheme_segmenter(fragment.layout_node, |segmenter| {
-        run.with_cluster_geometry(|geometry| {
-            let mut start = fragment.start + span.start_code_unit;
-            let Some(boundary) = segmenter.next_boundary(start, true) else {
-                return;
+    run.with_cluster_geometry(|geometry| {
+        let mut start = fragment.start + span.start_code_unit;
+        let Some(boundary) = rendered.next_grapheme_boundary(start, true) else {
+            return;
+        };
+        start = boundary;
+        while start < end {
+            let Some(next) = rendered.next_grapheme_boundary(start, false) else {
+                break;
             };
-            start = boundary;
-            while start < end {
-                let Some(next) = segmenter.next_boundary(start, false) else {
-                    break;
+            if next <= fragment.start + fragment.length_in_code_units
+                && text_emphasis::can_mark(&rendered.text[start..next])
+                && let Some(center) = geometry.center_for_range(start - fragment.start, next - fragment.start)
+            {
+                let baseline = FloatPoint {
+                    x: ((rect.x.to_double() + f64::from(center) - f64::from(shape.width()) / 2.0) * scale) as f32,
+                    y: (mark_baseline.to_double() * scale) as f32,
                 };
-                if next <= fragment.start + fragment.length_in_code_units
-                    && text_emphasis::can_mark(&rendered.text[start..next])
-                    && let Some(center) = geometry.center_for_range(start - fragment.start, next - fragment.start)
-                {
-                    let baseline = FloatPoint {
-                        x: ((rect.x.to_double() + f64::from(center) - f64::from(shape.width()) / 2.0) * scale) as f32,
-                        y: (mark_baseline.to_double() * scale) as f32,
-                    };
-                    let glyph_bounds = libgfx_rust::enclosing_int_rect(FloatRect::from_array([
-                        bounds[0] + baseline.x,
-                        bounds[1] + baseline.y,
-                        bounds[2],
-                        bounds[3],
-                    ]));
-                    recorder.recorder.draw_glyph_run(
-                        baseline,
-                        GlyphRunForRecording {
-                            font_smoothing: style.inherited_text().font_smoothing,
-                            font_id,
-                            glyphs: shape
-                                .glyphs()
-                                .placed()
-                                .filter(|placed| placed.glyph.should_paint())
-                                .map(DisplayListGlyph::from),
-                        },
-                        color,
-                        0.0,
-                        glyph_bounds,
-                        scale,
-                        GlyphRunOrientation::Horizontal,
-                        glyph_bounds,
-                        ForceDarkRole::Foreground,
-                    );
-                }
-                start = next;
+                let glyph_bounds = libgfx_rust::enclosing_int_rect(FloatRect::from_array([
+                    bounds[0] + baseline.x,
+                    bounds[1] + baseline.y,
+                    bounds[2],
+                    bounds[3],
+                ]));
+                recorder.recorder.draw_glyph_run(
+                    baseline,
+                    GlyphRunForRecording {
+                        font_smoothing: style.inherited_text().font_smoothing,
+                        font_id,
+                        glyphs: shape
+                            .glyphs()
+                            .placed()
+                            .filter(|placed| placed.glyph.should_paint())
+                            .map(DisplayListGlyph::from),
+                    },
+                    color,
+                    0.0,
+                    glyph_bounds,
+                    scale,
+                    GlyphRunOrientation::Horizontal,
+                    glyph_bounds,
+                    ForceDarkRole::Foreground,
+                );
             }
-        });
+            start = next;
+        }
     });
 }
 
