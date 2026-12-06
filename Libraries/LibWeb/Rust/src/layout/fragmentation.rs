@@ -340,8 +340,9 @@ pub(crate) struct ColumnAbspos {
 
 pub(crate) struct ColumnAbsposContainingBlock {
     pub(crate) node: Node,
+    pub(crate) coordinate_space_box: Node,
     pub(crate) cells: used_values::RootInputCells,
-    pub(crate) input: Box<super::geometry::LayoutInput>,
+    pub(crate) input: Option<Box<super::geometry::LayoutInput>>,
     pub(crate) offset: FfiCssPixelPoint,
 }
 
@@ -356,7 +357,7 @@ impl FragmentainerSpace {
             keeps_box_layouts: false,
             early_break_before: None,
             allows_early_break_requests: false,
-            column_abspos: None,
+            column_abspos: self.column_abspos.is_some().then(Default::default),
         }
     }
 

@@ -318,7 +318,7 @@ pub(super) fn layout_column_abspos(
                     first_column: column_index,
                     offset: block.offset,
                     cells: block.cells,
-                    in_flow_input: Some(block.input),
+                    in_flow_input: block.input,
                     is_fragmented: false,
                     measured_cells: None,
                 });
@@ -341,6 +341,7 @@ pub(super) fn layout_column_abspos(
                 formatting_context::measure_column_containing_block(run, entry.containing_block(), (**input).clone())
             });
             cells.set_content_block_size(measured.content_block_size);
+            cells.padding_bottom = measured.padding_bottom;
         }
         let start_in_flow = block_size * block.first_column + block.offset.y;
         entry.static_position_rect = formatting_context::translate_static_position_rect(

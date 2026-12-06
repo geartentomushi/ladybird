@@ -1993,7 +1993,7 @@ impl RunFragmentBuilder {
     ) {
         self.with_placements(pass, |placements| {
             abspos.containing_blocks.retain_mut(|block| {
-                let mut node = block.node;
+                let mut node = block.coordinate_space_box;
                 while node != self.root_node {
                     let Some(placement) = placements.placement_of(node) else {
                         return false;
@@ -2002,11 +2002,20 @@ impl RunFragmentBuilder {
                         formatting_context::point_add(block.offset, placement.content_offset_in_containing_block);
                     node = placements.placement_containing_block(pass, node, self.root_node);
                 }
+                block.coordinate_space_box = self.root_node;
                 true
             });
-            for entry in &mut abspos.entries {
+            abspos.entries.retain_mut(|entry| {
+                let mut node = entry.coordinate_space_box;
+                while node != self.root_node {
+                    if placements.placement_of(node).is_none() {
+                        return false;
+                    }
+                    node = placements.placement_containing_block(pass, node, self.root_node);
+                }
                 propagate_payload_toward_run_root_space(entry, self.root_node, placements, pass);
-            }
+                true
+            });
         });
     }
 

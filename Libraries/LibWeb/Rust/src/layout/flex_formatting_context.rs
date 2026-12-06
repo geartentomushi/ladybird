@@ -4650,6 +4650,15 @@ impl<'pass> FlexFormattingContext<'pass> {
             let node = item.box_;
             let (mut cells, input) = self.item_run_request(index);
             let total_content = item.cross_size.unwrap_or(cells.content_block_size);
+            let item_facts = self.facts(node);
+            let item_column_cb_cells = (fragmentainer.space().column_abspos.is_some()
+                && (item_facts.is_relatively_positioned()
+                    || node_facts::has_flag(item_facts.data(), NodeFlag::EstablishesFixedPositionContainingBlock)))
+            .then(|| {
+                let mut full_cells = cells;
+                full_cells.set_content_block_size(total_content);
+                full_cells
+            });
             let item_top_decoration = cells.border_box_top(false);
             let item_end_decoration = cells.border_box_bottom(false);
             let item_content_start = item.cross_offset;
@@ -4710,6 +4719,7 @@ impl<'pass> FlexFormattingContext<'pass> {
                     percentage_basis_is_definite,
                 );
                 let (arrival, mut placed_item) = self.take_in_item_layout(run, index, laid_out);
+                placed_item.column_containing_block_cells = item_column_cb_cells;
                 let box_continues = total_content > room || (total_content == room && item_end_decoration > zero);
                 let child_continues = item_outcome.outgoing.is_some();
                 if box_continues {
@@ -4779,6 +4789,7 @@ impl<'pass> FlexFormattingContext<'pass> {
                     percentage_basis_is_definite,
                 );
                 let (arrival, mut placed_item) = self.take_in_item_layout(run, index, laid_out);
+                placed_item.column_containing_block_cells = item_column_cb_cells;
                 placed_item.geometry.cells.padding_top = zero;
                 placed_item.geometry.cells.border_top = zero;
                 placed_item.geometry.cells.margin_top = zero;
