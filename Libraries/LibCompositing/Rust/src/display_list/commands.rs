@@ -203,6 +203,7 @@ pub struct ReplayLayer {
 pub struct ReplayMask {
     pub rect: IntRect,
     pub kind: MaskKind,
+    pub rect_is_geometry_bounds: bool,
 }
 
 impl ContextRef {

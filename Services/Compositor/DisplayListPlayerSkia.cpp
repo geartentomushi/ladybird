@@ -1828,6 +1828,28 @@ static sk_sp<SkBlender> masked_backdrop_source_over_blender()
     return sk_ref_sp(blender);
 }
 
+static void clip_to_mask_bounds(SkCanvas& canvas, ReplayMask const& mask, bool anti_alias)
+{
+    auto rect = to_skia_rect(mask.rect.to_type<float>());
+    if (!mask.rect_is_geometry_bounds || rect.isEmpty()) {
+        canvas.clipRect(rect, anti_alias);
+        return;
+    }
+
+    // An SVG clip's geometry supplies its own coverage. Bound the layer in whole device pixels
+    // so the bounds cannot cut into that coverage under a transform.
+    auto matrix = canvas.getLocalToDevice();
+    auto matrix_2d = matrix.asM33();
+    if (matrix_2d.hasPerspective())
+        return;
+    auto bounds = matrix_2d.mapRect(rect);
+    if (!bounds.isFinite())
+        return;
+    canvas.resetMatrix();
+    canvas.clipRect(SkRect::Make(bounds.roundOut()));
+    canvas.setMatrix(matrix);
+}
+
 // A mask that applies to a box's filtered backdrop starts its layer with that backdrop, read from the
 // layer's parent, as push_layer() does for an unmasked box. The box's opacity and blend mode then apply
 // to the masked backdrop and content together.
@@ -1835,7 +1857,7 @@ void DisplayListPlayerSkia::push_mask(ReplayMask const& mask, ReplayLayer const*
 {
     auto& canvas = surface().canvas();
     canvas.save();
-    canvas.clipRect(to_skia_rect(mask.rect.to_type<float>()), true);
+    clip_to_mask_bounds(canvas, mask, true);
     if (backdrop && backdrop->backdrop_filter_bytes_size) {
         SkPaint paint;
         if (backdrop->opacity < 1.0f)
@@ -1859,7 +1881,7 @@ void DisplayListPlayerSkia::begin_mask_content(ReplayMask const& mask)
         paint.setColorFilter(SkLumaColorFilter::Make());
     canvas.saveLayer(nullptr, &paint);
     canvas.save();
-    canvas.clipRect(to_skia_rect(mask.rect.to_type<float>()));
+    clip_to_mask_bounds(canvas, mask, false);
 }
 
 void DisplayListPlayerSkia::pop_mask()

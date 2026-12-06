@@ -1059,6 +1059,10 @@ impl DisplayListRecorder {
         self.builder.begin_group_mask(&mut group.group);
     }
 
+    pub fn group_mask_is_empty(&self, group: &OpenRecorderGroup) -> bool {
+        self.builder.group_mask_span(&group.group).is_empty()
+    }
+
     pub fn is_recording_inside_group(&self) -> bool {
         self.builder.open_group_depth() > 0
     }

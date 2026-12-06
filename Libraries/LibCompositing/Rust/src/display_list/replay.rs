@@ -27,8 +27,9 @@ use crate::host::{
 };
 use crate::visual_context::queries::TreeCullingScratch;
 use crate::visual_context::{
-    ClipNodeData, ContextRef, EffectNodeData, EntriesWorkedOutAsRead, RasterRoot, SpatialNodeTransforms,
-    VisualContextTree, WorldTransformsWorkedOutAsRead, device_offset_for_index, resolve_leaf_to_context_matrices,
+    ClipNodeData, ContextRef, EffectNodeData, EntriesWorkedOutAsRead, MaskLayerOrigin, RasterRoot,
+    SpatialNodeTransforms, VisualContextTree, WorldTransformsWorkedOutAsRead, device_offset_for_index,
+    resolve_leaf_to_context_matrices,
 };
 use libgfx_rust::filter::Filter;
 use libgfx_rust::path::Path;
@@ -937,6 +938,7 @@ fn replay_mask_of(mask: &crate::visual_context::MaskData) -> ReplayMask {
     ReplayMask {
         rect: mask.rect,
         kind: mask.kind,
+        rect_is_geometry_bounds: mask.origin == MaskLayerOrigin::SvgClip,
     }
 }
 
