@@ -358,6 +358,7 @@ pub(super) fn engine_resolution_context<'a>(
             attribute_names_are_ascii_case_insensitive: attributes
                 .is_some_and(|attributes| attributes.names_are_ascii_case_insensitive),
             style_query_inputs: style_query,
+            style_query_base_url: None,
         },
         attributes: attributes.map_or(&[][..], |attributes| attributes.attributes.as_slice()),
         custom_functions: functions.map_or(&EMPTY_CUSTOM_FUNCTIONS, |functions| &functions.registry),
@@ -580,6 +581,7 @@ pub(super) fn substitution_reads(value: &StyleValueData) -> u8 {
 /// in `if()` resolves against, and the custom functions its calls reach.
 pub(super) struct SubstitutionInputs<'a> {
     pub document: &'a bridge::FfiDocumentStyleComputationInputs,
+    pub style_query_base_url: Option<&'a [u8]>,
     pub media: &'a DocumentMediaSnapshot,
     pub attributes: Option<&'a SubstitutionAttributes<'a>>,
     pub style_query: Option<&'a crate::css::cascaded_properties::StyleQueryInputs>,
@@ -1201,6 +1203,7 @@ impl RetainedState {
             .flatten();
         let inputs = SubstitutionInputs {
             document: &self.document_style_computation_inputs,
+            style_query_base_url: None,
             media: &self.document_media,
             attributes: attributes.as_ref(),
             style_query: style_query.as_ref(),
@@ -1260,6 +1263,7 @@ pub(super) fn substitute_against_stores(
         attribute_names_are_ascii_case_insensitive: attributes
             .is_some_and(|attributes| attributes.names_are_ascii_case_insensitive),
         style_query_inputs: inputs.style_query,
+        style_query_base_url: inputs.style_query_base_url,
     };
     let resolution = crate::css::custom_properties::resolve_vars(
         &resolution_inputs,

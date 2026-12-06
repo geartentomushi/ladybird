@@ -454,10 +454,11 @@ impl RetainedState {
         stores: CustomPropertyStores<'_>,
         property: u16,
         written: &RetainedStyleValueData,
+        source: WinnerSource,
     ) -> RetainedStyleValueData {
         // A value reading the element itself substitutes for the element alone.
         if value_reads_substitution_subject(written.data()) {
-            return self.substitute_for_subject(stores, property, written);
+            return self.substitute_for_subject(stores, property, written, source);
         }
         // A substitution reads nothing of the element but its stores, which its descendants
         // mostly share, so each thread remembers what each value substituted to against them.
@@ -519,6 +520,7 @@ impl RetainedState {
     ) -> RetainedStyleValueData {
         let inputs = SubstitutionInputs {
             document: &self.document_style_computation_inputs,
+            style_query_base_url: None,
             media: &self.document_media,
             attributes: None,
             style_query: None,
@@ -535,6 +537,7 @@ impl RetainedState {
         stores: CustomPropertyStores<'_>,
         property: u16,
         written: &RetainedStyleValueData,
+        source: WinnerSource,
     ) -> RetainedStyleValueData {
         let (node, pseudo) = stores.subject.target();
         let functions = value_calls_custom_functions(written.data())
@@ -554,6 +557,15 @@ impl RetainedState {
             .flatten();
         let inputs = SubstitutionInputs {
             document: &self.document_style_computation_inputs,
+            style_query_base_url: Some(match source {
+                WinnerSource::Rule(rule) => self
+                    .rule_source_identity(rule)
+                    .and_then(|source| self.document_resource_contexts.for_source(source))
+                    .map(|context| context.base_url.as_ref())
+                    .filter(|base_url| !base_url.is_empty())
+                    .unwrap_or(&self.document_resource_contexts.document_base_url),
+                WinnerSource::Element(_) => &self.document_resource_contexts.document_base_url,
+            }),
             media: &self.document_media,
             attributes: attributes.as_ref(),
             style_query: style_query.as_ref(),
