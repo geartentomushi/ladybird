@@ -169,6 +169,11 @@ Status tags:
 
 ## Layout & Rendering
 
+### Paint collapsed table borders on the correct axes in vertical writing modes *(Active; PR pending)*
+- **Issue**: In vertical tables, collapsed borders could run along the wrong cell edges or outside the table.
+- **Why it existed**: Layout resolved the borders in the table's writing mode, but painting treated the resulting grid as horizontal.
+- **Fix**: Convert the border grid and its offsets to physical coordinates before painting.
+
 ### [PR #234](https://github.com/geartentomushi/ladybird/pull/234) — Keep scroll dimensions of layout-contained boxes *(Active)*
 - **Issue**: A layout-contained box could report zero scroll width or height even when a child extended thousands of pixels in that direction.
 - **Why it existed**: Ladybird counted some child extents only when scrolling was enabled, so changing the box's overflow setting could change its reported dimensions.

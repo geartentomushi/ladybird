@@ -1,0 +1,26 @@
+<!doctype html>
+<link rel="match" href="../../expected/HTML/vertical-collapsed-table-borders-ref.html">
+<style>
+  body { margin: 0; }
+  table { position: absolute; top: 0; writing-mode: vertical-rl; border-collapse: collapse; border-style: hidden; }
+  .rows { left: 0; }
+  .columns { left: 60px; }
+  .groups { left: 120px; }
+  .rows tr, .groups tbody { border-block: 1px solid; }
+  .columns col, .groups colgroup { border-inline: 1px solid; }
+  td { width: 20px; height: 20px; padding: 0; }
+</style>
+<table class="rows">
+  <tr><td></td><td></td></tr>
+  <tr><td></td><td></td></tr>
+</table>
+<table class="columns">
+  <colgroup><col><col></colgroup>
+  <tr><td></td><td></td></tr>
+  <tr><td></td><td></td></tr>
+</table>
+<table class="groups">
+  <colgroup></colgroup><colgroup></colgroup>
+  <tbody><tr><td></td><td></td></tr></tbody>
+  <tbody><tr><td></td><td></td></tr></tbody>
+</table>
