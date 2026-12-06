@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<link rel="match" href="../expected/multicol-column-flex-nested-item-content-ref.html">
+<style>
+    body { margin: 0; }
+    .columns { columns: 3; column-gap: 0; column-fill: auto; width: 150px; height: 100px; }
+    .flex { display: flex; flex-direction: column; }
+    .flex > div { flex: none; }
+</style>
+<div class="columns">
+    <div class="flex" style="height: 180px">
+        <div style="height: 180px">
+            <div class="flex" style="height: 120px">
+                <div style="height: 10px">
+                    <div style="height: 220px; background: green"></div>
+                </div>
+            </div>
+            <div style="height: 10px"></div>
+        </div>
+    </div>
+    <div style="height: 10px"></div>
+</div>
