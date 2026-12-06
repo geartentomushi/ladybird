@@ -169,7 +169,7 @@ Status tags:
 - **Why it existed**: Nested viewports used the same computed CSS sizing properties as outer SVG boxes, so CSS could override the XML dimensions.
 - **Fix**: Size nested viewports independently from their width and height attributes, including when an SVG animation changes either attribute.
 
-### [PR pending](https://github.com/geartentomushi/ladybird/pull/REPLACE_ME) — Keep resizers visible in WebDriver screenshots *(Active)*
+### [PR #212](https://github.com/geartentomushi/ladybird/pull/212) — Keep resizers visible in WebDriver screenshots *(Active)*
 - **Issue**: Adding `will-change: transform` to a resizable box could hide its resize grip in a screenshot.
 - **Why it existed**: A box that formed a stacking context skipped its overlay paint phase when the capture disabled overlays, even if that phase drew the box's resize grip.
 - **Fix**: Keep the box overlay phase for stacking contexts with resize grips, even when viewport overlays are disabled.
