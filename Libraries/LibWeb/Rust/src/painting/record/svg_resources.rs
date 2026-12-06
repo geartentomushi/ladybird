@@ -5,6 +5,7 @@
  */
 
 use crate::css::css_pixels::{CssPixelRect, CssPixels};
+use crate::layout::fragment_tree::SvgMarkerPlacement;
 use crate::layout::geometry::{Frame, Side};
 use crate::layout::node_data::{NodeKind, NodeSlotId};
 use crate::painting::display_list::builder::PendingInlineClip;
@@ -45,6 +46,13 @@ pub(crate) struct SvgResourceWalk {
 
 fn affine_of_matrix(matrix: libgfx_rust::FloatMatrix4x4) -> AffineTransform {
     matrix.extract_2d_affine()
+}
+
+// Both spaces record in user units scaled by the device pixel ratio. That scale cancels out of the linear part.
+fn scale_affine_for_device_pixels(mut transform: AffineTransform, device_scale: f32) -> AffineTransform {
+    transform.values[4] *= device_scale;
+    transform.values[5] *= device_scale;
+    transform
 }
 
 fn transformed_rect_clip(transform: AffineTransform, rect: FloatRect, clip: &ClipData) -> PendingInlineClip {
@@ -335,8 +343,8 @@ impl<O: Observer> PaintRecorder<'_, O> {
             AffineTransform::identity()
         };
         let device_scale = self.inputs.device_pixels_per_css_pixel as f32;
-        content_units_transform_in_recorded_space.values[4] *= device_scale;
-        content_units_transform_in_recorded_space.values[5] *= device_scale;
+        content_units_transform_in_recorded_space =
+            scale_affine_for_device_pixels(content_units_transform_in_recorded_space, device_scale);
         let mut target_to_enclosing_space = target_to_enclosing_space;
         if self
             .source
@@ -633,6 +641,65 @@ impl<O: Observer> PaintRecorder<'_, O> {
         );
     }
 
+    // https://svgwg.org/svg2-draft/painting.html#RenderingMarkers
+    pub(crate) fn paint_svg_markers(&mut self, placements: &[SvgMarkerPlacement]) {
+        // Markers inside marker content repaint once per enclosing placement, which multiplies at every level.
+        const MAX_NESTED_MARKER_PAINTS_PER_PLACEMENT: usize = 128;
+        let device_scale = self.inputs.device_pixels_per_css_pixel as f32;
+        for placement in placements {
+            // https://drafts.csswg.org/css-transforms-1/#transform-function-lists
+            // NB: With markerUnits="strokeWidth", a zero stroke-width makes the placement transform non-invertible.
+            if crate::painting::paintable_geometry::absolute_rect(self.source, placement.marker).is_empty()
+                || placement.viewport_to_host.determinant() == 0.0
+            {
+                continue;
+            }
+            let enclosing_budget = self.nested_svg_marker_paint_budget;
+            match &mut self.nested_svg_marker_paint_budget {
+                Some(0) => return,
+                Some(remaining) => *remaining -= 1,
+                None => self.nested_svg_marker_paint_budget = Some(MAX_NESTED_MARKER_PAINTS_PER_PLACEMENT),
+            }
+            self.paint_svg_marker(placement, device_scale);
+            if enclosing_budget.is_none() {
+                self.nested_svg_marker_paint_budget = None;
+            }
+        }
+    }
+
+    fn paint_svg_marker(&mut self, placement: &SvgMarkerPlacement, device_scale: f32) {
+        let marker = placement.marker;
+        let mut viewport_to_recorded_space = scale_affine_for_device_pixels(placement.viewport_to_host, device_scale);
+        if let Some(enclosing) = self.recorder.ambient_inline_transform() {
+            viewport_to_recorded_space = multiply_affine(enclosing, viewport_to_recorded_space);
+        }
+
+        let clip_depth = self.recorder.ambient_inline_clip_depth();
+        let viewport_clip =
+            crate::painting::visual_context::node_values::overflow_clip_rect(self.source, marker).map(|rect| {
+                let rect = FloatRect::new(
+                    rect.x.to_float() * device_scale,
+                    rect.y.to_float() * device_scale,
+                    rect.width.to_float() * device_scale,
+                    rect.height.to_float() * device_scale,
+                );
+                // The viewport turns with the marker, and its edges need antialiasing like any other clip path.
+                self.recorder
+                    .push_ambient_inline_clips(&[PendingInlineClip::intersecting_path(
+                        &transformed_rect_path(viewport_to_recorded_space, rect),
+                        libgfx_rust::WindingRule::Nonzero,
+                    )]);
+                viewport_to_recorded_space.map_rect(rect)
+            });
+        let consumer_clip = viewport_clip
+            .or_else(|| self.svg_resource_walk.map(|walk| walk.consumer_clip_rect))
+            .unwrap_or_else(crate::painting::display_list::placement::extent_limit_rect);
+
+        // The placement supplies the root transform. Paint the marker as ordinary SVG content.
+        self.walk_svg_resource(marker, viewport_to_recorded_space, false, false, consumer_clip);
+        self.recorder.truncate_ambient_inline_clips(clip_depth);
+    }
+
     pub(crate) fn walk_svg_resource(
         &mut self,
         root: NodeSlotId,
@@ -648,8 +715,11 @@ impl<O: Observer> PaintRecorder<'_, O> {
         };
         let enclosing_walk = self.svg_resource_walk.replace(walk);
         let enclosing_transform = self.recorder.set_ambient_inline_transform(Some(root_transform));
-        self.record_box_phase_inside_resource(root, PaintPhase::Background);
-        self.record_box_phase_inside_resource(root, PaintPhase::Border);
+        // CSS backgrounds and borders do not apply to a <marker>, which renders only its content.
+        if self.source.node_kind_if_live(root) != Some(NodeKind::SVGMarkerBox) {
+            self.record_box_phase_inside_resource(root, PaintPhase::Background);
+            self.record_box_phase_inside_resource(root, PaintPhase::Border);
+        }
         self.paint_svg_box_inside_resource(root, root_transform, include_root_element_transform);
         self.recorder.set_ambient_inline_transform(enclosing_transform);
         self.svg_resource_walk = enclosing_walk;
@@ -716,9 +786,25 @@ impl<O: Observer> PaintRecorder<'_, O> {
         parent_to_enclosing_space: AffineTransform,
         include_element_transform: bool,
     ) {
+        // Every command carries its ambient clips inline, and the display list caps their count. Deeply nested
+        // clipped content starts a group every so often, which records the clips gathered so far once on itself.
+        const MAX_AMBIENT_CLIPS_BEFORE_ISOLATING: usize = 64;
+        let isolated_group = (self.recorder.ambient_inline_clip_depth() >= MAX_AMBIENT_CLIPS_BEFORE_ISOLATING)
+            .then(|| self.recorder.begin_isolated_group());
         self.trace_scope(Operation::Named(Some(svg_box), "svg"), Action::Record, |this| {
             this.paint_svg_box_inside_resource_impl(svg_box, parent_to_enclosing_space, include_element_transform);
         });
+        if let Some(group) = isolated_group {
+            let walk = self
+                .svg_resource_walk
+                .expect("resource content paints inside a resource walk");
+            self.recorder.finish_isolated_group(
+                group,
+                walk.consumer_clip_rect,
+                CompositingAndBlendingOperator::Normal,
+                MaskKind::Alpha,
+            );
+        }
     }
 
     fn paint_svg_box_inside_resource_impl(
@@ -746,11 +832,11 @@ impl<O: Observer> PaintRecorder<'_, O> {
         }
 
         let clip_path_depth = self.recorder.ambient_inline_clip_depth();
+        // A marker's own clip-path applies to each rendered instance; other resources apply theirs where they are used.
         if let Some((path, _, winding_rule)) = &facts.clip_path
-            && !self
-                .source
-                .node_kind_if_live(svg_box)
-                .is_some_and(crate::layout::node_facts::kind_is_svg_resource_box)
+            && !self.source.node_kind_if_live(svg_box).is_some_and(|kind| {
+                kind != NodeKind::SVGMarkerBox && crate::layout::node_facts::kind_is_svg_resource_box(kind)
+            })
         {
             self.recorder
                 .push_ambient_inline_clips(&[PendingInlineClip::intersecting_path(
@@ -782,8 +868,10 @@ impl<O: Observer> PaintRecorder<'_, O> {
         self.paint_svg_box_own_content_inside_resource(svg_box, svg_filter_bounds);
 
         let clip_depth = self.recorder.ambient_inline_clip_depth();
+        // A marker's viewport clip follows its rotation, so paint_svg_marker() applies it as a path instead.
         if facts.may_have_clip
             && let Some(clip) = facts.overflow_clip
+            && self.source.node_kind_if_live(svg_box) != Some(NodeKind::SVGMarkerBox)
         {
             self.recorder
                 .push_ambient_inline_clips(&[transformed_rect_clip(to_enclosing_space, clip.rect, &clip)]);

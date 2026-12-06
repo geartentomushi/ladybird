@@ -1,0 +1,8 @@
+<!doctype html>
+<link rel="match" href="../../expected/svg/marker-clip-path-ref.html" />
+<svg width="200" height="100">
+    <marker id="m" markerUnits="userSpaceOnUse" markerWidth="80" markerHeight="80" style="clip-path: inset(0 50% 0 0)">
+        <rect width="80" height="80" fill="green" />
+    </marker>
+    <path d="M 10 10 L 20 10" marker-end="url(#m)" />
+</svg>

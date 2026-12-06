@@ -1,0 +1,16 @@
+<!doctype html>
+<link rel="match" href="../../expected/svg/marker-overflow-auto-ref.html" />
+<svg width="300" height="100">
+    <marker id="auto" markerUnits="userSpaceOnUse" markerWidth="20" markerHeight="20" overflow="auto">
+        <rect width="40" height="40" fill="green" />
+    </marker>
+    <marker id="hidden-x" markerUnits="userSpaceOnUse" markerWidth="20" markerHeight="20" style="overflow-x: hidden; overflow-y: visible">
+        <rect width="40" height="40" fill="green" />
+    </marker>
+    <marker id="hidden-y" markerUnits="userSpaceOnUse" markerWidth="20" markerHeight="20" style="overflow-x: auto; overflow-y: hidden">
+        <rect width="40" height="40" fill="green" />
+    </marker>
+    <path d="M 10 10 L 20 10" marker-end="url(#auto)" />
+    <path d="M 110 10 L 120 10" marker-end="url(#hidden-x)" />
+    <path d="M 210 10 L 220 10" marker-end="url(#hidden-y)" />
+</svg>
