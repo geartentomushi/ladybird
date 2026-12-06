@@ -1055,6 +1055,11 @@ Status tags:
 - **Why it existed**: Baseline lookup excluded completed nightlies that reported regressions, and the old baseline no longer had a retained browser runtime.
 - **Fix**: Compare with the latest earlier nightly whose test suites completed and that retains both the summary and browser runtime, regardless of whether it reported regressions.
 
+### PR: TBD — Keep Rust crash tests out of the system core dump collector *(Active)*
+- **Issue**: The Rust crash test waited for the system core dump collector after an intentional crash.
+- **Why it existed**: The test overrode CI's one-byte core limit with zero, which Linux ignores for piped core dumps.
+- **Fix**: Use the one-byte limit in the Linux test child so the kernel skips the system collector but Ladybird still writes its own crash report.
+
 ### Confirm fork nightly WPT regressions on rerun *(Active)*
 - **Issue**: A nightly flagged 44 WPT regressions that did not reliably reproduce.
 - **Why it existed**: Comparing one run per browser confused browser regressions with flaky tests and shard-dependent failures.

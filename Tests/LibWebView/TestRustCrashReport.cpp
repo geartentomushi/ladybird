@@ -45,8 +45,13 @@ static ByteString run_panic(PanicMode mode, NativeCrash native_crash = NativeCra
     auto pid = fork();
     VERIFY(pid >= 0);
     if (pid == 0) {
+#if defined(AK_OS_LINUX)
+        // Linux skips piped core dumps for a limit of exactly one byte, not zero.
+        struct rlimit limit { 1, 1 };
+#else
         struct rlimit limit { 0, 0 };
-        setrlimit(RLIMIT_CORE, &limit);
+#endif
+        VERIFY(setrlimit(RLIMIT_CORE, &limit) == 0);
         MUST(Core::CrashHandler::initialize(report->fd()));
         test_rust_panic(to_underlying(mode));
         if (native_crash == NativeCrash::Yes)
@@ -61,6 +66,9 @@ static ByteString run_panic(PanicMode mode, NativeCrash native_crash = NativeCra
         return {};
     }
     EXPECT(WIFSIGNALED(status));
+#if defined(AK_OS_LINUX)
+    EXPECT(!WCOREDUMP(status));
+#endif
     EXPECT_EQ(WTERMSIG(status), native_crash == NativeCrash::Yes ? SIGSEGV : SIGABRT);
     Core::DirIterator iterator(directory, Core::DirIterator::SkipDots);
     VERIFY(iterator.has_next());
