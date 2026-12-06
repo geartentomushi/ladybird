@@ -118,20 +118,12 @@ fn border_extents(width: CssPixels, reversed: bool) -> (CssPixels, CssPixels) {
 // An edge that survives the joint runs across the whole crossing border; an edge that loses stops at its edge.
 fn joint_start_coordinate(line: CssPixels, joint: JointOutcome, reversed: bool) -> CssPixels {
     let (before, after) = border_extents(joint.crossing_width, reversed);
-    if joint.survives {
-        line - before
-    } else {
-        line + after
-    }
+    if joint.survives { line - before } else { line + after }
 }
 
 fn joint_end_coordinate(line: CssPixels, joint: JointOutcome, reversed: bool) -> CssPixels {
     let (before, after) = border_extents(joint.crossing_width, reversed);
-    if joint.survives {
-        line + after
-    } else {
-        line - before
-    }
+    if joint.survives { line + after } else { line - before }
 }
 
 /// The device pixels covered by the CSS pixel rectangle with the given edges. Each edge is snapped to the nearest
