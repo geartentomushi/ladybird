@@ -611,6 +611,15 @@ impl CompactEffectTiming {
         Some(resolved.phase == timing::AnimationEffectPhase::After && !timing::is_in_effect(&resolved))
     }
 
+    pub(crate) fn current_iteration_at(
+        &self,
+        samples: AnimationTimelineSamples<'_>,
+        endpoint_inclusive: timing::EndpointInclusiveActiveInterval,
+    ) -> Option<f64> {
+        let (effect, resolved) = self.resolve_at(samples, endpoint_inclusive)?;
+        timing::current_iteration(&effect, &resolved)
+    }
+
     /// https://drafts.csswg.org/web-animations-1/#commit-computed-styles
     /// The key the effect's keyframes are sampled at as the host sampled it, eased by `easing`, with the
     /// endpoint-inclusive active interval flag set when determining its phase, as committing computed styles samples

@@ -27,8 +27,14 @@ SVGAnimateMotionElement::SVGAnimateMotionElement(DOM::RustMadePrefix prefix)
 void SVGAnimateMotionElement::attribute_changed(Utf16FlyString const& name, Optional<Utf16String> const& old_value, Optional<Utf16String> const& value, Optional<Utf16FlyString> const& namespace_)
 {
     Base::attribute_changed(name, old_value, value, namespace_);
-    if (first_is_one_of(name, AttributeNames::from, AttributeNames::path, AttributeNames::rotate, AttributeNames::to) && !namespace_.has_value())
+    if (first_is_one_of(name, AttributeNames::accumulate, AttributeNames::from, AttributeNames::path, AttributeNames::rotate, AttributeNames::to) && !namespace_.has_value())
         update_animation();
+}
+
+bool SVGAnimateMotionElement::accumulates_motion_path_translation() const
+{
+    return get_attribute(AttributeNames::accumulate) == "sum"sv
+        && (m_referenced_motion_path_vertices.has_value() || has_attribute(AttributeNames::path));
 }
 
 void SVGAnimateMotionElement::schedule_referenced_motion_path_update()

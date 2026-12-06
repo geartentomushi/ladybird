@@ -62,6 +62,7 @@ protected:
 
     virtual Optional<CSS::PropertyID> target_property() const;
     virtual Vector<SVGKeyframe> keyframes(SVGElement const& target, CSS::PropertyID) const = 0;
+    virtual bool accumulates_motion_path_translation() const { return false; }
     static SVGKeyframe keyframe(double offset, CSS::PropertyID, CSS::StyleValue const&);
     static void set_keyframe_property(SVGKeyframe&, CSS::PropertyID, CSS::StyleValue const&);
 
@@ -71,7 +72,8 @@ protected:
 
 private:
     GC::Ptr<SMILTimeContainer> time_container();
-    double repeat_count() const;
+    Optional<double> repeat_count() const;
+    Optional<double> repeat_duration() const;
     Animations::RustFFI::FillMode fill_mode() const;
 
     enum class Restart : u8 {

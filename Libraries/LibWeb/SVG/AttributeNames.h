@@ -12,6 +12,7 @@
 namespace Web::SVG::AttributeNames {
 
 #define ENUMERATE_SVG_ATTRIBUTES                                                        \
+    __ENUMERATE_SVG_ATTRIBUTE(accumulate, "accumulate")                                 \
     __ENUMERATE_SVG_ATTRIBUTE(amplitude, "amplitude")                                   \
     __ENUMERATE_SVG_ATTRIBUTE(attributeName, "attributeName")                           \
     __ENUMERATE_SVG_ATTRIBUTE(attributeType, "attributeType")                           \

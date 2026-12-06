@@ -142,6 +142,7 @@ pub(crate) struct EffectDescription {
     /// https://www.w3.org/TR/web-animations-1/#dom-keyframeeffect-composite
     /// The effect's composite operation, which a keyframe whose own is `auto` runs.
     pub(crate) composite: FfiCompositeOperation,
+    pub(crate) accumulates_motion_path_translation: bool,
 }
 
 /// One of an element's animation effects as a list of the style engine's holds it: its description, beside what the
@@ -209,6 +210,7 @@ impl PublishedEffect {
                 timing_function: CompactEasing::of(easing),
                 animation: EffectAnimation::LaneTransition,
                 composite: FfiCompositeOperation::Replace,
+                accumulates_motion_path_translation: false,
             }),
             custom_property_interval_values: None,
             timing: Some(timing),
@@ -321,6 +323,7 @@ impl EffectDescription {
             timing_function: CompactEasing::Linear,
             animation: EffectAnimation::Unassociated,
             composite: FfiCompositeOperation::Replace,
+            accumulates_motion_path_translation: false,
         }
     }
 

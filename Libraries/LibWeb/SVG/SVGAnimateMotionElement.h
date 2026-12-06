@@ -25,6 +25,7 @@ private:
 
     virtual Optional<CSS::PropertyID> target_property() const override;
     virtual Vector<SVGKeyframe> keyframes(SVGElement const& target, CSS::PropertyID) const override;
+    virtual bool accumulates_motion_path_translation() const override;
     Vector<SVGKeyframe> keyframes_along_motion_path(ReadonlySpan<PathVertex> motion_path_vertices, CSS::PropertyID) const;
 
     Optional<Vector<PathVertex>> m_referenced_motion_path_vertices;

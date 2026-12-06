@@ -600,6 +600,7 @@ pub struct FfiSmilAnimation {
     pub timing_function_serialization: usize,
     /// The time the animation begins at, which orders it among the animations of its time container.
     pub begin_time: f64,
+    pub accumulates_motion_path_translation: bool,
 }
 
 /// A new animation of an SVG animation element on the default document timeline of its document, whose associated effect is a new keyframe effect as
@@ -631,6 +632,7 @@ pub unsafe extern "C" fn animations_smil_animation_create(
         record.normalize_specified_timing(None);
         // SAFETY: Guaranteed by the caller.
         record.set_keyframes(Some(unsafe { KeyframeSet::retained_from_host(description.keyframes) }));
+        record.set_accumulates_motion_path_translation(description.accumulates_motion_path_translation);
     }
     perform_host_effects(
         procedures::set_effect_target(&effect, Some(description.target)),

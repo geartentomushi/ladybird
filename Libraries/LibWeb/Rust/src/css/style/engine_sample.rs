@@ -402,10 +402,13 @@ impl super::StyleEngine {
                 .ok_or(NeedsHost)?
             {
                 Some(current_key) => {
-                    composed.push(anim::SampledAnimationEffect {
-                        description: effect.description().clone(),
+                    composed.push(anim::SampledAnimationEffect::new(
+                        effect.description().clone(),
                         current_key,
-                    });
+                        timing,
+                        samples,
+                        crate::animations::timing::EndpointInclusiveActiveInterval::No,
+                    ));
                     composed_properties.extend(properties);
                 }
                 None => ended_properties.extend(properties),
