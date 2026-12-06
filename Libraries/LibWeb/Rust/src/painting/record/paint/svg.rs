@@ -26,7 +26,10 @@ use crate::painting::svg_paint_resources::{
 };
 use crate::svg::stroke_style::{SvgStrokeStyle, svg_stroke_style_for_percentage_basis};
 use libgfx_rust::matrix::multiply_affine;
-use libgfx_rust::{AffineTransform, CapStyle, Color, FloatRect, JoinStyle, ShouldAntiAlias, WindingRule};
+use libgfx_rust::{
+    AffineTransform, CapStyle, Color, CompositingAndBlendingOperator, FloatRect, JoinStyle, MaskKind, ShouldAntiAlias,
+    WindingRule,
+};
 
 #[derive(Clone, Copy, Default)]
 struct SvgPaintFacts {
@@ -758,6 +761,9 @@ fn paint_color_glyph_runs<O: Observer>(
     let font_smoothing = style.inherited_text().font_smoothing;
     for run in runs {
         let font_id = recorder.register_font(&run.font);
+        let clip_group = (recorder.recorder.ambient_inline_clip_depth() != 0
+            && run.glyphs.iter().any(|glyph| glyph.rotation.is_some()))
+        .then(|| recorder.recorder.begin_isolated_group());
         let draw = |recorder: &mut PaintRecorder<'_, O>,
                     glyphs: &[crate::layout::fragment_tree::SvgColorGlyph],
                     bounds: FloatRect| {
@@ -807,6 +813,26 @@ fn paint_color_glyph_runs<O: Observer>(
         }
         if start < run.glyphs.len() {
             draw(recorder, &run.glyphs[start..], run.bounds);
+        }
+        if let Some(group) = clip_group {
+            let left = (run.bounds.x * device_scale).floor();
+            let top = (run.bounds.y * device_scale).floor();
+            let bounds = FloatRect::new(
+                left,
+                top,
+                (run.bounds.right() * device_scale).ceil() - left,
+                (run.bounds.bottom() * device_scale).ceil() - top,
+            );
+            let bounds = recorder
+                .recorder
+                .ambient_inline_transform()
+                .map_or(bounds, |transform| transform.map_rect(bounds));
+            recorder.recorder.finish_isolated_group(
+                group,
+                bounds,
+                CompositingAndBlendingOperator::Normal,
+                MaskKind::Alpha,
+            );
         }
     }
 }
