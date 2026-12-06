@@ -47,8 +47,8 @@
         const [shortLevel, longLevel] = sparseLevels.querySelectorAll("rtc");
         const [firstBase, secondBase, thirdBase] = rects("sparse-levels", "rb");
         sparseLevels.style.width = `${secondBase.right - firstBase.left + thirdBase.width / 2}px`;
-        const [, wrappedSecondBase, wrappedThirdBase] = rects("sparse-levels", "rb");
-        println(`A trailing base wraps after sparse annotation levels: ${wrappedThirdBase.top > wrappedSecondBase.top}`);
+        const [wrappedFirstBase, wrappedSecondBase, wrappedThirdBase] = rects("sparse-levels", "rb");
+        println(`A trailing base wraps after sparse annotation levels: ${wrappedFirstBase.top === wrappedSecondBase.top && wrappedThirdBase.top > wrappedSecondBase.top}`);
         println(`The shorter level exposes only its reading's fragment: ${shortLevel.getClientRects().length === 1}`);
         println(`The longer level exposes only its two readings' fragments: ${longLevel.getClientRects().length === 2}`);
     });
