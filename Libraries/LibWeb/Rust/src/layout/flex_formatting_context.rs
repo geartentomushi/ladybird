@@ -4864,6 +4864,9 @@ impl<'pass> FlexFormattingContext<'pass> {
                 deferred_floats: Vec::new(),
             }));
         }
+        if incoming_pending.is_none() {
+            self.derive_root_box_baselines();
+        }
         true
     }
 
@@ -5127,6 +5130,10 @@ impl<'pass> FlexFormattingContext<'pass> {
                 Some(self.largest_outer_hypothetical_main_size_of_lines())
             };
         }
+        self.derive_root_box_baselines();
+    }
+
+    fn derive_root_box_baselines(&mut self) {
         // https://drafts.csswg.org/css-flexbox-1/#flex-baselines
         // If any of the flex items on the flex container's startmost/endmost flex line participate in baseline
         // alignment, the flex container's first/last main-axis baseline set is generated from the shared alignment
