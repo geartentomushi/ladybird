@@ -109,6 +109,13 @@ CSSPixelRect absolute_border_box_rect(Layout::Node const& node)
     return rect;
 }
 
+CSSPixelPoint classic_scrollbar_start_offsets(Layout::Node const& node)
+{
+    CSSPixelPoint offsets;
+    Layout::RustFFI::layout_script_classic_scrollbar_start_offsets(node.document_host(), committed_row_slot(node), &offsets);
+    return offsets;
+}
+
 CSSPixelRect border_box_rect_of_fragments(Layout::Node const& node)
 {
     CSSPixelRect rect;

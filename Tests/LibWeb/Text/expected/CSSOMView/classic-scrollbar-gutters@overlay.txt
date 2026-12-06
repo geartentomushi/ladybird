@@ -1,4 +1,6 @@
 mode: true
+client left: true
+client top: true
 ltr: true
 rtl: true
 both: true

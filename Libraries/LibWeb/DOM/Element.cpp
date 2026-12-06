@@ -2346,9 +2346,22 @@ CSSPixelRect Element::bounding_client_rect_assuming_layout_clean(Layout::BegunRe
     return Painting::bounding_client_rect(*layout_node, viewport_mapping);
 }
 
+static CSSPixelPoint classic_scrollbar_start_offsets(Element const& element, UpdateLayoutReason reason)
+{
+    auto& document = const_cast<Document&>(element.document());
+    if (!Layout::classic_scrollbars_enabled(document))
+        return {};
+    Layout::ForcedReadScope read { document };
+    document.update_layout_if_needed_for_node(element, reason);
+    auto const* node = element.layout_node(read);
+    if (!node || !Painting::has_committed_box(*node))
+        return {};
+    return Painting::classic_scrollbar_start_offsets(*node);
+}
+
+// https://drafts.csswg.org/cssom-view/#dom-element-clienttop
 int Element::client_top() const
 {
-    // NOTE: We only need style information here, not layout metrics.
     const_cast<Document&>(document()).update_style_for_element(AbstractElement { const_cast<Element&>(*this) }, Document::StyleUpdateMode::OnlyIfNeeded);
 
     // 1. If the element has no associated CSS layout box or if the CSS layout box is inline, return zero.
@@ -2366,15 +2379,14 @@ int Element::client_top() const
     //    ignoring any transforms that apply to the element and its ancestors.
     // NB: Only the side's style and width are read, so its color resolves against nothing.
     auto const border_top = style_group<CSS::ComputedValues::BorderValues>()->border_top_value(Color::Transparent);
-    if (border_top.line_style == CSS::LineStyle::None || border_top.line_style == CSS::LineStyle::Hidden)
-        return 0;
-    return CSS::unscaled(border_top.width, CSS::effective_zoom(*this)).to_int();
+    auto width = border_top.line_style == CSS::LineStyle::None || border_top.line_style == CSS::LineStyle::Hidden ? CSSPixels {} : border_top.width;
+    auto scrollbar = classic_scrollbar_start_offsets(*this, UpdateLayoutReason::ElementClientHeight).y();
+    return CSS::unscaled(width + scrollbar, CSS::effective_zoom(*this)).to_int();
 }
 
 // https://drafts.csswg.org/cssom-view/#dom-element-clientleft
 int Element::client_left() const
 {
-    // NOTE: We only need style information here, not layout metrics.
     const_cast<Document&>(document()).update_style_for_element(AbstractElement { const_cast<Element&>(*this) }, Document::StyleUpdateMode::OnlyIfNeeded);
 
     // 1. If the element has no associated CSS layout box or if the CSS layout box is inline, return zero.
@@ -2392,9 +2404,9 @@ int Element::client_left() const
     //    ignoring any transforms that apply to the element and its ancestors.
     // NB: Only the side's style and width are read, so its color resolves against nothing.
     auto const border_left = style_group<CSS::ComputedValues::BorderValues>()->border_left_value(Color::Transparent);
-    if (border_left.line_style == CSS::LineStyle::None || border_left.line_style == CSS::LineStyle::Hidden)
-        return 0;
-    return CSS::unscaled(border_left.width, CSS::effective_zoom(*this)).to_int();
+    auto width = border_left.line_style == CSS::LineStyle::None || border_left.line_style == CSS::LineStyle::Hidden ? CSSPixels {} : border_left.width;
+    auto scrollbar = classic_scrollbar_start_offsets(*this, UpdateLayoutReason::ElementClientWidth).x();
+    return CSS::unscaled(width + scrollbar, CSS::effective_zoom(*this)).to_int();
 }
 
 // https://drafts.csswg.org/cssom-view/#dom-element-clientwidth

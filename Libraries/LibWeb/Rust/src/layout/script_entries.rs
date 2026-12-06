@@ -521,6 +521,39 @@ pub extern "C" fn layout_script_paintable_scrollport_rect(
     });
 }
 
+#[unsafe(no_mangle)]
+pub extern "C" fn layout_script_classic_scrollbar_start_offsets(
+    host: &DocumentHost,
+    slot: NodeSlotId,
+    out: &mut FfiCssPixelPoint,
+) {
+    use crate::painting::chrome_geometry::ChromeGeometry;
+    use crate::painting::ffi::{FfiChromeMetrics, ScrollDirection};
+    use crate::painting::paintable_geometry;
+
+    *out = read_rows(host, |arena| {
+        let gutters = paintable_geometry::committed_scrollbar_gutters(arena, slot);
+        let geometry = ChromeGeometry {
+            arena,
+            metrics: FfiChromeMetrics {
+                scroll_gutter_thickness: gutters.left.max(gutters.right).max(gutters.top).max(gutters.bottom),
+                ..Default::default()
+            },
+        };
+        let padding = paintable_geometry::absolute_padding_box_rect(arena, slot);
+        FfiCssPixelPoint {
+            x: geometry
+                .absolute_scrollbar_rect(slot, ScrollDirection::Vertical, true)
+                .filter(|rect| gutters.left > CssPixels::default() && rect.left() == padding.left())
+                .map_or(CssPixels::default(), |rect| rect.width),
+            y: geometry
+                .absolute_scrollbar_rect(slot, ScrollDirection::Horizontal, true)
+                .filter(|rect| gutters.top > CssPixels::default() && rect.top() == padding.top())
+                .map_or(CssPixels::default(), |rect| rect.height),
+        }
+    });
+}
+
 /// Whether the box or one of its ancestors is sticky positioned, which moves the box by an offset that depends on the
 /// scroll position.
 #[unsafe(no_mangle)]
