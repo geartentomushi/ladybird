@@ -3458,7 +3458,7 @@ fn lay_out_abspos_contained_by_run_root(
         return false;
     };
     let should_take = |entry: &abspos_inputs::PendingAbsposChild| {
-        !defer_column_abspos || !abspos_engine::can_fragment_in_columns(&body_run.pass, entry)
+        !defer_column_abspos || !abspos_engine::can_defer_column_abspos_descendant(&body_run.pass, entry)
     };
     let mut batch = fragments.take_abspos_contained_by_root(&body_run.pass, should_take);
     if batch.is_empty() {

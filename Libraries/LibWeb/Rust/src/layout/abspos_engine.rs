@@ -154,6 +154,27 @@ pub(super) fn can_fragment_in_columns(pass: &LayoutPass<'_>, entry: &abspos_inpu
         && !uses_anchor_size_or_center(style)
 }
 
+pub(super) fn can_defer_column_abspos_descendant(
+    pass: &LayoutPass<'_>,
+    entry: &abspos_inputs::PendingAbsposChild,
+) -> bool {
+    if !can_fragment_in_columns(pass, entry) {
+        return false;
+    }
+    let mut children = vec![pass.children(entry.child_box)];
+    while let Some(siblings) = children.last_mut() {
+        let Some(child) = siblings.next() else {
+            children.pop();
+            continue;
+        };
+        if NodeFacts::new(pass, child).is_anchor_candidate() {
+            return false;
+        }
+        children.push(pass.children(child));
+    }
+    true
+}
+
 fn uses_anchor_size_or_center(style: StyleValues<'_>) -> bool {
     style.align_self() == align_self::ANCHOR_CENTER
         || style.justify_self() == justify_self::ANCHOR_CENTER
@@ -274,7 +295,7 @@ impl ColumnAbsposLayout {
                                 NodeFacts::new(&run.pass, containing_block).data(),
                                 NodeFlag::EstablishesFixedPositionContainingBlock,
                             ))
-                            && can_fragment_in_columns(&run.pass, &resolved)
+                            && can_defer_column_abspos_descendant(&run.pass, &resolved)
                     });
                     if collects {
                         *entry = resolved;
