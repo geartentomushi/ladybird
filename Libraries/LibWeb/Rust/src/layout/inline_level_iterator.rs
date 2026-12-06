@@ -254,7 +254,11 @@ pub(crate) fn text_is_set_upright(writing_mode: u8, text_orientation: u8, code_p
 /// which runs downwards in the frame of a vertical writing mode, while keeping its own horizontal width, which painting
 /// centers it within. Invisible characters such as soft hyphens take no space.
 // FIXME: Use the vertical metrics of the font, where it has them.
-fn set_glyphs_upright(glyphs: &mut libgfx_rust::text_layout::GlyphBuffer, inline_offset: f32, advance: f32) -> f32 {
+pub(crate) fn set_glyphs_upright(
+    glyphs: &mut libgfx_rust::text_layout::GlyphBuffer,
+    inline_offset: f32,
+    advance: f32,
+) -> f32 {
     let mut pen = inline_offset;
     let mut count = 0usize;
     glyphs.update_positions(|glyph, x, _| {

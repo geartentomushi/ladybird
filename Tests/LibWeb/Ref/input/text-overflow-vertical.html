@@ -1,0 +1,34 @@
+<!doctype html>
+<meta charset="utf-8">
+<link rel="match" href="../expected/text-overflow-vertical.html" />
+<style>
+  @font-face {
+    font-family: "Lato";
+    src: url("../../Assets/Lato-Bold.ttf");
+  }
+  body {
+    display: flex;
+    gap: 16px;
+    margin: 16px;
+  }
+  div {
+    font: 20px/1.2 Lato;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    height: 110px;
+    width: 32px;
+  }
+  .vrl { writing-mode: vertical-rl; }
+  .vlr { writing-mode: vertical-lr; }
+  .slr { writing-mode: sideways-lr; }
+  .upright { text-orientation: upright; }
+  .oy-clip { overflow-x: visible; overflow-y: clip; }
+  .ox-clip { overflow-x: clip; overflow-y: visible; }
+  .oh { overflow: hidden; }
+</style>
+<div class="vrl oy-clip">HelloWorldOverflow</div>
+<div class="vrl ox-clip">HelloWorldOverflow</div>
+<div class="vlr oy-clip">HelloWorldOverflow</div>
+<div class="slr oy-clip">HelloWorldOverflow</div>
+<div class="vrl upright oh">iiiiiiiiiiii</div>
+<div class="vlr upright oh">ABCDEFGH</div>
