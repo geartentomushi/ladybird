@@ -169,6 +169,11 @@ Status tags:
 
 ## Layout & Rendering
 
+### [PR #TBD](https://github.com/geartentomushi/ladybird/pull/TBD) — Keep scroll dimensions of layout-contained boxes *(Active)*
+- **Issue**: A layout-contained box could report zero scroll width or height even when a child extended thousands of pixels in that direction.
+- **Why it existed**: Ladybird counted some child extents only when scrolling was enabled, so changing the box's overflow setting could change its reported dimensions.
+- **Fix**: Count those extents when measuring the contained box itself, without letting them enlarge an ancestor's scrolling area.
+
 ### [PR #229](https://github.com/geartentomushi/ladybird/pull/229) — Fix `text-overflow` markers in vertical writing modes *(Active)*
 - **Issue**: In vertical writing modes (`vertical-rl`, `vertical-lr`, `sideways-*`), blocks clipping along the inline axis (`overflow-y: clip` with `overflow-x: visible`) did not ellipsize while blocks clipping only `overflow-x` did; upright vertical text (`text-orientation: upright`) drew a sideways ellipsis that could overlap narrow kept letters.
 - **Why it existed**: `text-overflow` checked physical `overflow-x` instead of the logical inline-axis overflow, always created ellipsis markers with `is_upright: false`, and trimmed upright glyph clusters using horizontal glyph advances instead of their 1em upright vertical advance.

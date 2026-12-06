@@ -287,6 +287,9 @@ pub(crate) fn scrollable_overflow_of<'link>(
     }
 
     let box_is_scroll_container = node_facts::kind_and_style_make_scroll_container(kind, style);
+    // Layout containment stops overflow from propagating, but CSSOM still measures the box's own contents.
+    let include_in_flow_content_bounds =
+        box_is_scroll_container || style.is_some_and(|style| style_queries::has_layout_containment(arena, node, style));
     let line_clamp = fragment.line_clamp;
     let line_clamp_clip =
         (line_clamp.has_line_clamp_point && !line_clamp.clamped_content_is_scrollable_overflow).then(|| {
@@ -364,9 +367,8 @@ pub(crate) fn scrollable_overflow_of<'link>(
 
     // https://drafts.csswg.org/css-grid-2/#overflow
     // The grid is also included in a grid container's scrollable overflow region.
-    // INTEROP: Blink only does this when the grid container is a scroll container, so the grid does not reach the
-    //          scrollable overflow of its ancestors.
-    if box_is_scroll_container && let Some(tracks) = fragment.grid().and_then(|grid| grid.used_tracks.as_ref()) {
+    // INTEROP: For grids that can propagate their overflow, only include the tracks in scroll containers.
+    if include_in_flow_content_bounds && let Some(tracks) = fragment.grid().and_then(|grid| grid.used_tracks.as_ref()) {
         let grid_area = tracks.grid_area.translated_by(own.content_box.location());
         // NB: A grid with tracks in one axis only, e.g. columns but no rows, still reaches the overflow in that axis.
         if grid_area.width > CssPixels::default() {
@@ -437,7 +439,7 @@ pub(crate) fn scrollable_overflow_of<'link>(
         // NB: Collect normal-flow bounds before filtering visible overflow, which relative positioning can move
         //     wholly before the scroll origin.
         let child_is_in_flow = !(child_is_floating || child_is_absolutely_positioned);
-        if box_is_scroll_container && (child_is_in_flow || child_is_floating) {
+        if include_in_flow_content_bounds && (child_is_in_flow || child_is_floating) {
             let mut normal_flow_border_box = untransformed_child_border_box;
             if child_position == positioning::RELATIVE {
                 let inset = link.placement.insets();
@@ -602,7 +604,7 @@ pub(crate) fn scrollable_overflow_of<'link>(
     //       except in a few cases--such as when an out-of-flow positioned element, or the visible overflow of a
     //       descendent, has already increased the size of the scrollable overflow rectangle outside the conceptual
     //       “content edge” of the scroll container’s content.
-    if box_is_scroll_container {
+    if include_in_flow_content_bounds {
         // NB: The box's own padding surrounds its in-flow and floated content. Whatever of it falls inside the padding
         //     box, or in the unreachable scrollable overflow region, adds nothing. This matches Blink.
         scrollable_overflow_rect.unite(inflated_by(

@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<style>
+    #ancestor {
+        width: 100px;
+        height: 100px;
+        overflow: hidden;
+    }
+
+    .contained {
+        contain: layout;
+        width: 0;
+        height: 0;
+    }
+
+    #vertical {
+        display: flex;
+    }
+
+    #vertical > div {
+        height: 2000px;
+    }
+
+    #horizontal {
+        display: flow-root;
+        padding: 2px;
+    }
+
+    #horizontal > div {
+        width: 2000px;
+    }
+</style>
+<div id="ancestor">
+    <div id="vertical" class="contained"><div></div></div>
+    <div id="horizontal" class="contained"><div></div></div>
+</div>
+<script>
+    test(() => {
+        const ancestor = document.getElementById("ancestor");
+        const vertical = document.getElementById("vertical");
+        const horizontal = document.getElementById("horizontal");
+        const dimensions = element => `${element.scrollWidth}x${element.scrollHeight}`;
+
+        for (const overflow of ["visible", "hidden", "auto", "scroll", "clip"]) {
+            vertical.style.overflow = horizontal.style.overflow = overflow;
+            println(`${overflow}: vertical=${dimensions(vertical)}, horizontal=${dimensions(horizontal)}, ancestor=${dimensions(ancestor)}`);
+        }
+    });
+</script>
