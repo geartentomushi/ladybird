@@ -675,11 +675,16 @@ impl<'pass> AbsposEngine<'pass> {
                 cells,
                 line_data: fragment.root_line_data,
             };
+            let breaks = fragment_tree::BreakFacts {
+                continues_from_previous: incoming.is_some(),
+                continues_in_next: outgoing.is_some(),
+                decoration_frame: run.pass.frame,
+            };
             let mut arrival = Some(
                 fragment
                     .contents
                     .expect("the positioned fragmentainer builds fragments")
-                    .into_run_root_fragment(&run.pass, geometry.clone(), fragment.root_payload),
+                    .into_run_root_fragment_with_breaks(&run.pass, geometry.clone(), fragment.root_payload, breaks),
             );
             column_abspos.collect_positioned_descendants(
                 run,
@@ -690,11 +695,7 @@ impl<'pass> AbsposEngine<'pass> {
             );
             let placed = formatting_context::PlacedChild::new(geometry).with_fragment_facts(
                 run_state::FragmentFactsDecidedByParent {
-                    breaks: fragment_tree::BreakFacts {
-                        continues_from_previous: incoming.is_some(),
-                        continues_in_next: outgoing.is_some(),
-                        decoration_frame: run.pass.frame,
-                    },
+                    breaks,
                     ..Default::default()
                 },
             );
