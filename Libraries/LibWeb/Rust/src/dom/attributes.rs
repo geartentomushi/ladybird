@@ -485,7 +485,7 @@ pub(super) fn handle_attribute_changes(
         element
             .element_core()
             .expect("a table is an element")
-            .set_class_state(table_rules_class_state(value.map(|value| value.units())));
+            .set_class_state(table_rules_class_state(value.as_ref().map(BorrowedString::units)));
     }
     // NB: The style engine hears of a change to an attribute of an element that is connected or that it styles, which
     //     the attribute change steps tell it of where they run.
