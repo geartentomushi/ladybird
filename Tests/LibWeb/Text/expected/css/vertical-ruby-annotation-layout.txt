@@ -3,6 +3,7 @@ vertical-rl under moves readings to the left: true
 vertical-lr over pairs readings on the right: true
 vertical-lr under moves readings to the left: true
 Opposite reading direction preserves pairing: true
+RTL places the first reading below the second: true
 Appended reading pairs with its base: true
 Changing writing mode keeps paired readings on the left: true
 An empty annotation level has one box: true

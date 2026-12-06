@@ -38,6 +38,8 @@
         lr.style.direction = "rtl";
         lr.style.textOrientation = "sideways";
         println(`Opposite reading direction preserves pairing: ${pairedOn(lr, -1)}`);
+        const [firstReading, secondReading] = rects(lr, "rt");
+        println("RTL places the first reading below the second: " + (centerY(firstReading) > centerY(secondReading)));
         lr.querySelector("ruby").insertBefore(document.createElement("rb"), lr.querySelector("rtc")).textContent = "C";
         const oldReading = lr.querySelector("rt").getBoundingClientRect();
         lr.querySelector("rtc").appendChild(document.createElement("rt")).textContent = "z";
