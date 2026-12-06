@@ -649,6 +649,8 @@ cleanup_bisect()
 
 bisect_wpt()
 {
+    local -x WPT_CLASSIC_SCROLLBARS="${WPT_CLASSIC_SCROLLBARS-false}"
+
     if ! git diff-index --quiet HEAD --; then
         echo "You have uncommitted changes, please commit or stash them before bisecting."
         exit 1
