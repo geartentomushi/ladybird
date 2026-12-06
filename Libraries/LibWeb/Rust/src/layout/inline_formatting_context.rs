@@ -1127,10 +1127,14 @@ struct FirstAndLastContentLineCorners {
 pub(crate) fn compute(
     context: &InlineFormattingContext,
 ) -> (Vec<InlineBoxPieceData>, Vec<InlineContainingBlockRectCandidate>) {
-    let horizontal = context.style(context.containing_block).writing_mode() == writing_mode::HORIZONTAL_TB;
+    let writing_mode = context.style(context.containing_block).writing_mode();
+    let mirrors_line = writing_mode == writing_mode::VERTICAL_LR;
     let trimmed_content_edges = |style| {
-        if horizontal {
-            line_builder::trimmed_inline_content_edges(style)
+        if matches!(
+            writing_mode,
+            writing_mode::HORIZONTAL_TB | writing_mode::VERTICAL_RL | writing_mode::VERTICAL_LR
+        ) {
+            line_builder::trimmed_inline_content_edges(style, mirrors_line)
         } else {
             None
         }
@@ -1508,8 +1512,7 @@ pub(crate) fn compute(
                 discovery_index,
             });
             if node_is_inline_containing_block {
-                let block_start = if context.style(context.containing_block).writing_mode() == writing_mode::VERTICAL_LR
-                {
+                let block_start = if mirrors_line {
                     context.line_data().line_boxes[line.line_index]
                         .mirrored_block_offset(border_block_start, border_block_length)
                 } else {

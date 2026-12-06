@@ -1,0 +1,8 @@
+vertical-rl none: inline 5/110, child 7/106
+vertical-rl trim-start: inline 30/85, child 32/81
+vertical-rl trim-end: inline 5/90, child 7/86
+vertical-rl trim-both: inline 30/65, child 32/61
+vertical-lr none: inline 5/110, child 7/106
+vertical-lr trim-start: inline 25/90, child 27/86
+vertical-lr trim-end: inline 5/85, child 7/81
+vertical-lr trim-both: inline 25/65, child 27/61

@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<link rel="stylesheet" href="../../../Ref/input/wpt-import/fonts/baseline-diagnostic/baseline-diagnostic-font.css">
+<style>
+    #line {
+        inline-size: 300px;
+        font: 100px/120px BaselineDiagnosticAlphabeticZero;
+    }
+    #target {
+        position: relative;
+        border-block: 2px solid;
+        padding-block: 3px;
+        text-box-edge: cap alphabetic;
+    }
+    #child {
+        position: absolute;
+        inset-block: 0;
+        inset-inline-start: 0;
+        inline-size: 10px;
+    }
+</style>
+<div id="line"><span id="target">Bx<span id="child"></span></span></div>
+<script src="../include.js"></script>
+<script>
+    asyncTest(async done => {
+        await document.fonts.ready;
+        const line = document.getElementById("line");
+        const target = document.getElementById("target");
+        const child = document.getElementById("child");
+        for (const mode of ["vertical-rl", "vertical-lr"]) {
+            line.style.writingMode = mode;
+            for (const trim of ["none", "trim-start", "trim-end", "trim-both"]) {
+                target.style.textBoxTrim = trim;
+                const lineRect = line.getBoundingClientRect();
+                const geometry = element => {
+                    const rect = element.getBoundingClientRect();
+                    const start = mode === "vertical-rl" ? lineRect.right - rect.right : rect.left - lineRect.left;
+                    return `${start}/${rect.width}`;
+                };
+                println(`${mode} ${trim}: inline ${geometry(target)}, child ${geometry(child)}`);
+            }
+        }
+        done();
+    });
+</script>

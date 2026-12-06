@@ -1,0 +1,10 @@
+vertical-rl none: pieces (block offset/size) 5/110, 125/110, text offsets 10, 130, line container 240
+vertical-rl trim-start: pieces (block offset/size) 30/85, 150/85, text offsets 10, 130, line container 240
+vertical-rl trim-end: pieces (block offset/size) 5/90, 125/90, text offsets 10, 130, line container 240
+vertical-rl trim-both: pieces (block offset/size) 30/65, 150/65, text offsets 10, 130, line container 240
+vertical-rl none: pieces (block offset/size) 5/110, 125/110, text offsets 10, 130, line container 240
+vertical-lr none: pieces (block offset/size) 5/110, 125/110, text offsets 10, 130, line container 240
+vertical-lr trim-start: pieces (block offset/size) 25/90, 145/90, text offsets 10, 130, line container 240
+vertical-lr trim-end: pieces (block offset/size) 5/85, 125/85, text offsets 10, 130, line container 240
+vertical-lr trim-both: pieces (block offset/size) 25/65, 145/65, text offsets 10, 130, line container 240
+vertical-lr none: pieces (block offset/size) 5/110, 125/110, text offsets 10, 130, line container 240

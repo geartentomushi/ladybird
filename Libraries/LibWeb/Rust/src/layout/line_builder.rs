@@ -2835,7 +2835,7 @@ fn text_box_edge_metrics(style: StyleValues) -> (CssPixels, CssPixels) {
     (over, under)
 }
 
-pub(super) fn trimmed_inline_content_edges(style: StyleValues) -> Option<(CssPixels, CssPixels)> {
+pub(super) fn trimmed_inline_content_edges(style: StyleValues, mirrors_line: bool) -> Option<(CssPixels, CssPixels)> {
     use crate::css::css_enums::text_box_trim;
 
     let trim = style.text_box_trim();
@@ -2844,10 +2844,16 @@ pub(super) fn trimmed_inline_content_edges(style: StyleValues) -> Option<(CssPix
     }
     want_first_available_font_load(style);
     let (mut over, mut under) = text_box_edge_metrics(style);
-    if trim == text_box_trim::TRIM_END {
+    // In vertical-lr, line-under is block-start and line-over is block-end.
+    let (over_only, under_only) = if mirrors_line {
+        (text_box_trim::TRIM_END, text_box_trim::TRIM_START)
+    } else {
+        (text_box_trim::TRIM_START, text_box_trim::TRIM_END)
+    };
+    if trim == under_only {
         over = font_metric_in_whole_pixels(style.font_ascent());
     }
-    if trim == text_box_trim::TRIM_START {
+    if trim == over_only {
         under = font_metric_in_whole_pixels(style.font_descent());
     }
     Some((over, under))
