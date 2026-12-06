@@ -997,6 +997,9 @@ mod tests {
                 .links_in_containing_block_fragment(container, &owner, 2, &held)
                 .is_empty()
         );
+        let links = arena.links_in_containing_block_fragment(container, &owner, 1, &held);
+        assert_eq!(links.len(), 1);
+        assert_eq!(links[0].offset, second.offset);
         Arc::get_mut(&mut owner.fragment).unwrap().children.push(second.clone());
         let links = arena.links_in_containing_block_fragment(container, &owner, 1, &held);
         assert_eq!(links.len(), 1);
