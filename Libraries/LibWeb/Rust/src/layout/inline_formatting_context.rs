@@ -2012,6 +2012,47 @@ impl<'context> InlineFormattingContext<'context> {
         self.fragment_trim_sides.start
     }
 
+    fn trims_start_of_resumed_column(&self, fragmentation: &fragmentation::LineRootFragmentation) -> bool {
+        let root = self.run.box_;
+        if fragmentation.resume.is_none()
+            || fragmentation.fragmentainer_had_content
+            || root == self.containing_block
+            || !self.facts(root).lays_out_in_columns()
+        {
+            return false;
+        }
+        let column_style = self.style(root);
+        if column_style.writing_mode() != crate::css::css_enums::writing_mode::HORIZONTAL_TB
+            || !TextBoxTrimSides::of_style(column_style).start
+        {
+            return false;
+        }
+
+        // A continued line starts a new column even if its box has preceding siblings in the unfragmented flow.
+        // Only cloned decorations can intervene at the start of a continued block.
+        let mut node = self.containing_block;
+        while node != root {
+            let facts = self.facts(node);
+            if facts.computed_values_view_if_styled().is_some_and(|style| {
+                style.misc_layout().box_decoration_break == crate::css::css_enums::box_decoration_break::CLONE
+            }) {
+                let style = self.style(node);
+                let padding = style.padding_top();
+                if style.border_top_width() != CssPixels::default()
+                    || padding.contains_percentage()
+                    || padding.to_px(CssPixels::default()) != CssPixels::default()
+                {
+                    return false;
+                }
+            }
+            node = self.pass.parent(node);
+            if node.is_invalid() {
+                return false;
+            }
+        }
+        true
+    }
+
     // https://drafts.csswg.org/css-inline-3/#text-box-trim
     // "trim the block-end side of the last formatted line to the specified metric of its root inline box."
     fn last_formatted_line_end_trim(&self, lines: &[line_box::LineBoxData]) -> Option<(usize, CssPixels)> {
@@ -4408,6 +4449,15 @@ impl<'context> InlineFormattingContext<'context> {
         } else {
             TextBoxTrimSides::default()
         };
+        if self.fragments_lines.get()
+            && !self.fragment_trim_sides.start
+            && fragmentation
+                .as_ref()
+                .is_some_and(|fragmentation| self.trims_start_of_resumed_column(fragmentation))
+        {
+            self.fragment_trim_sides.start = true;
+            self.text_box_trim_sides.start = true;
+        }
         self.interrupting_child_to_resume.replace(
             fragmentation
                 .as_ref()
