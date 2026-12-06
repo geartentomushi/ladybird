@@ -514,28 +514,10 @@ impl<'pass> AbsposEngine<'pass> {
             .expect("an abspos run resolves its insets");
         let metrics = measured.cells();
         let style = self.style(node);
-        let frame = self.pass.frame;
-        let block_size_style = if frame.is_transposed() {
-            style.width()
-        } else {
-            style.height()
-        };
-        let inset_for_frame_side = |side: geometry::Side| match frame.physical_side(side) {
-            geometry::Side::Top => style.inset_top(),
-            geometry::Side::Right => style.inset_right(),
-            geometry::Side::Bottom => style.inset_bottom(),
-            geometry::Side::Left => style.inset_left(),
-        };
-        let block_start_inset = inset_for_frame_side(geometry::Side::Top);
-        let block_end_inset = inset_for_frame_side(geometry::Side::Bottom);
-        let fits_fragmented_contents = sizing_context::is_plain_auto(block_size_style)
-            && (block_start_inset.is_auto() || block_end_inset.is_auto());
-        let max_block_size = if frame.is_transposed() {
-            style.max_width()
-        } else {
-            style.max_height()
-        };
-        let content_size_limit = (!max_block_size.is_auto()
+        let fits_fragmented_contents = sizing_context::is_plain_auto(style.height())
+            && (style.inset_top().is_auto() || style.inset_bottom().is_auto());
+        let max_height = style.max_height();
+        let content_size_limit = (!max_height.is_auto()
             && !self
                 .sizing()
                 .should_treat_max_block_size_as_none(node, available_space.block_size, constraints))
@@ -550,7 +532,7 @@ impl<'pass> AbsposEngine<'pass> {
             self.calculate_inner_size(
                 sized,
                 SizingAxis::Block,
-                max_block_size,
+                max_height,
                 available_space,
                 constraints,
                 &inputs,
@@ -562,8 +544,8 @@ impl<'pass> AbsposEngine<'pass> {
             + placement.containing_block_offset.y
             + offset.block_offset
             - metrics.border_box_top(false);
-        let is_empty_block_end_edge = block_start_inset.is_auto()
-            && !block_end_inset.is_auto()
+        let is_empty_block_end_edge = style.inset_top().is_auto()
+            && !style.inset_bottom().is_auto()
             && metrics.content_block_size == CssPixels::default()
             && metrics.border_box_top(false) + metrics.border_box_bottom(false) == CssPixels::default();
         let column_start = if is_empty_block_end_edge {
