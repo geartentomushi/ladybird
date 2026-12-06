@@ -327,8 +327,9 @@ fn paint_background_of_fragments<O: Observer>(
         let (_, padding, border) = paintable_geometry::unbroken_box_model(source, paintable);
         (padding, border)
     };
-    let unbroken_block_size = style_queries::background_layers_have_image(style)
-        .then(|| paintable_geometry::unbroken_border_box_size(source, paintable).height);
+    let unbroken_block_size = (style_queries::background_layers_have_image(style)
+        && !paintable_geometry::committed_box_fragments_clone_decoration(source, paintable))
+    .then(|| paintable_geometry::unbroken_border_box_size(source, paintable).height);
     let mut block_offset_in_unbroken_box = CssPixels::default();
     for index in 0..fragment_count {
         let (border_box_rect, border_radii) = recorder.fragment_border_box(paintable, index);

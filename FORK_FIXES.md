@@ -189,6 +189,11 @@ Status tags:
 - **Why it existed**: The multicolumn layout collected positioned boxes from its columns, but laid each box out only once after laying out the columns.
 - **Fix**: Resolve the box's position against its containing block before fragmentation, then lay out and place its continuation in each column it occupies.
 
+### [PR #205](https://github.com/geartentomushi/ladybird/pull/205) — Clone decorations on positioned boxes across columns *(Active)*
+- **Issue**: An absolutely positioned box with `box-decoration-break: clone` lost its border and padding at column breaks, and background images were sliced.
+- **Why it existed**: The layout and painting code treated each break as a slice even when the box asked for cloned decorations.
+- **Fix**: Leave room for the border and padding in each column and draw the decorations separately for each fragment.
+
 ### Place positioned boxes in columns when their containing block is transformed *(Active; PR pending)*
 - **Issue**: A fixed or absolutely positioned box could appear in the wrong column when an in-flow transformed ancestor established its containing block.
 - **Why it existed**: Column layout collected relatively positioned containing blocks but missed static transformed ones, and excluded fixed boxes even when their containing block was local.

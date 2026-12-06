@@ -501,6 +501,7 @@ impl<'pass> AbsposEngine<'pass> {
             .expect("an abspos run resolves its insets");
         let metrics = measured.cells();
         let style = self.style(node);
+        let clones_decoration = style.misc_layout().box_decoration_break == box_decoration_break::CLONE;
         let fits_fragmented_contents = sizing_context::is_plain_auto(style.height())
             && (style.inset_top().is_auto() || style.inset_bottom().is_auto());
         let max_height = style.max_height();
@@ -603,12 +604,24 @@ impl<'pass> AbsposEngine<'pass> {
         loop {
             let mut cells = metrics;
             if incoming.is_some() {
-                cells.border_top = CssPixels::default();
-                cells.padding_top = CssPixels::default();
+                if !clones_decoration {
+                    cells.border_top = CssPixels::default();
+                    cells.padding_top = CssPixels::default();
+                }
                 cells.margin_top = CssPixels::default();
             }
             let content_start = block_start_in_column + cells.border_box_top(false);
-            let capacity = (placement.block_size - content_start).max(CssPixels::default());
+            let reserved_block_end = if clones_decoration {
+                cells.border_box_bottom(false)
+            } else {
+                CssPixels::default()
+            };
+            let minimum_capacity = if clones_decoration && block_start_in_column <= CssPixels::default() {
+                CssPixels::from_integer(1).min(placement.block_size)
+            } else {
+                CssPixels::default()
+            };
+            let capacity = (placement.block_size - content_start - reserved_block_end).max(minimum_capacity);
             let is_last_allowed_column = column + 1 == fragmentation::MAXIMUM_COLUMN_COUNT;
             let mut early_break_before = None;
             let mut attempts = 0;
@@ -651,8 +664,10 @@ impl<'pass> AbsposEngine<'pass> {
                 }));
             }
             let content_block_size = if outgoing.is_some() {
-                cells.padding_bottom = CssPixels::default();
-                cells.border_bottom = CssPixels::default();
+                if !clones_decoration {
+                    cells.padding_bottom = CssPixels::default();
+                    cells.border_bottom = CssPixels::default();
+                }
                 cells.margin_bottom = CssPixels::default();
                 if !fits_fragmented_contents {
                     remaining.min(capacity)
@@ -678,6 +693,7 @@ impl<'pass> AbsposEngine<'pass> {
             let breaks = fragment_tree::BreakFacts {
                 continues_from_previous: incoming.is_some(),
                 continues_in_next: outgoing.is_some(),
+                clones_decoration,
                 decoration_frame: run.pass.frame,
             };
             let mut arrival = Some(

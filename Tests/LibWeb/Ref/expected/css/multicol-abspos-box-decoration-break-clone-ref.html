@@ -1,0 +1,17 @@
+<!DOCTYPE html>
+<title>Reference for cloned decorations on an absolutely positioned box across columns</title>
+<style>
+    .box {
+        position: absolute;
+        top: 8px;
+        left: 8px;
+        width: 60px;
+        height: 70px;
+        border: 10px solid #145a32;
+        padding: 5px;
+        background: #a9dfbf linear-gradient(#2980b9, #2980b9) left top / 20px 10px no-repeat;
+    }
+    .box + .box { left: 138px; height: 60px; }
+</style>
+<div class="box"></div>
+<div class="box"></div>
