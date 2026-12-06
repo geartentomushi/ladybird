@@ -179,6 +179,11 @@ Status tags:
 - **Why it existed**: Placement always used the frame-start inset, even when the containing block's inline start was on the opposite side.
 - **Fix**: Anchor normal-aligned overconstrained boxes to the containing block's inline-start inset without changing their CSSOM resolved insets.
 
+### [PR #200](https://github.com/geartentomushi/ladybird/pull/200) — Relayout after scrollbar gutter changes *(Active)*
+- **Issue**: Changing `scrollbar-gutter` or `scrollbar-width` could leave classic scrollports at their old sizes.
+- **Why it existed**: Style invalidation did not treat either property as a layout change.
+- **Fix**: Relayout after either property changes so descendants use the updated scrollport.
+
 ### [PR #199](https://github.com/geartentomushi/ladybird/pull/199) — Reserve element gutters in classic scrollbar mode *(Active)*
 - **Issue**: Classic-scrollbar WPTs expected room for scrollbars, but Ladybird used overlay layout in every run.
 - **Why it existed**: Overlay scrollbars do not take layout space, even with `scrollbar-gutter: stable`.
