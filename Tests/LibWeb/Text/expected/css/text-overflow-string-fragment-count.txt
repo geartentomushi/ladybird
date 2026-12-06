@@ -1,2 +1,0 @@
-ltr: bounded marker
-rtl: bounded marker

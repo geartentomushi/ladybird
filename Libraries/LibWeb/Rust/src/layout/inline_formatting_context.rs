@@ -221,71 +221,24 @@ impl TextOverflowMarker {
         context: &InlineFormattingContext<'_>,
         line: &mut line_box::LineBoxData,
         index: usize,
-        origin: (Node, usize),
+        layout_node: Node,
+        start: usize,
         inline_offset: CssPixels,
-        line_edges: std::ops::Range<CssPixels>,
     ) -> usize {
-        let mirrored = line.uses_last_line_alignment.is_none() && context.atomic_items_are_right_to_left;
-        if mirrored {
+        if line.uses_last_line_alignment.is_none() && context.atomic_items_are_right_to_left {
             self.runs.reverse();
         }
-        let (layout_node, start) = origin;
-        let is_multi_run = self.runs.len() > 1;
-        let style = context.style(context.containing_block);
-        let cells = context.block_container.cells;
-        let clip_margin = &style.misc_layout().overflow_clip_margin;
-        let clip_outset = [
-            clip_margin.top.offset,
-            clip_margin.right.offset,
-            clip_margin.bottom.offset,
-            clip_margin.left.offset,
-        ]
-        .into_iter()
-        .max()
-        .unwrap_or_default();
-        let left_outset = cells.padding_left + cells.border_left + clip_outset;
-        let right_outset = cells.padding_right + cells.border_right + clip_outset;
-        let (left_outset, right_outset) = if mirrored {
-            (right_outset, left_outset)
-        } else {
-            (left_outset, right_outset)
-        };
-        let block_width = context.inline_size_of_block_container_holding_lines();
-        let other_edge_slack = (block_width - (line_edges.end - line_edges.start)).max(CssPixels::default());
-        let clip_start = (line_edges.start - left_outset - other_edge_slack).to_float();
-        let clip_end = (line_edges.end + right_outset + other_edge_slack).to_float();
-        let text = style.inherited_text();
-        let stroke = text.webkit_text_stroke_width as f32 * 2.0;
-        let shadow_reach = text.text_shadow.as_slice().iter().fold(0.0_f32, |reach, shadow| {
-            reach.max(
-                CssPixels::from_raw(shadow.offset_x)
-                    .to_float()
-                    .abs()
-                    .max(CssPixels::from_raw(shadow.offset_y).to_float().abs())
-                    + CssPixels::from_raw(shadow.blur_radius).to_float() * 2.0,
-            )
-        });
-        let ink_outset = stroke + shadow_reach + 1.0;
+        let count = self.runs.len();
         let mut run_offset = 0.0;
         let fragments: Vec<_> = self
             .runs
             .into_iter()
-            .filter_map(|run| {
+            .map(|run| {
                 let offset = inline_offset + CssPixels::nearest_value_for_f32(run_offset);
                 run_offset += run.width;
-                if is_multi_run {
-                    let [ink_start, _, ink_width, _] =
-                        libgfx_rust::text_layout::glyph_run_bounding_box(&run.font, &run.glyphs, 1.0);
-                    let run_start = offset.to_float() + ink_start.min(0.0) - ink_outset;
-                    let run_end = offset.to_float() + (ink_start + ink_width).max(run.width) + ink_outset;
-                    if run_start >= clip_end || run_end <= clip_start {
-                        return None;
-                    }
-                }
-                Some(run.into_fragment(context, line, layout_node, start, offset))
+                run.into_fragment(context, line, layout_node, start, offset)
             })
             .collect();
-        let count = fragments.len();
         line.fragments.splice(index..index, fragments);
         count
     }
@@ -524,14 +477,7 @@ fn apply_text_overflow_at_right_edge(
             }
             line.fragments[index].has_text_overflow_ellipsis = true;
             let layout_node = line.fragments[index].layout_node;
-            ellipsis.insert_fragments(
-                context,
-                line,
-                index + 1,
-                (layout_node, 0),
-                ellipsis_offset,
-                right_edge - available_inline_size..right_edge,
-            );
+            ellipsis.insert_fragments(context, line, index + 1, layout_node, 0, ellipsis_offset);
             line.inline_length = available_inline_size;
             line.clamp_static_position_markers_to_inline_end();
             break;
@@ -572,14 +518,7 @@ fn apply_text_overflow_at_right_edge(
         for &later in &order[position + 1..] {
             hide_fragment_for_text_overflow(&mut line.fragments[later], context);
         }
-        ellipsis.insert_fragments(
-            context,
-            line,
-            index + 1,
-            (layout_node, ellipsis_start),
-            ellipsis_offset,
-            right_edge - available_inline_size..right_edge,
-        );
+        ellipsis.insert_fragments(context, line, index + 1, layout_node, ellipsis_start, ellipsis_offset);
         line.inline_length = available_inline_size;
         line.clamp_static_position_markers_to_inline_end();
         break;
@@ -634,14 +573,7 @@ fn apply_text_overflow_at_left_edge(
             }
             line.fragments[index].has_text_overflow_ellipsis = true;
             let layout_node = line.fragments[index].layout_node;
-            let inserted = ellipsis.insert_fragments(
-                context,
-                line,
-                index,
-                (layout_node, 0),
-                ellipsis_offset,
-                left_edge..left_edge + available_inline_size,
-            );
+            let inserted = ellipsis.insert_fragments(context, line, index, layout_node, 0, ellipsis_offset);
             if shift != CssPixels::default() {
                 for fragment in &mut line.fragments {
                     fragment.inline_offset -= shift;
@@ -697,14 +629,7 @@ fn apply_text_overflow_at_left_edge(
         for &earlier in &order[..position] {
             hide_fragment_for_text_overflow(&mut line.fragments[earlier], context);
         }
-        let inserted = ellipsis.insert_fragments(
-            context,
-            line,
-            index,
-            (layout_node, ellipsis_start),
-            ellipsis_offset,
-            left_edge..left_edge + available_inline_size,
-        );
+        let inserted = ellipsis.insert_fragments(context, line, index, layout_node, ellipsis_start, ellipsis_offset);
         if shift != CssPixels::default() {
             for fragment in &mut line.fragments {
                 fragment.inline_offset -= shift;
