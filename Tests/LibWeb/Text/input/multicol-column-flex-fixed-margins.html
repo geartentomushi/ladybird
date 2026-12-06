@@ -20,11 +20,13 @@
 </div>
 <script>
     test(() => {
-        for (const box of document.querySelectorAll("[id]")) {
+        for (const box of document.querySelectorAll(".columns [id]")) {
             const origin = box.closest(".columns").getBoundingClientRect();
             const rects = [...box.getClientRects()].map(({ x, y, width, height }) =>
                 `${x - origin.x},${y - origin.y} ${width}x${height}`);
             println(`${box.id}: ${rects.join(" | ")}`);
         }
+        println(`leading-second margin-top: ${getComputedStyle(document.getElementById("leading-second")).marginTop}`);
+        println(`trailing-first margin-bottom: ${getComputedStyle(document.getElementById("trailing-first")).marginBottom}`);
     });
 </script>

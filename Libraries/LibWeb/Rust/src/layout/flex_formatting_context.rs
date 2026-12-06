@@ -5033,12 +5033,12 @@ impl<'pass> FlexFormattingContext<'pass> {
             let continues_from_previous = consumed > item_start;
             let continues = fragment_end < item_end;
             placed_item.geometry.cells.set_content_block_size(size);
-            placed_item.geometry.cells.margin_top = cells.margin_top.min((item_start - consumed).max(zero));
-            placed_item.geometry.cells.margin_bottom = cells.margin_bottom.min((fragment_end - item_end).max(zero));
             if continues_from_previous {
+                placed_item.geometry.cells.margin_top = zero;
                 placed_item.geometry.cells.padding_top = zero;
             }
             if continues {
+                placed_item.geometry.cells.margin_bottom = zero;
                 placed_item.geometry.cells.padding_bottom = zero;
             }
             formatting_context::place_child(
