@@ -44,6 +44,7 @@ pub struct FfiSvgTextCharacterCell {
     /// The rotation in degrees of the typographic character this cell belongs to.
     pub rotation: f32,
     pub paint_rotation: f32,
+    pub paint_y_scale: f32,
     pub baseline_x: f32,
     pub baseline_y: f32,
     pub advance: f32,
@@ -58,11 +59,17 @@ pub struct FfiSvgTextCharacterCell {
 
 impl FfiSvgTextCharacterCell {
     fn paint_transform(&self) -> libgfx_rust::AffineTransform {
-        libgfx_rust::path::GlyphRotation {
+        let scale = self.paint_y_scale;
+        let rotation = libgfx_rust::path::GlyphRotation {
             degrees: self.paint_rotation,
             offset: FloatPoint::default(),
-        }
-        .around(self.baseline_x, self.baseline_y, 1.0)
+        };
+        let origin_and_scale = libgfx_rust::AffineTransform::default()
+            .translated(self.baseline_x, self.baseline_y)
+            .scaled(1.0, scale);
+        libgfx_rust::multiply_affine(origin_and_scale, rotation.around(0.0, 0.0, 1.0))
+            .scaled(1.0, scale.recip())
+            .translated(-self.baseline_x, -self.baseline_y)
     }
 
     pub(crate) fn paint_quad(&self) -> [FloatPoint; 4] {
@@ -3545,10 +3552,12 @@ impl<'pass> SvgFormattingContext<'pass> {
                     x: self.current_text_position.x,
                     y: self.current_text_position.y + dominant_baseline_offset,
                 };
+                    }
                 let (mut shaped, positions) = if let Some(mut shaped) = bidi_shaped {
                     if shaped.character_cells.iter().any(|cell| cell.paint_rotation != 0.0) {
                         shaped.glyph_cells = SvgCssPixelRect::default();
                         for cell in &mut shaped.character_cells {
+                            cell.paint_y_scale = 1.0;
                             cell.baseline_y = cell.alignment_point_y + dominant_baseline_offset;
                             shaped.glyph_cells.unite(float_rect_to_css_pixels(cell.paint_bounds()));
                         }
@@ -3573,6 +3582,7 @@ impl<'pass> SvgFormattingContext<'pass> {
                         cell.width *= glyph_scale;
                         cell.alignment_point_x *= glyph_scale;
                         cell.baseline_x *= glyph_scale;
+                        cell.paint_y_scale = if axis.is_vertical() { glyph_scale } else { 1.0 };
                         cell.baseline_y = cell.alignment_point_y
                             + if axis.is_vertical() && cell.rotation == cell.paint_rotation {
                                 0.0
