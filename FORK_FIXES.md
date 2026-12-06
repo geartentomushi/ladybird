@@ -249,7 +249,7 @@ Status tags:
 - **Why it existed**: SVG user-space lengths are not scaled during style computation, but CSSOM divided them by the effective zoom anyway.
 - **Fix**: Only undo zoom for properties that were scaled, and convert inherited lengths when they cross between CSS boxes and SVG user space.
 
-### Preserve SVG lengths during transitions and animations *(Active)*
+### [PR #206](https://github.com/geartentomushi/ladybird/pull/206) — Preserve SVG lengths during transitions and animations *(Active)*
 - **Issue**: At zoom 2, an SVG stroke-width transition from `6px` to `10px` reported `4px` at its midpoint instead of `8px`. Margins, padding, and animations with implicit endpoints also reported wrong values.
 - **Why it existed**: Transitions and implicit endpoints already used SVG units, but explicit keyframes applied zoom and the style APIs divided sampled values by it.
 - **Fix**: Keep these lengths in SVG units through keyframe computation, interpolation, and style reads, without changing zoomed CSS-box lengths.
