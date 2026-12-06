@@ -1,0 +1,59 @@
+<!doctype html>
+<script src="../include.js"></script>
+<style>
+    @property --operation { syntax: "<transform-function>"; inherits: false; initial-value: translateX(100px); }
+    @property --operations { syntax: "<transform-list>"; inherits: false; initial-value: translateX(100px) scale(2); }
+    @property --optional-transform { syntax: "<transform-list> | none"; inherits: false; initial-value: none; }
+</style>
+<div id="target"></div>
+<script>
+    test(() => {
+        function halfway(animation) {
+            animation.pause();
+            animation.currentTime = 500;
+        }
+
+        function print(label, property) {
+            println(label + ": " + getComputedStyle(target).getPropertyValue(property));
+        }
+
+        const functionAnimation = target.animate({ "--operation": "translateX(200px)" }, 1000);
+        halfway(functionAnimation);
+        print("Implicit transform-function endpoint", "--operation");
+        functionAnimation.cancel();
+
+        const listKeyframes = { "--operations": ["translateX(200px) scale(3)", "translateX(300px) scale(4)"] };
+        const options = { duration: 1000, composite: "add" };
+        const listAnimation = target.animate(listKeyframes, options);
+        halfway(listAnimation);
+        print("Additive transform-list", "--operations");
+        listAnimation.cancel();
+
+        const invalidValue = "var(--missing, invalid)";
+        const base = target.animate({ "--operations": [invalidValue, invalidValue] }, 1000);
+        halfway(base);
+        print("Invalid transform-list without another effect", "--operations");
+        const top = target.animate(listKeyframes, options);
+        halfway(top);
+        print("Additive transform-list over an invalid effect", "--operations");
+        top.cancel();
+        base.cancel();
+
+        const discrete = target.animate({ "--optional-transform": "translateX(200px)" }, 1000);
+        discrete.pause();
+        discrete.currentTime = 250;
+        print("Keyword endpoint before midpoint", "--optional-transform");
+        discrete.currentTime = 750;
+        print("Keyword endpoint after midpoint", "--optional-transform");
+        discrete.cancel();
+
+        target.style.setProperty("--operation", "translateZ(100px)");
+        getComputedStyle(target).getPropertyValue("--operation");
+        target.style.transition = "--operation 1s linear";
+        target.style.setProperty("--operation", "scale(4)");
+        const [transition] = target.getAnimations();
+        println("Matrix fallback starts a CSS transition: " + (transition instanceof CSSTransition));
+        halfway(transition);
+        print("Transition between unlike transform functions", "--operation");
+    });
+</script>
