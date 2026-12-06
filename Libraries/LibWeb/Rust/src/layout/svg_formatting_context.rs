@@ -2783,9 +2783,7 @@ impl<'pass> SvgFormattingContext<'pass> {
                 let mut run_spans: Vec<SvgTextRunSpan> = if text.is_empty() {
                     Vec::new()
                 } else if self.svg_text_length_adjustment_for(text_box).spacing() != 0.0
-                    || positions.iter()
-                        .skip(1)
-                        .any(|position| position.is_specified())
+                    || positions.iter().skip(1).any(|position| position.is_specified())
                 {
                     shaped
                         .character_cells
