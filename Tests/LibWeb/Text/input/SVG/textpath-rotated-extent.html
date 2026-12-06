@@ -11,12 +11,16 @@
     <path id="line" d="M 20 60 H 180"/>
     <text><textPath id="flat" href="#line">A</textPath></text>
     <text rotate="45"><textPath id="rotated" href="#line">A</textPath></text>
+    <text rotate="45" dy="20"><textPath id="shifted" href="#line">A</textPath></text>
 </svg>
 <script>
 asyncTest(async done => {
     await document.fonts.ready;
     println("Explicit rotation: " + rotated.getRotationOfChar(0));
     println("Explicit rotation widens the cell: " + (rotated.getExtentOfChar(0).width > flat.getExtentOfChar(0).width));
+    const rotatedExtent = rotated.getExtentOfChar(0);
+    const shiftedExtent = shifted.getExtentOfChar(0);
+    println("Rotated cell shift: " + Math.round(shiftedExtent.x - rotatedExtent.x) + ", " + Math.round(shiftedExtent.y - rotatedExtent.y));
     done();
 });
 </script>

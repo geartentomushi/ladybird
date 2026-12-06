@@ -4194,6 +4194,7 @@ impl<'pass> SvgFormattingContext<'pass> {
                 return;
             };
             let run_style = self.style(self.parent(node));
+            let baseline_y = self.svg_dominant_baseline_offset(run_style) + shift_off_path;
             // AD-HOC: Text on a path is laid out independently, so the 'textLength' of the <text> it's in doesn't
             //         adjust it.
             let mut shaped = self.shape_svg_text_run(
@@ -4201,7 +4202,7 @@ impl<'pass> SvgFormattingContext<'pass> {
                 &text,
                 FfiFloatPoint {
                     x: advance,
-                    y: self.svg_dominant_baseline_offset(run_style) + shift_off_path,
+                    y: baseline_y,
                 },
                 0.0,
                 true,
@@ -4223,6 +4224,7 @@ impl<'pass> SvgFormattingContext<'pass> {
                 cell.y += shift.y;
                 cell.alignment_point_x = cell.x;
                 cell.baseline_x = cell.x;
+                cell.baseline_y = baseline_y + shift.y;
                 cell.paint_y_scale = 1.0;
                 if cell.is_rtl {
                     cell.alignment_point_x += cell.advance;
