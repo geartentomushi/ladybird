@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<link rel="stylesheet" href="../../../Ref/input/wpt-import/fonts/baseline-diagnostic/baseline-diagnostic-font.css">
+<style>
+    #line {
+        width: 500px;
+        font: 100px/120px BaselineDiagnosticAlphabeticZero;
+    }
+    #target {
+        border-block: 2px solid;
+        padding-block: 3px;
+        text-box-edge: cap alphabetic;
+    }
+</style>
+<div id="line"><span id="target">Bx<br><span>Bx</span></span></div>
+<script src="../include.js"></script>
+<script>
+    asyncTest(async done => {
+        await document.fonts.ready;
+        const line = document.getElementById("line");
+        const target = document.getElementById("target");
+        const range = document.createRange();
+        for (const trim of ["none", "trim-start", "trim-end", "trim-both", "none"]) {
+            target.style.textBoxTrim = trim;
+            const top = line.getBoundingClientRect().top;
+            const pieces = Array.from(target.getClientRects(), rect => `${rect.top - top}/${rect.height}`);
+            const text = [target.firstChild, target.lastChild.firstChild].map(node => {
+                range.selectNode(node);
+                return range.getBoundingClientRect().top - top;
+            });
+            println(`${trim}: pieces (top/height) ${pieces.join(", ")}, text tops ${text.join(", ")}, line container ${line.offsetHeight}`);
+        }
+        done();
+    });
+</script>

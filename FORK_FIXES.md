@@ -244,6 +244,11 @@ Status tags:
 - **Why it existed**: Ladybird rounded the font's x-height to a layout pixel increment before multiplying it by the CSS length, which magnified small rounding errors.
 - **Fix**: Keep the font's x-height unrounded when resolving `ex` and `rex` lengths.
 
+### Trim the content edges of horizontal inline boxes *(Active; PR pending)*
+- **Issue**: Horizontal inline boxes ignored `text-box-trim` when sizing their content area.
+- **Why it existed**: The implementation in [upstream Ladybird PR #16986](https://github.com/LadybirdBrowser/ladybird/pull/16986) covered root lines, not non-root inline boxes.
+- **Fix**: Use the selected font edges for each horizontal inline fragment's content box, without changing line height or moving the text. Vertical inline boxes and text decoration are separate.
+
 ### [PR #202](https://github.com/geartentomushi/ladybird/pull/202) — Trim the first and last lines of vertical blocks *(Active)*
 - **Issue**: Blocks in `vertical-rl` and `vertical-lr` kept the extra space at their first and last lines even when authors requested text box trimming.
 - **Why it existed**: The root-line trimming from [upstream Ladybird PR #16986](https://github.com/LadybirdBrowser/ladybird/pull/16986) covered only horizontal writing.

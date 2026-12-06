@@ -2836,6 +2836,23 @@ fn text_box_edge_metrics(style: StyleValues) -> (CssPixels, CssPixels) {
     (over, under)
 }
 
+pub(super) fn trimmed_inline_content_edges(style: StyleValues) -> Option<(CssPixels, CssPixels)> {
+    use crate::css::css_enums::text_box_trim;
+
+    let trim = style.text_box_trim();
+    if trim == text_box_trim::NONE {
+        return None;
+    }
+    let (mut over, mut under) = text_box_edge_metrics(style);
+    if trim == text_box_trim::TRIM_END {
+        over = font_metric_in_whole_pixels(style.font_ascent());
+    }
+    if trim == text_box_trim::TRIM_START {
+        under = font_metric_in_whole_pixels(style.font_descent());
+    }
+    Some((over, under))
+}
+
 /// The block size of the content area of an inline box: its font's ascent plus descent. Unlike a normal line-height,
 /// it leaves out the font's line gap.
 pub(crate) fn content_area_block_size(style: StyleValues) -> CssPixels {
