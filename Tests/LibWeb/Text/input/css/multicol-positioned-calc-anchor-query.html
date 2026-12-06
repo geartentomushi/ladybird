@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<style>
+.columns { columns: 2; column-fill: auto; column-gap: 10px; width: 210px; height: 100px; }
+.cb, .provider-block { position: relative; }
+.provider, .target { position: absolute; }
+.anchor { anchor-name: --early; margin-left: 10px; width: 40px; height: 20px; }
+.target { left: calc(2 * (anchor(--early left, -40px) + 3px)); }
+</style>
+<div class="columns">
+    <div class="cb">
+        <div class="provider-block"><div class="provider"><div class="anchor"></div></div></div>
+        <div class="target"></div>
+    </div>
+</div>
+<script>
+    test(() => {
+        const origin = document.querySelector(".cb").getBoundingClientRect();
+        const target = document.querySelector(".target").getBoundingClientRect();
+        println(`Target x: ${target.x - origin.x}`);
+    });
+</script>
