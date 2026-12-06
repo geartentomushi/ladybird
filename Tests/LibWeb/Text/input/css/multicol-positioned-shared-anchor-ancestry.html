@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<style>
+#columns { columns: 2; column-fill: auto; column-gap: 10px; width: 210px; height: 100px; }
+#columns, #containing-block, #provider-block { position: relative; }
+#provider, #target, #outside { position: absolute; }
+#continued { break-before: column; anchor-name: --continued; width: 20px; height: 30px; }
+#target { width: anchor-size(--missing width, 7px); }
+#outside { left: anchor(--continued left, -1px); top: anchor(--continued top, -1px); }
+</style>
+<div id="columns">
+    <div id="containing-block">
+        <div id="provider-block">
+            <div id="provider"></div>
+        </div>
+        <div id="target"></div>
+    </div>
+    <div id="outside"></div>
+</div>
+<script>
+    test(() => {
+        const provider = document.getElementById("provider");
+        let shared = provider;
+        for (let i = 0; i < 64; ++i)
+            shared = shared.appendChild(document.createElement("div"));
+        for (let i = 0; i < 128; ++i) {
+            const candidate = shared.appendChild(document.createElement("div"));
+            candidate.style.anchorName = `--unrelated-${i}`;
+        }
+        shared.style.height = "30px";
+        const continued = provider.appendChild(document.createElement("div"));
+        continued.id = "continued";
+        const origin = columns.getBoundingClientRect();
+        const rect = outside.getBoundingClientRect();
+        println(`Target width: ${target.getBoundingClientRect().width}`);
+        println(`Outside target: ${rect.x - origin.x}, ${rect.y - origin.y}`);
+    });
+</script>

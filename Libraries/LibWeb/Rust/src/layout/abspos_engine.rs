@@ -186,6 +186,8 @@ struct ColumnAbsposAncestors {
     absolute_chain: Node,
     fixed: Node,
     chain: Node,
+    column_depth: usize,
+    depth: usize,
     has_inline_containing_block: bool,
 }
 
@@ -267,20 +269,89 @@ impl ColumnAnchorQueries {
             }
         }
     }
-
-    fn matches(&self, node: Node, names: &[usize]) -> bool {
-        self.has_position_try
-            || self.implicit_anchors.contains(&node)
-            || names.iter().any(|name| self.names.contains_key(name))
-    }
 }
 
-fn enclosing_column_container(pass: &LayoutPass<'_>, node: Node) -> Node {
-    let mut ancestor = pass.parent(node);
-    while !ancestor.is_invalid() && !NodeFacts::new(pass, ancestor).lays_out_in_columns() {
-        ancestor = pass.parent(ancestor);
+fn mark_column_local_anchor_providers(
+    pass: &LayoutPass<'_>,
+    root: Node,
+    query_blocks: &HashMap<Node, ColumnAnchorQueries>,
+    candidates: &HashMap<Node, (Node, usize)>,
+    providers: &mut HashSet<Node>,
+) {
+    fn update<K: Copy + Eq + std::hash::Hash>(
+        active: &mut HashMap<K, Vec<usize>>,
+        keys: impl Iterator<Item = K>,
+        enter: bool,
+        depth: usize,
+    ) {
+        for key in keys {
+            if enter {
+                active.entry(key).or_default().push(depth);
+            } else if let Some(depths) = active.get_mut(&key) {
+                depths.pop();
+                if depths.is_empty() {
+                    active.remove(&key);
+                }
+            }
+        }
     }
-    ancestor
+
+    let mut active_names = HashMap::<usize, Vec<usize>>::default();
+    let mut active_implicit = HashMap::<Node, Vec<usize>>::default();
+    let mut active_position_try = Vec::new();
+    let mut stack = vec![(root, 1, true)];
+    while let Some((node, depth, enter)) = stack.pop() {
+        let queries = query_blocks.get(&node);
+        if enter {
+            if let Some(&(chain, column_depth)) = candidates.get(&node)
+                && !providers.contains(&chain)
+            {
+                let matches = |depth: Option<&usize>| depth.is_some_and(|&depth| depth > column_depth);
+                if matches(active_position_try.last())
+                    || matches(active_implicit.get(&node).and_then(|depths| depths.last()))
+                    || pass.computed_values_view_if_styled(node).is_some_and(|values| {
+                        values
+                            .anchor()
+                            .anchor_names
+                            .raws()
+                            .iter()
+                            .any(|name| matches(active_names.get(name).and_then(|depths| depths.last())))
+                    })
+                {
+                    providers.insert(chain);
+                }
+            }
+            if node != root {
+                let sibling = pass.next_sibling(node);
+                if !sibling.is_invalid() {
+                    stack.push((sibling, depth, true));
+                }
+            }
+            if queries.is_some() {
+                stack.push((node, depth, false));
+            }
+            let child = pass.first_child(node);
+            if !child.is_invalid() {
+                stack.push((child, depth + 1, true));
+            }
+        }
+        if let Some(queries) = queries {
+            update(&mut active_names, queries.names.keys().copied(), enter, depth);
+            update(
+                &mut active_implicit,
+                queries.implicit_anchors.iter().copied(),
+                enter,
+                depth,
+            );
+            if queries.has_position_try {
+                if enter {
+                    active_position_try.push(depth);
+                } else {
+                    active_position_try.pop();
+                }
+            }
+        }
+    }
 }
 
 pub(super) fn column_abspos_eligibility(pass: &LayoutPass<'_>) -> ColumnAbsposEligibility {
@@ -292,8 +363,15 @@ pub(super) fn column_abspos_eligibility(pass: &LayoutPass<'_>) -> ColumnAbsposEl
     }
 
     // A chain shares one eligibility bit so a child cannot be laid out against only one fragment of its parent.
-    let mut stack = vec![(root, ColumnAbsposAncestors::default())];
-    let mut anchor_candidates = Vec::new();
+    let mut stack = vec![(
+        root,
+        ColumnAbsposAncestors {
+            depth: 1,
+            ..Default::default()
+        },
+    )];
+    let mut anchor_candidates = HashMap::default();
+    let mut chain_column_depths = HashMap::<Node, usize>::default();
     let mut anchor_query_containing_blocks = HashMap::<Node, ColumnAnchorQueries>::default();
     while let Some((node, mut ancestors)) = stack.pop() {
         if node != root {
@@ -310,6 +388,9 @@ pub(super) fn column_abspos_eligibility(pass: &LayoutPass<'_>) -> ColumnAbsposEl
             let fixed = values.position() == positioning::FIXED;
             let containing_block = if fixed { ancestors.fixed } else { ancestors.absolute };
             let chain = eligibility.chain_of.get(&containing_block).copied().unwrap_or(node);
+            if chain == node {
+                chain_column_depths.insert(chain, ancestors.column_depth);
+            }
             if chain != node {
                 eligibility.chains_with_descendants.insert(chain);
             } else if !fixed && !ancestors.absolute_chain.is_invalid() {
@@ -342,7 +423,7 @@ pub(super) fn column_abspos_eligibility(pass: &LayoutPass<'_>) -> ColumnAbsposEl
         if !ancestors.chain.is_invalid() {
             let is_anchor_candidate = arena.node_is_anchor_candidate(node);
             if is_anchor_candidate {
-                anchor_candidates.push((node, ancestors.chain));
+                anchor_candidates.insert(node, (ancestors.chain, chain_column_depths[&ancestors.chain]));
             }
             if is_anchor_candidate || values.is_some_and(uses_column_abspos_anchor) {
                 eligibility.chains_with_anchors.insert(ancestors.chain);
@@ -363,29 +444,24 @@ pub(super) fn column_abspos_eligibility(pass: &LayoutPass<'_>) -> ColumnAbsposEl
         }
         let child = pass.first_child(node);
         if !child.is_invalid() {
+            if NodeFacts::new(pass, node).lays_out_in_columns() {
+                ancestors.column_depth = ancestors.depth;
+            }
+            ancestors.depth += 1;
             stack.push((child, ancestors));
         }
     }
 
     // Queries inside a column run need anchor geometry before the later column continuation pass.
     // Queries whose containing block is the multicol itself run after that pass.
-    if !anchor_query_containing_blocks.is_empty() {
-        for (anchor, chain) in anchor_candidates {
-            let values = node_facts::node_style_view(pass.node_data(anchor));
-            let names = values.map_or(&[][..], |values| values.anchor().anchor_names.raws());
-            let column_container = enclosing_column_container(pass, chain);
-            let mut ancestor = pass.parent(anchor);
-            while !ancestor.is_invalid() && ancestor != column_container {
-                if anchor_query_containing_blocks
-                    .get(&ancestor)
-                    .is_some_and(|queries| queries.matches(anchor, names))
-                {
-                    eligibility.column_local_anchor_providers.insert(chain);
-                    break;
-                }
-                ancestor = pass.parent(ancestor);
-            }
-        }
+    if !anchor_query_containing_blocks.is_empty() && !anchor_candidates.is_empty() {
+        mark_column_local_anchor_providers(
+            pass,
+            root,
+            &anchor_query_containing_blocks,
+            &anchor_candidates,
+            &mut eligibility.column_local_anchor_providers,
+        );
     }
     eligibility
 }
