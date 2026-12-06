@@ -1957,27 +1957,6 @@ impl<'pass> SvgFormattingContext<'pass> {
             .collect();
         let mut processed_text = self.processed_svg_text.borrow_mut();
         let texts = process_svg_text_white_space(&borrowed_sources);
-        let mut rotation_limits = std::collections::HashMap::<Node, usize>::new();
-        for (node, text) in text_nodes.iter().zip(&texts) {
-            let mut element = self.parent(*node);
-            loop {
-                if self.run.pass.arena().svg_text_rotations(element).is_some() {
-                    *rotation_limits.entry(element).or_default() += text.len();
-                }
-                if element == root {
-                    break;
-                }
-                element = self.parent(element);
-            }
-        }
-        let rotations: std::collections::HashMap<_, _> = rotation_limits
-            .into_iter()
-            .filter(|&(_, limit)| limit != 0)
-            .map(|(element, limit)| {
-                let input = self.run.pass.arena().svg_text_rotations(element).unwrap();
-                (element, input.values(limit))
-            })
-            .collect();
         let mut element_offsets = std::collections::HashMap::<Node, usize>::new();
         for (node, text) in text_nodes.iter().zip(texts) {
             let mut positions = vec![SvgTextPosition::default(); text.len()];
@@ -1998,7 +1977,11 @@ impl<'pass> SvgFormattingContext<'pass> {
             loop {
                 let offset = element_offsets.entry(element).or_default();
                 let values = self.run.pass.arena().svg_text_positions(element);
-                let angles = rotations.get(&element);
+                let angles = if text.is_empty() {
+                    None
+                } else {
+                    self.run.pass.arena().svg_text_rotations(element)
+                };
                 if values.is_some() || angles.is_some() {
                     let code_point_positions = positions
                         .iter_mut()

@@ -178,18 +178,18 @@ fn parse_spread_method(input: Input<'_>) -> Option<u8> {
 
 // https://drafts.fxtf.org/filter-effects-1/#element-attrdef-fecomponenttransfer-tablevalues
 fn parse_table_values(input: Input<'_>) -> Vec<f32> {
-    parse_number_list(input, usize::MAX)
+    parse_number_list(input)
 }
 
-pub(crate) fn parse_text_rotations(input: &ak::Utf16String, limit: usize) -> Vec<f32> {
+pub(crate) fn parse_text_rotations(input: &ak::Utf16String) -> Vec<f32> {
     let input = match input.as_units() {
         ak::Utf16StringUnits::Ascii(units) | ak::Utf16StringUnits::Latin1(units) => Input::Latin1(units),
         ak::Utf16StringUnits::Utf16(units) => Input::Utf16(units),
     };
-    parse_number_list(input, limit)
+    parse_number_list(input)
 }
 
-fn parse_number_list(input: Input<'_>, limit: usize) -> Vec<f32> {
+fn parse_number_list(input: Input<'_>) -> Vec<f32> {
     let mut parser = Parser::new(input);
     let mut values = Vec::new();
     while !parser.done() {
@@ -197,9 +197,7 @@ fn parse_number_list(input: Input<'_>, limit: usize) -> Vec<f32> {
         let Ok(value) = parser.parse_number() else {
             return Vec::new();
         };
-        if values.len() < limit {
-            values.push(value);
-        }
+        values.push(value);
         parser.parse_whitespace();
         if parser.current_ascii() == Some(b',') {
             parser.consume();
@@ -608,9 +606,9 @@ mod tests {
     }
 
     #[test]
-    fn limits_text_rotations_without_ignoring_invalid_input() {
-        assert_eq!(parse_number_list(input("12 34 56"), 2), vec![12.0, 34.0]);
-        assert!(parse_number_list(input("12 34 56 invalid"), 2).is_empty());
+    fn ignores_entire_number_list_with_invalid_input() {
+        assert_eq!(parse_number_list(input("12 34 56")), vec![12.0, 34.0, 56.0]);
+        assert!(parse_number_list(input("12 34 56 invalid")).is_empty());
     }
 
     #[test]
