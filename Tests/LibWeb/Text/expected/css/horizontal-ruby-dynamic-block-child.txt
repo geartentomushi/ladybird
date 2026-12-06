@@ -1,0 +1,4 @@
+Block computes to inline-block inside horizontal ruby: true
+Block is laid out before insertion: true
+Block is laid out after insertion: true
+Block is laid out after removal: true

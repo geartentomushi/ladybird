@@ -65,6 +65,7 @@ overflow-wrap: normal
 paint-order: normal
 pointer-events: auto
 quotes: auto
+ruby-position: alternate
 scrollbar-color: auto
 shape-rendering: auto
 stroke: none

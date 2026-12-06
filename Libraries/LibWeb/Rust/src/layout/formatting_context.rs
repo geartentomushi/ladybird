@@ -1617,6 +1617,7 @@ pub enum FormattingContextType {
     Table,
     Svg,
     Math,
+    RubyColumn,
     ReplacedWithChildren,
     InternalReplaced,
     FrameSet,
@@ -2065,6 +2066,9 @@ pub(crate) fn formatting_context_type_created_by_node_data(
         });
     }
     let display = style.map(|style| style.display());
+    if node_facts::node_is_ruby_column(data, style) {
+        return Some(FormattingContextType::RubyColumn);
+    }
     // NB: A flex or grid fieldset lays out its legend and anonymous content box in a block formatting context.
     //     Flex or grid layout applies only to the anonymous content box.
     if data.kind.get() == crate::layout::node_data::NodeKind::FieldSetBox
@@ -2208,6 +2212,7 @@ struct FormattingContextAlgorithms<'pass> {
     table: Option<table_formatting_context::TableFormattingContext<'pass>>,
     svg: Option<svg_formatting_context::SvgFormattingContext<'pass>>,
     math: Option<math_formatting_context::MathFormattingContext<'pass>>,
+    ruby_column: ruby_formatting_context::RubyColumnFormattingContext,
     replaced_with_children: replaced_with_children_formatting_context::ReplacedWithChildrenFormattingContext,
     internal_replaced: InternalReplacedFormattingContext,
     frameset: frameset_formatting_context::FrameSetFormattingContext,
@@ -2249,6 +2254,7 @@ impl<'pass> FormattingContextAlgorithms<'pass> {
                 run,
                 root_cells_in_own_frame,
             )),
+            FormattingContextType::RubyColumn => &mut self.ruby_column,
             FormattingContextType::ReplacedWithChildren => &mut self.replaced_with_children,
             FormattingContextType::InternalReplaced => &mut self.internal_replaced,
             FormattingContextType::FrameSet => &mut self.frameset,
@@ -2417,6 +2423,10 @@ fn apply_root_sizing_directives(
                 input.containing_block_constraints,
                 run_cache_may_reuse_this_run_at_other_available_inline_sizes,
             );
+            if let Some(inline_size) = input.sizing.ruby_justification_inline_size.get() {
+                debug_assert_eq!(fc_type, FormattingContextType::RubyColumn);
+                sized_root.cells.set_content_inline_size(inline_size);
+            }
             let body_input = body_input_with_inner_available_space(sized_root.cells, input);
             let inline_definite_space = AvailableSpace {
                 inline_size: AvailableSize::definite(sized_root.cells.content_inline_size()),

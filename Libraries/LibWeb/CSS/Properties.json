@@ -5295,6 +5295,20 @@
       "line-width"
     ]
   },
+  "ruby-position": {
+    "style-group": "InheritedTextValues",
+    "affects-layout": true,
+    "animation-type": "discrete",
+    "inherited": true,
+    "initial": "alternate",
+    "requires-computation": "never",
+    "valid-identifiers": [
+      "alternate",
+      "over",
+      "under",
+      "inter-character"
+    ]
+  },
   "rule": {
     "affects-layout": false,
     "initial": "medium none currentColor",

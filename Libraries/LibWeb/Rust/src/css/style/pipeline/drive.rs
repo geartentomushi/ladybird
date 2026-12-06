@@ -365,7 +365,41 @@ impl RetainedState {
             parent_display.is_some(),
             parent_display.unwrap_or_else(crate::css::display::FfiDisplay::block),
             parent_writing_mode,
+            self.ruby_inlinifies(records, parent),
         )
+    }
+
+    pub(super) fn ruby_inlinifies(&self, records: &impl DriveRecords, ancestor: Option<StyleNodeID>) -> bool {
+        self.ruby_inlinifies_with(ancestor, |node| records.assigned_record_view(node))
+    }
+
+    pub(super) fn ruby_inlinifies_with<'a>(
+        &self,
+        mut ancestor: Option<StyleNodeID>,
+        view_of: impl Fn(StyleNodeID) -> Option<computed::StyleRecordView<'a>>,
+    ) -> bool {
+        use crate::css::css_enums::{display_inside, writing_mode};
+
+        while let Some(current) = ancestor {
+            let Some(view) = view_of(current) else {
+                break;
+            };
+            let longhands = view.longhands();
+            let display = longhands.effective_display(view.animated_overlay);
+            if !display.is_contents() {
+                if longhands.effective_writing_mode(view.animated_overlay) != writing_mode::HORIZONTAL_TB {
+                    break;
+                }
+                if display.is_ruby_inside() || display.is_internal_ruby() {
+                    return true;
+                }
+                if !display.is_inline_outside() || display.inside != display_inside::FLOW {
+                    break;
+                }
+            }
+            ancestor = self.projection.inheritance_parent(current);
+        }
+        false
     }
 
     /// The box-type transformation input of the composition the host samples over the record of

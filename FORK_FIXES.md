@@ -650,6 +650,11 @@ Status tags:
 - **Why it existed**: Ladybird dropped `@font-palette-values` rules while parsing.
 - **Fix**: Parse the rule and its descriptors and expose them through `CSSFontPaletteValuesRule`. This does not change how fonts are painted.
 
+### Basic horizontal ruby annotation layout *(Active; PR pending)*
+- **Issue**: Ruby annotations appeared beside the base text rather than above or below it.
+- **Why it existed**: The inline layout treated the bases and annotations as one sequence.
+- **Fix**: Lay out horizontal bases and annotations in columns and place annotations on the side selected by `ruby-position`. Share a wide spanning annotation’s excess width among its base columns and add justification opportunities at base boundaries so the bases align with their unannotated counterparts on a justified line.
+
 ### [PR #173](https://github.com/geartentomushi/ladybird/pull/173) — Accept `auto` for `text-emphasis-position` *(Active)*
 - **Issue**: The position longhand rejected `auto`, including in Typed OM.
 - **Why it existed**: The parser accepted only explicit sides.

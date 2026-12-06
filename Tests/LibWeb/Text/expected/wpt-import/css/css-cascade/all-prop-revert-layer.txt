@@ -63,6 +63,7 @@ Pass	overflow-wrap
 Pass	paint-order
 Pass	pointer-events
 Pass	quotes
+Pass	ruby-position
 Pass	scrollbar-color
 Pass	shape-rendering
 Pass	stroke

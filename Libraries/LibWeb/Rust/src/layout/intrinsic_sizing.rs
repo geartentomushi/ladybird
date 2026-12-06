@@ -702,7 +702,7 @@ pub(super) fn content_sizes_of_orthogonal_flow(
 // https://w3c.github.io/mathml-core/#layout-algorithms
 // NB: MathML layout does not break lines, so the min-content and max-content inline sizes of a MathML box are both the
 //     inline size its layout gives it.
-pub(super) fn content_sizes_of_math(
+pub(super) fn content_sizes_of_unbreakable_context(
     pass: LayoutPass<'_>,
     scope: &ContentSizingScope,
     constraints: ContainingBlockConstraints,

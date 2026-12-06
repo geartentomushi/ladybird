@@ -541,6 +541,12 @@ pub(crate) fn node_forms_containing_block_for_children(
     kind_is_replaced_box(data.kind()) && node_can_have_children(data)
 }
 
+pub(super) fn node_is_ruby_column(data: &impl NodeShape, style: Option<ComputedValuesView<'_>>) -> bool {
+    data.kind() == NodeKind::BlockContainer
+        && has_flag(data, NodeFlag::Anonymous)
+        && style.is_some_and(|style| style.display().is_ruby_inside())
+}
+
 /// https://drafts.csswg.org/css-display/#atomic-inline
 /// An inline-level box laid out as a single opaque box on the line rather than as a fragmented inline. Inline flow
 /// boxes are otherwise walked into by inline layout, which would lay the boxes inside out against the containing block
@@ -550,6 +556,7 @@ pub(crate) fn node_forms_containing_block_for_children(
 pub(crate) fn node_is_atomic_inline(data: &impl NodeShape, style: Option<ComputedValuesView<'_>>) -> bool {
     has_flag(data, NodeFlag::IsReplacedElement)
         || data.kind() == NodeKind::ListItemMarkerBox
+        || node_is_ruby_column(data, style)
         || style.is_some_and(|style| {
             let display = style.display();
             display.is_inline_outside()

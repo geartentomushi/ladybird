@@ -439,6 +439,7 @@ pub(crate) struct RootSizingDirectives {
     // Input-only: MathML layout lays out an embellished operator with the size its core operator should stretch to
     // cover.
     pub(crate) math_stretch_size_constraint: Option<MathStretchSizeConstraint>,
+    pub(crate) ruby_justification_inline_size: PackedOptionalCssPixels,
 }
 
 /// The content block size the root of an item's run takes once its contents are laid out.

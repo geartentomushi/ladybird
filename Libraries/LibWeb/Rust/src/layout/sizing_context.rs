@@ -3660,7 +3660,11 @@ impl<'pass, 'container> SizingContext<'pass, 'container> {
                 ),
                 formatting_context::FormattingContextType::Math => (
                     "MATH LAYOUT",
-                    intrinsic_sizing::content_sizes_of_math(self.pass, &scope(), constraints),
+                    intrinsic_sizing::content_sizes_of_unbreakable_context(self.pass, &scope(), constraints),
+                ),
+                formatting_context::FormattingContextType::RubyColumn => (
+                    "RUBY COLUMN",
+                    intrinsic_sizing::content_sizes_of_unbreakable_context(self.pass, &scope(), constraints),
                 ),
             }
         };

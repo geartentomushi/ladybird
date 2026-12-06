@@ -2181,6 +2181,7 @@ impl<'a> Scratch<'a> {
                 parent_inherited_values: parent_record.payloads.inherited_values(),
                 parent_dependency_flags: parent_record.facts().publication_dependency_flags(),
                 parent_display,
+                ruby_inlinifies: state.ruby_inlinifies(records, Some(parent)),
                 parent_custom_properties: [
                     custom_store_identity(parent_store.as_deref()),
                     custom_store_identity(parent_held.as_deref()),
@@ -2234,6 +2235,7 @@ impl<'a> Scratch<'a> {
                 parent_inherited_values: inherited.inherited_values,
                 parent_dependency_flags: inherited.dependency_flags,
                 parent_display: inherited.record.facts().display(),
+                ruby_inlinifies: state.ruby_inlinifies(records, Some(inherited.parent)),
                 parent_custom_properties: [
                     custom_store_identity(inherited.handed_down.as_ref()),
                     custom_store_identity(inherited.held.as_ref()),
@@ -2816,16 +2818,21 @@ fn style_trees<'scope, 'a: 'scope>(
                             }
                     }
                     false if impact == ChildImpact::All => RESTYLE_SELF | PARENT_CHANGED,
-                    // A `display: contents` element generates no box, so its children's boxes are
-                    // in its parent's, whose display they read (blockification, for one) where
-                    // it changed, whether or not this element's own record did.
+                    // A boxless element passes down the parent box's transformations. Inline
+                    // flow boxes only need to pass down a change in ruby inlinification.
                     false
                         if restyled
                             && hint & PARENT_CHANGED != 0
-                            && context
-                                .records
-                                .get(node)
-                                .is_some_and(|record| record.facts().display().is_contents()) =>
+                            && context.records.get(node).is_some_and(|record| {
+                                let display = record.facts().display();
+                                display.is_contents()
+                                    || (display.is_inline_outside()
+                                        && display.inside == crate::css::css_enums::display_inside::FLOW
+                                        && context.state.ruby_inlinifies(context.records, Some(node))
+                                            != context.state.ruby_inlinifies_with(Some(node), |ancestor| {
+                                                context.records.previous_record_view(ancestor)
+                                            }))
+                            }) =>
                     {
                         RESTYLE_SELF | PARENT_CHANGED
                     }

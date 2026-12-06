@@ -14,6 +14,9 @@
 use super::{
     OneByOneRowSource, PlanNode, PlanTree, PlannedBox, RowCommittedOneByOne, anonymous_wrapper_facts, box_fact,
 };
+use crate::css::css_enums::{display_inside, display_internal, display_outside};
+use crate::css::style::layout_style::AnonymousStyleKind;
+use crate::layout::FfiDisplay;
 use crate::layout::node_data::{NodeFlag, NodeKind};
 use crate::layout::node_facts;
 use libcompositing_rust::node_slot_id::NodeSlotId;
@@ -264,6 +267,104 @@ impl PlanTree {
             self.move_child(child, wrapper);
             child = next;
         }
+    }
+
+    pub(crate) fn wrap_ruby_columns(&mut self, ruby: NodeSlotId) {
+        let is_annotation = |tree: &Self, child: NodeSlotId| {
+            !child.is_invalid()
+                && tree.style_of(child).is_some_and(|style| {
+                    let display = style.display();
+                    display.is_internal_ruby()
+                        && matches!(
+                            display.internal,
+                            display_internal::RUBY_TEXT | display_internal::RUBY_TEXT_CONTAINER
+                        )
+                })
+        };
+        let mut first_base = self.node(ruby).first_child();
+        let mut child = first_base;
+        while !child.is_invalid() {
+            if !is_annotation(self, child) {
+                child = self.node(child).next_sibling();
+                continue;
+            }
+
+            let mut bases = Vec::new();
+            if self.style_of(child).unwrap().display().internal == display_internal::RUBY_TEXT_CONTAINER {
+                let mut base = first_base;
+                while base != child {
+                    if self
+                        .style_of(base)
+                        .is_some_and(|style| style.display().internal == display_internal::RUBY_BASE)
+                    {
+                        bases.push(base);
+                    } else if self.node(base).kind() != NodeKind::TextNode {
+                        bases.clear();
+                        break;
+                    }
+                    base = self.node(base).next_sibling();
+                }
+            }
+            self.pre_order_positions_out_of_order = true;
+            let mut annotation = child;
+            let column = self.ruby_wrapper(
+                ruby,
+                first_base,
+                FfiDisplay::outside_and_inside(display_outside::INLINE, display_inside::RUBY, false),
+                AnonymousStyleKind::RubyColumn,
+            );
+            for end in bases.into_iter().skip(1).chain(std::iter::once(annotation)) {
+                let wrapper = self.create_anonymous_wrapper(column, NodeSlotId::INVALID);
+                self.set_flag(wrapper, NodeFlag::ChildrenAreInline, true);
+                while first_base != end {
+                    let next = self.node(first_base).next_sibling();
+                    self.move_child(first_base, wrapper);
+                    first_base = next;
+                }
+            }
+
+            while is_annotation(self, annotation) {
+                let next = self.node(annotation).next_sibling();
+                let wrapper = self.ruby_wrapper(
+                    column,
+                    NodeSlotId::INVALID,
+                    FfiDisplay::block(),
+                    AnonymousStyleKind::RubyAnnotation,
+                );
+                self.set_flag(wrapper, NodeFlag::ChildrenAreInline, true);
+                self.move_child(annotation, wrapper);
+                annotation = next;
+            }
+            first_base = annotation;
+            child = annotation;
+        }
+    }
+
+    fn ruby_wrapper(
+        &mut self,
+        parent: NodeSlotId,
+        before: NodeSlotId,
+        display: FfiDisplay,
+        style_kind: AnonymousStyleKind,
+    ) -> NodeSlotId {
+        let slot = self.push(PlanNode::new(
+            NodeKind::BlockContainer,
+            node_facts::construction_flags(NodeKind::BlockContainer, true, 0),
+            super::box_facts_of_display(display) | box_fact::HAS_STYLE,
+        ));
+        self.attach(parent, slot, before);
+        if !self.node(slot).has_fact(box_fact::DERIVED_ON_COMMIT) {
+            self.derive_subtree_on_commit(slot);
+        }
+        self.rows_committed_one_by_one.push(RowCommittedOneByOne {
+            slot,
+            facts: self.node(slot).facts(),
+            source: OneByOneRowSource::ContentsWrapper {
+                style_parent: parent,
+                style_kind,
+            },
+        });
+        slot
     }
 
     /// Makes an anonymous block container of the given display that the commit styles, to wrap the contents of a

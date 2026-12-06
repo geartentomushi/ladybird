@@ -1057,6 +1057,8 @@ All supported properties and their default values exposed from CSSStylePropertie
 'row-rule-visibility-items': 'normal'
 'rowRuleWidth': '3px'
 'row-rule-width': '3px'
+'rubyPosition': 'alternate'
+'ruby-position': 'alternate'
 'rule': '3px rgb(0, 0, 0)'
 'ruleBreak': 'normal'
 'rule-break': 'normal'

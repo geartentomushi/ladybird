@@ -301,6 +301,10 @@ fn commit_row_one_by_one(
     let planned_flags = host.data(slot).flags.get();
     let mut stamped_by_builder = true;
     let mut style_facts = None;
+    let resolve_style_parent = |parent: NodeSlotId| {
+        unit.and_then(|unit| unit.taken_over.get(&parent).copied())
+            .unwrap_or(parent)
+    };
     match row.source {
         OneByOneRowSource::Element {
             element,
@@ -385,6 +389,7 @@ fn commit_row_one_by_one(
             style_parent,
             style_kind,
         } => {
+            let style_parent = resolve_style_parent(style_parent);
             let kind = host.data(slot).kind.get();
             let overrides = match style_kind {
                 AnonymousStyleKind::ButtonContentBox => AnonymousStyleOverrides {
@@ -420,6 +425,7 @@ fn commit_row_one_by_one(
             }
         }
         OneByOneRowSource::AnonymousTableBox { style_parent, kind } => {
+            let style_parent = resolve_style_parent(style_parent);
             let (style_kind, node_kind) = kind.style_and_node_kind();
             let taken = host.arena_mut().allocate_preallocated_row(slot);
             let wrapper = host
@@ -466,6 +472,7 @@ fn commit_row_one_by_one(
             host.arena_mut().give_back_planned_row(slot, taken, !derived_on_commit);
         }
         OneByOneRowSource::AnonymousWrapper { style_parent } => {
+            let style_parent = resolve_style_parent(style_parent);
             let kind = host.data(slot).kind.get();
             let taken = host.arena_mut().allocate_preallocated_row(slot);
             let wrapper = host

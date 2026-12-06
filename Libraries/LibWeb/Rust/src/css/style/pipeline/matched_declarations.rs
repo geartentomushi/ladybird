@@ -67,6 +67,7 @@ pub(super) struct MatchedContext {
     pub(super) parent_dependency_flags: u8,
     /// The display of the parent, which is the box the element would be a child of.
     pub(super) parent_display: FfiDisplay,
+    pub(super) ruby_inlinifies: bool,
     /// The custom properties the parent hands down and the ones it holds.
     pub(super) parent_custom_properties: [usize; 2],
     /// The kind of the pseudo-element styled, or `u8::MAX` for the element itself: only the matches
@@ -201,6 +202,7 @@ impl<'a> MatchedKey<'a> {
         context.parent_color.hash(&mut hasher);
         context.parent_custom_properties.hash(&mut hasher);
         context.adjustment_facts.hash(&mut hasher);
+        context.ruby_inlinifies.hash(&mut hasher);
         context.pseudo_kind.hash(&mut hasher);
         let context_hash = hasher.finish();
         for matched in matches
@@ -890,6 +892,7 @@ mod tests {
             parent_inherited_values: parent.payloads.inherited_values(),
             parent_dependency_flags: parent.facts().publication_dependency_flags(),
             parent_display: parent.facts().display(),
+            ruby_inlinifies: false,
             parent_custom_properties: [0, 0],
             pseudo_kind: u8::MAX,
             adjustment_facts: index,

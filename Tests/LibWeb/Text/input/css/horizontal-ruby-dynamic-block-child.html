@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<p><ruby id="ruby">a <span id="block" style="display: block">b</span> c<rt>last</rt></ruby></p>
+<script>
+test(() => {
+    const ruby = document.getElementById("ruby");
+    const block = document.getElementById("block");
+    const annotation = document.createElement("rt");
+    annotation.textContent = "first";
+    const height = () => block.getBoundingClientRect().height;
+
+    println(`Block computes to inline-block inside horizontal ruby: ${getComputedStyle(block).display === "inline-block"}`);
+    println(`Block is laid out before insertion: ${height() > 0}`);
+    ruby.insertBefore(annotation, block);
+    println(`Block is laid out after insertion: ${height() > 0}`);
+    annotation.remove();
+    println(`Block is laid out after removal: ${height() > 0}`);
+});
+</script>

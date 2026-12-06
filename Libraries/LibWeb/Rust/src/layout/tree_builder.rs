@@ -1813,6 +1813,18 @@ fn find_first_letter_in_block(host: &mut TreeBuilderHost<'_>, block: LayoutNode)
             if node_is_fragmented_inline(host, node) {
                 return TraversalDecision::Continue;
             }
+            if node_facts::node_is_ruby_column(data, node_facts::node_style_view(data)) {
+                return TraversalDecision::Continue;
+            }
+            let parent = host.parent(node);
+            let parent_data = host.data(parent);
+            if node_facts::node_is_ruby_column(parent_data, node_facts::node_style_view(parent_data)) {
+                return if host.first_child(parent) == node {
+                    TraversalDecision::Continue
+                } else {
+                    TraversalDecision::SkipChildrenAndContinue
+                };
+            }
             // https://drafts.csswg.org/css-pseudo-4/#first-letter-application
             // if it is not preceded by any other in-flow content (such as images or inline tables) on its line.
             // NB: An atomic inline occupies the first formatted line even when it supplies no first-letter text.

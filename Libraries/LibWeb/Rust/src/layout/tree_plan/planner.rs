@@ -2561,6 +2561,10 @@ impl<'a> Planner<'a> {
                         == 0));
         let planned = self.tree.node(node);
         let (kind, flags, facts) = (planned.kind(), planned.flags(), planned.facts());
+        let is_horizontal_ruby = self.tree.style_of(node).is_some_and(|style| {
+            style.display().is_ruby_inside()
+                && style.writing_mode() == crate::css::css_enums::writing_mode::HORIZONTAL_TB
+        });
         // https://drafts.csswg.org/css-tables-3/#fixup-algorithm
         // 1. Remove irrelevant boxes:
         // The following boxes are discarded as if they were display:none:
@@ -2692,6 +2696,7 @@ impl<'a> Planner<'a> {
                         NodeKind::InlineNode | NodeKind::ListItemBox | NodeKind::FrameSetBox | NodeKind::FieldSetBox
                     )
                     && flags & NodeFlag::UsesButtonLayout as u32 == 0
+                    && !is_horizontal_ruby
                     && facts & box_fact::TABULAR_CONTAINER == 0
                     && !is_table_column_group
                     && !may_reference_clip_path
@@ -2795,6 +2800,9 @@ impl<'a> Planner<'a> {
         self.in_column_group_list = enclosing_in_column_group_list;
         let is_unit_list = std::mem::replace(&mut self.in_unit_list, enclosing_in_unit_list);
         self.fix_up_tables_in_child_list(node, is_unit_list);
+        if is_horizontal_ruby {
+            self.tree.wrap_ruby_columns(node);
+        }
     }
 
     /// Fixes up the parts of tables in the child list of `node`, which the walk planned all of, see

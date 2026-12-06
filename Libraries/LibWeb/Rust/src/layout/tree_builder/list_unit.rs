@@ -200,6 +200,7 @@ fn list_may_change_in_part(host: &TreeBuilderHost<'_>, root: LayoutNode, element
     ) || (root_data.kind.get() == NodeKind::InlineNode && !children_are_inline)
         || node_facts::has_flag(root_data, NodeFlag::UsesButtonLayout)
         || is_tabular_container(host, root)
+        || node_facts::node_style_view(root_data).is_some_and(|style| style.display().is_ruby_inside())
     {
         return false;
     }
@@ -906,6 +907,7 @@ fn reconcile(
     // like it.
     let mut taken_over: HashMap<NodeSlotId, NodeSlotId> = HashMap::default();
     let mut taken: HashSet<NodeSlotId> = HashSet::default();
+    let ruby_list = node_facts::node_style_view(host.data(root)).is_some_and(|style| style.display().is_ruby_inside());
     {
         let arena = host.arena();
         let old_wrappers: HashSet<NodeSlotId> = old_rows
@@ -917,6 +919,10 @@ fn reconcile(
         let mut next_old_wrapper: HashMap<NodeSlotId, usize> = HashMap::default();
         for (index, wrapper) in planned.iter().enumerate() {
             if wrapper.role != PlannedRole::Wrapper {
+                continue;
+            }
+            // Ruby columns and their nested wrappers are rebuilt together.
+            if ruby_list {
                 continue;
             }
             let parent = taken_over.get(&wrapper.parent).copied().unwrap_or(wrapper.parent);

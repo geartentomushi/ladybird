@@ -3161,7 +3161,7 @@ impl LayoutNodeArena {
                         .map(|_| sample.record);
                     let child_host_record = host_record(self, child);
                     let derived =
-                        self.reinherit_anonymous_style_record(child_host_record, parent_record, column_source);
+                        self.reinherit_anonymous_style_record(child, child_host_record, parent_record, column_source);
                     parents.push((child, derived.record));
                     samples.push((child, derived));
                 }
@@ -4296,12 +4296,32 @@ impl LayoutNodeArena {
         })
     }
 
-    pub(crate) fn reinherit_anonymous_style_record(
+    fn reinherit_anonymous_style_record(
         &mut self,
+        node: NodeSlotId,
         record: u64,
         parent: u64,
         column_source: Option<u64>,
     ) -> DerivedStyleRecord {
+        let parent_node = self.data(node).parent.get();
+        let child = self.data(node).first_child.get();
+        if !parent_node.is_invalid()
+            && !child.is_invalid()
+            && super::node_facts::node_is_ruby_column(self.data(parent_node), self.style_view(parent_node))
+            && self.style_view(child).is_some_and(|style| {
+                matches!(
+                    style.display().internal,
+                    crate::css::css_enums::display_internal::RUBY_TEXT
+                        | crate::css::css_enums::display_internal::RUBY_TEXT_CONTAINER
+                )
+            })
+        {
+            return self.derive_anonymous_style_record(
+                parent,
+                AnonymousStyleKind::RubyAnnotation,
+                AnonymousStyleOverrides::default(),
+            );
+        }
         self.with_style_engine(|engine| engine.reinherited_anonymous_style_record(record, parent, column_source))
     }
 
@@ -4440,6 +4460,7 @@ impl LayoutNodeArena {
                             .anonymous_box_column_source(child)
                             .map(|source| self.node_style_record(source));
                         self.reinherit_anonymous_style_record(
+                            child,
                             self.node_style_record(child),
                             parent_style_record,
                             column_source,

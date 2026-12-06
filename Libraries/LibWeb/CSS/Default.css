@@ -488,8 +488,24 @@ ruby {
     display: ruby;
 }
 
+rb {
+    display: ruby-base;
+}
+
 rt {
     display: ruby-text;
+}
+
+rtc {
+    display: ruby-text-container;
+}
+
+rtc, :not(rtc) > rt {
+    font-size: 50%;
+}
+
+rtc, rt {
+    line-height: normal;
 }
 
 html|*:link {
