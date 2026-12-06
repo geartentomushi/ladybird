@@ -17,3 +17,7 @@
 #set {
     --image-set: image-set(url(image.svg) 1x, url(image-2x.svg) 2x);
 }
+
+#light, #dark {
+    --image-set: image-set(light-dark(url(image.svg), url(image-2x.svg)) 1x);
+}

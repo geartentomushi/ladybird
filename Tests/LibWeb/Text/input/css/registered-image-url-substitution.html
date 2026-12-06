@@ -15,9 +15,20 @@
     #set {
         background-image: var(--image-set);
     }
+    #light, #dark {
+        background-image: var(--image-set);
+    }
+    #light {
+        color-scheme: light;
+    }
+    #dark {
+        color-scheme: dark;
+    }
 </style>
 <div id="target"></div>
 <div id="set"></div>
+<div id="light"></div>
+<div id="dark"></div>
 <script>
     test(() => {
         const expected = `url("${new URL("resources/image.svg", location.href)}")`;
@@ -26,5 +37,7 @@
         println(style.backgroundImage === expected);
         const expected2x = `url("${new URL("resources/image-2x.svg", location.href)}")`;
         println(getComputedStyle(set).backgroundImage === `image-set(${expected} 1dppx, ${expected2x} 2dppx)`);
+        println(getComputedStyle(light).backgroundImage === `image-set(${expected} 1dppx)`);
+        println(getComputedStyle(dark).backgroundImage === `image-set(${expected2x} 1dppx)`);
     });
 </script>

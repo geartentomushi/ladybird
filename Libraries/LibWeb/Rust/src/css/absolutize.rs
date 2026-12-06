@@ -473,6 +473,30 @@ pub(crate) fn absolutize_registered_urls(
                 Absolutized::Unchanged
             }
         }
+        StyleValueData::LightDark(payload) => {
+            let mut changed = false;
+            let mut absolutize_branch =
+                |branch: &RetainedStyleValueData| match absolutize_registered_urls(branch.data(), base_url, sheet) {
+                    Absolutized::Changed(value) => {
+                        changed = true;
+                        value
+                    }
+                    Absolutized::Unchanged => branch.clone(),
+                };
+            let light = absolutize_branch(&payload.light);
+            let dark = absolutize_branch(&payload.dark);
+            if changed {
+                Absolutized::Changed(retain_new(StyleValueData::LightDark(StyleValueBox::new(
+                    LightDarkPayload {
+                        color_base: payload.color_base,
+                        light,
+                        dark,
+                    },
+                ))))
+            } else {
+                Absolutized::Unchanged
+            }
+        }
         StyleValueData::ValueList {
             values,
             separator,
