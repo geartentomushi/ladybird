@@ -5194,6 +5194,7 @@ impl<'pass> BlockFormattingContext<'pass> {
             is_invisible_for_line_clamp: laid_out.fragment_facts.show.is_invisible_for_line_clamp,
             can_break_inside: self.box_can_break_inside(node, laid_out.has_unbreakable_lines)
                 || self.empty_flex_container_can_break_inside(node)
+                || self.column_flow_root_can_break_inside(node)
                 || laid_out.has_breakable_column_flex_items,
             broken_inside: laid_out.broken_inside,
             baselines_in_containing_block,
@@ -5502,7 +5503,8 @@ impl<'pass> BlockFormattingContext<'pass> {
             && (facts.is_relatively_positioned()
                 || node_facts::has_flag(facts.data(), NodeFlag::EstablishesFixedPositionContainingBlock))
             && (formatting_context::formatting_context_type_created_by_box(facts).is_none()
-                || self.row_flex_can_break_inside(node)))
+                || self.row_flex_can_break_inside(node)
+                || self.column_flow_root_can_break_inside(node)))
         .then(|| Box::new(input.clone()));
         let mut unplaced = self.lay_out_unplaced_block_level_box(
             run,
@@ -5601,8 +5603,10 @@ impl<'pass> BlockFormattingContext<'pass> {
             if !avoids_floats
                 && flow_places_box
                 && self.allows_unforced_breaks()
-                && (self.column_flex_can_break_inside(node) || self.row_flex_can_break_inside(node))
                 && let Some(fragmentainer) = self.run.fragmentainer.as_ref()
+                && (self.column_flex_can_break_inside(node)
+                    || self.row_flex_can_break_inside(node)
+                    || self.column_flow_root_can_break_inside(node))
             {
                 let block_start = containing_block_rect_in_root_now.y + placement.content_block_offset;
                 let available = fragmentainer.block_size.map(|size| size - block_start);
@@ -5644,6 +5648,9 @@ impl<'pass> BlockFormattingContext<'pass> {
                     }
                     if outcome.overflows {
                         fragmentainer.outcome_mut().overflows = true;
+                    }
+                    if outcome.violates_break_avoidance && self.column_flow_root_can_break_inside(node) {
+                        fragmentainer.outcome_mut().violates_break_avoidance = true;
                     }
                     break (layout, pre_run_table_border_box, Some(outcome));
                 }
@@ -5867,8 +5874,9 @@ impl<'pass> BlockFormattingContext<'pass> {
         let mut fragment_arrival_of_child_with_own_formatting_context = None;
         // NB: A child its own run laid out is placed as that run handed it back, and any other with its cells here.
         let mut child_handed_back_by_its_run = None;
-        let mut column_flex_break = None;
+        let mut independent_child_break = None;
         let mut has_breakable_column_flex_items = false;
+        let mut ran_fragmented_flow_root = false;
         let mut laid_out_box_handed_back_by_its_run = None;
         let mut own_top_margin_group_of_contents = None;
         if has_independent_formatting_context {
@@ -5879,7 +5887,7 @@ impl<'pass> BlockFormattingContext<'pass> {
                 && node_facts::node_is_fieldset_content_wrapper(facts.data(), facts.computed_values_view_if_styled()))
             .then_some(input.containing_block_constraints.percentage_basis_block_size)
             .flatten();
-            let (layout, pre_run_table_border_box, flex_outcome) = self
+            let (layout, pre_run_table_border_box, fragmentainer_outcome) = self
                 .lay_out_child_with_own_formatting_context_past_floats(
                     run,
                     sized_child,
@@ -5894,10 +5902,11 @@ impl<'pass> BlockFormattingContext<'pass> {
                     pending_position.is_some(),
                     continuation.as_ref(),
                 );
-            if let Some(outcome) = flex_outcome {
-                column_flex_break = outcome.outgoing;
+            if let Some(outcome) = fragmentainer_outcome {
+                independent_child_break = outcome.outgoing;
                 has_breakable_column_flex_items =
                     outcome.has_breakable_column_flex_items || outcome.has_breakable_row_flex_items;
+                ran_fragmented_flow_root = independent_type == Some(formatting_context::FormattingContextType::Block);
             }
             if let Some(position) = pending_position.as_mut() {
                 *position = FfiCssPixelPoint {
@@ -6167,7 +6176,11 @@ impl<'pass> BlockFormattingContext<'pass> {
             fragment_facts.breaks.continues_in_next = broken_token_of_box.is_some();
         }
 
-        if (column_flex_break.is_some()
+        if ran_fragmented_flow_root {
+            fragment_facts.breaks.decoration_frame = self.run.pass.frame;
+            fragment_facts.breaks.continues_in_next = independent_child_break.is_some();
+            broken_token_of_box = independent_child_break;
+        } else if (independent_child_break.is_some()
             || continuation.as_ref().is_some_and(|token| {
                 matches!(
                     token.resume,
@@ -6191,7 +6204,7 @@ impl<'pass> BlockFormattingContext<'pass> {
                     fragmentation::BlockResume::InRowFlex { box_ended: true, .. }
                 )
             });
-            if let Some(token) = &column_flex_break {
+            if let Some(token) = &independent_child_break {
                 let fragment_content_size = (token.consumed_block_size - consumed).max(CssPixels::default());
                 laid_out.cells.set_content_block_size(fragment_content_size);
                 let row_box_ended_here = matches!(
@@ -6215,8 +6228,8 @@ impl<'pass> BlockFormattingContext<'pass> {
             }
             child.geometry.cells = laid_out.cells;
             fragment_facts.breaks.decoration_frame = self.run.pass.frame;
-            fragment_facts.breaks.continues_in_next = column_flex_break.is_some();
-            broken_token_of_box = column_flex_break;
+            fragment_facts.breaks.continues_in_next = independent_child_break.is_some();
+            broken_token_of_box = independent_child_break;
         }
 
         self.break_mode.set(break_mode_outside);
@@ -8255,6 +8268,30 @@ impl<'pass> BlockFormattingContext<'pass> {
             && !facts.is_scroll_container()
             && computed.misc_layout().box_decoration_break != box_decoration_break::CLONE
             && !fragmentation::effects_need_unbroken_box(computed, true)
+    }
+
+    fn column_flow_root_can_break_inside(&self, node: Node) -> bool {
+        let facts = self.facts(node);
+        self.run.fragmentainer.is_some()
+            && self.is_multicol_container()
+            && self.run.pass.frame.is_physical()
+            && self.style(self.run.box_).direction() == direction::LTR
+            && formatting_context::formatting_context_type_created_by_box(facts)
+                == Some(formatting_context::FormattingContextType::Block)
+            && facts.display().is_flow_root_inside()
+            && !facts.is_replaced_box()
+            && !facts.is_fieldset_box()
+            && !facts.lays_out_in_columns()
+            && !facts.node_has_size_containment()
+            && !facts.has_preferred_aspect_ratio()
+            && !facts.is_scroll_container()
+            && formatting_context::frame_established_by(&self.run.pass, node) == self.run.pass.frame
+            && node_facts::has_flag(facts.data(), NodeFlag::EstablishesFixedPositionContainingBlock)
+            && facts.computed_values_view_if_styled().is_some_and(|style| {
+                style.misc_layout().box_decoration_break != box_decoration_break::CLONE
+                    && !fragmentation::effects_need_unbroken_box(style, true)
+                    && crate::painting::style_queries::has_css_transform(self.run.pass.arena(), node, style)
+            })
     }
 
     fn column_flex_can_break_inside(&self, node: Node) -> bool {

@@ -279,7 +279,7 @@ pub(super) fn layout_fragmented_child(
         None,
     );
     let FragmentainerRunParts {
-        outcome,
+        mut outcome,
         contents,
         root_line_data,
         root_payload,
@@ -298,14 +298,52 @@ pub(super) fn layout_fragmented_child(
             parent_abspos.entries.append(&mut child_abspos.entries);
         }
     }
+    let mut breaks = fragment_tree::BreakFacts::default();
+    if request.key.fc_type == FormattingContextType::Block {
+        let consumed = fragmentainer
+            .incoming
+            .as_ref()
+            .map_or(CssPixels::default(), |token| token.consumed_block_size);
+        let cells = &mut layout.cells;
+        if cells.has_definite_block_size() {
+            cells.set_content_block_size(cells.content_block_size - consumed);
+        }
+        if let Some(capacity) = fragmentainer.block_size
+            && (outcome.outgoing.is_some() || cells.content_block_size > capacity && !outcome.overflows)
+        {
+            let token = outcome.outgoing.get_or_insert_with(|| {
+                std::rc::Rc::new(fragmentation::BlockBreakToken {
+                    node: child,
+                    consumed_block_size: CssPixels::default(),
+                    resume: fragmentation::BlockResume::AfterChildren,
+                    deferred_floats: Vec::new(),
+                })
+            });
+            cells.set_content_block_size(if cells.has_definite_block_size() {
+                cells.content_block_size.min(capacity)
+            } else {
+                capacity
+            });
+            cells.padding_bottom = CssPixels::default();
+            cells.border_bottom = CssPixels::default();
+            cells.margin_bottom = CssPixels::default();
+            std::rc::Rc::make_mut(token).consumed_block_size = consumed + cells.content_block_size;
+        }
+        breaks = fragment_tree::BreakFacts {
+            continues_from_previous: fragmentainer.incoming.is_some(),
+            continues_in_next: outcome.outgoing.is_some(),
+            decoration_frame: run.pass.frame,
+        };
+    }
     layout.fragment = contents.map(|contents| {
-        contents.into_run_root_fragment(
+        contents.into_run_root_fragment_with_breaks(
             &run.pass,
             fragment_tree::FragmentGeometry {
                 cells: layout.cells,
                 line_data: root_line_data,
             },
             root_payload,
+            breaks,
         )
     });
     (
