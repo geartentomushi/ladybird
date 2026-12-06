@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html class="reftest-wait">
+<link rel="match" href="../../expected/css/vertical-text-emphasis-metric-overrides-ref.html">
+<style>
+    @font-face { font-family: Ahem; src: url("../../data/fonts/Ahem.ttf"); }
+    @font-face {
+        font-family: Short;
+        src: url("../../data/fonts/Ahem.ttf");
+        unicode-range: U+0061, U+0078;
+        ascent-override: 25%;
+        descent-override: 0%;
+    }
+    div {
+        position: absolute;
+        left: 24px;
+        top: 24px;
+        height: 96px;
+        writing-mode: vertical-rl;
+        text-orientation: upright;
+        font: 32px/1 Short, Ahem;
+        text-emphasis: "x" red;
+    }
+</style>
+<div>a</div>
+<script>
+    document.fonts.ready.then(() => document.documentElement.classList.remove("reftest-wait"));
+</script>
