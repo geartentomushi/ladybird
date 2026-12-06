@@ -360,7 +360,6 @@ impl Cascade {
             if let Some((declared, written)) =
                 custom_declarations_of(state, index, self.declared_only.as_deref(), node, source, entry)
             {
-                let source_identity = custom_property_source_identity(state, source);
                 for (declaration, written) in declared.iter().zip(written) {
                     if declaration.important() != important
                         || self.decided_names.contains(&declaration.name)
@@ -379,8 +378,11 @@ impl Cascade {
                         }
                         CascadeOperator::Declared => {
                             self.decided_names.push(declaration.name);
-                            self.custom_winners
-                                .push((*declaration, written.clone(), source_identity));
+                            self.custom_winners.push((
+                                *declaration,
+                                written.clone(),
+                                custom_property_source_identity(state, source, declaration.name),
+                            ));
                         }
                         // A registered name's CSS-wide keywords take its registration's initial value, or
                         // the parent's value of one that does not inherit, which the store resolves
@@ -538,7 +540,7 @@ impl Cascade {
                 CascadeOperator::Declared => self.custom_winners.push((
                     declaration,
                     candidate.written,
-                    custom_property_source_identity(state, candidate.source),
+                    custom_property_source_identity(state, candidate.source, declaration.name),
                 )),
                 // A registered name's CSS-wide keywords take its registration's initial value, or
                 // the parent's value of one that does not inherit, which the store resolves from
@@ -697,11 +699,19 @@ fn block_declarations<'a>(
     }
 }
 
-fn custom_property_source_identity(state: &RetainedState, source: WinnerSource) -> Option<u64> {
-    match source {
-        WinnerSource::Rule(rule) => state.rule_source_identity(rule),
-        WinnerSource::Element(_) => None,
+fn custom_property_source_identity(state: &RetainedState, source: WinnerSource, name: StyleAtomID) -> Option<u64> {
+    let WinnerSource::Rule(rule) = source else {
+        return None;
+    };
+    let registry = state.custom_property_registry();
+    if !registry.has_registrations()
+        || !state
+            .declared_custom_property_name(name)
+            .is_some_and(|name| name.with_fly_string(|name| registry.has_syntax(name)))
+    {
+        return None;
     }
+    state.rule_source_identity(rule)
 }
 
 /// The custom property declarations of one of an element's cascade blocks, with the values they
