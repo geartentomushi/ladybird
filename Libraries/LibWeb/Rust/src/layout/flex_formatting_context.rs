@@ -4463,6 +4463,7 @@ impl<'pass> FlexFormattingContext<'pass> {
             cells,
             &item_space,
             percentage_basis_is_definite,
+            false,
         );
         if let Some(early_break_before) = outcome.needs_early_break_before {
             item_space.early_break_before = Some(early_break_before);
@@ -4474,6 +4475,7 @@ impl<'pass> FlexFormattingContext<'pass> {
                 cells,
                 &item_space,
                 percentage_basis_is_definite,
+                false,
             );
         }
         (laid_out, outcome)

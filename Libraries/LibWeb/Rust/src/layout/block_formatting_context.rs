@@ -5636,6 +5636,7 @@ impl<'pass> BlockFormattingContext<'pass> {
                         cells,
                         &space,
                         block_container.percentage_block_insets_have_definite_basis,
+                        self.column_flow_root_can_break_inside(node),
                     );
                     layout.report_percentage_block_size_dependency_of(run, node);
                     if let (Some(block_size), Some(shortage)) =

@@ -258,6 +258,7 @@ pub(super) fn layout_fragmented_child(
     cells: used_values::RootInputCells,
     fragmentainer: &fragmentation::FragmentainerSpace,
     percentage_block_insets_have_definite_basis: bool,
+    fragment_block_root: bool,
 ) -> (ChildLayout, fragmentation::FragmentainerOutcome) {
     let facts = NodeFacts::new(&run.pass, child);
     let plan = child_run_plan(
@@ -299,7 +300,7 @@ pub(super) fn layout_fragmented_child(
         }
     }
     let mut breaks = fragment_tree::BreakFacts::default();
-    if request.key.fc_type == FormattingContextType::Block {
+    if fragment_block_root {
         let consumed = fragmentainer
             .incoming
             .as_ref()
