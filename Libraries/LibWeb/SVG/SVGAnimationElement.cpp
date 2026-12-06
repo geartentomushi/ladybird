@@ -7,6 +7,7 @@
 #include <LibWeb/SVG/SVGAnimationElement.h>
 
 #include <AK/Math.h>
+#include <AK/NumericLimits.h>
 #include <LibWeb/CSS/PropertyNameAndID.h>
 #include <LibWeb/CSS/StyleEngineInput.h>
 #include <LibWeb/CSS/StyleValues/StyleValue.h>
@@ -379,7 +380,14 @@ void SVGAnimationElement::update_animation()
             timing.iteration_count = 1;
             timing_function = CSS::EasingFunction::parse("linear(0, 0)"_utf16);
         } else {
-            timing.iteration_count = min(timing.iteration_count, duration_limit / duration);
+            auto duration_limited_count = duration_limit / duration;
+            auto nearest_integer = AK::round(duration_limited_count);
+            // Equivalent clock values can round differently when converted to milliseconds.
+            if (isfinite(duration_limited_count) && nearest_integer >= 1
+                && AK::fabs(duration_limited_count - nearest_integer) <= nearest_integer * NumericLimits<double>::epsilon()) {
+                duration_limited_count = nearest_integer;
+            }
+            timing.iteration_count = min(timing.iteration_count, duration_limited_count);
         }
     }
 

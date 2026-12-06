@@ -5,6 +5,7 @@
     <rect id="partial" width="10" height="10"><animateMotion path="M10,20 L30,20" dur="2s" repeatCount="4" repeatDur="5s" fill="freeze" accumulate="sum" rotate="60"/></rect>
     <rect id="plain" width="10" height="10"><animateMotion path="M10,20 L30,20" dur="2s" repeatCount="2" fill="freeze"/></rect>
     <rect id="referenced" width="10" height="10"><animateMotion dur="2s" repeatCount="2" fill="freeze" accumulate="sum" rotate="auto-reverse"><mpath href="#path"/></animateMotion></rect>
+    <rect id="durationOnly" width="10" height="10"><animateMotion path="M10,20 L30,20" dur="2.01s" repeatDur="6.03s" fill="freeze" accumulate="sum"/></rect>
 </svg>
 <script>
     asyncTest(async done => {
@@ -30,6 +31,8 @@
         sample(partial);
         sample(plain);
         sample(referenced);
+        svg.setCurrentTime(7);
+        sample(durationOnly);
         done();
     });
 </script>
