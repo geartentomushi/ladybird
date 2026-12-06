@@ -13,3 +13,8 @@ stroke-width keyframes: 6px, 10px
 rem stroke-width samples: 6px, 8px, 10px
 rem stroke-width keyframes: 6px, 10px
 rem stroke-width committed: 8px
+outer SVG at 0ms: 6px, 12px
+outer SVG at 500ms: 8px, 16px
+outer SVG at 1000ms: 10px, 20px
+outer SVG keyframes: 6px, 12px / 10px, 20px
+outer SVG committed: 8px, 16px
