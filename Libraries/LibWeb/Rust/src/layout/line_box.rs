@@ -115,6 +115,8 @@ pub(crate) struct LineBoxData {
     pub(crate) uses_last_line_alignment: Option<bool>,
     /// Where the line box starts, past any floats, once the line is placed.
     pub(crate) placed_inline_start: CssPixels,
+    /// The block-axis shift that mirroring gives the contents of a start-trimmed line.
+    pub(super) mirrored_trim_shift: CssPixels,
     pub(super) forced_break_clearance: Option<CssPixels>,
     /// Preserved space separators at the visual line end that do not count for alignment or justification.
     pub(super) hanging_space_inline_size: CssPixels,
@@ -169,6 +171,7 @@ impl LineBoxData {
             block_level_box: None,
             uses_last_line_alignment: None,
             placed_inline_start: CssPixels::default(),
+            mirrored_trim_shift: CssPixels::default(),
             forced_break_clearance: None,
             hanging_space_inline_size: CssPixels::default(),
             hanging_space_fragments: Vec::new(),

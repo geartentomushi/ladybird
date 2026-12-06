@@ -2050,7 +2050,8 @@ impl<'builder, 'context> LineBuilder<'builder, 'context> {
         let (text_box_trim_start, text_box_trim_end) =
             self.text_box_trim_of_line(line_index, earliest, latest, line_box_baseline);
         // A vertical-lr line mirrors its fragments within the line's shortened extent.
-        let trim_shift = if self.containing_style().writing_mode() == writing_mode::VERTICAL_LR {
+        let mirrors_line = self.containing_style().writing_mode() == writing_mode::VERTICAL_LR;
+        let trim_shift = if mirrors_line {
             CssPixels::default()
         } else {
             -text_box_trim_start
@@ -2149,6 +2150,11 @@ impl<'builder, 'context> LineBuilder<'builder, 'context> {
         }
         {
             let mut line = self.line_mut(line_index);
+            line.mirrored_trim_shift = if mirrors_line {
+                -text_box_trim_start
+            } else {
+                CssPixels::default()
+            };
             line.block_length = latest - earliest - text_box_trim_start;
             line.block_start = current_block_offset;
             line.block_end = current_block_offset + line.block_length;
