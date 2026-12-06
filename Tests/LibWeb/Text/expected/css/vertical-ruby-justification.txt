@@ -1,0 +1,1 @@
+Vertical ruby does not introduce justification between bases: true

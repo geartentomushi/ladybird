@@ -739,8 +739,11 @@ pub(crate) fn apply_to_fragments(
         return;
     }
     let mut excess_inline_space_including_whitespace = excess_inline_space;
+    let supports_ruby_justification = context.style(context.containing_block).writing_mode()
+        == writing_mode::HORIZONTAL_TB
+        && text_justify != text_justify::INTER_WORD;
     let ruby_opportunities = |fragment: &line_box_fragment::LineBoxFragmentData| {
-        if !fragment.is_atomic_inline || text_justify == text_justify::INTER_WORD {
+        if !fragment.is_atomic_inline || !supports_ruby_justification {
             return 0;
         }
         let facts = context.facts(fragment.layout_node);
@@ -753,7 +756,7 @@ pub(crate) fn apply_to_fragments(
         }
     };
     let bare_ruby_base = |fragment: &line_box_fragment::LineBoxFragmentData| {
-        if text_justify == text_justify::INTER_WORD || fragment.is_fully_truncated {
+        if !supports_ruby_justification || fragment.is_fully_truncated {
             return None;
         }
         let mut node = fragment.style_source;
