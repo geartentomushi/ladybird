@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<link rel="stylesheet" href="../../../Ref/input/wpt-import/fonts/ahem.css">
+<style>
+    .columns {
+        columns: 2;
+        column-gap: 20px;
+        column-fill: auto;
+        width: 220px;
+        height: 80px;
+        font: 20px/40px Ahem;
+        orphans: 1;
+        widows: 1;
+        text-box: trim-start cap alphabetic;
+    }
+</style>
+<div class="columns" id="anonymous"><div></div><span>A</span><br><span>B</span><br><span>C</span><br><span>D</span></div>
+<div class="columns" id="nested"><div></div><div><div><span>A</span><br><span>B</span><br><span>C</span><br><span>D</span></div></div></div>
+<script src="../include.js"></script>
+<script>
+    asyncTest(async done => {
+        await document.fonts.ready;
+        for (const columns of document.querySelectorAll(".columns")) {
+            const origin = columns.getBoundingClientRect();
+            const positions = Array.from(columns.querySelectorAll("span"), span => {
+                const rect = span.getBoundingClientRect();
+                return `${rect.left - origin.left}/${rect.top - origin.top}`;
+            });
+            println(`${columns.id}: ${positions.join(" ")}`);
+        }
+        done();
+    });
+</script>

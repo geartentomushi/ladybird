@@ -340,6 +340,11 @@ Status tags:
 - **Why it existed**: Ladybird rounded the font's x-height to a layout pixel increment before multiplying it by the CSS length, which magnified small rounding errors.
 - **Fix**: Keep the font's x-height unrounded when resolving `ex` and `rex` lengths.
 
+### Trim text at column starts through continued blocks *(Active; PR pending)*
+- **Issue**: The first line of a continued child block or anonymous wrapper kept its top half-leading at a new column start.
+- **Why it existed**: The root-line trimming from [upstream Ladybird PR #16986](https://github.com/LadybirdBrowser/ladybird/pull/16986) and the fork's column trimming did not carry the column's start edge through a continuation.
+- **Fix**: Apply the column's start trim to its resumed line when no content or retained block decoration intervenes, per [CSS Inline 3 §6.2](https://drafts.csswg.org/css-inline-3/#text-box-trim) and the [multicolumn model](https://drafts.csswg.org/css-multicol-1/#the-multi-column-model).
+
 ### Trim text at column fragment edges *(Active; PR pending)*
 - **Issue**: Text box trimming treated a multicolumn line list as one continuous box.
 - **Why it existed**: The root-line trimming from [upstream Ladybird PR #16986](https://github.com/LadybirdBrowser/ladybird/pull/16986) did not account for fragment boundaries.
