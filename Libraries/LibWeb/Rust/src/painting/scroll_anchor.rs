@@ -8,14 +8,12 @@ use crate::css::computed_value_views::ComputedValuesView;
 use crate::css::css_enums::{overflow, overflow_anchor, positioning, writing_mode};
 use crate::css::css_pixels::{CssPixelPoint, CssPixelRect, CssPixels};
 use crate::css::style::tree::StyleNodeID;
-use crate::fast_hash::FastSet;
 use crate::layout::LayoutNodeArena;
 use crate::layout::node_data::{NodeKind, NodeSlotId};
 use crate::layout::node_facts;
 use crate::painting::paint_read::{GeometryRead, PaintRead, PaintRow};
 use crate::painting::visual_context::node_values;
 use crate::painting::{paintable_geometry, scroll_snap, style_queries, text_fragment};
-use std::sync::Arc;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Scroller {
@@ -32,13 +30,12 @@ impl Scroller {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, Copy)]
 pub(crate) struct AnchorSnapshot {
     pub(crate) scroller: Scroller,
     anchor: StyleNodeID,
     block_position: CssPixels,
     scroll_top: CssPixels,
-    scroll_containers_at_capture: Arc<FastSet<BoxIdentity>>,
 }
 
 pub(crate) struct AnchorAdjustment {
@@ -49,7 +46,6 @@ pub(crate) struct AnchorAdjustment {
 
 pub(crate) fn capture(arena: &LayoutNodeArena, focused_editable: Option<StyleNodeID>) -> Vec<AnchorSnapshot> {
     let rows = arena.paintable_rows();
-    let mut scroll_containers_at_capture = None;
     std::iter::once(arena.layout_root())
         .chain(arena.scrolled_element_rows())
         .filter_map(|scroller| {
@@ -81,43 +77,33 @@ pub(crate) fn capture(arena: &LayoutNodeArena, focused_editable: Option<StyleNod
                 .get(&scroller_identity)
                 .filter(|pending| pending.scroll_top == offset.y)
             {
-                return Some(pending.clone());
+                return Some(*pending);
             }
             let preferred = focused_editable.map(|element| arena.bound_row(element)).filter(|&row| {
-                belongs_to_scroller(arena, &rows, scroller, row, None)
+                belongs_to_scroller(&rows, scroller, row)
                     && candidate_rect(&rows, row)
                         .is_some_and(|rect| clip_candidate_rect(&rows, scroller, row, rect).intersects(viewing_region))
             });
             let (anchor, rect) = select_anchor(arena, &rows, scroller, preferred, viewing_region)?;
-            let scroll_containers_at_capture = scroll_containers_at_capture.get_or_insert_with(|| {
-                let mut containers = FastSet::default();
-                arena.for_each_node_in_layout_subtree_in_pre_order(arena.layout_root(), |node| {
-                    if separates_anchor_candidates(&rows, node) {
-                        containers.insert(BoxIdentity::of(arena, node));
-                    }
-                });
-                Arc::new(containers)
-            });
             Some(AnchorSnapshot {
                 scroller: scroller_identity,
                 anchor,
                 block_position: rect.y - scrollport.y,
                 scroll_top: offset.y,
-                scroll_containers_at_capture: Arc::clone(scroll_containers_at_capture),
             })
         })
         .collect()
 }
 
 impl AnchorSnapshot {
-    pub(crate) fn adjustment(&self, arena: &LayoutNodeArena, rows: &impl PaintRead) -> Option<AnchorAdjustment> {
+    pub(crate) fn adjustment(self, arena: &LayoutNodeArena, rows: &impl PaintRead) -> Option<AnchorAdjustment> {
         let scroller = self.scroller.row(arena);
         let anchor = arena.bound_row(self.anchor);
         let previous_offset = arena.row_scroll_offset(scroller);
         if !rows.paintable_row_is_populated(scroller)
             || !style_queries::is_scroll_container(rows, scroller)
             || previous_offset.y != self.scroll_top
-            || !belongs_to_scroller(arena, rows, scroller, anchor, Some(&self.scroll_containers_at_capture))
+            || !belongs_to_scroller(rows, scroller, anchor)
             || has_suppression_trigger(arena, rows, self.scroller, scroller, anchor)
         {
             return None;
@@ -203,25 +189,7 @@ fn separates_anchor_candidates(rows: &impl PaintRead, node: NodeSlotId) -> bool 
     style_queries::is_scroll_container(rows, node) && paintable_geometry::has_scrollable_overflow(rows, node)
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
-enum BoxIdentity {
-    Dom(StyleNodeID),
-    Anonymous(NodeSlotId),
-}
-
-impl BoxIdentity {
-    fn of(arena: &LayoutNodeArena, node: NodeSlotId) -> Self {
-        arena.dom_node_style_node(node).map_or(Self::Anonymous(node), Self::Dom)
-    }
-}
-
-fn belongs_to_scroller(
-    arena: &LayoutNodeArena,
-    rows: &impl PaintRead,
-    scroller: NodeSlotId,
-    mut node: NodeSlotId,
-    scroll_containers_at_capture: Option<&FastSet<BoxIdentity>>,
-) -> bool {
+fn belongs_to_scroller(rows: &impl PaintRead, scroller: NodeSlotId, mut node: NodeSlotId) -> bool {
     if node == scroller || excludes_subtree(rows, scroller, node) {
         return false;
     }
@@ -229,11 +197,7 @@ fn belongs_to_scroller(
         if parent == scroller {
             return true;
         }
-        if scroll_containers_at_capture.map_or_else(
-            || separates_anchor_candidates(rows, parent),
-            |containers| containers.contains(&BoxIdentity::of(arena, parent)),
-        ) || excludes_subtree(rows, scroller, parent)
-        {
+        if separates_anchor_candidates(rows, parent) || excludes_subtree(rows, scroller, parent) {
             return false;
         }
         node = parent;

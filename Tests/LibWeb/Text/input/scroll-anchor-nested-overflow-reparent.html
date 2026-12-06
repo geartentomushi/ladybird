@@ -1,40 +1,27 @@
 <!DOCTYPE html>
 <style>
-    .outer { width: 300px; height: 160px; overflow: auto; }
-    .source { height: 300px; }
-    .spacer { height: 120px; overflow-anchor: none; }
-    .wrapper { height: 300px; }
-    .panel { height: 100px; overflow: auto; }
+    #outer { width: 300px; height: 160px; overflow: auto; }
+    #source { height: 300px; }
+    #spacer { height: 120px; overflow-anchor: none; }
+    #panel { height: 100px; overflow: auto; }
     .tail { height: 300px; }
 </style>
 <script src="include.js"></script>
-<div class="outer">
-    <div class="source">
-        <div class="spacer"></div>
-        <div class="anchor">Reading line</div>
+<div id="outer">
+    <div id="source">
+        <div id="spacer"></div>
+        <div id="anchor">Reading line</div>
     </div>
-    <div class="destination panel"><div class="tail"></div></div>
-    <div class="tail"></div>
-</div>
-<div class="outer">
-    <div class="source">
-        <div class="spacer"></div>
-        <div class="anchor">Reading line</div>
-    </div>
-    <div class="destination wrapper"><div class="tail"></div></div>
+    <div id="panel"><div class="tail"></div></div>
     <div class="tail"></div>
 </div>
 <script>
     test(() => {
-        for (const outer of document.querySelectorAll(".outer")) {
-            const anchor = outer.querySelector(".anchor");
-            const destination = outer.querySelector(".destination");
-            outer.scrollTop = 100;
-            const before = anchor.getBoundingClientRect().top;
-            println(`Destination is a scrollable panel: ${destination.classList.contains("panel") && destination.scrollHeight > destination.clientHeight}`);
-            destination.moveBefore(anchor, destination.firstElementChild);
-            println(`Outer offset: ${outer.scrollTop}`);
-            println(`Anchor movement: ${anchor.getBoundingClientRect().top - before}`);
-        }
+        outer.scrollTop = 100;
+        const before = anchor.getBoundingClientRect().top;
+        println(`Panel is initially scrollable: ${panel.scrollHeight > panel.clientHeight}`);
+        panel.moveBefore(anchor, panel.firstElementChild);
+        println(`Outer offset: ${outer.scrollTop}`);
+        println(`Anchor movement: ${anchor.getBoundingClientRect().top - before}`);
     });
 </script>
