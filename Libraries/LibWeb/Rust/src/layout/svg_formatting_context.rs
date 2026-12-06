@@ -1975,7 +1975,7 @@ impl<'pass> SvgFormattingContext<'pass> {
             .filter(|&(_, limit)| limit != 0)
             .map(|(element, limit)| {
                 let input = self.run.pass.arena().svg_text_rotations(element).unwrap();
-                (element, crate::svg::parse_text_rotations(input, limit))
+                (element, input.values(limit))
             })
             .collect();
         let mut element_offsets = std::collections::HashMap::<Node, usize>::new();

@@ -39,7 +39,7 @@ use std::collections::BTreeMap;
 use std::ffi::c_void;
 use std::hash::Hash;
 use std::ops::{Deref, DerefMut};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 crate::render_state::held_node_entries!();
 
@@ -1078,7 +1078,8 @@ struct StyleNodeTables {
     svg_points: CowMap<StyleNodeID, std::sync::Arc<[super::svg_formatting_context::FfiFloatPoint]>>,
     /// One entry per addressable character covered by a text positioning element's attribute lists.
     svg_text_positions: CowMap<StyleNodeID, std::sync::Arc<[super::svg_formatting_context::FfiSvgTextPosition]>>,
-    svg_text_rotations: CowMap<StyleNodeID, ak::Utf16String>,
+    /// The shared attribute string and the parsed prefix needed by layout.
+    svg_text_rotations: CowMap<StyleNodeID, Arc<SvgTextRotations>>,
     /// The elements carrying each anchor name, in tree order. The DOM's registry republishes a
     /// name's list whenever it changes.
     anchor_name_elements: CowMap<ScopedAnchorName, Vec<StyleNodeID>>,
@@ -1106,6 +1107,28 @@ struct StyleNodeTables {
     /// The writing suggestion showing after the caret, if any: at most one per document, held
     /// against the identity of the text node the caret is in.
     writing_suggestion: Option<PublishedWritingSuggestion>,
+}
+
+pub(crate) struct SvgTextRotations {
+    source: ak::Utf16String,
+    parsed: Mutex<(usize, Arc<[f32]>)>,
+}
+
+impl SvgTextRotations {
+    fn new(source: ak::Utf16String) -> Self {
+        Self {
+            source,
+            parsed: Mutex::new((0, Arc::from([]))),
+        }
+    }
+
+    pub(crate) fn values(&self, limit: usize) -> Arc<[f32]> {
+        let mut parsed = self.parsed.lock().unwrap();
+        if parsed.0 < limit && parsed.1.len() == parsed.0 {
+            *parsed = (limit, crate::svg::parse_text_rotations(&self.source, limit).into());
+        }
+        Arc::clone(&parsed.1)
+    }
 }
 
 /// https://drafts.csswg.org/css-sizing-4/#last-remembered
@@ -3870,10 +3893,11 @@ impl LayoutNodeArena {
             .cloned()
     }
 
-    pub(crate) fn svg_text_rotations(&self, id: NodeSlotId) -> Option<&ak::Utf16String> {
+    pub(crate) fn svg_text_rotations(&self, id: NodeSlotId) -> Option<&SvgTextRotations> {
         self.style_node_tables
             .svg_text_rotations
             .get(&self.node_style_node(id)?)
+            .map(Arc::as_ref)
     }
 
     /// The element an SVG reference resolves to, named by the atom its URL fragment interned to.
@@ -3938,12 +3962,17 @@ impl LayoutNodeArena {
         } else {
             published_positions.insert(style_node, text_positions.into());
         }
-        if text_rotations.length_in_code_units() == 0 {
+        if text_rotations.is_empty() {
             self.style_node_tables.svg_text_rotations.remove(&style_node);
-        } else {
+        } else if !self
+            .style_node_tables
+            .svg_text_rotations
+            .get(&style_node)
+            .is_some_and(|published| published.source == text_rotations)
+        {
             self.style_node_tables
                 .svg_text_rotations
-                .insert(style_node, text_rotations);
+                .insert(style_node, Arc::new(SvgTextRotations::new(text_rotations)));
         }
     }
 
@@ -7774,6 +7803,18 @@ mod tests {
     use crate::layout::{CssPixels, fragment_tree};
     use crate::painting::paint_read::{GeometryRead, PaintRead};
     use std::ffi::c_void;
+
+    #[test]
+    fn svg_rotation_cache_reuses_parsed_prefix_and_grows_on_demand() {
+        let source: Vec<_> = "12 34 56".encode_utf16().collect();
+        let rotations = super::SvgTextRotations::new(ak::Utf16String::from_utf16(&source));
+        let first = rotations.values(1);
+        assert_eq!(&*first, &[12.0]);
+        assert!(super::Arc::ptr_eq(&first, &rotations.values(1)));
+        let all = rotations.values(4);
+        assert_eq!(&*all, &[12.0, 34.0, 56.0]);
+        assert!(super::Arc::ptr_eq(&all, &rotations.values(8)));
+    }
 
     fn test_construction_facts() -> NodeConstructionFacts {
         test_construction_facts_with_kind(NodeKind::Box)
