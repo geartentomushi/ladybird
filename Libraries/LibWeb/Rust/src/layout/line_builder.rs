@@ -2843,6 +2843,7 @@ pub(super) fn trimmed_inline_content_edges(style: StyleValues) -> Option<(CssPix
     if trim == text_box_trim::NONE {
         return None;
     }
+    want_first_available_font_load(style);
     let (mut over, mut under) = text_box_edge_metrics(style);
     if trim == text_box_trim::TRIM_END {
         over = font_metric_in_whole_pixels(style.font_ascent());
