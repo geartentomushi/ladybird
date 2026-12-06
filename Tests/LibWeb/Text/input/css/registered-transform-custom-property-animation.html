@@ -58,6 +58,11 @@
         print("Mixed scale units", "--operation");
         mixedScale.cancel();
 
+        const builtinScale = target.animate({ transform: ["scale(100%)", "scale(3)"] }, 1000);
+        halfway(builtinScale);
+        println("Built-in transform mixed scale units: " + getComputedStyle(target).transform);
+        builtinScale.cancel();
+
         const zeroScale = target.animate({ "--scale-list": ["scale(0%)", "scale(0%)"] }, { duration: 1000, composite: "accumulate" });
         halfway(zeroScale);
         print("Accumulated zero scale", "--scale-list");
