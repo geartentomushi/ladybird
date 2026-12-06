@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<style>
+    .scroller { height: 200px; overflow: auto; }
+    #padded { scroll-padding-top: 40%; }
+    .resized { height: 60px; }
+    .anchor { height: 500px; }
+</style>
+<script src="include.js"></script>
+<div class="scroller" id="padded"><div class="resized"></div><div class="anchor">Anchor</div></div>
+<div class="scroller" id="unpadded"><div class="resized"></div><div class="anchor">Anchor</div></div>
+<script>
+    test(() => {
+        function resizeAboveAnchor(scroller) {
+            scroller.scrollTop = 20;
+            scroller.firstElementChild.style.height = "100px";
+            return scroller.scrollTop;
+        }
+        const paddedTop = resizeAboveAnchor(padded);
+        const unpaddedTop = resizeAboveAnchor(unpadded);
+        println(`With scroll padding: ${paddedTop}`);
+        println(`Without scroll padding: ${unpaddedTop}`);
+    });
+</script>
