@@ -2409,17 +2409,23 @@ int Element::client_left() const
     return CSS::unscaled(width + scrollbar, CSS::effective_zoom(*this)).to_int();
 }
 
+static CSSPixelSize viewport_size_excluding_scrollbars(Document const& document, Layout::Node const& viewport)
+{
+    auto size = document.viewport_rect().size();
+    if (!Layout::classic_scrollbars_enabled(document))
+        return size;
+    auto scrollbar_size = Painting::viewport_scrollbar_size(viewport);
+    return { max(CSSPixels {}, size.width() - scrollbar_size.width()), max(CSSPixels {}, size.height() - scrollbar_size.height()) };
+}
+
 static CSSPixelSize viewport_client_size(Document& document, UpdateLayoutReason reason)
 {
     if (Layout::classic_scrollbars_enabled(document)) {
         Layout::ForcedReadScope read { document };
         document.update_layout(reason);
         auto const* viewport = document.layout_node(read);
-        if (viewport && Painting::has_committed_box(*viewport)) {
-            auto size = document.viewport_rect().size();
-            auto scrollbar_size = Painting::viewport_scrollbar_size(*viewport);
-            return { size.width() - scrollbar_size.width(), size.height() - scrollbar_size.height() };
-        }
+        if (viewport && Painting::has_committed_box(*viewport))
+            return viewport_size_excluding_scrollbars(document, *viewport);
     }
     return document.viewport_rect().size();
 }
@@ -3425,7 +3431,7 @@ int Element::scroll_width()
 
     // 3. Let viewport width be the width of the viewport excluding the width of the scroll bar, if any,
     //    or zero if there is no viewport.
-    auto viewport_width = document.viewport_rect().width().to_int();
+    auto viewport_width = viewport_size_excluding_scrollbars(document, *viewport_layout_node).width().to_int();
     // INTEROP: The scrolling area width is rounded to the nearest integer rather than truncated, as browsers do.
     auto viewport_scrolling_area_width = round(viewport_scrollable_overflow_rect->width()).to_int();
 
@@ -3477,7 +3483,7 @@ int Element::scroll_height()
 
     // 3. Let viewport height be the height of the viewport excluding the height of the scroll bar, if any,
     //    or zero if there is no viewport.
-    auto viewport_height = document.viewport_rect().height().to_int();
+    auto viewport_height = viewport_size_excluding_scrollbars(document, *viewport_layout_node).height().to_int();
     // INTEROP: The scrolling area height is rounded to the nearest integer rather than truncated, as browsers do.
     auto viewport_scrolling_area_height = round(viewport_scrollable_overflow_rect->height()).to_int();
 

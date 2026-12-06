@@ -5,4 +5,5 @@ absolute containing block: true
 top-layer fixed containing block: true
 empty viewport gutters: true
 viewport with scrollbar: true
+viewport scroll width: true
 viewport with hidden scrollbar: true

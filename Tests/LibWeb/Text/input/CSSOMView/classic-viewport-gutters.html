@@ -33,6 +33,7 @@
         println("empty viewport gutters: " + (root.clientWidth === innerWidth));
         root.style.overflowY = "scroll";
         println("viewport with scrollbar: " + (root.clientWidth === innerWidth - gutter));
+        println("viewport scroll width: " + (root.scrollWidth === root.clientWidth));
         root.style.scrollbarWidth = "none";
         println("viewport with hidden scrollbar: " + (document.body.offsetWidth === innerWidth
             && root.clientWidth === innerWidth));
