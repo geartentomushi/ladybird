@@ -28,6 +28,10 @@
                 return `${rect.left - origin.left}/${rect.top - origin.top}`;
             });
             println(`${columns.id}: ${positions.join(" ")}`);
+            if (columns === cloned) {
+                const heights = Array.from(cloned.firstElementChild.getClientRects(), rect => rect.height);
+                println(`cloned fragment heights: ${heights.join(" ")}`);
+            }
         }
         done();
     });
