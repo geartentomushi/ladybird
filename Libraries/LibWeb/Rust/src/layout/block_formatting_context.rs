@@ -8273,6 +8273,7 @@ impl<'pass> BlockFormattingContext<'pass> {
 
     fn column_flow_root_can_break_inside(&self, node: Node) -> bool {
         let facts = self.facts(node);
+        let marker = facts.list_item_marker();
         self.run.fragmentainer.is_some()
             && self.is_multicol_container()
             && self.run.pass.frame.is_physical()
@@ -8280,6 +8281,7 @@ impl<'pass> BlockFormattingContext<'pass> {
             && formatting_context::formatting_context_type_created_by_box(facts)
                 == Some(formatting_context::FormattingContextType::Block)
             && facts.display().is_flow_root_inside()
+            && (marker.is_invalid() || self.facts(marker).list_marker_is_inside())
             && !facts.is_replaced_box()
             && !facts.is_fieldset_box()
             && !facts.lays_out_in_columns()
