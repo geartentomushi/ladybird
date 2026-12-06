@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<script src="include.js"></script>
+<style>
+    #scroller { overflow: hidden; width: 200px; height: 100px; writing-mode: vertical-rl; }
+    .excluded { overflow-anchor: none; }
+</style>
+<div id="scroller">
+    <div class="excluded" id="before" style="block-size: 100px"></div>
+    <div class="excluded" style="block-size: 300px"></div>
+    <div id="anchor" style="block-size: 50px">Anchor</div>
+    <div class="excluded" style="block-size: 180px"></div>
+    <div class="excluded" id="after" style="block-size: 30px"></div>
+</div>
+<script>
+    test(() => {
+        scroller.scrollLeft = -400;
+        const start = anchor.getBoundingClientRect().right;
+        println(`Before shrink: ${scroller.scrollLeft}, width ${scroller.scrollWidth}`);
+        before.remove();
+        after.remove();
+        println(`After shrink: ${scroller.scrollLeft}, width ${scroller.scrollWidth}; shift ${anchor.getBoundingClientRect().right - start}`);
+    });
+</script>

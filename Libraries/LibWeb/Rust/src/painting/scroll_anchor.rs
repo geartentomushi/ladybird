@@ -28,14 +28,65 @@ impl Scroller {
             Self::Element(element) => arena.bound_row(element),
         }
     }
+
+    fn style(self, rows: &impl PaintRead, scroller: NodeSlotId) -> Option<ComputedValuesView<'_>> {
+        let source = match self {
+            Self::Viewport => style_queries::document_element_box_under(rows, scroller)?,
+            Self::Element(_) => scroller,
+        };
+        rows.node_style_if_live(source)
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum BlockStart {
+    Top,
+    Left,
+    Right,
+}
+
+impl BlockStart {
+    fn of(style: ComputedValuesView<'_>) -> Self {
+        if style.writing_mode() == writing_mode::HORIZONTAL_TB {
+            Self::Top
+        } else if style.block_axis_is_reverse() {
+            Self::Right
+        } else {
+            Self::Left
+        }
+    }
+
+    fn position(self, rect: CssPixelRect) -> CssPixels {
+        match self {
+            Self::Top => rect.top(),
+            Self::Left => rect.left(),
+            Self::Right => rect.right(),
+        }
+    }
+
+    fn offset(self, point: CssPixelPoint) -> CssPixels {
+        match self {
+            Self::Top => point.y,
+            Self::Left | Self::Right => point.x,
+        }
+    }
+
+    fn adjust(self, mut offset: CssPixelPoint, movement: CssPixels) -> CssPixelPoint {
+        match self {
+            Self::Top => offset.y += movement,
+            Self::Left | Self::Right => offset.x += movement,
+        }
+        offset
+    }
 }
 
 #[derive(Clone, Copy)]
 pub(crate) struct AnchorSnapshot {
     pub(crate) scroller: Scroller,
     anchor: StyleNodeID,
+    block_start: BlockStart,
     block_position: CssPixels,
-    scroll_top: CssPixels,
+    block_offset: CssPixels,
 }
 
 pub(crate) struct AnchorAdjustment {
@@ -50,7 +101,7 @@ pub(crate) fn capture(arena: &LayoutNodeArena, focused_editable: Option<StyleNod
         .chain(arena.scrolled_element_rows())
         .filter_map(|scroller| {
             let offset = arena.row_scroll_offset(scroller);
-            if offset.y == CssPixels::default() || !rows.paintable_row_is_populated(scroller) {
+            if offset == CssPixelPoint::default() || !rows.paintable_row_is_populated(scroller) {
                 return None;
             }
             let scroller_identity = if rows.node_kind_if_live(scroller) == Some(NodeKind::Viewport) {
@@ -58,15 +109,17 @@ pub(crate) fn capture(arena: &LayoutNodeArena, focused_editable: Option<StyleNod
             } else {
                 Scroller::Element(arena.dom_node_style_node(scroller)?)
             };
-            let scroller_style = match scroller_identity {
-                Scroller::Viewport => style_queries::document_element_box_under(&rows, scroller)?,
-                Scroller::Element(_) => scroller,
-            };
-            let style = rows.node_style_if_live(scroller_style)?;
+            let style = scroller_identity.style(&rows, scroller)?;
+            let block_start = BlockStart::of(style);
+            let block_offset = block_start.offset(offset);
+            let snap_axes = scroll_snap::snap_axes_of_scroll_container(&rows, scroller);
             if !style_queries::is_scroll_container(&rows, scroller)
-                || style.writing_mode() != writing_mode::HORIZONTAL_TB
+                || block_offset == CssPixels::default()
                 || style.overflow_anchor() == overflow_anchor::NONE
-                || scroll_snap::snap_axes_of_scroll_container(&rows, scroller).y
+                || match block_start {
+                    BlockStart::Top => snap_axes.y,
+                    BlockStart::Left | BlockStart::Right => snap_axes.x,
+                }
             {
                 return None;
             }
@@ -75,7 +128,7 @@ pub(crate) fn capture(arena: &LayoutNodeArena, focused_editable: Option<StyleNod
             if let Some(pending) = arena
                 .pending_scroll_anchors
                 .get(&scroller_identity)
-                .filter(|pending| pending.scroll_top == offset.y)
+                .filter(|pending| pending.block_start == block_start && pending.block_offset == block_offset)
             {
                 return Some(*pending);
             }
@@ -88,8 +141,9 @@ pub(crate) fn capture(arena: &LayoutNodeArena, focused_editable: Option<StyleNod
             Some(AnchorSnapshot {
                 scroller: scroller_identity,
                 anchor,
-                block_position: rect.y - scrollport.y,
-                scroll_top: offset.y,
+                block_start,
+                block_position: block_start.position(rect) - block_start.position(scrollport),
+                block_offset,
             })
         })
         .collect()
@@ -102,7 +156,8 @@ impl AnchorSnapshot {
         let previous_offset = arena.row_scroll_offset(scroller);
         if !rows.paintable_row_is_populated(scroller)
             || !style_queries::is_scroll_container(rows, scroller)
-            || previous_offset.y != self.scroll_top
+            || self.block_start.offset(previous_offset) != self.block_offset
+            || BlockStart::of(self.scroller.style(rows, scroller)?) != self.block_start
             || !belongs_to_scroller(rows, scroller, anchor)
             || has_suppression_trigger(arena, rows, self.scroller, scroller, anchor)
         {
@@ -110,11 +165,11 @@ impl AnchorSnapshot {
         }
         let rect = candidate_rect(rows, anchor)?;
         let scrollport = paintable_geometry::absolute_padding_box_rect(rows, scroller);
-        let movement = (rect.y - scrollport.y) - self.block_position;
+        let movement = self.block_start.position(rect) - self.block_start.position(scrollport) - self.block_position;
         Some(AnchorAdjustment {
             slot: scroller,
             previous_offset,
-            offset: CssPixelPoint::new(previous_offset.x, previous_offset.y + movement),
+            offset: self.block_start.adjust(previous_offset, movement),
         })
     }
 }
