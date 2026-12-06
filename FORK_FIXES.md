@@ -164,7 +164,7 @@ Status tags:
 
 ## Layout & Rendering
 
-### Size animated nested SVG viewports from XML attributes *(Active; PR pending)*
+### [PR #209](https://github.com/geartentomushi/ladybird/pull/209) — Size animated nested SVG viewports from XML attributes *(Active)*
 - **Issue**: A nested SVG could grow to the outer SVG's width when CSS animated its width to `inherit`.
 - **Why it existed**: Nested viewports used the same computed CSS sizing properties as outer SVG boxes, so CSS could override the XML dimensions.
 - **Fix**: Size nested viewports independently from their width and height attributes, including when an SVG animation changes either attribute.
