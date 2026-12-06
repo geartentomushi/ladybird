@@ -1,0 +1,5 @@
+none: pieces (top/height) 5/110, 125/110, text tops 10, 130, line container 240
+trim-start: pieces (top/height) 30/85, 150/85, text tops 10, 130, line container 240
+trim-end: pieces (top/height) 5/90, 125/90, text tops 10, 130, line container 240
+trim-both: pieces (top/height) 30/65, 150/65, text tops 10, 130, line container 240
+none: pieces (top/height) 5/110, 125/110, text tops 10, 130, line container 240

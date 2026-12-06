@@ -1031,6 +1031,14 @@ struct FirstAndLastContentLineCorners {
 pub(crate) fn compute(
     context: &InlineFormattingContext,
 ) -> (Vec<InlineBoxPieceData>, Vec<InlineContainingBlockRectCandidate>) {
+    let horizontal = context.style(context.containing_block).writing_mode() == writing_mode::HORIZONTAL_TB;
+    let trimmed_content_edges = |style| {
+        if horizontal {
+            line_builder::trimmed_inline_content_edges(style)
+        } else {
+            None
+        }
+    };
     let collect_inline_containing_block_rects = context
         .run
         .fragments
@@ -1256,6 +1264,8 @@ pub(crate) fn compute(
             )
         };
         let sides = context.sides_of_entered_inline_box(node);
+        let style = context.style(node);
+        let trimmed_edges = trimmed_content_edges(style);
         let discovery_index = inline_tree_order.get(&node).copied().unwrap_or(node_index);
         let reversed = context.facts(node).inline_axis_is_reverse();
         let (
@@ -1344,17 +1354,15 @@ pub(crate) fn compute(
             let has_low_edge = first_piece_on_line && if reversed { last } else { first };
             let has_high_edge = last_piece_on_line && if reversed { first } else { last };
             let (inline_box_baseline, inline_box_vertical_shift) = inline_box_anchor();
-            // https://www.w3.org/TR/CSS22/visudet.html#inline-non-replaced
-            // The height of the content area should be based on the font, but this specification does not specify how.
-            let (content_block_start, content_block_length) =
-                if let Some(block_start) = line.first_direct_fragment_block_start {
-                    (block_start, line.max_direct_fragment_block_length)
-                } else {
-                    let style = context.style(node);
-                    let height = line_builder::content_area_block_size(style);
-                    let baseline = line_builder::LineBuilder::baseline_for_style(style, height);
-                    (inline_box_baseline - baseline, height)
-                };
+            let (content_block_start, content_block_length) = if let Some((over, under)) = trimmed_edges {
+                (inline_box_baseline - over, (over + under).max(CssPixels::default()))
+            } else if let Some(block_start) = line.first_direct_fragment_block_start {
+                (block_start, line.max_direct_fragment_block_length)
+            } else {
+                let height = line_builder::content_area_block_size(style);
+                let baseline = line_builder::LineBuilder::baseline_for_style(style, height);
+                (inline_box_baseline - baseline, height)
+            };
             let border_inline_start = contributions_inline_start
                 - if has_low_edge {
                     border_padding_low
@@ -1482,6 +1490,9 @@ pub(crate) fn compute(
             if line.is_empty() {
                 placeholder_rect.y = block_offset;
                 placeholder_rect.height = CssPixels::default();
+            } else if let Some((over, under)) = trimmed_content_edges(style) {
+                placeholder_rect.y = line.block_start + line.baseline - over;
+                placeholder_rect.height = (over + under).max(CssPixels::default());
             } else {
                 placeholder_rect.height = line_builder::content_area_block_size(style);
                 placeholder_rect.y = line.block_start + line.baseline
