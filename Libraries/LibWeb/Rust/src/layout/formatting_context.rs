@@ -356,6 +356,7 @@ pub(super) fn layout_fragmented_child(
             continues_from_previous: fragmentainer.incoming.is_some(),
             continues_in_next: outcome.outgoing.is_some(),
             decoration_frame: run.pass.frame,
+            clones_decoration: false,
         };
     }
     layout.fragment = contents.map(|contents| {
