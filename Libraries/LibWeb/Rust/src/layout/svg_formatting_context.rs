@@ -4773,6 +4773,7 @@ impl<'pass> SvgFormattingContext<'pass> {
             let svg = &mut svg.facts;
             svg.additional_element_transform =
                 (!facts.additional_element_transform.is_identity()).then_some(facts.additional_element_transform);
+            svg.visible_stroke_width = facts.visible_stroke_width;
             svg.resource_content_units_are_object_bounding_box =
                 attributes.content_units == SVG_UNITS_OBJECT_BOUNDING_BOX;
             svg.author_path_length = attributes.has_path_length.then_some(attributes.path_length);
@@ -5286,13 +5287,17 @@ impl<'pass> SvgFormattingContext<'pass> {
             .arena()
             .with_current_committed_fragment_link(shape, |link| link.clone())?;
         let fragment = link.fragment.clone();
-        fragment.svg()?.path.as_ref()?;
+        let svg = fragment.svg()?;
+        svg.path.as_ref()?;
+        if svg.facts.visible_stroke_width != self.visible_stroke_width(shape) {
+            return None;
+        }
         let committed_offset = link.offset_in_frame(
             self.run.pass.frame,
             fragment_tree::committed_content_size_of(&self.run.pass, link.placement.containing_block),
         );
         // The transform and the viewport are what the shape's geometry takes from outside its own boxes.
-        let committed_geometry = fragment.svg()?.geometry;
+        let committed_geometry = svg.geometry;
         let geometry = self.geometry_of(
             shape,
             committed_geometry.object_bounding_box,

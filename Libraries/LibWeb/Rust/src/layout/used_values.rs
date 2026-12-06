@@ -122,6 +122,7 @@ impl LineDataState {
 pub(crate) struct CommittedSvgFacts {
     pub(crate) viewport_transform: Option<svg_formatting_context::FfiAffineTransform>,
     pub(crate) additional_element_transform: Option<svg_formatting_context::FfiAffineTransform>,
+    pub(crate) visible_stroke_width: f32,
     /// The object bounding box of the element that a mask, clip path or pattern box was laid out for, in that
     /// element's user space.
     pub(crate) object_bounding_box_of_resource_target: Option<libgfx_rust::FloatRect>,
