@@ -174,7 +174,7 @@ Status tags:
 - **Why it existed**: `text-overflow` checked physical `overflow-x` instead of the logical inline-axis overflow, always created ellipsis markers with `is_upright: false`, and trimmed upright glyph clusters using horizontal glyph advances instead of their 1em upright vertical advance.
 - **Fix**: Check `overflow-y` in vertical writing modes, shape and position upright ellipsis markers using the existing upright-text path, and measure kept upright clusters using their 1em upright advance.
 
-### Paint explicit SVG text rotation *(Active; PR pending)*
+### [PR #232](https://github.com/geartentomushi/ladybird/pull/232) — Paint explicit SVG text rotation *(Active)*
 - **Issue**: SVG text ignored the `rotate` attribute when painted.
 - **Why it existed**: The renderer positioned glyphs but did not apply their resolved rotation.
 - **Fix**: Rotate each typographic character about its origin, adding the explicit angle to the path direction for text on a path.
