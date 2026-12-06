@@ -5654,7 +5654,8 @@ impl<'pass> BlockFormattingContext<'pass> {
                         cells,
                         block_container.percentage_block_insets_have_definite_basis,
                     );
-                    measured.content_block_size + measured.border_box_bottom(false) <= remaining
+                    (measured.content_block_size > CssPixels::default()
+                        && measured.content_block_size + measured.border_box_bottom(false) <= remaining)
                         || (self.fragmentainer_has_content.get()
                             && block_start > cells.border_box_top(false)
                             && measured.border_box_block_size(false) <= capacity)
