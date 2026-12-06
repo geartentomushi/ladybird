@@ -8678,7 +8678,7 @@ impl<'pass> BlockFormattingContext<'pass> {
         let mut follows_spanner = false;
         let block_size_limit = self.column_block_size_limit(input, definite_block_size);
         let ends_in_outer_column = outer_capacity
-            .zip(definite_block_size)
+            .zip(block_size_limit)
             .is_some_and(|(capacity, size)| (size - consumed_in_outer).max(CssPixels::default()) <= capacity);
         loop {
             let next_spanner = self.next_column_spanner(incoming.as_deref());
