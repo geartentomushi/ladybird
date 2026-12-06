@@ -275,6 +275,14 @@ impl ColumnAnchorQueries {
     }
 }
 
+fn enclosing_column_container(pass: &LayoutPass<'_>, node: Node) -> Node {
+    let mut ancestor = pass.parent(node);
+    while !ancestor.is_invalid() && !NodeFacts::new(pass, ancestor).lays_out_in_columns() {
+        ancestor = pass.parent(ancestor);
+    }
+    ancestor
+}
+
 pub(super) fn column_abspos_eligibility(pass: &LayoutPass<'_>) -> ColumnAbsposEligibility {
     let arena = pass.arena();
     let root = arena.layout_root();
@@ -365,8 +373,9 @@ pub(super) fn column_abspos_eligibility(pass: &LayoutPass<'_>) -> ColumnAbsposEl
         for (anchor, chain) in anchor_candidates {
             let values = node_facts::node_style_view(pass.node_data(anchor));
             let names = values.map_or(&[][..], |values| values.anchor().anchor_names.raws());
+            let column_container = enclosing_column_container(pass, chain);
             let mut ancestor = pass.parent(anchor);
-            while !ancestor.is_invalid() && !NodeFacts::new(pass, ancestor).lays_out_in_columns() {
+            while !ancestor.is_invalid() && ancestor != column_container {
                 if anchor_query_containing_blocks
                     .get(&ancestor)
                     .is_some_and(|queries| queries.matches(anchor, names))
