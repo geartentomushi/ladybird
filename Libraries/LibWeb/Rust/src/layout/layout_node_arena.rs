@@ -3468,11 +3468,9 @@ impl LayoutNodeArena {
         }
         let slot = self.bound_row(element);
         if !slot.is_invalid() {
-            if self.next_row_sharing_dom_node_with(slot, slot).is_some()
-                && let Some(owner) = self.ruby_annotation_owner(element)
-                && self.style_view(slot).is_some_and(|style| {
-                    style.display().internal == crate::css::css_enums::display_internal::RUBY_TEXT_CONTAINER
-                })
+            if self.style_view(slot).is_some_and(|style| {
+                style.display().internal == crate::css::css_enums::display_internal::RUBY_TEXT_CONTAINER
+            }) && let Some(owner) = self.ruby_annotation_owner(element)
             {
                 self.mark_layout_tree_update(
                     Some(owner),

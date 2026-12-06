@@ -3,3 +3,5 @@ Both readings start above the bases: true
 Both readings move below the bases: true
 An appended reading pairs with its base: true
 Both readings in the alternating level are below: true
+A trailing base space wraps before a column without a reading: true
+Justification reaches the column without a reading: true

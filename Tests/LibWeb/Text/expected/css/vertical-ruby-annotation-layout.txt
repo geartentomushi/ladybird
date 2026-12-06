@@ -8,3 +8,6 @@ Appended reading pairs with its base: true
 Changing writing mode keeps paired readings on the left: true
 An empty annotation level has one box: true
 All fragments of a long level are present and ordered: true
+Annotation boxes in the sparse layout: 4
+The sparse first level makes both alternate readings go left: true
+Moving the sparse first level makes both alternate readings go right: true

@@ -56,5 +56,21 @@
         const levelRects = [...long.querySelector("rtc").getClientRects()];
         println(`All fragments of a long level are present and ordered: ${levelRects.length === count &&
             levelRects.every((rect, index) => index === 0 || rect.top > levelRects[index - 1].top)}`);
+
+        long.innerHTML = "<ruby>" + "<rb>A</rb>".repeat(8) + "<rtc><rt>x</rt></rtc>".repeat(4) + "</ruby>";
+        const sparseLayout = internals.dumpLayoutTree(long.querySelector("ruby"));
+        println(`Annotation boxes in the sparse layout: ${(sparseLayout.match(/<rtc>/gi) ?? []).length}`);
+
+        long.innerHTML = "<ruby><rb>A</rb><rb>B</rb><rtc style='ruby-position: over'><rt>x</rt></rtc>" +
+            "<rtc><rt>y</rt><rt>z</rt></rtc></ruby>";
+        const [firstLevel, secondLevel] = long.querySelectorAll("rtc");
+        const onSide = side => {
+            const bases = rects(long, "rb");
+            return rects(secondLevel, "rt").every((reading, index) =>
+                Math.sign(centerX(reading) - centerX(bases[index])) === side);
+        };
+        println(`The sparse first level makes both alternate readings go left: ${onSide(-1)}`);
+        firstLevel.style.rubyPosition = "under";
+        println(`Moving the sparse first level makes both alternate readings go right: ${onSide(1)}`);
     });
 </script>

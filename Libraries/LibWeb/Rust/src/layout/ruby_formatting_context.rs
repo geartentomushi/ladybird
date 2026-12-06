@@ -44,6 +44,67 @@ fn is_annotation_wrapper(pass: &super::LayoutPass<'_>, wrapper: Node) -> bool {
         )
 }
 
+fn annotation_is_under(
+    pass: &super::LayoutPass<'_>,
+    column: Node,
+    annotation: Node,
+    previous_under: Option<bool>,
+) -> bool {
+    let facts = NodeFacts::new(pass, annotation);
+    let position_style = if facts.display().internal == display_internal::RUBY_TEXT_CONTAINER {
+        facts
+    } else {
+        NodeFacts::new(pass, column)
+    };
+    match position_style
+        .computed_values_view_if_styled()
+        .and_then(|style| style.ruby_position())
+    {
+        Some(StyleValueData::Keyword {
+            keyword: keyword::UNDER,
+        }) => true,
+        Some(StyleValueData::Keyword {
+            keyword: keyword::ALTERNATE,
+        }) => previous_under == Some(false),
+        Some(StyleValueData::ValueList { values, .. }) => previous_under.map_or_else(
+            || {
+                matches!(
+                    values.as_slice().last().map(|value| value.data()),
+                    Some(StyleValueData::Keyword {
+                        keyword: keyword::UNDER
+                    })
+                )
+            },
+            |under| !under,
+        ),
+        _ => false,
+    }
+}
+
+fn split_annotation_is_under(pass: &super::LayoutPass<'_>, annotation: Node) -> Option<bool> {
+    let arena = pass.arena();
+    let principal = arena.bound_row(arena.dom_node_style_node(annotation)?);
+    if principal.is_invalid() || principal == annotation {
+        return None;
+    }
+    let mut positions = pass.ruby_annotation_positions().lock().unwrap();
+    if let Some(&under) = positions.get(&principal) {
+        return Some(under);
+    }
+    // Every split level has a reading in the first column, even if it is absent from later ones.
+    let first_column = pass.parent(principal);
+    let mut previous = None;
+    for level in pass
+        .children(first_column)
+        .filter(|&child| is_annotation_wrapper(pass, child))
+    {
+        let under = annotation_is_under(pass, first_column, annotation_box(pass, level), previous);
+        positions.insert(level, under);
+        previous = Some(under);
+    }
+    positions.get(&principal).copied()
+}
+
 pub(super) fn is_paired_annotation_level(data: &NodeData, style: Option<ComputedValuesView<'_>>) -> bool {
     data.kind.get() == NodeKind::BlockContainer
         && !super::node_facts::has_flag(data, NodeFlag::ChildrenAreInline)
@@ -267,46 +328,12 @@ impl<'pass> FormattingContextAlgorithm<'pass> for RubyColumnFormattingContext {
         let mut previous_under = None;
         let mut annotations = Vec::new();
         for (wrapper, layout) in layers {
-            let annotation = NodeFacts::new(&run.pass, annotation_box(&run.pass, wrapper));
-            let position_style = if annotation.display().internal == display_internal::RUBY_TEXT_CONTAINER {
-                annotation
-            } else {
-                NodeFacts::new(&run.pass, run.box_)
-            };
-            let under = match position_style
-                .computed_values_view_if_styled()
-                .and_then(|style| style.ruby_position())
-            {
-                Some(StyleValueData::Keyword {
-                    keyword: keyword::UNDER,
-                }) => true,
-                Some(StyleValueData::Keyword {
-                    keyword: keyword::ALTERNATE,
-                }) => previous_under == Some(false),
-                Some(StyleValueData::ValueList { values, .. }) => previous_under.map_or_else(
-                    || {
-                        matches!(
-                            values.as_slice().last().map(|value| value.data()),
-                            Some(StyleValueData::Keyword {
-                                keyword: keyword::UNDER
-                            })
-                        )
-                    },
-                    |under| !under,
-                ),
-                _ => false,
-            };
+            let annotation = annotation_box(&run.pass, wrapper);
+            let under = (layout.is_none())
+                .then(|| split_annotation_is_under(&run.pass, annotation))
+                .flatten()
+                .unwrap_or_else(|| annotation_is_under(&run.pass, run.box_, annotation, previous_under));
             previous_under = Some(under);
-            if layout.is_none()
-                && run.pass.first_child(wrapper).is_invalid()
-                && run
-                    .pass
-                    .arena()
-                    .dom_node_style_node(wrapper)
-                    .is_some_and(|element| run.pass.arena().bound_row(element) != wrapper)
-            {
-                continue;
-            }
             let layout = layout.unwrap_or_else(|| {
                 lay_out_child(
                     run,

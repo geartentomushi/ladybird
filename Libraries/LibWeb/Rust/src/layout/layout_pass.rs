@@ -237,6 +237,10 @@ impl<'arena> LayoutPass<'arena> {
         &self.scratch.anchor_scroll_offsets
     }
 
+    pub(super) fn ruby_annotation_positions(&self) -> &'arena std::sync::Mutex<crate::fast_hash::FastMap<Node, bool>> {
+        &self.scratch.ruby_annotation_positions
+    }
+
     /// Lays out `run`, whose result is discarded, with this pass as that run sees it: it reads no memoized layout from
     /// before it and keeps none, so that it computes everything afresh and leaves nothing for the runs after it. It
     /// measures intrinsic sizes into caches of its own, which start empty and are dropped when it returns.
