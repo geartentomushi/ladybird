@@ -722,6 +722,11 @@ Optional<RefPtr<StyleValue const>> CSSStyleProperties::resolved_value_read_from_
     return OptionalNone {};
 }
 
+static bool margin_and_padding_apply(DOM::AbstractElement const& element)
+{
+    return element.pseudo_element().has_value() || !element.element().is_svg_element() || svg_element_has_css_layout_box(element.element());
+}
+
 Optional<StyleProperty> CSSStyleProperties::get_direct_property(PropertyNameAndID const& property_name_and_id) const
 {
     auto const property_id = property_name_and_id.id();
@@ -989,6 +994,7 @@ RefPtr<StyleValue const> CSSStyleProperties::style_value_for_computed_property(L
         .has_scroll_container = scroll_container != nullptr,
         .scroll_container = scroll_container ? Layout::Node::slot_id(scroll_container).index : 0,
         .element_style = element_style,
+        .margin_and_padding_apply = margin_and_padding_apply(abstract_element),
         .svg_sizing_properties_apply = svg_sizing_properties_apply(abstract_element.element()),
         .computed_value_context = &abstract_element,
         .computed_value = computed_value,

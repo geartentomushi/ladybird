@@ -239,6 +239,11 @@ Status tags:
 - **Why it existed**: SVG lengths stayed in user units, but the viewport did not apply CSS zoom to those units.
 - **Fix**: Size the outer SVG box in zoomed CSS pixels and map SVG user units through its viewport. Convert embedded HTML back to SVG user units so its CSS zoom is not applied twice.
 
+### Report computed margins and padding on SVG graphics *(Active)*
+- **Issue**: `getComputedStyle()` returned zero for margins and padding on SVG graphics even when nonzero values were specified.
+- **Why it existed**: SVG graphics have paintable layout nodes, but do not use the CSS box model.
+- **Fix**: Return the computed margins and padding for SVG elements without a CSS box, preserving used values for CSS boxes.
+
 ### Preserve SVG user-space lengths in computed styles *(Active)*
 - **Issue**: A computed SVG length such as `stroke-width: 1px` was returned as `0.5px` at zoom 2.
 - **Why it existed**: SVG user-space lengths are not scaled during style computation, but CSSOM divided them by the effective zoom anyway.
