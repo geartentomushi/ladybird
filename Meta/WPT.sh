@@ -147,7 +147,8 @@ print_help() {
 
     Env vars:
       BUILD_LADYBIRD:             Whether to build Ladybird and WebDriver before running tests; true or false, default true
-      WPT_CLASSIC_SCROLLBARS:     Use classic scrollbar layout; true or false, default true
+      WPT_CLASSIC_SCROLLBARS:     Use classic scrollbar layout; true or false.
+                                  Defaults to true, except for bisect, which defaults to false.
       EXTRA_WPT_ARGS:             Extra arguments for the wpt command, placed at the end; array, default empty
       WPT_DURATIONS_FILE:         Per-test durations used to order and size batches in parallel mode; default the
                                     newest durations.json in \$BUILD_DIR/wpt-run-*.
