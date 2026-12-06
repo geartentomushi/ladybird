@@ -21,6 +21,7 @@
     <text id="rtl" style="font-family: Naskh" direction="rtl" rotate="10 20 30">ب&#x064E;ت</text>
     <text id="ligature" style="font-family: MPlus" rotate="30 60">fi</text>
     <text id="same-angle" style="font-family: MPlus" rotate="30">fi</text>
+    <text id="required-ligature" style="font-family: Naskh" direction="rtl" rotate="30 60">لا</text>
     <text id="extra-angles">A</text>
     <path id="corner" d="M0 80 H20 V180"/>
     <text id="on-path" rotate="0 15"><textPath href="#corner" startOffset="5">A<tspan>B</tspan></textPath></text>
@@ -53,8 +54,11 @@
         println(`positioned rtl cluster: ${rotations(rtl)}; shifts: ${rtlShifts}`);
         const ligature = document.getElementById("ligature");
         const sameAngle = document.getElementById("same-angle");
-        println(`distinct ligature angles: ${rotations(ligature)}; separate cells: ${ligature.getStartPositionOfChar(0).x !== ligature.getStartPositionOfChar(1).x}`);
-        println(`identical ligature angles: ${rotations(sameAngle)}; shared cell: ${sameAngle.getStartPositionOfChar(0).x === sameAngle.getStartPositionOfChar(1).x}`);
+        const requiredLigature = document.getElementById("required-ligature");
+        const sharesStart = element => element.getStartPositionOfChar(0).x === element.getStartPositionOfChar(1).x;
+        println(`distinct ligature angles: ${rotations(ligature)}; shared cell: ${sharesStart(ligature)}`);
+        println(`identical ligature angles: ${rotations(sameAngle)}; shared cell: ${sharesStart(sameAngle)}`);
+        println(`required RTL ligature: ${rotations(requiredLigature)}; shared cell: ${sharesStart(requiredLigature)}`);
         const extraAngles = document.getElementById("extra-angles");
         extraAngles.setAttribute("rotate", "12 34 " + "56 ".repeat(1000).trimEnd());
         println(`unused angles: ${rotations(extraAngles)}`);

@@ -2496,19 +2496,7 @@ impl<'pass> SvgFormattingContext<'pass> {
         // A positioning boundary prevents an optional ligature from joining characters across it. A nonzero
         // letter spacing disables those ligatures while retaining combining marks in their shaping clusters.
         let positions = self.svg_text_run_positions(node);
-        let mut previous_rotation = None;
-        let different_rotations = positions.iter().enumerate().any(|(index, position)| {
-            if index > 0 && (0xdc00..=0xdfff).contains(&text[index]) && (0xd800..=0xdbff).contains(&text[index - 1]) {
-                return false;
-            }
-            let rotation = position.rotation.unwrap_or(0.0);
-            previous_rotation
-                .replace(rotation)
-                .is_some_and(|previous| previous != rotation)
-        });
-        let spacing = if spacing == 0.0
-            && (different_rotations || positions.iter().skip(1).any(|position| position.is_specified()))
-        {
+        let spacing = if spacing == 0.0 && positions.iter().skip(1).any(|position| position.is_specified()) {
             f32::MIN_POSITIVE
         } else {
             spacing

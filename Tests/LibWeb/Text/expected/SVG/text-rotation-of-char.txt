@@ -3,8 +3,9 @@ after mutations: 25 10 15 20 20; span: 10 15
 surrogate pair: 45 45 60
 rtl cluster: 10 10 30
 positioned rtl cluster: 10 10 30; shifts: 5,2 5,2 23,9
-distinct ligature angles: 30 60; separate cells: true
+distinct ligature angles: 30 30; shared cell: true
 identical ligature angles: 30 30; shared cell: true
+required RTL ligature: 30 30; shared cell: true
 unused angles: 12
 angles after adding characters: 12 34 56
 invalid unused angle: 0 0 0
