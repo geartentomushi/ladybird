@@ -212,7 +212,6 @@ pub struct BoxValues {
     pub field_sizing: u8,
     pub baseline_source: u8,
     pub resize: u8,
-    pub text_overflow: u8,
     pub grid_auto_flow_row: bool,
     pub grid_auto_flow_dense: bool,
     pub column_width: ComputedSize,
@@ -236,6 +235,7 @@ pub struct BoxValues {
     pub is_inline_size_container: bool,
     pub is_scroll_state_container: bool,
     pub container_name: crate::css::retained_fly_string::RetainedUtf16FlyStringList,
+    pub text_overflow: ComputedStyleValueHandle,
 }
 
 /// The first group index of the rare group set a style shares; the inherited set's groups come

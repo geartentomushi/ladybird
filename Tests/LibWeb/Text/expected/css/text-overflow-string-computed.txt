@@ -1,0 +1,8 @@
+true: clip / clip
+true: ellipsis / ellipsis
+true: "" / ""
+true: "…>>" / "…>>"
+true: "abc \" def" / "abc \" def"
+true: "line\a break" / "line\a break"
+marker: false
+"marker" ellipsis: false

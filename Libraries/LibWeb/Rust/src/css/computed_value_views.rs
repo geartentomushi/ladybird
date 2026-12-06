@@ -616,7 +616,6 @@ scalar_accessors! {
         field_sizing: u8 => field_sizing,
         baseline_source: u8 => baseline_source,
         text_box_trim: u8 => text_box_trim,
-        text_overflow: u8 => text_overflow,
         grid_auto_flow_row: bool => grid_auto_flow_row,
         grid_auto_flow_dense: bool => grid_auto_flow_dense,
         continue_: u8 => continue_,
@@ -752,6 +751,13 @@ reference_accessors! {
 }
 
 impl<'a> ComputedValuesView<'a> {
+    pub(crate) fn text_overflow(self) -> &'a StyleValueData {
+        self.box_values()
+            .text_overflow
+            .data()
+            .expect("computed text-overflow has a style value")
+    }
+
     pub(crate) fn block_ellipsis(self) -> &'a StyleValueData {
         self.inherited_text()
             .block_ellipsis

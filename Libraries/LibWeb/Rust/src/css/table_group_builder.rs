@@ -3214,7 +3214,7 @@ fn build_box_group(
     };
     use crate::css::css_enums::{
         keyword_to_baseline_source, keyword_to_continue_value, keyword_to_field_sizing, keyword_to_resize,
-        keyword_to_text_box_trim, keyword_to_text_overflow, keyword_to_vertical_align,
+        keyword_to_text_box_trim, keyword_to_vertical_align,
     };
 
     let display = match values.value(property_id::DISPLAY) {
@@ -3453,7 +3453,6 @@ fn build_box_group(
         baseline_source: required_keyword_code(values, property_id::BASELINE_SOURCE, keyword_to_baseline_source),
         text_box_trim: required_keyword_code(values, property_id::TEXT_BOX_TRIM, keyword_to_text_box_trim),
         resize: required_keyword_code(values, property_id::RESIZE, keyword_to_resize),
-        text_overflow: required_keyword_code(values, property_id::TEXT_OVERFLOW, keyword_to_text_overflow),
         grid_auto_flow_row: grid_auto_flow.0,
         grid_auto_flow_dense: grid_auto_flow.1,
         column_width: ComputedSize::from_data(values.handle(property_id::COLUMN_WIDTH)),
@@ -3480,6 +3479,7 @@ fn build_box_group(
         is_inline_size_container,
         is_scroll_state_container,
         container_name: RetainedUtf16FlyStringList::from_vec(container_names),
+        text_overflow: ComputedStyleValueHandle::from_retained(values.handle(property_id::TEXT_OVERFLOW)),
     };
     crate::css::computed_values::rust_build_box_group(group_index::BOX, built, parent)
 }
