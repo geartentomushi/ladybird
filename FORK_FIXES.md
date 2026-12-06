@@ -290,7 +290,7 @@ Status tags:
 - **Why it existed**: The continuation path required tightly packed items, so it rejected the space created by auto-margin alignment.
 - **Fix**: Account for resolved block-axis auto margins when checking the item stream. Fragment the flexbox and place each item at its aligned offset.
 
-### [PR pending](#layout--rendering) — Slice flex item padding across columns *(Active)*
+### [PR #211](https://github.com/geartentomushi/ladybird/pull/211) — Slice flex item padding across columns *(Active)*
 - **Issue**: Block-axis padding on an empty item stopped a single-line column flexbox from continuing across columns.
 - **Why it existed**: The item stream required undecorated items and treated their content edges as their outer edges.
 - **Fix**: Include the padding in the item stream. Keep each padding edge together and paint it only on the fragment that contains it.
