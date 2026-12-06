@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<script src="include.js"></script>
+<style>
+    #columns { columns: 2; column-gap: 0; column-fill: auto; width: 100px; height: 100px; }
+    #flex { position: relative; display: flex; flex-flow: column wrap; height: 200px; }
+    #flex > div { flex: none; }
+</style>
+<div id="columns">
+    <div id="flex">
+        <div style="height: 180px; padding-top: 20px"></div>
+        <div style="height: 200px"></div>
+        <div id="positioned" style="position: absolute; top: 125px; left: 0; width: 10px; height: 10px"></div>
+    </div>
+</div>
+<script>
+    test(() => {
+        const origin = document.getElementById("columns").getBoundingClientRect();
+        for (const box of document.querySelectorAll("#columns [id]")) {
+            const rects = [...box.getClientRects()].map(({ x, y, width, height }) =>
+                `${x - origin.x},${y - origin.y} ${width}x${height}`);
+            println(`${box.id}: ${rects.join(" | ")}`);
+        }
+    });
+</script>
