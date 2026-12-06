@@ -106,6 +106,7 @@ WEB_API WebIDL::ExceptionOr<void> insert_adjacent_html(DOM::Element&, Utf16Strin
 namespace Web::DOM {
 
 struct CaretScrollIntoViewTarget {
+    Element* host;
     Node* node;
     CSSPixelRect rect;
 };

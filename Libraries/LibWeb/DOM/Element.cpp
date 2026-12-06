@@ -3988,8 +3988,12 @@ static CSSPixelPoint determine_the_scroll_into_view_position(Layout::BegunRead c
 
     // AD-HOC: The spec doesn't specify when to do this, but we need to apply scroll-margin and scroll-margin to target
     //         bounding border box (https://drafts.csswg.org/cssom-view-1/#example-51af1565).
-    if (target.has<Element*>()) {
-        auto scroll_margin = target.get<Element*>()->computed_style()->scroll_margin();
+    auto const* margin_element = target.visit(
+        [](Element* element) -> Element const* { return element; },
+        [](Range*) -> Element const* { return nullptr; },
+        [](CaretScrollIntoViewTarget caret) -> Element const* { return caret.host; });
+    if (margin_element) {
+        auto scroll_margin = margin_element->computed_style()->scroll_margin();
         auto scroll_margin_top = scroll_margin.top().to_px_or_zero(CSSPixels { 0 });
         auto scroll_margin_right = scroll_margin.right().to_px_or_zero(CSSPixels { 0 });
         auto scroll_margin_bottom = scroll_margin.bottom().to_px_or_zero(CSSPixels { 0 });
@@ -4353,9 +4357,9 @@ void Element::scroll_into_view(Element::ScrollIntoViewOptions const& options, GC
         if (focus_node && is_shadow_including_inclusive_ancestor_of(*focus_node)) {
             auto position = Position::create(*focus_node, selection->focus_offset(), selection->focus_affinity());
             document().flush_scroll_anchor_adjustments();
-            auto caret = Painting::caret_at_position(read, *position, Painting::viewport_mapping(document()));
-            if (caret.found)
-                target = CaretScrollIntoViewTarget { focus_node.ptr(), caret.viewport_rect };
+            auto caret_rect = Painting::paintable_caret_rect_at_position(read, document(), *position, Painting::viewport_mapping(document()));
+            if (caret_rect.has_value())
+                target = CaretScrollIntoViewTarget { this, focus_node.ptr(), *caret_rect };
         }
     }
     scroll_a_target_into_view(read, target, behavior, block, inline_, container, promise, scroll_mode);

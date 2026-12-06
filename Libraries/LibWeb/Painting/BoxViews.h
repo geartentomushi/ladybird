@@ -98,6 +98,7 @@ WEB_API CSSPixelPoint box_type_agnostic_position(Layout::Node const&);
 WEB_API Optional<Layout::RustFFI::FfiCaretPosition> layout_caret_position(Layout::BegunRead const&, DOM::Node const&, size_t offset, TextAffinity);
 // The caret layout gives a cursor position, its viewport rect mapped through `viewport_mapping`.
 WEB_API Layout::RustFFI::FfiCaret caret_at_position(Layout::BegunRead const&, DOM::Position const&, Layout::RustFFI::FfiViewportMapping);
+WEB_API Optional<CSSPixelRect> paintable_caret_rect_at_position(Layout::BegunRead const&, DOM::Document&, DOM::Position const&, Layout::RustFFI::FfiViewportMapping);
 
 // Per-document paint facts the recording inputs carry, resolved once per recording.
 WEB_API Layout::RustFFI::FfiCaretPaint resolve_document_caret_paint(Layout::BegunRead const&, DOM::Document&);

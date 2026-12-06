@@ -20,6 +20,14 @@
         const range = selection.getRangeAt(0);
         const caret = range.getClientRects()[0];
         println(`Offscreen caret revealed: ${scrollY > 0 && caret.top >= 0 && caret.bottom <= innerHeight}`);
+        const unadjustedScroll = scrollY;
+
+        editor.blur();
+        scrollTo(0, 0);
+        editor.style.scrollMarginBottom = "120px";
+        editor.focus();
+        println(`Host scroll margin applied to caret: ${scrollY - unadjustedScroll}`);
+        editor.style.scrollMarginBottom = "";
 
         editor.blur();
         scrollTo(0, 0);
@@ -27,6 +35,22 @@
         editor.focus();
         const centered = () => Math.abs(editor.getBoundingClientRect().top + 3000 - innerHeight / 2) <= 1;
         println(`Missing selection falls back to box: ${centered()}`);
+
+        for (const [property, value] of [["visibility", "hidden"], ["opacity", "0"], ["contentEditable", "false"]]) {
+            editor.blur();
+            scrollTo(0, 0);
+            if (property === "contentEditable")
+                offscreen.contentEditable = value;
+            else
+                offscreen.style[property] = value;
+            editor.addEventListener("focus", () => selection.collapse(offscreen.firstChild, 1), { once: true });
+            editor.focus();
+            println(`Unpaintable caret (${property}) falls back to box: ${centered()}`);
+            if (property === "contentEditable")
+                offscreen.removeAttribute("contenteditable");
+            else
+                offscreen.style[property] = "";
+        }
 
         editor.hidden = true;
         plain.hidden = false;

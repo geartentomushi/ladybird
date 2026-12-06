@@ -399,6 +399,33 @@ Layout::RustFFI::FfiCaret caret_at_position(Layout::BegunRead const& read, DOM::
     return caret;
 }
 
+struct PaintableCaret {
+    Layout::RustFFI::FfiCaret caret;
+    Layout::NodeWithStyle const& style_source;
+};
+
+static Optional<PaintableCaret> paintable_caret_at_position(Layout::BegunRead const& read, DOM::Document& document, DOM::Position const& position, Layout::RustFFI::FfiViewportMapping mapping)
+{
+    auto const* text_control = as_if<HTML::FormAssociatedTextControlElement>(document.focused_area().ptr());
+    if (!(text_control && text_control->text_control_to_html_element().is_mutable()) && !position.node()->is_editable_or_editing_host())
+        return {};
+    auto caret = caret_at_position(read, position, mapping);
+    if (!caret.found)
+        return {};
+    auto const* style_source = static_cast<Layout::NodeWithStyle const*>(document.layout_node_arena().node_if_live(read, caret.style_source));
+    if (!style_source || !layout_node_is_visible(*style_source))
+        return {};
+    return PaintableCaret { caret, *style_source };
+}
+
+Optional<CSSPixelRect> paintable_caret_rect_at_position(Layout::BegunRead const& read, DOM::Document& document, DOM::Position const& position, Layout::RustFFI::FfiViewportMapping mapping)
+{
+    auto result = paintable_caret_at_position(read, document, position, mapping);
+    if (result.has_value())
+        return result->caret.viewport_rect;
+    return {};
+}
+
 Layout::RustFFI::FfiCaretPaint resolve_document_caret_paint(Layout::BegunRead const& read, DOM::Document& document)
 {
     Layout::RustFFI::FfiCaretPaint caret_paint {};
@@ -410,27 +437,15 @@ Layout::RustFFI::FfiCaretPaint resolve_document_caret_paint(Layout::BegunRead co
     auto cursor_position = document.cursor_position();
     if (!cursor_position)
         return caret_paint;
-    // The caret paints only while the cursor node is editable (or a mutable text control has focus), and the recorder
-    // paints it only while the window has focus.
-    bool cursor_is_editable = false;
-    if (auto const* text_control = as_if<HTML::FormAssociatedTextControlElement>(document.focused_area().ptr()); text_control && text_control->text_control_to_html_element().is_mutable())
-        cursor_is_editable = true;
-    else
-        cursor_is_editable = cursor_position->node()->is_editable_or_editing_host();
-    if (!cursor_is_editable)
+    auto result = paintable_caret_at_position(read, document, *cursor_position, {});
+    if (!result.has_value())
         return caret_paint;
-
-    auto caret = caret_at_position(read, *cursor_position, {});
-    if (!caret.found)
-        return caret_paint;
-    auto const* style_source = static_cast<Layout::NodeWithStyle const*>(document.layout_node_arena().node_if_live(read, caret.style_source));
-    if (!style_source || !layout_node_is_visible(*style_source))
-        return caret_paint;
+    auto const& caret = result->caret;
     caret_paint.kind = caret.paint;
     caret_paint.block = caret.block;
     caret_paint.owner = caret.owner;
     caret_paint.rect = caret.rect;
-    caret_paint.color = style_source->caret_color();
+    caret_paint.color = result->style_source.caret_color();
     caret_paint.blink_cycle_start_time_ns = document.cursor_blink_cycle_start_time_ns();
     caret_paint.should_blink = !HTML::Window::in_test_mode();
     return caret_paint;
