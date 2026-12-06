@@ -23,13 +23,17 @@
         internals.recordDisplayListForTesting(false, true, true);
 
         box.style.resize = "none";
-        const removed = !record().includes("#box/overlay");
+        const removal = record();
 
         box.style.resize = "both";
-        const trace = record();
-        const restored = /#box\/overlay RECORD$/m.test(trace);
+        const restoration = record();
+        const copiesBackground = trace => /^\s*@viewport\/background COPY$/m.test(trace);
+        const reused = copiesBackground(removal) && copiesBackground(restoration);
+        const removed = !removal.includes("#box/overlay");
+        const restored = /#box\/overlay RECORD$/m.test(restoration);
+        println("Both recordings reuse unchanged paint data: " + reused);
         println("Retained recording drops the overlay: " + removed);
         println("Retained recording redraws the grip: " + restored);
-        if (!restored) println(trace);
+        if (!reused || !removed || !restored) println(removal + restoration);
     });
 </script>
