@@ -116,6 +116,28 @@ impl<'a> Mark<'a> {
     }
 }
 
+fn first_mark_grapheme(text: &[u16]) -> Option<&[u16]> {
+    let prefix = &text[..text.len().min(MAX_MARK_CODE_UNITS + 2)];
+    let end = super::text_chunker::GraphemeSegmenter::new(prefix).next_boundary(0, false)?;
+    (0 < end && end <= MAX_MARK_CODE_UNITS).then(|| &text[..end])
+}
+
+#[cfg(test)]
+mod string_mark_tests {
+    use super::{MAX_MARK_CODE_UNITS, first_mark_grapheme};
+
+    #[test]
+    fn string_mark_limits_the_first_grapheme_without_truncating_it() {
+        let mut text = vec![u16::from(b'a')];
+        text.resize(MAX_MARK_CODE_UNITS, 0x0301);
+        assert_eq!(first_mark_grapheme(&text), Some(text.as_slice()));
+        text.push(0x0301);
+        assert_eq!(first_mark_grapheme(&text), None);
+        text.insert(1, u16::from(b'b'));
+        assert_eq!(first_mark_grapheme(&text), Some(&text[..1]));
+    }
+}
+
 pub(crate) struct Metrics {
     pub ascent: CssPixels,
     pub descent: CssPixels,
