@@ -2892,6 +2892,7 @@ impl<'pass> SvgFormattingContext<'pass> {
                             cell.x = pen;
                             cell.width = advance;
                             cell.advance = advance;
+                            cell.is_rtl = false;
                             cluster = Some((*cell, placement));
                             placements[index] = placement;
                             pen += advance + text_length_spacing;
