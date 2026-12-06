@@ -1510,8 +1510,8 @@ impl<'pass> InlineContentPreparer<'pass> {
                         white_space_collapse::COLLAPSE | white_space_collapse::PRESERVE_BREAKS
                     )
                 {
-                    while let Some(trimmed) = text.strip_suffix(&[u16::from(b' ')]) {
-                        text = trimmed;
+                    while text.last().is_some_and(|&unit| line_box_fragment::is_ascii_space(unit)) {
+                        text = &text[..text.len() - 1];
                     }
                 }
                 if !text.is_empty() {
