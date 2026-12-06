@@ -4,5 +4,11 @@ leading-second: 60,50 20x50 | 80,0 20x100
 trailing: 0,0 20x100 | 20,0 20x100 | 40,0 20x100 | 60,0 20x10
 trailing-first: 0,0 20x100 | 20,0 20x10
 trailing-second: 40,20 20x80 | 60,0 20x10
+padding-auto: 0,0 20x100 | 20,0 20x100 | 40,0 20x60
+padding-auto-item: 20,0 20x100 | 40,0 20x60
+padding-auto-following: 40,60 20x5
+padding-fixed: 0,0 20x100 | 20,0 20x100 | 40,0 20x50
+padding-fixed-item: 20,0 20x100 | 40,0 20x60
+padding-fixed-following: 40,50 20x5
 leading-second margin-top: 150px
 trailing-first margin-bottom: 110px

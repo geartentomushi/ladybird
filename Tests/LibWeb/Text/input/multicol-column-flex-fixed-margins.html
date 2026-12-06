@@ -18,6 +18,20 @@
         <div id="trailing-second" style="height: 90px"></div>
     </div>
 </div>
+<div class="columns">
+    <div id="padding-auto" class="flex">
+        <div style="height: 80px"></div>
+        <div id="padding-auto-item" style="margin-top: 10px; height: 120px; padding-block: 20px"></div>
+    </div>
+    <div id="padding-auto-following" style="height: 5px"></div>
+</div>
+<div class="columns">
+    <div id="padding-fixed" class="flex" style="height: 250px">
+        <div style="height: 80px"></div>
+        <div id="padding-fixed-item" style="margin-top: 10px; height: 120px; padding-block: 20px"></div>
+    </div>
+    <div id="padding-fixed-following" style="height: 5px"></div>
+</div>
 <script>
     test(() => {
         for (const box of document.querySelectorAll(".columns [id]")) {
