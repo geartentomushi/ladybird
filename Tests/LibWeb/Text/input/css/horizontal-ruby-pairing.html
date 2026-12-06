@@ -20,11 +20,13 @@
     </rtc>
     <rtc style="ruby-position: over"><rt>aaaaaa</rt><rt>b</rt></rtc>
 </ruby></div>
+<div><ruby dir="ltr"><rb>AAAA</rb><rb>BB</rb><rtc id="rtl-level" dir="rtl"><rt>a</rt><rt>bbbbbbbb</rt></rtc></ruby></div>
+<div><ruby dir="rtl"><rb>AAAA</rb><rb>BB</rb><rtc id="ltr-level" dir="ltr"><rt>a</rt><rt>bbbbbbbb</rt></rtc></ruby></div>
 <script>
     test(() => {
         const center = rect => (rect.left + rect.right) / 2;
         for (const ruby of document.querySelectorAll("ruby")) {
-            if (ruby.id === "explicit")
+            if (ruby.querySelector("rtc"))
                 continue;
             const bases = Array.from(ruby.querySelectorAll("rb"), node => node.getBoundingClientRect());
             const readings = Array.from(ruby.querySelectorAll("rt"), node => node.getBoundingClientRect());
@@ -43,6 +45,13 @@
                 Math.abs(center(base) - center(readings[index])) < 1)}`);
             println(`The container selects the side: ${readings.every((reading, index) =>
                 level.style.rubyPosition === "over" ? reading.bottom <= bases[index].top : reading.top >= bases[index].bottom)}`);
+        }
+        for (const id of ["rtl-level", "ltr-level"]) {
+            const level = document.getElementById(id);
+            const bases = [...level.parentElement.querySelectorAll("rb")];
+            const readings = [...level.querySelectorAll("rt")];
+            println(`Opposite direction preserves pairing: ${bases.every((base, index) =>
+                Math.abs(center(base.getBoundingClientRect()) - center(readings[index].getBoundingClientRect())) < 1)}`);
         }
     });
 </script>

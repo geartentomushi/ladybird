@@ -11,3 +11,5 @@ The container selects the side: true
 The explicit readings share a level: true
 The explicit readings pair with bases: true
 The container selects the side: true
+Opposite direction preserves pairing: true
+Opposite direction preserves pairing: true

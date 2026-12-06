@@ -101,7 +101,7 @@ fn lay_out_annotation_level(run: &FormattingContextRun<'_>, input: AlgorithmInpu
     );
     let definite_basis = run.percentage_block_insets_of_root_children_have_definite_basis(&root_cells);
     let widths = input.body_input.sizing.ruby_annotation_column_widths.as_deref();
-    let rtl = StyleValues::for_node(&run.pass, run.box_).direction() == direction::RTL;
+    let rtl = StyleValues::for_node(&run.pass, run.pass.parent(run.box_)).direction() == direction::RTL;
     let mut children = Vec::new();
     let (mut ascent, mut descent, mut total) = (CssPixels::default(), CssPixels::default(), CssPixels::default());
     for (index, child) in run.pass.children(run.box_).enumerate() {
