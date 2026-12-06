@@ -5,6 +5,8 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
+#include <AK/Math.h>
+#include <LibGfx/AffineTransform.h>
 #include <LibWeb/Bindings/DOMPointReadOnly.h>
 #include <LibWeb/DOM/Document.h>
 #include <LibWeb/Geometry/DOMPoint.h>
@@ -17,6 +19,15 @@
 #include <LibWeb/WebIDL/DOMException.h>
 
 namespace Web::SVG {
+
+static Gfx::AffineTransform glyph_cell_rotation(Layout::RustFFI::FfiSvgTextCharacterCell const& cell, float direction)
+{
+    Gfx::AffineTransform transform;
+    transform.translate(cell.x, cell.baseline_y);
+    transform.rotate_radians(AK::to_radians(direction * cell.paint_rotation));
+    transform.translate(-cell.x, -cell.baseline_y);
+    return transform;
+}
 
 SVGTextContentElement::SVGTextContentElement(DOM::RustMadePrefix prefix)
     : SVGGraphicsElement(prefix)
@@ -203,6 +214,8 @@ WebIDL::ExceptionOr<GC::Ref<Geometry::DOMRect>> SVGTextContentElement::get_exten
     // FIXME: The glyph cells of text on a path are measured before the glyphs are laid along the path, so they are
     //        neither moved onto it nor rotated along it.
     Gfx::FloatRect rect { cluster.x, cluster.y, cluster.width, cluster.height };
+    if (cluster.paint_rotation != 0)
+        rect = glyph_cell_rotation(cluster, 1).map(rect);
 
     // 5. Return a newly created DOMRect object representing the rectangle rect.
     return Geometry::DOMRect::create(rect);
@@ -288,7 +301,10 @@ WebIDL::Long SVGTextContentElement::get_char_num_at_position(Bindings::DOMPointI
         if (!cell.starts_typographic_character)
             continue;
         Gfx::FloatRect glyph_cell { cell.x, cell.y, cell.width, cell.height };
-        if (glyph_cell.contains(static_cast<float>(point.x), static_cast<float>(point.y)))
+        Gfx::FloatPoint position { static_cast<float>(point.x), static_cast<float>(point.y) };
+        if (cell.paint_rotation != 0)
+            position = glyph_cell_rotation(cell, -1).map(position);
+        if (glyph_cell.contains(position))
             result = static_cast<WebIDL::Long>(charnum);
     }
 

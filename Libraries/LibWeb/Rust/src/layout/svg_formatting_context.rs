@@ -42,9 +42,48 @@ pub struct FfiSvgTextCharacterCell {
     pub alignment_point_y: f32,
     /// The rotation in degrees of the typographic character this cell belongs to.
     pub rotation: f32,
+    pub paint_rotation: f32,
+    pub baseline_y: f32,
     /// Whether this code unit is the first, in document order, of the typographic character whose
     /// cell this is. A later code unit of the same character carries the same cell, unmarked.
     pub starts_typographic_character: bool,
+}
+
+impl FfiSvgTextCharacterCell {
+    fn paint_transform(&self) -> libgfx_rust::AffineTransform {
+        libgfx_rust::path::GlyphRotation {
+            degrees: self.paint_rotation,
+            offset: FloatPoint::default(),
+        }
+        .around(self.x, self.baseline_y, 1.0)
+    }
+
+    pub(crate) fn paint_quad(&self) -> [FloatPoint; 4] {
+        let (x, y) = (self.x, self.y);
+        let (right, bottom) = (x + self.width, y + self.height);
+        let quad = [
+            FloatPoint { x, y },
+            FloatPoint { x: right, y },
+            FloatPoint { x: right, y: bottom },
+            FloatPoint { x, y: bottom },
+        ];
+        if self.paint_rotation == 0.0 {
+            return quad;
+        }
+        let transform = self.paint_transform();
+        quad.map(|point| transform.map_point(point))
+    }
+
+    fn rect(&self) -> FloatRect {
+        FloatRect::new(self.x, self.y, self.width, self.height)
+    }
+
+    fn paint_bounds(&self) -> FloatRect {
+        if self.paint_rotation == 0.0 {
+            return self.rect();
+        }
+        self.paint_transform().map_rect(self.rect())
+    }
 }
 
 /// Appends the cell of each character the edits map the given cells back to: Where an edit turned characters into
@@ -189,6 +228,8 @@ fn append_svg_text_character_cells(
             height,
             alignment_point_y: 0.0,
             rotation: 0.0,
+            paint_rotation: 0.0,
+            baseline_y: 0.0,
             starts_typographic_character: false,
         },
     );
@@ -217,6 +258,8 @@ fn append_svg_text_character_cells(
             height,
             alignment_point_y: 0.0,
             rotation: 0.0,
+            paint_rotation: 0.0,
+            baseline_y: 0.0,
             starts_typographic_character: true,
         };
         let cluster = &mut cells[start + cluster_start..][..code_units];
@@ -2032,9 +2075,13 @@ impl<'pass> SvgFormattingContext<'pass> {
                     transformed.extend_from_slice(&positions[cursor..cursor + unchanged]);
                     cursor += unchanged;
                     if edit.rendered_length_in_code_units != 0 {
-                        transformed.push(positions.get(cursor).copied().unwrap_or_default());
+                        let position = positions.get(cursor).copied().unwrap_or_default();
+                        transformed.push(position);
                         transformed.extend(std::iter::repeat_n(
-                            SvgTextPosition::default(),
+                            SvgTextPosition {
+                                rotation: position.rotation,
+                                ..SvgTextPosition::default()
+                            },
                             edit.rendered_length_in_code_units - 1,
                         ));
                     }
@@ -2235,9 +2282,11 @@ impl<'pass> SvgFormattingContext<'pass> {
         let mut shift = FfiFloatPoint::default();
         let mut shifts = Vec::with_capacity(shaped.character_cells.len());
         shaped.glyph_cells = SvgCssPixelRect::default();
+        let mut angle = 0.0;
         for (index, cell) in shaped.character_cells.iter_mut().enumerate() {
             if cell.starts_typographic_character {
                 let position = positions[index];
+                angle = position.rotation.unwrap_or(0.0);
                 self.current_text_position = FfiFloatPoint {
                     x: cell.x + shift.x,
                     y: origin.y + shift.y,
@@ -2275,6 +2324,7 @@ impl<'pass> SvgFormattingContext<'pass> {
             cell.x += shift.x;
             cell.y += shift.y;
             cell.alignment_point_y = origin.y + shift.y;
+            cell.paint_rotation = angle;
             shaped.glyph_cells.unite(float_rect_to_css_pixels(FloatRect::new(
                 cell.x,
                 cell.y,
@@ -2418,6 +2468,7 @@ impl<'pass> SvgFormattingContext<'pass> {
         text: &[u16],
         baseline_start: FfiFloatPoint,
         text_length_spacing: f32,
+        positions: &[SvgTextPosition],
     ) -> ShapedSvgText {
         let mut shaped_text = ShapedSvgText {
             runs: Vec::new(),
@@ -2430,6 +2481,7 @@ impl<'pass> SvgFormattingContext<'pass> {
         let letter_spacing = style.letter_spacing().to_double() as f32 + text_length_spacing;
         let word_spacing = style.word_spacing().to_double() as f32;
         Self::for_each_svg_font_run(style, text, |font, run_text| {
+            let run_offset = shaped_text.character_cells.len();
             let run_start_x = baseline_start.x + shaped_text.advance;
             let shaped = libgfx_rust::text_layout::shape_text(
                 font,
@@ -2469,9 +2521,26 @@ impl<'pass> SvgFormattingContext<'pass> {
             if baseline_start.y != 0.0 {
                 glyphs.shift_baseline(baseline_start.y);
             }
+            let mut rotations = Vec::new();
+            if positions[run_offset..][..run_text.len()]
+                .iter()
+                .any(|position| position.rotation.is_some_and(|angle| angle != 0.0))
+            {
+                rotations.extend(glyphs.placed().map(|glyph| {
+                    let index = run_offset + glyph.cluster_start as usize;
+                    libgfx_rust::path::GlyphRotation {
+                        degrees: positions[index].rotation.unwrap_or(0.0),
+                        offset: FloatPoint {
+                            x: glyph.x - shaped_text.character_cells[index].x,
+                            y: glyph.y - cell_top,
+                        },
+                    }
+                }));
+            }
             shaped_text.runs.push(libgfx_rust::path::GlyphRun {
                 font: font.clone(),
                 glyphs,
+                rotations,
             });
         });
         shaped_text
@@ -2493,7 +2562,7 @@ impl<'pass> SvgFormattingContext<'pass> {
             spacing
         };
         let style = self.style(self.parent(node));
-        let mut shaped = self.shape_svg_text(style, text, baseline_start, spacing);
+        let mut shaped = self.shape_svg_text(style, text, baseline_start, spacing, &positions);
         let writing_mode = style.writing_mode();
         let mut rotation = 0.0;
         for (index, cell) in shaped.character_cells.iter_mut().enumerate() {
@@ -2689,7 +2758,18 @@ impl<'pass> SvgFormattingContext<'pass> {
                     text_offset.x = first.x;
                     text_offset.y = first.alignment_point_y + dominant_baseline_offset;
                 }
-                if glyph_scale != 1.0 {
+                let positions = self.svg_text_run_positions(child);
+                for cell in &mut shaped.character_cells {
+                    cell.x *= glyph_scale;
+                    cell.width *= glyph_scale;
+                }
+                if shaped.character_cells.iter().any(|cell| cell.paint_rotation != 0.0) {
+                    shaped.glyph_cells = SvgCssPixelRect::default();
+                    for cell in &mut shaped.character_cells {
+                        cell.baseline_y = cell.alignment_point_y + dominant_baseline_offset;
+                        shaped.glyph_cells.unite(float_rect_to_css_pixels(cell.paint_bounds()));
+                    }
+                } else if glyph_scale != 1.0 {
                     let glyph_cells = shaped.glyph_cells.to_float_rect();
                     shaped.glyph_cells = float_rect_to_css_pixels(FloatRect::new(
                         glyph_cells.x * glyph_scale,
@@ -2697,21 +2777,13 @@ impl<'pass> SvgFormattingContext<'pass> {
                         glyph_cells.width * glyph_scale,
                         glyph_cells.height,
                     ));
-                    for cell in &mut shaped.character_cells {
-                        cell.x *= glyph_scale;
-                        cell.width *= glyph_scale;
-                    }
                 }
 
                 // NB: Decoration spans follow character cells so gaps, overlaps, and baseline changes stay separate.
                 let mut run_spans: Vec<SvgTextRunSpan> = if text.is_empty() {
                     Vec::new()
                 } else if self.svg_text_length_adjustment_for(text_box).spacing() != 0.0
-                    || self
-                        .svg_text_run_positions(child)
-                        .iter()
-                        .skip(1)
-                        .any(|position| position.is_specified())
+                    || positions.iter().skip(1).any(|position| position.is_specified())
                 {
                     shaped
                         .character_cells
@@ -2774,15 +2846,25 @@ impl<'pass> SvgFormattingContext<'pass> {
                     let glyphs = run
                         .glyphs
                         .placed()
-                        .filter(|placed| placed.glyph.should_paint())
-                        .map(|placed| {
+                        .enumerate()
+                        .filter(|(_, placed)| placed.glyph.should_paint())
+                        .map(|(index, placed)| {
                             let x = placed.x * glyph_scale;
                             let cell = FloatRect::new(x, placed.y, placed.glyph.advance, facts.ascent + facts.descent);
-                            bounds = Some(united_even_if_empty(bounds, cell));
+                            let rotation = run
+                                .rotations
+                                .get(index)
+                                .filter(|rotation| rotation.degrees != 0.0)
+                                .map(|rotation| rotation.around(x, placed.y + facts.ascent, glyph_scale));
+                            bounds = Some(united_even_if_empty(
+                                bounds,
+                                rotation.map_or(cell, |rotation| rotation.map_rect(cell)),
+                            ));
                             fragment_tree::SvgColorGlyph {
                                 x,
                                 y: placed.y,
                                 glyph_id: u32::from(placed.glyph.glyph_id),
+                                rotation: rotation.map(|rotation| (rotation, cell)),
                             }
                         })
                         .collect();
@@ -2911,7 +2993,11 @@ impl<'pass> SvgFormattingContext<'pass> {
             let mut color_glyph_runs = Vec::new();
             let path = match part {
                 SvgTextPaintPart::Glyphs(runs) => {
-                    let path = libgfx_rust::path::Path::from_glyph_runs(&runs);
+                    let path = if runs.iter().all(|run| run.rotations.is_empty()) {
+                        scale_glyphs(libgfx_rust::path::Path::from_glyph_runs(&runs))
+                    } else {
+                        libgfx_rust::path::Path::from_scaled_glyph_runs(&runs, glyph_scale)
+                    };
                     if paints_as_one_path {
                         glyph_outlines = path;
                         break;
@@ -2927,15 +3013,15 @@ impl<'pass> SvgFormattingContext<'pass> {
                     color_glyph_runs = runs;
                     libgfx_rust::path::Path::new()
                 }
-                SvgTextPaintPart::DecorationLines(lines) => lines,
+                SvgTextPaintPart::DecorationLines(lines) => scale_glyphs(lines),
             };
             segments.push(fragment_tree::SvgTextSegment {
                 after_child,
-                path: scale_glyphs(path),
+                path,
                 color_glyph_runs,
             });
         }
-        contents.path = scale_glyphs(glyph_outlines);
+        contents.path = glyph_outlines;
         // NB: The cells of the color glyphs are where 'textLength' moves the glyphs to already.
         contents.path.append_path(&color_glyph_cells);
         if !paints_as_one_path {

@@ -20,6 +20,9 @@
     <text><textPath href="#path"><tspan id="on-path">XX</tspan></textPath></text>
 </svg>
 <p><a id="html-link" href="#target">HTML link</a></p>
+<svg id="rotated-svg" width="300" height="120" style="font: 40px Ahem">
+    <text id="rotated" x="60" y="50" rotate="90">X</text>
+</svg>
 <script>
     asyncTest(async done => {
         await document.fonts.ready;
@@ -50,6 +53,14 @@
         const htmlLink = getComputedStyle(document.getElementById("html-link"));
         println(`SVG link: text-decoration-line ${svgLink.textDecorationLine}, cursor ${svgLink.cursor}`);
         println(`HTML link: text-decoration-line ${htmlLink.textDecorationLine}, cursor ${htmlLink.cursor}`);
+
+        const rotated = document.getElementById("rotated");
+        const rotatedBox = document.getElementById("rotated-svg").getBoundingClientRect();
+        const extent = rotated.getExtentOfChar(0);
+        println(`rotated cell is below the baseline: ${Math.abs(extent.y - 50) < 0.01 && Math.abs(extent.bottom - 90) < 0.01}`);
+        println(`click below the rotated baseline: ${hit(rotatedBox.left + 65, rotatedBox.top + 60)}`);
+        println(`character at rotated point: ${rotated.getCharNumAtPosition({ x: 65, y: 60 })}`);
+        println(`character at old point: ${rotated.getCharNumAtPosition({ x: 65, y: 40 })}`);
         done();
     });
 </script>

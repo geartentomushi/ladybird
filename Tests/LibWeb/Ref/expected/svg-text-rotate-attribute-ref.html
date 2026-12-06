@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<style>
+    @font-face {
+        font-family: Ahem;
+        src: url("../data/fonts/Ahem.ttf");
+    }
+    @font-face {
+        font-family: ColorEmojiFont;
+        src: url("../data/fonts/NotoColorEmoji-Regular_subset.ttf");
+    }
+    svg { font: 20px Ahem; }
+    @font-face {
+        font-family: Arabic;
+        src: url("wpt-import/fonts/noto/NotoNaskhArabic-regular.woff2");
+    }
+</style>
+<svg width="250" height="230">
+    <text x="40" y="45">A</text>
+    <text x="60" y="45" transform="rotate(90 60 45)">B</text>
+    <text x="80" y="45" transform="rotate(-90 80 45)">C</text>
+    <text x="100" y="45" transform="rotate(-90 100 45)">D</text>
+    <text x="40" y="110" transform="rotate(90 40 110)">A</text>
+    <text x="60" y="110" transform="rotate(-90 60 110)">B</text>
+    <text x="80" y="110">C</text>
+    <text x="100" y="110" transform="rotate(90 100 110)">D</text>
+    <text x="40" y="170" transform="rotate(90 40 170)">A</text>
+    <text x="40" y="190" transform="rotate(180 40 190)">B</text>
+    <text x="145" y="45" textLength="40" lengthAdjust="spacingAndGlyphs" transform="rotate(90 145 45)">X</text>
+    <text x="145" y="125" style="font: 28px ColorEmojiFont" transform="rotate(90 145 125)">&#x1fae8;</text>
+    <text x="145" y="194" transform="rotate(90 145 194)">S</text>
+    <text x="165" y="194" transform="rotate(90 165 194)">S</text>
+    <text x="220" y="194" style="font: 32px Arabic" transform="rotate(90 220 194)">لَ</text>
+    <mask id="emoji-mask" maskUnits="userSpaceOnUse" x="180" y="100" width="70" height="78" style="mask-type: alpha">
+        <g style="clip-path: path('M 0 0 H 32 V 100 H 0 Z')">
+            <text x="192" y="134" style="font: 28px ColorEmojiFont" transform="rotate(90 192 134)">&#x1fae8;</text>
+            <text x="223" y="134" style="font: 28px ColorEmojiFont" transform="rotate(-90 223 134)">&#x1fae8;</text>
+        </g>
+    </mask>
+    <rect x="180" y="100" width="70" height="78" fill="royalblue" mask="url(#emoji-mask)"/>
+</svg>

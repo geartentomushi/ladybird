@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<link rel="match" href="../expected/svg-text-rotate-attribute-ref.html">
+<meta name="fuzzy" content="maxDifference=0-8;totalPixels=0-34">
+<style>
+    @font-face {
+        font-family: Ahem;
+        src: url("../data/fonts/Ahem.ttf");
+    }
+    @font-face {
+        font-family: ColorEmojiFont;
+        src: url("../data/fonts/NotoColorEmoji-Regular_subset.ttf");
+    }
+    svg { font: 20px Ahem; }
+    @font-face {
+        font-family: Arabic;
+        src: url("wpt-import/fonts/noto/NotoNaskhArabic-regular.woff2");
+    }
+</style>
+<svg width="250" height="230">
+    <text x="40" y="45" rotate="0 90 -90">ABCD</text>
+    <text x="40" y="110" rotate="90">A<tspan rotate="-90 0">BC</tspan>D</text>
+    <path id="line" d="M 40 160 V 230"/>
+    <text rotate="0 90"><textPath href="#line" startOffset="10">AB</textPath></text>
+    <text x="145" y="45" textLength="40" lengthAdjust="spacingAndGlyphs" rotate="90">X</text>
+    <text x="145" y="125" style="font: 28px ColorEmojiFont" rotate="90">&#x1fae8;</text>
+    <text x="145" y="194" style="text-transform: uppercase" rotate="90">ß</text>
+    <text x="220" y="194" style="font: 32px Arabic" rotate="90">لَ</text>
+    <mask id="emoji-mask" maskUnits="userSpaceOnUse" x="180" y="100" width="70" height="78" style="mask-type: alpha">
+        <g style="clip-path: path('M 0 0 H 32 V 100 H 0 Z')">
+            <text x="192 223" y="134" style="font: 28px ColorEmojiFont" rotate="90 -90">&#x1fae8;&#x1fae8;</text>
+        </g>
+    </mask>
+    <rect x="180" y="100" width="70" height="78" fill="royalblue" mask="url(#emoji-mask)"/>
+</svg>

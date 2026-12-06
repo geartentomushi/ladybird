@@ -9,3 +9,7 @@ on a glyph of a tspan on a path: tspan
 where the tspan would be off the path: svg
 SVG link: text-decoration-line none, cursor pointer
 HTML link: text-decoration-line underline, cursor pointer
+rotated cell is below the baseline: true
+click below the rotated baseline: text
+character at rotated point: 0
+character at old point: -1

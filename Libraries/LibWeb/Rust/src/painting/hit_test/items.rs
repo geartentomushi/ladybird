@@ -22,7 +22,7 @@ use crate::painting::paintable_geometry;
 use crate::painting::record::PaintPhase;
 use crate::painting::style_queries;
 use crate::painting::text_fragment;
-use libgfx_rust::{FloatPoint, WindingRule};
+use libgfx_rust::WindingRule;
 
 /// A fragment of a row's inline content, read through whatever holds the row's committed side
 /// data.
@@ -549,12 +549,11 @@ impl<'a, R: PaintRead, S: HitTestItemSink> HitTestItems<'a, R, S> {
             if cell.width <= 0.0 || cell.height <= 0.0 {
                 continue;
             }
-            let (left, top) = (cell.x, cell.y);
-            let (right, bottom) = (cell.x + cell.width, cell.y + cell.height);
-            path.move_to(FloatPoint { x: left, y: top });
-            path.line_to(FloatPoint { x: right, y: top });
-            path.line_to(FloatPoint { x: right, y: bottom });
-            path.line_to(FloatPoint { x: left, y: bottom });
+            let [first, rest @ ..] = cell.paint_quad();
+            path.move_to(first);
+            for point in rest {
+                path.line_to(point);
+            }
             path.close();
         }
         (!path.is_empty()).then_some(path)
