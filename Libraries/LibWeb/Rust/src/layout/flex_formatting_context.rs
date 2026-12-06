@@ -4575,11 +4575,24 @@ impl<'pass> FlexFormattingContext<'pass> {
         }
 
         let Some(available) = fragmentainer.block_size else {
+            if self.flex_lines.len() > 1
+                || self
+                    .flex_items
+                    .iter()
+                    .any(|item| self.row_flex_item_can_break_inside(item.box_))
+            {
+                fragmentainer.outcome_mut().has_breakable_row_flex_items = true;
+            }
             return false;
         };
 
+        let block_start_line = if self.used_flex_wrap() == flex_wrap::WRAP_REVERSE {
+            self.flex_lines.last()
+        } else {
+            self.flex_lines.first()
+        };
         if incoming_pending.is_none()
-            && let Some(first_line) = self.flex_lines.first()
+            && let Some(first_line) = block_start_line
         {
             let first_line_has_unbreakable_overflow = first_line.items.iter().any(|item_index| {
                 let node = self.flex_items[item_index].box_;
