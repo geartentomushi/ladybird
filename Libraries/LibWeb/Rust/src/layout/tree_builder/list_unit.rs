@@ -200,7 +200,12 @@ fn list_may_change_in_part(host: &TreeBuilderHost<'_>, root: LayoutNode, element
     ) || (root_data.kind.get() == NodeKind::InlineNode && !children_are_inline)
         || node_facts::has_flag(root_data, NodeFlag::UsesButtonLayout)
         || is_tabular_container(host, root)
-        || node_facts::node_style_view(root_data).is_some_and(|style| style.display().is_ruby_inside())
+        || node_facts::node_style_view(root_data).is_some_and(|style| {
+            let display = style.display();
+            display.is_ruby_inside()
+                || display.is_internal_ruby()
+                    && display.internal == crate::css::css_enums::display_internal::RUBY_TEXT_CONTAINER
+        })
     {
         return false;
     }
@@ -907,7 +912,12 @@ fn reconcile(
     // like it.
     let mut taken_over: HashMap<NodeSlotId, NodeSlotId> = HashMap::default();
     let mut taken: HashSet<NodeSlotId> = HashSet::default();
-    let ruby_list = node_facts::node_style_view(host.data(root)).is_some_and(|style| style.display().is_ruby_inside());
+    let ruby_list = node_facts::node_style_view(host.data(root)).is_some_and(|style| {
+        let display = style.display();
+        display.is_ruby_inside()
+            || display.is_internal_ruby()
+                && display.internal == crate::css::css_enums::display_internal::RUBY_TEXT_CONTAINER
+    });
     {
         let arena = host.arena();
         let old_wrappers: HashSet<NodeSlotId> = old_rows

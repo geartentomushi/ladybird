@@ -417,7 +417,7 @@ impl From<Option<CssPixels>> for PackedOptionalCssPixels {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct RootSizingDirectives {
     // Input-only: a fieldset's content wrapper fills the fieldset's definite content block size.
     pub(crate) forced_content_block_size: PackedOptionalCssPixels,
@@ -440,6 +440,7 @@ pub(crate) struct RootSizingDirectives {
     // cover.
     pub(crate) math_stretch_size_constraint: Option<MathStretchSizeConstraint>,
     pub(crate) ruby_justification_inline_size: PackedOptionalCssPixels,
+    pub(crate) ruby_annotation_column_widths: Option<std::sync::Arc<[CssPixels]>>,
 }
 
 /// The content block size the root of an item's run takes once its contents are laid out.

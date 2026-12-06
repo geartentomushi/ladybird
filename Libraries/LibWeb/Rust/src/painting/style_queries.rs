@@ -516,7 +516,7 @@ pub(crate) fn is_transformable(arena: &impl PaintRead, node: NodeSlotId) -> bool
             return false;
         };
         let display = style.display();
-        if display.is_table_column() || display.is_table_column_group() {
+        if display.is_internal_ruby() || display.is_table_column() || display.is_table_column_group() {
             return false;
         }
         if display.is_inline_outside() && !row.is_atomic_inline() {

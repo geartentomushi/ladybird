@@ -270,17 +270,51 @@ impl PlanTree {
         }
     }
 
+    pub(crate) fn ruby_internal_display(&self, node: NodeSlotId) -> Option<u8> {
+        (!node.is_invalid())
+            .then(|| self.style_of(node))
+            .flatten()
+            .filter(|style| style.display().is_internal_ruby())
+            .map(|style| style.display().internal)
+    }
+
+    pub(crate) fn wrap_ruby_annotation_units(&mut self, level: NodeSlotId, engine: &RetainedState) {
+        let mut child = self.node(level).first_child();
+        let mut ranges = Vec::new();
+        let mut start = child;
+        let mut has_explicit = false;
+        let mut in_implicit_unit = false;
+        while !child.is_invalid() {
+            let explicit = self.ruby_internal_display(child) == Some(display_internal::RUBY_TEXT);
+            let whitespace = self
+                .style_node(child)
+                .is_some_and(|node| engine.text_is_ascii_whitespace(node));
+            if explicit || (!in_implicit_unit && !whitespace) {
+                if has_explicit || in_implicit_unit {
+                    ranges.push((start, child));
+                    start = child;
+                }
+                has_explicit |= explicit;
+                in_implicit_unit = !explicit;
+            }
+            child = self.node(child).next_sibling();
+        }
+        if !has_explicit {
+            return;
+        }
+        ranges.push((start, NodeSlotId::INVALID));
+        self.pre_order_positions_out_of_order = true;
+        for (start, end) in ranges {
+            let wrapper = self.ruby_wrapper(level, start, FfiDisplay::block(), AnonymousStyleKind::RubyAnnotation);
+            self.wrap_ruby_range(wrapper, start, end);
+        }
+        self.set_flag(level, NodeFlag::ChildrenAreInline, false);
+    }
+
     pub(crate) fn wrap_ruby_columns(&mut self, ruby: NodeSlotId, engine: &RetainedState) {
-        let internal_display = |tree: &Self, child: NodeSlotId| {
-            (!child.is_invalid())
-                .then(|| tree.style_of(child))
-                .flatten()
-                .filter(|style| style.display().is_internal_ruby())
-                .map(|style| style.display().internal)
-        };
         let is_annotation = |tree: &Self, child: NodeSlotId| {
             matches!(
-                internal_display(tree, child),
+                tree.ruby_internal_display(child),
                 Some(display_internal::RUBY_TEXT | display_internal::RUBY_TEXT_CONTAINER)
             )
         };
@@ -319,7 +353,7 @@ impl PlanTree {
             let mut base = first_base;
             let mut in_implicit_base = false;
             while base != child {
-                if internal_display(self, base) == Some(display_internal::RUBY_BASE) {
+                if self.ruby_internal_display(base) == Some(display_internal::RUBY_BASE) {
                     bases.push(base);
                     in_implicit_base = false;
                 } else if !in_implicit_base && !is_whitespace(self, base) {
@@ -332,7 +366,7 @@ impl PlanTree {
             self.pre_order_positions_out_of_order = true;
             if annotations
                 .iter()
-                .all(|&(annotation, _)| internal_display(self, annotation) == Some(display_internal::RUBY_TEXT))
+                .all(|&(annotation, _)| self.ruby_internal_display(annotation) == Some(display_internal::RUBY_TEXT))
             {
                 let mut columns = Vec::new();
                 for end in bases.into_iter().skip(1).chain(std::iter::once(child)) {
@@ -356,7 +390,22 @@ impl PlanTree {
                     first_base = end;
                 }
                 for (start, end) in annotations {
-                    self.wrap_ruby_annotation_range(column, start, end);
+                    if self.ruby_internal_display(start) == Some(display_internal::RUBY_TEXT_CONTAINER)
+                        && self.node(start).kind() == NodeKind::BlockContainer
+                    {
+                        let whitespace = self.node(start).next_sibling();
+                        self.move_child(start, column);
+                        if whitespace != end {
+                            let parent = if self.node(start).has_flag(NodeFlag::ChildrenAreInline) {
+                                start
+                            } else {
+                                self.node(start).last_child()
+                            };
+                            self.wrap_ruby_range(if parent.is_invalid() { start } else { parent }, whitespace, end);
+                        }
+                    } else {
+                        self.wrap_ruby_annotation_range(column, start, end);
+                    }
                 }
             }
             first_base = after_annotations;

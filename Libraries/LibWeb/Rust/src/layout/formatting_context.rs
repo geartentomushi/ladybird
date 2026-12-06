@@ -2069,6 +2069,9 @@ pub(crate) fn formatting_context_type_created_by_node_data(
     if node_facts::node_is_ruby_column(data, style) {
         return Some(FormattingContextType::RubyColumn);
     }
+    if ruby_formatting_context::is_paired_annotation_level(data, style) {
+        return Some(FormattingContextType::RubyColumn);
+    }
     // NB: A flex or grid fieldset lays out its legend and anonymous content box in a block formatting context.
     //     Flex or grid layout applies only to the anonymous content box.
     if data.kind.get() == crate::layout::node_data::NodeKind::FieldSetBox
@@ -2426,6 +2429,12 @@ fn apply_root_sizing_directives(
             if let Some(inline_size) = input.sizing.ruby_justification_inline_size.get() {
                 debug_assert_eq!(fc_type, FormattingContextType::RubyColumn);
                 sized_root.cells.set_content_inline_size(inline_size);
+            }
+            if let Some(widths) = &input.sizing.ruby_annotation_column_widths {
+                debug_assert_eq!(fc_type, FormattingContextType::RubyColumn);
+                sized_root
+                    .cells
+                    .set_content_inline_size(ruby_formatting_context::total_column_width(widths));
             }
             let body_input = body_input_with_inner_available_space(sized_root.cells, input);
             let inline_definite_space = AvailableSpace {
