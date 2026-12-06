@@ -1,0 +1,4 @@
+Script keyframe: opacity
+CSS keyframe: opacity
+CSS.supports viewport width: false
+CSS.supports viewport height: false

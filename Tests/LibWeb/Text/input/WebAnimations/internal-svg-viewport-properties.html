@@ -1,0 +1,31 @@
+<!doctype html>
+<script src="../include.js"></script>
+<style>
+    @keyframes viewport {
+        from {
+            opacity: 0;
+            -libweb-svg-viewport-width: 10px;
+            -libweb-svg-viewport-height: 20px;
+        }
+        to { opacity: 1; }
+    }
+</style>
+<svg><svg id="target"></svg></svg>
+<script>
+    test(() => {
+        const scriptAnimation = target.animate([
+            { opacity: 0, libwebSvgViewportWidth: "10px", libwebSvgViewportHeight: "20px" },
+            { opacity: 1 },
+        ], 1000);
+        const firstFrameProperties = animation => Object.keys(animation.effect.getKeyframes()[0])
+            .filter(key => key === "opacity" || key.startsWith("libweb"))
+            .sort();
+        println(`Script keyframe: ${firstFrameProperties(scriptAnimation)}`);
+        scriptAnimation.cancel();
+
+        target.style.animation = "viewport 1s paused";
+        println(`CSS keyframe: ${firstFrameProperties(target.getAnimations()[0])}`);
+        for (const axis of ["width", "height"])
+            println(`CSS.supports viewport ${axis}: ${CSS.supports(`-libweb-svg-viewport-${axis}`, "10px")}`);
+    });
+</script>

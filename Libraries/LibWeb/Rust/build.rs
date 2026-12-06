@@ -1721,6 +1721,9 @@ fn generate_property_metadata(manifest_dir: &Path, out_dir: &Path) -> Result<(),
     // lowercase alike, as it does in that table.
     let mut camel_case_lookup: Vec<(String, u16)> = Vec::new();
     for (name, value) in &properties {
+        if value["internal"].as_bool().unwrap_or(false) {
+            continue;
+        }
         let object = value.as_object().unwrap();
         let target = object
             .get("legacy-alias-for")
