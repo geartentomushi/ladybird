@@ -7959,7 +7959,15 @@ impl<'pass> BlockFormattingContext<'pass> {
                 break None;
             }
             let facts = self.facts(current);
-            let can_descend_into_row_flex = is_break_before && self.row_flex_can_break_inside(current);
+            let can_descend_into_row_flex = is_break_before
+                && self.row_flex_can_break_inside(current)
+                && self.style(current).flex_wrap() != flex_wrap::WRAP_REVERSE
+                && self
+                    .run
+                    .pass
+                    .children(current)
+                    .filter(|&child| self.facts(child).is_box() && self.is_first_or_last_in_flow_candidate(child))
+                    .all(|child| self.style(child).order() == 0);
             let is_row_flex_item = is_break_before
                 && chain
                     .len()
