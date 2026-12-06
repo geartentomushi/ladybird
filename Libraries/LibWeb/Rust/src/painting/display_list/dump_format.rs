@@ -205,7 +205,7 @@ pub(crate) fn dumped_record_field(
 fn dumped_span(name: &str, span: DisplayListDataSpan, payload: &[u8]) -> DumpValue {
     let bytes = span_bytes(payload, span);
     match name {
-        "glyphs" => DumpValue::Count(bytes.len() / size_of::<DisplayListGlyph>()),
+        "glyphs" | "emphasis_glyphs" => DumpValue::Count(bytes.len() / size_of::<DisplayListGlyph>()),
         "layers" => DumpValue::List(
             bytes
                 .as_chunks::<{ size_of::<TextShadowLayer>() }>()

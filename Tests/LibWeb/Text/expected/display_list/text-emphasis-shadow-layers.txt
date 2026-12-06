@@ -1,4 +1,2 @@
-3 glyphs: rgb(0, 0, 255)
-3 glyphs: rgb(0, 0, 255)
-3 glyphs: rgb(255, 0, 0)
-3 glyphs: rgb(255, 0, 0)
+3 text glyphs + 3 mark glyphs: rgb(0, 0, 255), rgb(255, 0, 0)
+Decoration blur groups: 0

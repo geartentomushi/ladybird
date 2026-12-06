@@ -134,7 +134,11 @@ fn note_referenced_ids(command_type: DisplayListCommandType, payload: &[u8], ids
             ids.fonts.insert(read_command::<DrawGlyphRun>(payload).font_id.0);
         }
         T::PaintTextShadow => {
-            ids.fonts.insert(read_command::<PaintTextShadow>(payload).font_id.0);
+            let command = read_command::<PaintTextShadow>(payload);
+            ids.fonts.insert(command.font_id.0);
+            if !command.emphasis_glyphs.is_empty() {
+                ids.fonts.insert(command.emphasis_font_id.0);
+            }
         }
         T::DrawScaledDecodedImageFrame => {
             ids.image_frames

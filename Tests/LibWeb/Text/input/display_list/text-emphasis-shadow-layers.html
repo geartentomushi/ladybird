@@ -6,12 +6,15 @@
 <div id="target">abc</div>
 <script>
     test(() => {
-        for (const line of internals.dumpDisplayList().split("\n")) {
+        const lines = internals.dumpDisplayList().split("\n");
+        for (const line of lines) {
             if (line.includes("PaintTextShadow") && line.includes("#target")) {
                 const count = line.match(/glyphs=(\d+)/)[1];
                 const colors = [...line.matchAll(/color=(rgb\([^)]+\))/g)].map(match => match[1]);
-                println(`${count} glyphs: ${colors.join(", ")}`);
+                const marks = line.match(/emphasis_glyphs=(\d+)/)?.[1] ?? 0;
+                println(`${count} text glyphs + ${marks} mark glyphs: ${colors.join(", ")}`);
             }
         }
+        println(`Decoration blur groups: ${lines.filter(line => line.includes("DrawIsolatedGroup") && line.includes("filter=[gaussian-blur") && line.includes("#target")).length}`);
     });
 </script>

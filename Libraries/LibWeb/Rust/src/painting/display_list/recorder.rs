@@ -1305,12 +1305,17 @@ impl DisplayListRecorder {
         rect: IntRect,
         translation: FloatPoint,
         run: GlyphRunForRecording<impl IntoIterator<Item = DisplayListGlyph>>,
+        emphasis: Option<(FontResourceId, FloatPoint, &[DisplayListGlyph])>,
         glyph_run_scale: f64,
         orientation: GlyphRunOrientation,
         force_dark_role: ForceDarkRole,
     ) {
         let mut payload = CommandPayloadBuilder::new::<PaintTextShadow>(&self.builder);
         let glyphs = payload.append_objects(run.glyphs);
+        let (emphasis_font_id, emphasis_translation, emphasis_glyphs) = emphasis
+            .map_or_else(Default::default, |(font_id, translation, glyphs)| {
+                (font_id, translation, payload.append_objects(glyphs.iter().copied()))
+            });
         let layers = payload.append_objects(layers.iter().map(|layer| TextShadowLayer {
             color: self.resolve_color(layer.color, force_dark_role),
             ..*layer
@@ -1319,6 +1324,9 @@ impl DisplayListRecorder {
             font_smoothing: run.font_smoothing,
             font_id: run.font_id,
             glyphs,
+            emphasis_font_id,
+            emphasis_glyphs,
+            emphasis_translation,
             layers,
             shadows_bounding_rect,
             rect,

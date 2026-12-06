@@ -1109,18 +1109,24 @@ fn paint_text_shadow<O: Observer>(
     // shadow filter that TextShadowPainter puts on the text's layer.
     // Shadow layers are ordered front-to-back, so we paint them in reverse.
     let (layers, shadows_bounding_rect) = text_shadow_layers_and_bounds(shadow_layers, fragment_device_rect, scale);
-    let font_smoothing = recorder
-        .source
-        .node_style_if_live(fragment.style_source)
-        .unwrap()
-        .inherited_text()
-        .font_smoothing;
     let style = recorder.source.node_style_if_live(fragment.style_source).unwrap();
+    let font_smoothing = style.inherited_text().font_smoothing;
     let emphasis = emphasis_glyphs(recorder, block, fragment, span, style, fragment_absolute_rect);
     let paint_glyph_shadows = |recorder: &mut PaintRecorder<'_, O>, layers: &[TextShadowLayer]| {
+        let bounds = emphasis.as_ref().map_or(shadows_bounding_rect, |emphasis| {
+            layers.iter().fold(shadows_bounding_rect, |bounds, layer| {
+                let margin = layer.blur_radius * 2;
+                bounds.united(IntRect::new(
+                    emphasis.bounds.x + layer.rounded_offset.x - margin,
+                    emphasis.bounds.y + layer.rounded_offset.y - margin,
+                    emphasis.bounds.width + margin * 2,
+                    emphasis.bounds.height + margin * 2,
+                ))
+            })
+        });
         recorder.recorder.paint_text_shadow(
             layers,
-            shadows_bounding_rect,
+            bounds,
             fragment_device_rect,
             baseline_start,
             GlyphRunForRecording {
@@ -1134,31 +1140,13 @@ fn paint_text_shadow<O: Observer>(
                     .filter(|placed| placed.glyph.should_paint())
                     .map(DisplayListGlyph::from),
             },
+            emphasis
+                .as_ref()
+                .map(|marks| (marks.font_id, marks.baseline, marks.glyphs.as_slice())),
             scale,
             orientation,
             ForceDarkRole::None,
         );
-        if let Some(emphasis) = &emphasis {
-            let shadow_bounds = layers.iter().fold(IntRect::default(), |bounds, layer| {
-                let margin = layer.blur_radius * 2;
-                bounds.united(IntRect::new(
-                    emphasis.bounds.x + layer.rounded_offset.x - margin,
-                    emphasis.bounds.y + layer.rounded_offset.y - margin,
-                    emphasis.bounds.width + margin * 2,
-                    emphasis.bounds.height + margin * 2,
-                ))
-            });
-            recorder.recorder.paint_text_shadow(
-                layers,
-                shadow_bounds,
-                emphasis.bounds,
-                emphasis.baseline,
-                emphasis.run(font_smoothing),
-                scale,
-                GlyphRunOrientation::Horizontal,
-                ForceDarkRole::None,
-            );
-        }
     };
 
     // https://drafts.csswg.org/css-text-decor-4/#text-shadow-property
@@ -1188,7 +1176,7 @@ fn paint_text_shadow<O: Observer>(
         block,
         &shadowed_span,
     );
-    if decoration_sets.is_empty() && emphasis.is_none() {
+    if decoration_sets.is_empty() {
         paint_glyph_shadows(recorder, &layers);
     } else {
         let decoration_box = span_decoration_box(recorder.source, fragment, span);
