@@ -105,11 +105,17 @@ WEB_API WebIDL::ExceptionOr<void> insert_adjacent_html(DOM::Element&, Utf16Strin
 
 namespace Web::DOM {
 
-using ScrollIntoViewTarget = Variant<Element*, Range*>;
+struct CaretScrollIntoViewTarget {
+    Node* node;
+    CSSPixelRect rect;
+};
+
+using ScrollIntoViewTarget = Variant<Element*, Range*, CaretScrollIntoViewTarget>;
 
 enum class ScrollIntoViewMode {
     Always,
     IfNeeded,
+    IfNeededAtSelectionFocus,
 };
 
 void scroll_a_target_into_view(Layout::BegunRead const&, ScrollIntoViewTarget, Bindings::ScrollBehavior, Bindings::ScrollLogicalPosition block, Bindings::ScrollLogicalPosition inline_, GC::Ptr<Element> container = nullptr, GC::Ptr<WebIDL::Promise> promise = nullptr, ScrollIntoViewMode = ScrollIntoViewMode::Always);

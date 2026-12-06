@@ -1,0 +1,4 @@
+Visible caret: 0
+Offscreen caret revealed: true
+Missing selection falls back to box: true
+Plain focus still centers the box: true

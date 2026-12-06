@@ -1,0 +1,37 @@
+<!doctype html>
+<script src="../include.js"></script>
+<style>
+    body { margin: 0; height: 12000px; }
+    #editor, #plain { position: absolute; top: 8px; left: 20px; width: 200px; height: 6000px; }
+    #offscreen { margin-top: 2800px; }
+</style>
+<div id="editor" contenteditable><div>Visible caret</div><div id="offscreen">Offscreen caret</div></div>
+<div id="plain" tabindex="0" hidden>Plain focus target</div>
+<script>
+    test(() => {
+        const selection = getSelection();
+        editor.focus();
+        println(`Visible caret: ${scrollY}`);
+
+        selection.collapse(offscreen.firstChild, 1);
+        editor.blur();
+        scrollTo(0, 0);
+        editor.focus();
+        const range = selection.getRangeAt(0);
+        const caret = range.getClientRects()[0];
+        println(`Offscreen caret revealed: ${scrollY > 0 && caret.top >= 0 && caret.bottom <= innerHeight}`);
+
+        editor.blur();
+        scrollTo(0, 0);
+        editor.addEventListener("focus", () => selection.removeAllRanges(), { once: true });
+        editor.focus();
+        const centered = () => Math.abs(editor.getBoundingClientRect().top + 3000 - innerHeight / 2) <= 1;
+        println(`Missing selection falls back to box: ${centered()}`);
+
+        editor.hidden = true;
+        plain.hidden = false;
+        scrollTo(0, 0);
+        plain.focus();
+        println(`Plain focus still centers the box: ${Math.abs(plain.getBoundingClientRect().top + 3000 - innerHeight / 2) <= 1}`);
+    });
+</script>
