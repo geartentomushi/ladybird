@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<script src="include.js"></script>
+<style>
+    .wrapper { display: inline-block; font: 20px/20px monospace; width: 100px; height: 100px; }
+    .columns { columns: 2; column-gap: 0; column-fill: auto; }
+    .flex { display: flex; flex-direction: column; height: 60px; }
+    .item { flex: none; height: 40px; }
+    .marker { display: inline-block; width: 1px; height: 1px; }
+</style>
+<div id="control">
+    <div class="wrapper"><div class="flex"><div class="item"><div class="text">text</div></div></div></div><span class="marker"></span>
+</div>
+<div id="multicol">
+    <div class="wrapper columns"><div class="flex"><div class="item"><div class="text">text</div></div></div></div><span class="marker"></span>
+</div>
+<script>
+    test(() => {
+        const baseline = id => {
+            const group = document.getElementById(id);
+            return group.querySelector(".marker").getBoundingClientRect().bottom -
+                group.querySelector(".text").getBoundingClientRect().top;
+        };
+        println(`multicol and control baselines match: ${baseline("multicol") === baseline("control")}`);
+        println(`multicol baseline is within the text line: ${baseline("multicol") < 20}`);
+    });
+</script>

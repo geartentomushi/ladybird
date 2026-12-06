@@ -5013,6 +5013,9 @@ impl<'pass> FlexFormattingContext<'pass> {
                 fragment_end == block_size
             };
         let container_box_continues = !box_fits || breaks_before_end_decoration;
+        if incoming.is_none() && !container_box_continues {
+            self.derive_root_box_baselines();
+        }
         if container_box_continues || !items_fit {
             let mut outcome = fragmentainer.outcome_mut();
             let painted_block_size = outcome
