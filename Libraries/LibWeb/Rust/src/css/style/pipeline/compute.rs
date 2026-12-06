@@ -596,7 +596,7 @@ impl RetainedState {
                 );
                 let rolls_back = classified.rolls_back();
                 if !rolls_back {
-                    decided.take(winner, classified, &defaulting);
+                    decided.take(winner, classified, &defaulting, true);
                 }
                 rolls_back
             });
@@ -1633,6 +1633,8 @@ impl RetainedState {
         // roll back and rolls back past it as well: the group's value is then as if the
         // counterpart were not declared either, and the property decides at the place of the
         // revert.
+        // Keep those counterparts for value computation, but do not expose them as cascaded values.
+        let mut reverted_counterparts = smallvec::SmallVec::<[u16; 8]>::new();
         if rolled_below {
             // The longhand of each winner, the place it decides at, and whether it rolled back.
             type Place = (u16, (CascadePriority, usize), bool);
@@ -1647,18 +1649,20 @@ impl RetainedState {
                     ),
                 })
                 .collect();
-            let key = |position: usize, rolled_back: &Option<RolledBack>| match rolled_back {
-                Some(rolled_back)
-                    if places.iter().any(|&(property, counterpart, rolled)| {
+            let mut key = |position: usize, rolled_back: &Option<RolledBack>| {
+                if let Some(rolled_back) = rolled_back {
+                    let counterpart = logical_counterpart(places[position].0, flow.0, flow.1);
+                    if let Some(&(property, ..)) = places.iter().find(|&&(property, place, rolled)| {
                         !rolled
-                            && logical_counterpart(places[position].0, flow.0, flow.1) == Some(property)
-                            && rolled_back.revert > counterpart
-                            && rolled_back.revert.0.reverts_past(rolled_back.operator, &counterpart.0)
-                    }) =>
-                {
-                    rolled_back.revert
+                            && counterpart == Some(property)
+                            && rolled_back.revert > place
+                            && rolled_back.revert.0.reverts_past(rolled_back.operator, &place.0)
+                    }) {
+                        reverted_counterparts.push(property);
+                        return rolled_back.revert;
+                    }
                 }
-                _ => places[position].1,
+                places[position].1
             };
             let mut keyed: Vec<_> = resolved
                 .into_iter()
@@ -1670,7 +1674,14 @@ impl RetainedState {
         }
         for (winner, classified, _) in resolved {
             if let Some(classified) = classified {
-                decided.take(winner, classified, defaulting);
+                let is_default = matches!(classified.value, ResolvedWinnerValue::RollbackDefault(_));
+                if is_default {
+                    if let Some(counterpart) = logical_counterpart(winner.property, flow.0, flow.1) {
+                        reverted_counterparts.push(counterpart);
+                    }
+                }
+                let has_cascaded_value = !is_default && !reverted_counterparts.contains(&winner.property);
+                decided.take(winner, classified, defaulting, has_cascaded_value);
             }
         }
     }
@@ -2509,7 +2520,13 @@ impl<'a> ParentValues<'a> {
 impl<'a> DecidedWinners<'_, 'a> {
     /// Takes a winner as it decides, in cascade order, with its classification.
     #[inline]
-    fn take(&mut self, winner: Winner, classified: ClassifiedWinner<'a>, defaulting: &WinnerDefaulting<'_>) {
+    fn take(
+        &mut self,
+        winner: Winner,
+        classified: ClassifiedWinner<'a>,
+        defaulting: &WinnerDefaulting<'_>,
+        has_cascaded_value: bool,
+    ) {
         use crate::css::style_compute::{LOGICAL_ALIAS_BIT, map_logical_alias_to_physical, table_row_bits};
         let ClassifiedWinner {
             value,
@@ -2637,7 +2654,6 @@ impl<'a> DecidedWinners<'_, 'a> {
             (WinnerComputation::Full, None) => self.hard.push(property),
         }
         self.deciding.push(winner);
-        let has_cascaded_value = !matches!(value, ResolvedWinnerValue::RollbackDefault(_));
         self.substituted.push((value.into_substituted(), has_cascaded_value));
     }
 }
