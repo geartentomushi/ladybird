@@ -1,0 +1,2 @@
+Ruby on the second line has no internal indent: true
+First-line indentation moves the ruby without changing its geometry: true

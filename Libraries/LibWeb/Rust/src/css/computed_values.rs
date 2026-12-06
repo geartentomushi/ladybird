@@ -259,6 +259,7 @@ impl_computed_payload_clone_and_eq!(InheritedTextValues {
     text_underline_offset,
     overflow_wrap,
     block_ellipsis,
+    ruby_position,
     word_spacing_style_value,
     letter_spacing_style_value,
     orphans,
@@ -2783,6 +2784,7 @@ pub(crate) fn group_field_descriptors(group: usize) -> &'static [GroupFieldDescr
             LINE_BREAK @ line_break => EnumKeyword(enums::keyword_to_line_break),
             OVERFLOW_WRAP @ overflow_wrap => EnumKeyword(enums::keyword_to_overflow_wrap),
             BLOCK_ELLIPSIS @ block_ellipsis => RetainedData,
+            RUBY_POSITION @ ruby_position => RetainedData,
             WORD_SPACING @ word_spacing => CssPixels,
             WORD_SPACING @ word_spacing_style_value => RetainedData,
             LETTER_SPACING @ letter_spacing => CssPixels,
@@ -3713,7 +3715,7 @@ const PAYLOAD_TYPED_LONGHANDS: [(u16, usize, usize, u8); 18] = {
 
 /// The longhands whose computed value a handle of their group's payload holds as it is, by the
 /// handle's offset: the group's values keep no second copy of them.
-const PAYLOAD_HANDLE_LONGHANDS: [(u16, usize, usize); 60] = {
+const PAYLOAD_HANDLE_LONGHANDS: [(u16, usize, usize); 61] = {
     use crate::css::computed_value_types::{BackgroundValues, EffectsValues, FontValues, MaskValues, SVGResetValues};
     use crate::css::property_metadata::property_id as p;
     use std::mem::offset_of;
@@ -3727,6 +3729,11 @@ const PAYLOAD_HANDLE_LONGHANDS: [(u16, usize, usize); 60] = {
             p::BLOCK_ELLIPSIS,
             group_index::INHERITED_TEXT,
             offset_of!(InheritedTextValues, block_ellipsis),
+        ),
+        (
+            p::RUBY_POSITION,
+            group_index::INHERITED_TEXT,
+            offset_of!(InheritedTextValues, ruby_position),
         ),
         (
             p::BACKGROUND_IMAGE,
@@ -6384,6 +6391,7 @@ impl InheritedTextValues {
             },
             overflow_wrap: enum_value(css_enums::keyword_to_overflow_wrap(css_enums::keyword::NORMAL)),
             block_ellipsis: ComputedStyleValueHandle::keyword(css_enums::keyword::NO_ELLIPSIS),
+            ruby_position: ComputedStyleValueHandle::keyword(css_enums::keyword::ALTERNATE),
             word_spacing_style_value: ComputedStyleValueHandle::empty(),
             letter_spacing_style_value: ComputedStyleValueHandle::empty(),
             orphans: 2,

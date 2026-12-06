@@ -739,29 +739,53 @@ pub(crate) fn apply_to_fragments(
         return;
     }
     let mut excess_inline_space_including_whitespace = excess_inline_space;
-    let mut whitespace_count = 0usize;
-    for (index, fragment) in line.fragments.iter().enumerate() {
-        if !fragment.is_fully_truncated && line.hanging_space_fragments.binary_search(&index).is_err() {
-            let (count, advance) = fragment.justification_opportunities(|| {
-                context.style(fragment.style_source).letter_spacing().to_double() as f32
-            });
-            whitespace_count += count;
-            excess_inline_space_including_whitespace += advance;
+    let supports_ruby_justification = context.style(context.containing_block).writing_mode()
+        == writing_mode::HORIZONTAL_TB
+        && text_justify != text_justify::INTER_WORD;
+    let ruby_opportunities = |fragment: &line_box_fragment::LineBoxFragmentData| {
+        if !fragment.is_atomic_inline || !supports_ruby_justification {
+            return 0;
         }
-    }
-    if whitespace_count == 0 {
-        return;
-    }
-    let mut previous_target = 0;
-    let mut space_sizes = (1..=whitespace_count).map(|index| {
-        let target = (i128::from(excess_inline_space_including_whitespace.raw_value()) * index as i128
-            / whitespace_count as i128) as i32;
-        let size = CssPixels::from_raw(target - previous_target);
-        previous_target = target;
-        size
-    });
-
-    let mut running_diff = CssPixels::default();
+        let facts = context.facts(fragment.layout_node);
+        if node_facts::node_is_ruby_column(facts.data(), facts.computed_values_view_if_styled()) {
+            ruby_formatting_context::base_wrappers(context.pass, fragment.layout_node)
+                .count()
+                .saturating_sub(1)
+        } else {
+            0
+        }
+    };
+    let bare_ruby_base = |fragment: &line_box_fragment::LineBoxFragmentData| {
+        if !supports_ruby_justification || fragment.is_fully_truncated {
+            return None;
+        }
+        if fragment.is_atomic_inline {
+            let node = fragment.layout_node;
+            let facts = context.facts(node);
+            if node_facts::node_is_ruby_column(facts.data(), facts.computed_values_view_if_styled())
+                && ruby_formatting_context::base_wrappers(context.pass, node).count() == 1
+                && ruby_formatting_context::has_paired_annotation_level(context.pass, node)
+            {
+                return Some((context.pass.parent(node), node));
+            }
+        }
+        let mut node = fragment.style_source;
+        while !node.is_invalid() && node != context.containing_block {
+            let parent = context.pass.parent(node);
+            let display = context.facts(node).display();
+            if display.is_internal_ruby() && display.internal == display_internal::RUBY_BASE {
+                return (!parent.is_invalid()
+                    && context.facts(parent).display().is_ruby_inside()
+                    && !context.facts(parent).is_anonymous())
+                .then_some((parent, node));
+            }
+            if !context.facts(node).is_fragmented_inline() {
+                break;
+            }
+            node = parent;
+        }
+        None
+    };
     let fragment_count = line.fragments.len();
     // Negative margins can put a fragment before its predecessor's offset. Expand spaces in bidi placement order.
     let order = line.bidi_reordered.then(|| {
@@ -769,14 +793,68 @@ pub(crate) fn apply_to_fragments(
         indices.sort_by_key(|&index| line.fragments[index].bidi_visual_index);
         indices
     });
-    for index in 0..fragment_count {
-        let index = if let Some(order) = &order {
+    let visual_index = |index| {
+        if let Some(order) = &order {
             order[index]
         } else if atomic_items_are_right_to_left {
             fragment_count - 1 - index
         } else {
             index
-        };
+        }
+    };
+    let bases = (0..fragment_count).map(|index| bare_ruby_base(&line.fragments[visual_index(index)]));
+    let mut bare_runs = Vec::new();
+    let mut current = None;
+    let mut base_ends = Vec::new();
+    for (index, base) in bases.chain(std::iter::once(None)).enumerate() {
+        if base == current {
+            continue;
+        }
+        if current.is_some() {
+            base_ends.push(visual_index(index - 1));
+        }
+        if current.map(|(ruby, _)| ruby) != base.map(|(ruby, _)| ruby) {
+            if base_ends.len() > 1 {
+                bare_runs.push(std::mem::take(&mut base_ends));
+            }
+            base_ends.clear();
+        }
+        current = base;
+    }
+    let mut opportunity_count = bare_runs.iter().map(|bases| bases.len() - 1).sum::<usize>();
+    for (index, fragment) in line.fragments.iter().enumerate() {
+        if !fragment.is_fully_truncated && line.hanging_space_fragments.binary_search(&index).is_err() {
+            let (count, advance) = fragment.justification_opportunities(|| {
+                context.style(fragment.style_source).letter_spacing().to_double() as f32
+            });
+            opportunity_count += count + ruby_opportunities(fragment);
+            excess_inline_space_including_whitespace += advance;
+        }
+    }
+    if opportunity_count == 0 {
+        return;
+    }
+    let mut previous_target = 0;
+    let mut space_sizes = (1..=opportunity_count).map(|index| {
+        let target = (i128::from(excess_inline_space_including_whitespace.raw_value()) * index as i128
+            / opportunity_count as i128) as i32;
+        let size = CssPixels::from_raw(target - previous_target);
+        previous_target = target;
+        size
+    });
+    let mut bare_extra = HashMap::default();
+    for bases in bare_runs {
+        let count = bases.len();
+        let extra = (&mut space_sizes)
+            .take(count - 1)
+            .fold(CssPixels::default(), |total, share| total + share);
+        for (index, fragment) in bases.into_iter().enumerate() {
+            bare_extra.insert(fragment, ruby_formatting_context::column_share(extra, index, count));
+        }
+    }
+    let mut running_diff = CssPixels::default();
+    for index in 0..fragment_count {
+        let index = visual_index(index);
         let fragment = &mut line.fragments[index];
         if fragment.is_fully_truncated {
             continue;
@@ -784,9 +862,27 @@ pub(crate) fn apply_to_fragments(
         fragment.inline_offset += running_diff;
         if line.hanging_space_fragments.binary_search(&index).is_err() {
             let style_source = fragment.style_source;
+            let ruby_spaces = ruby_opportunities(fragment);
             let diff = fragment.justify_spaces(&mut space_sizes, || {
                 context.style(style_source).letter_spacing().to_double() as f32
             });
+            let mut ruby_extra =
+                (0..ruby_spaces).fold(CssPixels::default(), |extra, _| extra + space_sizes.next().unwrap());
+            let mut bare_extra = bare_extra.get(&index).copied().unwrap_or_default();
+            if fragment.is_atomic_inline {
+                ruby_extra += std::mem::take(&mut bare_extra);
+            }
+            if ruby_extra > CssPixels::default() {
+                let node = fragment.layout_node;
+                let cells = context.hold_atomic_inline(node);
+                let inline_size = fragment.box_cells().content_inline_size + ruby_extra;
+                context.discard_unplaced_atomic_inline(node);
+                let (_, cells) = context.layout_inside(node, context.input.available_space, cells, Some(inline_size));
+                fragment.box_cells = Some(cells);
+                fragment.inline_length += ruby_extra;
+            }
+            fragment.inline_length += bare_extra;
+            let diff = diff + ruby_extra + bare_extra;
             if diff == CssPixels::default() {
                 continue;
             }
@@ -2460,6 +2556,7 @@ impl<'context> InlineFormattingContext<'context> {
         node: Node,
         available_space: AvailableSpace,
         cells: used_values::RootInputCells,
+        ruby_justification_inline_size: Option<CssPixels>,
     ) -> (DerivedBaselines, used_values::RootInputCells) {
         let mut input = LayoutInput::new(
             available_space,
@@ -2468,6 +2565,7 @@ impl<'context> InlineFormattingContext<'context> {
         );
         self.parent
             .adjust_table_cell_child_input(node, &self.block_container, &mut input);
+        input.sizing.ruby_justification_inline_size = ruby_justification_inline_size.into();
         let laid_out = formatting_context::layout_inside_child_with_input_cells(
             self.run,
             Some(self.parent),
@@ -2501,7 +2599,7 @@ impl<'context> InlineFormattingContext<'context> {
             return (DerivedBaselines::default(), cells);
         }
 
-        let (content_baselines, laid_out_cells) = self.layout_inside(node, available_space, cells);
+        let (content_baselines, laid_out_cells) = self.layout_inside(node, available_space, cells, None);
         debug_assert!(
             laid_out_cells.has_definite_inline_size(),
             "atomic inline-level run left its root's inline size unresolved"
@@ -2634,14 +2732,26 @@ impl<'context> InlineFormattingContext<'context> {
         (reused_lines, item_index)
     }
 
+    pub(crate) fn text_indentation(&self) -> TextIndentation {
+        let parent = self.pass.parent(self.containing_block);
+        if !parent.is_invalid() {
+            let facts = self.facts(parent);
+            if node_facts::node_is_ruby_column(facts.data(), facts.computed_values_view_if_styled()) {
+                return TextIndentation::default();
+            }
+        }
+        TextIndentation::of(
+            self.style(self.containing_block),
+            self.input.containing_block_constraints.inline_basis(),
+        )
+    }
+
     pub(crate) fn content_sizes_from_items(
         &self,
         items: &[inline_level_iterator::Item],
         prepared: &prepared_inline_content::PreparedInlineContent,
     ) -> sizing_context::ContentInlineSizes {
-        let containing_style = self.style(self.containing_block);
-        let text_indentation =
-            TextIndentation::of(containing_style, self.input.containing_block_constraints.inline_basis());
+        let text_indentation = self.text_indentation();
         let mut max_content_lines =
             ContentSizingLines::new(LinesWithoutLineBoxes::indented_by(false, text_indentation));
         let mut min_content_lines = ContentSizingLines::new(LinesWithoutLineBoxes::indented_by(true, text_indentation));
@@ -5332,7 +5442,7 @@ pub(crate) struct TextIndentation {
 }
 
 impl TextIndentation {
-    pub(crate) fn of(style: StyleValues<'_>, inline_basis: CssPixels) -> Self {
+    fn of(style: StyleValues<'_>, inline_basis: CssPixels) -> Self {
         Self {
             inline_size: style.text_indent().to_px(inline_basis),
             hanging: style.text_indent_hanging(),

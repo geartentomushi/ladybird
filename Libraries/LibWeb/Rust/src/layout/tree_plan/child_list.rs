@@ -14,6 +14,10 @@
 use super::{
     OneByOneRowSource, PlanNode, PlanTree, PlannedBox, RowCommittedOneByOne, anonymous_wrapper_facts, box_fact,
 };
+use crate::css::css_enums::{display_inside, display_internal, display_outside};
+use crate::css::style::RetainedState;
+use crate::css::style::layout_style::AnonymousStyleKind;
+use crate::layout::FfiDisplay;
 use crate::layout::node_data::{NodeFlag, NodeKind};
 use crate::layout::node_facts;
 use libcompositing_rust::node_slot_id::NodeSlotId;
@@ -264,6 +268,284 @@ impl PlanTree {
             self.move_child(child, wrapper);
             child = next;
         }
+    }
+
+    pub(crate) fn ruby_internal_display(&self, node: NodeSlotId) -> Option<u8> {
+        (!node.is_invalid())
+            .then(|| self.style_of(node))
+            .flatten()
+            .filter(|style| style.display().is_internal_ruby())
+            .map(|style| style.display().internal)
+    }
+
+    pub(crate) fn wrap_ruby_annotation_units(&mut self, level: NodeSlotId, engine: &RetainedState) {
+        let mut child = self.node(level).first_child();
+        let mut ranges = Vec::new();
+        let mut start = child;
+        let mut has_explicit = false;
+        let mut in_implicit_unit = false;
+        while !child.is_invalid() {
+            let explicit = self.ruby_internal_display(child) == Some(display_internal::RUBY_TEXT);
+            let whitespace = self
+                .style_node(child)
+                .is_some_and(|node| engine.text_is_ascii_whitespace(node));
+            if explicit || (!in_implicit_unit && !whitespace) {
+                if has_explicit || in_implicit_unit {
+                    ranges.push((start, child));
+                    start = child;
+                }
+                has_explicit |= explicit;
+                in_implicit_unit = !explicit;
+            }
+            child = self.node(child).next_sibling();
+        }
+        if !has_explicit {
+            return;
+        }
+        ranges.push((start, NodeSlotId::INVALID));
+        self.pre_order_positions_out_of_order = true;
+        for (start, end) in ranges {
+            let wrapper = self.ruby_wrapper(level, start, FfiDisplay::block(), AnonymousStyleKind::RubyAnnotation);
+            self.wrap_ruby_range(wrapper, start, end);
+        }
+        self.set_flag(level, NodeFlag::ChildrenAreInline, false);
+    }
+
+    pub(crate) fn wrap_ruby_columns(&mut self, ruby: NodeSlotId, engine: &RetainedState) {
+        let is_annotation = |tree: &Self, child: NodeSlotId| {
+            matches!(
+                tree.ruby_internal_display(child),
+                Some(display_internal::RUBY_TEXT | display_internal::RUBY_TEXT_CONTAINER)
+            )
+        };
+        let is_whitespace = |tree: &Self, child: NodeSlotId| {
+            tree.style_node(child)
+                .is_some_and(|node| engine.text_is_ascii_whitespace(node))
+        };
+        let mut first_base = self.node(ruby).first_child();
+        let mut child = first_base;
+        while !child.is_invalid() {
+            if !is_annotation(self, child) {
+                child = self.node(child).next_sibling();
+                continue;
+            }
+
+            let mut annotations = Vec::new();
+            let mut after_annotations = child;
+            loop {
+                let annotation = after_annotations;
+                after_annotations = self.node(annotation).next_sibling();
+                let mut next = after_annotations;
+                while !next.is_invalid() && is_whitespace(self, next) {
+                    next = self.node(next).next_sibling();
+                }
+                let continues = is_annotation(self, next);
+                if continues {
+                    after_annotations = next;
+                }
+                annotations.push((annotation, after_annotations));
+                if !continues {
+                    break;
+                }
+            }
+
+            let mut bases = Vec::new();
+            let mut base = first_base;
+            let mut in_implicit_base = false;
+            while base != child {
+                if self.ruby_internal_display(base) == Some(display_internal::RUBY_BASE) {
+                    bases.push(base);
+                    in_implicit_base = false;
+                } else if !in_implicit_base && !is_whitespace(self, base) {
+                    bases.push(base);
+                    in_implicit_base = true;
+                }
+                base = self.node(base).next_sibling();
+            }
+
+            self.pre_order_positions_out_of_order = true;
+            if annotations
+                .iter()
+                .all(|&(annotation, _)| self.ruby_internal_display(annotation) == Some(display_internal::RUBY_TEXT))
+            {
+                let mut columns = Vec::new();
+                for end in bases.into_iter().skip(1).chain(std::iter::once(child)) {
+                    let column = self.ruby_column(ruby, first_base);
+                    self.wrap_ruby_base_range(column, first_base, end);
+                    first_base = end;
+                    columns.push(column);
+                }
+                for (index, (start, end)) in annotations.into_iter().enumerate() {
+                    let column = columns.get(index).copied().unwrap_or_else(|| {
+                        let column = self.ruby_column(ruby, start);
+                        self.wrap_ruby_base_range(column, start, start);
+                        column
+                    });
+                    self.wrap_ruby_annotation_range(column, start, end);
+                }
+            } else if annotations.iter().all(|&(level, _)| {
+                self.ruby_internal_display(level) == Some(display_internal::RUBY_TEXT_CONTAINER)
+                    && self.node(level).kind() == NodeKind::BlockContainer
+                    && !self.node(level).has_flag(NodeFlag::ChildrenAreInline)
+                    && !self.node(level).first_child().is_invalid()
+                    && self.style_node(level).is_some()
+            }) {
+                let mut columns = Vec::new();
+                for end in bases.into_iter().skip(1).chain(std::iter::once(child)) {
+                    let column = self.ruby_column(ruby, first_base);
+                    self.wrap_ruby_base_range(column, first_base, end);
+                    first_base = end;
+                    columns.push(column);
+                }
+                for (level, _) in &annotations {
+                    let count = std::iter::successors(Some(self.node(*level).first_child()), |&unit| {
+                        let next = self.node(unit).next_sibling();
+                        (!next.is_invalid()).then_some(next)
+                    })
+                    .count();
+                    while columns.len() < count {
+                        let column = self.ruby_column(ruby, child);
+                        self.wrap_ruby_base_range(column, child, child);
+                        columns.push(column);
+                    }
+                }
+                for (level, end) in annotations {
+                    let whitespace = self.node(level).next_sibling();
+                    let mut unit = self.node(level).first_child();
+                    for (index, &column) in columns.iter().enumerate() {
+                        let next = if unit.is_invalid() {
+                            unit
+                        } else {
+                            self.node(unit).next_sibling()
+                        };
+                        let fragment = if index == 0 {
+                            self.move_child(level, column);
+                            level
+                        } else {
+                            let fragment = self.ruby_annotation_level_fragment(level, column);
+                            if !unit.is_invalid() {
+                                self.move_child(unit, fragment);
+                            }
+                            fragment
+                        };
+                        if !unit.is_invalid() && next.is_invalid() && whitespace != end {
+                            self.wrap_ruby_range(self.node(fragment).last_child(), whitespace, end);
+                        }
+                        unit = next;
+                    }
+                }
+            } else {
+                let column = self.ruby_column(ruby, first_base);
+                for end in bases.into_iter().skip(1).chain(std::iter::once(child)) {
+                    self.wrap_ruby_base_range(column, first_base, end);
+                    first_base = end;
+                }
+                for (start, end) in annotations {
+                    if self.ruby_internal_display(start) == Some(display_internal::RUBY_TEXT_CONTAINER)
+                        && self.node(start).kind() == NodeKind::BlockContainer
+                    {
+                        let whitespace = self.node(start).next_sibling();
+                        self.move_child(start, column);
+                        if whitespace != end {
+                            let parent = if self.node(start).has_flag(NodeFlag::ChildrenAreInline) {
+                                start
+                            } else {
+                                self.node(start).last_child()
+                            };
+                            self.wrap_ruby_range(if parent.is_invalid() { start } else { parent }, whitespace, end);
+                        }
+                    } else {
+                        self.wrap_ruby_annotation_range(column, start, end);
+                    }
+                }
+            }
+            first_base = after_annotations;
+            child = after_annotations;
+        }
+    }
+
+    fn ruby_column(&mut self, ruby: NodeSlotId, before: NodeSlotId) -> NodeSlotId {
+        self.ruby_wrapper(
+            ruby,
+            before,
+            FfiDisplay::outside_and_inside(display_outside::INLINE, display_inside::RUBY, false),
+            AnonymousStyleKind::RubyColumn,
+        )
+    }
+
+    fn ruby_annotation_level_fragment(&mut self, source: NodeSlotId, column: NodeSlotId) -> NodeSlotId {
+        let element = self
+            .style_node(source)
+            .expect("a split annotation level has an element");
+        let mut row = PlanNode::new(
+            NodeKind::BlockContainer,
+            self.node(source).flags(),
+            super::box_facts_of_display(FfiDisplay::internal(display_internal::RUBY_TEXT_CONTAINER))
+                | box_fact::HAS_STYLE,
+        );
+        row.style = self.node(source).row.style.get();
+        let slot = self.push(row);
+        self.attach(column, slot, NodeSlotId::INVALID);
+        if !self.node(slot).has_fact(box_fact::DERIVED_ON_COMMIT) {
+            self.derive_subtree_on_commit(slot);
+        }
+        self.rows_committed_one_by_one.push(RowCommittedOneByOne {
+            slot,
+            facts: self.node(slot).facts(),
+            source: OneByOneRowSource::RubyAnnotationLevelFragment(source, element),
+        });
+        slot
+    }
+
+    fn wrap_ruby_base_range(&mut self, column: NodeSlotId, start: NodeSlotId, end: NodeSlotId) {
+        let wrapper = self.create_anonymous_wrapper(column, NodeSlotId::INVALID);
+        self.wrap_ruby_range(wrapper, start, end);
+    }
+
+    fn wrap_ruby_annotation_range(&mut self, column: NodeSlotId, start: NodeSlotId, end: NodeSlotId) {
+        let wrapper = self.ruby_wrapper(
+            column,
+            NodeSlotId::INVALID,
+            FfiDisplay::block(),
+            AnonymousStyleKind::RubyAnnotation,
+        );
+        self.wrap_ruby_range(wrapper, start, end);
+    }
+
+    fn wrap_ruby_range(&mut self, wrapper: NodeSlotId, mut child: NodeSlotId, end: NodeSlotId) {
+        self.set_flag(wrapper, NodeFlag::ChildrenAreInline, true);
+        while child != end {
+            let next = self.node(child).next_sibling();
+            self.move_child(child, wrapper);
+            child = next;
+        }
+    }
+
+    fn ruby_wrapper(
+        &mut self,
+        parent: NodeSlotId,
+        before: NodeSlotId,
+        display: FfiDisplay,
+        style_kind: AnonymousStyleKind,
+    ) -> NodeSlotId {
+        let slot = self.push(PlanNode::new(
+            NodeKind::BlockContainer,
+            node_facts::construction_flags(NodeKind::BlockContainer, true, 0),
+            super::box_facts_of_display(display) | box_fact::HAS_STYLE,
+        ));
+        self.attach(parent, slot, before);
+        if !self.node(slot).has_fact(box_fact::DERIVED_ON_COMMIT) {
+            self.derive_subtree_on_commit(slot);
+        }
+        self.rows_committed_one_by_one.push(RowCommittedOneByOne {
+            slot,
+            facts: self.node(slot).facts(),
+            source: OneByOneRowSource::ContentsWrapper {
+                style_parent: parent,
+                style_kind,
+            },
+        });
+        slot
     }
 
     /// Makes an anonymous block container of the given display that the commit styles, to wrap the contents of a

@@ -1,0 +1,16 @@
+<!doctype html>
+<script src="../include.js"></script>
+<style>
+    div { font: 24px/2 monospace; height: 150px; writing-mode: vertical-rl; }
+</style>
+<div id="line"><ruby id="ruby"><rb>A</rb><rb>B</rb></ruby></div>
+<script>
+    test(() => {
+        const line = document.getElementById("line");
+        const ruby = document.getElementById("ruby");
+        const baseSpacing = () => ruby.lastElementChild.getBoundingClientRect().top - ruby.firstElementChild.getBoundingClientRect().top;
+        const before = baseSpacing();
+        line.style.textAlignLast = "justify";
+        println(`Vertical ruby does not introduce justification between bases: ${baseSpacing() === before}`);
+    });
+</script>

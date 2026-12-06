@@ -9285,7 +9285,7 @@ impl<'pass> BlockFormattingContext<'pass> {
                     self.root_cells,
                     LayoutInput {
                         participation: ParticipationInParentFormattingContext::Root,
-                        ..input
+                        ..input.clone()
                     },
                 );
                 self.max_lines.set(

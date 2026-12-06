@@ -1,0 +1,22 @@
+<!doctype html>
+<script src="../include.js"></script>
+<style>
+    div { font: 24px/2 monospace; }
+    rt { font: 12px/1 monospace; }
+</style>
+<div><ruby><span>字</span><rt>abcdefghij</rt></ruby><span>字</span></div>
+<div><ruby><span>字 </span><rt>abcdefghij</rt></ruby><span>字</span></div>
+<div><ruby><span>字<span> </span></span><rt>abcdefghij</rt></ruby><span>字</span></div>
+<div><ruby><span>字&#13;</span><rt>abcdefghij</rt></ruby><span>字</span></div>
+<div><ruby><span>字&#12;</span><rt>abcdefghij</rt></ruby><span>字</span></div>
+<script>
+    test(() => {
+        for (const line of document.querySelectorAll("div")) {
+            const [ruby, following] = line.children;
+            const base = ruby.firstElementChild;
+            const initial = following.getBoundingClientRect();
+            line.style.width = `${ruby.getBoundingClientRect().width + initial.width / 2}px`;
+            println(`The following ideograph wraps: ${following.getBoundingClientRect().top > base.getBoundingClientRect().top}`);
+        }
+    });
+</script>

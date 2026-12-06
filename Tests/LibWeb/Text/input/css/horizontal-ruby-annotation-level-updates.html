@@ -1,0 +1,34 @@
+<!doctype html>
+<script src="../include.js"></script>
+<style>
+    div { font: 24px/2 monospace; }
+    rt { font: 12px/1 monospace; }
+</style>
+<div><ruby id="extra"><rb>AAAA</rb><rb>BB</rb><rtc><rt>a</rt><rt>b</rt><rt>c</rt></rtc></ruby></div>
+<div><ruby id="position"><rb>AAAA</rb><rb>BB</rb><rtc><rt>a</rt><rt>b</rt></rtc></ruby></div>
+<div><ruby id="append"><rb>AAAA</rb><rb>BB</rb><rtc><rt>a</rt></rtc></ruby></div>
+<div><ruby id="alternate"><rb>AAAA</rb><rb>BB</rb><rtc><rt>a</rt></rtc><rtc style="ruby-position: alternate"><rt>b</rt><rt>c</rt></rtc></ruby></div>
+<script>
+    test(() => {
+        const rects = (id, selector) => Array.from(document.getElementById(id).querySelectorAll(selector), node => node.getBoundingClientRect());
+        const center = rect => (rect.left + rect.right) / 2;
+        const extra = rects("extra", "rt");
+        const extraBases = rects("extra", "rb");
+        println(`An extra reading has its own track: ${extra[2].left >= extraBases[1].right && extra[0].top === extra[2].top}`);
+
+        const position = document.querySelector("#position rtc");
+        const positionBases = rects("position", "rb");
+        println(`Both readings start above the bases: ${rects("position", "rt").every((reading, index) => reading.bottom <= positionBases[index].top)}`);
+        position.style.rubyPosition = "under";
+        println(`Both readings move below the bases: ${rects("position", "rt").every((reading, index) => reading.top >= rects("position", "rb")[index].bottom)}`);
+
+        const append = document.querySelector("#append rtc");
+        rects("append", "rb");
+        append.insertAdjacentHTML("beforeend", "<rt>b</rt>");
+        println(`An appended reading pairs with its base: ${Math.abs(center(rects("append", "rt")[1]) - center(rects("append", "rb")[1])) < 1}`);
+
+        const alternate = rects("alternate", "rtc + rtc > rt");
+        const alternateBases = rects("alternate", "rb");
+        println(`Both readings in the alternating level are below: ${alternate.every((reading, index) => reading.top >= alternateBases[index].bottom)}`);
+    });
+</script>

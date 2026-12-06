@@ -239,7 +239,6 @@ impl<'builder, 'context> LineBuilder<'builder, 'context> {
 
     fn initialized(context: &'builder inline_formatting_context::InlineFormattingContext<'context>) -> Self {
         let style = context.style(context.containing_block);
-        let containing_inline_size = context.input.containing_block_constraints.inline_basis();
         Self {
             context,
             available_inline_size_for_current_line: AvailableSize::Indefinite,
@@ -259,7 +258,7 @@ impl<'builder, 'context> LineBuilder<'builder, 'context> {
             hanging_whitespace_inline_size: CssPixels::default(),
             end_edges_of_whitespace_at_break: CssPixels::default(),
             lines_known_to_hold_no_content: Some(0),
-            text_indentation: inline_formatting_context::TextIndentation::of(style, containing_inline_size),
+            text_indentation: context.text_indentation(),
             direction: style.direction(),
             plaintext_direction_of_next_content: None,
             last_line_needs_update: false,

@@ -1,0 +1,88 @@
+<!doctype html>
+<script src="../include.js"></script>
+<style>
+    div { font: 24px/2 monospace; }
+    rt { font: 12px/1 monospace; }
+    #justified { width: 260px; text-align-last: justify; }
+    .narrow { width: 70px; font-size: 20px; }
+    #narrow-nowrap { white-space: nowrap; }
+</style>
+<div><ruby><rb>AAAA</rb><rb>BB</rb><rt>a</rt><rt>b</rt></ruby></div>
+<div><ruby>
+    <rb>AAAA</rb>
+    <rb>BB</rb>
+    <rt>a</rt>
+    <rt>b</rt>
+</ruby></div>
+<div><ruby><rb>AAAA</rb><rt>a</rt>
+    <rt>b</rt></ruby></div>
+<div><ruby id="explicit"><rb>AAAA</rb><rb>BB</rb>
+    <rtc style="ruby-position: under">
+        <rt>a</rt>
+        <rt style="ruby-position: over">bbbbbbbb</rt>
+    </rtc>
+    <rtc style="ruby-position: over"><rt>aaaaaa</rt><rt>b</rt></rtc>
+</ruby></div>
+<div><ruby dir="ltr"><rb>AAAA</rb><rb>BB</rb><rtc id="rtl-level" dir="rtl"><rt>a</rt><rt>bbbbbbbb</rt></rtc></ruby></div>
+<div><ruby dir="rtl"><rb>AAAA</rb><rb>BB</rb><rtc id="ltr-level" dir="ltr"><rt>a</rt><rt>bbbbbbbb</rt></rtc></ruby></div>
+<div id="justified"><ruby><rb>AAAA</rb><rb>BB</rb><rtc><rt>a</rt><rt>bbbbbbbb</rt></rtc></ruby></div>
+<div class="narrow" id="narrow"><ruby><rb>AAAA</rb> <rb>BBBB</rb> <rtc><rt>aa</rt><rt>bb</rt></rtc></ruby></div>
+<div class="narrow" id="narrow-nowrap"><ruby><rb>AAAA</rb> <rb>BBBB</rb> <rtc><rt>aa</rt><rt>bb</rt></rtc></ruby></div>
+<script>
+    test(() => {
+        const center = rect => (rect.left + rect.right) / 2;
+        for (const ruby of document.querySelectorAll("ruby")) {
+            if (ruby.querySelector("rtc"))
+                continue;
+            const bases = Array.from(ruby.querySelectorAll("rb"), node => node.getBoundingClientRect());
+            const readings = Array.from(ruby.querySelectorAll("rt"), node => node.getBoundingClientRect());
+            println(`The readings share a level: ${readings[0].top === readings[1].top}`);
+            println(`Readings pair with bases in order: ${bases.every((base, index) =>
+                Math.abs(center(base) - center(readings[index])) < 1)}`);
+            if (bases.length === 1)
+                println(`The extra reading has its own column: ${readings[1].left >= bases[0].right}`);
+        }
+        const explicit = document.getElementById("explicit");
+        const bases = Array.from(explicit.querySelectorAll("rb"), node => node.getBoundingClientRect());
+        for (const level of explicit.querySelectorAll("rtc")) {
+            const readings = Array.from(level.querySelectorAll("rt"), node => node.getBoundingClientRect());
+            println(`The explicit readings share a level: ${readings[0].top === readings[1].top}`);
+            println(`The explicit readings pair with bases: ${bases.every((base, index) =>
+                Math.abs(center(base) - center(readings[index])) < 1)}`);
+            println(`The container selects the side: ${readings.every((reading, index) =>
+                level.style.rubyPosition === "over" ? reading.bottom <= bases[index].top : reading.top >= bases[index].bottom)}`);
+        }
+        for (const id of ["rtl-level", "ltr-level"]) {
+            const level = document.getElementById(id);
+            const bases = [...level.parentElement.querySelectorAll("rb")];
+            const readings = [...level.querySelectorAll("rt")];
+            println(`Opposite direction preserves pairing: ${bases.every((base, index) =>
+                Math.abs(center(base.getBoundingClientRect()) - center(readings[index].getBoundingClientRect())) < 1)}`);
+        }
+        const justified = document.getElementById("justified");
+        const justifiedBases = [...justified.querySelectorAll("rb")];
+        const justifiedReadings = [...justified.querySelectorAll("rt")];
+        println(`Justification expands the paired tracks: ${Math.abs(justified.querySelector("ruby").getBoundingClientRect().width -
+            justified.getBoundingClientRect().width) < 1}`);
+        println(`Justification preserves pairing: ${justifiedBases.every((base, index) =>
+            Math.abs(center(base.getBoundingClientRect()) - center(justifiedReadings[index].getBoundingClientRect())) < 1)}`);
+        for (const id of ["narrow", "narrow-nowrap"]) {
+            const ruby = document.getElementById(id).querySelector("ruby");
+            const bases = Array.from(ruby.querySelectorAll("rb"), node => node.getBoundingClientRect());
+            const readings = Array.from(ruby.querySelectorAll("rt"), node => node.getBoundingClientRect());
+            const wraps = id === "narrow";
+            println(`Bases wrap only when allowed: ${(bases[1].top > bases[0].top) === wraps}`);
+            println(`Readings wrap with their bases: ${(readings[1].top > readings[0].top) === wraps &&
+                bases.every((base, index) => Math.abs(center(base) - center(readings[index])) < 1)}`);
+            const annotation = ruby.querySelector("rtc");
+            const fragments = [...annotation.getClientRects()];
+            println(`Annotation fragments follow reading order: ${fragments.length === readings.length &&
+                fragments.every((fragment, index) => Math.abs(center(fragment) - center(readings[index])) < 1 &&
+                    fragment.top <= readings[index].top && fragment.bottom >= readings[index].bottom)}`);
+            const level = annotation.getBoundingClientRect();
+            println(`The annotation container covers both readings: ${readings.every(reading =>
+                level.top <= reading.top && level.bottom >= reading.bottom &&
+                level.left <= reading.left && level.right >= reading.right)}`);
+        }
+    });
+</script>

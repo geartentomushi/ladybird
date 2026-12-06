@@ -27,6 +27,7 @@ pub struct FfiBoxTypeTransformationInput {
     pub is_mathml_mtd: bool,
     pub has_parent_display: bool,
     pub parent_display: FfiDisplay,
+    pub ruby_inlinifies: bool,
     /// The computed writing-mode of the element and of the box it would be the child of.
     pub writing_mode: u8,
     pub parent_writing_mode: u8,
@@ -65,6 +66,7 @@ pub(crate) fn rust_box_type_transformation_input(
     has_parent_display: bool,
     parent_display: FfiDisplay,
     parent_writing_mode: u8,
+    ruby_inlinifies: bool,
 ) -> FfiBoxTypeTransformationInput {
     use crate::css::style::bridge::element_adjustment_fact as fact;
 
@@ -82,6 +84,7 @@ pub(crate) fn rust_box_type_transformation_input(
         is_mathml_mtd: has(fact::IS_MATHML_MTD),
         has_parent_display,
         parent_display,
+        ruby_inlinifies,
         writing_mode: crate::css::css_enums::writing_mode::HORIZONTAL_TB,
         parent_writing_mode,
         is_svg_element: has(fact::IS_SVG_ELEMENT),
@@ -127,6 +130,7 @@ pub extern "C" fn rust_animated_box_type_transformation_input(
             false,
             FfiDisplay::block(),
             crate::css::css_enums::writing_mode::HORIZONTAL_TB,
+            false,
         ),
     }
 }
@@ -261,11 +265,10 @@ pub(super) fn compute_element_style_adjustments(
     }
 }
 
-// NB: css-display-3 also defines inlinification, but nothing triggers it yet (the only
-//     candidate is the ruby containment FIXME below), so only blockification is modeled.
 pub(super) enum BoxTypeTransformation {
     None,
     Blockify,
+    Inlinify,
 }
 
 pub(super) fn required_box_type_transformation(input: &FfiBoxTypeTransformationInput) -> BoxTypeTransformation {
@@ -281,7 +284,10 @@ pub(super) fn required_box_type_transformation(input: &FfiBoxTypeTransformationI
         return BoxTypeTransformation::Blockify;
     }
 
-    // FIXME: Containment in a ruby container inlinifies the box's display type, as described in [CSS-RUBY-1].
+    // https://drafts.csswg.org/css-ruby-1/#anon-gen-inlinize
+    if input.ruby_inlinifies {
+        return BoxTypeTransformation::Inlinify;
+    }
 
     // A parent with a grid or flex display value blockifies the box's display type. [CSS-GRID-1] [CSS-FLEXBOX-1]
     // NB: The C++ side supplies the first ancestor that is not `display: contents`; for a
@@ -380,6 +386,16 @@ pub(super) fn transform_box_type(input: &FfiBoxTypeTransformationInput) -> FfiBo
 
     match required_box_type_transformation(input) {
         BoxTypeTransformation::None => {}
+        BoxTypeTransformation::Inlinify => {
+            if new_display.is_outside_and_inside() && !new_display.is_inline_outside() {
+                let inside = if new_display.inside == display_inside::FLOW {
+                    display_inside::FLOW_ROOT
+                } else {
+                    new_display.inside
+                };
+                new_display = FfiDisplay::outside_and_inside(display_outside::INLINE, inside, new_display.list_item);
+            }
+        }
         BoxTypeTransformation::Blockify => {
             if display.is_block_outside() {
                 return unchanged(set_float_none);

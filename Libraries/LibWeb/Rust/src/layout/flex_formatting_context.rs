@@ -3933,7 +3933,7 @@ impl<'pass> FlexFormattingContext<'pass> {
     }
 
     fn resolve_own_auto_block_size_from_max_content_main_size(&mut self) {
-        let sizing = self.layout_input.as_ref().unwrap().sizing;
+        let sizing = &self.layout_input.as_ref().unwrap().sizing;
         let resolution_space = self.own_automatic_block_size_resolution_space;
         if resolution_space.is_none() && !sizing.root_is_measured_for_its_content_block_size {
             return;
@@ -3992,7 +3992,7 @@ impl<'pass> FlexFormattingContext<'pass> {
         if self.cross_axis_is_horizontal() {
             return;
         }
-        let sizing = self.layout_input.as_ref().unwrap().sizing;
+        let sizing = &self.layout_input.as_ref().unwrap().sizing;
         if let Some(resolution_space) = self.own_automatic_block_size_resolution_space {
             self.resolve_own_auto_block_size(self.automatic_block_size_from_line_cross_sizes(), resolution_space);
         } else if sizing.root_is_measured_for_its_content_block_size {

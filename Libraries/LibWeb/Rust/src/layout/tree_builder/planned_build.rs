@@ -301,6 +301,10 @@ fn commit_row_one_by_one(
     let planned_flags = host.data(slot).flags.get();
     let mut stamped_by_builder = true;
     let mut style_facts = None;
+    let resolve_style_parent = |parent: NodeSlotId| {
+        unit.and_then(|unit| unit.taken_over.get(&parent).copied())
+            .unwrap_or(parent)
+    };
     match row.source {
         OneByOneRowSource::Element {
             element,
@@ -340,6 +344,17 @@ fn commit_row_one_by_one(
                     crate::painting::selection::note_built_row_highlight_pseudo_styles(host.arena_mut(), slot, element);
                 }
             }
+        }
+        OneByOneRowSource::RubyAnnotationLevelFragment(source, element) => {
+            let source = resolve_style_parent(source);
+            let record = host.arena().node_style_record(source);
+            let taken = host.arena_mut().allocate_preallocated_row(slot);
+            assert_eq!(host.arena_mut().allocate_unbound(), slot);
+            host.arena_mut()
+                .stamp_dom_row(slot, NodeKind::BlockContainer, Some(element));
+            host.arena_mut().stamp_published_style(slot, record);
+            host.arena_mut().note_rows_share_dom_node(source, slot);
+            host.arena_mut().give_back_planned_row(slot, taken, !derived_on_commit);
         }
         OneByOneRowSource::Text(text) => {
             stamped_by_builder = false;
@@ -385,6 +400,7 @@ fn commit_row_one_by_one(
             style_parent,
             style_kind,
         } => {
+            let style_parent = resolve_style_parent(style_parent);
             let kind = host.data(slot).kind.get();
             let overrides = match style_kind {
                 AnonymousStyleKind::ButtonContentBox => AnonymousStyleOverrides {
@@ -420,6 +436,7 @@ fn commit_row_one_by_one(
             }
         }
         OneByOneRowSource::AnonymousTableBox { style_parent, kind } => {
+            let style_parent = resolve_style_parent(style_parent);
             let (style_kind, node_kind) = kind.style_and_node_kind();
             let taken = host.arena_mut().allocate_preallocated_row(slot);
             let wrapper = host
@@ -466,6 +483,7 @@ fn commit_row_one_by_one(
             host.arena_mut().give_back_planned_row(slot, taken, !derived_on_commit);
         }
         OneByOneRowSource::AnonymousWrapper { style_parent } => {
+            let style_parent = resolve_style_parent(style_parent);
             let kind = host.data(slot).kind.get();
             let taken = host.arena_mut().allocate_preallocated_row(slot);
             let wrapper = host

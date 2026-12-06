@@ -67,6 +67,7 @@ All properties associated with getComputedStyle(document.body):
     "paint-order",
     "pointer-events",
     "quotes",
+    "ruby-position",
     "scrollbar-color",
     "shape-rendering",
     "stroke",

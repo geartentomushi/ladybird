@@ -1,0 +1,5 @@
+An extra reading has its own track: true
+Both readings start above the bases: true
+Both readings move below the bases: true
+An appended reading pairs with its base: true
+Both readings in the alternating level are below: true

@@ -1492,6 +1492,63 @@ impl<'pass> InlineContentPreparer<'pass> {
         NodeFacts::new(&self.pass, node)
     }
 
+    fn ruby_base_edge_text(&self, column: Node, trailing: bool, trim: bool) -> Option<&'pass [u16]> {
+        let mut bases = super::ruby_formatting_context::base_wrappers(self.pass, column);
+        let base = (if trailing { bases.last() } else { bases.next() })?;
+        let mut node = if trailing {
+            self.pass.last_child(base)
+        } else {
+            self.pass.first_child(base)
+        };
+        while !node.is_invalid() {
+            let facts = self.facts(node);
+            if facts.is_text_node() {
+                let mut text = self.pass.text_content(node).text.as_slice();
+                if trim
+                    && matches!(
+                        self.style(self.pass.parent(node)).white_space_collapse(),
+                        white_space_collapse::COLLAPSE | white_space_collapse::PRESERVE_BREAKS
+                    )
+                {
+                    while text.last().is_some_and(|&unit| line_box_fragment::is_ascii_space(unit)) {
+                        text = &text[..text.len() - 1];
+                    }
+                }
+                if !text.is_empty() {
+                    return Some(text);
+                }
+            } else if facts.is_fragmented_inline() {
+                let child = if trailing {
+                    self.pass.last_child(node)
+                } else {
+                    self.pass.first_child(node)
+                };
+                if !child.is_invalid() {
+                    node = child;
+                    continue;
+                }
+            } else if !facts.is_floating_or_absolutely_positioned() {
+                return None;
+            }
+            loop {
+                let sibling = if trailing {
+                    self.pass.previous_sibling(node)
+                } else {
+                    self.pass.next_sibling(node)
+                };
+                if !sibling.is_invalid() {
+                    node = sibling;
+                    break;
+                }
+                node = self.pass.parent(node);
+                if node == base {
+                    return None;
+                }
+            }
+        }
+        None
+    }
+
     fn is_out_of_flow(&self, node: Node) -> bool {
         self.facts(node).is_floating_or_absolutely_positioned()
     }
@@ -1972,7 +2029,10 @@ impl<'pass> InlineContentPreparer<'pass> {
         {
             if previous_node.is_some_and(|node| {
                 let facts = self.facts(node);
-                !facts.is_text_node() && !facts.is_word_break_opportunity_node()
+                !facts.is_text_node()
+                    && !facts.is_word_break_opportunity_node()
+                    && (!node_facts::node_is_ruby_column(facts.data(), facts.computed_values_view_if_styled())
+                        || previous_text == OBJECT_REPLACEMENT_CHARACTER)
             }) {
                 can_break_before = text_chunker::soft_wrap_opportunity_after_atomic_inline(&full_text[chunk.start()..]);
             } else {
@@ -2115,15 +2175,72 @@ impl<'pass> InlineContentPreparer<'pass> {
             // white-space property on the nearest common ancestor of the two characters controls breaking"
             // NB: The opportunity before the box is decided here, and the text after it looks for the one after it.
             //     The box stands in the text before that text as U+FFFC OBJECT REPLACEMENT CHARACTER.
-            let can_break_before = self.previous_node.is_some_and(|previous_node| {
+            let wraps_at_boundary = self.previous_node.is_some_and(|previous_node| {
                 self.style(self.nearest_common_ancestor(previous_node, node))
                     .text_wrap_mode()
                     == text_wrap_mode::WRAP
             });
-            self.previous_text = Some(&OBJECT_REPLACEMENT_CHARACTER);
+            let is_ruby_column = node_facts::node_is_ruby_column(facts.data(), facts.computed_values_view_if_styled());
+            let is_paired_column = |node| {
+                let facts = self.facts(node);
+                node_facts::node_is_ruby_column(facts.data(), facts.computed_values_view_if_styled())
+                    && super::ruby_formatting_context::has_paired_annotation_level(self.pass, node)
+            };
+            let between_pairs = is_ruby_column
+                && self.previous_node.is_some_and(|previous| {
+                    self.pass.parent(previous) == self.pass.parent(node)
+                        && is_paired_column(previous)
+                        && is_paired_column(node)
+                        && self.ruby_base_edge_text(previous, true, false).is_some_and(|text| {
+                            text.last().is_some_and(|&unit| line_box_fragment::is_ascii_space(unit))
+                        })
+                });
+            let can_break_before = wraps_at_boundary
+                && (between_pairs
+                    || if let (Some(before), Some(after)) = (
+                        self.previous_text,
+                        is_ruby_column
+                            .then(|| self.ruby_base_edge_text(node, false, false))
+                            .flatten(),
+                    ) {
+                        if before == OBJECT_REPLACEMENT_CHARACTER {
+                            text_chunker::soft_wrap_opportunity_after_atomic_inline(after)
+                        } else {
+                            let style = self.style(node);
+                            let language = if style.line_break() == line_break::LOOSE {
+                                self.pass.arena().text_line_break_language(node)
+                            } else {
+                                text_chunker::LineBreakLanguage::Other
+                            };
+                            before.last().is_some_and(|&c| line_box_fragment::is_ascii_space(c))
+                                || text_chunker::soft_wrap_opportunity_between(
+                                    before,
+                                    after,
+                                    self.code_unit_before_previous_text,
+                                    self.previous_text_regional_indicators,
+                                    if self.previous_text_breaks_all {
+                                        word_break::BREAK_ALL
+                                    } else {
+                                        style.word_break()
+                                    },
+                                    style.line_break(),
+                                    language,
+                                    false,
+                                    false,
+                                )
+                        }
+                    } else {
+                        true
+                    });
+            let trailing_base_text = is_ruby_column
+                .then(|| self.ruby_base_edge_text(node, true, true))
+                .flatten();
+            self.previous_text = trailing_base_text.or(Some(&OBJECT_REPLACEMENT_CHARACTER));
             self.previous_node = Some(node);
-            self.previous_text_breaks_all = false;
-            self.previous_text_regional_indicators = 0;
+            self.previous_text_breaks_all =
+                trailing_base_text.is_some() && self.style(node).word_break() == word_break::BREAK_ALL;
+            self.previous_text_regional_indicators =
+                trailing_base_text.map_or(0, text_chunker::trailing_regional_indicator_count);
             self.code_unit_before_previous_text = None;
             self.skip_to_next_within_item();
             let mut flags = PreparedItem::TAKES_LEADING_EDGES | PreparedItem::TAKES_TRAILING_EDGES;

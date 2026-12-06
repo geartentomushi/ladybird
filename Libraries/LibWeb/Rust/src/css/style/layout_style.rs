@@ -27,6 +27,8 @@ pub(crate) enum AnonymousStyleKind {
     ButtonFlexWrapper,
     ButtonContentBox,
     FieldsetContentWrapper,
+    RubyColumn,
+    RubyAnnotation,
     InlineStyleWrapper,
     /// The inline box a writing suggestion's text renders in after the caret.
     WritingSuggestion,
@@ -107,6 +109,7 @@ groups! {
     AnchorValues => ANCHOR,
     BorderValues => BORDER,
     InheritedTextValues => INHERITED_TEXT,
+    FontValues => FONT,
     TransformValues => TRANSFORM,
 }
 
@@ -548,6 +551,18 @@ impl LayoutStyle {
         let block_flow = FfiDisplay::outside_and_inside(display_outside::BLOCK, display_inside::FLOW, false);
         match kind {
             AnonymousStyleKind::Wrapper | AnonymousStyleKind::ButtonContentBox => style.set_display(block_flow),
+            AnonymousStyleKind::RubyColumn => style.set_display(FfiDisplay::outside_and_inside(
+                display_outside::INLINE,
+                display_inside::RUBY,
+                false,
+            )),
+            AnonymousStyleKind::RubyAnnotation => {
+                style.set_display(block_flow);
+                style.edit::<FontValues>(|values| {
+                    values.line_height = ComputedStyleValueHandle::length(0.0);
+                    values.resolved_line_height_used = Default::default();
+                });
+            }
             AnonymousStyleKind::TableRow => style.set_display(FfiDisplay::internal(display_internal::TABLE_ROW)),
             AnonymousStyleKind::TableCell | AnonymousStyleKind::MissingTableCell => {
                 style.set_display(FfiDisplay::internal(display_internal::TABLE_CELL));

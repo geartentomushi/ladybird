@@ -1,0 +1,25 @@
+The readings share a level: true
+Readings pair with bases in order: true
+The readings share a level: true
+Readings pair with bases in order: true
+The readings share a level: true
+Readings pair with bases in order: true
+The extra reading has its own column: true
+The explicit readings share a level: true
+The explicit readings pair with bases: true
+The container selects the side: true
+The explicit readings share a level: true
+The explicit readings pair with bases: true
+The container selects the side: true
+Opposite direction preserves pairing: true
+Opposite direction preserves pairing: true
+Justification expands the paired tracks: true
+Justification preserves pairing: true
+Bases wrap only when allowed: true
+Readings wrap with their bases: true
+Annotation fragments follow reading order: true
+The annotation container covers both readings: true
+Bases wrap only when allowed: true
+Readings wrap with their bases: true
+Annotation fragments follow reading order: true
+The annotation container covers both readings: true

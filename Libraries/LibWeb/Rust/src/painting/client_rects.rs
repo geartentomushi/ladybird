@@ -331,13 +331,36 @@ pub(crate) fn for_each_client_rect(
         return;
     }
 
-    if row_is_populated {
-        for index in 0..paintable_geometry::fragment_count(arena, layout_node) {
-            push_rect_in_viewport_space(paintable_geometry::absolute_fragment_border_box_rect(
-                arena,
-                layout_node,
-                index,
-            ));
+    let mut push_block_rects = |node| {
+        if !arena.paintable_row_is_populated(node) {
+            return;
+        }
+        for index in 0..paintable_geometry::fragment_count(arena, node) {
+            let rect = paintable_geometry::absolute_fragment_border_box_rect(arena, node, index);
+            push_rect(viewport_mapping.rect_to_viewport(arena, node, rect, ViewportSpace::LayoutViewport));
+        }
+    };
+    push_block_rects(layout_node);
+    if let Some(row) = arena.node(layout_node)
+        && row.style().is_some_and(|style| {
+            style.display().internal == crate::css::css_enums::display_internal::RUBY_TEXT_CONTAINER
+        })
+        && let Some(identity) = row.style_node()
+        && let Some(column) = arena.node(row.parent())
+        && let Some(ruby) = arena.node(column.parent())
+        && ruby.style().is_some_and(|style| style.display().is_ruby_inside())
+    {
+        let mut next = column.next_sibling();
+        while let Some(column) = arena.node(next) {
+            for child in arena.children(next) {
+                if arena
+                    .node(child)
+                    .is_some_and(|child| child.generated_for() == 0 && child.style_node() == Some(identity))
+                {
+                    push_block_rects(child);
+                }
+            }
+            next = column.next_sibling();
         }
     }
 }

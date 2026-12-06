@@ -414,20 +414,24 @@ fn sizing_directives_match_ignoring_unobserved(
         outer_float_intrusion_before_list_item_children,
         treat_block_axis_percentage_insets_as_auto_beyond_root,
         math_stretch_size_constraint,
+        ruby_justification_inline_size,
+        ruby_annotation_column_widths,
         root_is_measured_for_its_content_block_size,
-    } = *a;
-    forced_content_block_size == b.forced_content_block_size
-        && forced_min_border_box_block_size == b.forced_min_border_box_block_size
-        && forced_table_box_border_box_inline_size == b.forced_table_box_border_box_inline_size
-        && table_box_content_block_offset_in_wrapper == b.table_box_content_block_offset_in_wrapper
-        && (content_block_size_after_run == b.content_block_size_after_run
+    } = a;
+    *forced_content_block_size == b.forced_content_block_size
+        && *forced_min_border_box_block_size == b.forced_min_border_box_block_size
+        && *forced_table_box_border_box_inline_size == b.forced_table_box_border_box_inline_size
+        && *table_box_content_block_offset_in_wrapper == b.table_box_content_block_offset_in_wrapper
+        && (*content_block_size_after_run == b.content_block_size_after_run
             || content_block_size_adopted_after_run_unobserved)
-        && table_cell_contents_block_offset == b.table_cell_contents_block_offset
-        && outer_float_intrusion_before_list_item_children == b.outer_float_intrusion_before_list_item_children
-        && treat_block_axis_percentage_insets_as_auto_beyond_root
+        && *table_cell_contents_block_offset == b.table_cell_contents_block_offset
+        && *outer_float_intrusion_before_list_item_children == b.outer_float_intrusion_before_list_item_children
+        && *treat_block_axis_percentage_insets_as_auto_beyond_root
             == b.treat_block_axis_percentage_insets_as_auto_beyond_root
-        && math_stretch_size_constraint == b.math_stretch_size_constraint
-        && root_is_measured_for_its_content_block_size == b.root_is_measured_for_its_content_block_size
+        && *math_stretch_size_constraint == b.math_stretch_size_constraint
+        && *ruby_justification_inline_size == b.ruby_justification_inline_size
+        && *ruby_annotation_column_widths == b.ruby_annotation_column_widths
+        && *root_is_measured_for_its_content_block_size == b.root_is_measured_for_its_content_block_size
 }
 
 /// What must still be true for a stored entry to be replayed: the slot

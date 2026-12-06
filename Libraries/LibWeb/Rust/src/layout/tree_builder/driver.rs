@@ -118,6 +118,10 @@ fn roots_of_marked_node(arena: &LayoutNodeArena, document: StyleNodeID, node: St
         return;
     }
     let row = arena.bound_row(node);
+    if let Some(owner) = arena.ruby_annotation_owner(node) {
+        roots.push(UnitRoot::Element(owner));
+        return;
+    }
     let is_attached = !row.is_invalid() && !arena.data(row).parent.get().is_invalid();
     let reasons = marks.reuse_reasons(node);
     let is_restyle = reasons & layout_tree_update_reuse_reason::RESTYLE != 0;

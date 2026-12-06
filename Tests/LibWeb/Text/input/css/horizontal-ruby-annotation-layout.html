@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<style>
+    @font-face { font-family: Ahem; src: url("../wpt-import/fonts/Ahem.ttf"); }
+    body { font: 32px/1 SerenitySans; }
+    rt { font: 16px/1 SerenitySans; }
+</style>
+<div><ruby id="ruby"><span id="first">Base</span><rtc><rt id="over">one</rt></rtc><rtc><rt id="under">two</rt></rtc><span id="second">Next</span><rt id="next">three</rt></ruby></div>
+<div id="tall-ruby-line" style="line-height: 3"><ruby><span>Base</span><rt>one</rt></ruby></div>
+<div id="tall-plain-line" style="line-height: 3"><span>Base</span></div>
+<div id="ruby-leading" style="font: 20px/40px Ahem"><ruby>X<rt style="font: 15px/normal Ahem">X</rt></ruby></div>
+<div id="spanning-line" style="font: 20px/3 Ahem; width: 200px"><ruby id="spanning-ruby"><rb id="spanning-first">A</rb><rb id="spanning-second">B</rb><rtc><span style="display:inline-block;width:100px"></span></rtc></ruby></div>
+<div id="bare-line" style="font: 20px/3 Ahem; width: 200px"><ruby id="bare-ruby"><rb id="bare-first">A</rb><rb id="bare-second">B</rb></ruby></div>
+<div style="display: block ruby"><span id="block-base">Base</span><rt id="block-note">one</rt></div>
+<div><ruby id="recursive-ruby"><rb><span><b id="nested-block" style="display:block">A</b></span></rb></ruby></div>
+<div style="line-height: 3"><span id="opening-prefix">あ</span><span id="opening">（</span><ruby id="opening-ruby"><span id="opening-base">べ</span><rt>る</rt></ruby></div>
+<div style="line-height: 3"><span id="closing-prefix">あ</span><ruby id="closing-ruby"><span id="closing-base">べ</span><rt>る</rt></ruby><span id="closing">）</span></div>
+<script>
+asyncTest(async done => {
+    await document.fonts.load("20px Ahem");
+    await document.fonts.load("15px Ahem");
+    const box = id => document.getElementById(id).getBoundingClientRect();
+    const center = rect => (rect.left + rect.right) / 2;
+    println(`First annotation above the base: ${box("over").bottom <= box("first").top}`);
+    println(`Second annotation below the base: ${box("under").top >= box("first").bottom}`);
+    println(`Next column starts after the first: ${box("second").left >= box("first").right}`);
+    println(`Next annotation centered on its own base: ${Math.abs(center(box("next")) - center(box("second"))) < 1}`);
+    ruby.style.rubyPosition = "under";
+    println(`Inherited under puts the first annotation below the base: ${box("over").top >= box("first").bottom}`);
+    const extra = document.createElement("rtc");
+    extra.innerHTML = '<rt id="extra">extra</rt>';
+    ruby.insertBefore(extra, document.getElementById("second"));
+    println(`Inserted annotation stays in the first column: ${Math.abs(center(box("extra")) - center(box("first"))) < 1}`);
+    extra.remove();
+    println(`Removing the annotation preserves the next column: ${Math.abs(center(box("next")) - center(box("second"))) < 1}`);
+    println(`Annotations fit in a tall line without adding height: ${box("tall-ruby-line").height === box("tall-plain-line").height}`);
+    println(`One-sided annotation can use the full leading between lines: ${box("ruby-leading").height === 40}`);
+    println(`A long annotation shares its extra width between its bases: ${box("spanning-ruby").width === 100 && box("spanning-first").x - box("spanning-ruby").x === 15 && box("spanning-second").x - box("spanning-first").x === 50}`);
+    println(`Unjustified bare ruby keeps its natural width: ${box("bare-ruby").width === 40 && box("bare-second").x - box("bare-first").x === 20}`);
+    document.getElementById("spanning-line").style.textAlignLast = "justify";
+    document.getElementById("bare-line").style.textAlignLast = "justify";
+    println(`A spanning annotation and bare ruby justify to the same base positions: ${box("spanning-ruby").width === 200 && box("bare-ruby").width === 200 && box("spanning-first").x === box("bare-first").x && box("spanning-second").x === box("bare-second").x && box("bare-second").x - box("bare-first").x === 100}`);
+    println(`Block ruby also lays out annotations above the base: ${box("block-note").bottom <= box("block-base").top}`);
+    println(`Inlinification reaches through inline descendants: ${getComputedStyle(document.getElementById("nested-block")).display === "inline-block"}`);
+    const recursiveRuby = document.getElementById("recursive-ruby");
+    const nestedBlock = document.getElementById("nested-block");
+    recursiveRuby.style.writingMode = "vertical-rl";
+    println(`Switching to vertical writing restores the descendant's block display: ${getComputedStyle(nestedBlock).display === "block"}`);
+    recursiveRuby.style.writingMode = "horizontal-tb";
+    println(`Switching back to horizontal writing inlinifies the descendant again: ${getComputedStyle(nestedBlock).display === "inline-block"}`);
+    ruby.style.position = "relative";
+    over.style.position = "relative";
+    const before = box("over");
+    ruby.style.left = "100px";
+    over.style.left = "10px";
+    over.style.top = "-50px";
+    const after = box("over");
+    println(`Ruby and annotation relative offsets accumulate without moving the line: ${after.x === before.x + 110 && after.y === before.y - 50}`);
+    for (const side of ["opening", "closing"]) {
+        const prefix = side + "-prefix";
+        const rubyId = side + "-ruby";
+        const width = box(rubyId).width + Math.max(box(prefix).width, box(side).width);
+        document.getElementById(side).parentElement.style.width = `${width}px`;
+        const baseTop = box(side + "-base").top;
+        println(`${side} punctuation wraps with the ruby base: ${Math.abs(box(side).top - baseTop) < 32 && baseTop - box(prefix).top > 32}`);
+    }
+    done();
+});
+</script>

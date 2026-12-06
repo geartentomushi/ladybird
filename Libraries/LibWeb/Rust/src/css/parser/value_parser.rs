@@ -280,6 +280,7 @@ fn property_uses_special_keyword_parser(property: u16) -> bool {
             | property_id::POSITION_VISIBILITY
             | property_id::QUOTES
             | property_id::ROTATE
+            | property_id::RUBY_POSITION
             | property_id::SCALE
             | property_id::TEXT_BOX_EDGE
             | property_id::TEXT_DECORATION_LINE
@@ -1451,6 +1452,23 @@ fn keyword_value_list(keywords: Vec<u16>) -> StyleValueData {
         0,
         true,
     )
+}
+
+fn parse_ruby_position_property(values: &[ComponentValue]) -> ParseOutcome {
+    let Some(keywords) = keyword_sequence(values) else {
+        return ParseOutcome::Invalid;
+    };
+    let value = match keywords.as_slice() {
+        &[keyword @ (keyword::ALTERNATE | keyword::OVER | keyword::UNDER | keyword::INTER_CHARACTER)] => {
+            StyleValueData::Keyword { keyword }
+        }
+        &[keyword::ALTERNATE, side @ (keyword::OVER | keyword::UNDER)]
+        | &[side @ (keyword::OVER | keyword::UNDER), keyword::ALTERNATE] => {
+            keyword_value_list(vec![keyword::ALTERNATE, side])
+        }
+        _ => return ParseOutcome::Invalid,
+    };
+    ParseOutcome::Parsed(shared_style_value(value))
 }
 
 fn parse_keyword_combination_property(property: u16, values: &[ComponentValue]) -> ParseOutcome {
@@ -6637,6 +6655,9 @@ fn parse_css_value_after_substitution_scan(
     }
     if property_id == property_id::TEXT_INDENT {
         return parse_text_indent_property(context, property_id, values);
+    }
+    if property_id == property_id::RUBY_POSITION {
+        return parse_ruby_position_property(values);
     }
     if property_id == property_id::TEXT_EMPHASIS_POSITION {
         return parse_text_emphasis_position_property(values);

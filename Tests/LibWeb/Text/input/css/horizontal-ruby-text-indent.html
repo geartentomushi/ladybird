@@ -1,0 +1,24 @@
+<!doctype html>
+<script src="../include.js"></script>
+<style>
+    div { font: 24px/2 SerenitySans; }
+    rt { font: 12px/1 SerenitySans; }
+    .indented { text-indent: 40px; }
+</style>
+<div><br><ruby id="normal"><span>A</span><rt>a</rt></ruby></div>
+<div class="indented"><br><ruby id="later"><span>A</span><rt>a</rt></ruby></div>
+<div class="indented"><ruby id="first"><span>A</span><rt>a</rt></ruby></div>
+<script>
+    test(() => {
+        const geometry = id => {
+            const ruby = document.getElementById(id);
+            const { x, width } = ruby.getBoundingClientRect();
+            return [x, width, ...Array.from(ruby.children, element => element.getBoundingClientRect().x - x)];
+        };
+        const [x, ...normal] = geometry("normal");
+        const [laterX, ...later] = geometry("later");
+        const [firstX, ...first] = geometry("first");
+        println(`Ruby on the second line has no internal indent: ${laterX === x && later.every((n, i) => n === normal[i])}`);
+        println(`First-line indentation moves the ruby without changing its geometry: ${firstX === x + 40 && first.every((n, i) => n === normal[i])}`);
+    });
+</script>

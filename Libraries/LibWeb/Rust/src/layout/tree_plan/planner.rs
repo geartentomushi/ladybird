@@ -2561,6 +2561,13 @@ impl<'a> Planner<'a> {
                         == 0));
         let planned = self.tree.node(node);
         let (kind, flags, facts) = (planned.kind(), planned.flags(), planned.facts());
+        let is_horizontal_ruby = self.tree.style_of(node).is_some_and(|style| {
+            style.display().is_ruby_inside()
+                && style.writing_mode() == crate::css::css_enums::writing_mode::HORIZONTAL_TB
+        });
+        let is_ruby_annotation_level = kind == NodeKind::BlockContainer
+            && self.tree.ruby_internal_display(node)
+                == Some(crate::css::css_enums::display_internal::RUBY_TEXT_CONTAINER);
         // https://drafts.csswg.org/css-tables-3/#fixup-algorithm
         // 1. Remove irrelevant boxes:
         // The following boxes are discarded as if they were display:none:
@@ -2692,6 +2699,8 @@ impl<'a> Planner<'a> {
                         NodeKind::InlineNode | NodeKind::ListItemBox | NodeKind::FrameSetBox | NodeKind::FieldSetBox
                     )
                     && flags & NodeFlag::UsesButtonLayout as u32 == 0
+                    && !is_horizontal_ruby
+                    && !is_ruby_annotation_level
                     && facts & box_fact::TABULAR_CONTAINER == 0
                     && !is_table_column_group
                     && !may_reference_clip_path
@@ -2795,6 +2804,11 @@ impl<'a> Planner<'a> {
         self.in_column_group_list = enclosing_in_column_group_list;
         let is_unit_list = std::mem::replace(&mut self.in_unit_list, enclosing_in_unit_list);
         self.fix_up_tables_in_child_list(node, is_unit_list);
+        if is_horizontal_ruby {
+            self.tree.wrap_ruby_columns(node, engine);
+        } else if is_ruby_annotation_level {
+            self.tree.wrap_ruby_annotation_units(node, engine);
+        }
     }
 
     /// Fixes up the parts of tables in the child list of `node`, which the walk planned all of, see
@@ -4304,6 +4318,19 @@ fn prepare_element(
         ElementLayoutKind::SvgPattern => Some(NodeKind::SVGPatternBox),
         ElementLayoutKind::Normal => match node_kind_for_element_box_kind(box_kind, kind_display, summary.appearance) {
             Some(NodeKind::ListItemBox) if uses_button_layout => Some(NodeKind::BlockContainer),
+            Some(NodeKind::InlineNode)
+                if kind_display.is_internal_ruby()
+                    && kind_display.internal == crate::css::css_enums::display_internal::RUBY_TEXT_CONTAINER
+                    && arena.flat_tree_parent(element).is_some_and(|parent| {
+                        engine.element_layout_inputs(parent).record.is_some_and(|record| {
+                            let style = crate::css::computed_value_views::ComputedValuesView::of(record.payloads);
+                            style.display().is_ruby_inside()
+                                && style.writing_mode() == crate::css::css_enums::writing_mode::HORIZONTAL_TB
+                        })
+                    }) =>
+            {
+                Some(NodeKind::BlockContainer)
+            }
             kind => kind,
         },
     };

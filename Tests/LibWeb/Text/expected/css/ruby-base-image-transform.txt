@@ -1,0 +1,1 @@
+A replaced ruby base can be transformed: true

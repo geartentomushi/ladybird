@@ -1,8 +1,8 @@
 Harness status: OK
 
-Found 375 tests
+Found 378 tests
 
-366 Pass
+369 Pass
 9 Fail
 Pass	Setup
 Pass	isolation (type: discrete) has testAccumulation function
@@ -178,6 +178,9 @@ Pass	quotes: ""“" "”" "‘" "’"" onto ""‘" "’" "“" "”""
 Pass	resize (type: discrete) has testAccumulation function
 Pass	resize: "horizontal" onto "both"
 Pass	resize: "both" onto "horizontal"
+Pass	ruby-position (type: discrete) has testAccumulation function
+Pass	ruby-position: "over" onto "under"
+Pass	ruby-position: "under" onto "over"
 Pass	scroll-behavior (type: discrete) has testAccumulation function
 Pass	scroll-behavior: "smooth" onto "auto"
 Pass	scroll-behavior: "auto" onto "smooth"

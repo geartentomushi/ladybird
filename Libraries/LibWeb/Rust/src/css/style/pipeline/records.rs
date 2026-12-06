@@ -2079,6 +2079,16 @@ impl<'a> Records<'a> {
         self.get_shared(node).map(|record| &**record)
     }
 
+    pub(super) fn previous_record_view(&self, node: StyleNodeID) -> Option<computed::StyleRecordView<'_>> {
+        let record = self.previous?.get(node)?;
+        Some(
+            self.state
+                .computed_group_sets
+                .composition_over_record(node, record)
+                .unwrap_or_else(|| record.view()),
+        )
+    }
+
     /// The records of the pseudo-elements of `node` that generate a box, by target.
     pub(super) fn pseudo_element_records(&self, node: StyleNodeID) -> &'a [(PseudoElementTarget, Arc<Record>)] {
         match self.cells.pseudo_element_records(node.element_slot()) {
