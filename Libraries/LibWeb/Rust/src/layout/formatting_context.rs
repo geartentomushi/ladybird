@@ -324,13 +324,23 @@ pub(super) fn layout_fragmented_child(
                 };
                 let mut measured = self::layout(run.pass, &measurement_request, RunSideInputs::default());
                 run.pass.receive_residue(measured.take_residue());
-                let total_block_size = measured.cells().content_block_size;
-                let remaining = total_block_size - consumed;
-                if total_block_size >= measured.outcome.automatic_content_block_size {
-                    remaining.max(layout.outcome.automatic_content_block_size)
-                } else {
-                    remaining
-                }
+                let measured_cells = measured.cells();
+                let sizing = run.sizing();
+                let constraints = request.key.input.containing_block_constraints;
+                let resolution_space = sizing.available_space_for_block_size_resolution(
+                    child,
+                    request.key.input.available_space,
+                    constraints,
+                );
+                let total_block_size = measured_cells
+                    .content_block_size
+                    .max(consumed + layout.outcome.automatic_content_block_size);
+                sizing.clamp_block_size_to_min_max(
+                    sizing_context::SizedBox::new(child, &measured_cells),
+                    total_block_size,
+                    resolution_space,
+                    constraints,
+                ) - consumed
             };
             cells.set_content_block_size(remaining_block_size);
         }
