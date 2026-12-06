@@ -934,6 +934,14 @@ mod tests {
             CssPixels::from_integer(120)
         );
         assert!(!links[1].fragment.scrollable_overflow.has_scrollable_overflow);
+        assert_eq!(
+            links[1]
+                .fragment
+                .scrollable_overflow
+                .rect_relative_to_padding_box
+                .right(),
+            CssPixels::default()
+        );
         arena
             .free_subtree(container)
             .destroy_shells_and_invoke_callbacks(&crate::stage::MainThread::for_test());
