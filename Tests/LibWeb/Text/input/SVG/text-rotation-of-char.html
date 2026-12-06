@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<style>
+    @font-face {
+        font-family: Ahem;
+        src: url("../../../Ref/data/fonts/Ahem.ttf");
+    }
+    svg { font: 20px Ahem; }
+</style>
+<svg width="400" height="200">
+    <text id="ordinary" rotate="5 10 15 20">  A<tspan rotate="-30">BC</tspan>DE</text>
+    <text id="pair" rotate="45 60">&#x1F600;A</text>
+    <path id="corner" d="M0 80 H20 V180"/>
+    <text id="on-path" rotate="0 15"><textPath href="#corner" startOffset="5">A<tspan>B</tspan></textPath></text>
+    <text id="hidden" display="none">A</text>
+</svg>
+<script>
+    asyncTest(async done => {
+        await document.fonts.load("20px Ahem");
+        const ordinary = document.getElementById("ordinary");
+        const span = ordinary.querySelector("tspan");
+        const pair = document.getElementById("pair");
+        const onPath = document.getElementById("on-path");
+        const rotations = element => Array.from({length: element.getNumberOfChars()},
+            (_, index) => element.getRotationOfChar(index)).join(" ");
+        println(`nested rotate lists: ${rotations(ordinary)}; span: ${rotations(span)}`);
+        span.removeAttribute("rotate");
+        ordinary.rotate.baseVal.getItem(0).value = 25;
+        println(`after mutations: ${rotations(ordinary)}; span: ${rotations(span)}`);
+        println(`surrogate pair: ${rotations(pair)}`);
+        println(`text along a corner: ${rotations(onPath)}; span: ${rotations(onPath.querySelector("tspan"))}`);
+        for (const [element, index] of [[ordinary, -1], [ordinary, 5], [document.getElementById("hidden"), 0]]) {
+            try {
+                println(`${element.id} at ${index}: ${element.getRotationOfChar(index)}`);
+            } catch (error) {
+                println(`${element.id} at ${index}: ${error.name}`);
+            }
+        }
+        done();
+    });
+</script>

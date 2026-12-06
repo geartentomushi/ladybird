@@ -48,6 +48,7 @@ public:
     WebIDL::ExceptionOr<GC::Ref<Geometry::DOMPoint>> get_start_position_of_char(WebIDL::UnsignedLong charnum);
     WebIDL::ExceptionOr<GC::Ref<Geometry::DOMPoint>> get_end_position_of_char(WebIDL::UnsignedLong charnum);
     WebIDL::ExceptionOr<GC::Ref<Geometry::DOMRect>> get_extent_of_char(WebIDL::UnsignedLong charnum);
+    WebIDL::ExceptionOr<float> get_rotation_of_char(WebIDL::UnsignedLong charnum);
     WebIDL::Long get_char_num_at_position(Bindings::DOMPointInit const&);
 
 protected:

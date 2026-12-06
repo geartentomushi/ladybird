@@ -2,29 +2,29 @@ Harness status: OK
 
 Found 25 tests
 
-25 Fail
-Fail	'text-orientation: mixed' - horizontal-tb
-Fail	'text-orientation: upright' - horizontal-tb
-Fail	'text-orientation: sideways' - horizontal-tb
-Fail	Rotation attribute - horizontal-tb
-Fail	<textPath> - horizontal-tb
-Fail	'text-orientation: mixed' - vertical-rl
-Fail	'text-orientation: upright' - vertical-rl
-Fail	'text-orientation: sideways' - vertical-rl
-Fail	Rotation attribute - vertical-rl
-Fail	<textPath> - vertical-rl
-Fail	'text-orientation: mixed' - vertical-lr
-Fail	'text-orientation: upright' - vertical-lr
-Fail	'text-orientation: sideways' - vertical-lr
-Fail	Rotation attribute - vertical-lr
-Fail	<textPath> - vertical-lr
-Fail	'text-orientation: mixed' - sideways-rl
-Fail	'text-orientation: upright' - sideways-rl
-Fail	'text-orientation: sideways' - sideways-rl
-Fail	Rotation attribute - sideways-rl
-Fail	<textPath> - sideways-rl
-Fail	'text-orientation: mixed' - sideways-lr
-Fail	'text-orientation: upright' - sideways-lr
-Fail	'text-orientation: sideways' - sideways-lr
-Fail	Rotation attribute - sideways-lr
-Fail	<textPath> - sideways-lr
+25 Pass
+Pass	'text-orientation: mixed' - horizontal-tb
+Pass	'text-orientation: upright' - horizontal-tb
+Pass	'text-orientation: sideways' - horizontal-tb
+Pass	Rotation attribute - horizontal-tb
+Pass	<textPath> - horizontal-tb
+Pass	'text-orientation: mixed' - vertical-rl
+Pass	'text-orientation: upright' - vertical-rl
+Pass	'text-orientation: sideways' - vertical-rl
+Pass	Rotation attribute - vertical-rl
+Pass	<textPath> - vertical-rl
+Pass	'text-orientation: mixed' - vertical-lr
+Pass	'text-orientation: upright' - vertical-lr
+Pass	'text-orientation: sideways' - vertical-lr
+Pass	Rotation attribute - vertical-lr
+Pass	<textPath> - vertical-lr
+Pass	'text-orientation: mixed' - sideways-rl
+Pass	'text-orientation: upright' - sideways-rl
+Pass	'text-orientation: sideways' - sideways-rl
+Pass	Rotation attribute - sideways-rl
+Pass	<textPath> - sideways-rl
+Pass	'text-orientation: mixed' - sideways-lr
+Pass	'text-orientation: upright' - sideways-lr
+Pass	'text-orientation: sideways' - sideways-lr
+Pass	Rotation attribute - sideways-lr
+Pass	<textPath> - sideways-lr

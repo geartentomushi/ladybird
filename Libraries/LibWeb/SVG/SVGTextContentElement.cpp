@@ -208,6 +208,15 @@ WebIDL::ExceptionOr<GC::Ref<Geometry::DOMRect>> SVGTextContentElement::get_exten
     return Geometry::DOMRect::create(rect);
 }
 
+// https://svgwg.org/svg2-draft/text.html#__svg__SVGTextContentElement__getRotationOfChar
+WebIDL::ExceptionOr<float> SVGTextContentElement::get_rotation_of_char(WebIDL::UnsignedLong charnum)
+{
+    auto cells = character_cells();
+    if (charnum >= cells.size())
+        return WebIDL::IndexSizeError::create("Character index out of range"_utf16);
+    return cells[charnum].rotation;
+}
+
 void SVGTextContentElement::attribute_changed(Utf16FlyString const& name, Optional<Utf16String> const& old_value, Optional<Utf16String> const& value, Optional<Utf16FlyString> const& namespace_)
 {
     Base::attribute_changed(name, old_value, value, namespace_);

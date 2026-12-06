@@ -555,7 +555,7 @@ void publish_svg_attribute_facts(DOM::Element& element)
     Vector<RustFFI::FfiSvgTextPosition> text_positions;
     if (auto const* text_element = as_if<SVG::SVGTextPositioningElement>(element)) {
         auto positioning = text_element->parsed_text_positioning();
-        auto length = max(max(positioning.x.size(), positioning.y.size()), max(positioning.dx.size(), positioning.dy.size()));
+        auto length = max(max(max(positioning.x.size(), positioning.y.size()), max(positioning.dx.size(), positioning.dy.size())), positioning.rotate.size());
         text_positions.ensure_capacity(length);
         auto value_at = [](auto const& values, size_t index) {
             return index < values.size() ? to_ffi_svg_length_value(values[index]) : RustFFI::FfiSvgLengthValue {};
@@ -566,6 +566,8 @@ void publish_svg_attribute_facts(DOM::Element& element)
                 .y = value_at(positioning.y, index),
                 .dx = value_at(positioning.dx, index),
                 .dy = value_at(positioning.dy, index),
+                .rotation = positioning.rotate.is_empty() ? 0.0f : positioning.rotate[min(index, positioning.rotate.size() - 1)],
+                .has_rotation = !positioning.rotate.is_empty(),
             });
         }
     }
