@@ -7964,7 +7964,7 @@ impl<'pass> BlockFormattingContext<'pass> {
                 && ({
                     let mut in_flow =
                         self.run.pass.children(current).filter(|&child| {
-                            self.facts(child).is_box() && self.is_first_or_last_in_flow_candidate(child)
+                            self.facts(child).is_box() && self.facts(child).is_flow_layout_participant()
                         });
                     let first = in_flow.next();
                     let second = in_flow.next();
