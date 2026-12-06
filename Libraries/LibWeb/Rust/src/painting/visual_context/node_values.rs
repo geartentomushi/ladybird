@@ -1206,12 +1206,22 @@ pub(crate) fn used_overflow(
     }
     // https://www.w3.org/TR/SVG11/masking.html#OverflowProperty
     // Within SVG content, the value 'auto' is equivalent to the value 'visible'.
+    // https://svgwg.org/svg2-draft/painting.html#RenderingMarkers
+    // If the 'overflow' property on the 'marker' element indicates that the marker needs to be clipped to its SVG
+    // viewport, then an implicit clipping path is established at the bounds of the SVG viewport.
+    // NB: The clip is a single path, so a marker that clips along either axis clips along both, like Firefox.
     if layout_arena.node_kind_if_live(node) == Some(crate::layout::node_data::NodeKind::SVGMarkerBox) {
-        if overflow_x == overflow::AUTO {
-            overflow_x = overflow::VISIBLE;
+        let clips = |value: u8| value != overflow::VISIBLE && value != overflow::AUTO;
+        let used = if clips(overflow_x) || clips(overflow_y) {
+            overflow::HIDDEN
+        } else {
+            overflow::VISIBLE
+        };
+        if !clips(overflow_x) {
+            overflow_x = used;
         }
-        if overflow_y == overflow::AUTO {
-            overflow_y = overflow::VISIBLE;
+        if !clips(overflow_y) {
+            overflow_y = used;
         }
     }
     (overflow_x, overflow_y)
