@@ -334,16 +334,22 @@ fn border_radius_is_initial(handle: &ComputedStyleValueHandle) -> bool {
 
 const NATIVE_APPEARANCE_CORNER_RADIUS_PX: i64 = 4;
 
-/// Whether the node is a devolvable widget rendered with its native appearance: its appearance is not none, and no
-/// author declaration disables native appearance for it.
+/// Whether a devolvable widget is rendered with its native appearance.
 /// https://drafts.csswg.org/css-ui/#appearance-disabling-properties
 pub(crate) fn has_native_appearance(
     style: ComputedValuesView<'_>,
     layout_arena: &impl PaintRead,
     slot: NodeSlotId,
 ) -> bool {
-    layout_arena.node_has_dom_paint_fact(slot, crate::layout::node_data::DomPaintFact::DevolvableWidget)
-        && style.appearance() != css_enums::appearance::NONE
+    use crate::layout::node_data::DomPaintFact;
+
+    let appearance = style.appearance();
+    // https://html.spec.whatwg.org/multipage/rendering.html#the-select-element-2
+    let devolved_drop_down = appearance == css_enums::appearance::MENULIST_BUTTON
+        && layout_arena.node_has_dom_paint_fact(slot, DomPaintFact::SelectDropDown);
+    layout_arena.node_has_dom_paint_fact(slot, DomPaintFact::DevolvableWidget)
+        && appearance != css_enums::appearance::NONE
+        && !devolved_drop_down
         && !style.native_appearance_disabled()
 }
 
