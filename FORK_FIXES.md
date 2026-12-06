@@ -838,6 +838,11 @@ Status tags:
 - **Why it existed**: The properties were never added to the CSS property list; upstream has them only in its unmerged SVG marker painting PR ([LadybirdBrowser/ladybird#16396](https://github.com/LadybirdBrowser/ladybird/pull/16396)).
 - **Fix**: Cherry-picked that PR's cascade commits: the three inherited `none | <url>` longhands, the `marker` shorthand that sets all three, and the SVG presentation attributes. Markers are still not placed or painted.
 
+### Interpolate registered transform custom properties *(Active; PR pending)*
+- **Issue**: Registered transform custom properties jumped to the end value instead of animating smoothly.
+- **Why it existed**: The custom-property animation path did not recognize transform functions or transform lists as values it could interpolate.
+- **Fix**: Use the transform interpolation rules for registered transform values, including matrix fallback for differing functions, and combine additive transform lists without treating invalid values as transforms.
+
 ### Parse CSS text-overflow strings *(Active; PR pending)*
 - **Issue**: Style declarations and computed-style queries rejected string values for `text-overflow`.
 - **Why it existed**: The property accepted only the `clip` and `ellipsis` keywords.

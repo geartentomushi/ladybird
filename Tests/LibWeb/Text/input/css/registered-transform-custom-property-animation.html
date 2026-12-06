@@ -1,0 +1,107 @@
+<!doctype html>
+<script src="../include.js"></script>
+<style>
+    @property --operation { syntax: "<transform-function>"; inherits: false; initial-value: translateX(100px); }
+    @property --operations { syntax: "<transform-list>"; inherits: false; initial-value: translateX(100px) scale(2); }
+    @property --optional-transform { syntax: "<transform-list> | none"; inherits: false; initial-value: none; }
+    @property --scale-list { syntax: "<transform-list>"; inherits: false; initial-value: scale(3); }
+    @property --comma-transforms { syntax: "<transform-function>#"; inherits: false; initial-value: scale(1), scale(2); }
+    @keyframes attr-transform-list {
+        from { --operations: translateX(100px); }
+        to { --operations: translateX(attr(data-translation px)); }
+    }
+</style>
+<div id="target" data-translation="200"></div>
+<script>
+    test(() => {
+        function halfway(animation) {
+            animation.pause();
+            animation.currentTime = 500;
+        }
+
+        function print(label, property) {
+            println(label + ": " + getComputedStyle(target).getPropertyValue(property));
+        }
+
+        const functionAnimation = target.animate({ "--operation": "translateX(200px)" }, 1000);
+        halfway(functionAnimation);
+        print("Implicit transform-function endpoint", "--operation");
+        functionAnimation.cancel();
+
+        const listKeyframes = { "--operations": ["translateX(200px) scale(3)", "translateX(300px) scale(4)"] };
+        const options = { duration: 1000, composite: "add" };
+        const listAnimation = target.animate(listKeyframes, options);
+        halfway(listAnimation);
+        print("Additive transform-list", "--operations");
+        listAnimation.cancel();
+
+        const invalidValue = "var(--missing, invalid)";
+        const base = target.animate({ "--operations": [invalidValue, invalidValue] }, 1000);
+        halfway(base);
+        print("Invalid transform-list without another effect", "--operations");
+        const top = target.animate(listKeyframes, options);
+        halfway(top);
+        print("Additive transform-list over an invalid effect", "--operations");
+        top.cancel();
+        base.cancel();
+
+        const discrete = target.animate({ "--optional-transform": "translateX(200px)" }, 1000);
+        discrete.pause();
+        discrete.currentTime = 250;
+        print("Keyword endpoint before midpoint", "--optional-transform");
+        discrete.currentTime = 750;
+        print("Keyword endpoint after midpoint", "--optional-transform");
+        discrete.cancel();
+
+        const mixedScale = target.animate({ "--operation": ["scale(100%)", "scale(3)"] }, 1000);
+        halfway(mixedScale);
+        print("Mixed scale units", "--operation");
+        mixedScale.cancel();
+
+        const builtinScale = target.animate({ transform: ["scale(100%)", "scale(3)"] }, 1000);
+        halfway(builtinScale);
+        println("Built-in transform mixed scale units: " + getComputedStyle(target).transform);
+        builtinScale.cancel();
+
+        const zeroScale = target.animate({ "--scale-list": ["scale(0%)", "scale(0%)"] }, { duration: 1000, composite: "accumulate" });
+        halfway(zeroScale);
+        print("Accumulated zero scale", "--scale-list");
+        zeroScale.cancel();
+
+        const skew = target.animate({ "--operation": ["skew(40deg)", "skew(0deg, 20deg)"] }, 1000);
+        halfway(skew);
+        print("Skew with an omitted angle", "--operation");
+        skew.cancel();
+
+        const comma = target.animate({ "--comma-transforms": ["translateX(100px), scale(2)", "scale(4), scale(4)"] }, 1000);
+        halfway(comma);
+        print("Comma-separated transforms interpolate pairwise", "--comma-transforms");
+        comma.cancel();
+
+        const differentLengths = target.animate({ "--comma-transforms": ["translateX(100px)", "translateX(200px), scale(4)"] }, 1000);
+        halfway(differentLengths);
+        print("Comma-separated transforms with different lengths", "--comma-transforms");
+        differentLengths.cancel();
+
+        const attr = target.animate({ "--operation": ["translateX(100px)", "translateX(attr(data-translation px))"] }, 1000);
+        halfway(attr);
+        print("Transform from an attribute", "--operation");
+        attr.cancel();
+
+        target.style.animation = "attr-transform-list 1s linear -0.5s paused";
+        const additive = target.animate({ "--operations": ["scale(2)", "scale(4)"] }, options);
+        halfway(additive);
+        print("Additive transform over a transform from an attribute", "--operations");
+        additive.cancel();
+        target.style.removeProperty("animation");
+
+        target.style.setProperty("--operation", "translateZ(100px)");
+        getComputedStyle(target).getPropertyValue("--operation");
+        target.style.transition = "--operation 1s linear";
+        target.style.setProperty("--operation", "scale(4)");
+        const [transition] = target.getAnimations();
+        println("Matrix fallback starts a CSS transition: " + (transition instanceof CSSTransition));
+        halfway(transition);
+        print("Transition between unlike transform functions", "--operation");
+    });
+</script>

@@ -8100,16 +8100,6 @@ fn finish_animation_sample(
     let custom_results = anim::evaluate_prepared_animations(&preparation, &mut batch);
     result.outcome = FfiHostAnimationSampleOutcome::Evaluated;
     if !custom_results.is_empty() {
-        let mut retained = custom_results
-            .into_iter()
-            .map(|(custom_name_id, value)| (custom_properties.name(custom_name_id).clone(), value))
-            .collect::<Vec<_>>();
-        // https://drafts.csswg.org/css-values-5/#cyclic-substitution-contexts
-        // NB: The substitution contexts of a cycle through an animation are marked cyclic like those of any other,
-        //     where a property holding a value of its keyframes substitutes what it reads. What they read has to be
-        //     looked at here, since each pass only substitutes the values the last one left.
-        let cycle_pseudo =
-            (input.pseudo_kind != crate::css::cascaded_properties::NO_PSEUDO_ELEMENT).then_some(input.pseudo_kind);
         // SAFETY: The stores are null or live for the sample.
         let inherited = unsafe {
             input
@@ -8118,6 +8108,28 @@ fn finish_animation_sample(
                 .cast::<crate::css::custom_properties::CustomPropertyStore>()
                 .as_ref()
         };
+        let retain_custom_results = |custom_properties: &anim::AnimatedCustomProperties,
+                                     results: Vec<(u32, RetainedStyleValueData)>| {
+            results
+                .into_iter()
+                .map(|(custom_name_id, value)| {
+                    let name = custom_properties.name(custom_name_id).clone();
+                    let value = if matches!(value.data(), StyleValueData::Keyword { keyword } if *keyword == keyword::UNSET) {
+                        registry.invalid_at_computed_value_time(&name, inherited)
+                    } else {
+                        value
+                    };
+                    (name, value)
+                })
+                .collect::<Vec<_>>()
+        };
+        let mut retained = retain_custom_results(&custom_properties, custom_results);
+        // https://drafts.csswg.org/css-values-5/#cyclic-substitution-contexts
+        // NB: The substitution contexts of a cycle through an animation are marked cyclic like those of any other,
+        //     where a property holding a value of its keyframes substitutes what it reads. What they read has to be
+        //     looked at here, since each pass only substitutes the values the last one left.
+        let cycle_pseudo =
+            (input.pseudo_kind != crate::css::cascaded_properties::NO_PSEUDO_ELEMENT).then_some(input.pseudo_kind);
         let cyclic_declarations = engine.check_custom_property_animation_cycles(
             node,
             cycle_pseudo,
@@ -8130,17 +8142,10 @@ fn finish_animation_sample(
         let preparation =
             std::sync::Arc::get_mut(&mut preparation).expect("custom-property preparations are not shared");
         if preparation.replace_cyclic_custom_property_endpoints(&custom_properties.intervals, registry, inherited) {
-            retained = anim::evaluate_prepared_animations(preparation, &mut batch)
-                .into_iter()
-                .map(|(custom_name_id, value)| (custom_properties.name(custom_name_id).clone(), value))
-                .collect();
-            // NB: Resolve surviving unset markers to the inherited or initial value. See the AD-HOC comment
-            //     in PreparedAnimationBatch::replace_cyclic_custom_property_endpoints for why this is deferred.
-            for (name, value) in &mut retained {
-                if matches!(value.data(), StyleValueData::Keyword { keyword } if *keyword == keyword::UNSET) {
-                    *value = registry.invalid_at_computed_value_time(name, inherited);
-                }
-            }
+            retained = retain_custom_results(
+                &custom_properties,
+                anim::evaluate_prepared_animations(preparation, &mut batch),
+            );
         }
         for name in cyclic_declarations {
             let value = registry.invalid_at_computed_value_time(&name, inherited);
