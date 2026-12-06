@@ -4657,7 +4657,7 @@ impl<'pass> FlexFormattingContext<'pass> {
                     next_pending.push(entry);
                     continue;
                 }
-                let content_y = item_content_start - items_consumed;
+                let content_y = (item_content_start - items_consumed).max(item_top_decoration);
                 offset.y = content_y;
                 let room = available - content_y;
                 if !self.row_flex_item_can_break_inside(node) {
