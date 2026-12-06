@@ -1035,6 +1035,11 @@ Status tags:
 - **Why it existed**: Element Send Keys scrolled to its target without checking whether it was already in view.
 - **Fix**: Scroll only when the target is not in view, as the WebDriver specification requires.
 
+### PR: TBD — Wait for the history test page's input handlers *(Active)*
+- **Issue**: The browser history traversal test sometimes timed out after sending Back.
+- **Why it existed**: The test could send both Back presses before the page installed the handler meant to cancel the first one.
+- **Fix**: Wait for the test page to report that its handlers are installed before exercising Back with the keyboard or mouse.
+
 ### Compare against the previous fork nightly *(Active)*
 - **Issue**: Nightly comparisons kept using the first baseline, and WPT regression candidates could not rerun on its browser.
 - **Why it existed**: Baseline lookup excluded completed nightlies that reported regressions, and the old baseline no longer had a retained browser runtime.
