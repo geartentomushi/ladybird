@@ -141,6 +141,7 @@ pub(crate) fn path_of_runs(runs: &[ShapedRun]) -> Path {
         .map(|run| GlyphRun {
             font: run.font.clone(),
             glyphs: run.glyphs.clone(),
+            rotations: Vec::new(),
         })
         .collect();
     Path::from_glyph_runs(&glyph_runs)

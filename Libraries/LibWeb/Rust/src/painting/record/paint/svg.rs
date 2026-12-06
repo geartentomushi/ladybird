@@ -25,7 +25,11 @@ use crate::painting::svg_paint_resources::{
     PublishedSvgGradient, PublishedSvgPaintServer, PublishedSvgPattern, SvgPaintResourceKind,
 };
 use crate::svg::stroke_style::{SvgStrokeStyle, svg_stroke_style_for_percentage_basis};
-use libgfx_rust::{AffineTransform, CapStyle, Color, FloatRect, JoinStyle, ShouldAntiAlias, WindingRule};
+use libgfx_rust::matrix::multiply_affine;
+use libgfx_rust::{
+    AffineTransform, CapStyle, Color, CompositingAndBlendingOperator, FloatRect, JoinStyle, MaskKind, ShouldAntiAlias,
+    WindingRule,
+};
 
 #[derive(Clone, Copy, Default)]
 struct SvgPaintFacts {
@@ -757,32 +761,79 @@ fn paint_color_glyph_runs<O: Observer>(
     let font_smoothing = style.inherited_text().font_smoothing;
     for run in runs {
         let font_id = recorder.register_font(&run.font);
-        let left = (run.bounds.x * device_scale).floor();
-        let top = (run.bounds.y * device_scale).floor();
-        let device_rect = libgfx_rust::IntRect::new(
-            left as i32,
-            top as i32,
-            ((run.bounds.right() * device_scale).ceil() - left) as i32,
-            ((run.bounds.bottom() * device_scale).ceil() - top) as i32,
-        );
-        recorder.recorder.draw_glyph_run(
-            libgfx_rust::FloatPoint { x: 0.0, y: 0.0 },
-            GlyphRunForRecording {
-                font_smoothing,
-                font_id: FontResourceId(font_id),
-                glyphs: run.glyphs.iter().map(|glyph| DisplayListGlyph {
-                    position: libgfx_rust::FloatPoint { x: glyph.x, y: glyph.y },
-                    glyph_id: glyph.glyph_id,
-                }),
-            },
-            Color::from_rgb(0, 0, 0).with_opacity(opacity),
-            0.0,
-            device_rect,
-            f64::from(device_scale),
-            libgfx_rust::GlyphRunOrientation::Horizontal,
-            device_rect,
-            svg_role,
-        );
+        let clip_group = (recorder.recorder.ambient_inline_clip_depth() != 0
+            && run.glyphs.iter().any(|glyph| glyph.rotation.is_some()))
+        .then(|| recorder.recorder.begin_isolated_group());
+        let draw = |recorder: &mut PaintRecorder<'_, O>,
+                    glyphs: &[crate::layout::fragment_tree::SvgColorGlyph],
+                    bounds: FloatRect| {
+            let left = (bounds.x * device_scale).floor();
+            let top = (bounds.y * device_scale).floor();
+            let device_rect = libgfx_rust::IntRect::new(
+                left as i32,
+                top as i32,
+                ((bounds.right() * device_scale).ceil() - left) as i32,
+                ((bounds.bottom() * device_scale).ceil() - top) as i32,
+            );
+            recorder.recorder.draw_glyph_run(
+                libgfx_rust::FloatPoint { x: 0.0, y: 0.0 },
+                GlyphRunForRecording {
+                    font_smoothing,
+                    font_id: FontResourceId(font_id),
+                    glyphs: glyphs.iter().map(|glyph| DisplayListGlyph {
+                        position: libgfx_rust::FloatPoint { x: glyph.x, y: glyph.y },
+                        glyph_id: glyph.glyph_id,
+                    }),
+                },
+                Color::from_rgb(0, 0, 0).with_opacity(opacity),
+                0.0,
+                device_rect,
+                f64::from(device_scale),
+                libgfx_rust::GlyphRunOrientation::Horizontal,
+                device_rect,
+                svg_role,
+            );
+        };
+        let mut start = 0;
+        for (index, glyph) in run.glyphs.iter().enumerate() {
+            let Some((mut rotation, bounds)) = glyph.rotation else {
+                continue;
+            };
+            if start < index {
+                draw(recorder, &run.glyphs[start..index], run.bounds);
+            }
+            rotation.values[4] *= device_scale;
+            rotation.values[5] *= device_scale;
+            let enclosing = recorder.recorder.ambient_inline_transform();
+            let transform = enclosing.map_or(rotation, |enclosing| multiply_affine(enclosing, rotation));
+            recorder.recorder.set_ambient_inline_transform(Some(transform));
+            draw(recorder, std::slice::from_ref(glyph), bounds);
+            recorder.recorder.set_ambient_inline_transform(enclosing);
+            start = index + 1;
+        }
+        if start < run.glyphs.len() {
+            draw(recorder, &run.glyphs[start..], run.bounds);
+        }
+        if let Some(group) = clip_group {
+            let left = (run.bounds.x * device_scale).floor();
+            let top = (run.bounds.y * device_scale).floor();
+            let bounds = FloatRect::new(
+                left,
+                top,
+                (run.bounds.right() * device_scale).ceil() - left,
+                (run.bounds.bottom() * device_scale).ceil() - top,
+            );
+            let bounds = recorder
+                .recorder
+                .ambient_inline_transform()
+                .map_or(bounds, |transform| transform.map_rect(bounds));
+            recorder.recorder.finish_isolated_group(
+                group,
+                bounds,
+                CompositingAndBlendingOperator::Normal,
+                MaskKind::Alpha,
+            );
+        }
     }
 }
 
