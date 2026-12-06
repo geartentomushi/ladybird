@@ -1,2 +1,4 @@
-Scroll offset: 80
+Scroll offset: 120
+Anchor movement: 0
+Scroll offset: 110
 Anchor movement: 0

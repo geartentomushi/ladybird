@@ -302,7 +302,7 @@ fn select_anchor(
             if let Some(anchor) = arena.dom_node_style_node(node) {
                 let visible_rect = clip_candidate_rect(rows, scroller, node, rect);
                 if visible_rect.intersects(region) {
-                    if region.contains_rect(visible_rect) {
+                    if region.contains_rect(rect) {
                         return Some((anchor, rect));
                     }
                     pending.push(Visit::Fallback(anchor, rect));

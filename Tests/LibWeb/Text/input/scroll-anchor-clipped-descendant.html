@@ -1,29 +1,53 @@
 <!DOCTYPE html>
 <style>
-    #scroller { overflow: auto; width: 250px; height: 120px; }
+    .scroller { overflow: auto; width: 250px; height: 120px; }
     #wrapper { position: relative; width: 100px; height: 10px; overflow-x: clip; }
     #clipped { position: absolute; left: 120px; top: 0; }
-    #spacer { height: 100px; overflow-anchor: none; }
-    #visible { margin-top: 90px; }
-    #tail { height: 500px; }
+    #hidden-spacer, #visible-spacer, #lead { height: 100px; overflow-anchor: none; }
+    #clipper { position: relative; width: 300px; height: 75px; overflow-y: clip; }
+    #panel { position: absolute; top: -50px; width: 100px; height: 160px; }
+    #panel-spacer { height: 80px; overflow-anchor: none; }
+    .tail { height: 500px; }
 </style>
 <script src="include.js"></script>
-<div id="scroller">
+<div id="scroller" class="scroller">
     <div id="wrapper">
         <div id="clipped">
-            <div id="spacer"></div>
+            <div id="hidden-spacer"></div>
             <div>Hidden</div>
         </div>
+        <div id="visible-spacer"></div>
+        <div id="visible">Visible anchor</div>
     </div>
-    <div id="visible">Visible anchor</div>
-    <div id="tail"></div>
+    <div class="tail"></div>
+</div>
+<div id="second-scroller" class="scroller">
+    <div id="lead"></div>
+    <div id="clipper">
+        <div id="panel">
+            <div id="panel-spacer"></div>
+            <div id="line">Visible line</div>
+        </div>
+    </div>
+    <div class="tail"></div>
 </div>
 <script>
     test(() => {
-        scroller.scrollTop = 80;
-        const before = visible.getBoundingClientRect().top;
-        spacer.style.height = "160px";
-        println(`Scroll offset: ${scroller.scrollTop}`);
-        println(`Anchor movement: ${visible.getBoundingClientRect().top - before}`);
+        function moveAnchor(scrollerId, anchorId, change) {
+            const scroller = document.getElementById(scrollerId);
+            const anchor = document.getElementById(anchorId);
+            scroller.scrollTop = 80;
+            const before = anchor.getBoundingClientRect().top;
+            change();
+            println(`Scroll offset: ${scroller.scrollTop}`);
+            println(`Anchor movement: ${anchor.getBoundingClientRect().top - before}`);
+        }
+        moveAnchor("scroller", "visible", () => {
+            document.getElementById("hidden-spacer").style.height = "160px";
+            document.getElementById("visible-spacer").style.height = "140px";
+        });
+        moveAnchor("second-scroller", "line", () => {
+            document.getElementById("panel-spacer").style.height = "110px";
+        });
     });
 </script>
