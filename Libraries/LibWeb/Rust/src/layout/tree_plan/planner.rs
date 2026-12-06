@@ -3068,12 +3068,8 @@ impl<'a> Planner<'a> {
         let is_marker =
             self.engine.element_construction_facts(resource) & element_construction_fact::IS_SVG_MARKER_ELEMENT != 0;
         let enclosing_marker_budget = self.nested_marker_resource_budget;
-        if is_marker {
-            match &mut self.nested_marker_resource_budget {
-                Some(0) => return,
-                Some(remaining) => *remaining -= 1,
-                None => self.nested_marker_resource_budget = Some(MAX_MARKER_RESOURCE_EXPANSIONS_PER_BRANCH),
-            }
+        if is_marker && self.nested_marker_resource_budget == Some(0) {
+            return;
         }
         let enclosing_mode = self.layout_svg_resource_with_forced_root;
         let enclosing_has_svg_root = self.has_svg_root;
@@ -3083,6 +3079,12 @@ impl<'a> Planner<'a> {
         if !self.resource_box_is_being_built(resource) {
             if is_mask && let Some(remaining) = &mut self.nested_mask_resource_budget {
                 *remaining -= 1;
+            }
+            if is_marker {
+                match &mut self.nested_marker_resource_budget {
+                    Some(remaining) => *remaining -= 1,
+                    None => self.nested_marker_resource_budget = Some(MAX_MARKER_RESOURCE_EXPANSIONS_PER_BRANCH),
+                }
             }
             self.plan_svg_resource_content(resource);
             self.report_svg_resource_reference(resource, referrer);
