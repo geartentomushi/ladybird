@@ -2032,9 +2032,13 @@ impl<'pass> SvgFormattingContext<'pass> {
                     transformed.extend_from_slice(&positions[cursor..cursor + unchanged]);
                     cursor += unchanged;
                     if edit.rendered_length_in_code_units != 0 {
-                        transformed.push(positions.get(cursor).copied().unwrap_or_default());
+                        let position = positions.get(cursor).copied().unwrap_or_default();
+                        transformed.push(position);
                         transformed.extend(std::iter::repeat_n(
-                            SvgTextPosition::default(),
+                            SvgTextPosition {
+                                rotation: position.rotation,
+                                ..SvgTextPosition::default()
+                            },
                             edit.rendered_length_in_code_units - 1,
                         ));
                     }
