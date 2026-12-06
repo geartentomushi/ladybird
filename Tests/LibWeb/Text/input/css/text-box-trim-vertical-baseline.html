@@ -9,6 +9,17 @@
         inline-size: 270px;
     }
     #trimmed { text-box-edge: cap alphabetic; }
+    .orthogonal-grid {
+        display: inline-grid;
+        grid-template-columns: max-content;
+        justify-items: first baseline;
+        font: 20px/40px Ahem;
+    }
+    .orthogonal-grid > div {
+        inline-size: 50px;
+        text-box-edge: cap alphabetic;
+    }
+    .orthogonal-grid > div:last-child { font: 40px/80px Ahem; }
 </style>
 <div id="flex"><div id="trimmed">A</div><div id="reference">B</div></div>
 <script src="../include.js"></script>
@@ -28,6 +39,29 @@
             for (const trim of ["none", "trim-start", "trim-end"]) {
                 trimmed.style.textBoxTrim = trim;
                 println(`${orientation} ${trim}: text offset ${textLeft(trimmed) - textLeft(reference)}`);
+            }
+        }
+        for (const mode of ["vertical-rl", "vertical-lr"]) {
+            for (const reverse of [false, true]) {
+                const grid = document.createElement("div");
+                grid.className = "orthogonal-grid";
+                grid.style.writingMode = reverse ? mode : "horizontal-tb";
+                grid.innerHTML = "<div><span>A</span><br>B</div><div><span>A</span></div>";
+                const [first, second] = grid.children;
+                const edge = reverse ? "top" : "left";
+                document.body.append(grid);
+                for (const orientation of reverse ? ["mixed"] : ["mixed", "sideways"]) {
+                    for (const item of grid.children) {
+                        item.style.writingMode = reverse ? "horizontal-tb" : mode;
+                        item.style.textOrientation = orientation;
+                    }
+                    const offsets = ["none", "trim-start", "trim-end", "trim-both"].map(trim => {
+                        first.style.textBoxTrim = trim;
+                        return first.firstChild.getBoundingClientRect()[edge] - second.firstChild.getBoundingClientRect()[edge];
+                    });
+                    println(`grid ${grid.style.writingMode} / ${first.style.writingMode} ${orientation}: first-line offsets ${offsets.join(", ")}`);
+                }
+                grid.remove();
             }
         }
         done();
