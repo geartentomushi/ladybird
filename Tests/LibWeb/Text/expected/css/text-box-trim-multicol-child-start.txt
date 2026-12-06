@@ -1,2 +1,4 @@
 anonymous: 0/10 0/50 120/0 120/40
 nested: 0/10 0/50 120/0 120/40
+clone-zero-percent: 0/10 0/50 120/0 120/40
+clone-zero-calc: 0/10 0/50 120/0 120/40
