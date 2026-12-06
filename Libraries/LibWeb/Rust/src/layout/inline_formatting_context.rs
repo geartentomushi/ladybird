@@ -2212,6 +2212,20 @@ impl<'context> InlineFormattingContext<'context> {
             return false;
         }
 
+        let mut node = self.containing_block;
+        while node != root {
+            if node.is_invalid() {
+                return false;
+            }
+            if TextBoxTrimSides::of_style(self.style(node)).start
+                && self.facts(node).computed_values_view_if_styled().is_some_and(|style| {
+                    style.misc_layout().box_decoration_break == crate::css::css_enums::box_decoration_break::SLICE
+                })
+            {
+                return false;
+            }
+            node = self.pass.parent(node);
+        }
         true
     }
 
