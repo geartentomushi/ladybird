@@ -1,0 +1,14 @@
+<!doctype html>
+<script src="../include.js"></script>
+<style>
+    img { display: ruby-base; width: 20px; height: 20px; }
+</style>
+<ruby><img src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='20'/%3E"><rt>a</rt></ruby>
+<script>
+    test(() => {
+        const image = document.querySelector("img");
+        const before = image.getBoundingClientRect().left;
+        image.style.transform = "translateX(60px)";
+        println(`A replaced ruby base can be transformed: ${image.getBoundingClientRect().left - before === 60}`);
+    });
+</script>
