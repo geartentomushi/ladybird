@@ -80,7 +80,7 @@ pub(crate) fn capture(arena: &LayoutNodeArena, focused_editable: Option<StyleNod
                 return Some(*pending);
             }
             let preferred = focused_editable.map(|element| arena.bound_row(element)).filter(|&row| {
-                belongs_to_scroller(&rows, scroller, row)
+                belongs_to_scroller(&rows, scroller, row, AnchorPhase::Selection)
                     && candidate_rect(&rows, row)
                         .is_some_and(|rect| clip_candidate_rect(&rows, scroller, row, rect).intersects(viewing_region))
             });
@@ -103,7 +103,7 @@ impl AnchorSnapshot {
         if !rows.paintable_row_is_populated(scroller)
             || !style_queries::is_scroll_container(rows, scroller)
             || previous_offset.y != self.scroll_top
-            || !belongs_to_scroller(rows, scroller, anchor)
+            || !belongs_to_scroller(rows, scroller, anchor, AnchorPhase::Adjustment)
             || has_suppression_trigger(arena, rows, self.scroller, scroller, anchor)
         {
             return None;
@@ -189,7 +189,12 @@ fn separates_anchor_candidates(rows: &impl PaintRead, node: NodeSlotId) -> bool 
     style_queries::is_scroll_container(rows, node) && paintable_geometry::has_scrollable_overflow(rows, node)
 }
 
-fn belongs_to_scroller(rows: &impl PaintRead, scroller: NodeSlotId, mut node: NodeSlotId) -> bool {
+enum AnchorPhase {
+    Selection,
+    Adjustment,
+}
+
+fn belongs_to_scroller(rows: &impl PaintRead, scroller: NodeSlotId, mut node: NodeSlotId, phase: AnchorPhase) -> bool {
     if node == scroller || excludes_subtree(rows, scroller, node) {
         return false;
     }
@@ -197,7 +202,9 @@ fn belongs_to_scroller(rows: &impl PaintRead, scroller: NodeSlotId, mut node: No
         if parent == scroller {
             return true;
         }
-        if separates_anchor_candidates(rows, parent) || excludes_subtree(rows, scroller, parent) {
+        if (matches!(phase, AnchorPhase::Selection) && separates_anchor_candidates(rows, parent))
+            || excludes_subtree(rows, scroller, parent)
+        {
             return false;
         }
         node = parent;

@@ -1,0 +1,5 @@
+Initially scrollable: false
+Now scrollable: true
+Outer offset: 160
+Inner offset: 0
+Anchor movement: 0
