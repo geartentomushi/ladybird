@@ -197,7 +197,7 @@ pub(crate) enum BlockResume {
         remaining_block_size: CssPixels,
     },
     InColumnFlex {
-        item_index: usize,
+        next_items: Vec<usize>,
         unused_fragment_space: CssPixels,
         padding_top: CssPixels,
         border_top: CssPixels,

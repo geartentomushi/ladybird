@@ -8388,7 +8388,6 @@ impl<'pass> BlockFormattingContext<'pass> {
                 style.effective_flex_direction(),
                 flex_direction::COLUMN | flex_direction::COLUMN_REVERSE
             )
-            && style.flex_wrap() == flex_wrap::NOWRAP
             && style.writing_mode() == writing_mode::HORIZONTAL_TB
             && !self
                 .run

@@ -1,0 +1,5 @@
+flex: 0,0 50x100 | 50,0 50x100
+first-line-start: 0,0 25x100 | 50,0 25x50
+first-line-end: 50,50 25x50
+second-line-start: 25,0 25x60
+second-line-end: 25,60 25x40 | 75,0 25x100
