@@ -335,9 +335,17 @@ impl<'pass> FormattingContextAlgorithm<'pass> for RubyColumnFormattingContext {
         if !root_cells.has_definite_inline_size {
             root_cells.set_content_inline_size(inline_size);
         }
-        let extra = (above + below - half_leading * 2).max(CssPixels::default());
-        let extra_below = (below - half_leading).clamp(CssPixels::default(), extra);
-        let extra_above = extra - extra_below;
+        let (extra_above, extra_below) = if run.pass.frame.writing_mode() == writing_mode::HORIZONTAL_TB {
+            let extra = (above + below - half_leading * 2).max(CssPixels::default());
+            let extra_below = (below - half_leading).clamp(CssPixels::default(), extra);
+            (extra - extra_below, extra_below)
+        } else {
+            // Facing readings on adjacent lines each get their own half of the leading.
+            (
+                (above - half_leading).max(CssPixels::default()),
+                (below - half_leading).max(CssPixels::default()),
+            )
+        };
         let inline_size = justified_inline_size.unwrap_or(inline_size);
         let rtl = StyleValues::for_node(&run.pass, run.box_).direction() == direction::RTL;
         let mut start = CssPixels::default();

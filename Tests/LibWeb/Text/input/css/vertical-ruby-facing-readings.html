@@ -1,0 +1,22 @@
+<!doctype html>
+<script src="../include.js"></script>
+<style>
+    @font-face { font-family: Ahem; src: url("../../../Ref/data/fonts/Ahem.ttf"); }
+    .sample { display: inline-block; writing-mode: vertical-rl; font: 20px/2 Ahem; }
+    .lr { writing-mode: vertical-lr; }
+    rt { font: 16px/1 Ahem; }
+</style>
+<div class="sample"><ruby style="ruby-position:under">X<rt>X</rt></ruby><br><ruby>X<rt>X</rt></ruby></div>
+<div class="sample lr"><ruby>X<rt>X</rt></ruby><br><ruby style="ruby-position:under">X<rt>X</rt></ruby></div>
+<script>
+    asyncTest(async done => {
+        await document.fonts.load("20px Ahem");
+        await document.fonts.load("16px Ahem");
+        for (const sample of document.querySelectorAll(".sample")) {
+            const [a, b] = [...sample.querySelectorAll("rt")].map(rt => rt.getBoundingClientRect());
+            println(getComputedStyle(sample).writingMode + " facing readings do not overlap: " +
+                (a.width > 0 && b.width > 0 && (a.right <= b.left || b.right <= a.left)));
+        }
+        done();
+    });
+</script>
