@@ -446,6 +446,33 @@ pub(crate) fn absolutize_registered_urls(
         StyleValueData::Image(payload) => {
             absolutize_image(payload, base_url, sheet, true).unwrap_or(Absolutized::Unchanged)
         }
+        StyleValueData::ImageSet(payload) => {
+            let mut changed = false;
+            let options = payload
+                .options
+                .as_slice()
+                .iter()
+                .map(|option| {
+                    let [image, resolution] = option.values();
+                    match absolutize_registered_urls(image.data(), base_url, sheet) {
+                        Absolutized::Changed(image) => {
+                            changed = true;
+                            option.with_values(image, resolution.clone())
+                        }
+                        Absolutized::Unchanged => option.clone(),
+                    }
+                })
+                .collect();
+            if changed {
+                Absolutized::Changed(retain_new(StyleValueData::ImageSet(StyleValueBox::new(
+                    ImageSetPayload {
+                        options: crate::css::style_value::RetainedImageSetOptionList::from_vec(options),
+                    },
+                ))))
+            } else {
+                Absolutized::Unchanged
+            }
+        }
         StyleValueData::ValueList {
             values,
             separator,

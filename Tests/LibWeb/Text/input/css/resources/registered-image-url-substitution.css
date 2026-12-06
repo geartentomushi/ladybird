@@ -4,6 +4,16 @@
     initial-value: url(https://example.test/initial.svg);
 }
 
+@property --image-set {
+    syntax: "<image>";
+    inherits: false;
+    initial-value: url(https://example.test/initial.svg);
+}
+
 #target {
     --image: url(image.svg);
+}
+
+#set {
+    --image-set: image-set(url(image.svg) 1x, url(image-2x.svg) 2x);
 }
