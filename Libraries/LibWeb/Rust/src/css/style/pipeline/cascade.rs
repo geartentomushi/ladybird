@@ -95,6 +95,7 @@ struct CustomCandidate {
     priority: CascadePriority,
     declaration: CustomDeclaration,
     written: RetainedStyleValueData,
+    source: WinnerSource,
 }
 
 /// Reusable scratch for cascading one element after another.
@@ -113,7 +114,7 @@ pub(super) struct Cascade {
     pub(super) winners: Vec<Winner>,
     /// The custom property declaration that won each name, highest priority first, with the
     /// value it was written with.
-    pub(super) custom_winners: Vec<(CustomDeclaration, RetainedStyleValueData)>,
+    pub(super) custom_winners: Vec<super::CascadedCustomProperty>,
     decided_names: Vec<StyleAtomID>,
     /// Each declaration of `revert` or `revert-layer` the ordered cascade met for a custom
     /// property it had not decided, with the name.
@@ -359,6 +360,7 @@ impl Cascade {
             if let Some((declared, written)) =
                 custom_declarations_of(state, index, self.declared_only.as_deref(), node, source, entry)
             {
+                let source_identity = custom_property_source_identity(state, source);
                 for (declaration, written) in declared.iter().zip(written) {
                     if declaration.important() != important
                         || self.decided_names.contains(&declaration.name)
@@ -377,7 +379,8 @@ impl Cascade {
                         }
                         CascadeOperator::Declared => {
                             self.decided_names.push(declaration.name);
-                            self.custom_winners.push((*declaration, written.clone()));
+                            self.custom_winners
+                                .push((*declaration, written.clone(), source_identity));
                         }
                         // A registered name's CSS-wide keywords take its registration's initial value, or
                         // the parent's value of one that does not inherit, which the store resolves
@@ -386,7 +389,7 @@ impl Cascade {
                             if state.custom_property_name_is_registered(declaration.name) =>
                         {
                             self.decided_names.push(declaration.name);
-                            self.custom_winners.push((*declaration, written.clone()));
+                            self.custom_winners.push((*declaration, written.clone(), None));
                         }
                         // https://drafts.csswg.org/css-variables-2/#defining-variables
                         // Custom properties are inherited, so these keep the inherited value.
@@ -399,6 +402,7 @@ impl Cascade {
                                 RetainedStyleValueData::from_owned(
                                     crate::css::style_value::StyleValueData::GuaranteedInvalid,
                                 ),
+                                None,
                             ));
                         }
                     }
@@ -502,12 +506,14 @@ impl Cascade {
                         candidate.priority = priority;
                         candidate.declaration = *declaration;
                         candidate.written = written.clone();
+                        candidate.source = source;
                     }
                     Some(_) => {}
                     None => self.custom_candidates.push(CustomCandidate {
                         priority,
                         declaration: *declaration,
                         written: written.clone(),
+                        source,
                     }),
                 }
             }
@@ -529,14 +535,18 @@ impl Cascade {
             }
             let declaration = candidate.declaration;
             match declaration.operator() {
-                CascadeOperator::Declared => self.custom_winners.push((declaration, candidate.written)),
+                CascadeOperator::Declared => self.custom_winners.push((
+                    declaration,
+                    candidate.written,
+                    custom_property_source_identity(state, candidate.source),
+                )),
                 // A registered name's CSS-wide keywords take its registration's initial value, or
                 // the parent's value of one that does not inherit, which the store resolves from
                 // the keyword written.
                 CascadeOperator::Inherit | CascadeOperator::Unset | CascadeOperator::Initial
                     if state.custom_property_name_is_registered(declaration.name) =>
                 {
-                    self.custom_winners.push((declaration, candidate.written));
+                    self.custom_winners.push((declaration, candidate.written, None));
                 }
                 // https://drafts.csswg.org/css-variables-2/#defining-variables
                 // Custom properties are inherited, so these keep the inherited value.
@@ -545,6 +555,7 @@ impl Cascade {
                 CascadeOperator::Initial => self.custom_winners.push((
                     declaration,
                     RetainedStyleValueData::from_owned(crate::css::style_value::StyleValueData::GuaranteedInvalid),
+                    None,
                 )),
                 CascadeOperator::Revert | CascadeOperator::RevertLayer => {
                     unreachable!("a reverting custom declaration rolls back above")
@@ -659,6 +670,7 @@ impl Cascade {
                         priority,
                         declaration: declared[at],
                         written: written[at].clone(),
+                        source,
                     });
                 }
             }
@@ -682,6 +694,13 @@ fn block_declarations<'a>(
         (WinnerSource::Rule(rule), _) => state.rules.declared_properties_of(rule),
         (WinnerSource::Element(kind), Some(own)) => own.declarations.declarations(kind).declared(),
         (WinnerSource::Element(kind), None) => state.element_declarations.declared_properties(node, kind),
+    }
+}
+
+fn custom_property_source_identity(state: &RetainedState, source: WinnerSource) -> Option<u64> {
+    match source {
+        WinnerSource::Rule(rule) => state.rule_source_identity(rule),
+        WinnerSource::Element(_) => None,
     }
 }
 

@@ -283,9 +283,9 @@ pub(super) fn record_differences(live: &Record, cold: &Record) -> Vec<String> {
         (None, None) => true,
         (Some(first), Some(second)) => {
             let same_declaration =
-                |first: &(CustomDeclaration, RetainedStyleValueData),
-                 second: &(CustomDeclaration, RetainedStyleValueData)| {
-                    first.0 == second.0 && retained_style_values_equal(&first.1, &second.1)
+                |first: (&CustomDeclaration, &RetainedStyleValueData, Option<u64>),
+                 second: (&CustomDeclaration, &RetainedStyleValueData, Option<u64>)| {
+                    first.0 == second.0 && first.2 == second.2 && retained_style_values_equal(first.1, second.1)
                 };
             first.len() == second.len()
                 && (first

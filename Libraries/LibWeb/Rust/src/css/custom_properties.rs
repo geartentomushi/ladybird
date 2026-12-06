@@ -622,7 +622,10 @@ pub(crate) struct CustomPropertyFinalization<'a> {
     /// Draws the random base value of a key the host published none for, from its name and whether
     /// the key's element is null.
     pub(crate) draw_random_base_value: Option<&'a DrawRandomBaseValue<'a>>,
+    pub(crate) style_sheets: Option<&'a CustomPropertyStyleSheets<'a>>,
 }
+
+pub(crate) type CustomPropertyStyleSheets<'a> = FastMap<usize, crate::css::absolutize::StyleSheetResourceContext<'a>>;
 
 /// Draws the random base value of a random caching key for the element computed: its name, and
 /// whether the key's element is null.
@@ -768,7 +771,8 @@ impl CustomPropertyRegistry {
                 .map_or_else(initial, |entry| entry.value.clone())
         };
 
-        let value = match value.to_css_wide_keyword() {
+        let css_wide_keyword = value.to_css_wide_keyword();
+        let value = match css_wide_keyword {
             // https://drafts.csswg.org/css-mixins/#resolve-function-styles
             // On result, all CSS-wide keywords are left unresolved.
             Some(keyword) if *name != Utf16FlyString::from_utf8("result") => {
@@ -816,9 +820,25 @@ impl CustomPropertyRegistry {
             return Ok((parsed, RegisteredValueReads::default()));
         }
 
-        // Without the element's lengths the value stays as parsed, as the host leaves one it has
-        // no computed style to compute against.
+        let style_sheet_resource_context = if css_wide_keyword.is_none() {
+            finalization
+                .style_sheets
+                .and_then(|style_sheets| style_sheets.get(&name_raw).copied())
+        } else {
+            None
+        };
+
+        // Longhands substitute these values before the element's lengths are available. A typed
+        // URL must already be absolute so reparsing the substitution cannot use the consumer's base.
         let Some(length) = finalization.length else {
+            let base_url = style_sheet_resource_context
+                .map(|context| context.base_url)
+                .filter(|base_url| !base_url.is_empty())
+                .unwrap_or(&self.document_base_url);
+            let parsed = match crate::css::absolutize::absolutize_registered_urls(parsed.data(), base_url) {
+                crate::css::absolutize::Absolutized::Changed(value) => value,
+                crate::css::absolutize::Absolutized::Unchanged => parsed,
+            };
             return Ok((
                 attr_tainted(parsed, contains_attr_tainted_values),
                 RegisteredValueReads::default(),
@@ -833,7 +853,7 @@ impl CustomPropertyRegistry {
             tree_counting: finalization.tree_counting,
             random_base_values: &random_base_values,
             document_base_url: &self.document_base_url,
-            style_sheet_resource_context: None,
+            style_sheet_resource_context,
             current_color: None,
         };
         let computed = match crate::css::absolutize::absolutize(parsed.data(), &context) {
@@ -1238,10 +1258,9 @@ impl CustomPropertyStore {
     /// Every name and value pointer must remain live for this call.
     pub(crate) unsafe fn cascaded_child(
         parent: Option<Arc<CustomPropertyStore>>,
-        values: Vec<(usize, bool, *const c_void)>,
+        values: impl Iterator<Item = (usize, bool, *const c_void)>,
     ) -> Arc<CustomPropertyStore> {
         let entries = values
-            .into_iter()
             .map(|(name_raw, important, value)| {
                 (
                     name_raw,

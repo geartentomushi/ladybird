@@ -378,13 +378,13 @@ fn absolutize_list(
 /// one changes.
 fn absolutize_list_if_changed(
     values: &RetainedStyleValueDataList,
-    context: &AbsolutizationContext,
+    absolutize: impl Fn(&StyleValueData) -> Option<Absolutized>,
 ) -> Option<Option<Vec<RetainedStyleValueData>>> {
     let values = values.as_slice();
     let mut changed: Option<Vec<RetainedStyleValueData>> = None;
     for (index, child) in values.iter().enumerate() {
         let absolutized = match child.optional_data() {
-            Some(data) => absolutize(data, context)?,
+            Some(data) => absolutize(data)?,
             None => Absolutized::Unchanged,
         };
         match (absolutized, &mut changed) {
@@ -400,6 +400,59 @@ fn absolutize_list_if_changed(
         }
     }
     Some(changed)
+}
+
+fn absolutize_url(payload: &UrlPayload, base_url: &[u8]) -> Absolutized {
+    let UrlPayload {
+        url,
+        url_type,
+        modifiers,
+    } = payload;
+    // https://drafts.csswg.org/css-values-4/#local-urls
+    // When serializing a url() with the local url flag set, it must serialize as just the fragment.
+    if url.is_empty() || url.is_fragment() {
+        return Absolutized::Unchanged;
+    }
+
+    // https://drafts.csswg.org/css-values-4/#relative-urls
+    // When a <url> appears in the computed value of a property, it is resolved to an absolute URL.
+    // The computed value of a URL that the UA cannot resolve to an absolute URL is the specified value.
+    let resolved_url = liburl_rust::basic_parse(url.url_input(), liburl_rust::BasicParseOptions::new()).or_else(|| {
+        let base_url = std::str::from_utf8(base_url).ok()?;
+        let base_url = liburl_rust::basic_parse(base_url, liburl_rust::BasicParseOptions::new())?;
+        liburl_rust::basic_parse(
+            url.url_input(),
+            liburl_rust::BasicParseOptions::new().base_url(&base_url),
+        )
+    });
+    let Some(resolved_url) = resolved_url else {
+        return Absolutized::Unchanged;
+    };
+    Absolutized::Changed(retain_new(StyleValueData::Url(StyleValueBox::new(UrlPayload {
+        url: crate::css::style_value::RetainedString::from_ascii(resolved_url.into()),
+        url_type: *url_type,
+        modifiers: modifiers.clone(),
+    }))))
+}
+
+/// Resolve typed custom-property URLs before serializing them for substitution into longhands.
+pub(crate) fn absolutize_registered_urls(value: &StyleValueData, base_url: &[u8]) -> Absolutized {
+    match value {
+        StyleValueData::Url(payload) => absolutize_url(payload, base_url),
+        StyleValueData::ValueList {
+            values,
+            separator,
+            collapsible,
+        } => match absolutize_list_if_changed(values, |value| Some(absolutize_registered_urls(value, base_url))) {
+            Some(Some(values)) => Absolutized::Changed(retain_new(StyleValueData::ValueList {
+                values: RetainedStyleValueDataList::from_retained_values(values),
+                separator: *separator,
+                collapsible: *collapsible,
+            })),
+            _ => Absolutized::Unchanged,
+        },
+        _ => Absolutized::Unchanged,
+    }
 }
 
 fn zero_px_length() -> StyleValueData {
@@ -1822,24 +1875,28 @@ pub(crate) fn absolutize(value: &StyleValueData, context: &AbsolutizationContext
                 }))
             )
         }
-        StyleValueData::Tuple { values } => Some(match absolutize_list_if_changed(values, context)? {
-            None => Absolutized::Unchanged,
-            Some(values) => Absolutized::Changed(retain_new(StyleValueData::Tuple {
-                values: RetainedStyleValueDataList::from_retained_values(values),
-            })),
-        }),
+        StyleValueData::Tuple { values } => Some(
+            match absolutize_list_if_changed(values, |value| absolutize(value, context))? {
+                None => Absolutized::Unchanged,
+                Some(values) => Absolutized::Changed(retain_new(StyleValueData::Tuple {
+                    values: RetainedStyleValueDataList::from_retained_values(values),
+                })),
+            },
+        ),
         StyleValueData::ValueList {
             values,
             separator,
             collapsible,
-        } => Some(match absolutize_list_if_changed(values, context)? {
-            None => Absolutized::Unchanged,
-            Some(values) => Absolutized::Changed(retain_new(StyleValueData::ValueList {
-                values: RetainedStyleValueDataList::from_retained_values(values),
-                separator: *separator,
-                collapsible: *collapsible,
-            })),
-        }),
+        } => Some(
+            match absolutize_list_if_changed(values, |value| absolutize(value, context))? {
+                None => Absolutized::Unchanged,
+                Some(values) => Absolutized::Changed(retain_new(StyleValueData::ValueList {
+                    values: RetainedStyleValueDataList::from_retained_values(values),
+                    separator: *separator,
+                    collapsible: *collapsible,
+                })),
+            },
+        ),
         StyleValueData::Content(content_payload) => {
             let ContentPayload { content, alt_text } = &**content_payload;
             let mut changed = false;
@@ -2378,44 +2435,12 @@ pub(crate) fn absolutize(value: &StyleValueData, context: &AbsolutizationContext
             })))
         }
         StyleValueData::Url(url_payload) => {
-            let UrlPayload {
-                url,
-                url_type,
-                modifiers,
-            } = &**url_payload;
-            // https://drafts.csswg.org/css-values-4/#local-urls
-            // When serializing a url() with the local url flag set, it must serialize as just the fragment.
-            if url.is_empty() || url.is_fragment() {
-                return Some(Absolutized::Unchanged);
-            }
-
-            // https://drafts.csswg.org/css-values-4/#relative-urls
-            // When a <url> appears in the computed value of a property, it is resolved to an absolute URL.
-            // The computed value of a URL that the UA cannot resolve to an absolute URL is the specified value.
-            let resolved_url = liburl_rust::basic_parse(url.url_input(), liburl_rust::BasicParseOptions::new())
-                .or_else(|| {
-                    let base_url = context
-                        .style_sheet_resource_context
-                        .map(|resource_context| resource_context.base_url)
-                        .filter(|base_url| !base_url.is_empty())
-                        .unwrap_or(context.document_base_url);
-                    let base_url = std::str::from_utf8(base_url).ok()?;
-                    let base_url = liburl_rust::basic_parse(base_url, liburl_rust::BasicParseOptions::new())?;
-                    liburl_rust::basic_parse(
-                        url.url_input(),
-                        liburl_rust::BasicParseOptions::new().base_url(&base_url),
-                    )
-                });
-            let Some(resolved_url) = resolved_url else {
-                return Some(Absolutized::Unchanged);
-            };
-            Some(Absolutized::Changed(retain_new(StyleValueData::Url(
-                StyleValueBox::new(UrlPayload {
-                    url: crate::css::style_value::RetainedString::from_ascii(resolved_url.into()),
-                    url_type: *url_type,
-                    modifiers: modifiers.clone(),
-                }),
-            ))))
+            let base_url = context
+                .style_sheet_resource_context
+                .map(|resource_context| resource_context.base_url)
+                .filter(|base_url| !base_url.is_empty())
+                .unwrap_or(context.document_base_url);
+            Some(absolutize_url(url_payload, base_url))
         }
         StyleValueData::Image { .. } => absolutize_image(value, context),
         // https://drafts.csswg.org/css-values-5/#random-caching

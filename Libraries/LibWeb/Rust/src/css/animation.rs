@@ -9246,13 +9246,36 @@ impl AnimatedCustomProperties {
         }
         // SAFETY: The sample keeps the name alive while it is retained for the lookup.
         let name = unsafe { ak::Utf16FlyString::from_raw_borrowed(self.name(name_id).raw()) };
+        let resource_context = property.style_sheet_resource_context;
+        let style_sheets = (matches!(property.value_source, FfiAnimationSpecifiedValueSource::Value)
+            && resource_context.has_value)
+            .then(|| {
+                let base_url = if resource_context.base_url_length == 0 {
+                    &[]
+                } else {
+                    // SAFETY: The resolved animation declarations hold the base URL for the sample.
+                    unsafe { ak::slice_from_raw_parts(resource_context.base_url, resource_context.base_url_length) }
+                };
+                [(
+                    name.raw_identity(),
+                    crate::css::absolutize::StyleSheetResourceContext {
+                        base_url,
+                        origin_clean: resource_context.origin_clean,
+                    },
+                )]
+                .into_iter()
+                .collect()
+            });
         registry
             .finalize_custom_property_value(
                 unsafe { KeyframeStores::store(self.stores.inheritance) },
                 name.raw_identity(),
                 &name,
                 CustomPropertyValueToFinalize::StyleValue(value),
-                finalization,
+                &crate::css::custom_properties::CustomPropertyFinalization {
+                    style_sheets: style_sheets.as_ref(),
+                    ..*finalization
+                },
             )
             .unwrap_or_else(|fallback| {
                 // As with cyclic intervals, do not add the unset fallback to an animation above

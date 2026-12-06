@@ -1485,7 +1485,8 @@ impl RareSetRef {
 
     /// The custom declarations the set holds beside its groups.
     pub(crate) fn custom_declarations(&self) -> Option<&crate::css::style::pipeline::CustomDeclarations> {
-        self.0.get().beside.custom_declarations.as_ref()
+        let declarations = &self.0.get().beside.custom_declarations;
+        (!declarations.is_empty()).then_some(declarations)
     }
 
     pub(crate) fn ptr_eq(&self, other: &Self) -> bool {
@@ -1889,7 +1890,8 @@ impl StyleGroups {
 
     /// The custom declarations the cascade of the element holding these groups decided.
     pub(crate) fn custom_declarations(&self) -> Option<&crate::css::style::pipeline::CustomDeclarations> {
-        self.rare.get().beside.custom_declarations.as_ref()
+        let declarations = &self.rare.get().beside.custom_declarations;
+        (!declarations.is_empty()).then_some(declarations)
     }
 
     /// The rare set of these groups.
@@ -1909,7 +1911,7 @@ impl StyleGroups {
     ) -> Self {
         let beside = crate::css::style::pipeline::RareSetFacts {
             facts: Some(facts),
-            custom_declarations,
+            custom_declarations: custom_declarations.unwrap_or_default(),
         };
         let holds_facts = |set: &RareSet| set.beside.is(&beside);
         if holds_facts(self.rare.get()) {

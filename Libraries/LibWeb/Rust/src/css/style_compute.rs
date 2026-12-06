@@ -8017,6 +8017,7 @@ fn finish_animation_sample(
         color_scheme: u8::try_from(table.effective_color_scheme())
             .unwrap_or(environment.color_scheme_input.preferred_color_scheme),
         draw_random_base_value: None,
+        style_sheets: None,
     };
     let mut custom_value_reads = crate::css::custom_properties::RegisteredValueReads::default();
     let custom_values = resolved

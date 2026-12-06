@@ -61,7 +61,7 @@ pub(super) use live::SettlingComposition;
 pub(super) use records::PseudoElementStyles;
 pub(super) use records::PseudoElementTarget;
 pub(crate) use records::Record;
-pub(crate) use records::{CustomDeclarations, RareSetFacts, RareStyleFacts};
+pub(crate) use records::{CascadedCustomProperty, CustomDeclarations, RareSetFacts, RareStyleFacts};
 pub(super) use records::{RecordFacts, Sample};
 
 pub(super) use rules::ProcessRuleIndexes;

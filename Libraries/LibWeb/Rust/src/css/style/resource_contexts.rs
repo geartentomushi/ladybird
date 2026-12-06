@@ -104,6 +104,13 @@ impl DocumentResourceContexts {
 }
 
 impl StyleSheetResourceContext {
+    pub(crate) fn as_absolutization_context(&self) -> crate::css::absolutize::StyleSheetResourceContext<'_> {
+        crate::css::absolutize::StyleSheetResourceContext {
+            base_url: &self.base_url,
+            origin_clean: self.origin_clean,
+        }
+    }
+
     /// The context as the drive reads it, borrowing this one's base URL.
     pub(crate) fn as_drive_context(&self) -> FfiStyleSheetResourceContext {
         FfiStyleSheetResourceContext {

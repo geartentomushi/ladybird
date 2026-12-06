@@ -90,7 +90,7 @@ pub(super) enum Declared<'d> {
     Matched(&'d [ElementMatch]),
     Picked {
         winners: &'d [Winner],
-        custom_winners: &'d [(CustomDeclaration, RetainedStyleValueData)],
+        custom_winners: &'d [super::CascadedCustomProperty],
         animation_name_scope: DeclarationScope,
     },
 }
@@ -121,7 +121,7 @@ enum EntryDeclarations {
     Matched(Box<[ElementMatch]>),
     Picked {
         winners: Box<[Winner]>,
-        custom_winners: Box<[(CustomDeclaration, RetainedStyleValueData)]>,
+        custom_winners: Box<[super::CascadedCustomProperty]>,
         animation_name_scope: DeclarationScope,
     },
 }
@@ -231,17 +231,14 @@ impl<'a> MatchedKey<'a> {
     }
 
     /// This key, looking for what `winners` and `custom_winners` were picked by a cascade.
-    pub(super) fn for_picked(
-        &self,
-        winners: &[Winner],
-        custom_winners: &[(CustomDeclaration, RetainedStyleValueData)],
-    ) -> Self {
+    pub(super) fn for_picked(&self, winners: &[Winner], custom_winners: &[super::CascadedCustomProperty]) -> Self {
         let mut hasher = crate::fast_hash::fast_hasher();
         self.context_hash.hash(&mut hasher);
         winners.hash(&mut hasher);
-        for (declared, written) in custom_winners {
+        for (declared, written, source) in custom_winners {
             declared.hash(&mut hasher);
             written.pointer().hash(&mut hasher);
+            source.hash(&mut hasher);
         }
         Self {
             hash: hasher.finish(),
@@ -588,10 +585,10 @@ impl EntryDeclarations {
                     && **held_winners == *winners
                     && held_custom_winners
                         .iter()
-                        .map(|(declared, written)| (*declared, written.pointer()))
+                        .map(|(declared, written, source)| (*declared, written.pointer(), *source))
                         .eq(custom_winners
                             .iter()
-                            .map(|(declared, written)| (*declared, written.pointer())))
+                            .map(|(declared, written, source)| (*declared, written.pointer(), *source)))
             }
             _ => false,
         }

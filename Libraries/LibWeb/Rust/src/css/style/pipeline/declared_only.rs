@@ -185,7 +185,8 @@ impl RetainedState {
                         computed.reads,
                         (cascade.animation_name_scope, computed.position_try_scope),
                     )),
-                    (!cascade.custom_winners.is_empty()).then(|| cascade.custom_winners.as_slice().into()),
+                    (!cascade.custom_winners.is_empty())
+                        .then(|| super::CustomDeclarations::new(&cascade.custom_winners)),
                     &[],
                 )
                 .with_custom_properties(custom_properties.as_ref()),
