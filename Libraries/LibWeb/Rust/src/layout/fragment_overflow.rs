@@ -553,26 +553,26 @@ pub(crate) fn scrollable_overflow_of<'link>(
                 .translated_by(contained.padding_box.location());
             let clip_x = child_overflow_x == overflow::CLIP;
             let clip_y = child_overflow_y == overflow::CLIP;
-            if let Some(style) = child_style {
-                if clip_x || clip_y {
-                    let clip =
-                        node_values::overflow_clip_edge(style, Some(child_row.kind()), |visual_box| match visual_box {
-                            crate::css::css_enums::background_box::CONTENT_BOX => contained.content_box,
-                            crate::css::css_enums::background_box::BORDER_BOX => contained.border_box,
-                            _ => contained.padding_box,
-                        });
-                    if clip_x {
-                        let left = untransformed_child_scrollable_overflow.left().max(clip.left());
-                        let right = untransformed_child_scrollable_overflow.right().min(clip.right());
-                        untransformed_child_scrollable_overflow.x = left;
-                        untransformed_child_scrollable_overflow.width = (right - left).max(CssPixels::default());
-                    }
-                    if clip_y {
-                        let top = untransformed_child_scrollable_overflow.top().max(clip.top());
-                        let bottom = untransformed_child_scrollable_overflow.bottom().min(clip.bottom());
-                        untransformed_child_scrollable_overflow.y = top;
-                        untransformed_child_scrollable_overflow.height = (bottom - top).max(CssPixels::default());
-                    }
+            if let Some(style) = child_style
+                && (clip_x || clip_y)
+            {
+                let clip =
+                    node_values::overflow_clip_edge(style, Some(child_row.kind()), |visual_box| match visual_box {
+                        crate::css::css_enums::background_box::CONTENT_BOX => contained.content_box,
+                        crate::css::css_enums::background_box::BORDER_BOX => contained.border_box,
+                        _ => contained.padding_box,
+                    });
+                if clip_x {
+                    let left = untransformed_child_scrollable_overflow.left().max(clip.left());
+                    let right = untransformed_child_scrollable_overflow.right().min(clip.right());
+                    untransformed_child_scrollable_overflow.x = left;
+                    untransformed_child_scrollable_overflow.width = (right - left).max(CssPixels::default());
+                }
+                if clip_y {
+                    let top = untransformed_child_scrollable_overflow.top().max(clip.top());
+                    let bottom = untransformed_child_scrollable_overflow.bottom().min(clip.bottom());
+                    untransformed_child_scrollable_overflow.y = top;
+                    untransformed_child_scrollable_overflow.height = (bottom - top).max(CssPixels::default());
                 }
             }
             let mut child_scrollable_overflow = through_transform(untransformed_child_scrollable_overflow);
