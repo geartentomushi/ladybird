@@ -1,19 +1,12 @@
 <!doctype html>
 <style>
-  body { margin: 0; }
-  table { display: inline-table; vertical-align: top; }
-  td { width: 20px; height: 20px; padding: 0; }
+  div { position: absolute; background: black; }
+  .row-rule { top: 0; left: 18px; width: 1px; height: 40px; }
+  .column-rule { top: 20px; left: 60px; width: 40px; height: 1px; }
+  .row-group-rule { top: 0; left: 138px; width: 1px; height: 41px; }
+  .column-group-rule { top: 20px; left: 119px; width: 41px; height: 1px; }
 </style>
-<table rules="cols">
-  <tr><td></td><td></td></tr>
-  <tr><td></td><td></td></tr>
-</table>
-<table rules="rows">
-  <tr><td></td><td></td></tr>
-  <tr><td></td><td></td></tr>
-</table>
-<table rules="groups">
-  <colgroup></colgroup><colgroup></colgroup>
-  <tbody><tr><td></td><td></td></tr></tbody>
-  <tbody><tr><td></td><td></td></tr></tbody>
-</table>
+<div class="row-rule"></div>
+<div class="column-rule"></div>
+<div class="row-group-rule"></div>
+<div class="column-group-rule"></div>

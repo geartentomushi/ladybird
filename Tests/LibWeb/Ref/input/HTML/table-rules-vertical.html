@@ -2,7 +2,10 @@
 <link rel="match" href="../../expected/HTML/table-rules-vertical-ref.html">
 <style>
   body { margin: 0; }
-  table { display: inline-table; vertical-align: top; writing-mode: vertical-rl; }
+  table { position: absolute; top: 0; writing-mode: vertical-rl; }
+  table[rules="rows"] { left: 0; }
+  table[rules="cols"] { left: 60px; }
+  table[rules="groups"] { left: 120px; }
   td { width: 20px; height: 20px; padding: 0; }
 </style>
 <table rules="rows">
