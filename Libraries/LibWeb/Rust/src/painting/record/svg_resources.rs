@@ -700,8 +700,11 @@ impl<O: Observer> PaintRecorder<'_, O> {
         };
         let enclosing_walk = self.svg_resource_walk.replace(walk);
         let enclosing_transform = self.recorder.set_ambient_inline_transform(Some(root_transform));
-        self.record_box_phase_inside_resource(root, PaintPhase::Background);
-        self.record_box_phase_inside_resource(root, PaintPhase::Border);
+        // CSS backgrounds and borders do not apply to a <marker>, which renders only its content.
+        if self.source.node_kind_if_live(root) != Some(NodeKind::SVGMarkerBox) {
+            self.record_box_phase_inside_resource(root, PaintPhase::Background);
+            self.record_box_phase_inside_resource(root, PaintPhase::Border);
+        }
         self.paint_svg_box_inside_resource(root, root_transform, include_root_element_transform);
         self.recorder.set_ambient_inline_transform(enclosing_transform);
         self.svg_resource_walk = enclosing_walk;
