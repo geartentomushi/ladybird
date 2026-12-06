@@ -164,6 +164,11 @@ Status tags:
 
 ## Layout & Rendering
 
+### [PR #219](https://github.com/geartentomushi/ladybird/pull/219) — Keep text-input block size across writing modes *(Active)*
+- **Issue**: Primitive text inputs (`text`, `email`, `password`, `search`, `tel`, `url`, `number`) were 4px too wide in vertical and sideways writing modes compared to their horizontal height.
+- **Why it existed**: The default stylesheet used physical `padding: 1px 3px`, which left 3px of padding on the left and right edges (the block axis) in vertical writing modes instead of 1px.
+- **Fix**: Switched the default text-input and textarea rule to logical `padding-block: 1px; padding-inline: 3px;` so block-axis padding stays 1px in every writing mode.
+
 ### [PR #209](https://github.com/geartentomushi/ladybird/pull/209) — Size animated nested SVG viewports from XML attributes *(Active)*
 - **Issue**: A nested SVG could grow to the outer SVG's width when CSS animated its width to `inherit`.
 - **Why it existed**: Nested viewports used the same computed CSS sizing properties as outer SVG boxes, so CSS could override the XML dimensions.
