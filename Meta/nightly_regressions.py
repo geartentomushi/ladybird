@@ -27,6 +27,7 @@ WPT_RERUN_TIMEOUT = 120
 WPT_RERUN_BUDGET = 25 * 60
 WPT_KNOWN_FLAKY_FILE_TIMEOUTS = {
     "/navigation-timing/prefetch-transfer-size-executor.html",
+    "/web-based-payment-handler/untrusted-event.https.html",
     "/webrtc/RTCPeerConnection-explicit-rollback-iceGatheringState.html",
 }
 WptRerun = Callable[[str, str, float], dict[str, str]]

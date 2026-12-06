@@ -194,6 +194,7 @@ class NightlyRegressionsTest(unittest.TestCase):
     def test_known_flaky_wpt_timeout_only_excludes_the_matching_file_result(self):
         for path in (
             "/navigation-timing/prefetch-transfer-size-executor.html",
+            "/web-based-payment-handler/untrusted-event.https.html",
             "/webrtc/RTCPeerConnection-explicit-rollback-iceGatheringState.html",
         ):
             for key, status, expected in (
