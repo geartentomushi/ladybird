@@ -1,0 +1,15 @@
+<!DOCTYPE html>
+<link rel="match" href="../expected/svg-text-vertical-ref.html">
+<style>
+    @font-face {
+        font-family: Ahem;
+        src: url("../data/fonts/Ahem.ttf");
+    }
+    svg { font: 20px Ahem; }
+</style>
+<svg width="190" height="150">
+    <text x="25" y="15" style="writing-mode: vertical-rl">X<tspan fill="blue">X</tspan>X</text>
+    <text x="70" y="15" style="writing-mode: vertical-lr; text-orientation: upright">X<tspan dy="10" fill="blue">X</tspan>X</text>
+    <text x="115" y="130" style="writing-mode: sideways-lr">X<tspan fill="blue">X</tspan>X</text>
+    <text x="165" y="15" style="writing-mode: vertical-rl" textLength="90" lengthAdjust="spacingAndGlyphs">XX</text>
+</svg>

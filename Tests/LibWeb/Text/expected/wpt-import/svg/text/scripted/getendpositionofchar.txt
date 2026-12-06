@@ -1,0 +1,11 @@
+Harness status: OK
+
+Found 6 tests
+
+6 Pass
+Pass	Left to right text
+Pass	Right to left text
+Pass	Rotated glyphs
+Pass	Sideways glyphs in vertical text
+Pass	Upright glyphs in vertical text
+Pass	Rotated glyphs in vertical text
