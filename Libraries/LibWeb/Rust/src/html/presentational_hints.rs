@@ -865,8 +865,9 @@ fn table_border(table: Element<'_>) -> u32 {
 
 // https://html.spec.whatwg.org/multipage/rendering.html#tables-2
 #[derive(Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
 enum TableRules {
-    None,
+    None = 1,
     Groups,
     Rows,
     Cols,
@@ -874,7 +875,21 @@ enum TableRules {
 }
 
 fn table_rules(table: Element<'_>) -> Option<TableRules> {
-    let value = attribute_in_no_namespace(table, "rules")?.units();
+    const STATES: [Option<TableRules>; 6] = [
+        None,
+        Some(TableRules::None),
+        Some(TableRules::Groups),
+        Some(TableRules::Rows),
+        Some(TableRules::Cols),
+        Some(TableRules::All),
+    ];
+    STATES[usize::from(table.core().class_state())]
+}
+
+pub(crate) fn table_rules_class_state(value: Option<Utf16StringUnits<'_>>) -> u8 {
+    let Some(value) = value else {
+        return 0;
+    };
     [
         ("none", TableRules::None),
         ("groups", TableRules::Groups),
@@ -883,7 +898,8 @@ fn table_rules(table: Element<'_>) -> Option<TableRules> {
         ("all", TableRules::All),
     ]
     .into_iter()
-    .find_map(|(name, rules)| equals_ignoring_case(value, name).then_some(rules))
+    .find_map(|(name, rules)| equals_ignoring_case(value, name).then_some(rules as u8))
+    .unwrap_or(0)
 }
 
 fn table_parent(element: Element<'_>) -> Option<Element<'_>> {
@@ -1051,7 +1067,10 @@ fn table_presentational_hints(element: Element<'_>, hints: &mut PresentationalHi
             .into_iter()
             .zip(visible_sides)
             {
-                hints.set(property, keyword_value(if visible { keyword::OUTSET } else { keyword::HIDDEN }));
+                hints.set(
+                    property,
+                    keyword_value(if visible { keyword::OUTSET } else { keyword::HIDDEN }),
+                );
             }
         }
     }

@@ -50,5 +50,12 @@ test(() => {
     printFrame();
     destination.removeAttribute("frame");
     printFrame();
+
+    const clone = destination.cloneNode(true);
+    document.body.append(clone);
+    println(getComputedStyle(clone.querySelector("td")).borderInlineEndStyle);
+    clone.setAttributeNS("urn:test", "rules", "all");
+    clone.removeAttributeNS(null, "rules");
+    println(getComputedStyle(clone.querySelector("td")).borderInlineEndStyle);
 });
 </script>
