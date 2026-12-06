@@ -23,5 +23,15 @@
 </style>
 <div>a</div>
 <script>
-    document.fonts.ready.then(() => document.documentElement.classList.remove("reftest-wait"));
+    (async () => {
+        try {
+            const faces = await document.fonts.load("32px Short", "ax");
+            if (faces.length !== 1)
+                throw new Error("Missing Short face");
+        } catch {
+            document.body.textContent = "Short failed to load";
+        } finally {
+            document.documentElement.classList.remove("reftest-wait");
+        }
+    })();
 </script>
