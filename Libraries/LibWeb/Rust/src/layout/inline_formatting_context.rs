@@ -4269,15 +4269,15 @@ impl<'context> InlineFormattingContext<'context> {
                         item_index,
                         offset_in_node: item.offset_in_node,
                     };
-                    if fragments_lines && self.parent.is_early_break_target(item.node) {
-                        let line_index = line_builder.line_index_for_block_level_box();
-                        interrupted_at = Some((line_index, position, None));
-                        break;
-                    }
                     let continuation = self
                         .interrupting_child_to_resume
                         .borrow_mut()
                         .take_if(|token| token.node == item.node);
+                    if fragments_lines && self.parent.is_early_break_target(item.node) {
+                        let line_index = line_builder.line_index_for_block_level_box();
+                        interrupted_at = Some((line_index, position, continuation));
+                        break;
+                    }
                     let outcome = self.parent.layout_interrupting_block_inside_inline_context(
                         self.run,
                         item.node,
