@@ -4931,16 +4931,20 @@ impl<'pass> FlexFormattingContext<'pass> {
         let end_decoration = container_cells.border_box_bottom(false);
         let zero = CssPixels::default();
         let inline_size = self.container_cells.content_inline_size();
+        let reverse_wrap = self.flex_lines.len() > 1 && self.is_direction_reverse();
         let mut tallest_padding = zero;
         for line_index in 0..self.flex_lines.len() {
             let mut items_block_end = zero;
-            for index in self.flex_lines[line_index].items.iter() {
+            for (position, index) in self.flex_lines[line_index].items.iter().enumerate() {
                 self.treat_used_cross_size_of_item_as_definite(index, container_cross_size_is_auto);
                 self.copy_dimensions_from_flex_item_to_box(index, false, inline_size);
                 let cells = self.flex_item_details[index].cells;
                 let item = &self.flex_items[index];
                 let style = self.flex_item_details[index].inputs.style;
-                if item.main_offset - cells.padding_top != items_block_end + item.margins.main_before
+                let item_start = item.main_offset - cells.padding_top;
+                let expected_start = items_block_end + item.margins.main_before;
+                let starts_later = reverse_wrap && position == 0 && item_start > expected_start;
+                if (item_start != expected_start && !starts_later)
                     || cells.margin_top < zero
                     || cells.margin_bottom < zero
                     || (cells.margin_top != zero && style.margin_top().contains_percentage())
