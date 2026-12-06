@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<script src="include.js"></script>
+<style>
+    body { margin: 0; }
+    .columns { columns: 3; column-gap: 0; column-fill: auto; width: 150px; height: 100px; }
+    .flex { display: flex; flex-direction: column; }
+</style>
+<div id="split" class="columns">
+    <div class="flex">
+        <div style="height: 40px"></div>
+        <div style="height: 120px; padding: 20px"></div>
+    </div>
+</div>
+<div id="deferred-start" class="columns">
+    <div class="flex">
+        <div style="height: 90px"></div>
+        <div style="height: 120px; padding: 20px"></div>
+    </div>
+</div>
+<div id="end-only" class="columns">
+    <div class="flex"><div style="height: 100px; padding-bottom: 20px"></div></div>
+</div>
+<div id="after-block" class="columns">
+    <div style="height: 90px"></div>
+    <div class="flex"><div style="height: 120px; padding-top: 20px"></div></div>
+</div>
+<div id="deferred-end-only" class="columns">
+    <div class="flex">
+        <div style="height: 90px"></div>
+        <div style="padding-bottom: 20px"></div>
+    </div>
+</div>
+<div id="definite-height" class="columns">
+    <div class="flex" style="height: 250px">
+        <div style="height: 90px"></div>
+        <div style="height: 120px; padding: 20px"></div>
+    </div>
+</div>
+<div id="following-sibling" class="columns">
+    <div class="flex" style="height: 195px">
+        <div style="height: 90px"></div>
+        <div style="height: 70px; padding-top: 20px"></div>
+    </div>
+    <div class="following" style="height: 5px"></div>
+</div>
+<div id="following-sibling-in-third-column" class="columns">
+    <div class="flex" style="height: 250px">
+        <div style="height: 90px"></div>
+        <div style="height: 120px; padding: 20px"></div>
+    </div>
+    <div class="following" style="height: 5px"></div>
+</div>
+<script>
+    test(() => {
+        for (const columns of document.querySelectorAll(".columns")) {
+            const origin = columns.getBoundingClientRect();
+            const flex = columns.querySelector(".flex");
+            println(columns.id);
+            for (const box of [flex, ...flex.children, ...columns.querySelectorAll(".following")]) {
+                println([...box.getClientRects()].map(({ x, y, width, height }) =>
+                    `${x - origin.x},${y - origin.y} ${width}x${height}`).join(" | "));
+            }
+            if (flex.style.height)
+                println(`computed height: ${getComputedStyle(flex).height}, offset height: ${flex.offsetHeight}`);
+        }
+    });
+</script>

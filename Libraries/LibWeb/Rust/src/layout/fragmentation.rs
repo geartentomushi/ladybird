@@ -198,6 +198,7 @@ pub(crate) enum BlockResume {
     },
     InColumnFlex {
         item_index: usize,
+        unused_fragment_space: CssPixels,
         padding_top: CssPixels,
         border_top: CssPixels,
     },
@@ -304,6 +305,8 @@ pub(crate) struct FragmentainerOutcome {
     pub(crate) outgoing: Option<Rc<BlockBreakToken>>,
     pub(super) has_breakable_column_flex_items: bool,
     pub(super) has_breakable_row_flex_items: bool,
+    /// The visible extent when a column flex fragment ends before an item's start padding.
+    pub(super) column_flex_fragment_block_size: Option<CssPixels>,
     pub(crate) needs_early_break_before: Option<Node>,
     pub(crate) minimal_space_shortage: Option<CssPixels>,
     pub(crate) tallest_unbreakable_block_size: CssPixels,
@@ -332,6 +335,7 @@ pub(super) struct FlowRootOverflow {
 /// breaks, and the memos the columns of a multi-column box share.
 pub(crate) struct FragmentainerSpace {
     pub(crate) block_size: Option<CssPixels>,
+    pub(super) has_content_before_root: bool,
     pub(crate) honors_forced_breaks: bool,
     pub(crate) incoming: Option<Rc<BlockBreakToken>>,
     pub(crate) inline_items: Rc<inline_level_iterator::InlineItemCache>,
@@ -363,6 +367,7 @@ impl FragmentainerSpace {
     pub(super) fn for_child(&self, block_size: Option<CssPixels>, incoming: Option<Rc<BlockBreakToken>>) -> Self {
         Self {
             block_size,
+            has_content_before_root: false,
             honors_forced_breaks: false,
             incoming,
             inline_items: self.inline_items.clone(),

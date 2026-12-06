@@ -5616,7 +5616,9 @@ impl<'pass> BlockFormattingContext<'pass> {
                 let block_start = containing_block_rect_in_root_now.y + placement.content_block_offset;
                 let available = fragmentainer.block_size.map(|size| size - block_start);
                 if available.is_none_or(|size| size > CssPixels::default()) {
-                    let space = fragmentainer.for_child(available, continuation.cloned());
+                    let mut space = fragmentainer.for_child(available, continuation.cloned());
+                    space.has_content_before_root =
+                        self.fragmentainer_has_content.get() && fragmentainer.allows_early_break_requests;
                     let mut cells = self.metrics_of(sized_child);
                     if let Some(
                         fragmentation::BlockResume::InColumnFlex {
@@ -5910,6 +5912,7 @@ impl<'pass> BlockFormattingContext<'pass> {
         // NB: A child its own run laid out is placed as that run handed it back, and any other with its cells here.
         let mut child_handed_back_by_its_run = None;
         let mut independent_child_break = None;
+        let mut column_flex_fragment_block_size = None;
         let mut has_breakable_column_flex_items = false;
         let mut ran_fragmented_flow_root = false;
         let mut flow_root_box_ended = false;
@@ -5942,6 +5945,7 @@ impl<'pass> BlockFormattingContext<'pass> {
             if let Some(outcome) = fragmentainer_outcome {
                 flow_root_box_ended = outcome.flow_root_box_ended;
                 independent_child_break = outcome.outgoing;
+                column_flex_fragment_block_size = outcome.column_flex_fragment_block_size;
                 has_breakable_column_flex_items =
                     outcome.has_breakable_column_flex_items || outcome.has_breakable_row_flex_items;
                 ran_fragmented_flow_root = independent_type == Some(formatting_context::FormattingContextType::Block);
@@ -6244,7 +6248,8 @@ impl<'pass> BlockFormattingContext<'pass> {
                 )
             });
             if let Some(token) = &independent_child_break {
-                let fragment_content_size = (token.consumed_block_size - consumed).max(CssPixels::default());
+                let fragment_content_size = column_flex_fragment_block_size
+                    .unwrap_or_else(|| (token.consumed_block_size - consumed).max(CssPixels::default()));
                 laid_out.cells.set_content_block_size(fragment_content_size);
                 let row_box_ended_here = matches!(
                     token.resume,
@@ -6256,9 +6261,18 @@ impl<'pass> BlockFormattingContext<'pass> {
                     laid_out.cells.margin_bottom = CssPixels::default();
                 }
             } else {
-                laid_out
-                    .cells
-                    .set_content_block_size((total_block_size - consumed).max(CssPixels::default()));
+                let unused_fragment_space =
+                    continuation
+                        .as_ref()
+                        .map_or(CssPixels::default(), |token| match token.resume {
+                            fragmentation::BlockResume::InColumnFlex {
+                                unused_fragment_space, ..
+                            } => unused_fragment_space,
+                            _ => CssPixels::default(),
+                        });
+                laid_out.cells.set_content_block_size(
+                    (total_block_size - consumed - unused_fragment_space).max(CssPixels::default()),
+                );
                 if continued_after_row_box_ended {
                     laid_out.cells.padding_bottom = CssPixels::default();
                     laid_out.cells.border_bottom = CssPixels::default();
@@ -8935,6 +8949,7 @@ impl<'pass> BlockFormattingContext<'pass> {
         loop {
             let fragmentainer = fragmentation::FragmentainerSpace {
                 block_size,
+                has_content_before_root: false,
                 honors_forced_breaks,
                 incoming: incoming.clone(),
                 inline_items: inline_items.clone(),
