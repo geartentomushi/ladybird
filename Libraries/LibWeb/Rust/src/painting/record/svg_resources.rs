@@ -674,11 +674,6 @@ impl<O: Observer> PaintRecorder<'_, O> {
             viewport_to_recorded_space = multiply_affine(enclosing, viewport_to_recorded_space);
         }
 
-        // Every command carries its ambient clips inline, and the display list caps their count. A deep chain of
-        // nested markers starts a group every so often, which records the clips gathered so far once on itself.
-        const MAX_AMBIENT_CLIPS_BEFORE_ISOLATING: usize = 64;
-        let isolated_group = (self.recorder.ambient_inline_clip_depth() >= MAX_AMBIENT_CLIPS_BEFORE_ISOLATING)
-            .then(|| self.recorder.begin_isolated_group());
         let clip_depth = self.recorder.ambient_inline_clip_depth();
         let viewport_clip =
             crate::painting::visual_context::node_values::overflow_clip_rect(self.source, marker).map(|rect| {
@@ -703,14 +698,6 @@ impl<O: Observer> PaintRecorder<'_, O> {
         // The placement supplies the root transform. Paint the marker as ordinary SVG content.
         self.walk_svg_resource(marker, viewport_to_recorded_space, false, false, consumer_clip);
         self.recorder.truncate_ambient_inline_clips(clip_depth);
-        if let Some(group) = isolated_group {
-            self.recorder.finish_isolated_group(
-                group,
-                consumer_clip,
-                CompositingAndBlendingOperator::Normal,
-                MaskKind::Alpha,
-            );
-        }
     }
 
     pub(crate) fn walk_svg_resource(
@@ -799,9 +786,25 @@ impl<O: Observer> PaintRecorder<'_, O> {
         parent_to_enclosing_space: AffineTransform,
         include_element_transform: bool,
     ) {
+        // Every command carries its ambient clips inline, and the display list caps their count. Deeply nested
+        // clipped content starts a group every so often, which records the clips gathered so far once on itself.
+        const MAX_AMBIENT_CLIPS_BEFORE_ISOLATING: usize = 64;
+        let isolated_group = (self.recorder.ambient_inline_clip_depth() >= MAX_AMBIENT_CLIPS_BEFORE_ISOLATING)
+            .then(|| self.recorder.begin_isolated_group());
         self.trace_scope(Operation::Named(Some(svg_box), "svg"), Action::Record, |this| {
             this.paint_svg_box_inside_resource_impl(svg_box, parent_to_enclosing_space, include_element_transform);
         });
+        if let Some(group) = isolated_group {
+            let walk = self
+                .svg_resource_walk
+                .expect("resource content paints inside a resource walk");
+            self.recorder.finish_isolated_group(
+                group,
+                walk.consumer_clip_rect,
+                CompositingAndBlendingOperator::Normal,
+                MaskKind::Alpha,
+            );
+        }
     }
 
     fn paint_svg_box_inside_resource_impl(
