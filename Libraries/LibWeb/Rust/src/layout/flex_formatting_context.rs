@@ -4864,7 +4864,7 @@ impl<'pass> FlexFormattingContext<'pass> {
                 deferred_floats: Vec::new(),
             }));
         }
-        if incoming_pending.is_none() {
+        if incoming.is_none() {
             self.derive_root_box_baselines();
         }
         true
