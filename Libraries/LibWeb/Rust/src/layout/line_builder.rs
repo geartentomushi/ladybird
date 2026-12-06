@@ -1429,12 +1429,12 @@ impl<'builder, 'context> LineBuilder<'builder, 'context> {
         if has_mark {
             let font = mark.font(*style);
             let metrics = super::text_emphasis::Metrics::new(&font);
-            let mut height = metrics.ascent + metrics.descent;
-            if mark.upright
-                && let Some((_, width)) = mark.upright_ink(&font, &mark.shape(&font))
-            {
-                height = height.max(CssPixels::nearest_value_for_f32(width).ceil());
-            }
+            let ink = if mark.upright {
+                mark.upright_ink(&font, &mark.shape(&font))
+            } else {
+                None
+            };
+            let height = mark.cross_size(&metrics, ink);
             let extent = super::text_emphasis::base_font_extent(
                 *style,
                 &glyphs.font,

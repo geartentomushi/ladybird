@@ -137,9 +137,7 @@ impl<'a> Mark<'a> {
         upright_ink: Option<(f32, f32)>,
     ) -> CssPixels {
         if self.upright {
-            let half_height = (metrics.ascent + metrics.descent) / 2;
-            let ink_extent = upright_ink.map_or(0.0, |(left, width)| if self.under { left + width } else { -left });
-            let center = base_extent + half_height.max(CssPixels::nearest_value_for_f32(ink_extent));
+            let center = base_extent + self.upright_cross_extents(metrics, upright_ink).0;
             return if self.under { center } else { -center };
         }
         if self.under {
@@ -147,6 +145,24 @@ impl<'a> Mark<'a> {
         } else {
             -base_extent - metrics.descent
         }
+    }
+
+    fn upright_cross_extents(&self, metrics: &Metrics, ink: Option<(f32, f32)>) -> (CssPixels, CssPixels) {
+        let half_height = (metrics.ascent + metrics.descent) / 2;
+        let (left, right) = ink.map_or((0.0, 0.0), |(left, width)| (-left, left + width));
+        let (near, far) = if self.under { (right, left) } else { (left, right) };
+        (
+            half_height.max(CssPixels::nearest_value_for_f32(near)),
+            half_height.max(CssPixels::nearest_value_for_f32(far)),
+        )
+    }
+
+    pub(crate) fn cross_size(&self, metrics: &Metrics, upright_ink: Option<(f32, f32)>) -> CssPixels {
+        if !self.upright {
+            return metrics.ascent + metrics.descent;
+        }
+        let (near, far) = self.upright_cross_extents(metrics, upright_ink);
+        (near + far).ceil()
     }
 }
 
@@ -169,6 +185,26 @@ mod upright_mark_tests {
         assert_eq!(mark.cross_offset(px(12), &metrics, Some((-5.0, 18.0))), px(-17));
         mark.under = true;
         assert_eq!(mark.cross_offset(px(12), &metrics, Some((-5.0, 18.0))), px(25));
+    }
+
+    #[test]
+    fn asymmetric_upright_ink_fits_in_reserved_space() {
+        let px = CssPixels::from_integer;
+        let metrics = Metrics {
+            ascent: px(12),
+            descent: px(4),
+        };
+        let mut mark = Mark {
+            text: &[b'x' as u16],
+            upright: true,
+            under: false,
+        };
+        let ink = Some((-2.0, 20.0));
+        assert_eq!(mark.cross_size(&metrics, ink), px(26));
+        assert_eq!(mark.cross_offset(px(0), &metrics, ink), px(-8));
+        mark.under = true;
+        assert_eq!(mark.cross_size(&metrics, ink), px(26));
+        assert_eq!(mark.cross_offset(px(0), &metrics, ink), px(18));
     }
 }
 
