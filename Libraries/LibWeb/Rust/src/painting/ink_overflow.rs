@@ -703,11 +703,12 @@ fn recalculated_ink_overflow(
     let mut ink = own;
     let padding = paintable_geometry::first_fragment_padding_box_rect(source, node);
     if let Some(link) = source.with_committed_fragment_link(node, |link| link.cloned()) {
+        let held = source.held_overflow_links_by_containing_fragment(node);
         let later_fragments = source.committed_side_data(node);
         let fragments =
             std::iter::once(&link).chain(later_fragments.box_fragments().iter().map(|fragment| &fragment.link));
         for (fragment_index, link) in fragments.enumerate() {
-            for child_link in source.links_in_containing_block_fragment(node, link, fragment_index as u32) {
+            for child_link in source.links_in_containing_block_fragment(node, link, fragment_index as u32, &held) {
                 let child = child_link.fragment.node;
                 include_child(&mut ink, child_ink_in_owner_space(source, child, padding));
             }
