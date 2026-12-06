@@ -6025,9 +6025,9 @@ impl<'pass> BlockFormattingContext<'pass> {
             let mut node_as_block_container =
                 BlockContainer::laid_out_in(&self.run.pass, node, self.metrics_of(sized_child), block_container);
             if self.is_multicol_container()
-                && facts.computed_values_view_if_styled().is_some_and(|style| {
-                    style.misc_layout().box_decoration_break == box_decoration_break::CLONE
-                })
+                && facts
+                    .computed_values_view_if_styled()
+                    .is_some_and(|style| style.misc_layout().box_decoration_break == box_decoration_break::CLONE)
             {
                 let cells = node_as_block_container.cells;
                 let (padding, border) =
