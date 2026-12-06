@@ -1302,13 +1302,19 @@ bool svg_element_has_css_layout_box(DOM::Element const& element)
 {
     if (element.namespace_uri() != Namespace::SVG || element.local_name() != "svg"sv)
         return false;
-    for (auto ancestor = element.parent_element(); ancestor; ancestor = ancestor->parent_element()) {
+    auto const* child = &element;
+    while (auto ancestor = child->parent_element()) {
+        child = ancestor.ptr();
         if (ancestor->namespace_uri() != Namespace::SVG)
             continue;
         if (ancestor->local_name() == "foreignObject"sv)
-            break;
+            return true;
         if (ancestor->local_name() == "svg"sv)
             return false;
+    }
+    if (auto const* shadow_root = as_if<DOM::ShadowRoot>(child->parent())) {
+        if (auto const* host = shadow_root->host())
+            return host->namespace_uri() != Namespace::SVG || host->local_name() != SVG::TagNames::use;
     }
     return true;
 }
