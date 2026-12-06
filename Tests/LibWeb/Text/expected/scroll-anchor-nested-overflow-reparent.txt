@@ -1,6 +1,6 @@
-Initially scrollable: true
+Destination is a scrollable panel: true
 Outer offset: 100
-Inner offset: 0
-Initially scrollable: true
-Outer offset: 100
-Inner offset: 0
+Anchor movement: 180
+Destination is a scrollable panel: false
+Outer offset: 280
+Anchor movement: 0

@@ -1024,7 +1024,6 @@ impl LayoutRoundAnswer {
                 offset.x != current.x
             });
             arena.pending_scroll_anchors = pending;
-            arena.scroll_anchor_reparented.clear();
             self.has_pending_scroll_anchors = !arena.pending_scroll_anchors.is_empty()
                 || !arena.scroll_anchor_style_changes.is_empty()
                 || !arena.scroll_anchor_out_of_flow_changes.is_empty();

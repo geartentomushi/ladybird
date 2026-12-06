@@ -4,7 +4,7 @@
     .source { height: 300px; }
     .spacer { height: 120px; overflow-anchor: none; }
     .wrapper { height: 300px; }
-    .inner { height: 100px; overflow: auto; }
+    .panel { height: 100px; overflow: auto; }
     .tail { height: 300px; }
 </style>
 <script src="include.js"></script>
@@ -13,28 +13,28 @@
         <div class="spacer"></div>
         <div class="anchor">Reading line</div>
     </div>
-    <div class="inner"><div class="tail"></div></div>
+    <div class="destination panel"><div class="tail"></div></div>
     <div class="tail"></div>
 </div>
 <div class="outer">
     <div class="source">
         <div class="spacer"></div>
-        <div class="wrapper"><div class="anchor">Reading line</div></div>
+        <div class="anchor">Reading line</div>
     </div>
-    <div class="inner"><div class="tail"></div></div>
+    <div class="destination wrapper"><div class="tail"></div></div>
     <div class="tail"></div>
 </div>
 <script>
     test(() => {
         for (const outer of document.querySelectorAll(".outer")) {
             const anchor = outer.querySelector(".anchor");
-            const inner = outer.querySelector(".inner");
+            const destination = outer.querySelector(".destination");
             outer.scrollTop = 100;
-            anchor.getBoundingClientRect();
-            println(`Initially scrollable: ${inner.scrollHeight > inner.clientHeight}`);
-            inner.moveBefore(outer.querySelector(".wrapper") ?? anchor, inner.firstElementChild);
+            const before = anchor.getBoundingClientRect().top;
+            println(`Destination is a scrollable panel: ${destination.classList.contains("panel") && destination.scrollHeight > destination.clientHeight}`);
+            destination.moveBefore(anchor, destination.firstElementChild);
             println(`Outer offset: ${outer.scrollTop}`);
-            println(`Inner offset: ${inner.scrollTop}`);
+            println(`Anchor movement: ${anchor.getBoundingClientRect().top - before}`);
         }
     });
 </script>

@@ -153,18 +153,6 @@ pub(crate) struct HostPublication {
 }
 
 impl HostPublication {
-    pub(crate) fn note_scroll_anchor_reparenting(&self, arena: &mut crate::layout::LayoutNodeArena) {
-        let reparented = arena.with_style_store(|engine| {
-            self.projection
-                .reparented_elements(&engine.projection)
-                .filter(|&node| arena.slot_is_live(arena.bound_row(node)))
-                .collect::<smallvec::SmallVec<[_; 4]>>()
-        });
-        for node in reparented {
-            arena.scroll_anchor_reparented.insert(node);
-        }
-    }
-
     /// How many elements' links the publication wrote, each of which may deepen the tree by a level.
     pub(crate) fn link_rows_written(&self) -> usize {
         self.projection.link_rows_written()
