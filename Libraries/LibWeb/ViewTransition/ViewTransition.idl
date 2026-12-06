@@ -8,6 +8,7 @@ interface ViewTransition {
     readonly attribute Promise<undefined> ready;
     readonly attribute Promise<undefined> finished;
     undefined skipTransition();
+    [SameObject] readonly attribute ViewTransitionTypeSet types;
 };
 
 // https://drafts.csswg.org/css-view-transitions-1/#additions-to-document-api

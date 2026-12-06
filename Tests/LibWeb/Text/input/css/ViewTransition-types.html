@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<script>
+    asyncTest(async (done) => {
+        const t1 = document.startViewTransition();
+        println(`instanceof: ${t1.types instanceof ViewTransitionTypeSet}`);
+        println(`sameObject: ${t1.types === t1.types}`);
+        println(`initial size: ${t1.types.size}`);
+        await t1.finished;
+
+        const t2 = document.startViewTransition();
+        const types = t2.types;
+        types.add("slide");
+        types.add("forward");
+        println(`added: ${JSON.stringify([...types])} size=${types.size}`);
+        println(`has slide: ${types.has("slide")}, has missing: ${types.has("missing")}`);
+        println(`delete forward: ${types.delete("forward")}, delete again: ${types.delete("forward")}`);
+        types.add("slide");
+        types.add(".");
+        types.add("");
+        types.add("123");
+        println(`deduped: ${JSON.stringify([...types])}`);
+        await t2.finished;
+
+        types.add("after-finish");
+        println(`after finish: ${JSON.stringify([...types])}`);
+        types.clear();
+        println(`after clear: ${JSON.stringify([...types])} size=${types.size}`);
+        done();
+    });
+</script>

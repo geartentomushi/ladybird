@@ -125,6 +125,11 @@ ALLOWED_REALM_MENTIONS = {
         8,
         "policy creation reports CSP violations in the caller's realm, and the Rust factory is created for its global's realm",
     ),
+    "ViewTransition": (
+        1,
+        2,
+        "setlike bindings glue for ViewTransitionTypeSet materializes per-world JS::Set caches in the wrapper's realm",
+    ),
     "WebAssembly": (
         2,
         8,

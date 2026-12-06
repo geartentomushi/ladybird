@@ -14,6 +14,7 @@ def bindings_glue_header_for_interface(interface: Interface, wrapper_interface_n
     module_headers = {
         "CSS": "LibWeb/CSS/BindingsGlue.h",
         "IndexedDB": "LibWeb/IndexedDB/BindingsGlue.h",
+        "ViewTransition": "LibWeb/ViewTransition/BindingsGlue.h",
         "WebRTC": "LibWeb/WebRTC/BindingsGlue.h",
     }
     if module in module_headers:

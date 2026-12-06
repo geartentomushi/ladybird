@@ -643,6 +643,7 @@ VideoTrack
 VideoTrackList
 ViewTimeline
 ViewTransition
+ViewTransitionTypeSet
 VisibilityStateEntry
 VisualViewport
 WaveShaperNode
