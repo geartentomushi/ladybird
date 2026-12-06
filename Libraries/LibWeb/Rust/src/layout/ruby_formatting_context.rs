@@ -233,6 +233,7 @@ impl<'pass> FormattingContextAlgorithm<'pass> for RubyColumnFormattingContext {
                 (wrapper, layout)
             })
             .collect::<Vec<_>>();
+        let has_paired_readings = layers.iter().any(|(_, layout)| layout.is_none());
         let column_width = total_column_width(&column_widths);
         let inline_size = layers
             .iter()
@@ -319,7 +320,7 @@ impl<'pass> FormattingContextAlgorithm<'pass> for RubyColumnFormattingContext {
             let cells = layout.cells();
             let track_width = column_widths[index];
             let (ascent, _) = base_metrics(child, &layout);
-            let indent = if justified_inline_size.is_some() {
+            let indent = if justified_inline_size.is_some() && !has_paired_readings {
                 CssPixels::default()
             } else {
                 (track_width - cells.content_inline_size) / 2
