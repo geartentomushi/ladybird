@@ -518,8 +518,17 @@ pub(crate) fn committed_fragment_border(arena: &impl GeometryRead, slot: NodeSlo
     .unwrap_or_default()
 }
 
+pub(crate) fn committed_box_fragments_clone_decoration(arena: &impl GeometryRead, slot: NodeSlotId) -> bool {
+    arena.with_committed_fragment_link(slot, |link| {
+        link.is_some_and(|link| link.fragment.breaks.clones_decoration)
+    })
+}
+
 pub(crate) fn committed_fragment_present_edges(arena: &impl GeometryRead, slot: NodeSlotId, index: usize) -> u8 {
     let edges_of = |fragment: &crate::layout::fragment_tree::Fragment| {
+        if fragment.breaks.clones_decoration {
+            return crate::painting::record::paint::border::ALL_PIECE_EDGES;
+        }
         let edge = |side| match fragment.breaks.decoration_frame.physical_side(side) {
             Side::Top => PIECE_EDGE_TOP,
             Side::Right => PIECE_EDGE_RIGHT,

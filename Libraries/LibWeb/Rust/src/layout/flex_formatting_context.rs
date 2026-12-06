@@ -4763,6 +4763,7 @@ impl<'pass> FlexFormattingContext<'pass> {
                             continues_from_previous: false,
                             continues_in_next: box_continues || child_continues,
                             decoration_frame: run.pass.frame,
+                            ..Default::default()
                         },
                         ..Default::default()
                     }),
@@ -4843,6 +4844,7 @@ impl<'pass> FlexFormattingContext<'pass> {
                             continues_from_previous: true,
                             continues_in_next: box_continues || child_continues,
                             decoration_frame: run.pass.frame,
+                            ..Default::default()
                         },
                         ..Default::default()
                     }),
@@ -4994,6 +4996,7 @@ impl<'pass> FlexFormattingContext<'pass> {
                         continues_from_previous: item_consumed > zero,
                         continues_in_next: continues,
                         decoration_frame: run.pass.frame,
+                        ..Default::default()
                     },
                     ..Default::default()
                 }),

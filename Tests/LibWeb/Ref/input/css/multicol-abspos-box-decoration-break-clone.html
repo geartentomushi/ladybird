@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<title>Clone box decorations on an absolutely positioned box across columns</title>
+<link rel="help" href="https://drafts.csswg.org/css-break/#break-decoration">
+<link rel="help" href="https://drafts.csswg.org/css-position-3/#abspos-breaking">
+<link rel="match" href="../../expected/css/multicol-abspos-box-decoration-break-clone-ref.html">
+<style>
+    .columns {
+        columns: 2;
+        column-fill: auto;
+        column-gap: 20px;
+        width: 240px;
+        height: 100px;
+    }
+    .container { position: relative; height: 200px; }
+    .box {
+        position: absolute;
+        top: 0;
+        left: 0;
+        width: 60px;
+        height: 130px;
+        border: 10px solid #145a32;
+        padding: 5px;
+        background: #a9dfbf linear-gradient(#2980b9, #2980b9) left top / 20px 10px no-repeat;
+        box-decoration-break: clone;
+    }
+</style>
+<div class="columns"><div class="container"><div class="box"></div></div></div>

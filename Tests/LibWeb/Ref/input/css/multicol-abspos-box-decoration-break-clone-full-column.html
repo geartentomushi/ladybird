@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<title>Cloned decorations consume the full column height</title>
+<link rel="help" href="https://drafts.csswg.org/css-break/#break-decoration">
+<link rel="match" href="../../expected/css/multicol-abspos-box-decoration-break-clone-full-column-ref.html">
+<style>
+    main { columns: 8; column-fill: auto; gap: 4px; width: 284px; height: 100px; }
+    section { position: relative; height: 800px; }
+    article {
+        position: absolute;
+        top: 0;
+        left: 0;
+        width: 25px;
+        height: 8px;
+        border-block: 50px solid green;
+        background: blue;
+        box-decoration-break: clone;
+    }
+</style>
+<main><section><article></article></section></main>
