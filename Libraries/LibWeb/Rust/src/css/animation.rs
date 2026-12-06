@@ -9208,7 +9208,7 @@ impl AnimatedCustomProperties {
                 finalization,
             )
             .unwrap_or_else(|fallback| {
-                // As with cyclic intervals, don't add the unset fallback to an animation above
+                // As with cyclic intervals, do not add the unset fallback to an animation above
                 // an invalid transform list in the effect stack.
                 let value = if is_registered_transform_list(fallback.data()) {
                     RetainedStyleValueData::shared_keyword(crate::css::css_enums::keyword::UNSET).clone()
