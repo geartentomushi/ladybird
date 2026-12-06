@@ -763,6 +763,7 @@ pub struct SvgGeometry {
     pub viewport_user_rect: FloatRect,
     /// The SVG viewport that the element lays its contents out in, where it lays out contents of its own.
     pub establishes_viewport: bool,
+    pub is_use_element: bool,
     pub established_viewport_user_rect: FloatRect,
 }
 
@@ -4814,6 +4815,7 @@ impl<'pass> SvgFormattingContext<'pass> {
             object_bounding_box,
             stroke_bounding_box,
             viewport_user_rect: self.viewport_user_rect,
+            is_use_element: self.svg_attributes(node).is_use_element,
             ..Default::default()
         };
         geometry.local_transform = self.local_transform(node, &geometry);

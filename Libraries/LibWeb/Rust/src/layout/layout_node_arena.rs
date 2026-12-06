@@ -3525,7 +3525,8 @@ impl LayoutNodeArena {
         if crate::painting::css_filter::contains_url(&effects.backdrop_filter) {
             kinds |= SvgPaintResourceKind::BackdropFilter.bit();
         }
-        if crate::painting::node_painting::is_svg_path(self.data(id).kind.get()) {
+        let kind = self.data(id).kind.get();
+        if crate::painting::node_painting::is_svg_path(kind) || kind == NodeKind::SVGGraphicsBox {
             let svg = style.inherited_svg();
             if svg.fill.kind == crate::css::computed_value_types::SVG_PAINT_URL {
                 kinds |= SvgPaintResourceKind::Fill.bit();

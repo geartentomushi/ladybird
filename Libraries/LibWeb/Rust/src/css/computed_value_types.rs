@@ -1244,13 +1244,15 @@ pub struct InheritedUIValues {
 pub const SVG_PAINT_NONE: u8 = 0;
 pub const SVG_PAINT_COLOR: u8 = 1;
 pub const SVG_PAINT_URL: u8 = 2;
+pub const SVG_PAINT_CONTEXT_FILL: u8 = 3;
+pub const SVG_PAINT_CONTEXT_STROKE: u8 = 4;
 
 /// One computed SVG paint. A color paint uses `color`; a URL paint retains
 /// the URL style value and may also carry a fallback color.
 #[repr(C)]
 #[derive(Clone, PartialEq)]
 pub struct ComputedSvgPaint {
-    /// One of `SVG_PAINT_NONE`, `SVG_PAINT_COLOR`, `SVG_PAINT_URL`.
+    /// One of the `SVG_PAINT_*` kinds.
     pub kind: u8,
     pub url: ComputedStyleValueHandle,
     pub has_color: bool,

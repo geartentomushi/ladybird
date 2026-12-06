@@ -211,6 +211,11 @@ Status tags:
 - **Why it existed**: The marker properties reached computed style ([PR #230](https://github.com/geartentomushi/ladybird/pull/230)), but layout built no boxes for referenced markers and painting never placed them at the shape's vertices.
 - **Fix**: Cherry-picked the placement and painting commits of upstream's unmerged [LadybirdBrowser/ladybird#16396](https://github.com/LadybirdBrowser/ladybird/pull/16396) (and the upstream fix it relies on for resource-content percentages), keeping their authorship: markers are laid out as SVG resources, sized from `markerWidth`/`markerHeight`/`markerUnits`, fitted with `viewBox`, positioned by `refX`/`refY`, rotated by `orient` (angles, `auto`, `auto-start-reverse` along lines, Béziers and arcs), clipped to their viewport and repainted when the marker or its target changes. Adapted to the fork's local mask layers and recorder.
 
+### Paint SVG markers with the referencing shape's fill and stroke *(Active)*
+- **Issue**: Marker contents using `context-fill` or `context-stroke` did not pick up the referencing shape's paint.
+- **Why it existed**: The paint parser rejected both keywords, and marker recording carried no context paint.
+- **Fix**: Resolve the keywords per marker placement or `<use>` instance. Colors use the context element's `currentColor`; gradients and patterns use its coordinate system.
+
 ### [PR #221](https://github.com/geartentomushi/ladybird/pull/221) — Report SVG text character rotation *(Active)*
 - **Issue**: Scripts could not call `getRotationOfChar()` on SVG text.
 - **Why it existed**: SVG text layout did not publish rotation with the character cells used by the DOM text APIs.

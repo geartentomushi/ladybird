@@ -98,7 +98,7 @@ pub(crate) fn planned_style_facts_for_kind(record_facts: u32, kind: NodeKind) ->
     if kind == NodeKind::Viewport {
         facts |= MAKES_SCROLL_CONTAINER;
     }
-    if !crate::painting::node_painting::is_svg_path(kind) {
+    if !crate::painting::node_painting::is_svg_path(kind) && kind != NodeKind::SVGGraphicsBox {
         let path_kinds = SvgPaintResourceKind::Fill.bit() | SvgPaintResourceKind::Stroke.bit();
         facts &= !(u32::from(path_kinds) << SVG_PAINT_RESOURCE_KINDS_SHIFT);
     }
