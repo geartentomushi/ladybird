@@ -1503,7 +1503,17 @@ impl<'pass> InlineContentPreparer<'pass> {
         while !node.is_invalid() {
             let facts = self.facts(node);
             if facts.is_text_node() {
-                let text = &self.pass.text_content(node).text;
+                let mut text = self.pass.text_content(node).text.as_slice();
+                if trailing
+                    && matches!(
+                        self.style(self.pass.parent(node)).white_space_collapse(),
+                        white_space_collapse::COLLAPSE | white_space_collapse::PRESERVE_BREAKS
+                    )
+                {
+                    while let Some(trimmed) = text.strip_suffix(&[u16::from(b' ')]) {
+                        text = trimmed;
+                    }
+                }
                 if !text.is_empty() {
                     return Some(text);
                 }
