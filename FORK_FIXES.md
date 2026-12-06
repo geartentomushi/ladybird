@@ -1030,7 +1030,7 @@ Status tags:
 
 ## Testing, Tooling & Linters
 
-### PR: TBD — Finish the redirect before stopping its fetch *(Active)*
+### [PR #255](https://github.com/geartentomushi/ladybird/pull/255) — Finish the redirect before stopping its fetch *(Active)*
 - **Issue**: The HSTS redirect test sometimes failed with an unexpected stop request.
 - **Why it existed**: The test could stop the original request before the client handled its completion.
 - **Fix**: Backport [upstream PR #16854](https://github.com/LadybirdBrowser/ladybird/pull/16854) so the client handles the redirect's completion before the test stops the fetch.
