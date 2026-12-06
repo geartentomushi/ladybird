@@ -1023,6 +1023,7 @@ impl<'pass> AbsposEngine<'pass> {
                     keeps_box_layouts: false,
                     early_break_before,
                     allows_early_break_requests: attempts < 16,
+                    supports_column_abspos: false,
                     column_abspos: None,
                     flow_root_overflow: Vec::new(),
                 };
