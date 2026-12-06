@@ -263,8 +263,14 @@ impl InkOnlyHangingSpace {
 impl LineRecord {
     pub(crate) fn mirrored_block_offset(&self, block_offset: CssPixels, block_length: CssPixels) -> CssPixels {
         let line_block_start = self.block_end - self.block_length;
-        // Clearance and block-end trim change the line's extent, not the position of its contents.
-        line_block_start + self.next_line_block_offset - block_offset - block_length
+        let line_content_block_end = if self.has_block_level_box {
+            // Interruptions do not record an advance for the next line.
+            self.block_end - self.clearance_block_length
+        } else {
+            // Clearance and block-end trim change the line's extent, not the position of its contents.
+            self.next_line_block_offset
+        };
+        line_block_start + line_content_block_end - block_offset - block_length
     }
 
     pub(crate) fn physical_horizontal_extent(&self) -> CssPixels {
@@ -1373,6 +1379,18 @@ impl<'content> PhysicalPlane<'content> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mirroring_an_interrupting_block_does_not_use_the_next_line_offset() {
+        let px = CssPixels::from_integer;
+        let line = LineRecord {
+            has_block_level_box: true,
+            block_start: px(40),
+            block_end: px(70),
+            ..LineRecord::default()
+        };
+        assert_eq!(line.mirrored_block_offset(px(40), px(30)), px(70));
+    }
 
     fn piece_of(node: NodeSlotId, line_index: u32) -> InlineBoxPieceRecord {
         InlineBoxPieceRecord {
