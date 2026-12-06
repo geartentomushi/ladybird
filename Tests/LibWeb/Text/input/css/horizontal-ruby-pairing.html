@@ -1,0 +1,29 @@
+<!doctype html>
+<script src="../include.js"></script>
+<style>
+    div { font: 24px/2 monospace; }
+    rt { font: 12px/1 monospace; }
+</style>
+<div><ruby><rb>AAAA</rb><rb>BB</rb><rt>a</rt><rt>b</rt></ruby></div>
+<div><ruby>
+    <rb>AAAA</rb>
+    <rb>BB</rb>
+    <rt>a</rt>
+    <rt>b</rt>
+</ruby></div>
+<div><ruby><rb>AAAA</rb><rt>a</rt>
+    <rt>b</rt></ruby></div>
+<script>
+    test(() => {
+        const center = rect => (rect.left + rect.right) / 2;
+        for (const ruby of document.querySelectorAll("ruby")) {
+            const bases = Array.from(ruby.querySelectorAll("rb"), node => node.getBoundingClientRect());
+            const readings = Array.from(ruby.querySelectorAll("rt"), node => node.getBoundingClientRect());
+            println(`The readings share a level: ${readings[0].top === readings[1].top}`);
+            println(`Readings pair with bases in order: ${bases.every((base, index) =>
+                Math.abs(center(base) - center(readings[index])) < 1)}`);
+            if (bases.length === 1)
+                println(`The extra reading has its own column: ${readings[1].left >= bases[0].right}`);
+        }
+    });
+</script>

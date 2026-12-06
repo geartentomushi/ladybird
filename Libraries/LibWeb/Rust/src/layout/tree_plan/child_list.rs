@@ -15,6 +15,7 @@ use super::{
     OneByOneRowSource, PlanNode, PlanTree, PlannedBox, RowCommittedOneByOne, anonymous_wrapper_facts, box_fact,
 };
 use crate::css::css_enums::{display_inside, display_internal, display_outside};
+use crate::css::style::RetainedState;
 use crate::css::style::layout_style::AnonymousStyleKind;
 use crate::layout::FfiDisplay;
 use crate::layout::node_data::{NodeFlag, NodeKind};
@@ -269,17 +270,23 @@ impl PlanTree {
         }
     }
 
-    pub(crate) fn wrap_ruby_columns(&mut self, ruby: NodeSlotId) {
+    pub(crate) fn wrap_ruby_columns(&mut self, ruby: NodeSlotId, engine: &RetainedState) {
+        let internal_display = |tree: &Self, child: NodeSlotId| {
+            (!child.is_invalid())
+                .then(|| tree.style_of(child))
+                .flatten()
+                .filter(|style| style.display().is_internal_ruby())
+                .map(|style| style.display().internal)
+        };
         let is_annotation = |tree: &Self, child: NodeSlotId| {
-            !child.is_invalid()
-                && tree.style_of(child).is_some_and(|style| {
-                    let display = style.display();
-                    display.is_internal_ruby()
-                        && matches!(
-                            display.internal,
-                            display_internal::RUBY_TEXT | display_internal::RUBY_TEXT_CONTAINER
-                        )
-                })
+            matches!(
+                internal_display(tree, child),
+                Some(display_internal::RUBY_TEXT | display_internal::RUBY_TEXT_CONTAINER)
+            )
+        };
+        let is_whitespace = |tree: &Self, child: NodeSlotId| {
+            tree.style_node(child)
+                .is_some_and(|node| engine.text_is_ascii_whitespace(node))
         };
         let mut first_base = self.node(ruby).first_child();
         let mut child = first_base;
@@ -289,54 +296,104 @@ impl PlanTree {
                 continue;
             }
 
-            let mut bases = Vec::new();
-            if self.style_of(child).unwrap().display().internal == display_internal::RUBY_TEXT_CONTAINER {
-                let mut base = first_base;
-                while base != child {
-                    if self
-                        .style_of(base)
-                        .is_some_and(|style| style.display().internal == display_internal::RUBY_BASE)
-                    {
-                        bases.push(base);
-                    } else if self.node(base).kind() != NodeKind::TextNode {
-                        bases.clear();
-                        break;
-                    }
-                    base = self.node(base).next_sibling();
+            let mut annotations = Vec::new();
+            let mut after_annotations = child;
+            loop {
+                let annotation = after_annotations;
+                after_annotations = self.node(annotation).next_sibling();
+                let mut next = after_annotations;
+                while !next.is_invalid() && is_whitespace(self, next) {
+                    next = self.node(next).next_sibling();
                 }
-            }
-            self.pre_order_positions_out_of_order = true;
-            let mut annotation = child;
-            let column = self.ruby_wrapper(
-                ruby,
-                first_base,
-                FfiDisplay::outside_and_inside(display_outside::INLINE, display_inside::RUBY, false),
-                AnonymousStyleKind::RubyColumn,
-            );
-            for end in bases.into_iter().skip(1).chain(std::iter::once(annotation)) {
-                let wrapper = self.create_anonymous_wrapper(column, NodeSlotId::INVALID);
-                self.set_flag(wrapper, NodeFlag::ChildrenAreInline, true);
-                while first_base != end {
-                    let next = self.node(first_base).next_sibling();
-                    self.move_child(first_base, wrapper);
-                    first_base = next;
+                let continues = is_annotation(self, next);
+                if continues {
+                    after_annotations = next;
+                }
+                annotations.push((annotation, after_annotations));
+                if !continues {
+                    break;
                 }
             }
 
-            while is_annotation(self, annotation) {
-                let next = self.node(annotation).next_sibling();
-                let wrapper = self.ruby_wrapper(
-                    column,
-                    NodeSlotId::INVALID,
-                    FfiDisplay::block(),
-                    AnonymousStyleKind::RubyAnnotation,
-                );
-                self.set_flag(wrapper, NodeFlag::ChildrenAreInline, true);
-                self.move_child(annotation, wrapper);
-                annotation = next;
+            let mut bases = Vec::new();
+            let mut base = first_base;
+            let mut in_implicit_base = false;
+            while base != child {
+                if internal_display(self, base) == Some(display_internal::RUBY_BASE) {
+                    bases.push(base);
+                    in_implicit_base = false;
+                } else if !in_implicit_base && !is_whitespace(self, base) {
+                    bases.push(base);
+                    in_implicit_base = true;
+                }
+                base = self.node(base).next_sibling();
             }
-            first_base = annotation;
-            child = annotation;
+
+            self.pre_order_positions_out_of_order = true;
+            if annotations
+                .iter()
+                .all(|&(annotation, _)| internal_display(self, annotation) == Some(display_internal::RUBY_TEXT))
+            {
+                let mut columns = Vec::new();
+                for end in bases.into_iter().skip(1).chain(std::iter::once(child)) {
+                    let column = self.ruby_column(ruby, first_base);
+                    self.wrap_ruby_base_range(column, first_base, end);
+                    first_base = end;
+                    columns.push(column);
+                }
+                for (index, (start, end)) in annotations.into_iter().enumerate() {
+                    let column = columns.get(index).copied().unwrap_or_else(|| {
+                        let column = self.ruby_column(ruby, start);
+                        self.wrap_ruby_base_range(column, start, start);
+                        column
+                    });
+                    self.wrap_ruby_annotation_range(column, start, end);
+                }
+            } else {
+                let column = self.ruby_column(ruby, first_base);
+                for end in bases.into_iter().skip(1).chain(std::iter::once(child)) {
+                    self.wrap_ruby_base_range(column, first_base, end);
+                    first_base = end;
+                }
+                for (start, end) in annotations {
+                    self.wrap_ruby_annotation_range(column, start, end);
+                }
+            }
+            first_base = after_annotations;
+            child = after_annotations;
+        }
+    }
+
+    fn ruby_column(&mut self, ruby: NodeSlotId, before: NodeSlotId) -> NodeSlotId {
+        self.ruby_wrapper(
+            ruby,
+            before,
+            FfiDisplay::outside_and_inside(display_outside::INLINE, display_inside::RUBY, false),
+            AnonymousStyleKind::RubyColumn,
+        )
+    }
+
+    fn wrap_ruby_base_range(&mut self, column: NodeSlotId, start: NodeSlotId, end: NodeSlotId) {
+        let wrapper = self.create_anonymous_wrapper(column, NodeSlotId::INVALID);
+        self.wrap_ruby_range(wrapper, start, end);
+    }
+
+    fn wrap_ruby_annotation_range(&mut self, column: NodeSlotId, start: NodeSlotId, end: NodeSlotId) {
+        let wrapper = self.ruby_wrapper(
+            column,
+            NodeSlotId::INVALID,
+            FfiDisplay::block(),
+            AnonymousStyleKind::RubyAnnotation,
+        );
+        self.wrap_ruby_range(wrapper, start, end);
+    }
+
+    fn wrap_ruby_range(&mut self, wrapper: NodeSlotId, mut child: NodeSlotId, end: NodeSlotId) {
+        self.set_flag(wrapper, NodeFlag::ChildrenAreInline, true);
+        while child != end {
+            let next = self.node(child).next_sibling();
+            self.move_child(child, wrapper);
+            child = next;
         }
     }
 

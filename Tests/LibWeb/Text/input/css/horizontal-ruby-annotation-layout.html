@@ -5,7 +5,7 @@
     body { font: 32px/1 SerenitySans; }
     rt { font: 16px/1 SerenitySans; }
 </style>
-<div><ruby id="ruby"><span id="first">Base</span><rt id="over">one</rt><rt id="under">two</rt><span id="second">Next</span><rt id="next">three</rt></ruby></div>
+<div><ruby id="ruby"><span id="first">Base</span><rtc><rt id="over">one</rt></rtc><rtc><rt id="under">two</rt></rtc><span id="second">Next</span><rt id="next">three</rt></ruby></div>
 <div id="tall-ruby-line" style="line-height: 3"><ruby><span>Base</span><rt>one</rt></ruby></div>
 <div id="tall-plain-line" style="line-height: 3"><span>Base</span></div>
 <div id="ruby-leading" style="font: 20px/40px Ahem"><ruby>X<rt style="font: 15px/normal Ahem">X</rt></ruby></div>
@@ -27,9 +27,8 @@ asyncTest(async done => {
     println(`Next annotation centered on its own base: ${Math.abs(center(box("next")) - center(box("second"))) < 1}`);
     ruby.style.rubyPosition = "under";
     println(`Inherited under puts the first annotation below the base: ${box("over").top >= box("first").bottom}`);
-    const extra = document.createElement("rt");
-    extra.id = "extra";
-    extra.textContent = "extra";
+    const extra = document.createElement("rtc");
+    extra.innerHTML = '<rt id="extra">extra</rt>';
     ruby.insertBefore(extra, document.getElementById("second"));
     println(`Inserted annotation stays in the first column: ${Math.abs(center(box("extra")) - center(box("first"))) < 1}`);
     extra.remove();

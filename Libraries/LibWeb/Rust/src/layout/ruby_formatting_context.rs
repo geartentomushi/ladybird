@@ -10,7 +10,7 @@ use super::formatting_context::{
 };
 use super::{
     AvailableSize, AvailableSpace, FfiCssPixelPoint, LayoutInput, NodeFacts, ParticipationInParentFormattingContext,
-    used_values,
+    line_builder::TextLayoutBounds, style_values::StyleValues, used_values,
 };
 use crate::css::css_enums::{display_internal, keyword};
 use crate::css::css_pixels::CssPixels;
@@ -84,12 +84,20 @@ impl<'pass> FormattingContextAlgorithm<'pass> for RubyColumnFormattingContext {
         }
         let (mut base_ascent, mut base_descent, mut base_width) =
             (CssPixels::default(), CssPixels::default(), CssPixels::default());
-        for (_, layout) in &bases {
+        let base_metrics = |child, layout: &formatting_context::ChildLayout| {
             let cells = layout.cells();
+            if run.pass.first_child(child).is_invalid() {
+                let bounds = TextLayoutBounds::new(StyleValues::for_node(&run.pass, child), None);
+                return (bounds.ascent, bounds.descent);
+            }
             let ascent = layout.baselines().first.unwrap_or(cells.content_block_size);
+            (ascent, cells.content_block_size - ascent)
+        };
+        for (child, layout) in &bases {
+            let (ascent, descent) = base_metrics(*child, layout);
             base_ascent = base_ascent.max(ascent);
-            base_descent = base_descent.max(cells.content_block_size - ascent);
-            base_width += cells.content_inline_size;
+            base_descent = base_descent.max(descent);
+            base_width += layout.cells().content_inline_size;
         }
         let base_height = base_ascent + base_descent;
         let base_style = NodeFacts::new(&run.pass, base).computed_values_view_if_styled();
@@ -164,7 +172,7 @@ impl<'pass> FormattingContextAlgorithm<'pass> for RubyColumnFormattingContext {
         for (index, (child, layout)) in bases.into_iter().enumerate() {
             let cells = layout.cells();
             let share = column_share(base_excess, index, base_count);
-            let ascent = layout.baselines().first.unwrap_or(cells.content_block_size);
+            let (ascent, _) = base_metrics(child, &layout);
             let indent = if justified_inline_size.is_some() {
                 CssPixels::default()
             } else {

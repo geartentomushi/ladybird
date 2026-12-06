@@ -1,0 +1,7 @@
+The readings share a level: true
+Readings pair with bases in order: true
+The readings share a level: true
+Readings pair with bases in order: true
+The readings share a level: true
+Readings pair with bases in order: true
+The extra reading has its own column: true

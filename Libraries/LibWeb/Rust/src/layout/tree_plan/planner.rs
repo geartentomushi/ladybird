@@ -2801,7 +2801,7 @@ impl<'a> Planner<'a> {
         let is_unit_list = std::mem::replace(&mut self.in_unit_list, enclosing_in_unit_list);
         self.fix_up_tables_in_child_list(node, is_unit_list);
         if is_horizontal_ruby {
-            self.tree.wrap_ruby_columns(node);
+            self.tree.wrap_ruby_columns(node, engine);
         }
     }
 
