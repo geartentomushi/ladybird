@@ -14,8 +14,8 @@
 <script src="../include.js"></script>
 <div id="ltr" class="scroller"><div class="child"></div></div>
 <div id="rtl" dir="rtl" class="scroller"><div class="child"></div></div>
-<div id="rtl-scroll" dir="rtl" class="scroller" style="overflow-y: scroll; border: 2px solid"></div>
-<div id="top-scroll" dir="rtl" class="scroller" style="writing-mode: vertical-rl; overflow-x: scroll; border: 2px solid"></div>
+<div id="rtl-scroll" dir="rtl" class="scroller" style="border: 2px solid"></div>
+<div id="top-scroll" dir="rtl" class="scroller" style="writing-mode: vertical-rl; border: 2px solid"></div>
 <div id="both" class="scroller" style="scrollbar-gutter: stable both-edges"><div class="child"></div></div>
 <div id="vertical" class="scroller" style="writing-mode: vertical-rl"><div class="child"></div></div>
 <div id="scroll" class="scroller" style="overflow-y: scroll; scrollbar-gutter: auto"><div class="child"></div></div>
@@ -40,12 +40,18 @@
 </div>
 <script>
     test(() => {
+        const rtlScroll = document.getElementById("rtl-scroll");
+        rtlScroll.style.overflowY = "scroll";
+        const clientLeft = rtlScroll.clientLeft;
+        const topScroll = document.getElementById("top-scroll");
+        topScroll.style.overflowX = "scroll";
+        const clientTop = topScroll.clientTop;
         const gutter = 100 - document.getElementById("ltr").firstElementChild.offsetWidth;
         const expectClassic = new URLSearchParams(location.search).has("classic");
         println(`mode: ${gutter === (expectClassic ? 15 : 0)}`);
-        println("client left: " + (document.getElementById("rtl-scroll").clientLeft === 2 + gutter
+        println("client left: " + (clientLeft === 2 + gutter
             && document.getElementById("rtl").clientLeft === 0));
-        println("client top: " + (document.getElementById("top-scroll").clientTop === 2 + gutter));
+        println("client top: " + (clientTop === 2 + gutter));
         const clipMargin = document.getElementById("clip-margin");
         println("clip margin: " + (clipMargin.scrollWidth === 112 && clipMargin.scrollHeight === 150));
         for (const [id, left, top, width, height] of [
