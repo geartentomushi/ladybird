@@ -10,6 +10,7 @@ use super::*;
 use crate::css::computed_value_types::SVG_PAINT_NONE;
 use crate::css::css_enums;
 use crate::css::css_pixels::{CssPixelRect, CssPixels};
+use crate::css::svg_paint::resolve_svg_use_paint;
 use crate::layout::node_data::{DomPaintFact, NodeKind, NodeSlotId};
 use crate::layout::node_facts::{self, NodeShape};
 use crate::painting::display_list::commands::ContextRef;
@@ -104,6 +105,25 @@ pub(crate) fn hit_test_facts(arena: &impl PaintRead, paintable: NodeSlotId) -> H
     let wheel_axes = crate::painting::chrome_geometry::wheel_scrollable_axes(arena, paintable);
     let svg_path = node_painting::is_svg_path(row.kind());
     let svg = style.inherited_svg();
+    let paint_is_none = |paint| {
+        let mut node = paintable;
+        resolve_svg_use_paint(paint, || {
+            while let Some(parent) = arena.node_parent_if_live(node) {
+                let kind = arena.node_kind_if_live(parent)?;
+                if !node_facts::kind_is_svg_content(kind) || node_facts::kind_is_svg_resource_box(kind) {
+                    break;
+                }
+                node = parent;
+                if paintable_geometry::committed_svg_geometry(arena, parent)
+                    .is_some_and(|geometry| geometry.is_use_element)
+                {
+                    return Some(arena.node_style_if_live(parent)?.inherited_svg());
+                }
+            }
+            None
+        })
+        .is_none_or(|paint| paint.kind == SVG_PAINT_NONE)
+    };
     HitTestFacts {
         visible_for_hit_testing: arena.paintable_row_is_populated(paintable)
             && row.dom_paint_facts() & DomPaintFact::Inert as u8 == 0
@@ -115,8 +135,8 @@ pub(crate) fn hit_test_facts(arena: &impl PaintRead, paintable: NodeSlotId) -> H
             let areas = svg_hit_areas(
                 style.pointer_events(),
                 style.visibility() == css_enums::visibility::VISIBLE,
-                svg.fill.kind == SVG_PAINT_NONE,
-                svg.stroke.kind == SVG_PAINT_NONE,
+                paint_is_none(&svg.fill),
+                paint_is_none(&svg.stroke),
             );
             // For text elements, hit-testing is performed on a character cell basis, so the text receives events
             // anywhere within a character cell whenever its fill or its stroke would.

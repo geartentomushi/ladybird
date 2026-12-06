@@ -1,0 +1,17 @@
+<!doctype html>
+<script src="../include.js"></script>
+<style>body { margin: 0; }</style>
+<svg width="100" height="40">
+    <defs>
+        <rect id="shape" width="30" height="30" fill="context-fill" stroke="context-stroke"/>
+    </defs>
+    <rect id="underneath" width="100" height="40" fill="green"/>
+    <use id="unpainted" href="#shape" fill="none" stroke="none"/>
+    <use id="painted" href="#shape" x="40" fill="transparent" stroke="none"/>
+</svg>
+<script>
+    test(() => {
+        println(document.elementFromPoint(15, 15).id);
+        println(document.elementFromPoint(55, 15).id);
+    });
+</script>
