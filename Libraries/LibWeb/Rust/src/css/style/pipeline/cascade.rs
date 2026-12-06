@@ -381,7 +381,7 @@ impl Cascade {
                             self.custom_winners.push((
                                 *declaration,
                                 written.clone(),
-                                custom_property_source_identity(state, source, declaration.name),
+                                custom_property_source_identity(state, source, declaration.name, written),
                             ));
                         }
                         // A registered name's CSS-wide keywords take its registration's initial value, or
@@ -537,11 +537,11 @@ impl Cascade {
             }
             let declaration = candidate.declaration;
             match declaration.operator() {
-                CascadeOperator::Declared => self.custom_winners.push((
-                    declaration,
-                    candidate.written,
-                    custom_property_source_identity(state, candidate.source, declaration.name),
-                )),
+                CascadeOperator::Declared => {
+                    let source =
+                        custom_property_source_identity(state, candidate.source, declaration.name, &candidate.written);
+                    self.custom_winners.push((declaration, candidate.written, source));
+                }
                 // A registered name's CSS-wide keywords take its registration's initial value, or
                 // the parent's value of one that does not inherit, which the store resolves from
                 // the keyword written.
@@ -699,15 +699,22 @@ fn block_declarations<'a>(
     }
 }
 
-fn custom_property_source_identity(state: &RetainedState, source: WinnerSource, name: StyleAtomID) -> Option<u64> {
+fn custom_property_source_identity(
+    state: &RetainedState,
+    source: WinnerSource,
+    name: StyleAtomID,
+    value: &crate::css::style_value::RetainedStyleValueData,
+) -> Option<u64> {
     let WinnerSource::Rule(rule) = source else {
         return None;
     };
     let registry = state.custom_property_registry();
     if !registry.has_registrations()
-        || !state
+        || !(state
             .declared_custom_property_name(name)
             .is_some_and(|name| name.with_fly_string(|name| registry.has_syntax(name)))
+            || super::super::custom_property_cascade::value_reads_conditions(value.data())
+            || super::super::custom_property_cascade::value_calls_custom_functions(value.data()))
     {
         return None;
     }

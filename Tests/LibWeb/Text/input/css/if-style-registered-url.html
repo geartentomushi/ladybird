@@ -12,5 +12,6 @@
         const style = getComputedStyle(target);
         println(`Same stylesheet: ${style.width}`);
         println(`Different stylesheet: ${style.height}`);
+        println(`Unregistered declaration in the same stylesheet: ${style.getPropertyValue("--choice").trim()}`);
     });
 </script>

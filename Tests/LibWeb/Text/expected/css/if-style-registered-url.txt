@@ -1,2 +1,3 @@
 Same stylesheet: 10px
 Different stylesheet: 20px
+Unregistered declaration in the same stylesheet: yes
