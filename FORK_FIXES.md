@@ -169,7 +169,7 @@ Status tags:
 
 ## Layout & Rendering
 
-### Include table captions in table size measurements *(Active; PR pending)*
+### [PR #241](https://github.com/geartentomushi/ladybird/pull/241) — Include table captions in table size measurements *(Active)*
 - **Issue**: For a table with a caption, scripts reading `clientWidth`/`clientHeight` or `scrollWidth`/`scrollHeight` got the size of the table grid alone, without the caption. A table that holds only a caption also came out 2px too big in every measurement, including `offsetWidth`/`offsetHeight`.
 - **Why it existed**: Those properties measured the inner table box instead of the outer box that holds both the table and its captions (the box `offsetWidth` already used). Separately, table layout added the gap between cells (`border-spacing`) even when the table had no columns.
 - **Fix**: Measure the outer table box for client and scroll sizes too, and lay out a table with no columns (such as one holding only a caption) without any cell spacing, as the CSS Tables spec says. Chrome and Firefox give the same caption-table sizes. A table with columns but no rows still gets the spacing; Chrome and Firefox disagree on that case.
