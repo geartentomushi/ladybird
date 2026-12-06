@@ -242,14 +242,12 @@ pub(crate) type CascadedCustomProperty = (CustomDeclaration, RetainedStyleValueD
 #[derive(Clone)]
 pub(crate) enum CustomDeclarations {
     Unlocated(Arc<[(CustomDeclaration, RetainedStyleValueData)]>),
-    Located(Arc<Box<[CascadedCustomProperty]>>),
+    LocatedOrEmpty(Option<Arc<Box<[CascadedCustomProperty]>>>),
 }
 
 impl Default for CustomDeclarations {
     fn default() -> Self {
-        static EMPTY: std::sync::LazyLock<CustomDeclarations> =
-            std::sync::LazyLock::new(|| CustomDeclarations::Unlocated(Arc::from([])));
-        EMPTY.clone()
+        Self::LocatedOrEmpty(None)
     }
 }
 
@@ -260,7 +258,7 @@ impl CustomDeclarations {
         if declarations.is_empty() {
             Self::default()
         } else if declarations.iter().any(|(_, _, source)| source.is_some()) {
-            Self::Located(Arc::new(declarations.into()))
+            Self::LocatedOrEmpty(Some(Arc::new(declarations.into())))
         } else {
             Self::Unlocated(
                 declarations
@@ -278,7 +276,7 @@ impl CustomDeclarations {
     pub(super) fn len(&self) -> usize {
         match self {
             Self::Unlocated(declarations) => declarations.len(),
-            Self::Located(declarations) => declarations.len(),
+            Self::LocatedOrEmpty(declarations) => declarations.as_ref().map_or(0, |declarations| declarations.len()),
         }
     }
 
@@ -287,7 +285,8 @@ impl CustomDeclarations {
     ) -> impl Iterator<Item = (&CustomDeclaration, &RetainedStyleValueData, Option<u64>)> + Clone {
         let (unlocated, located): (&[_], &[_]) = match self {
             Self::Unlocated(declarations) => (declarations, &[]),
-            Self::Located(declarations) => (&[], declarations),
+            Self::LocatedOrEmpty(Some(declarations)) => (&[], declarations),
+            Self::LocatedOrEmpty(None) => (&[], &[]),
         };
         unlocated
             .iter()
@@ -308,7 +307,7 @@ impl CustomDeclarations {
     fn ptr_eq(&self, other: &Self) -> bool {
         match (self, other) {
             (Self::Unlocated(a), Self::Unlocated(b)) => Arc::ptr_eq(a, b),
-            (Self::Located(a), Self::Located(b)) => Arc::ptr_eq(a, b),
+            (Self::LocatedOrEmpty(a), Self::LocatedOrEmpty(b)) => same_arc(a.as_ref(), b.as_ref()),
             _ => false,
         }
     }
@@ -317,9 +316,8 @@ impl CustomDeclarations {
 impl crate::heap_size::HeapSize for CustomDeclarations {
     fn heap_size(&self, sizer: &mut crate::heap_size::HeapSizer) -> usize {
         match self {
-            Self::Unlocated(declarations) if declarations.is_empty() => 0,
             Self::Unlocated(declarations) => sizer.arc(declarations),
-            Self::Located(declarations) => sizer.arc(declarations),
+            Self::LocatedOrEmpty(declarations) => declarations.heap_size(sizer),
         }
     }
 }
