@@ -6,8 +6,8 @@
 
 use super::*;
 use crate::layout::used_transform;
-use ak::math;
 use crate::svg::marker::{MarkerVertex, SegmentDirection, line_direction, orient_subpath};
+use ak::math;
 use libgfx_rust::{FloatPoint, FloatRect, FloatSize};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
