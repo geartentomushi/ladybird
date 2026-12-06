@@ -137,6 +137,7 @@ pub struct PaintRecorder<'a, O: Observer> {
     pub(crate) emphasis_grapheme_boundaries: FastMap<NodeSlotId, paint::text::EmphasisGraphemeBoundaries>,
     pub(crate) emphasis_base_extents: FastMap<(NodeSlotId, u32), crate::css::css_pixels::CssPixels>,
     pub(crate) svg_resource_walk: Option<SvgResourceWalk>,
+    pub(crate) nested_svg_marker_paint_budget: Option<usize>,
     svg_mask_recording_costs: FastMap<NodeSlotId, usize>,
     record_first_local_masks_only: bool,
     pub(crate) viewport: NodeSlotId,

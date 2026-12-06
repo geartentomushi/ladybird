@@ -931,6 +931,9 @@ pub(crate) struct Planner<'a> {
     /// Whether the next element the walk plans is the root of a pattern resource.
     layout_svg_pattern: bool,
     nested_mask_resource_budget: Option<usize>,
+    /// The marker boxes the markers inside the current top-level marker may still build. Each marker referenced by
+    /// marker content gets its own box per referrer, so branching references would grow exponentially.
+    nested_marker_resource_budget: Option<usize>,
     /// The latest box planned for each SVG resource element, which its element is bound to once committed.
     latest_resource_boxes: crate::css::style::fast_hash::FastMap<StyleNodeID, NodeSlotId>,
     /// The rows the build is building the children of, above the plan's root, which is the last of them.
@@ -1072,6 +1075,7 @@ impl<'a> Planner<'a> {
             layout_svg_resource_with_forced_root: false,
             layout_svg_pattern: false,
             nested_mask_resource_budget: None,
+            nested_marker_resource_budget: None,
             latest_resource_boxes: Default::default(),
             enclosing_ancestor_rows: &[],
             root_row: NodeSlotId::INVALID,
@@ -3060,6 +3064,17 @@ impl<'a> Planner<'a> {
         if is_mask && self.nested_mask_resource_budget == Some(0) {
             return;
         }
+        const MAX_MARKER_RESOURCE_EXPANSIONS_PER_BRANCH: usize = 128;
+        let is_marker =
+            self.engine.element_construction_facts(resource) & element_construction_fact::IS_SVG_MARKER_ELEMENT != 0;
+        let enclosing_marker_budget = self.nested_marker_resource_budget;
+        if is_marker {
+            match &mut self.nested_marker_resource_budget {
+                Some(0) => return,
+                Some(remaining) => *remaining -= 1,
+                None => self.nested_marker_resource_budget = Some(MAX_MARKER_RESOURCE_EXPANSIONS_PER_BRANCH),
+            }
+        }
         let enclosing_mode = self.layout_svg_resource_with_forced_root;
         let enclosing_has_svg_root = self.has_svg_root;
         self.layout_svg_resource_with_forced_root = true;
@@ -3073,6 +3088,9 @@ impl<'a> Planner<'a> {
             self.report_svg_resource_reference(resource, referrer);
         }
         self.tree.close_parent();
+        if is_marker && enclosing_marker_budget.is_none() {
+            self.nested_marker_resource_budget = None;
+        }
         self.has_svg_root = enclosing_has_svg_root;
         self.layout_svg_resource_with_forced_root = enclosing_mode;
     }

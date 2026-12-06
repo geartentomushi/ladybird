@@ -643,32 +643,46 @@ impl<O: Observer> PaintRecorder<'_, O> {
 
     // https://svgwg.org/svg2-draft/painting.html#RenderingMarkers
     pub(crate) fn paint_svg_markers(&mut self, placements: &[SvgMarkerPlacement]) {
+        // Markers inside marker content repaint once per enclosing placement, which multiplies at every level.
+        const MAX_NESTED_MARKER_PAINTS_PER_PLACEMENT: usize = 128;
         let device_scale = self.inputs.device_pixels_per_css_pixel as f32;
         for placement in placements {
-            let marker = placement.marker;
-
-            // https://drafts.csswg.org/css-transforms-1/#transform-function-lists
-            // NB: With markerUnits="strokeWidth", a zero stroke-width makes the placement transform non-invertible.
-            if crate::painting::paintable_geometry::absolute_rect(self.source, marker).is_empty()
-                || placement.viewport_to_host.determinant() == 0.0
-            {
-                continue;
+            let enclosing_budget = self.nested_svg_marker_paint_budget;
+            match &mut self.nested_svg_marker_paint_budget {
+                Some(0) => return,
+                Some(remaining) => *remaining -= 1,
+                None => self.nested_svg_marker_paint_budget = Some(MAX_NESTED_MARKER_PAINTS_PER_PLACEMENT),
             }
-
-            let mut viewport_to_recorded_space =
-                scale_affine_for_device_pixels(placement.viewport_to_host, device_scale);
-            if let Some(enclosing) = self.recorder.ambient_inline_transform() {
-                viewport_to_recorded_space = multiply_affine(enclosing, viewport_to_recorded_space);
+            self.paint_svg_marker(placement, device_scale);
+            if enclosing_budget.is_none() {
+                self.nested_svg_marker_paint_budget = None;
             }
-
-            let consumer_clip = crate::painting::visual_context::node_values::overflow_clip_rect(self.source, marker)
-                .map(|rect| viewport_to_recorded_space.map_rect(self.converter.enclosing_device_rect(rect).to_float()))
-                .or_else(|| self.svg_resource_walk.map(|walk| walk.consumer_clip_rect))
-                .unwrap_or_else(crate::painting::display_list::placement::extent_limit_rect);
-
-            // The placement supplies the root transform. Paint the marker as ordinary SVG content.
-            self.walk_svg_resource(marker, viewport_to_recorded_space, false, false, consumer_clip);
         }
+    }
+
+    fn paint_svg_marker(&mut self, placement: &SvgMarkerPlacement, device_scale: f32) {
+        let marker = placement.marker;
+
+        // https://drafts.csswg.org/css-transforms-1/#transform-function-lists
+        // NB: With markerUnits="strokeWidth", a zero stroke-width makes the placement transform non-invertible.
+        if crate::painting::paintable_geometry::absolute_rect(self.source, marker).is_empty()
+            || placement.viewport_to_host.determinant() == 0.0
+        {
+            return;
+        }
+
+        let mut viewport_to_recorded_space = scale_affine_for_device_pixels(placement.viewport_to_host, device_scale);
+        if let Some(enclosing) = self.recorder.ambient_inline_transform() {
+            viewport_to_recorded_space = multiply_affine(enclosing, viewport_to_recorded_space);
+        }
+
+        let consumer_clip = crate::painting::visual_context::node_values::overflow_clip_rect(self.source, marker)
+            .map(|rect| viewport_to_recorded_space.map_rect(self.converter.enclosing_device_rect(rect).to_float()))
+            .or_else(|| self.svg_resource_walk.map(|walk| walk.consumer_clip_rect))
+            .unwrap_or_else(crate::painting::display_list::placement::extent_limit_rect);
+
+        // The placement supplies the root transform. Paint the marker as ordinary SVG content.
+        self.walk_svg_resource(marker, viewport_to_recorded_space, false, false, consumer_clip);
     }
 
     pub(crate) fn walk_svg_resource(
