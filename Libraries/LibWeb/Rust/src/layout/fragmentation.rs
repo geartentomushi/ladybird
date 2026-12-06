@@ -182,6 +182,7 @@ pub(crate) struct RowFlexItemBreak {
     pub(crate) consumed_block_size: CssPixels,
     pub(crate) child_token: Option<Rc<BlockBreakToken>>,
     pub(crate) has_started: bool,
+    pub(crate) box_ended: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

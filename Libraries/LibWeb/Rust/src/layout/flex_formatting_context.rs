@@ -4629,6 +4629,7 @@ impl<'pass> FlexFormattingContext<'pass> {
                     consumed_block_size: zero,
                     child_token: None,
                     has_started: false,
+                    box_ended: false,
                 })
                 .collect()
         });
@@ -4713,6 +4714,7 @@ impl<'pass> FlexFormattingContext<'pass> {
                         consumed_block_size: frag_content,
                         child_token,
                         has_started: true,
+                        box_ended: false,
                     });
                 } else {
                     placed_item.geometry.cells.set_content_block_size(total_content);
@@ -4722,6 +4724,7 @@ impl<'pass> FlexFormattingContext<'pass> {
                             consumed_block_size: total_content,
                             child_token: item_outcome.outgoing,
                             has_started: true,
+                            box_ended: true,
                         });
                     }
                 }
@@ -4744,7 +4747,7 @@ impl<'pass> FlexFormattingContext<'pass> {
                 offset.y = zero;
                 let room = available;
                 let remaining_box = (total_content - entry.consumed_block_size).max(zero);
-                let box_already_finished = remaining_box == zero && entry.consumed_block_size >= total_content;
+                let box_already_finished = entry.box_ended;
                 cells.margin_top = zero;
                 cells.border_top = zero;
                 cells.padding_top = zero;
@@ -4785,6 +4788,7 @@ impl<'pass> FlexFormattingContext<'pass> {
                         consumed_block_size: next_consumed,
                         child_token,
                         has_started: true,
+                        box_ended: false,
                     });
                 } else {
                     placed_item.geometry.cells.set_content_block_size(remaining_box);
@@ -4799,6 +4803,7 @@ impl<'pass> FlexFormattingContext<'pass> {
                             consumed_block_size: total_content,
                             child_token: item_outcome.outgoing,
                             has_started: true,
+                            box_ended: true,
                         });
                     }
                 }
@@ -4820,8 +4825,9 @@ impl<'pass> FlexFormattingContext<'pass> {
             }
         }
 
-        let container_box_continues =
-            !container_cross_size_is_auto && (container_fragment_end < block_size || breaks_before_end_decoration);
+        let container_box_continues = container_fragment_end < block_size
+            || breaks_before_end_decoration
+            || (container_cross_size_is_auto && !next_pending.is_empty());
         if container_box_continues || !next_pending.is_empty() {
             if container_box_continues {
                 fragmentainer.note_space_shortage(if breaks_before_end_decoration {
