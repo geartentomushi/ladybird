@@ -5,11 +5,13 @@
  */
 
 use super::*;
+use crate::css::calc::CalcNode;
+use crate::css::retained_fly_string::RetainedUtf16FlyString;
 use crate::css::style::bridge::element_adjustment_fact::RENDERED_IN_TOP_LAYER;
 use crate::css::style::layout_style::LayoutStyle;
 use crate::css::style::position_try::PositionOptionStyle;
 use crate::css::style::tree::StyleNodeID;
-use crate::css::style_value::{AnchorPayload, AnchorSizePayload};
+use crate::css::style_value::{AnchorPayload, AnchorSizePayload, StyleValueData};
 use crate::painting::paint_read::{GeometryRead, PaintRead};
 use box_alignment::{AxisDirections, OverflowSafety, SelfAlignment, SelfKeyword, SelfPosition};
 use formatting_context::RunMode;
@@ -187,6 +189,92 @@ struct ColumnAbsposAncestors {
     has_inline_containing_block: bool,
 }
 
+#[derive(Default)]
+struct ColumnAnchorQueries {
+    names: HashMap<usize, RetainedUtf16FlyString>,
+    implicit_anchors: HashSet<Node>,
+    has_position_try: bool,
+}
+
+impl ColumnAnchorQueries {
+    fn add_name(&mut self, name: RetainedUtf16FlyString) {
+        self.names.entry(name.raw()).or_insert(name);
+    }
+
+    fn add_style_value(&mut self, value: &StyleValueData) {
+        fn visit_calc(queries: &mut ColumnAnchorQueries, node: &CalcNode) {
+            if let CalcNode::NonMathFunction { value, .. } = node {
+                queries.add_style_value(value.data());
+            }
+            node.for_each_child(&mut |child| visit_calc(queries, child));
+        }
+
+        if let StyleValueData::Calculated(value) = value {
+            visit_calc(self, value.rust_calculation.node());
+        } else if let Some((named, name, fallback)) = value.anchor_name_and_fallback() {
+            if named {
+                self.add_name(name.to_fly_string());
+            }
+            if let Some(fallback) = fallback.optional_data() {
+                self.add_style_value(fallback);
+            }
+        }
+    }
+
+    fn add_query(&mut self, pass: &LayoutPass<'_>, node: Node, values: ComputedValuesView<'_>) {
+        let anchor = values.anchor();
+        self.has_position_try |= anchor.position_try_fallbacks.length != 0;
+        if anchor.position_anchor_type == 3 {
+            self.add_name(anchor.position_anchor_name.clone());
+        } else if (anchor.position_anchor_type == 2
+            || (anchor.position_anchor_type == 0 && anchor.position_area.length != 0))
+            && let Some(implicit) = pass.arena().implicit_anchor_element(node)
+        {
+            self.implicit_anchors.insert(pass.arena().bound_row(implicit));
+        }
+
+        let style = StyleValues::new(values);
+        for inset in [
+            style.inset_top(),
+            style.inset_right(),
+            style.inset_bottom(),
+            style.inset_left(),
+        ] {
+            if let Some(value) = inset.style_value() {
+                self.add_style_value(value);
+            }
+        }
+        for size in [
+            style.unresolved_width(),
+            style.unresolved_min_width(),
+            style.unresolved_max_width(),
+            style.unresolved_height(),
+            style.unresolved_min_height(),
+            style.unresolved_max_height(),
+        ] {
+            if size.kind == ComputedSizeKind::Calculated {
+                self.add_style_value(size.length_percentage().style_value());
+            }
+        }
+        for margin in [
+            style.unresolved_margin_top(),
+            style.unresolved_margin_right(),
+            style.unresolved_margin_bottom(),
+            style.unresolved_margin_left(),
+        ] {
+            if let Some(value) = margin.length_percentage() {
+                self.add_style_value(value.style_value());
+            }
+        }
+    }
+
+    fn matches(&self, node: Node, names: &[usize]) -> bool {
+        self.has_position_try
+            || self.implicit_anchors.contains(&node)
+            || names.iter().any(|name| self.names.contains_key(name))
+    }
+}
+
 pub(super) fn column_abspos_eligibility(pass: &LayoutPass<'_>) -> ColumnAbsposEligibility {
     let arena = pass.arena();
     let root = arena.layout_root();
@@ -198,7 +286,7 @@ pub(super) fn column_abspos_eligibility(pass: &LayoutPass<'_>) -> ColumnAbsposEl
     // A chain shares one eligibility bit so a child cannot be laid out against only one fragment of its parent.
     let mut stack = vec![(root, ColumnAbsposAncestors::default())];
     let mut anchor_candidates = Vec::new();
-    let mut anchor_query_containing_blocks = HashSet::default();
+    let mut anchor_query_containing_blocks = HashMap::<Node, ColumnAnchorQueries>::default();
     while let Some((node, mut ancestors)) = stack.pop() {
         if node != root {
             let sibling = pass.next_sibling(node);
@@ -224,7 +312,10 @@ pub(super) fn column_abspos_eligibility(pass: &LayoutPass<'_>) -> ColumnAbsposEl
             let facts = NodeFacts::new(pass, node);
             let queries_anchor = uses_column_abspos_anchor(values);
             if queries_anchor && !containing_block.is_invalid() {
-                anchor_query_containing_blocks.insert(containing_block);
+                anchor_query_containing_blocks
+                    .entry(containing_block)
+                    .or_default()
+                    .add_query(pass, node, values);
             }
             let uses_inline_containing_block =
                 ancestors.has_inline_containing_block || arena.inline_box_lifted_out_of(node).is_some();
@@ -272,9 +363,14 @@ pub(super) fn column_abspos_eligibility(pass: &LayoutPass<'_>) -> ColumnAbsposEl
     // Queries whose containing block is the multicol itself run after that pass.
     if !anchor_query_containing_blocks.is_empty() {
         for (anchor, chain) in anchor_candidates {
+            let values = node_facts::node_style_view(pass.node_data(anchor));
+            let names = values.map_or(&[][..], |values| values.anchor().anchor_names.raws());
             let mut ancestor = pass.parent(anchor);
             while !ancestor.is_invalid() && !NodeFacts::new(pass, ancestor).lays_out_in_columns() {
-                if anchor_query_containing_blocks.contains(&ancestor) {
+                if anchor_query_containing_blocks
+                    .get(&ancestor)
+                    .is_some_and(|queries| queries.matches(anchor, names))
+                {
                     eligibility.column_local_anchor_providers.insert(chain);
                     break;
                 }
@@ -1712,7 +1808,7 @@ impl AbsposEngine<'_> {
         let mut resolve_inset = |inset: style_values::InsetValue<'_>, axis: AnchorValueAxis| {
             inset.contains_anchor_function().then(|| {
                 self.resolve_anchor_value(
-                    inset.anchor_bearing_calculated(),
+                    std::ptr::from_ref(inset.style_value().unwrap()).cast(),
                     node,
                     containing_block,
                     containing_block_geometry,
