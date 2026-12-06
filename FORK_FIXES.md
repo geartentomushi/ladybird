@@ -1035,7 +1035,7 @@ Status tags:
 - **Why it existed**: Element Send Keys scrolled to its target without checking whether it was already in view.
 - **Fix**: Scroll only when the target is not in view, as the WebDriver specification requires.
 
-### PR: TBD — Wait for the history test page's input handlers *(Active)*
+### [PR #256](https://github.com/geartentomushi/ladybird/pull/256) — Wait for the history test page's input handlers *(Active)*
 - **Issue**: The browser history traversal test sometimes timed out after sending Back.
 - **Why it existed**: The test could send both Back presses before the page installed the handler meant to cancel the first one.
 - **Fix**: Wait for the test page to report that its handlers are installed before exercising Back with the keyboard or mouse.
