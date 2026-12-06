@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<link rel="stylesheet" href="../../../Ref/input/wpt-import/fonts/ahem.css">
+<style>
+    #flex {
+        display: flex;
+        align-items: baseline;
+        writing-mode: vertical-lr;
+        font: 20px/40px Ahem;
+        inline-size: 270px;
+    }
+    #trimmed { text-box-edge: cap alphabetic; }
+</style>
+<div id="flex"><div id="trimmed">A</div><div id="reference">B</div></div>
+<script src="../include.js"></script>
+<script>
+    asyncTest(async done => {
+        await document.fonts.ready;
+        const flex = document.getElementById("flex");
+        const trimmed = document.getElementById("trimmed");
+        const reference = document.getElementById("reference");
+        const range = document.createRange();
+        function textLeft(element) {
+            range.selectNode(element.firstChild);
+            return range.getBoundingClientRect().left;
+        }
+        for (const orientation of ["mixed", "sideways"]) {
+            flex.style.textOrientation = orientation;
+            for (const trim of ["none", "trim-start", "trim-end"]) {
+                trimmed.style.textBoxTrim = trim;
+                println(`${orientation} ${trim}: text offset ${textLeft(trimmed) - textLeft(reference)}`);
+            }
+        }
+        done();
+    });
+</script>

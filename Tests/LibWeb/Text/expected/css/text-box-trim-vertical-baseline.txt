@@ -1,0 +1,6 @@
+mixed none: text offset 0
+mixed trim-start: text offset 0
+mixed trim-end: text offset 0
+sideways none: text offset 0
+sideways trim-start: text offset 0
+sideways trim-end: text offset 0
