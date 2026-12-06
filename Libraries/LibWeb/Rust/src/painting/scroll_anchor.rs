@@ -12,6 +12,7 @@ use crate::layout::LayoutNodeArena;
 use crate::layout::node_data::{NodeKind, NodeSlotId};
 use crate::layout::node_facts;
 use crate::painting::paint_read::{GeometryRead, PaintRead, PaintRow};
+use crate::painting::visual_context::node_values;
 use crate::painting::{paintable_geometry, scroll_snap, style_queries, text_fragment};
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -79,8 +80,9 @@ pub(crate) fn capture(arena: &LayoutNodeArena, focused_editable: Option<StyleNod
                 return Some(*pending);
             }
             let preferred = focused_editable.map(|element| arena.bound_row(element)).filter(|&row| {
-                candidate_rect(&rows, row).is_some_and(|rect| rect.intersects(viewing_region))
-                    && belongs_to_scroller(&rows, scroller, row)
+                belongs_to_scroller(&rows, scroller, row)
+                    && candidate_rect(&rows, row)
+                        .is_some_and(|rect| clip_candidate_rect(&rows, scroller, row, rect).intersects(viewing_region))
             });
             let (anchor, rect) = select_anchor(arena, &rows, scroller, preferred, viewing_region)?;
             Some(AnchorSnapshot {
@@ -244,6 +246,25 @@ fn candidate_rect(rows: &impl PaintRead, node: NodeSlotId) -> Option<CssPixelRec
     (!rect.is_empty()).then_some(rect)
 }
 
+fn clip_candidate_rect(
+    rows: &impl PaintRead,
+    scroller: NodeSlotId,
+    node: NodeSlotId,
+    mut rect: CssPixelRect,
+) -> CssPixelRect {
+    let mut container = rows.node_containing_block_if_live(node);
+    while let Some(block) = container.filter(|&block| block != scroller && rows.paintable_row_is_populated(block)) {
+        if let Some(clip) = node_values::overflow_clip_rect(rows, block) {
+            rect = rect.intersected(clip);
+            if rect.is_empty() {
+                break;
+            }
+        }
+        container = rows.node_containing_block_if_live(block);
+    }
+    rect
+}
+
 fn select_anchor(
     arena: &LayoutNodeArena,
     rows: &impl PaintRead,
@@ -274,17 +295,19 @@ fn select_anchor(
             continue;
         }
         let non_atomic_inline = rows.node(node).is_some_and(|row| row.is_fragmented_inline());
-        let rect = candidate_rect(rows, node);
-        if rect.is_some_and(|rect| !rect.intersects(region)) && !non_atomic_inline {
-            continue;
-        }
-        if let Some(anchor) = arena.dom_node_style_node(node)
-            && let Some(rect) = rect.filter(|_| !non_atomic_inline)
-        {
-            if region.contains_rect(rect) {
-                return Some((anchor, rect));
+        if !non_atomic_inline && let Some(rect) = candidate_rect(rows, node) {
+            if !rect.intersects(region) {
+                continue;
             }
-            pending.push(Visit::Fallback(anchor, rect));
+            if let Some(anchor) = arena.dom_node_style_node(node) {
+                let visible_rect = clip_candidate_rect(rows, scroller, node, rect);
+                if visible_rect.intersects(region) {
+                    if region.contains_rect(visible_rect) {
+                        return Some((anchor, rect));
+                    }
+                    pending.push(Visit::Fallback(anchor, rect));
+                }
+            }
         }
         if !style_queries::is_scroll_container(rows, node)
             && let Some(child) = rows.node_first_child_if_live(node)
