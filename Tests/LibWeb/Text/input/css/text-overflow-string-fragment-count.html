@@ -1,0 +1,18 @@
+<!doctype html>
+<meta charset="utf-8">
+<script src="../include.js"></script>
+<style>
+div { width: 80px; overflow: hidden; white-space: nowrap; font: 16px monospace; }
+</style>
+<div dir="ltr">ABCDEFGHIJKLMNOPQRSTUVWXYZ</div>
+<div dir="rtl">ABCDEFGHIJKLMNOPQRSTUVWXYZ</div>
+<script>
+test(() => {
+    for (const line of document.querySelectorAll("div")) {
+        line.style.textOverflow = '"' + "aא".repeat(256) + '"';
+        const dump = internals.dumpLayoutTree(line);
+        const fragments = dump.match(/^\s*frag \d+ from /gm)?.length ?? 0;
+        println(line.dir + ": " + (fragments > 1 && fragments < 20 ? "bounded marker" : "unexpected fragment count"));
+    }
+});
+</script>
