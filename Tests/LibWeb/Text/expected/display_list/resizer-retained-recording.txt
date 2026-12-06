@@ -1,0 +1,2 @@
+Retained recording drops the overlay: true
+Retained recording redraws the grip: true
