@@ -1,0 +1,17 @@
+<!DOCTYPE html>
+<link rel="match" href="../expected/multicol-positioned-descendant-unused-anchor.html">
+<style>
+    .columns { columns: 2; column-fill: auto; column-gap: 0; width: 200px; height: 100px; }
+    .containing-block { position: relative; }
+    .parent { position: absolute; width: 100px; }
+    .child { position: absolute; width: 100px; height: 150px; background: green; }
+    .anchor { anchor-name: --unused; }
+    .unrelated { position: absolute; position-try-fallbacks: --unrelated; }
+    @position-try --unrelated { left: 0; }
+</style>
+<div class="columns">
+    <div class="containing-block">
+        <div class="parent"><div class="child"><div class="anchor"></div></div></div>
+    </div>
+</div>
+<div class="unrelated"></div>

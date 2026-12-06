@@ -140,6 +140,30 @@ impl LengthPercentageRef<'_> {
         matches!(self.value, StyleValueData::Calculated(calculated) if calculated.rust_calculation.node().contains_anchor_function())
     }
 
+    pub(crate) fn visit_anchor_references(self, visit: &mut impl FnMut(Option<usize>)) {
+        use crate::css::calc::CalcNode;
+
+        fn visit_value(value: &StyleValueData, visit: &mut impl FnMut(Option<usize>)) {
+            if let StyleValueData::Calculated(calculated) = value {
+                visit_calc(calculated.rust_calculation.node(), visit);
+            } else if let Some((explicit, name, fallback)) = value.anchor_name_and_fallback() {
+                visit(explicit.then(|| name.to_fly_string().raw()));
+                if let Some(fallback) = fallback.optional_data() {
+                    visit_value(fallback, visit);
+                }
+            }
+        }
+
+        fn visit_calc(node: &CalcNode, visit: &mut impl FnMut(Option<usize>)) {
+            if let CalcNode::NonMathFunction { value, .. } = node {
+                visit_value(value.data(), visit);
+            }
+            node.for_each_child(&mut |child| visit_calc(child, visit));
+        }
+
+        visit_value(self.value, visit);
+    }
+
     pub(crate) fn to_px(self, reference: CssPixels) -> CssPixels {
         match self.value {
             StyleValueData::Length { .. } => self.absolute_length_to_px(),

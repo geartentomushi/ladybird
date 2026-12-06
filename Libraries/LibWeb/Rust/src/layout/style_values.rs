@@ -73,6 +73,17 @@ impl InsetValue<'_> {
             Self::Resolved(_) => unreachable!("resolved inset overrides never carry anchor functions"),
         }
     }
+
+    pub(crate) fn visit_anchor_references(self, visit: &mut impl FnMut(Option<usize>)) {
+        let value = match self {
+            Self::FromStyle(value) => value.length_percentage(),
+            Self::BareAnchor(wrapper) => Some(LengthPercentageRef::over(wrapper)),
+            Self::Resolved(_) => None,
+        };
+        if let Some(value) = value {
+            value.visit_anchor_references(visit);
+        }
+    }
 }
 
 /// A sizing property whose computed value holds anchor-size() functions, as the abspos engine resolved it.

@@ -9,10 +9,14 @@ use crate::css::style::layout_style::LayoutStyle;
 use crate::css::style::position_try::PositionOptionStyle;
 use crate::css::style::tree::StyleNodeID;
 use crate::css::style_value::{AnchorPayload, AnchorSizePayload};
+use crate::fast_hash::FastSet;
 use crate::painting::paint_read::{GeometryRead, PaintRead};
 use box_alignment::{AxisDirections, OverflowSafety, SelfAlignment, SelfKeyword, SelfPosition};
 use formatting_context::RunMode;
 use std::collections::VecDeque;
+
+// The base style and up to 31 fallback options.
+const POSITION_OPTIONS_LIST_LIMIT: usize = 32;
 
 pub(crate) fn aligned_static_offset(
     static_position_rect: abspos_inputs::StaticPositionRect,
@@ -158,21 +162,136 @@ pub(super) fn can_defer_column_abspos_descendant(
     pass: &LayoutPass<'_>,
     entry: &abspos_inputs::PendingAbsposChild,
 ) -> bool {
-    if !can_fragment_in_columns(pass, entry) {
-        return false;
+    can_fragment_in_columns(pass, entry) && !pass.column_abspos_anchor_ancestors().contains(&entry.child_box)
+}
+
+pub(super) fn column_abspos_anchor_ancestors(pass: &LayoutPass<'_>) -> FastSet<Node> {
+    let arena = pass.arena();
+    let root = arena.layout_root();
+    let mut ancestors = FastSet::default();
+    if root.is_invalid() {
+        return ancestors;
     }
-    let mut children = vec![pass.children(entry.child_box)];
-    while let Some(siblings) = children.last_mut() {
-        let Some(child) = siblings.next() else {
-            children.pop();
-            continue;
+    let mut names = FastSet::default();
+    let mut implicit = FastSet::default();
+    arena.for_each_node_in_layout_subtree_in_pre_order(root, |node| {
+        let Some(values) = node_facts::node_style_view(pass.node_data(node)) else {
+            return;
         };
-        if NodeFacts::new(pass, child).is_anchor_candidate() {
-            return false;
+        if !values.is_absolutely_positioned() {
+            return;
         }
-        children.push(pass.children(child));
+        let mut collect_references = |values: ComputedValuesView<'_>| {
+            let style = StyleValues::new(values);
+            let anchor = values.anchor();
+            // An explicit position-anchor can also affect scroll compensation and position-visibility.
+            let mut default_anchor = anchor.position_anchor_type == 3
+                || !anchor.position_area.as_slice().is_empty()
+                || style.align_self() == align_self::ANCHOR_CENTER
+                || style.justify_self() == justify_self::ANCHOR_CENTER;
+            let mut reference = |name: Option<usize>| {
+                if let Some(name) = name {
+                    names.insert(name);
+                } else {
+                    default_anchor = true;
+                }
+            };
+            for inset in [
+                style.inset_top(),
+                style.inset_right(),
+                style.inset_bottom(),
+                style.inset_left(),
+            ] {
+                inset.visit_anchor_references(&mut reference);
+            }
+            for size in [
+                style.unresolved_width(),
+                style.unresolved_min_width(),
+                style.unresolved_max_width(),
+                style.unresolved_height(),
+                style.unresolved_min_height(),
+                style.unresolved_max_height(),
+            ] {
+                if size.contains_anchor_function() {
+                    size.length_percentage().visit_anchor_references(&mut reference);
+                }
+            }
+            for length in [
+                style.unresolved_margin_top(),
+                style.unresolved_margin_right(),
+                style.unresolved_margin_bottom(),
+                style.unresolved_margin_left(),
+            ]
+            .into_iter()
+            .filter_map(ComputedLengthPercentageOrAuto::length_percentage)
+            {
+                length.visit_anchor_references(&mut reference);
+            }
+            if default_anchor {
+                match anchor.position_anchor_type {
+                    3 => {
+                        names.insert(values.position_anchor_name());
+                    }
+                    0 if anchor.position_area.as_slice().is_empty() => (),
+                    0 | 2 => {
+                        if let Some(element) = arena.implicit_anchor_element(node) {
+                            implicit.insert(arena.bound_row(element));
+                        }
+                    }
+                    _ => (),
+                }
+            }
+        };
+        collect_references(values);
+        if values.anchor().position_try_fallbacks.length == 0 {
+            return;
+        }
+        let Some(style_node) = arena.node_style_node(node) else {
+            return;
+        };
+        let record = arena.node_style_record(node);
+        let containing_block = arena
+            .node_containing_block_if_live(node)
+            .and_then(|node| arena.style_view(node));
+        let (writing_mode, direction) = containing_block
+            .map_or((writing_mode::HORIZONTAL_TB, direction::LTR), |style| {
+                (style.writing_mode(), style.direction())
+            });
+        arena.with_style_store(|engine| {
+            for (index, _) in engine.position_option_entries(style_node, record, POSITION_OPTIONS_LIST_LIMIT - 1) {
+                if let Some(PositionOptionStyle::Applied(style)) =
+                    engine.position_option_style(style_node, record, index, writing_mode, direction)
+                {
+                    // SAFETY: The applied style stays live during the reads and no style view escapes the call.
+                    collect_references(unsafe { style.payloads_for_style_reads().view() });
+                }
+            }
+        });
+    });
+    if names.is_empty() && implicit.is_empty() {
+        return ancestors;
     }
-    true
+    arena.for_each_node_in_layout_subtree_in_pre_order(root, |node| {
+        if !arena.node_is_anchor_candidate(node) {
+            return;
+        }
+        let referenced = implicit.contains(&node)
+            || node_facts::node_style_view(pass.node_data(node)).is_some_and(|style| {
+                style
+                    .anchor()
+                    .anchor_names
+                    .raws()
+                    .iter()
+                    .any(|name| names.contains(name))
+            });
+        if referenced {
+            let mut ancestor = pass.parent(node);
+            while !ancestor.is_invalid() && ancestors.insert(ancestor) {
+                ancestor = pass.parent(ancestor);
+            }
+        }
+    });
+    ancestors
 }
 
 fn uses_anchor_size_or_center(style: StyleValues<'_>) -> bool {
@@ -3767,9 +3886,6 @@ impl<'pass> AbsposEngine<'pass> {
             )
         };
 
-        // Implementations may choose to impose an implementation-defined limit on the length of position options
-        // lists, to limit the amount of excess layout work that may be required. This limit must be at least five.
-        const POSITION_OPTIONS_LIST_LIMIT: usize = 32;
         // NB: Each option is an entry of the position options list, the base styles first.
         let entries = arena.with_style_store(|engine| {
             engine.position_option_entries(style_node, base_style_record, POSITION_OPTIONS_LIST_LIMIT - 1)
