@@ -1,0 +1,17 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<style>
+    #target { text-emphasis: "x"; text-shadow: 0 16px 4px red, 0 32px 4px blue; }
+</style>
+<div id="target">abc</div>
+<script>
+    test(() => {
+        for (const line of internals.dumpDisplayList().split("\n")) {
+            if (line.includes("PaintTextShadow") && line.includes("#target")) {
+                const count = line.match(/glyphs=(\d+)/)[1];
+                const colors = [...line.matchAll(/color=(rgb\([^)]+\))/g)].map(match => match[1]);
+                println(`${count} glyphs: ${colors.join(", ")}`);
+            }
+        }
+    });
+</script>

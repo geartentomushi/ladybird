@@ -1,0 +1,4 @@
+3 glyphs: rgb(0, 0, 255)
+3 glyphs: rgb(0, 0, 255)
+3 glyphs: rgb(255, 0, 0)
+3 glyphs: rgb(255, 0, 0)

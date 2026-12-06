@@ -1115,6 +1115,8 @@ fn paint_text_shadow<O: Observer>(
         .unwrap()
         .inherited_text()
         .font_smoothing;
+    let style = recorder.source.node_style_if_live(fragment.style_source).unwrap();
+    let emphasis = emphasis_glyphs(recorder, block, fragment, span, style, fragment_absolute_rect);
     let paint_glyph_shadows = |recorder: &mut PaintRecorder<'_, O>, layers: &[TextShadowLayer]| {
         recorder.recorder.paint_text_shadow(
             layers,
@@ -1136,16 +1138,27 @@ fn paint_text_shadow<O: Observer>(
             orientation,
             ForceDarkRole::None,
         );
-        let style = recorder.source.node_style_if_live(fragment.style_source).unwrap();
-        paint_text_emphasis(
-            recorder,
-            block,
-            fragment,
-            span,
-            style,
-            fragment_absolute_rect,
-            Some(layers),
-        );
+        if let Some(emphasis) = &emphasis {
+            let shadow_bounds = layers.iter().fold(IntRect::default(), |bounds, layer| {
+                let margin = layer.blur_radius * 2;
+                bounds.united(IntRect::new(
+                    emphasis.bounds.x + layer.rounded_offset.x - margin,
+                    emphasis.bounds.y + layer.rounded_offset.y - margin,
+                    emphasis.bounds.width + margin * 2,
+                    emphasis.bounds.height + margin * 2,
+                ))
+            });
+            recorder.recorder.paint_text_shadow(
+                layers,
+                shadow_bounds,
+                emphasis.bounds,
+                emphasis.baseline,
+                emphasis.run(font_smoothing),
+                scale,
+                GlyphRunOrientation::Horizontal,
+                ForceDarkRole::None,
+            );
+        }
     };
 
     // https://drafts.csswg.org/css-text-decor-4/#text-shadow-property
@@ -1175,7 +1188,7 @@ fn paint_text_shadow<O: Observer>(
         block,
         &shadowed_span,
     );
-    if decoration_sets.is_empty() {
+    if decoration_sets.is_empty() && emphasis.is_none() {
         paint_glyph_shadows(recorder, &layers);
     } else {
         let decoration_box = span_decoration_box(recorder.source, fragment, span);
@@ -1405,8 +1418,26 @@ fn paint_text_fragment<O: Observer>(
 
     recorder.recorder.set_glyph_run_text(None);
 
-    if draw_emphasis {
-        paint_text_emphasis(recorder, block, fragment, span, style, fragment_absolute_rect, None);
+    if draw_emphasis
+        && let Some(emphasis) = emphasis_glyphs(recorder, block, fragment, span, style, fragment_absolute_rect)
+    {
+        let color = style
+            .text_emphasis_value(property_id::TEXT_EMPHASIS_COLOR)
+            .and_then(|value| to_color(value, &ColorResolutionInput::for_style(style)))
+            .map_or(Color(style.current_color()), |color| {
+                Color::from_rgba(color.r, color.g, color.b, color.a)
+            });
+        recorder.recorder.draw_glyph_run(
+            emphasis.baseline,
+            emphasis.run(style.inherited_text().font_smoothing),
+            color,
+            0.0,
+            emphasis.bounds,
+            scale,
+            GlyphRunOrientation::Horizontal,
+            emphasis.bounds,
+            ForceDarkRole::Foreground,
+        );
     }
 
     let decoration_box = span_decoration_box(recorder.source, fragment, span);
@@ -1496,29 +1527,35 @@ impl EmphasisGraphemeBoundaries {
     }
 }
 
-fn paint_text_emphasis<O: Observer>(
+struct EmphasisGlyphs {
+    baseline: FloatPoint,
+    bounds: IntRect,
+    font_id: FontResourceId,
+    glyphs: Vec<DisplayListGlyph>,
+}
+
+impl EmphasisGlyphs {
+    fn run(&self, font_smoothing: u8) -> GlyphRunForRecording<impl Iterator<Item = DisplayListGlyph> + '_> {
+        GlyphRunForRecording {
+            font_smoothing,
+            font_id: self.font_id,
+            glyphs: self.glyphs.iter().copied(),
+        }
+    }
+}
+
+fn emphasis_glyphs<O: Observer>(
     recorder: &mut PaintRecorder<'_, O>,
     block: NodeSlotId,
     fragment: &FragmentRecord,
     span: &RenderSpan,
     style: crate::css::computed_value_views::ComputedValuesView<'_>,
     rect: CssPixelRect,
-    shadow_layers: Option<&[TextShadowLayer]>,
-) {
+) -> Option<EmphasisGlyphs> {
     let source = recorder.source;
-    let Some(mark) = fragment_emphasis(source, fragment, style) else {
-        return;
-    };
-    let Some(rendered) = source.rendered_text(fragment.layout_node) else {
-        return;
-    };
-    let Some(run) = &fragment.glyph_run else { return };
-    let color = style
-        .text_emphasis_value(property_id::TEXT_EMPHASIS_COLOR)
-        .and_then(|value| to_color(value, &ColorResolutionInput::for_style(style)))
-        .map_or(Color(style.current_color()), |color| {
-            Color::from_rgba(color.r, color.g, color.b, color.a)
-        });
+    let mark = fragment_emphasis(source, fragment, style)?;
+    let rendered = source.rendered_text(fragment.layout_node)?;
+    let run = fragment.glyph_run.as_ref()?;
     let font = mark.font(style);
     let shape = mark.shape(&font);
     let scale = recorder.inputs.device_pixels_per_css_pixel;
@@ -1527,13 +1564,18 @@ fn paint_text_emphasis<O: Observer>(
         .emphasis_base_extents
         .entry((block, span.fragment_index))
         .or_insert_with(|| text_emphasis::base_font_extent(style, &run.font, &run.glyphs, mark.under));
-    let mark_baseline = rect.y + fragment.baseline + mark.baseline_offset(base_extent, &font);
+    let baseline = FloatPoint {
+        x: (rect.x.to_double() * scale) as f32,
+        y: ((rect.y + fragment.baseline + mark.baseline_offset(base_extent, &font)).to_double() * scale) as f32,
+    };
     let font_id = FontResourceId(recorder.register_font(&font));
     let boundaries = recorder
         .emphasis_grapheme_boundaries
         .entry(fragment.layout_node)
         .or_insert_with(|| EmphasisGraphemeBoundaries::new(&rendered.text));
     let end = fragment.start + span.end_code_unit;
+    let mut mark_glyphs = Vec::new();
+    let mut mark_bounds = IntRect::default();
     run.with_cluster_geometry(|geometry| {
         let mut start = fragment.start + span.start_code_unit;
         let Some(boundary) = boundaries.next_grapheme_boundary(start, true) else {
@@ -1548,63 +1590,35 @@ fn paint_text_emphasis<O: Observer>(
                 && text_emphasis::can_mark(&rendered.text[start..next])
                 && let Some(center) = geometry.center_for_range(start - fragment.start, next - fragment.start)
             {
-                let baseline = FloatPoint {
-                    x: ((rect.x.to_double() + f64::from(center) - f64::from(shape.width()) / 2.0) * scale) as f32,
-                    y: (mark_baseline.to_double() * scale) as f32,
-                };
+                let x_shift = center - shape.width() / 2.0;
                 let glyph_bounds = libgfx_rust::enclosing_int_rect(FloatRect::from_array([
-                    bounds[0] + baseline.x,
+                    bounds[0] + baseline.x + x_shift * scale as f32,
                     bounds[1] + baseline.y,
                     bounds[2],
                     bounds[3],
                 ]));
-                let mark_run = GlyphRunForRecording {
-                    font_smoothing: style.inherited_text().font_smoothing,
-                    font_id,
-                    glyphs: shape
+                mark_glyphs.extend(
+                    shape
                         .glyphs()
                         .placed()
                         .filter(|placed| placed.glyph.should_paint())
-                        .map(DisplayListGlyph::from),
-                };
-                if let Some(layers) = shadow_layers {
-                    let mut shadow_bounds = IntRect::default();
-                    for layer in layers {
-                        let margin = layer.blur_radius * 2;
-                        shadow_bounds = shadow_bounds.united(IntRect::new(
-                            glyph_bounds.x + layer.rounded_offset.x - margin,
-                            glyph_bounds.y + layer.rounded_offset.y - margin,
-                            glyph_bounds.width + margin * 2,
-                            glyph_bounds.height + margin * 2,
-                        ));
-                    }
-                    recorder.recorder.paint_text_shadow(
-                        layers,
-                        shadow_bounds,
-                        glyph_bounds,
-                        baseline,
-                        mark_run,
-                        scale,
-                        GlyphRunOrientation::Horizontal,
-                        ForceDarkRole::None,
-                    );
-                } else {
-                    recorder.recorder.draw_glyph_run(
-                        baseline,
-                        mark_run,
-                        color,
-                        0.0,
-                        glyph_bounds,
-                        scale,
-                        GlyphRunOrientation::Horizontal,
-                        glyph_bounds,
-                        ForceDarkRole::Foreground,
-                    );
-                }
+                        .map(|placed| {
+                            let mut glyph = DisplayListGlyph::from(placed);
+                            glyph.position.x += x_shift;
+                            glyph
+                        }),
+                );
+                mark_bounds = mark_bounds.united(glyph_bounds);
             }
             start = next;
         }
     });
+    (!mark_glyphs.is_empty()).then_some(EmphasisGlyphs {
+        baseline,
+        bounds: mark_bounds,
+        font_id,
+        glyphs: mark_glyphs,
+    })
 }
 
 /// The part of a fragment that the decorations of `span` run along: the whole fragment, or the span's range of it.
