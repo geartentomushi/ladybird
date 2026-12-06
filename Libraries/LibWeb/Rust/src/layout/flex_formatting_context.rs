@@ -4993,6 +4993,9 @@ impl<'pass> FlexFormattingContext<'pass> {
                     fragment_end = item_start;
                     break;
                 }
+                if incoming.is_none() && next_item == 0 && fragmentainer.has_content_before_root {
+                    return false;
+                }
                 fragment_end = item_content_start;
             }
             if item_content_end <= fragment_end && item_end > fragment_end {

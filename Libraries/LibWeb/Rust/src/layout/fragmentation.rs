@@ -334,6 +334,7 @@ pub(super) struct FlowRootOverflow {
 /// breaks, and the memos the columns of a multi-column box share.
 pub(crate) struct FragmentainerSpace {
     pub(crate) block_size: Option<CssPixels>,
+    pub(super) has_content_before_root: bool,
     pub(crate) honors_forced_breaks: bool,
     pub(crate) incoming: Option<Rc<BlockBreakToken>>,
     pub(crate) inline_items: Rc<inline_level_iterator::InlineItemCache>,
@@ -365,6 +366,7 @@ impl FragmentainerSpace {
     pub(super) fn for_child(&self, block_size: Option<CssPixels>, incoming: Option<Rc<BlockBreakToken>>) -> Self {
         Self {
             block_size,
+            has_content_before_root: false,
             honors_forced_breaks: false,
             incoming,
             inline_items: self.inline_items.clone(),

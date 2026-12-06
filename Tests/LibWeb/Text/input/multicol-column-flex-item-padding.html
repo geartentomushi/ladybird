@@ -20,11 +20,15 @@
 <div id="end-only" class="columns">
     <div class="flex"><div style="height: 100px; padding-bottom: 20px"></div></div>
 </div>
+<div id="after-block" class="columns">
+    <div style="height: 90px"></div>
+    <div class="flex"><div style="height: 120px; padding-top: 20px"></div></div>
+</div>
 <script>
     test(() => {
         for (const columns of document.querySelectorAll(".columns")) {
             const origin = columns.getBoundingClientRect();
-            const flex = columns.firstElementChild;
+            const flex = columns.querySelector(".flex");
             println(columns.id);
             for (const box of [flex, ...flex.children]) {
                 println([...box.getClientRects()].map(({ x, y, width, height }) =>

@@ -5616,7 +5616,9 @@ impl<'pass> BlockFormattingContext<'pass> {
                 let block_start = containing_block_rect_in_root_now.y + placement.content_block_offset;
                 let available = fragmentainer.block_size.map(|size| size - block_start);
                 if available.is_none_or(|size| size > CssPixels::default()) {
-                    let space = fragmentainer.for_child(available, continuation.cloned());
+                    let mut space = fragmentainer.for_child(available, continuation.cloned());
+                    space.has_content_before_root =
+                        self.fragmentainer_has_content.get() && fragmentainer.allows_early_break_requests;
                     let mut cells = self.metrics_of(sized_child);
                     if let Some(
                         fragmentation::BlockResume::InColumnFlex {
@@ -8938,6 +8940,7 @@ impl<'pass> BlockFormattingContext<'pass> {
         loop {
             let fragmentainer = fragmentation::FragmentainerSpace {
                 block_size,
+                has_content_before_root: false,
                 honors_forced_breaks,
                 incoming: incoming.clone(),
                 inline_items: inline_items.clone(),

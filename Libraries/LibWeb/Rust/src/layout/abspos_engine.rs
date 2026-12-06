@@ -800,6 +800,7 @@ impl<'pass> AbsposEngine<'pass> {
             let fragment = loop {
                 let space = fragmentation::FragmentainerSpace {
                     block_size: (!is_last_allowed_column).then_some(capacity),
+                    has_content_before_root: false,
                     honors_forced_breaks: !is_last_allowed_column,
                     incoming: incoming.clone(),
                     inline_items: std::rc::Rc::clone(&inline_items),
