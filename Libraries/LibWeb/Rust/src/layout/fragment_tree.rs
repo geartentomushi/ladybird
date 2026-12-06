@@ -1800,6 +1800,56 @@ pub(crate) struct RunContents {
 }
 
 impl RunContents {
+    pub(super) fn attach_column_abspos_to_local_containing_fragments(&mut self, pass: &LayoutPass<'_>) {
+        if !self.holds_links_beside_their_sealed_containing_blocks {
+            return;
+        }
+        let mut local_containing_blocks = HashMap::default();
+        for link in &self.scoped_descendants {
+            if link.placement.abspos_layout_inputs().is_none() {
+                local_containing_blocks
+                    .entry(link.fragment.node)
+                    .or_insert((link.fragment.breaks.continues_from_previous, Vec::new()));
+            }
+        }
+        self.scoped_descendants.retain(|link| {
+            if let Some((true, links)) = local_containing_blocks.get_mut(&link.placement.containing_block)
+                && link
+                    .placement
+                    .abspos_layout_inputs()
+                    .is_some_and(|inputs| inputs.placed_in_columns)
+                && let Some(size) = link.containing_block_size
+            {
+                links.push(
+                    PendingLink {
+                        fragment: link.fragment.clone(),
+                        placement: link.placement.clone(),
+                        ..*link
+                    }
+                    .into_link(size),
+                );
+                return false;
+            }
+            true
+        });
+        for link in &mut self.scoped_descendants {
+            if let Some((true, added)) = local_containing_blocks.remove(&link.fragment.node)
+                && !added.is_empty()
+            {
+                let fragment = &link.fragment;
+                let overflow = fragment_overflow::scrollable_overflow_of(
+                    pass.arena(),
+                    fragment,
+                    fragment_overflow::contained_links(fragment).chain(added.iter()),
+                );
+                let mut children = fragment.children.clone();
+                children.extend(added);
+                link.fragment =
+                    rebuilt_fragment(pass, fragment.with_scrollable_overflow_and_children(overflow, children));
+            }
+        }
+    }
+
     /// The root's fragment around what the run laid out inside it, showing the root's own layout `geometry` and what
     /// the formatting context of the root handed it as `root_payload`.
     pub(crate) fn into_run_root_fragment(
