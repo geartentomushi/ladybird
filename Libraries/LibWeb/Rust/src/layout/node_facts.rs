@@ -698,12 +698,17 @@ pub(crate) fn node_is_flex_or_grid_container(style: Option<ComputedValuesView<'_
 
 pub(crate) fn node_applies_text_overflow_ellipsis(style: Option<ComputedValuesView<'_>>) -> bool {
     style.is_some_and(|style| {
+        let inline_overflow = if style.writing_mode() == crate::css::css_enums::writing_mode::HORIZONTAL_TB {
+            style.overflow_x()
+        } else {
+            style.overflow_y()
+        };
         matches!(
             style.text_overflow(),
             crate::css::style_value::StyleValueData::Keyword {
                 keyword: keyword::ELLIPSIS
             }
-        ) && style.overflow_x() != overflow::VISIBLE
+        ) && inline_overflow != overflow::VISIBLE
     })
 }
 

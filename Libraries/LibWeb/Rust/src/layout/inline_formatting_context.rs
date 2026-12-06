@@ -67,6 +67,7 @@ struct TextOverflowEllipsis {
     font: libgfx_rust::font::FontHandle,
     width: f32,
     length_in_code_units: usize,
+    is_upright: bool,
 }
 
 impl TextOverflowEllipsis {
@@ -100,19 +101,33 @@ impl TextOverflowEllipsis {
             code_point,
             libgfx_rust::font::emoji_presentation_for_code_point(code_point, None, None),
         );
-        let shaped = libgfx_rust::text_layout::shape_text(
+        let letter_spacing = style.letter_spacing().to_double() as f32;
+        let word_spacing = style.word_spacing().to_double() as f32;
+        let is_upright =
+            inline_level_iterator::text_is_set_upright(style.writing_mode(), style.text_orientation(), code_point);
+        let shaped = libgfx_rust::text_layout::shape_text_shared(
             &font,
             text,
             libgfx_rust::text_layout::TextType::Common,
-            0.0,
-            style.letter_spacing().to_double() as f32,
-            style.word_spacing().to_double() as f32,
+            letter_spacing,
+            word_spacing,
+            libgfx_rust::text_layout::JoiningContext::default(),
+            is_upright,
         );
+        let mut glyphs = shaped.glyphs().clone();
+        let width = if is_upright {
+            // NB: The font's own size takes any font-size-adjust into account.
+            let advance = font.facts().pixel_size + letter_spacing;
+            inline_level_iterator::set_glyphs_upright(&mut glyphs, 0.0, advance)
+        } else {
+            shaped.width()
+        };
         Self {
-            width: shaped.width(),
-            glyphs: shaped.into_glyphs(),
+            width,
+            glyphs,
             font,
             length_in_code_units: text.len(),
+            is_upright,
         }
     }
 
@@ -149,7 +164,7 @@ impl TextOverflowEllipsis {
                 font: self.font,
                 text_type: line_box_fragment::GLYPH_TEXT_TYPE_COMMON,
                 width: self.width,
-                is_upright: false,
+                is_upright: self.is_upright,
                 derived_placements_end: None,
             }),
             line_box_fragment::FragmentBuildFacts {
@@ -173,20 +188,35 @@ impl TextOverflowEllipsis {
     }
 }
 
+fn placed_glyph_inline_advance(placed: &libgfx_rust::text_layout::PlacedGlyph, upright_advance: Option<f32>) -> f32 {
+    match upright_advance {
+        Some(advance) => {
+            if placed.glyph.length_in_code_units() != 0 && placed.glyph.should_paint() {
+                advance
+            } else {
+                0.0
+            }
+        }
+        None => placed.glyph.advance,
+    }
+}
+
 /// The glyphs of `glyphs` whose clusters lie wholly within what `keeps` accepts, as the start and end of each cluster
 /// along the inline axis, with the cluster's extent. A cluster such as a base character and its combining marks is
 /// kept or dropped as a whole.
 fn glyphs_of_clusters_kept(
     glyphs: &libgfx_rust::text_layout::GlyphBuffer,
+    upright_advance: Option<f32>,
     keeps: impl Fn(f32, f32) -> bool,
 ) -> (libgfx_rust::text_layout::GlyphBuffer, Option<(f32, f32)>) {
     let mut cluster_extents = HashMap::<u32, (f32, f32)>::default();
     for placed in glyphs.placed() {
+        let advance = placed_glyph_inline_advance(&placed, upright_advance);
         let extent = cluster_extents
             .entry(placed.cluster_start)
-            .or_insert((placed.x, placed.x + placed.glyph.advance));
+            .or_insert((placed.x, placed.x + advance));
         extent.0 = extent.0.min(placed.x);
-        extent.1 = extent.1.max(placed.x + placed.glyph.advance);
+        extent.1 = extent.1.max(placed.x + advance);
     }
     let mut kept = libgfx_rust::text_layout::GlyphBuffer::default();
     let mut kept_extent = None::<(f32, f32)>;
@@ -205,10 +235,15 @@ fn glyphs_of_clusters_kept(
 
 /// The cluster of `glyphs` that's farthest toward the line's start edge: its left end, or its right end where
 /// `from_right` is set. Its start and end along the inline axis.
-fn start_edge_cluster(glyphs: &libgfx_rust::text_layout::GlyphBuffer, from_right: bool) -> Option<(f32, f32)> {
+fn start_edge_cluster(
+    glyphs: &libgfx_rust::text_layout::GlyphBuffer,
+    upright_advance: Option<f32>,
+    from_right: bool,
+) -> Option<(f32, f32)> {
     let mut extent = None::<(f32, f32)>;
     for placed in glyphs.placed() {
-        let (start, end) = (placed.x, placed.x + placed.glyph.advance);
+        let advance = placed_glyph_inline_advance(&placed, upright_advance);
+        let (start, end) = (placed.x, placed.x + advance);
         let is_farther = extent.is_none_or(
             |(kept_start, kept_end)| {
                 if from_right { end > kept_end } else { start < kept_start }
@@ -341,11 +376,19 @@ fn apply_text_overflow_at_right_edge(
             break;
         };
         let max_text_end = (content_right_limit - fragment_start).to_double() as f32;
-        let (mut kept, mut kept_extent) = glyphs_of_clusters_kept(&glyph_data.glyphs, |_, end| end <= max_text_end);
+        let upright_advance = glyph_data.is_upright.then(|| {
+            glyph_data.font.facts().pixel_size
+                + context
+                    .style(line.fragments[index].style_source)
+                    .letter_spacing()
+                    .to_double() as f32
+        });
+        let (mut kept, mut kept_extent) =
+            glyphs_of_clusters_kept(&glyph_data.glyphs, upright_advance, |_, end| end <= max_text_end);
         let keeps_first_character = kept_extent.is_none() && !line_has_visible_content;
         if keeps_first_character {
-            let first = start_edge_cluster(&glyph_data.glyphs, false);
-            (kept, kept_extent) = glyphs_of_clusters_kept(&glyph_data.glyphs, |start, _| {
+            let first = start_edge_cluster(&glyph_data.glyphs, upright_advance, false);
+            (kept, kept_extent) = glyphs_of_clusters_kept(&glyph_data.glyphs, upright_advance, |start, _| {
                 first.is_some_and(|(first_start, _)| start == first_start)
             });
         }
@@ -444,12 +487,19 @@ fn apply_text_overflow_at_left_edge(
             break;
         };
         let min_text_start = (content_left_limit - fragment_start).to_double() as f32;
+        let upright_advance = glyph_data.is_upright.then(|| {
+            glyph_data.font.facts().pixel_size
+                + context
+                    .style(line.fragments[index].style_source)
+                    .letter_spacing()
+                    .to_double() as f32
+        });
         let (mut kept, mut kept_extent) =
-            glyphs_of_clusters_kept(&glyph_data.glyphs, |start, _| start >= min_text_start);
+            glyphs_of_clusters_kept(&glyph_data.glyphs, upright_advance, |start, _| start >= min_text_start);
         let keeps_first_character = kept_extent.is_none() && !line_has_visible_content;
         if keeps_first_character {
-            let first = start_edge_cluster(&glyph_data.glyphs, true);
-            (kept, kept_extent) = glyphs_of_clusters_kept(&glyph_data.glyphs, |_, end| {
+            let first = start_edge_cluster(&glyph_data.glyphs, upright_advance, true);
+            (kept, kept_extent) = glyphs_of_clusters_kept(&glyph_data.glyphs, upright_advance, |_, end| {
                 first.is_some_and(|(_, first_end)| end == first_end)
             });
         }

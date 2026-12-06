@@ -169,6 +169,11 @@ Status tags:
 
 ## Layout & Rendering
 
+### [PR #229](https://github.com/geartentomushi/ladybird/pull/229) — Fix `text-overflow` markers in vertical writing modes *(Active)*
+- **Issue**: In vertical writing modes (`vertical-rl`, `vertical-lr`, `sideways-*`), blocks clipping along the inline axis (`overflow-y: clip` with `overflow-x: visible`) did not ellipsize while blocks clipping only `overflow-x` did; upright vertical text (`text-orientation: upright`) drew a sideways ellipsis that could overlap narrow kept letters.
+- **Why it existed**: `text-overflow` checked physical `overflow-x` instead of the logical inline-axis overflow, always created ellipsis markers with `is_upright: false`, and trimmed upright glyph clusters using horizontal glyph advances instead of their 1em upright vertical advance.
+- **Fix**: Check `overflow-y` in vertical writing modes, shape and position upright ellipsis markers using the existing upright-text path, and measure kept upright clusters using their 1em upright advance.
+
 ### [PR #219](https://github.com/geartentomushi/ladybird/pull/219) — Keep text-input block size across writing modes *(Active)*
 - **Issue**: Primitive text inputs (`text`, `email`, `password`, `search`, `tel`, `url`, `number`) were 4px too wide in vertical and sideways writing modes compared to their horizontal height.
 - **Why it existed**: The default stylesheet used physical `padding: 1px 3px`, which left 3px of padding on the left and right edges (the block axis) in vertical writing modes instead of 1px.
