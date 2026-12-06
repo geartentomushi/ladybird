@@ -367,11 +367,26 @@ pub(super) fn layout_fragmented_child(
     if let Some((measurements, key)) = measurements.zip(measurement_key.as_ref())
         && let Some((layout, outcome)) = measurements.get(child, key)
     {
+        let _trace = run
+            .pass
+            .layout_trace()
+            .run(child, request.key.fc_type, || "FRAGMENT MEASURE (cache=hit)");
         return (
             child_layout_from_outputs(&run.pass, &request, LayoutResultHandle::Owned(layout)),
             outcome,
         );
     }
+    let _trace = matches!(kind, FragmentedChild::Multicol)
+        .then(|| {
+            run.pass.layout_trace().run(child, request.key.fc_type, || {
+                if measures_multicol {
+                    "FRAGMENT MEASURE (cache=miss)"
+                } else {
+                    "FRAGMENT COMMIT"
+                }
+            })
+        })
+        .flatten();
     let (mut layout, parts) = execute_run(
         run.pass,
         &request,
@@ -5178,7 +5193,7 @@ fn layout_subtree_with_frozen_root_geometry(run: &FormattingContextRun<'_>) {
 }
 
 #[cfg(test)]
-mod baseline_tests {
+mod tests {
     use super::*;
     use crate::css::css_enums::keyword;
     use crate::css::display::FfiDisplay;
@@ -5186,6 +5201,105 @@ mod baseline_tests {
     use crate::layout::layout_node_arena::LayoutNodeArena;
     use crate::layout::node_data::{NodeConstructionFacts, NodeKind};
     use crate::layout::run_state::LayoutScratch;
+
+    #[test]
+    fn balanced_nested_columns_that_fit_run_once_per_level() {
+        use crate::css::computed_value_types::{ComputedGap, ComputedSize, ComputedSizeKind, ComputedStyleValueHandle};
+
+        let columns = LayoutScratchStyle::over_defaults(|style| {
+            style.box_mut().display = FfiDisplay::block();
+            style.box_mut().column_count = 2;
+            style.box_mut().column_count_has_value = true;
+            style.alignment_mut().column_gap = ComputedGap {
+                is_normal: false,
+                value: ComputedStyleValueHandle::length(0.0),
+            };
+        });
+        let leaf = LayoutScratchStyle::over_defaults(|style| {
+            style.box_mut().display = FfiDisplay::block();
+            style.sizing_mut().height =
+                ComputedSize::new(ComputedSizeKind::Length, ComputedStyleValueHandle::length(32.0));
+        });
+        let facts = NodeConstructionFacts {
+            kind: NodeKind::BlockContainer,
+            is_anonymous: false,
+            is_html_input_element: false,
+            is_html_html_element: false,
+            is_document_element: false,
+            is_in_user_agent_shadow_tree: false,
+            uses_button_layout: false,
+            is_editing_host: false,
+            is_body: false,
+            dom_paint_facts: 0,
+            style_node: 0,
+        };
+        for depth in [6, 8, 10] {
+            let mut arena = LayoutNodeArena::new();
+            let root = arena.allocate(facts);
+            arena.set_node_style(root, 0, Some(columns.style()));
+            let mut parent = root;
+            for _ in 1..depth {
+                let child = arena.allocate(facts);
+                arena.set_node_style(child, 0, Some(columns.style()));
+                arena.insert_child(parent, child, Node::INVALID);
+                parent = child;
+            }
+            let child = arena.allocate(facts);
+            arena.set_node_style(child, 0, Some(leaf.style()));
+            arena.insert_child(parent, child, Node::INVALID);
+            let mut scratch = LayoutScratch::default();
+            scratch.apply_memo_invalidations(&mut arena);
+            arena.begin_active_layout_pass();
+            scratch.layout_trace.begin();
+            let host_findings = super::run_state::HostFindingsSink::default();
+            let width = CssPixels::from_integer(640);
+            let pass = LayoutPass::new(
+                &arena,
+                &scratch,
+                &host_findings,
+                LayoutStageFacts {
+                    viewport_inline_size: width,
+                    viewport_block_size: CssPixels::from_integer(480),
+                    document_in_quirks_mode: false,
+                    document_in_limited_quirks_mode: false,
+                },
+            );
+            let input = LayoutInput::new(
+                AvailableSpace {
+                    inline_size: AvailableSize::definite(width),
+                    block_size: AvailableSize::Indefinite,
+                },
+                ContainingBlockConstraints {
+                    percentage_basis_inline_size: Some(width),
+                    ..Default::default()
+                },
+                ParticipationInParentFormattingContext::Root,
+            );
+            let mut cells = used_values::RootInputCells::default();
+            cells.set_content_inline_size(width);
+            let request = RunRequest {
+                node: root,
+                key: fc_run_cache::LayoutRequest::new(&pass, FormattingContextType::Block, input, cells),
+                root_containing_block: Node::INVALID,
+                caller: RunCaller::ResultQuery,
+                mode: RunMode::Commit { devtools: false },
+            };
+            let result = layout(pass, &request, RunSideInputs::default());
+            assert_eq!(result.outcome.automatic_content_block_size, CssPixels::from_integer(32));
+            let trace = scratch.layout_trace.take();
+            assert_eq!(
+                trace.matches("FRAGMENT MEASURE (cache=miss)").count(),
+                0,
+                "{depth}: {trace}"
+            );
+            assert_eq!(trace.matches("FRAGMENT COMMIT").count(), 0, "{depth}: {trace}");
+            assert!(trace.matches("/block RUN (").count() <= depth + 1, "{depth}: {trace}");
+            arena.leave_active_layout_pass();
+            arena
+                .free_subtree(root)
+                .destroy_shells_and_invoke_callbacks(&crate::stage::MainThread::for_test());
+        }
+    }
 
     #[test]
     fn cached_alphabetic_offsets_are_counted_once() {

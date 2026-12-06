@@ -5642,11 +5642,10 @@ impl<'pass> BlockFormattingContext<'pass> {
             {
                 let available = fragmentainer.block_size.map(|size| size - block_start);
                 let cells = self.metrics_of(sized_child);
-                let multicol_fits_fresh_column = if multicol
+                let multicol_fits_without_splitting = if multicol
                     && continuation.is_none()
-                    && self.fragmentainer_has_content.get()
-                    && block_start > cells.border_box_top(false)
                     && let Some((capacity, remaining)) = fragmentainer.block_size.zip(available)
+                    && remaining > CssPixels::default()
                 {
                     let measured = formatting_context::measure_unfragmented_child(
                         run,
@@ -5655,14 +5654,16 @@ impl<'pass> BlockFormattingContext<'pass> {
                         cells,
                         block_container.percentage_block_insets_have_definite_basis,
                     );
-                    measured.content_block_size + measured.border_box_bottom(false) > remaining
-                        && measured.border_box_block_size(false) <= capacity
+                    measured.content_block_size + measured.border_box_bottom(false) <= remaining
+                        || (self.fragmentainer_has_content.get()
+                            && block_start > cells.border_box_top(false)
+                            && measured.border_box_block_size(false) <= capacity)
                 } else {
                     false
                 };
                 if (resuming_multicol || available.is_none_or(|size| size > CssPixels::default()))
                     && (!multicol || available.is_some() || continuation.is_some())
-                    && !multicol_fits_fresh_column
+                    && !multicol_fits_without_splitting
                 {
                     let mut space = fragmentainer.for_child(
                         available.map(|size| size.max(CssPixels::default())),
