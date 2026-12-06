@@ -38,7 +38,8 @@ input, textarea, select, button {
  *     author style devolves the widget, its border is the inset or outset one below. */
 input:not([type=submit], input[type=button], input[type=image], input[type=reset], input[type=color], input[type=checkbox], input[type=file], input[type=radio], input[type=range]), textarea {
     border: 2px inset ButtonBorder;
-    padding: 1px 3px;
+    padding-block: 1px;
+    padding-inline: 3px;
     cursor: text;
 
     background-color: Field;

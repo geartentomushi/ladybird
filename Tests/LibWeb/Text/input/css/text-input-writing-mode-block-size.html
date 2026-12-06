@@ -1,0 +1,53 @@
+<!doctype html>
+<script src="../include.js"></script>
+<style>
+    @font-face {
+        font-family: TestAhem;
+        src: url("../wpt-import/fonts/Ahem.ttf");
+    }
+    input {
+        font: 30px / 1 TestAhem;
+    }
+    input.primitive {
+        appearance: none;
+    }
+</style>
+<input id="horizontal" class="primitive">
+<input id="vertical" class="primitive">
+<input id="native-horizontal">
+<input id="native-vertical" style="writing-mode: vertical-lr">
+<script>
+    promiseTest(async () => {
+        await document.fonts.load("30px TestAhem");
+
+        const horizontal = document.getElementById("horizontal");
+        const vertical = document.getElementById("vertical");
+        const types = ["text", "email", "password", "search", "tel", "url", "number"];
+        const modes = ["vertical-lr", "vertical-rl", "sideways-lr", "sideways-rl"];
+
+        for (const type of types) {
+            horizontal.type = type;
+            vertical.type = type;
+            const hRect = horizontal.getBoundingClientRect();
+            const hPad = getComputedStyle(horizontal).padding;
+
+            for (const mode of modes) {
+                vertical.style.writingMode = mode;
+                const vRect = vertical.getBoundingClientRect();
+                const vPad = getComputedStyle(vertical).padding;
+                const ok =
+                    vRect.width < vRect.height &&
+                    Math.round(vRect.width) === Math.round(hRect.height) &&
+                    hPad === "1px 3px" &&
+                    vPad === "3px 1px";
+                println(`${type} ${mode}: ${ok} (h=${Math.round(hRect.height)}, v=${Math.round(vRect.width)}, pad=${vPad})`);
+            }
+        }
+
+        const nativeH = document.getElementById("native-horizontal").getBoundingClientRect();
+        const nativeV = document.getElementById("native-vertical").getBoundingClientRect();
+        println(
+            `native appearance: ${nativeV.width < nativeV.height && Math.round(nativeV.width) === Math.round(nativeH.height)} (h=${Math.round(nativeH.height)}, v=${Math.round(nativeV.width)})`
+        );
+    });
+</script>
