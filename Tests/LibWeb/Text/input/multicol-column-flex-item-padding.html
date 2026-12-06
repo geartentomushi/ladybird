@@ -36,13 +36,20 @@
         <div style="height: 120px; padding: 20px"></div>
     </div>
 </div>
+<div id="following-sibling" class="columns">
+    <div class="flex" style="height: 195px">
+        <div style="height: 90px"></div>
+        <div style="height: 70px; padding-top: 20px"></div>
+    </div>
+    <div class="following" style="height: 5px"></div>
+</div>
 <script>
     test(() => {
         for (const columns of document.querySelectorAll(".columns")) {
             const origin = columns.getBoundingClientRect();
             const flex = columns.querySelector(".flex");
             println(columns.id);
-            for (const box of [flex, ...flex.children]) {
+            for (const box of [flex, ...flex.children, ...columns.querySelectorAll(".following")]) {
                 println([...box.getClientRects()].map(({ x, y, width, height }) =>
                     `${x - origin.x},${y - origin.y} ${width}x${height}`).join(" | "));
             }

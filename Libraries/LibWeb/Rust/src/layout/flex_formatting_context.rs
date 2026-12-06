@@ -4927,11 +4927,8 @@ impl<'pass> FlexFormattingContext<'pass> {
         let block_size = container_cells.content_block_size();
         let available = fragmentainer.block_size.unwrap_or(block_size - consumed);
         let remaining_content = block_size - consumed;
+        let remaining_box = (remaining_content - unused_fragment_space).max(CssPixels::default());
         let end_decoration = container_cells.border_box_bottom(false);
-        let breaks_before_end_decoration = fragmentainer.block_size.is_some()
-            && remaining_content > CssPixels::default()
-            && remaining_content <= available
-            && remaining_content + end_decoration > available;
         let zero = CssPixels::default();
         let inline_size = self.container_cells.content_inline_size();
         let item_count = self.flex_items.len();
@@ -4967,7 +4964,10 @@ impl<'pass> FlexFormattingContext<'pass> {
         }
         fragmentainer.outcome_mut().has_breakable_column_flex_items = true;
         fragmentainer.note_unbreakable_block_size(tallest_padding);
-        if incoming.is_none() && remaining_content <= available && !breaks_before_end_decoration {
+        if incoming.is_none()
+            && remaining_content <= available
+            && (fragmentainer.block_size.is_none() || remaining_content + end_decoration <= available)
+        {
             return false;
         }
 
@@ -5062,16 +5062,22 @@ impl<'pass> FlexFormattingContext<'pass> {
             }
             next_item += 1;
         }
-        let breaks_before_end_decoration = breaks_before_end_decoration
-            || (end_decoration > zero && fragment_end == block_size && remaining_content > available);
-        if fragment_end < block_size || breaks_before_end_decoration {
+        let box_fits = remaining_box <= available;
+        let items_fit = next_item == item_count;
+        let breaks_before_end_decoration = fragmentainer.block_size.is_some()
+            && end_decoration > zero
+            && if box_fits {
+                remaining_box > zero && remaining_box + end_decoration > available
+            } else {
+                fragment_end == block_size
+            };
+        if !box_fits || !items_fit || breaks_before_end_decoration {
             let mut outcome = fragmentainer.outcome_mut();
             let painted_block_size = outcome
                 .column_flex_fragment_block_size
                 .unwrap_or(fragment_end - consumed);
             let unused_fragment_space = if container_cells.has_definite_block_size() {
-                outcome.column_flex_fragment_block_size =
-                    Some(painted_block_size.min((remaining_content - unused_fragment_space).max(zero)));
+                outcome.column_flex_fragment_block_size = Some(painted_block_size.min(remaining_box));
                 unused_fragment_space + (painted_block_size - (fragment_end - consumed)).max(zero)
             } else {
                 zero
