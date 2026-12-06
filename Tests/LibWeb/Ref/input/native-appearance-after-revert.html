@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<title>Native appearance after border radius rollback</title>
+<link rel="match" href="../expected/native-appearance-after-revert-ref.html">
+<style>
+    .revert {
+        border-top-left-radius: revert;
+        border-start-start-radius: revert;
+    }
+    @layer base, override;
+    @layer base {
+        .lower-layer { border-top-left-radius: 12px; }
+    }
+    @layer override {
+        .lower-layer, .empty-layer {
+            border-top-left-radius: revert-layer;
+            border-start-start-radius: revert-layer;
+        }
+    }
+</style>
+<button class="revert">Revert</button>
+<button class="empty-layer">Revert layer</button>
+<button class="lower-layer">Lower layer</button>

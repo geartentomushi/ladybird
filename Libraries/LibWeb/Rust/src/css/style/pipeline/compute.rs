@@ -874,7 +874,7 @@ impl RetainedState {
                                 index,
                                 ..
                             },
-                            substituted,
+                            (substituted, has_cascaded_value),
                         )| {
                             let value = match (substituted, source, declared_only) {
                                 (Some(value), ..) => WinnerValue::Substituted {
@@ -888,7 +888,8 @@ impl RetainedState {
                                 },
                                 (None, ..) => WinnerValue::Written { node, source, index },
                             };
-                            let origin = cascade.priority_of(source, important).cascade_origin();
+                            let origin =
+                                has_cascaded_value.then(|| cascade.priority_of(source, important).cascade_origin());
                             WinnerDeclaration::new(property, important, value, origin)
                         },
                     )
@@ -1005,10 +1006,10 @@ impl RetainedState {
             ) {
                 unreachable!("the style engine answers every row");
             }
-            // NB: None of these winners reverts, so each is the cascaded value of its property.
             let author_disables_native_appearance = !appearance_is_none(&writer)
-                && winners.iter().any(|winner| {
+                && winners.iter().enumerate().any(|(index, winner)| {
                     crate::css::style_compute::property_disables_native_appearance(winner.property)
+                        && (is_plain || substituted[index].1)
                         && matches!(
                             cascade.priority_of(winner.source, winner.important).cascade_origin(),
                             crate::css::cascaded_properties::CascadeOrigin::Author
@@ -1561,7 +1562,7 @@ impl RetainedState {
                         winner = winners[position];
                         priority = None;
                         break Some(ClassifiedWinner {
-                            value: ResolvedWinnerValue::Substituted(RetainedStyleValueData::from_owned(
+                            value: ResolvedWinnerValue::RollbackDefault(RetainedStyleValueData::from_owned(
                                 crate::css::style_value::StyleValueData::Keyword {
                                     keyword: crate::css::style_compute::keyword::UNSET,
                                 },
@@ -2418,8 +2419,8 @@ struct DecidedWinners<'l, 'a> {
     native_font: &'l mut smallvec::SmallVec<[(u16, std::borrow::Cow<'a, RetainedStyleValueData>); 8]>,
     /// The winners computing directly, with whether each takes the value its parent computed.
     direct_inheritance: &'l mut smallvec::SmallVec<[(u16, bool); 24]>,
-    /// What each winner substituted to, where its value waited on substitution.
-    substituted: &'l mut smallvec::SmallVec<[Option<RetainedStyleValueData>; 24]>,
+    /// The winner's substituted value, if any, and whether it has a cascaded value.
+    substituted: &'l mut smallvec::SmallVec<[(Option<RetainedStyleValueData>, bool); 24]>,
     /// The winners that decide anything, with what each substituted to where its value waited
     /// on substitution.
     deciding: &'l mut smallvec::SmallVec<[Winner; 24]>,
@@ -2636,7 +2637,8 @@ impl<'a> DecidedWinners<'_, 'a> {
             (WinnerComputation::Full, None) => self.hard.push(property),
         }
         self.deciding.push(winner);
-        self.substituted.push(value.into_substituted());
+        let has_cascaded_value = !matches!(value, ResolvedWinnerValue::RollbackDefault(_));
+        self.substituted.push((value.into_substituted(), has_cascaded_value));
     }
 }
 
@@ -2813,20 +2815,21 @@ pub(in crate::css::style) trait CascadeBelow {
 pub(in crate::css::style) enum ResolvedWinnerValue<'a> {
     Written(&'a RetainedStyleValueData),
     Substituted(RetainedStyleValueData),
+    RollbackDefault(RetainedStyleValueData),
 }
 
 impl ResolvedWinnerValue<'_> {
     fn value(&self) -> &RetainedStyleValueData {
         match self {
             Self::Written(value) => value,
-            Self::Substituted(value) => value,
+            Self::Substituted(value) | Self::RollbackDefault(value) => value,
         }
     }
 
     fn into_substituted(self) -> Option<RetainedStyleValueData> {
         match self {
             Self::Written(_) => None,
-            Self::Substituted(value) => Some(value),
+            Self::Substituted(value) | Self::RollbackDefault(value) => Some(value),
         }
     }
 }

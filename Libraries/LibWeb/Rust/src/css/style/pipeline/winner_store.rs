@@ -33,8 +33,8 @@ pub(in crate::css::style) struct WinnerDeclaration {
     pub(in crate::css::style) property: u16,
     pub(in crate::css::style) important: bool,
     pub(in crate::css::style) value: WinnerValue,
-    /// The origin of the winning declaration.
-    pub(in crate::css::style) origin: CascadeOrigin,
+    /// The origin of the cascaded value, if rollback did not default it.
+    pub(in crate::css::style) origin: Option<CascadeOrigin>,
     /// `external_value_dependencies(value)`, memoized, packed into one word with a bit saying
     /// it has been computed.
     dependencies: Cell<u32>,
@@ -102,7 +102,7 @@ impl WinnerDeclaration {
         property: u16,
         important: bool,
         value: WinnerValue,
-        origin: CascadeOrigin,
+        origin: Option<CascadeOrigin>,
     ) -> Self {
         Self {
             property,
@@ -372,7 +372,7 @@ impl CascadedValues for WinnerView<'_> {
     }
 
     fn winning_origin(&self, property: u16) -> Option<CascadeOrigin> {
-        Some(self.store.declaration(property)?.1.origin)
+        self.store.declaration(property)?.1.origin
     }
 
     fn property_with_higher_priority(&self, first: u16, second: u16) -> u16 {
@@ -402,7 +402,7 @@ mod tests {
                     value: RetainedStyleValueData::from_owned(value),
                     source: WinnerSource::Element(ElementDeclarationKind::InlineStyle),
                 },
-                CascadeOrigin::Author,
+                Some(CascadeOrigin::Author),
             )])
         };
         let engine = StyleEngine::new();
@@ -479,7 +479,7 @@ mod tests {
                             source: WinnerSource::Element(kind),
                             index,
                         },
-                        CascadeOrigin::Author,
+                        Some(CascadeOrigin::Author),
                     )
                 })
                 .collect(),
