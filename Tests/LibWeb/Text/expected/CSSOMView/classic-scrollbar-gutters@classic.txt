@@ -1,6 +1,7 @@
 mode: true
 client left: true
 client top: true
+clip margin: true
 ltr: true
 rtl: true
 both: true
