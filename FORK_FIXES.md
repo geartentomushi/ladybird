@@ -290,6 +290,11 @@ Status tags:
 - **Why it existed**: Scroll anchoring only ran in horizontal writing mode and measured movement from the top edge.
 - **Fix**: Measure from the scroller's block-start edge and adjust only its block-axis scroll offset.
 
+### PR: TBD — Reveal the caret when script focuses an editor *(Active)*
+- **Issue**: Focusing a partly visible contenteditable host could jump to the middle of the editing area even though the caret was already visible.
+- **Why it existed**: Scripted focus used the host's whole border box as the scroll target.
+- **Fix**: Use the selection focus in the host as the scroll target when it has a caret rectangle; otherwise keep the element-box behavior.
+
 ### [PR #156](https://github.com/geartentomushi/ladybird/pull/156) — Align vertical text at fractional positions *(Active)*
 - **Issue**: Vertical text in some absolutely positioned elements painted a pixel away from its background.
 - **Why it existed**: The glyph painter turned the text around an enclosing device rectangle whose starting edge could be a pixel away from the snapped background.
