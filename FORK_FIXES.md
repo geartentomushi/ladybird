@@ -305,6 +305,11 @@ Status tags:
 - **Why it existed**: The item stream required undecorated items and treated their content edges as their outer edges.
 - **Fix**: Include the padding in the item stream. Keep each padding edge together and paint it only on the fragment that contains it.
 
+### Continue single-line column flexboxes with positioned children *(Active; PR pending)*
+- **Issue**: An absolutely positioned child could stop a single-line column flexbox from continuing across columns.
+- **Why it existed**: The flex fragmentation check treated out-of-flow children as flex items, and the column layout did not register breakable column flexboxes as containing blocks for positioned children.
+- **Fix**: Check only in-flow flex items for continuation, and register eligible column flexboxes with the existing positioned-child column layout.
+
 ### [PR #155](https://github.com/geartentomushi/ladybird/pull/155) — Preserve fractional x-height in CSS lengths *(Active)*
 - **Issue**: Shapes sized or positioned in `ex` units could be slightly too small or offset.
 - **Why it existed**: Ladybird rounded the font's x-height to a layout pixel increment before multiplying it by the CSS length, which magnified small rounding errors.

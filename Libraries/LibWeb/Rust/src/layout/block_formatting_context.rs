@@ -5507,6 +5507,7 @@ impl<'pass> BlockFormattingContext<'pass> {
                 || node_facts::has_flag(facts.data(), NodeFlag::EstablishesFixedPositionContainingBlock))
             && (formatting_context::formatting_context_type_created_by_box(facts).is_none()
                 || self.row_flex_can_break_inside(node)
+                || self.column_flex_can_break_inside(node)
                 || self.column_flow_root_can_break_inside(node)))
         .then(|| Box::new(input.clone()));
         let mut unplaced = self.lay_out_unplaced_block_level_box(
@@ -8355,8 +8356,11 @@ impl<'pass> BlockFormattingContext<'pass> {
             return false;
         };
         let style = self.style(node);
+        let mut items = self
+            .children(node)
+            .filter(|&item| !self.facts(item).is_absolutely_positioned())
+            .peekable();
         self.run.fragmentainer.is_some()
-            && !self.run.pass.first_child(node).is_invalid()
             && formatting_context::formatting_context_type_created_by_box(facts)
                 == Some(formatting_context::FormattingContextType::Flex)
             && matches!(
@@ -8375,11 +8379,11 @@ impl<'pass> BlockFormattingContext<'pass> {
             && !facts.is_scroll_container()
             && computed.misc_layout().box_decoration_break != box_decoration_break::CLONE
             && !fragmentation::effects_need_unbroken_box(computed, true)
-            && self.children(node).all(|item| {
+            && items.peek().is_some()
+            && items.all(|item| {
                 let facts = self.facts(item);
                 facts.is_block_container()
                     && self.run.pass.first_child(item).is_invalid()
-                    && !facts.is_absolutely_positioned()
                     && !facts.node_has_size_containment()
                     && !facts.lays_out_in_columns()
                     && !facts.has_preferred_aspect_ratio()
