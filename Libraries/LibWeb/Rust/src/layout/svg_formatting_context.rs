@@ -5,6 +5,7 @@
  */
 
 use super::*;
+use crate::css::svg_paint::{resolve_svg_use_paint, svg_paint_color};
 use crate::layout::used_transform;
 use crate::svg::marker::{MarkerVertex, SegmentDirection, line_direction, orient_subpath};
 use ak::math;
@@ -4640,7 +4641,7 @@ impl<'pass> SvgFormattingContext<'pass> {
                         height: self.viewport_height,
                     }),
                 );
-                let thickness = self.visible_stroke_width_in(style);
+                let thickness = self.visible_stroke_width_in(style, None);
                 let mut stroke_box = FloatRect::new(x, y, width, height);
                 if thickness > 0.0 {
                     let outline = path.stroke_to_fill(&libgfx_rust::path::StrokeStyle {
@@ -4699,17 +4700,36 @@ impl<'pass> SvgFormattingContext<'pass> {
 
     /// The stroke width the path's bounding box has to grow by: an invisible stroke takes up no
     /// room.
-    // NB: CSS geometry-effect metadata relies on this reading only stroke color and width.
+    // NB: CSS geometry-effect metadata relies on this reading only stroke paint and width
+    //     (and fill paint when the stroke uses context-fill).
     //     If SVG bounds begin accounting for caps, joins, miter limits, or stroke opacity,
     //     mark those properties as affecting layout geometry as well.
     fn visible_stroke_width(&self, node: Node) -> f32 {
-        self.visible_stroke_width_in(self.style(node))
+        self.visible_stroke_width_in(self.style(node), Some(node))
     }
 
     /// The stroke width the bounding box of a path in the given style has to grow by, as visible_stroke_width() says.
-    fn visible_stroke_width_in(&self, style: StyleValues<'_>) -> f32 {
+    fn visible_stroke_width_in(&self, style: StyleValues<'_>, mut node: Option<Node>) -> f32 {
         let svg = style.inherited_svg();
-        let stroke_is_visible = crate::css::svg_paint::svg_paint_color(&svg.stroke, style.current_color())
+        let stroke = resolve_svg_use_paint(&svg.stroke, || {
+            while let Some(child) = node {
+                let parent = self.run.pass.parent(child);
+                if parent.is_invalid() {
+                    break;
+                }
+                let kind = self.run.pass.node_data(parent).kind.get();
+                if !node_facts::kind_is_svg_content(kind) || node_facts::kind_is_svg_resource_box(kind) {
+                    break;
+                }
+                node = Some(parent);
+                if self.svg_attributes(parent).is_use_element {
+                    return Some(self.style(parent).inherited_svg());
+                }
+            }
+            None
+        });
+        let stroke_is_visible = stroke
+            .and_then(|paint| svg_paint_color(paint, style.current_color()))
             .is_some_and(|color| color >> 24 != 0);
         if !stroke_is_visible {
             return 0.0;
