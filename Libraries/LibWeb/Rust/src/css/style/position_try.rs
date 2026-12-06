@@ -1026,7 +1026,7 @@ impl RetainedState {
         let root_font_is_unzoomed = inputs.root_effective_zoom != 1.0
             && environment.box_type_input.is_svg_element
             && !environment.box_type_input.has_svg_css_box
-            && self.has_svg_document_element(node);
+            && inputs.has_svg_document_element;
         let mut store = crate::css::cascaded_properties::CascadedPropertyStore::new();
         for property in FIRST_LONGHAND_PROPERTY_ID..=LAST_LONGHAND_PROPERTY_ID {
             if !is_required_driver_input(property) {

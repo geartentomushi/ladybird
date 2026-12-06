@@ -30,16 +30,6 @@ impl RetainedState {
         self.projection.parent_or_shadow_host(node)
     }
 
-    pub(in crate::css::style) fn has_svg_document_element(&self, node: StyleNodeID) -> bool {
-        use super::bridge::element_adjustment_fact as fact;
-
-        std::iter::successors(Some(node), |&node| self.parent_or_shadow_host(node)).any(|node| {
-            let facts = self.projection.adjustment_facts(node);
-            facts & (fact::IS_DOCUMENT_ELEMENT | fact::IS_SVG_ELEMENT)
-                == (fact::IS_DOCUMENT_ELEMENT | fact::IS_SVG_ELEMENT)
-        })
-    }
-
     /// The tree scope the element is in.
     #[must_use]
     pub fn element_tree_scope(&self, node: StyleNodeID) -> TreeScopeID {

@@ -721,6 +721,7 @@ void StyleEngine::gather_computation_inputs(LentComputationInputs& lent)
         document.for_each_shadow_root([&](DOM::ShadowRoot& shadow_root) { publish_scope(shadow_root.style_scope()); });
     }
     auto const& root_font_metrics = m_style_computer->root_element_font_metrics();
+    auto const* root_element = document.document_element();
     auto const& initial_font = m_style_computer->document().font_computer().initial_font();
     Length::FontMetrics const initial_font_metrics { initial_font.pixel_size(), initial_font.pixel_metrics(), normal_line_height(initial_font.pixel_metrics()) };
     lent.inputs = {
@@ -733,6 +734,7 @@ void StyleEngine::gather_computation_inputs(LentComputationInputs& lent)
         .root_font_zero_advance = root_font_metrics.zero_advance.to_double(),
         .root_line_height = root_font_metrics.line_height.to_double(),
         .root_font_metrics_depend_on_viewport_metrics = m_style_computer->root_element_font_metrics_depend_on_viewport_metrics(),
+        .has_svg_document_element = root_element && root_element->is_svg_element(),
         .root_effective_zoom = m_style_computer->root_element_effective_zoom(),
         .initial_font_size = initial_font_metrics.font_size,
         .initial_font_x_height = initial_font_metrics.x_height,

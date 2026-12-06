@@ -26,5 +26,11 @@
         document.documentElement.style.cssText = "zoom: 2; font-size: 10px";
         const rem = getComputedStyle(document.getElementById("rem"));
         println(`rem: ${rem.margin} / ${rem.padding}`);
+
+        const host = document.body.appendChild(document.createElement("div"));
+        const shadow = host.attachShadow({ mode: "open" });
+        shadow.innerHTML = '<svg><g><rect width="20" height="10" style="margin: 1rem; padding: calc(2rem + 1px)"/></g></svg>';
+        const shadowRem = getComputedStyle(shadow.querySelector("rect"));
+        println(`shadow rem: ${shadowRem.margin} / ${shadowRem.padding}`);
     });
 </script>
