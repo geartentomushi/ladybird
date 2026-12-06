@@ -3230,17 +3230,16 @@ impl<'pass> AbsposEngine<'pass> {
         //    might be the result of earlier fallback).
         // NB: A box whose @position-try rule of its last successful position option changed has no last successful
         //     position option.
-        let last_successful_option = arena
-            .last_successful_position_option(node)
-            .filter(|choice| {
-                entry_of(choice.option).map_or(crate::css::style::position_try::PositionTryRuleID::NONE, |(_, rule)| {
-                    rule
-                }) == choice.rule
-            })
-            .map_or(0, |choice| choice.option);
+        let last_successful_option = arena.last_successful_position_option(node).filter(|choice| {
+            entry_of(choice.option).map_or(crate::css::style::position_try::PositionTryRuleID::NONE, |(_, rule)| {
+                rule
+            }) == choice.rule
+        });
         let current = options
             .iter()
-            .position(|&option| option == last_successful_option && option_style(option).is_some())
+            .position(|&option| {
+                last_successful_option.is_some_and(|choice| option == choice.option) && option_style(option).is_some()
+            })
             .or_else(|| options.iter().position(|&option| option == 0))
             .expect("the base styles are a position option");
         let choice_of = |option: u32| abspos_inputs::PositionOptionChoice {
@@ -3261,7 +3260,7 @@ impl<'pass> AbsposEngine<'pass> {
         // NB: The box determines its position fallback styles only where it overflows with its current styles.
         // INTEROP: Other browsers take the first option of a list that position-try-order sorted that fits, even
         //          where the base styles fit too.
-        let chosen = if anchor.has_position_try_order {
+        let chosen = if anchor.has_position_try_order && last_successful_option.is_none() {
             (0..options.len()).find(|&index| fits(index)).unwrap_or(current)
         } else if fits(current) {
             current
@@ -3316,14 +3315,26 @@ impl<'pass> AbsposEngine<'pass> {
             .style(node)
             .with_resolved_insets(inputs.resolved_anchor_insets.as_ref());
         let size = inputs.containing_block_info.rect.size;
-        let (offset, clips) = self.position_option_fit_scroll(node, inputs, shift);
-        let inset_modified_size = |start, end, size, offset| {
+        let (offset, (clips_inline, clips_block)) = self.position_option_fit_scroll(node, inputs, shift);
+        let inset_modified_size = |start, end, size, offset, clips| {
             let (low, high) = position_option_axis_bounds(start, end, size, offset, clips);
             high - low
         };
         geometry::LogicalSize {
-            inline_size: inset_modified_size(style.inset_left(), style.inset_right(), size.inline_size, offset.x),
-            block_size: inset_modified_size(style.inset_top(), style.inset_bottom(), size.block_size, offset.y),
+            inline_size: inset_modified_size(
+                style.inset_left(),
+                style.inset_right(),
+                size.inline_size,
+                offset.x,
+                clips_inline,
+            ),
+            block_size: inset_modified_size(
+                style.inset_top(),
+                style.inset_bottom(),
+                size.block_size,
+                offset.y,
+                clips_block,
+            ),
         }
     }
 
@@ -3332,12 +3343,12 @@ impl<'pass> AbsposEngine<'pass> {
         node: Node,
         inputs: &abspos_inputs::AbsposLayoutInputs,
         shift: abspos_inputs::DefaultScrollShift,
-    ) -> (FfiCssPixelPoint, bool) {
+    ) -> (FfiCssPixelPoint, (bool, bool)) {
         let Some(scrollport) = self
             .position_option_scrollport
             .filter(|_| !inputs.containing_block_info.is_position_area)
         else {
-            return (FfiCssPixelPoint::default(), false);
+            return (FfiCssPixelPoint::default(), (false, false));
         };
         let mut offset = self.scrollport_offset(node, scrollport);
         if !shift.anchor.is_invalid() {
@@ -3350,9 +3361,17 @@ impl<'pass> AbsposEngine<'pass> {
                 offset.y = anchor_offset.y;
             }
         }
+        let style = self.pass.style_view(scrollport);
+        let clips =
+            |overflow| self.facts(scrollport).is_viewport() || overflow != crate::css::css_enums::overflow::VISIBLE;
+        let (horizontal, vertical) = (clips(style.overflow_x()), clips(style.overflow_y()));
         (
             offset,
-            self.facts(scrollport).is_scroll_container() || self.facts(scrollport).is_viewport(),
+            if self.pass.frame.is_transposed() {
+                (vertical, horizontal)
+            } else {
+                (horizontal, vertical)
+            },
         )
     }
 
@@ -3402,13 +3421,15 @@ impl<'pass> AbsposEngine<'pass> {
         );
         let containing_block = inputs.containing_block_info.rect;
         let placement_insets = self.placement_inset_offsets(node, &inputs, used_insets, margin_box_size);
-        let (offset, clips) = self.position_option_fit_scroll(node, &inputs, default_scroll_shift);
+        let (offset, (clips_inline, clips_block)) =
+            self.position_option_fit_scroll(node, &inputs, default_scroll_shift);
         let axis_is_contained = |start: style_values::InsetValue<'_>,
                                  end: style_values::InsetValue<'_>,
                                  containing_block_size: CssPixels,
                                  margin_box_start: CssPixels,
                                  margin_box_size: CssPixels,
-                                 scroll_offset: CssPixels| {
+                                 scroll_offset: CssPixels,
+                                 clips: bool| {
             let (inset_modified_start, inset_modified_end) =
                 position_option_axis_bounds(start, end, containing_block_size, scroll_offset, clips);
             let margin_box_start = margin_box_start - scroll_offset;
@@ -3439,6 +3460,7 @@ impl<'pass> AbsposEngine<'pass> {
             ),
             margin_box_size.inline_size,
             offset.x,
+            clips_inline,
         ) && axis_is_contained(
             style.inset_top(),
             style.inset_bottom(),
@@ -3451,6 +3473,7 @@ impl<'pass> AbsposEngine<'pass> {
             ),
             margin_box_size.block_size,
             offset.y,
+            clips_block,
         )
     }
 
