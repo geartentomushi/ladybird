@@ -37,6 +37,14 @@ TEST_CASE(font_palette_overrides_survive_ipc)
     EXPECT(decoded.palette == description.palette);
 }
 
+TEST_CASE(font_metric_overrides_survive_ipc)
+{
+    DisplayListFontDescription description {};
+    description.metric_overrides = { 8.0f, 0.0f, {} };
+    auto decoded = MUST(decode_font_description([&](auto& encoder) { return encoder.encode(description); }));
+    EXPECT(decoded.metric_overrides == description.metric_overrides);
+}
+
 TEST_CASE(font_palette_override_count_cannot_exceed_the_index_space)
 {
     auto decoded = decode_font_description([](auto& encoder) -> ErrorOr<void> {
@@ -46,6 +54,9 @@ TEST_CASE(font_palette_override_count_cannot_exceed_the_index_space)
         TRY(encoder.encode(Gfx::FontVariationSettings {}));
         TRY(encoder.encode(false));
         TRY(encoder.encode(0.0f));
+        TRY(encoder.encode(Optional<float> {}));
+        TRY(encoder.encode(Optional<float> {}));
+        TRY(encoder.encode(Optional<float> {}));
         TRY(encoder.encode(false));
         TRY(encoder.encode(u16 { 0 }));
         constexpr u32 oversized_count = static_cast<u32>(NumericLimits<u16>::max()) + 2;
