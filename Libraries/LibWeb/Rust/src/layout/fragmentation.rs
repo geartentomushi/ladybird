@@ -188,7 +188,14 @@ pub(crate) struct RowFlexItemBreak {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct ColumnFlexLineBreak {
     pub(crate) next_item: usize,
-    pub(crate) child_tokens: Vec<(usize, Rc<BlockBreakToken>)>,
+    pub(super) child_breaks: Vec<ColumnFlexItemBreak>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct ColumnFlexItemBreak {
+    pub(super) item_index: usize,
+    pub(super) token: Rc<BlockBreakToken>,
+    pub(super) flow_root_overflow: Vec<FlowRootOverflow>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

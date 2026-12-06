@@ -4443,18 +4443,14 @@ impl<'pass> FlexFormattingContext<'pass> {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn layout_fragmented_flex_item(
         run: &FormattingContextRun<'pass>,
-        fragmentainer: fragmentation::Fragmentainer<'_>,
+        mut item_space: fragmentation::FragmentainerSpace,
         node: Node,
         input: LayoutInput,
         cells: used_values::RootInputCells,
-        available: Option<CssPixels>,
-        incoming: Option<std::rc::Rc<fragmentation::BlockBreakToken>>,
         percentage_basis_is_definite: bool,
     ) -> (formatting_context::ChildLayout, fragmentation::FragmentainerOutcome) {
-        let mut item_space = fragmentainer.for_child(available, incoming);
         item_space.allows_early_break_requests = true;
         let (laid_out, outcome) = formatting_context::layout_fragmented_child(
             run,
@@ -4718,12 +4714,10 @@ impl<'pass> FlexFormattingContext<'pass> {
                 }
                 let (laid_out, item_outcome) = Self::layout_fragmented_flex_item(
                     run,
-                    fragmentainer,
+                    fragmentainer.for_child(room.map(|room| room.max(zero)), None),
                     node,
                     input,
                     cells,
-                    room.map(|room| room.max(zero)),
-                    None,
                     percentage_basis_is_definite,
                 );
                 let (arrival, mut placed_item) = self.take_in_item_layout(run, index, laid_out);
@@ -4789,12 +4783,10 @@ impl<'pass> FlexFormattingContext<'pass> {
                 cells.padding_top = zero;
                 let (laid_out, item_outcome) = Self::layout_fragmented_flex_item(
                     run,
-                    fragmentainer,
+                    fragmentainer.for_child(available.map(|available| available.max(zero)), entry.child_token.clone()),
                     node,
                     input,
                     cells,
-                    available.map(|available| available.max(zero)),
-                    entry.child_token.clone(),
                     percentage_basis_is_definite,
                 );
                 let (arrival, mut placed_item) = self.take_in_item_layout(run, index, laid_out);
@@ -5007,7 +4999,7 @@ impl<'pass> FlexFormattingContext<'pass> {
                 return false;
             };
             fragment_end = line_fragment_end;
-            items_fit &= next_line.next_item == items.len() && next_line.child_tokens.is_empty();
+            items_fit &= next_line.next_item == items.len() && next_line.child_breaks.is_empty();
             next_lines.push(next_line);
         }
         let box_fits = remaining_box <= available;
@@ -5066,12 +5058,12 @@ impl<'pass> FlexFormattingContext<'pass> {
     ) -> Option<(fragmentation::ColumnFlexLineBreak, CssPixels)> {
         let zero = CssPixels::default();
         let mut next_item = incoming.map_or(0, |line| line.next_item);
-        let mut resumes = incoming.into_iter().flat_map(|line| &line.child_tokens).peekable();
-        let mut child_tokens = Vec::new();
+        let mut resumes = incoming.into_iter().flat_map(|line| &line.child_breaks).peekable();
+        let mut child_breaks = Vec::new();
         while next_item < items.len() || resumes.peek().is_some() {
             let item_index = resumes
                 .peek()
-                .map_or(next_item, |(item_index, _)| next_item.min(*item_index));
+                .map_or(next_item, |resume| next_item.min(resume.item_index));
             let contents_only = item_index < next_item;
             let index = items.at(item_index);
             let item = &self.flex_items[index];
@@ -5119,20 +5111,23 @@ impl<'pass> FlexFormattingContext<'pass> {
             let mut offset = self.item_content_offset(index);
             offset.y = if contents_only { zero } else { content_start - consumed };
             let box_continues = !contents_only && fragment_end < item_end;
-            let child_resume = resumes
-                .next_if(|(resume_index, _)| *resume_index == item_index)
-                .map(|(_, token)| token.clone());
-            let (layout, child_token) = if !run.pass.first_child(node).is_invalid()
+            let child_resume = resumes.next_if(|resume| resume.item_index == item_index);
+            let (layout, child_break) = if !run.pass.first_child(node).is_invalid()
                 && let Some(available) = fragmentainer.block_size
             {
+                let mut item_space = fragmentainer.for_child(
+                    Some((available - offset.y).max(zero)),
+                    child_resume.map(|resume| resume.token.clone()),
+                );
+                if let Some(resume) = child_resume {
+                    item_space.flow_root_overflow.clone_from(&resume.flow_root_overflow);
+                }
                 let (layout, outcome) = Self::layout_fragmented_flex_item(
                     run,
-                    fragmentainer,
+                    item_space,
                     node,
                     input,
                     cells,
-                    (available - offset.y).max(zero),
-                    child_resume,
                     percentage_basis_is_definite,
                 );
                 fragmentainer.note_unbreakable_block_size(outcome.tallest_unbreakable_block_size);
@@ -5142,7 +5137,7 @@ impl<'pass> FlexFormattingContext<'pass> {
                 }
                 fragmentainer.outcome_mut().overflows |= outcome.overflows;
                 let token = outcome.outgoing.or_else(|| {
-                    box_continues.then(|| {
+                    (box_continues || !outcome.flow_root_overflow.is_empty()).then(|| {
                         std::rc::Rc::new(fragmentation::BlockBreakToken {
                             node,
                             consumed_block_size: zero,
@@ -5151,7 +5146,14 @@ impl<'pass> FlexFormattingContext<'pass> {
                         })
                     })
                 });
-                (layout, token)
+                (
+                    layout,
+                    token.map(|token| fragmentation::ColumnFlexItemBreak {
+                        item_index,
+                        token,
+                        flow_root_overflow: outcome.flow_root_overflow,
+                    }),
+                )
             } else {
                 (
                     formatting_context::layout_inside_child_with_input_cells(
@@ -5170,9 +5172,9 @@ impl<'pass> FlexFormattingContext<'pass> {
             };
             let (arrival, mut placed_item) = self.take_in_item_layout(run, index, layout);
             let continues_from_previous = contents_only || consumed > item_start;
-            let continues = box_continues || child_token.is_some();
-            if let Some(token) = child_token {
-                child_tokens.push((item_index, token));
+            let continues = box_continues || child_break.is_some();
+            if let Some(child_break) = child_break {
+                child_breaks.push(child_break);
             }
             placed_item.geometry.cells.set_content_block_size(size);
             if continues_from_previous {
@@ -5210,7 +5212,7 @@ impl<'pass> FlexFormattingContext<'pass> {
         Some((
             fragmentation::ColumnFlexLineBreak {
                 next_item,
-                child_tokens,
+                child_breaks,
             },
             fragment_end,
         ))
