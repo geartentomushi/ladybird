@@ -72,6 +72,14 @@
         println(`Upright marks grow the line: ${upright.offsetWidth > plain.offsetWidth}`);
         println(`Sideways marks grow the line: ${sideways.offsetWidth > plain.offsetWidth}`);
         println(`Wide fallback ink increases mark clearance: ${fallback.offsetWidth > primary.offsetWidth}`);
+        println(`Primary upright ink clears its emphasis mark: ${(() => {
+            const runs = internals.dumpDisplayList().split("\n")
+                .filter(line => line.includes("#primary.sample ") && line.includes("DrawGlyphRun"));
+            const bounds = line => line?.match(/glyph_bounding_rect=\[(-?\d+),-?\d+ (\d+)x/)?.slice(1).map(Number);
+            const base = bounds(runs[0]);
+            const mark = bounds(runs[1]);
+            return !!(base && mark && mark[0] >= base[0] + base[1] - 1);
+        })()}`);
         const lines = internals.dumpDisplayList().split("\n");
         const uprightRuns = lines.filter(line => line.includes("#upright.sample.marked ") && line.includes("DrawGlyphRun"));
         const inkTop = line => Number(line?.match(/glyph_bounding_rect=\[-?\d+,(-?\d+)/)?.[1]);

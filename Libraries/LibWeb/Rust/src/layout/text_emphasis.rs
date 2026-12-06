@@ -219,10 +219,10 @@ pub(crate) fn base_font_extent(
     } else {
         style.font_ascent()
     };
-    if font == style.frozen_font_list().first_available_font() {
+    if !upright && font == style.frozen_font_list().first_available_font() {
         return metric(primary);
     }
-    // A fallback font's metrics can be larger even when none of its ink protrudes on this side.
+    // Upright glyphs can protrude past the primary font's cross-axis metrics.
     let ink = if upright {
         let [left, _, width, _] = glyph_ink_bounding_box(
             font,
