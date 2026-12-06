@@ -549,12 +549,11 @@ impl<'a, R: PaintRead, S: HitTestItemSink> HitTestItems<'a, R, S> {
             if cell.width <= 0.0 || cell.height <= 0.0 {
                 continue;
             }
-            let (left, top) = (cell.x, cell.y);
-            let (right, bottom) = (cell.x + cell.width, cell.y + cell.height);
-            path.move_to(FloatPoint { x: left, y: top });
-            path.line_to(FloatPoint { x: right, y: top });
-            path.line_to(FloatPoint { x: right, y: bottom });
-            path.line_to(FloatPoint { x: left, y: bottom });
+            let [first, rest @ ..] = cell.paint_quad();
+            path.move_to(first);
+            for point in rest {
+                path.line_to(point);
+            }
             path.close();
         }
         (!path.is_empty()).then_some(path)

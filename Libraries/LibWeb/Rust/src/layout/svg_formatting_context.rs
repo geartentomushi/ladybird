@@ -42,9 +42,48 @@ pub struct FfiSvgTextCharacterCell {
     pub alignment_point_y: f32,
     /// The rotation in degrees of the typographic character this cell belongs to.
     pub rotation: f32,
+    pub paint_rotation: f32,
+    pub baseline_y: f32,
     /// Whether this code unit is the first, in document order, of the typographic character whose
     /// cell this is. A later code unit of the same character carries the same cell, unmarked.
     pub starts_typographic_character: bool,
+}
+
+impl FfiSvgTextCharacterCell {
+    fn paint_transform(&self) -> libgfx_rust::AffineTransform {
+        libgfx_rust::path::GlyphRotation {
+            degrees: self.paint_rotation,
+            offset: FloatPoint::default(),
+        }
+        .around(self.x, self.baseline_y, 1.0)
+    }
+
+    pub(crate) fn paint_quad(&self) -> [FloatPoint; 4] {
+        let (x, y) = (self.x, self.y);
+        let (right, bottom) = (x + self.width, y + self.height);
+        let quad = [
+            FloatPoint { x, y },
+            FloatPoint { x: right, y },
+            FloatPoint { x: right, y: bottom },
+            FloatPoint { x, y: bottom },
+        ];
+        if self.paint_rotation == 0.0 {
+            return quad;
+        }
+        let transform = self.paint_transform();
+        quad.map(|point| transform.map_point(point))
+    }
+
+    fn rect(&self) -> FloatRect {
+        FloatRect::new(self.x, self.y, self.width, self.height)
+    }
+
+    fn paint_bounds(&self) -> FloatRect {
+        if self.paint_rotation == 0.0 {
+            return self.rect();
+        }
+        self.paint_transform().map_rect(self.rect())
+    }
 }
 
 /// Appends the cell of each character the edits map the given cells back to: Where an edit turned characters into
@@ -189,6 +228,8 @@ fn append_svg_text_character_cells(
             height,
             alignment_point_y: 0.0,
             rotation: 0.0,
+            paint_rotation: 0.0,
+            baseline_y: 0.0,
             starts_typographic_character: false,
         },
     );
@@ -217,6 +258,8 @@ fn append_svg_text_character_cells(
             height,
             alignment_point_y: 0.0,
             rotation: 0.0,
+            paint_rotation: 0.0,
+            baseline_y: 0.0,
             starts_typographic_character: true,
         };
         let cluster = &mut cells[start + cluster_start..][..code_units];
@@ -2239,9 +2282,11 @@ impl<'pass> SvgFormattingContext<'pass> {
         let mut shift = FfiFloatPoint::default();
         let mut shifts = Vec::with_capacity(shaped.character_cells.len());
         shaped.glyph_cells = SvgCssPixelRect::default();
+        let mut angle = 0.0;
         for (index, cell) in shaped.character_cells.iter_mut().enumerate() {
             if cell.starts_typographic_character {
                 let position = positions[index];
+                angle = position.rotation.unwrap_or(0.0);
                 self.current_text_position = FfiFloatPoint {
                     x: cell.x + shift.x,
                     y: origin.y + shift.y,
@@ -2279,6 +2324,7 @@ impl<'pass> SvgFormattingContext<'pass> {
             cell.x += shift.x;
             cell.y += shift.y;
             cell.alignment_point_y = origin.y + shift.y;
+            cell.paint_rotation = angle;
             shaped.glyph_cells.unite(float_rect_to_css_pixels(FloatRect::new(
                 cell.x,
                 cell.y,
@@ -2712,7 +2758,18 @@ impl<'pass> SvgFormattingContext<'pass> {
                     text_offset.x = first.x;
                     text_offset.y = first.alignment_point_y + dominant_baseline_offset;
                 }
-                if glyph_scale != 1.0 {
+                let positions = self.svg_text_run_positions(child);
+                for cell in &mut shaped.character_cells {
+                    cell.x *= glyph_scale;
+                    cell.width *= glyph_scale;
+                }
+                if shaped.character_cells.iter().any(|cell| cell.paint_rotation != 0.0) {
+                    shaped.glyph_cells = SvgCssPixelRect::default();
+                    for cell in &mut shaped.character_cells {
+                        cell.baseline_y = cell.alignment_point_y + dominant_baseline_offset;
+                        shaped.glyph_cells.unite(float_rect_to_css_pixels(cell.paint_bounds()));
+                    }
+                } else if glyph_scale != 1.0 {
                     let glyph_cells = shaped.glyph_cells.to_float_rect();
                     shaped.glyph_cells = float_rect_to_css_pixels(FloatRect::new(
                         glyph_cells.x * glyph_scale,
@@ -2720,19 +2777,13 @@ impl<'pass> SvgFormattingContext<'pass> {
                         glyph_cells.width * glyph_scale,
                         glyph_cells.height,
                     ));
-                    for cell in &mut shaped.character_cells {
-                        cell.x *= glyph_scale;
-                        cell.width *= glyph_scale;
-                    }
                 }
 
                 // NB: Decoration spans follow character cells so gaps, overlaps, and baseline changes stay separate.
                 let mut run_spans: Vec<SvgTextRunSpan> = if text.is_empty() {
                     Vec::new()
                 } else if self.svg_text_length_adjustment_for(text_box).spacing() != 0.0
-                    || self
-                        .svg_text_run_positions(child)
-                        .iter()
+                    || positions.iter()
                         .skip(1)
                         .any(|position| position.is_specified())
                 {
