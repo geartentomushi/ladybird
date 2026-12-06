@@ -7,4 +7,5 @@ outset outset outset outset
 outset hidden outset hidden
 outset outset outset outset
 solid
+none
 inset

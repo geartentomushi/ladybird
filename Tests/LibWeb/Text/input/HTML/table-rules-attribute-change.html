@@ -55,6 +55,8 @@ test(() => {
     document.body.append(clone);
     println(getComputedStyle(clone.querySelector("td")).borderInlineEndStyle);
     clone.setAttributeNS("urn:test", "rules", "all");
+    const newCell = clone.rows[0].insertCell();
+    println(getComputedStyle(newCell).borderBlockEndStyle);
     clone.removeAttributeNS(null, "rules");
     println(getComputedStyle(clone.querySelector("td")).borderInlineEndStyle);
 });
