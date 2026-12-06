@@ -741,6 +741,15 @@ pub(crate) fn place_child(
     let column_abspos = run
         .fragmentainer
         .and_then(|fragmentainer| fragmentainer.space().column_abspos.as_ref());
+    let fragmented_flow_root_input = placed_child
+        .column_containing_block_input
+        .as_deref()
+        .filter(|_| {
+            facts_decided_by_parent.fragment_facts.breaks.box_is_broken()
+                && formatting_context_type_created_by_box(NodeFacts::new(pass, node))
+                    == Some(FormattingContextType::Block)
+        })
+        .cloned();
     if let Some(column_abspos) = column_abspos
         && (placed_child.column_containing_block_input.is_some()
             || placed_child.column_containing_block_cells.is_some())
@@ -758,6 +767,7 @@ pub(crate) fn place_child(
             });
     }
     let mut abspos_boxes_placed_with_it = Vec::new();
+    let mut full_flow_root_cells = None;
     loop {
         let mut batch = fragments.take_drainable_abspos(node, pass);
         if batch.is_empty() {
@@ -772,6 +782,26 @@ pub(crate) fn place_child(
                     .any(|block| block.node == entry.containing_block())
                     && abspos_engine::can_fragment_in_columns(pass, entry)
             }));
+        }
+        if let Some(input) = &fragmented_flow_root_input {
+            let engine = abspos_engine::AbsposEngine::for_run(run);
+            for entry in &mut batch {
+                let facts = NodeFacts::new(pass, entry.child_box);
+                if entry.containing_block() == node
+                    && entry.containing_block_info_override.is_none()
+                    && facts.is_fixed_position()
+                    && facts.is_replaced_box()
+                {
+                    let cells = full_flow_root_cells
+                        .get_or_insert_with(|| measure_column_containing_block(run, node, input.clone()));
+                    entry.containing_block_info_override = Some(engine.base_containing_block_info(
+                        entry.child_box,
+                        None,
+                        &abspos_engine::ContainingBlockGeometry::from_box_metrics(cells, FfiCssPixelPoint::default()),
+                        None,
+                    ));
+                }
+            }
         }
         abspos_boxes_placed_with_it.extend(lay_out_pending_abspos_children(run, batch));
     }

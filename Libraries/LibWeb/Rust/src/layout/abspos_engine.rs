@@ -917,7 +917,7 @@ impl<'pass> AbsposEngine<'pass> {
         NodeFacts::new(&self.pass, node)
     }
 
-    fn base_containing_block_info(
+    pub(super) fn base_containing_block_info(
         &self,
         node: Node,
         inline_containing_block_rect: Option<CssPixelRect>,
