@@ -167,6 +167,13 @@ Status tags:
 
 ---
 
+## HTML Forms & Controls
+
+### [PR #251](https://github.com/geartentomushi/ladybird/pull/251) — Early upstream pick: rebuild select shadow trees *(Active)*
+- **Issue**: Changing a `<select>` from a sized list box to a multiple list box could crash WebContent.
+- **Why it existed**: The list box's manually assigned options remained attached to the old shadow tree after the tree was discarded, so rebuilding the list box later tried to resolve a slot whose shadow root no longer had a host.
+- **Fix**: Upstream commit [`581d3691feb`](https://github.com/LadybirdBrowser/ladybird/commit/581d3691feb2667e9cc411216424e8b3edf08945) clears the old slot assignment and replaces the children of the existing shadow root instead of discarding it. The fork picked this upstream fix early; drop this entry once the upstream sync includes the commit.
+
 ## Layout & Rendering
 
 ### [PR #241](https://github.com/geartentomushi/ladybird/pull/241) — Include table captions in table size measurements *(Active)*
