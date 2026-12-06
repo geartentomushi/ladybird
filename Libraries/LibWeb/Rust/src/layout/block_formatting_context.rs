@@ -8380,6 +8380,10 @@ impl<'pass> BlockFormattingContext<'pass> {
             && computed.misc_layout().box_decoration_break != box_decoration_break::CLONE
             && !fragmentation::effects_need_unbroken_box(computed, true)
             && items.peek().is_some()
+            && self.children(node).all(|child| {
+                !self.facts(child).is_absolutely_positioned()
+                    || self.run.pass.column_abspos_eligibility().allows(child)
+            })
             && items.all(|item| {
                 let facts = self.facts(item);
                 facts.is_block_container()

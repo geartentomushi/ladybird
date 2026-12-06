@@ -165,7 +165,7 @@ pub(super) struct ColumnAbsposEligibility {
 }
 
 impl ColumnAbsposEligibility {
-    fn allows(&self, node: Node) -> bool {
+    pub(super) fn allows(&self, node: Node) -> bool {
         self.chain_of.get(&node).is_some_and(|chain| {
             !self.blocked_chains.contains(chain)
                 && !(self.chains_with_descendants.contains(chain) && self.chains_with_anchors.contains(chain))
