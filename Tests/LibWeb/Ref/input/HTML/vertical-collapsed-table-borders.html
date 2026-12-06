@@ -13,6 +13,11 @@
   .odd tr:first-child { border-block-end: 5px solid red; }
   .odd td div { width: 20px; height: 40px; background: blue; }
   .odd tr + tr div { background: lime; }
+  .sideways { top: 60px; left: 60px; writing-mode: sideways-lr; }
+  .sideways td:first-child { height: 12px; }
+  .sideways td:last-child { height: 28px; }
+  .sideways tr:first-child td:first-child { border-block-end: 2px solid red; }
+  .sideways tr:first-child td:last-child { border-block-end: 2px solid blue; }
 </style>
 <table class="rows">
   <tr><td></td><td></td></tr>
@@ -31,4 +36,8 @@
   <colgroup></colgroup><colgroup></colgroup>
   <tbody><tr><td></td><td></td></tr></tbody>
   <tbody><tr><td></td><td></td></tr></tbody>
+</table>
+<table class="sideways">
+  <tr><td></td><td></td></tr>
+  <tr><td></td><td></td></tr>
 </table>
