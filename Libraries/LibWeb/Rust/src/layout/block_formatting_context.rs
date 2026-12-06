@@ -5673,7 +5673,7 @@ impl<'pass> BlockFormattingContext<'pass> {
                     {
                         cells.padding_top = *padding_top;
                         cells.border_top = *border_top;
-                    } else if self.column_flow_root_can_break_inside(node)
+                    } else if (multicol || self.column_flow_root_can_break_inside(node))
                         && let Some((padding_top, border_top)) = continuation_block_start_decoration
                     {
                         cells.padding_top = padding_top;
