@@ -6217,6 +6217,7 @@ impl<'pass> BlockFormattingContext<'pass> {
         if ran_fragmented_flow_root {
             fragment_facts.breaks.decoration_frame = self.run.pass.frame;
             fragment_facts.breaks.continues_in_next = flow_root_box_ended || independent_child_break.is_some();
+            fragment_facts.breaks.only_contents_continue = flow_root_box_ended;
             broken_token_of_box = independent_child_break;
         } else if (independent_child_break.is_some()
             || continuation.as_ref().is_some_and(|token| {
@@ -9049,6 +9050,7 @@ impl<'pass> BlockFormattingContext<'pass> {
                         continues_in_next: outcome.outgoing.is_some(),
                         decoration_frame: run.pass.frame,
                         clones_decoration: false,
+                        ..Default::default()
                     },
                     ..Default::default()
                 });

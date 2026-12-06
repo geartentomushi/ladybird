@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<link rel="match" href="../../expected/css/multicol-transformed-flow-root-overflow-border-ref.html">
+<style>
+    .columns { columns: 2; column-gap: 0; column-fill: auto; width: 200px; height: 100px; }
+    .root {
+        display: flow-root;
+        transform: translateX(0);
+        height: 20px;
+        border-bottom: 4px solid blue;
+        border-image: linear-gradient(blue, blue) 1;
+    }
+    .green { background: green; width: 50px; }
+</style>
+<div class="columns">
+    <div class="root">
+        <div class="green" style="height: 75px"></div>
+        <div class="green" style="height: 50px"></div>
+    </div>
+</div>

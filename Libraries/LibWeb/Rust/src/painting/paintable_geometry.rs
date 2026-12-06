@@ -539,7 +539,7 @@ pub(crate) fn committed_fragment_present_edges(arena: &impl GeometryRead, slot: 
         if fragment.breaks.continues_from_previous {
             edges &= !edge(Side::Top);
         }
-        if fragment.breaks.continues_in_next {
+        if fragment.breaks.continues_in_next && !fragment.breaks.only_contents_continue {
             edges &= !edge(Side::Bottom);
         }
         edges

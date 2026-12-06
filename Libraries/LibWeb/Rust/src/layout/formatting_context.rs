@@ -367,6 +367,7 @@ pub(super) fn layout_fragmented_child(
         breaks = fragment_tree::BreakFacts {
             continues_from_previous: fragmentainer.incoming.is_some(),
             continues_in_next: outcome.outgoing.is_some(),
+            only_contents_continue: outcome.flow_root_box_ended,
             decoration_frame: run.pass.frame,
             clones_decoration: false,
         };

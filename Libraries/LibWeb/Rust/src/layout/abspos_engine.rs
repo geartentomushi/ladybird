@@ -715,6 +715,7 @@ impl<'pass> AbsposEngine<'pass> {
                 continues_in_next: outgoing.is_some(),
                 clones_decoration,
                 decoration_frame: run.pass.frame,
+                ..Default::default()
             };
             let mut arrival = Some(
                 fragment
