@@ -1,6 +1,7 @@
 <!doctype html>
 <script src="../include.js"></script>
 <style>
+    html { font-size: 10px; }
     svg { zoom: 2; }
     rect { stroke-width: 6px; margin-top: 6px; padding-left: 6px; }
     #transition { transition: stroke-width 1s linear, margin-top 1s linear, padding-left 1s linear; }
@@ -8,10 +9,18 @@
     @keyframes implicit {
         to { stroke-width: 10px; margin-top: 10px; padding-left: 10px; }
     }
+    #rem-stroke { animation: rem-stroke 1s linear both paused; }
+    @keyframes rem-stroke {
+        from { stroke-width: .6rem; }
+        to { stroke-width: 1rem; }
+    }
 </style>
 <svg>
     <rect id="transition" width="10" height="10"></rect>
     <rect id="implicit" width="10" height="10"></rect>
+</svg>
+<svg style="zoom: 1">
+    <rect id="rem-stroke" width="10" height="10"></rect>
 </svg>
 <script>
     test(() => {
@@ -36,5 +45,18 @@
             const strokeAnimation = animations.find(animation => !animation.transitionProperty || animation.transitionProperty === "stroke-width");
             println(`stroke-width keyframes: ${strokeAnimation.effect.getKeyframes().map(frame => frame.strokeWidth).join(", ")}`);
         }
+
+        document.documentElement.style.zoom = 2;
+        const target = document.getElementById("rem-stroke");
+        const animation = target.getAnimations()[0];
+        const samples = [0, 500, 1000].map(time => {
+            animation.currentTime = time;
+            return getComputedStyle(target).strokeWidth;
+        });
+        println(`rem stroke-width samples: ${samples.join(", ")}`);
+        println(`rem stroke-width keyframes: ${animation.effect.getKeyframes().map(frame => frame.strokeWidth).join(", ")}`);
+        animation.currentTime = 500;
+        animation.commitStyles();
+        println(`rem stroke-width committed: ${target.style.strokeWidth}`);
     });
 </script>

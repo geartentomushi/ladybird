@@ -3740,9 +3740,7 @@ pub(crate) unsafe fn drive_property_computation(
         } else {
             1.0
         };
-        let root_font_scale = if !root_font_is_unzoomed
-            && !zoom.applies_to_lengths
-            && !animation_svg_box.unwrap_or(box_type_input.has_svg_css_box)
+        let is_boxless_spacing = !animation_svg_box.unwrap_or(box_type_input.has_svg_css_box)
             && matches!(
                 inherited_property_id,
                 prop::MARGIN_TOP
@@ -3753,11 +3751,14 @@ pub(crate) unsafe fn drive_property_computation(
                     | prop::PADDING_RIGHT
                     | prop::PADDING_BOTTOM
                     | prop::PADDING_LEFT
-            ) {
-            zoom.root_effective_zoom.recip()
-        } else {
-            1.0
-        };
+            );
+        let is_svg_stroke_animation = animation_svg_box.is_some() && inherited_property_id == prop::STROKE_WIDTH;
+        let root_font_scale =
+            if !root_font_is_unzoomed && !zoom.applies_to_lengths && (is_boxless_spacing || is_svg_stroke_animation) {
+                zoom.root_effective_zoom.recip()
+            } else {
+                1.0
+            };
         let length_resolution_context = match length_resolution_context {
             Some(context)
                 if !zoom.is_identity()
