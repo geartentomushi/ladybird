@@ -487,7 +487,6 @@ impl LayoutNodeArena {
         self.style_records_pinned_by_host.resize_with_default(end);
         self.next_rows_with_same_style_node.resize_with_default(end);
         self.next_rows_built_for_same_node.resize_with_default(end);
-        self.previous_rows_built_for_same_node.resize_with_default(end);
         self.shape_writes.note_identity();
         self.shape_writes.note_style();
     }
