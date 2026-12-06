@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<link rel="stylesheet" href="../../../Ref/input/wpt-import/fonts/baseline-diagnostic/baseline-diagnostic-font.css">
+<style>
+    #line {
+        inline-size: 300px;
+        font: 100px/120px BaselineDiagnosticAlphabeticZero;
+    }
+    #target {
+        border-block: 2px solid;
+        padding-block: 3px;
+        text-box-edge: cap alphabetic;
+    }
+</style>
+<div id="line"><span id="target">Bx<br><span>Bx</span></span></div>
+<script src="../include.js"></script>
+<script>
+    asyncTest(async done => {
+        await document.fonts.ready;
+        const line = document.getElementById("line");
+        const target = document.getElementById("target");
+        const range = document.createRange();
+        for (const mode of ["vertical-rl", "vertical-lr"]) {
+            line.style.writingMode = mode;
+            for (const trim of ["none", "trim-start", "trim-end", "trim-both", "none"]) {
+                target.style.textBoxTrim = trim;
+                const lineRect = line.getBoundingClientRect();
+                const blockOffset = rect => mode === "vertical-rl" ? lineRect.right - rect.right : rect.left - lineRect.left;
+                const pieces = Array.from(target.getClientRects(), rect => `${blockOffset(rect)}/${rect.width}`);
+                const text = [target.firstChild, target.lastChild.firstChild].map(node => {
+                    range.selectNode(node);
+                    return blockOffset(range.getBoundingClientRect());
+                });
+                println(`${mode} ${trim}: pieces (block offset/size) ${pieces.join(", ")}, text offsets ${text.join(", ")}, line container ${line.offsetWidth}`);
+            }
+        }
+        done();
+    });
+</script>
