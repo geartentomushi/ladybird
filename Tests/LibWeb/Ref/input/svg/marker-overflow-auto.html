@@ -1,0 +1,8 @@
+<!doctype html>
+<link rel="match" href="../../expected/svg/marker-overflow-auto-ref.html" />
+<svg width="200" height="100">
+    <marker id="m" markerUnits="userSpaceOnUse" markerWidth="20" markerHeight="20" overflow="auto">
+        <rect width="40" height="40" fill="green" />
+    </marker>
+    <path d="M 10 10 L 20 10" marker-end="url(#m)" />
+</svg>

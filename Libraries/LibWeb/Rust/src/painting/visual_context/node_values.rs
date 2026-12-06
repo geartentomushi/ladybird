@@ -1204,6 +1204,16 @@ pub(crate) fn used_overflow(
         overflow_x = overflow::CLIP;
         overflow_y = overflow::CLIP;
     }
+    // https://www.w3.org/TR/SVG11/masking.html#OverflowProperty
+    // Within SVG content, the value 'auto' is equivalent to the value 'visible'.
+    if layout_arena.node_kind_if_live(node) == Some(crate::layout::node_data::NodeKind::SVGMarkerBox) {
+        if overflow_x == overflow::AUTO {
+            overflow_x = overflow::VISIBLE;
+        }
+        if overflow_y == overflow::AUTO {
+            overflow_y = overflow::VISIBLE;
+        }
+    }
     (overflow_x, overflow_y)
 }
 
