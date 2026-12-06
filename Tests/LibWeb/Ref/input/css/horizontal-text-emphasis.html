@@ -1,14 +1,22 @@
 <!DOCTYPE html>
+<html class="reftest-wait">
 <link rel="match" href="../../expected/css/horizontal-text-emphasis-ref.html">
 <style>
-    div { font: 32px/4 monospace; }
-    .over { text-emphasis: filled circle green; }
-    .under { text-emphasis: open circle; text-emphasis-position: under left; color: blue; }
+    @font-face {
+        font-family: Ahem;
+        src: url("../../data/fonts/Ahem.ttf");
+    }
+    div { font: 32px/1 Ahem; }
+    .over { text-emphasis: filled dot green; }
+    .under { text-emphasis: "x"; text-emphasis-position: under left; color: blue; }
     .string { text-emphasis: '^' purple; }
-    .auto { text-emphasis: open circle; text-emphasis-position: auto; color: blue; }
+    .auto { text-emphasis: "x"; text-emphasis-position: auto; color: blue; }
     .none { text-emphasis-style: none; }
 </style>
 <div class="over">a b<span class="none">c</span></div>
 <div class="under">a b<span class="none">c</span></div>
 <div class="string">a b<span class="none">c</span></div>
-<div class="auto" lang="Zh">a b<span class="none">c</span></div>
+<div class="auto" lang="yue">a b<span class="none">c</span></div>
+<script>
+    document.fonts.ready.then(() => document.documentElement.classList.remove("reftest-wait"));
+</script>
