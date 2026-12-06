@@ -102,6 +102,14 @@ function (generate_css_implementation)
     )
 
     embed_as_string(
+        "HTMLDocumentStyleSheetSource.cpp"
+        "${LIBWEB_INPUT_FOLDER}/CSS/HTMLDocument.css"
+        "CSS/HTMLDocumentStyleSheetSource.cpp"
+        "html_document_stylesheet_source"
+        NAMESPACE "Web::CSS"
+    )
+
+    embed_as_string(
         "QuirksModeStyleSheetSource.cpp"
         "${LIBWEB_INPUT_FOLDER}/CSS/QuirksMode.css"
         "CSS/QuirksModeStyleSheetSource.cpp"

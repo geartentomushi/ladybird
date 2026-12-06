@@ -231,6 +231,7 @@ public:
         bool in_quirks_mode { false };
         bool needs_mathml_and_svg_user_agent_style_sheets { false };
         bool is_html_document { false };
+        bool has_form_or_fieldset_element { false };
         StyleSheetState const* user_style_sheet { nullptr };
         bool operator==(NonAuthorStyleSheetsKey const&) const = default;
     };

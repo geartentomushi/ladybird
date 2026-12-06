@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<table>
+    <thead></thead>
+    <tbody><tr><td></td></tr></tbody>
+    <tfoot></tfoot>
+</table>
+<script>
+    test(() => {
+        println(`table before inserting a form: ${getComputedStyle(document.querySelector("table")).display}`);
+        for (const parent of document.querySelectorAll("table, thead, tbody, tfoot, tr")) {
+            const form = document.createElement("form");
+            form.style.setProperty("display", "block", "important");
+            parent.appendChild(form);
+            println(`${parent.localName} > form: ${getComputedStyle(form).display}`);
+        }
+
+        const inCell = document.querySelector("td").appendChild(document.createElement("form"));
+        const outside = document.body.appendChild(document.createElement("form"));
+        println(`form in a cell: ${getComputedStyle(inCell).display}`);
+        println(`form outside the table: ${getComputedStyle(outside).display}`);
+    });
+</script>

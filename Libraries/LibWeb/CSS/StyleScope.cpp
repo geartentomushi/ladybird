@@ -330,6 +330,16 @@ static StyleSheetState& default_stylesheet()
     return *sheet;
 }
 
+static StyleSheetState& html_document_stylesheet()
+{
+    static auto& sheet = *new RefPtr<StyleSheetState>;
+    if (!sheet) {
+        extern String const& html_document_stylesheet_source;
+        sheet = parse_css_stylesheet(CSS::Parser::ParsingParams(Parser::IsUAStyleSheet::Yes), html_document_stylesheet_source);
+    }
+    return *sheet;
+}
+
 static StyleSheetState& quirks_mode_stylesheet()
 {
     static auto& sheet = *new RefPtr<StyleSheetState>;
@@ -390,7 +400,7 @@ void StyleScope::release_shaped_texts()
     Parser::ValueParserFFI::rust_style_release_shaped_texts();
 }
 
-void StyleScope::for_each_user_agent_stylesheet(bool include_quirks_mode_stylesheet, bool include_mathml_and_svg_stylesheets, Function<void(CSS::StyleSheetState&, StyleSheetIdentifier const&)> const& callback)
+void StyleScope::for_each_user_agent_stylesheet(DOM::Document const* document, bool include_mathml_and_svg_stylesheets, Function<void(CSS::StyleSheetState&, StyleSheetIdentifier const&)> const& callback)
 {
     auto callback_with_identifier = [&](StyleSheetState& sheet, Utf16String url) {
         StyleSheetIdentifier identifier {
@@ -401,7 +411,9 @@ void StyleScope::for_each_user_agent_stylesheet(bool include_quirks_mode_stylesh
     };
 
     callback_with_identifier(default_stylesheet(), "CSS/Default.css"_utf16);
-    if (include_quirks_mode_stylesheet)
+    if (document && document->is_html_document() && document->has_form_or_fieldset_element())
+        callback_with_identifier(html_document_stylesheet(), "CSS/HTMLDocument.css"_utf16);
+    if (document && document->in_quirks_mode())
         callback_with_identifier(quirks_mode_stylesheet(), "CSS/QuirksMode.css"_utf16);
     // Both sheets declare a default namespace, so every selector in them - the universal one
     // included - is restricted to the namespace it belongs to. Neither decides anything for a
@@ -415,7 +427,7 @@ void StyleScope::for_each_user_agent_stylesheet(bool include_quirks_mode_stylesh
 void StyleScope::for_each_stylesheet(CascadeOrigin cascade_origin, Function<void(CSS::StyleSheetState&)> const& callback) const
 {
     if (cascade_origin == CascadeOrigin::UserAgent) {
-        for_each_user_agent_stylesheet(document().in_quirks_mode(), document().needs_mathml_and_svg_user_agent_style_sheets(), [&](auto& sheet, auto const&) {
+        for_each_user_agent_stylesheet(&document(), document().needs_mathml_and_svg_user_agent_style_sheets(), [&](auto& sheet, auto const&) {
             callback(sheet);
         });
     }
