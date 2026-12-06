@@ -151,8 +151,10 @@ impl TextOverflowMarker {
     }
 
     fn shape_string(style: StyleValues<'_>, base_direction: u8, mut text: Vec<u16>) -> Self {
+        let is_forced_break = |unit| matches!(unit, 0x0a..=0x0d | 0x85 | 0x2028 | 0x2029);
+        text.dedup_by(|next, previous| is_forced_break(*next) && is_forced_break(*previous));
         for unit in &mut text {
-            if matches!(*unit, 0x09..=0x0d | 0x85 | 0x2028 | 0x2029) {
+            if is_forced_break(*unit) || *unit == u16::from(b'\t') {
                 *unit = u16::from(b' ');
             }
         }
