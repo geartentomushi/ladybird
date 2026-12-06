@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100">
+    <defs>
+        <clipPath id="empty"/>
+        <clipPath id="outer">
+            <rect width="60" height="60" clip-path="url(#empty)"/>
+        </clipPath>
+    </defs>
+    <rect width="100" height="100" fill="green"/>
+    <rect width="60" height="60" fill="red" clip-path="url(#outer)"/>
+</svg>
