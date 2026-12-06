@@ -94,6 +94,7 @@ public:
     ShapeFeatures const& features() const { return m_shape_features; }
     // How this font is drawn bolder or slanted than its face; weight() and slope() describe the face itself.
     FontSynthesis synthesis() const { return m_synthesis; }
+    FontMetricOverrides const& metric_overrides() const { return m_metric_overrides; }
     FontPalette const& palette() const { return m_palette; }
 
     enum class PaletteBackground {
