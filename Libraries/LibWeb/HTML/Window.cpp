@@ -1960,12 +1960,6 @@ void Window::scroll(ScrollToOptions const& options, GC::Ptr<WebIDL::Promise> pro
 
     // AD-HOC: Step 4 is done at the start.
 
-    // 5. Let viewport width be the width of the viewport excluding the width of the scroll bar, if any.
-    auto viewport_width = viewport_rect.width();
-
-    // 6. Let viewport height be the height of the viewport excluding the height of the scroll bar, if any.
-    auto viewport_height = viewport_rect.height();
-
     auto const document = navigable->active_document();
     VERIFY(document);
 
@@ -1981,6 +1975,10 @@ void Window::scroll(ScrollToOptions const& options, GC::Ptr<WebIDL::Promise> pro
 
         auto const* layout_node = document->layout_node(read);
         VERIFY(layout_node && Painting::has_committed_box(*layout_node));
+        // 5–6. Determine the viewport dimensions excluding the scrollbars.
+        auto scrollport = Painting::first_fragment_scrollport_rect(*layout_node).to_type<float>();
+        auto viewport_width = scrollport.width();
+        auto viewport_height = scrollport.height();
         auto scrolling_area = Painting::scrollable_overflow_rect(*layout_node).value().to_type<float>();
         auto overflow_directions = Painting::rust_physical_overflow_directions(*layout_node);
 

@@ -409,6 +409,10 @@ impl LayoutStyle {
         self.edit::<MiscInteractionValues>(|values| values.scrollbar_width = width);
     }
 
+    pub(crate) fn set_scrollbar_gutter(&mut self, gutter: u8) {
+        self.edit::<MiscInteractionValues>(|values| values.scrollbar_gutter = gutter);
+    }
+
     pub(crate) fn set_overscroll_behavior(&mut self, x: u8, y: u8) {
         self.edit::<MiscInteractionValues>(|values| {
             values.overscroll_behavior_x = x;

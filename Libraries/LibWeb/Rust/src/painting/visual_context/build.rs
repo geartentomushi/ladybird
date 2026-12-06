@@ -370,15 +370,23 @@ pub(crate) fn create_fresh_tree_with_viewport_nodes(
         }),
         VISUAL_VIEWPORT_NODE_INDEX,
     );
+    let scrollport_clip =
+        viewport_scrollport_clip(layout_arena, viewport, inputs).map_or(ClipNodeIndex::NONE, |clip| {
+            tree.append_clip(
+                ClipNodeData::Rect(clip),
+                ClipNodeIndex::NONE,
+                VISUAL_VIEWPORT_NODE_INDEX,
+            )
+        });
     let viewport_state_for_descendants = ContextRef {
         spatial: viewport_scroll_node,
-        clip: ClipNodeIndex::NONE,
+        clip: scrollport_clip,
         effect: root_isolation_effect,
     };
 
     let scrolled = PositioningContext {
         spatial: viewport_scroll_node,
-        clip: ClipNodeIndex::NONE,
+        clip: scrollport_clip,
         nearest_scroll_like_node: viewport_scroll_node,
         plane_root: viewport_scroll_node,
     };
@@ -388,6 +396,7 @@ pub(crate) fn create_fresh_tree_with_viewport_nodes(
         absolute_position: scrolled,
         fixed_position: PositioningContext {
             spatial: VISUAL_VIEWPORT_NODE_INDEX,
+            clip: ClipNodeIndex::NONE,
             plane_root: VISUAL_VIEWPORT_NODE_INDEX,
             ..scrolled
         },
@@ -407,6 +416,9 @@ pub(crate) fn create_fresh_tree_with_viewport_nodes(
         },
     );
     viewport_assignment.own_scroll_node_index = viewport_scroll_node;
+    if !scrollport_clip.is_none() {
+        viewport_assignment.node_handles.descendant_clips.push(scrollport_clip);
+    }
     viewport_assignment.has_accumulated_visual_context = true;
     viewport_assignment.accumulated_visual_context = root_context;
     viewport_assignment.accumulated_visual_context_for_descendants = viewport_state_for_descendants;
@@ -414,4 +426,27 @@ pub(crate) fn create_fresh_tree_with_viewport_nodes(
         tree,
         viewport_assignment,
     }
+}
+
+pub(crate) fn viewport_scrollport_clip(
+    layout_arena: &impl crate::painting::paint_read::GeometryRead,
+    viewport: NodeSlotId,
+    inputs: &FfiVisualContextTreeInputs,
+) -> Option<ClipData> {
+    let gutters = paintable_geometry::committed_scrollbar_gutters(layout_arena, viewport);
+    if gutters == Default::default() {
+        return None;
+    }
+    let converter =
+        crate::painting::display_list::device_pixels::DevicePixelConverter::new(inputs.device_pixels_per_css_pixel);
+    Some(ClipData {
+        rect: converter
+            .rounded_device_rect(paintable_geometry::first_fragment_scrollport_rect(
+                layout_arena,
+                viewport,
+            ))
+            .to_float(),
+        corner_radii: CornerRadii::default(),
+        mode: ClipMode::Intersect,
+    })
 }

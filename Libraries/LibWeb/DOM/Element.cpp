@@ -2409,17 +2409,38 @@ int Element::client_left() const
     return CSS::unscaled(width + scrollbar, CSS::effective_zoom(*this)).to_int();
 }
 
+static CSSPixelSize viewport_size_excluding_scrollbars(Document const& document, Layout::Node const& viewport)
+{
+    auto size = document.viewport_rect().size();
+    if (!Layout::classic_scrollbars_enabled(document))
+        return size;
+    auto scrollbar_size = Painting::viewport_scrollbar_size(viewport);
+    return { max(CSSPixels {}, size.width() - scrollbar_size.width()), max(CSSPixels {}, size.height() - scrollbar_size.height()) };
+}
+
+static CSSPixelSize viewport_client_size(Document& document, UpdateLayoutReason reason)
+{
+    if (Layout::classic_scrollbars_enabled(document)) {
+        Layout::ForcedReadScope read { document };
+        document.update_layout(reason);
+        auto const* viewport = document.layout_node(read);
+        if (viewport && Painting::has_committed_box(*viewport))
+            return viewport_size_excluding_scrollbars(document, *viewport);
+    }
+    return document.viewport_rect().size();
+}
+
 // https://drafts.csswg.org/cssom-view/#dom-element-clientwidth
 int Element::client_width() const
 {
-    // NOTE: We do step 2 before step 1 here since step 2 can exit early without needing to perform layout.
+    // NOTE: We do step 2 before step 1 here since step 2 can exit early without needing to perform layout in overlay mode.
 
     // 2. If the element is the root element and the element’s node document is not in quirks mode,
     //    or if the element is the HTML body element and the element’s node document is in quirks mode,
     //    return the viewport width excluding the size of a rendered scroll bar (if any).
     if ((is<HTML::HTMLHtmlElement>(*this) && !document().in_quirks_mode())
         || (is<HTML::HTMLBodyElement>(*this) && document().in_quirks_mode())) {
-        return document().viewport_rect().width().to_int();
+        return viewport_client_size(const_cast<Document&>(document()), UpdateLayoutReason::ElementClientWidth).width().to_int();
     }
 
     // NOTE: Ensure that layout is up-to-date before looking at metrics.
@@ -2445,14 +2466,14 @@ int Element::client_width() const
 // https://drafts.csswg.org/cssom-view/#dom-element-clientheight
 int Element::client_height() const
 {
-    // NOTE: We do step 2 before step 1 here since step 2 can exit early without needing to perform layout.
+    // NOTE: We do step 2 before step 1 here since step 2 can exit early without needing to perform layout in overlay mode.
 
     // 2. If the element is the root element and the element’s node document is not in quirks mode,
     //    or if the element is the HTML body element and the element’s node document is in quirks mode,
     //    return the viewport height excluding the size of a rendered scroll bar (if any).
     if ((is<HTML::HTMLHtmlElement>(*this) && !document().in_quirks_mode())
         || (is<HTML::HTMLBodyElement>(*this) && document().in_quirks_mode())) {
-        return document().viewport_rect().height().to_int();
+        return viewport_client_size(const_cast<Document&>(document()), UpdateLayoutReason::ElementClientHeight).height().to_int();
     }
 
     // NOTE: Ensure that layout is up-to-date before looking at metrics.
@@ -3410,7 +3431,7 @@ int Element::scroll_width()
 
     // 3. Let viewport width be the width of the viewport excluding the width of the scroll bar, if any,
     //    or zero if there is no viewport.
-    auto viewport_width = document.viewport_rect().width().to_int();
+    auto viewport_width = viewport_size_excluding_scrollbars(document, *viewport_layout_node).width().to_int();
     // INTEROP: The scrolling area width is rounded to the nearest integer rather than truncated, as browsers do.
     auto viewport_scrolling_area_width = round(viewport_scrollable_overflow_rect->width()).to_int();
 
@@ -3462,7 +3483,7 @@ int Element::scroll_height()
 
     // 3. Let viewport height be the height of the viewport excluding the height of the scroll bar, if any,
     //    or zero if there is no viewport.
-    auto viewport_height = document.viewport_rect().height().to_int();
+    auto viewport_height = viewport_size_excluding_scrollbars(document, *viewport_layout_node).height().to_int();
     // INTEROP: The scrolling area height is rounded to the nearest integer rather than truncated, as browsers do.
     auto viewport_scrolling_area_height = round(viewport_scrollable_overflow_rect->height()).to_int();
 
@@ -3893,10 +3914,14 @@ static CSSPixelPoint determine_the_scroll_into_view_position(Layout::BegunRead c
             CSSPixels::nearest_value_for(visual_viewport.height()),
         };
         scrolling_box_rect = { visual_viewport.offset(), visible_size };
-        visible_scrollport_rect = scrolling_box_rect;
         if (auto* layout_node = document.layout_node(read)) {
-            scrolling_box_rect = Painting::scroll_snapport_rect(*layout_node, scrolling_box_rect);
+            auto layout_scrollport = Painting::first_fragment_scrollport_rect(*layout_node);
+            scrolling_box_rect = scrolling_box_rect.intersected(layout_scrollport);
+            visible_scrollport_rect = scrolling_box_rect;
+            scrolling_box_rect = Painting::scroll_snapport_rect(*layout_node, visible_scrollport_rect);
             scrolling_box_layout_node = as_if<Layout::NodeWithStyle>(layout_node);
+        } else {
+            visible_scrollport_rect = scrolling_box_rect;
         }
         current_scroll_position = document.navigable()->viewport_scroll_offset();
         if (auto* layout_node = document.layout_node(read))

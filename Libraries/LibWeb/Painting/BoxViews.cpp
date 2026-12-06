@@ -102,6 +102,13 @@ CSSPixelRect first_fragment_scrollport_rect(Layout::Node const& node)
     return rect;
 }
 
+CSSPixelSize viewport_scrollbar_size(Layout::Node const& node)
+{
+    CSSPixelSize size;
+    Layout::RustFFI::layout_script_viewport_scrollbar_size(node.document_host(), committed_row_slot(node), &size);
+    return size;
+}
+
 CSSPixelRect absolute_border_box_rect(Layout::Node const& node)
 {
     CSSPixelRect rect;

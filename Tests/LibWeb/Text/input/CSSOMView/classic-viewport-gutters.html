@@ -1,0 +1,46 @@
+<!doctype html>
+<meta name="variant" content="?classic">
+<meta name="variant" content="?overlay">
+<style>
+    :root { scrollbar-gutter: stable both-edges; }
+    body { margin: 0; }
+</style>
+<script src="../include.js"></script>
+<body>
+<script>
+    test(() => {
+        const root = document.documentElement;
+        const gutter = new URLSearchParams(location.search).has("classic") ? 15 : 0;
+        println("initial containing block: " + (document.body.offsetWidth === innerWidth - 2 * gutter));
+        const bodyRect = document.body.getBoundingClientRect();
+        println("viewport gutter placement: " + (bodyRect.left === gutter && innerWidth - bodyRect.right === gutter));
+        for (const position of ["fixed", "absolute"]) {
+            const probe = document.createElement("div");
+            probe.style.cssText = `position: ${position}; inset: 0`;
+            document.body.append(probe);
+            const rect = probe.getBoundingClientRect();
+            println(position + " containing block: " + (rect.left === gutter && rect.right === innerWidth - gutter));
+            probe.remove();
+        }
+        const dialog = document.createElement("dialog");
+        dialog.style.cssText = "position: fixed; inset: 0; width: auto; max-width: none; margin: 0";
+        document.body.append(dialog);
+        dialog.showModal();
+        const dialogRect = dialog.getBoundingClientRect();
+        println("top-layer fixed containing block: " + (dialogRect.left === 0 && dialogRect.right === innerWidth));
+        dialog.close();
+        dialog.remove();
+        println("empty viewport gutters: " + (root.clientWidth === innerWidth));
+        root.style.overflowY = "scroll";
+        println("viewport with scrollbar: " + (root.clientWidth === innerWidth - gutter));
+        println("viewport scroll width: " + (root.scrollWidth === root.clientWidth));
+        root.style.scrollbarWidth = "none";
+        println("viewport with hidden scrollbar: " + (document.body.offsetWidth === innerWidth
+            && root.clientWidth === innerWidth));
+        root.style.overflow = "scroll hidden";
+        root.style.scrollbarWidth = "auto";
+        println("viewport with only a horizontal scrollbar: " + (root.clientWidth === innerWidth
+            && root.clientHeight === innerHeight - gutter));
+        println("viewport scroll height: " + (root.scrollHeight === root.clientHeight));
+    });
+</script>

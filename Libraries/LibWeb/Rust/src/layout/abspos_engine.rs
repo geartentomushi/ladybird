@@ -5,6 +5,7 @@
  */
 
 use super::*;
+use crate::css::style::bridge::element_adjustment_fact::RENDERED_IN_TOP_LAYER;
 use crate::css::style::layout_style::LayoutStyle;
 use crate::css::style::position_try::PositionOptionStyle;
 use crate::css::style::tree::StyleNodeID;
@@ -808,6 +809,17 @@ impl<'pass> AbsposEngine<'pass> {
         let (row, style) = self.pass.row_and_style(containing_block);
         if let Some(style) = style {
             let gutters = StyleValues::for_layout_box(&self.pass, containing_block, row, style).scrollbar_gutters();
+            if gutters != geometry::Sides::default() && row.kind.get() == NodeKind::Viewport {
+                let arena = self.pass.arena();
+                let child = entry.child_box;
+                if crate::painting::style_queries::is_fixed_position(arena, child)
+                    && (arena.data(child).generated_for.get() == node_data::GENERATED_FOR_BACKDROP
+                        || arena.element_adjustment_facts(arena.dom_node_style_node(child)) & RENDERED_IN_TOP_LAYER
+                            != 0)
+                {
+                    return geometry;
+                }
+            }
             geometry.padding_left -= gutters.left;
             geometry.padding_right -= gutters.right;
             geometry.padding_top -= gutters.top;

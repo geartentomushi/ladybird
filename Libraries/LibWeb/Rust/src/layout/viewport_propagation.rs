@@ -11,7 +11,7 @@
 //! styles are derived before the layout pass borrows their payloads.
 
 use crate::css::computed_value_views::ComputedValuesView;
-use crate::css::css_enums::{overflow, overscroll_behavior};
+use crate::css::css_enums::{overflow, overscroll_behavior, scrollbar_width};
 use crate::css::style::RetainedState;
 use crate::css::style::bridge::{element_adjustment_fact, element_construction_fact};
 use crate::css::style::tree::StyleNodeID;
@@ -29,6 +29,8 @@ pub(crate) struct ViewportPropagationFacts {
     pub root_overflow_y: u8,
     pub root_overscroll_behavior_x: u8,
     pub root_overscroll_behavior_y: u8,
+    pub root_scrollbar_gutter: u8,
+    pub root_scrollbar_width: u8,
     pub root_writing_mode: u8,
     pub root_direction: u8,
     /// Any of size, inline-size, layout, style or paint containment.
@@ -103,6 +105,8 @@ pub(crate) fn viewport_propagation_facts(arena: &LayoutNodeArena) -> ViewportPro
         root_overflow_y: 0,
         root_overscroll_behavior_x: overscroll_behavior::AUTO,
         root_overscroll_behavior_y: overscroll_behavior::AUTO,
+        root_scrollbar_gutter: 0,
+        root_scrollbar_width: scrollbar_width::AUTO,
         root_writing_mode: 0,
         root_direction: 0,
         root_has_containment: false,
@@ -132,6 +136,8 @@ pub(crate) fn viewport_propagation_facts(arena: &LayoutNodeArena) -> ViewportPro
         facts.root_overflow_y = root_style.overflow_y();
         facts.root_overscroll_behavior_x = root_style.misc_interaction().overscroll_behavior_x;
         facts.root_overscroll_behavior_y = root_style.misc_interaction().overscroll_behavior_y;
+        facts.root_scrollbar_gutter = root_style.misc_interaction().scrollbar_gutter;
+        facts.root_scrollbar_width = root_style.misc_interaction().scrollbar_width;
         facts.root_writing_mode = root_style.writing_mode();
         facts.root_direction = root_style.direction();
         facts.root_has_containment = has_any_containment(root_style);
@@ -352,6 +358,12 @@ pub(crate) fn propagate_root_styles_to_viewport(
             arena.note_paint_change(viewport, RowPaintChange::SCROLL_METADATA);
         }
     };
+    if arena.classic_scrollbar_thickness != Default::default() {
+        arena.update_layout_style(host_calls, viewport, |style, _| {
+            style.set_scrollbar_gutter(facts.root_scrollbar_gutter);
+            style.set_scrollbar_width(facts.root_scrollbar_width);
+        });
+    }
 
     let Some(styles) = decide_viewport_propagation(facts) else {
         apply_overflow(arena, viewport, (overflow::AUTO, overflow::AUTO));
@@ -386,6 +398,8 @@ mod tests {
             root_overflow_y: overflow::VISIBLE,
             root_overscroll_behavior_x: overscroll_behavior::AUTO,
             root_overscroll_behavior_y: overscroll_behavior::AUTO,
+            root_scrollbar_gutter: 0,
+            root_scrollbar_width: scrollbar_width::AUTO,
             root_writing_mode: writing_mode::HORIZONTAL_TB,
             root_direction: direction::LTR,
             root_has_containment: false,
