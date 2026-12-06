@@ -78,7 +78,14 @@ impl LineBreakLanguage {
         }
         if matches(primary, b"ja") {
             Self::Japanese
-        } else if matches(primary, b"zh") {
+        } else if matches(primary, b"zh")
+            || [
+                b"cdo", b"cjy", b"cmn", b"cnp", b"cpx", b"csp", b"czh", b"czo", b"gan", b"hak", b"hsn", b"luh", b"mnp",
+                b"nan", b"sjc", b"wuu", b"yue",
+            ]
+            .iter()
+            .any(|language| matches(primary, *language))
+        {
             Self::Chinese
         } else {
             Self::Other
@@ -115,6 +122,10 @@ mod language_tests {
             ("zh-cmn-Jpan", Japanese),
             ("ja-abc-def-ghi-Hans", Chinese),
             ("yue-Hant", Chinese),
+            ("yue", Chinese),
+            ("CMN-CN", Chinese),
+            ("nan-TW", Chinese),
+            ("yue-Latn", Other),
         ] {
             let units: Vec<_> = tag.encode_utf16().collect();
             assert!(LineBreakLanguage::from_tag(&units) == expected, "{tag}");
