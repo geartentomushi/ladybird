@@ -34,6 +34,7 @@ namespace Web::Layout {
 // Registers the document-side answers every layout pass needs on the arena, once per document.
 WEB_API void register_layout_host(NodeArena&, DOM::Document&);
 WEB_API void set_classic_scrollbars_enabled(bool);
+bool classic_scrollbars_enabled(DOM::Document const&);
 
 // Publishes what an SVG element's attributes parse to, under its style node. The publication leaves with the
 // identity. An element's attributes are layout input that no pass can change, so the document publishes them as
