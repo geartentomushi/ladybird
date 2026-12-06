@@ -234,7 +234,7 @@ fn shape_into_buffer(
 }
 
 // https://drafts.csswg.org/css-text-4/#word-separator
-fn is_word_separator(code_point: u32) -> bool {
+pub fn is_word_separator(code_point: u32) -> bool {
     // Word-separator characters include the space (U+0020), the no-break space (U+00A0), the Ethiopic word space
     // (U+1361), the Aegean word separators (U+10100,U+10101), the Ugaritic word divider (U+1039F), and the Phoenician
     // Word Separator (U+1091F).

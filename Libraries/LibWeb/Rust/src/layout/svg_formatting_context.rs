@@ -2884,7 +2884,13 @@ impl<'pass> SvgFormattingContext<'pass> {
                         if cell.starts_typographic_character {
                             let natural_width = cell.width;
                             let advance = if natural_width != 0.0 {
-                                font_size + letter_spacing - text_length_spacing
+                                let word_spacing =
+                                    if libgfx_rust::text_layout::is_word_separator(code_point_at(run_text, index)) {
+                                        word_spacing
+                                    } else {
+                                        0.0
+                                    };
+                                font_size + letter_spacing + word_spacing - text_length_spacing
                             } else {
                                 natural_width
                             };

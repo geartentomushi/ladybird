@@ -11,6 +11,8 @@ use crate::{glyph_ink, text_shaping};
 use hashbrown::hash_map::EntryRef;
 use std::sync::Arc;
 
+pub use crate::text_shaping::is_word_separator;
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[repr(u8)]
 pub enum TextType {

@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<style>
+    @font-face {
+        font-family: Ahem;
+        src: url("../../../Ref/data/fonts/Ahem.ttf");
+    }
+    svg { font: 20px Ahem, sans-serif; writing-mode: vertical-rl; }
+</style>
+<svg width="300" height="160">
+    <text id="plain" x="40" y="40" style="text-orientation: upright">X X</text>
+    <text id="sample" x="100" y="40" style="text-orientation: upright; letter-spacing: 4px; word-spacing: 12px">X X</text>
+</svg>
+<script>
+asyncTest(async done => {
+    await document.fonts.ready;
+    println("Extra advance before third character: " + (sample.getStartPositionOfChar(2).y - plain.getStartPositionOfChar(2).y));
+    println("Extra total advance: " + (sample.getComputedTextLength() - plain.getComputedTextLength()));
+    done();
+});
+</script>

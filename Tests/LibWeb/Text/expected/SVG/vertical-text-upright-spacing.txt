@@ -1,0 +1,2 @@
+Extra advance before third character: 20
+Extra total advance: 24
