@@ -345,9 +345,7 @@ pub(super) fn layout_fragmented_child(
             cells.padding_top = CssPixels::default();
             cells.border_top = CssPixels::default();
         }
-        if cells.has_definite_block_size() {
-            cells.set_content_block_size((cells.content_block_size - consumed).max(CssPixels::default()));
-        }
+        cells.set_content_block_size((cells.content_block_size - consumed).max(CssPixels::default()));
         if let Some(token) = &outcome.outgoing {
             cells.set_content_block_size(token.consumed_block_size - consumed);
             cells.padding_bottom = CssPixels::default();
@@ -2847,11 +2845,16 @@ fn finalize_block_level_root(
             input.available_space,
             input.containing_block_constraints,
         );
+        let consumed = run
+            .fragmentainer
+            .filter(|fragmentainer| fragmentainer.is_multicol_child)
+            .and_then(|fragmentainer| fragmentainer.space().incoming.as_deref())
+            .map_or(CssPixels::default(), |token| token.consumed_block_size);
         sizing.resolve_used_block_size_if_treated_as_auto(
             sized_root,
             resolution_space,
             input.containing_block_constraints,
-            Some(body_result.automatic_content_block_size),
+            Some(consumed + body_result.automatic_content_block_size),
             || unreachable!("a completed block-level run always supplies its automatic content block size"),
         );
     }
