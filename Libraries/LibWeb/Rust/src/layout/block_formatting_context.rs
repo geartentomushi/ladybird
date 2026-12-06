@@ -5204,6 +5204,7 @@ impl<'pass> BlockFormattingContext<'pass> {
             can_break_inside: self.box_can_break_inside(node, laid_out.has_unbreakable_lines)
                 || self.empty_flex_container_can_break_inside(node)
                 || self.column_flow_root_can_break_inside(node)
+                || self.nested_multicol_can_break_inside(node)
                 || laid_out.has_breakable_column_flex_items,
             broken_inside: laid_out.broken_inside,
             baselines_in_containing_block,
