@@ -9,6 +9,7 @@ required RTL ligature: 30 30; shared cell: true
 unused angles: 12
 angles after adding characters: 12 34 56
 invalid unused angle: 0 0 0
+nested positions: 40 20 30 30 30; starts: 0 40 60 80 100
 text along a corner: 0 105; span: 105
 ordinary at -1: IndexSizeError
 ordinary at 5: IndexSizeError

@@ -1966,50 +1966,58 @@ impl<'pass> SvgFormattingContext<'pass> {
             // NB: Walk outward so each coordinate takes the innermost specified value. Every code point consumes an
             //     entry, including a combining mark that shares its base character's position. The second code unit
             //     of a surrogate pair is part of the code point before it, and takes no entry of its own.
-            let starts_code_point: Vec<bool> = (0..text.len())
-                .map(|index| {
+            let code_point_starts: Vec<_> = (0..text.len())
+                .filter(|&index| {
                     !(index > 0
                         && (0xdc00..=0xdfff).contains(&text[index])
                         && (0xd800..=0xdbff).contains(&text[index - 1]))
                 })
                 .collect();
-            let code_point_count = starts_code_point.iter().filter(|&&starts| starts).count();
+            let mut unresolved_rotation_end = code_point_starts.len();
             loop {
                 let offset = element_offsets.entry(element).or_default();
                 let values = self.run.pass.arena().svg_text_positions(element);
-                let angles = if text.is_empty() {
-                    None
-                } else {
-                    self.run.pass.arena().svg_text_rotations(element)
-                };
-                if values.is_some() || angles.is_some() {
-                    let code_point_positions = positions
-                        .iter_mut()
-                        .zip(&starts_code_point)
-                        .filter_map(|(position, &starts)| starts.then_some(position));
-                    for (index, position) in code_point_positions.enumerate() {
-                        let value = values.as_ref().and_then(|values| values.get(*offset + index));
-                        if let Some(value) = value {
-                            for (coordinate, length, reference) in [
-                                (&mut position.x, value.x, self.viewport_width),
-                                (&mut position.y, value.y, self.viewport_height),
-                                (&mut position.dx, value.dx, self.viewport_width),
-                                (&mut position.dy, value.dy, self.viewport_height),
-                            ] {
-                                if coordinate.is_none() && length.kind != SVG_LENGTH_KIND_NONE {
-                                    *coordinate = Some(self.resolve_svg_text_length(element, length, reference));
-                                }
+                if let Some(values) = values.as_deref().and_then(|values| values.get(*offset..)) {
+                    for (&start, value) in code_point_starts.iter().zip(values) {
+                        let position = &mut positions[start];
+                        for (coordinate, length, reference) in [
+                            (&mut position.x, value.x, self.viewport_width),
+                            (&mut position.y, value.y, self.viewport_height),
+                            (&mut position.dx, value.dx, self.viewport_width),
+                            (&mut position.dy, value.dy, self.viewport_height),
+                        ] {
+                            if coordinate.is_none() && length.kind != SVG_LENGTH_KIND_NONE {
+                                *coordinate = Some(self.resolve_svg_text_length(element, length, reference));
                             }
-                        }
-                        if position.rotation.is_none() {
-                            position.rotation = angles
-                                .and_then(|angles| angles.get(*offset + index).or_else(|| angles.last()))
-                                .copied()
-                                .filter(|angle| angle.is_finite());
                         }
                     }
                 }
-                *offset += code_point_count;
+                if unresolved_rotation_end != 0
+                    && let Some(angles) = self.run.pass.arena().svg_text_rotations(element)
+                    && let Some(&last_angle) = angles.last()
+                {
+                    let remaining_angles = angles.get(*offset..).unwrap_or_default();
+                    let explicit_end = remaining_angles.len().min(unresolved_rotation_end);
+                    for (&start, &angle) in code_point_starts[..explicit_end].iter().zip(remaining_angles) {
+                        if angle.is_finite() {
+                            positions[start].rotation.get_or_insert(angle);
+                        }
+                    }
+                    if last_angle.is_finite() {
+                        for &start in &code_point_starts[explicit_end..unresolved_rotation_end] {
+                            positions[start].rotation.get_or_insert(last_angle);
+                        }
+                        unresolved_rotation_end = explicit_end;
+                    }
+                    while unresolved_rotation_end != 0
+                        && positions[code_point_starts[unresolved_rotation_end - 1]]
+                            .rotation
+                            .is_some()
+                    {
+                        unresolved_rotation_end -= 1;
+                    }
+                }
+                *offset += code_point_starts.len();
                 if element == root {
                     break;
                 }

@@ -23,6 +23,7 @@
     <text id="same-angle" style="font-family: MPlus" rotate="30">fi</text>
     <text id="required-ligature" style="font-family: Naskh" direction="rtl" rotate="30 60">لا</text>
     <text id="extra-angles">A</text>
+    <text id="nested-positions" x="0 40" rotate="10 20 30"><tspan rotate="40 1e999">ABC</tspan><tspan>DE</tspan></text>
     <path id="corner" d="M0 80 H20 V180"/>
     <text id="on-path" rotate="0 15"><textPath href="#corner" startOffset="5">A<tspan>B</tspan></textPath></text>
     <text id="hidden" display="none">A</text>
@@ -66,6 +67,8 @@
         println(`angles after adding characters: ${rotations(extraAngles)}`);
         extraAngles.setAttribute("rotate", "12 34 56 invalid");
         println(`invalid unused angle: ${rotations(extraAngles)}`);
+        const nestedPositions = document.getElementById("nested-positions");
+        println(`nested positions: ${rotations(nestedPositions)}; starts: ${startPositions(nestedPositions).map(({x}) => x).join(" ")}`);
         println(`text along a corner: ${rotations(onPath)}; span: ${rotations(onPath.querySelector("tspan"))}`);
         for (const [element, index] of [[ordinary, -1], [ordinary, 5], [document.getElementById("hidden"), 0]]) {
             try {
