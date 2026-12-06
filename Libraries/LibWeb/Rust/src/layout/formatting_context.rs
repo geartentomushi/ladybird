@@ -327,6 +327,10 @@ pub(super) fn layout_fragmented_child(
             };
             cells.set_content_block_size((total_block_size - consumed).max(CssPixels::default()));
         }
+        if fragmentainer.incoming.is_some() {
+            cells.padding_top = CssPixels::default();
+            cells.border_top = CssPixels::default();
+        }
         if let Some(capacity) = fragmentainer.block_size
             && (outcome.outgoing.is_some() || cells.content_block_size > capacity && !outcome.overflows)
         {

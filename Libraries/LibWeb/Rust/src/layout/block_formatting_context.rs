@@ -263,6 +263,7 @@ impl LaidOutBlockLevelBox {
 struct BlockLevelBoxLayoutPrelude {
     fragment_facts: run_state::FragmentFactsDecidedByParent,
     continuation: Option<std::rc::Rc<fragmentation::BlockBreakToken>>,
+    continuation_block_start_decoration: Option<(CssPixels, CssPixels)>,
     continuation_inner_size_excess: CssPixels,
     suppresses_fragmentation_inside: bool,
     suppresses_unforced_breaks_inside: bool,
@@ -5313,9 +5314,11 @@ impl<'pass> BlockFormattingContext<'pass> {
             && self.break_mode.get() == BreakMode::AllBreaks
             && fragmentation::avoids_column_break_inside(self.style(node).break_inside())
             && self.fragmentainer_has_content.get();
-        let mut continuation_padding_top = CssPixels::default();
+        let continuation_block_start_decoration = continuation.as_ref().map(|_| {
+            let cells = self.metrics_of(sized_child);
+            (cells.padding_top, cells.border_top)
+        });
         if continuation.is_some() {
-            continuation_padding_top = self.metrics_of(sized_child).padding_top();
             self.update_cells_of(sized_child, |cells| {
                 cells.margin_top = CssPixels::default();
                 cells.border_top = CssPixels::default();
@@ -5492,7 +5495,7 @@ impl<'pass> BlockFormattingContext<'pass> {
                 style.box_sizing()
             }) == box_sizing::BORDER_BOX
         {
-            continuation_padding_top
+            continuation_block_start_decoration.map_or(CssPixels::default(), |(padding, _)| padding)
         } else {
             CssPixels::default()
         };
@@ -5515,6 +5518,7 @@ impl<'pass> BlockFormattingContext<'pass> {
             BlockLevelBoxLayoutPrelude {
                 fragment_facts,
                 continuation,
+                continuation_block_start_decoration,
                 continuation_inner_size_excess,
                 suppresses_fragmentation_inside,
                 suppresses_unforced_breaks_inside,
@@ -5550,6 +5554,7 @@ impl<'pass> BlockFormattingContext<'pass> {
         placement: &mut InFlowBoxPlacement,
         flow_places_box: bool,
         continuation: Option<&std::rc::Rc<fragmentation::BlockBreakToken>>,
+        continuation_block_start_decoration: Option<(CssPixels, CssPixels)>,
     ) -> (
         formatting_context::ChildLayout,
         Option<(CssPixels, CssPixels)>,
@@ -5628,6 +5633,11 @@ impl<'pass> BlockFormattingContext<'pass> {
                     {
                         cells.padding_top = *padding_top;
                         cells.border_top = *border_top;
+                    } else if self.column_flow_root_can_break_inside(node)
+                        && let Some((padding_top, border_top)) = continuation_block_start_decoration
+                    {
+                        cells.padding_top = padding_top;
+                        cells.border_top = border_top;
                     }
                     let (layout, outcome) = formatting_context::layout_fragmented_child(
                         run,
@@ -5722,6 +5732,7 @@ impl<'pass> BlockFormattingContext<'pass> {
         let BlockLevelBoxLayoutPrelude {
             mut fragment_facts,
             continuation,
+            continuation_block_start_decoration,
             continuation_inner_size_excess,
             suppresses_fragmentation_inside,
             suppresses_unforced_breaks_inside,
@@ -5902,6 +5913,7 @@ impl<'pass> BlockFormattingContext<'pass> {
                     &mut placement,
                     pending_position.is_some(),
                     continuation.as_ref(),
+                    continuation_block_start_decoration,
                 );
             if let Some(outcome) = fragmentainer_outcome {
                 independent_child_break = outcome.outgoing;
