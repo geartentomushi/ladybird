@@ -2,6 +2,7 @@ nested rotate lists: 5 -30 -30 20 20; span: -30 -30
 after mutations: 25 10 15 20 20; span: 10 15
 surrogate pair: 45 45 60
 rtl cluster: 10 10 30
+positioned rtl cluster: 10 10 30; shifts: 5,2 5,2 23,9
 distinct ligature angles: 30 60; separate cells: true
 identical ligature angles: 30 30; shared cell: true
 mixed ligature angles: 30 60 60 60 60; separate then shared: true

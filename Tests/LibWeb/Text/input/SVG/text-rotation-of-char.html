@@ -43,6 +43,15 @@
         println(`after mutations: ${rotations(ordinary)}; span: ${rotations(span)}`);
         println(`surrogate pair: ${rotations(pair)}`);
         println(`rtl cluster: ${rotations(rtl)}`);
+        const startPositions = element => Array.from({length: element.getNumberOfChars()},
+            (_, index) => element.getStartPositionOfChar(index));
+        const rtlBefore = startPositions(rtl);
+        rtl.setAttribute("dx", "5 7 11");
+        rtl.setAttribute("dy", "2 3 4");
+        const rtlAfter = startPositions(rtl);
+        const rtlShifts = rtlAfter.map(({x, y}, index) =>
+            `${Math.round(x - rtlBefore[index].x)},${Math.round(y - rtlBefore[index].y)}`).join(" ");
+        println(`positioned rtl cluster: ${rotations(rtl)}; shifts: ${rtlShifts}`);
         const ligature = document.getElementById("ligature");
         const sameAngle = document.getElementById("same-angle");
         println(`distinct ligature angles: ${rotations(ligature)}; separate cells: ${ligature.getStartPositionOfChar(0).x !== ligature.getStartPositionOfChar(1).x}`);
