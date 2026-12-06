@@ -647,6 +647,13 @@ impl<O: Observer> PaintRecorder<'_, O> {
         const MAX_NESTED_MARKER_PAINTS_PER_PLACEMENT: usize = 128;
         let device_scale = self.inputs.device_pixels_per_css_pixel as f32;
         for placement in placements {
+            // https://drafts.csswg.org/css-transforms-1/#transform-function-lists
+            // NB: With markerUnits="strokeWidth", a zero stroke-width makes the placement transform non-invertible.
+            if crate::painting::paintable_geometry::absolute_rect(self.source, placement.marker).is_empty()
+                || placement.viewport_to_host.determinant() == 0.0
+            {
+                continue;
+            }
             let enclosing_budget = self.nested_svg_marker_paint_budget;
             match &mut self.nested_svg_marker_paint_budget {
                 Some(0) => return,
@@ -662,15 +669,6 @@ impl<O: Observer> PaintRecorder<'_, O> {
 
     fn paint_svg_marker(&mut self, placement: &SvgMarkerPlacement, device_scale: f32) {
         let marker = placement.marker;
-
-        // https://drafts.csswg.org/css-transforms-1/#transform-function-lists
-        // NB: With markerUnits="strokeWidth", a zero stroke-width makes the placement transform non-invertible.
-        if crate::painting::paintable_geometry::absolute_rect(self.source, marker).is_empty()
-            || placement.viewport_to_host.determinant() == 0.0
-        {
-            return;
-        }
-
         let mut viewport_to_recorded_space = scale_affine_for_device_pixels(placement.viewport_to_host, device_scale);
         if let Some(enclosing) = self.recorder.ambient_inline_transform() {
             viewport_to_recorded_space = multiply_affine(enclosing, viewport_to_recorded_space);
