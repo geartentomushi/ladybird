@@ -1,0 +1,26 @@
+<!doctype html>
+<script src="../include.js"></script>
+<style>
+    @font-face {
+        font-family: Short;
+        src: url("../wpt-import/fonts/Ahem.ttf");
+        unicode-range: U+0020;
+        ascent-override: 25%;
+        descent-override: 0%;
+        line-gap-override: 0%;
+    }
+    @font-face {
+        font-family: Tall;
+        src: url("../wpt-import/fonts/Ahem.ttf");
+    }
+    div { font: 48px/1 Short, Tall; }
+    #emphasized { text-emphasis: "x"; }
+</style>
+<div id="plain">b</div>
+<div id="emphasized">b</div>
+<script>
+    promiseTest(async () => {
+        await Promise.all([document.fonts.load("48px Short", " "), document.fonts.load("48px Tall", "bx")]);
+        println(`Room for the mark above the tall fallback glyph: ${emphasized.offsetHeight >= plain.offsetHeight + 24}`);
+    });
+</script>

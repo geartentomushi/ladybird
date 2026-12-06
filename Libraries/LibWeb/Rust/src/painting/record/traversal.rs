@@ -125,6 +125,7 @@ fn record_display_list_impl<O: Observer>(
         recorder: DisplayListRecorder::new(force_dark_settings),
         converter: DevicePixelConverter::new(inputs.device_pixels_per_css_pixel),
         emphasis_grapheme_boundaries: Default::default(),
+        emphasis_base_extents: Default::default(),
         svg_resource_walk: None,
         svg_mask_recording_costs: Default::default(),
         record_first_local_masks_only: false,

@@ -1432,11 +1432,11 @@ impl<'builder, 'context> LineBuilder<'builder, 'context> {
         if has_mark {
             let metrics = super::text_emphasis::Metrics::new(&mark.font(*style));
             let height = metrics.ascent + metrics.descent;
-            let (ascent, descent) = super::text_emphasis::base_font_extents(*style, &glyphs.font);
+            let extent = super::text_emphasis::base_font_extent(*style, &glyphs.font, &glyphs.glyphs, mark.under);
             if mark.under {
-                bounds.descent = bounds.descent.max(descent + height);
+                bounds.descent = bounds.descent.max(extent + height);
             } else {
-                bounds.ascent = bounds.ascent.max(ascent + height);
+                bounds.ascent = bounds.ascent.max(extent + height);
             }
         }
         bounds

@@ -13,7 +13,7 @@ use icu_normalizer::DecomposingNormalizer;
 use icu_properties::CodePointMapData;
 use icu_properties::props::{GeneralCategory, GeneralCategoryGroup};
 use libgfx_rust::font::{FontHandle, emoji_presentation_for_code_point};
-use libgfx_rust::text_layout::{ShapedText, TextType, shape_text};
+use libgfx_rust::text_layout::{GlyphBuffer, ShapedText, TextType, glyph_run_ink_bounding_box, shape_text};
 
 pub(crate) const SCALE: f32 = 0.5;
 // Each placement records its own glyphs, so bound the size of an author-supplied mark.
@@ -105,18 +105,12 @@ impl<'a> Mark<'a> {
         shape_text(font, self.text, TextType::Common, 0.0, 0.0, 0.0)
     }
 
-    pub(crate) fn baseline_offset(
-        &self,
-        style: ComputedValuesView<'_>,
-        run_font: &FontHandle,
-        font: &FontHandle,
-    ) -> CssPixels {
+    pub(crate) fn baseline_offset(&self, base_extent: CssPixels, font: &FontHandle) -> CssPixels {
         let metrics = Metrics::new(font);
-        let (ascent, descent) = base_font_extents(style, run_font);
         if self.under {
-            descent + metrics.ascent
+            base_extent + metrics.ascent
         } else {
-            -ascent - metrics.descent
+            -base_extent - metrics.descent
         }
     }
 }
@@ -155,13 +149,28 @@ mod string_mark_tests {
     }
 }
 
-pub(crate) fn base_font_extents(style: ComputedValuesView<'_>, font: &FontHandle) -> (CssPixels, CssPixels) {
-    let facts = font.facts();
+pub(crate) fn base_font_extent(
+    style: ComputedValuesView<'_>,
+    font: &FontHandle,
+    glyphs: &GlyphBuffer,
+    under: bool,
+) -> CssPixels {
     let metric = super::line_builder::font_metric_in_whole_pixels;
-    (
-        metric(style.font_ascent()).max(metric(facts.ascent)),
-        metric(style.font_descent()).max(metric(facts.descent)),
-    )
+    let primary = if under {
+        style.font_descent()
+    } else {
+        style.font_ascent()
+    };
+    if font == style.frozen_font_list().first_available_font() {
+        return metric(primary);
+    }
+    // A fallback font's metrics can be larger even when none of its ink protrudes on this side.
+    let [_, top, _, height] = glyph_run_ink_bounding_box(font, glyphs, 1.0);
+    if height <= 0.0 {
+        return metric(primary);
+    }
+    let ink = if under { top + height } else { -top };
+    metric(primary).max(CssPixels::nearest_value_for_f32(ink).ceil())
 }
 
 pub(crate) struct Metrics {

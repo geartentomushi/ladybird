@@ -1137,7 +1137,15 @@ fn paint_text_shadow<O: Observer>(
             ForceDarkRole::None,
         );
         let style = recorder.source.node_style_if_live(fragment.style_source).unwrap();
-        paint_text_emphasis(recorder, fragment, span, style, fragment_absolute_rect, Some(layers));
+        paint_text_emphasis(
+            recorder,
+            block,
+            fragment,
+            span,
+            style,
+            fragment_absolute_rect,
+            Some(layers),
+        );
     };
 
     // https://drafts.csswg.org/css-text-decor-4/#text-shadow-property
@@ -1398,7 +1406,7 @@ fn paint_text_fragment<O: Observer>(
     recorder.recorder.set_glyph_run_text(None);
 
     if draw_emphasis {
-        paint_text_emphasis(recorder, fragment, span, style, fragment_absolute_rect, None);
+        paint_text_emphasis(recorder, block, fragment, span, style, fragment_absolute_rect, None);
     }
 
     let decoration_box = span_decoration_box(recorder.source, fragment, span);
@@ -1446,9 +1454,10 @@ pub(crate) fn text_emphasis_ink(
     let [x, y, width, height] = libgfx_rust::text_layout::glyph_run_bounding_box(&font, shape.glyphs(), 1.0);
     let center = shape.width() / 2.0;
     let pixel = CssPixels::nearest_value_for_f32;
+    let base_extent = text_emphasis::base_font_extent(style, &run.font, &run.glyphs, mark.under);
     Some(CssPixelRect::new(
         rect.x + pixel(x - center).floor(),
-        rect.y + fragment.baseline + mark.baseline_offset(style, &run.font, &font) + pixel(y).floor(),
+        rect.y + fragment.baseline + mark.baseline_offset(base_extent, &font) + pixel(y).floor(),
         rect.width + pixel(width + 2.0).ceil(),
         pixel(height + 2.0).ceil(),
     ))
@@ -1489,6 +1498,7 @@ impl EmphasisGraphemeBoundaries {
 
 fn paint_text_emphasis<O: Observer>(
     recorder: &mut PaintRecorder<'_, O>,
+    block: NodeSlotId,
     fragment: &FragmentRecord,
     span: &RenderSpan,
     style: crate::css::computed_value_views::ComputedValuesView<'_>,
@@ -1513,7 +1523,11 @@ fn paint_text_emphasis<O: Observer>(
     let shape = mark.shape(&font);
     let scale = recorder.inputs.device_pixels_per_css_pixel;
     let bounds = libgfx_rust::text_layout::glyph_run_bounding_box(&font, shape.glyphs(), scale as f32);
-    let mark_baseline = rect.y + fragment.baseline + mark.baseline_offset(style, &run.font, &font);
+    let base_extent = *recorder
+        .emphasis_base_extents
+        .entry((block, span.fragment_index))
+        .or_insert_with(|| text_emphasis::base_font_extent(style, &run.font, &run.glyphs, mark.under));
+    let mark_baseline = rect.y + fragment.baseline + mark.baseline_offset(base_extent, &font);
     let font_id = FontResourceId(recorder.register_font(&font));
     let boundaries = recorder
         .emphasis_grapheme_boundaries
