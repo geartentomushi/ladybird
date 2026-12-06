@@ -5661,10 +5661,7 @@ impl<'pass> BlockFormattingContext<'pass> {
                 } else {
                     false
                 };
-                if resuming_multicol
-                    && avoids_floats
-                    && available.is_some_and(|size| size <= CssPixels::default())
-                {
+                if resuming_multicol && avoids_floats && available.is_some_and(|size| size <= CssPixels::default()) {
                     fragmentainer.request_early_break_before(node);
                 }
                 if (resuming_multicol || available.is_none_or(|size| size > CssPixels::default()))
@@ -9129,6 +9126,7 @@ impl<'pass> BlockFormattingContext<'pass> {
         // NB: The children of a root with inline children are lines, which leave no box to place in a later pass.
         let keeps_box_layouts = matches!(column_layout_use, ColumnLayoutUse::ContentMeasurement { .. })
             && self.run.fragments.is_some()
+            && !self.run.fragmentainer.is_some_and(|space| space.is_multicol_child)
             && !self.facts(self.run.box_).children_are_inline();
         let builds_fragments = match column_layout_use {
             ColumnLayoutUse::ContentMeasurement { .. } => keeps_box_layouts,
