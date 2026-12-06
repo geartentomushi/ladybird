@@ -682,6 +682,12 @@ fn table_col_presentational_hints(element: Element<'_>, hints: &mut Presentation
             hints.set(property_id::WIDTH, dimension_value(width));
         }
     }
+
+    if units_equal_ascii(element.local_name().units(), "colgroup")
+        && table_parent(element).and_then(table_rules) == Some(TableRules::Groups)
+    {
+        table_rule_edges(hints, TABLE_INLINE_EDGES, keyword::SOLID);
+    }
 }
 
 pub(crate) const TEXT_AREA: ElementSteps = ElementSteps {
@@ -857,6 +863,69 @@ fn table_border(table: Element<'_>) -> u32 {
         .unwrap_or(0)
 }
 
+// https://html.spec.whatwg.org/multipage/rendering.html#tables-2
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TableRules {
+    None,
+    Groups,
+    Rows,
+    Cols,
+    All,
+}
+
+fn table_rules(table: Element<'_>) -> Option<TableRules> {
+    let value = attribute_in_no_namespace(table, "rules")?.units();
+    [
+        ("none", TableRules::None),
+        ("groups", TableRules::Groups),
+        ("rows", TableRules::Rows),
+        ("cols", TableRules::Cols),
+        ("all", TableRules::All),
+    ]
+    .into_iter()
+    .find_map(|(name, rules)| equals_ignoring_case(value, name).then_some(rules))
+}
+
+fn table_parent(element: Element<'_>) -> Option<Element<'_>> {
+    let parent = element.node().parent()?;
+    (parent.class_id() == NodeClassId::HTMLTableElement).then(|| parent.as_element().expect("a table is an element"))
+}
+
+fn row_table(row: Element<'_>) -> Option<Element<'_>> {
+    let parent = row.node().parent()?;
+    if parent.class_id() == NodeClassId::HTMLTableSectionElement {
+        table_parent(parent.as_element().expect("a table section is an element"))
+    } else {
+        table_parent(row)
+    }
+}
+
+const TABLE_BLOCK_EDGES: [(u16, u16); 2] = [
+    (
+        property_id::BORDER_BLOCK_START_WIDTH,
+        property_id::BORDER_BLOCK_START_STYLE,
+    ),
+    (property_id::BORDER_BLOCK_END_WIDTH, property_id::BORDER_BLOCK_END_STYLE),
+];
+const TABLE_INLINE_EDGES: [(u16, u16); 2] = [
+    (
+        property_id::BORDER_INLINE_START_WIDTH,
+        property_id::BORDER_INLINE_START_STYLE,
+    ),
+    (
+        property_id::BORDER_INLINE_END_WIDTH,
+        property_id::BORDER_INLINE_END_STYLE,
+    ),
+];
+
+fn table_rule_edges(hints: &mut PresentationalHints, edges: [(u16, u16); 2], style: u16) {
+    let width = px_value(1.0);
+    for (width_property, style_property) in edges {
+        hints.set(width_property, width.clone());
+        hints.set(style_property, keyword_value(style));
+    }
+}
+
 pub(crate) const TABLE: ElementSteps = ElementSteps {
     is_presentational_hint: Some(|_, name| {
         is_one_of(
@@ -870,6 +939,7 @@ pub(crate) const TABLE: ElementSteps = ElementSteps {
                 "cellpadding",
                 "cellspacing",
                 "height",
+                "rules",
                 "width",
             ],
         )
@@ -879,6 +949,19 @@ pub(crate) const TABLE: ElementSteps = ElementSteps {
 };
 
 fn table_presentational_hints(element: Element<'_>, hints: &mut PresentationalHints) {
+    if table_rules(element).is_some() {
+        hints.set(property_id::BORDER_COLLAPSE, keyword_value(keyword::COLLAPSE));
+        // A nonzero border attribute still draws the outer frame.
+        for property in [
+            property_id::BORDER_TOP_STYLE,
+            property_id::BORDER_RIGHT_STYLE,
+            property_id::BORDER_BOTTOM_STYLE,
+            property_id::BORDER_LEFT_STYLE,
+        ] {
+            hints.set(property, keyword_value(keyword::HIDDEN));
+        }
+    }
+
     for (name, field) in attribute_fields(element) {
         let value = field.units();
         if units_equal_ascii(name, "width") {
@@ -970,6 +1053,15 @@ fn table_section_or_row_presentational_hints(element: Element<'_>, hints: &mut P
             css_value_hint(element, hints, value, property_id::VERTICAL_ALIGN);
         }
     }
+
+    let has_rule = if element.node().class_id() == NodeClassId::HTMLTableRowElement {
+        row_table(element).and_then(table_rules) == Some(TableRules::Rows)
+    } else {
+        table_parent(element).and_then(table_rules) == Some(TableRules::Groups)
+    };
+    if has_rule {
+        table_rule_edges(hints, TABLE_BLOCK_EDGES, keyword::SOLID);
+    }
 }
 
 pub(crate) const TABLE_CELL: ElementSteps = ElementSteps {
@@ -1035,6 +1127,26 @@ fn table_cell_presentational_hints(element: Element<'_>, hints: &mut Presentatio
         ] {
             hints.set(property, padding.clone());
         }
+    }
+
+    if let Some(row) = element.node().parent()
+        && row.class_id() == NodeClassId::HTMLTableRowElement
+        && row_table(row.as_element().expect("a table row is an element")) == Some(table)
+        && let Some(rules) = table_rules(table)
+    {
+        let block_style = if rules == TableRules::All {
+            keyword::SOLID
+        } else {
+            keyword::NONE
+        };
+        let inline_style = if matches!(rules, TableRules::Cols | TableRules::All) {
+            keyword::SOLID
+        } else {
+            keyword::NONE
+        };
+        table_rule_edges(hints, TABLE_BLOCK_EDGES, block_style);
+        table_rule_edges(hints, TABLE_INLINE_EDGES, inline_style);
+        return;
     }
 
     if table_border(table) == 0 {
