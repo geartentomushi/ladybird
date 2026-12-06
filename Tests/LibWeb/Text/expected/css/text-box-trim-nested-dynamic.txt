@@ -1,0 +1,8 @@
+none: 80, 40, 40
+trim-both: 56, 30, 26
+trim-start: 70, 30, 40
+trim-end: 66, 40, 26
+none: 80, 40, 40
+orthogonal: 40, 16, 16
+deep: 40, 16, 26, 16
+position-try: 0, 16

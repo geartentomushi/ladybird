@@ -6644,7 +6644,7 @@ impl<'pass> BlockFormattingContext<'pass> {
                 input,
                 self.margin_state().ignores_quirky_margins(),
             );
-            let validity = fc_run_cache::run_root_validity(&self.run.pass, node);
+            let validity = fc_run_cache::layout_run_root_validity(&self.run.pass, node);
             if fragmentainer.keeps_box_layouts {
                 return self.in_flow_reuse_storing_layout(key, validity, containing_block_position_in_root);
             }
@@ -6685,7 +6685,7 @@ impl<'pass> BlockFormattingContext<'pass> {
             input,
             self.margin_state().ignores_quirky_margins(),
         );
-        let validity = fc_run_cache::run_root_validity(pass, node);
+        let validity = fc_run_cache::layout_run_root_validity(pass, node);
         let hit = self
             .stored_in_flow_layout_of(node, validity, &key)
             .filter(|(entry, _)| {
@@ -7294,7 +7294,7 @@ impl<'pass> BlockFormattingContext<'pass> {
                 child_input.clone(),
                 NodeFacts::new(pass, self.run.box_).ignores_quirky_margins_at_its_edges(),
             );
-            let validity = fc_run_cache::run_root_validity(pass, child);
+            let validity = fc_run_cache::layout_run_root_validity(pass, child);
             if self.stored_in_flow_layout_of(child, validity, &key).is_some() {
                 return None;
             }
