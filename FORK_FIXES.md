@@ -457,6 +457,11 @@ Status tags:
 - **Why it existed**: Column flex fragmentation only accepted a single item stream.
 - **Fix**: Continue each flex line's item stream at the same column break, retaining a separate item cursor for each line. Defer cases that need independent padding breaks or fragmented item contents.
 
+### Continue block children of column flex items across columns *(Active)*
+- **Issue**: A column flex item with in-flow block children prevented its flexbox from fragmenting across columns.
+- **Why it existed**: The column flex item stream only accepted leaf items and kept no continuation state for item contents.
+- **Fix**: In fragmented column flexboxes, continue the block children independently of the flex item box, so overflowing contents can resume alongside the next items in the flex line. Reuse the detached overflow handoff so a following block can start after the flexbox even when item contents continue into later columns.
+
 ### [PR #155](https://github.com/geartentomushi/ladybird/pull/155) — Preserve fractional x-height in CSS lengths *(Active)*
 - **Issue**: Shapes sized or positioned in `ex` units could be slightly too small or offset.
 - **Why it existed**: Ladybird rounded the font's x-height to a layout pixel increment before multiplying it by the CSS length, which magnified small rounding errors.
