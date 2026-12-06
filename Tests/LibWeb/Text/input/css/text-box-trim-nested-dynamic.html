@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<link rel="stylesheet" href="../../../Ref/input/wpt-import/fonts/ahem.css">
+<style>
+    body { font: 20px/40px Ahem; }
+    #ancestor { text-box-edge: cap alphabetic; }
+    #flow-root { display: flow-root; }
+    #vertical { writing-mode: vertical-rl; text-box-edge: cap alphabetic; }
+    #orthogonal { writing-mode: horizontal-tb; padding-inline: 8px; width: 100px; }
+    #position-try-container { position: relative; width: 200px; height: 100px; }
+    #position-try { position: absolute; left: 250px; top: 0; width: 100px; position-try-fallbacks: --trim-fallback; }
+    @position-try --trim-fallback { left: 0; }
+</style>
+<div id="ancestor">
+    <div id="nested"><div id="first">A</div></div>
+    <div id="flow-root"><div id="last">B</div></div>
+</div>
+<div id="vertical"><div id="orthogonal"><div id="orthogonal-text">C</div></div></div>
+<div id="position-try-container"><div id="position-try"></div></div>
+<script src="../include.js"></script>
+<script>
+    asyncTest(async done => {
+        await document.fonts.ready;
+        const ancestor = document.getElementById("ancestor");
+        const first = document.getElementById("first");
+        const last = document.getElementById("last");
+        for (const trim of ["none", "trim-both", "trim-start", "trim-end", "none"]) {
+            ancestor.style.textBoxTrim = trim;
+            println(`${trim}: ${ancestor.offsetHeight}, ${first.offsetHeight}, ${last.offsetHeight}`);
+        }
+        const orthogonal = document.getElementById("orthogonal");
+        const orthogonalText = document.getElementById("orthogonal-text");
+        const untrimmed = orthogonalText.offsetHeight;
+        document.getElementById("vertical").style.textBoxTrim = "trim-both";
+        const trimmed = orthogonalText.offsetHeight;
+        orthogonal.style.width = "110px";
+        println(`orthogonal: ${untrimmed}, ${trimmed}, ${orthogonalText.offsetHeight}`);
+
+        const chain = document.createElement("div");
+        chain.style.textBoxEdge = "cap alphabetic";
+        let inner = chain;
+        for (let i = 0; i < 128; ++i)
+            inner = inner.appendChild(document.createElement("div"));
+        inner.textContent = "A";
+        document.body.append(chain);
+        const initial = inner.offsetHeight;
+        chain.style.textBoxTrim = "trim-both";
+        const inherited = inner.offsetHeight;
+        chain.firstElementChild.style.paddingTop = "1px";
+        const blocked = inner.offsetHeight;
+        chain.firstElementChild.style.paddingTop = "0";
+        println(`deep: ${initial}, ${inherited}, ${blocked}, ${inner.offsetHeight}`);
+
+        const positionTry = document.getElementById("position-try");
+        positionTry.append(chain);
+        println(`position-try: ${positionTry.offsetLeft}, ${inner.offsetHeight}`);
+        done();
+    });
+</script>

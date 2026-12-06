@@ -1720,27 +1720,106 @@ pub(crate) struct InlineFormattingContext<'context> {
 
 /// Whether text-box-trim trims the block-start side of the first formatted line of an inline formatting context, and
 /// the block-end side of its last.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct TextBoxTrimSides {
     pub(crate) start: bool,
     pub(crate) end: bool,
 }
 
+pub(super) type TextBoxTrimMemo = crate::fast_hash::FastMap<(Node, bool), bool>;
+
 impl TextBoxTrimSides {
     pub(crate) fn of_block_container(pass: &LayoutPass<'_>, block_container: Node) -> Self {
-        use crate::css::css_enums::{text_box_trim, writing_mode};
-
-        let style = StyleValues::for_node(pass, block_container);
         // FIXME: Trim the lines of vertical writing modes too.
-        if style.writing_mode() != writing_mode::HORIZONTAL_TB {
+        if StyleValues::for_node(pass, block_container).writing_mode()
+            != crate::css::css_enums::writing_mode::HORIZONTAL_TB
+        {
             return Self::default();
         }
-        let trim = style.text_box_trim();
+        let mut memo = pass.text_box_trim_memo();
         Self {
-            start: matches!(trim, text_box_trim::TRIM_START | text_box_trim::TRIM_BOTH),
-            end: matches!(trim, text_box_trim::TRIM_END | text_box_trim::TRIM_BOTH),
+            start: text_box_trim_reaches_lines_of(pass, block_container, true, memo.as_deref_mut()),
+            end: text_box_trim_reaches_lines_of(pass, block_container, false, memo.as_deref_mut()),
         }
     }
+}
+
+// https://drafts.csswg.org/css-inline-3/#text-box-trim
+fn text_box_trim_reaches_lines_of(
+    pass: &LayoutPass<'_>,
+    block_container: Node,
+    at_start: bool,
+    memo: Option<&mut TextBoxTrimMemo>,
+) -> bool {
+    use crate::css::css_enums::text_box_trim;
+
+    let trims_side = if at_start {
+        text_box_trim::TRIM_START
+    } else {
+        text_box_trim::TRIM_END
+    };
+    let mut node = block_container;
+    let mut visited = smallvec::SmallVec::<[Node; 8]>::new();
+    let reaches = 'ancestors: loop {
+        if let Some(memo) = memo.as_deref() {
+            if let Some(&reaches) = memo.get(&(node, at_start)) {
+                break reaches;
+            }
+            visited.push(node);
+        }
+        let style = StyleValues::for_node(pass, node);
+        let trim = style.text_box_trim();
+        if trim == text_box_trim::TRIM_BOTH || trim == trims_side {
+            break true;
+        }
+        // "If there is no such line, or if there is intervening non-zero padding or borders, there is no effect."
+        // NB: A percentage counts as non-zero padding.
+        let (border, padding) = if at_start {
+            (style.border_top_width(), style.padding_top())
+        } else {
+            (style.border_bottom_width(), style.padding_bottom())
+        };
+        if border != CssPixels::default()
+            || padding.contains_percentage()
+            || padding.to_px(CssPixels::default()) != CssPixels::default()
+        {
+            break false;
+        }
+        // NB: An inline-level block container's lines are inside its parent's line, not its parent's first or last.
+        let facts = NodeFacts::new(pass, node);
+        if !facts.is_in_flow() || !facts.display().is_block_outside() {
+            break false;
+        }
+        let parent = pass.parent(node);
+        if parent.is_invalid() {
+            break false;
+        }
+        // NB: Like ::first-line, text-box-trim does not propagate through flex, grid, or table formatting contexts.
+        let parent_display = NodeFacts::new(pass, parent).display();
+        if !parent_display.is_flow_inside() && !parent_display.is_flow_root_inside() {
+            break false;
+        }
+        let toward_edge = |node| {
+            if at_start {
+                pass.previous_sibling(node)
+            } else {
+                pass.next_sibling(node)
+            }
+        };
+        let mut sibling = toward_edge(node);
+        while !sibling.is_invalid() {
+            let facts = NodeFacts::new(pass, sibling);
+            if !facts.is_text_node() && !facts.is_list_item_marker_box() && facts.is_in_flow() {
+                break 'ancestors false;
+            }
+            sibling = toward_edge(sibling);
+        }
+        node = parent;
+    };
+    if let Some(memo) = memo {
+        memo.extend(visited.into_iter().map(|node| ((node, at_start), reaches)));
+    }
+    reaches
 }
 
 /// What an inline formatting context resolved of an inline box on entering it.

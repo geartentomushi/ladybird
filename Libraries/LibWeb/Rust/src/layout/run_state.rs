@@ -27,11 +27,13 @@ pub(crate) struct LayoutScratch {
     /// The chunks and grapheme segmenters of the text rows the passes laid out.
     text_memos: super::rendered_text::TextMemos,
     prepared_inline_content_memos: super::prepared_inline_content::PreparedInlineContentMemos,
+    /// Effective trim on each edge in the physical frame, valid only for the current stage's styles and box tree.
+    pub(super) text_box_trim_memo: std::sync::Mutex<inline_formatting_context::TextBoxTrimMemo>,
     fragment_builder_scratch: fragment_tree::FragmentBuilderScratch,
 }
 
 impl LayoutScratch {
-    /// Lets go of what a pass works in and the next one does not read: where the pass placed each box.
+    /// Releases scratch storage that no later pass reads.
     pub(crate) fn trim(&mut self) {
         self.fragment_builder_scratch.trim();
     }
@@ -59,6 +61,7 @@ impl LayoutScratch {
             + self.in_flow_block_cache_store.heap_size(&mut report.sizer);
         bytes += self.text_memos.heap_size(&mut report.sizer);
         bytes += self.prepared_inline_content_memos.heap_size(&mut report.sizer);
+        bytes += crate::heap_size::map_bytes(&*self.text_box_trim_memo.lock().unwrap());
         report.add(LayoutMemoryOwner::Memos, bytes);
         // NB: The committed fragments were counted before these, so only what the memos alone hold is counted here.
         for fragment in &cached_fragments {
@@ -251,6 +254,7 @@ impl LayoutScratch {
 
     /// Brings the run memos up to date with what the commit into `arena` did to their boxes, and sweeps the run cache.
     pub(crate) fn end_layout_pass(&mut self, arena: &mut LayoutNodeArena) {
+        *self.text_box_trim_memo.get_mut().unwrap() = Default::default();
         (
             self.live_gradient_projections_before_cleanup,
             self.peak_live_gradient_projections,
@@ -592,6 +596,38 @@ impl RunState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn text_box_trim_memo_is_reported_until_the_pass_ends() {
+        use super::super::memory_report::{LayoutMemoryOwner, LayoutMemoryReport};
+
+        let mut scratch = LayoutScratch::default();
+        let mut arena = LayoutNodeArena::new();
+        let node = arena.allocate_for_test().slot;
+        scratch.apply_memo_invalidations(&mut arena);
+        scratch
+            .text_box_trim_memo
+            .get_mut()
+            .unwrap()
+            .insert((node, true), false);
+        let memo = scratch.text_box_trim_memo.get_mut().unwrap();
+        let memo_bytes = crate::heap_size::map_bytes(memo);
+        assert!(memo_bytes > 0);
+
+        let mut before = LayoutMemoryReport::default();
+        scratch.report_memory(&mut before);
+        scratch.end_layout_pass(&mut arena);
+        let mut after = LayoutMemoryReport::default();
+        scratch.report_memory(&mut after);
+
+        let memo = scratch.text_box_trim_memo.get_mut().unwrap();
+        assert!(memo.is_empty());
+        assert_eq!(memo.capacity(), 0);
+        assert_eq!(
+            before.bytes(LayoutMemoryOwner::Memos),
+            after.bytes(LayoutMemoryOwner::Memos) + memo_bytes
+        );
+    }
 
     #[test]
     fn a_nested_run_keeps_its_own_root_and_host_findings() {
