@@ -285,12 +285,18 @@ impl AnimationEffectRecord {
     /// Whether the compositor may run all the effect animates.
     #[must_use]
     pub(crate) fn may_run_on_the_compositor(&self) -> bool {
-        self.keyframes()
-            .is_none_or(|keyframes| keyframes.may_run_on_the_compositor())
+        !self.description.accumulates_motion_path_translation
+            && self
+                .keyframes()
+                .is_none_or(|keyframes| keyframes.may_run_on_the_compositor())
     }
 
     pub(crate) fn set_keyframes(&mut self, keyframes: Option<Arc<KeyframeSet>>) {
         self.describe().keyframe_set = keyframes;
+    }
+
+    pub(crate) fn set_accumulates_motion_path_translation(&mut self, accumulates: bool) {
+        self.describe().accumulates_motion_path_translation = accumulates;
     }
 
     /// Whether the effect's keyframes come from CSS: from a `@keyframes` rule, or a CSS transition.

@@ -216,6 +216,11 @@ Status tags:
 - **Why it existed**: Inline layout only drew the built-in ellipsis.
 - **Fix**: Shape and place the string at the overflowing edge, and clip to whole characters for an empty marker.
 
+### [PR #249](https://github.com/geartentomushi/ladybird/pull/249) — Accumulate SVG motion paths across repeats *(Active)*
+- **Issue**: SVG objects with cumulative motion jumped back to the original path on every repeat.
+- **Why it existed**: The browser sampled the position within one repeat, without adding the offsets from completed repeats or honoring the total repeat duration.
+- **Fix**: Add the path endpoint once per completed repeat, leave the angle unchanged by accumulation, and stop repeating at the specified duration.
+
 ### [PR #209](https://github.com/geartentomushi/ladybird/pull/209) — Size animated nested SVG viewports from XML attributes *(Active)*
 - **Issue**: A nested SVG could grow to the outer SVG's width when CSS animated its width to `inherit`.
 - **Why it existed**: Nested viewports used the same computed CSS sizing properties as outer SVG boxes, so CSS could override the XML dimensions.

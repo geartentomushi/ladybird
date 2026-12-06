@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<svg id="svg" width="400" height="400">
+    <defs><path id="path" d="M-4,5 L-8,5"/></defs>
+    <rect id="partial" width="10" height="10"><animateMotion path="M10,20 L30,20" dur="2s" repeatCount="4" repeatDur="5s" fill="freeze" accumulate="sum" rotate="60"/></rect>
+    <rect id="plain" width="10" height="10"><animateMotion path="M10,20 L30,20" dur="2s" repeatCount="2" fill="freeze"/></rect>
+    <rect id="referenced" width="10" height="10"><animateMotion dur="2s" repeatCount="2" fill="freeze" accumulate="sum" rotate="auto-reverse"><mpath href="#path"/></animateMotion></rect>
+    <rect id="durationOnly" width="10" height="10"><animateMotion path="M10,20 L30,20" dur="2.01s" repeatDur="6.03s" fill="freeze" accumulate="sum"/></rect>
+</svg>
+<script>
+    asyncTest(async done => {
+        await new Promise(resolve => window.addEventListener("load", resolve));
+        await new Promise(requestAnimationFrame);
+        svg.pauseAnimations();
+        const sample = target => {
+            const {a, b, e, f} = target.getCTM();
+            println(`${target.id}: (${e.toFixed(1)}, ${f.toFixed(1)}), rotation ${Math.round(Math.atan2(b, a) * 180 / Math.PI)}`);
+        };
+        svg.setCurrentTime(1);
+        sample(partial);
+        svg.setCurrentTime(2.5);
+        sample(partial);
+        sample(plain);
+        plain.firstElementChild.setAttribute("accumulate", "sum");
+        await new Promise(requestAnimationFrame);
+        sample(plain);
+        plain.firstElementChild.removeAttribute("accumulate");
+        await new Promise(requestAnimationFrame);
+        sample(plain);
+        svg.setCurrentTime(6);
+        sample(partial);
+        sample(plain);
+        sample(referenced);
+        svg.setCurrentTime(7);
+        sample(durationOnly);
+        done();
+    });
+</script>

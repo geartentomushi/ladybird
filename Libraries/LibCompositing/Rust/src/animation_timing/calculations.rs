@@ -412,6 +412,11 @@ pub fn overall_progress(
             _ => timing.iteration_count,
         }
     }
+    // At the end, use the count directly rather than multiplying and dividing by the iteration
+    // duration. That round trip can land on the wrong side of an iteration boundary.
+    else if active_time.value.is_finite() && active_time == active_duration(timing) {
+        timing.iteration_count
+    }
     // Otherwise,
     else {
         // Let overall progress be the result of calculating active time / iteration duration.
