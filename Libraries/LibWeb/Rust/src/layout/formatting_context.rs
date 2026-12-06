@@ -350,11 +350,14 @@ pub(super) fn layout_fragmented_child(
         true,
         percentage_block_insets_have_definite_basis,
     );
-    let request = RunRequest::of_child(run, child, plan, cells);
-    let measurement_key = (matches!(kind, FragmentedChild::Multicol)
-        && request.mode == RunMode::Measure
-        && fragmentainer.column_abspos.is_none())
-    .then(|| MulticolMeasurementKey {
+    let mut request = RunRequest::of_child(run, child, plan, cells);
+    let measures_multicol = matches!(kind, FragmentedChild::Multicol)
+        && !run.mode.builds_fragments()
+        && fragmentainer.column_abspos.is_none();
+    if measures_multicol {
+        request.mode = RunMode::Measure;
+    }
+    let measurement_key = measures_multicol.then(|| MulticolMeasurementKey {
         request: request.key.clone(),
         root_containing_block: request.root_containing_block,
         capacity: fragmentainer.block_size,
