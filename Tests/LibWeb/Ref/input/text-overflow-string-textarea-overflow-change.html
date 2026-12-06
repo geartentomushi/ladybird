@@ -1,0 +1,14 @@
+<!doctype html>
+<link rel="match" href="../expected/text-overflow-string-textarea-overflow-change-ref.html">
+<style>
+textarea { display: block; width: 100px; resize: none; font: 20px/1 monospace; text-overflow: "!!"; }
+#hide { overflow: visible; }
+#show { overflow: hidden; }
+</style>
+<textarea id="hide" rows="1" wrap="off">01234567890123456789</textarea>
+<textarea id="show" rows="1" wrap="off">01234567890123456789</textarea>
+<script>
+document.body.getBoundingClientRect();
+document.querySelector('#hide').style.overflow = 'hidden';
+document.querySelector('#show').style.overflow = 'visible';
+</script>

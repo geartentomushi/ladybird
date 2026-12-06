@@ -199,6 +199,11 @@ Status tags:
 - **Why it existed**: The default stylesheet was missing the HTML rendering rule for those forms.
 - **Fix**: Apply the [HTML tables rule](https://html.spec.whatwg.org/multipage/rendering.html#tables-2) only in HTML documents, so the listed direct children are hidden even if the page declares an important display value. XHTML documents keep their previous behavior.
 
+### Render CSS text-overflow strings *(Active; PR pending)*
+- **Issue**: Clipped text showed no author-supplied overflow marker.
+- **Why it existed**: Inline layout only drew the built-in ellipsis.
+- **Fix**: Shape and place the string at the overflowing edge, and clip to whole characters for an empty marker.
+
 ### [PR #209](https://github.com/geartentomushi/ladybird/pull/209) — Size animated nested SVG viewports from XML attributes *(Active)*
 - **Issue**: A nested SVG could grow to the outer SVG's width when CSS animated its width to `inherit`.
 - **Why it existed**: Nested viewports used the same computed CSS sizing properties as outer SVG boxes, so CSS could override the XML dimensions.
