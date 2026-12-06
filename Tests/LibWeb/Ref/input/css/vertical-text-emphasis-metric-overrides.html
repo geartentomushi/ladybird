@@ -14,14 +14,19 @@
         position: absolute;
         left: 24px;
         top: 24px;
-        height: 96px;
+        height: 112px;
         writing-mode: vertical-rl;
         text-orientation: upright;
         font: 32px/1 Short, Ahem;
         text-emphasis: "x" red;
     }
+    .tall { left: 96px; line-height: 2; }
+    .tallest { left: 200px; line-height: 3; }
+    .shadow { text-shadow: 64px 13px blue; }
 </style>
 <div>a</div>
+<div class="tall">aaa</div>
+<div class="tallest shadow">aaa</div>
 <script>
     (async () => {
         try {
