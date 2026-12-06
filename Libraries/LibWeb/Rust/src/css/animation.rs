@@ -5501,7 +5501,11 @@ fn convert_transform_pair_to_common_primitive(
             [x, y] => Some(vec![x.clone_retained(), y.clone_retained()]),
             _ => None,
         };
-        return Some((from_function, skew_arguments(from_arguments)?, skew_arguments(to_arguments)?));
+        return Some((
+            from_function,
+            skew_arguments(from_arguments)?,
+            skew_arguments(to_arguments)?,
+        ));
     }
     // Registered values expose the interpolated function directly, not a resolved transform matrix.
     if preserve_matching_functions
