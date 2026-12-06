@@ -1,0 +1,13 @@
+<!DOCTYPE html>
+<link rel="match" href="../../expected/css/multicol-transformed-flow-root-overflow-ref.html">
+<style>
+    .columns { columns: 2; column-gap: 0; column-fill: auto; width: 200px; height: 100px; }
+    .root { display: flow-root; transform: translateX(0); height: 20px; }
+    .tall { height: 75px; background: green; }
+    .short { height: 50px; background: green; }
+    .next { position: relative; z-index: 1; height: 10px; background: blue; }
+</style>
+<div class="columns">
+    <div class="root"><div class="tall"></div><div class="short"></div></div>
+    <div class="next"></div>
+</div>

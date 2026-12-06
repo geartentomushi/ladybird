@@ -251,6 +251,13 @@ struct FragmentainerRunParts {
     root_payload: fragment_tree::PendingPayload,
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum FragmentedChild {
+    Flex,
+    FlowRoot { may_detach_overflow: bool },
+    FlowRootOverflow,
+}
+
 pub(super) fn layout_fragmented_child(
     run: &FormattingContextRun,
     child: Node,
@@ -258,7 +265,7 @@ pub(super) fn layout_fragmented_child(
     cells: used_values::RootInputCells,
     fragmentainer: &fragmentation::FragmentainerSpace,
     percentage_block_insets_have_definite_basis: bool,
-    fragment_block_root: bool,
+    kind: FragmentedChild,
 ) -> (ChildLayout, fragmentation::FragmentainerOutcome) {
     let facts = NodeFacts::new(&run.pass, child);
     let plan = child_run_plan(
@@ -300,7 +307,7 @@ pub(super) fn layout_fragmented_child(
         }
     }
     let mut breaks = fragment_tree::BreakFacts::default();
-    if fragment_block_root {
+    if !matches!(kind, FragmentedChild::Flex) {
         let consumed = fragmentainer
             .incoming
             .as_ref()
@@ -331,7 +338,16 @@ pub(super) fn layout_fragmented_child(
             cells.padding_top = CssPixels::default();
             cells.border_top = CssPixels::default();
         }
-        if let Some(capacity) = fragmentainer.block_size
+        if matches!(kind, FragmentedChild::FlowRootOverflow) {
+            cells.set_content_block_size(CssPixels::default());
+            cells.margin_top = CssPixels::default();
+            cells.padding_bottom = CssPixels::default();
+            cells.border_bottom = CssPixels::default();
+            cells.margin_bottom = CssPixels::default();
+            if let Some(token) = &mut outcome.outgoing {
+                std::rc::Rc::make_mut(token).consumed_block_size = consumed;
+            }
+        } else if let Some(capacity) = fragmentainer.block_size
             && (outcome.outgoing.is_some() || cells.content_block_size > capacity && !outcome.overflows)
         {
             let token = outcome.outgoing.get_or_insert_with(|| {
@@ -342,14 +358,23 @@ pub(super) fn layout_fragmented_child(
                     deferred_floats: Vec::new(),
                 })
             });
-            cells.set_content_block_size(if cells.has_definite_block_size() {
-                cells.content_block_size.min(capacity)
-            } else {
-                capacity
-            });
-            cells.padding_bottom = CssPixels::default();
-            cells.border_bottom = CssPixels::default();
-            cells.margin_bottom = CssPixels::default();
+            outcome.flow_root_box_ended = matches!(
+                kind,
+                FragmentedChild::FlowRoot {
+                    may_detach_overflow: true
+                }
+            ) && cells.has_definite_block_size()
+                && cells.content_block_size + cells.border_box_bottom(false) <= capacity;
+            if !outcome.flow_root_box_ended {
+                cells.set_content_block_size(if cells.has_definite_block_size() {
+                    cells.content_block_size.min(capacity)
+                } else {
+                    capacity
+                });
+                cells.padding_bottom = CssPixels::default();
+                cells.border_bottom = CssPixels::default();
+                cells.margin_bottom = CssPixels::default();
+            }
             std::rc::Rc::make_mut(token).consumed_block_size = consumed + cells.content_block_size;
         }
         breaks = fragment_tree::BreakFacts {

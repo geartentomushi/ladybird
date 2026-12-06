@@ -315,6 +315,17 @@ pub(crate) struct FragmentainerOutcome {
     /// The furthest block end of the unbreakable lines of a line root inside the box being laid out, which counts toward
     /// `content_block_end` only once that box stays in the fragmentainer.
     pub(crate) pending_nested_lines_block_end: Option<CssPixels>,
+    pub(super) flow_root_box_ended: bool,
+    pub(super) flow_root_overflow: Vec<FlowRootOverflow>,
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct FlowRootOverflow {
+    pub(super) token: Rc<BlockBreakToken>,
+    pub(super) input: super::geometry::LayoutInput,
+    pub(super) cells: used_values::RootInputCells,
+    pub(super) inline_offset: CssPixels,
+    pub(super) percentage_basis_is_definite: bool,
 }
 
 /// The space a fragmentainer run lays out in: the fragmentainer's size, the break the run continues from, how it
@@ -330,6 +341,7 @@ pub(crate) struct FragmentainerSpace {
     pub(crate) early_break_before: Option<Node>,
     pub(crate) allows_early_break_requests: bool,
     pub(crate) column_abspos: Option<RefCell<ColumnAbspos>>,
+    pub(super) flow_root_overflow: Vec<FlowRootOverflow>,
 }
 
 #[derive(Default)]
@@ -359,6 +371,7 @@ impl FragmentainerSpace {
             early_break_before: None,
             allows_early_break_requests: false,
             column_abspos: self.column_abspos.is_some().then(Default::default),
+            flow_root_overflow: Vec::new(),
         }
     }
 

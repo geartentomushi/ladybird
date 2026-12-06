@@ -650,6 +650,7 @@ impl<'pass> AbsposEngine<'pass> {
                     early_break_before,
                     allows_early_break_requests: attempts < 16,
                     column_abspos: None,
+                    flow_root_overflow: Vec::new(),
                 };
                 let fragment = formatting_context::run_fragmentainer(
                     run,
