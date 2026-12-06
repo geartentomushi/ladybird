@@ -313,24 +313,11 @@ pub(super) fn layout_fragmented_child(
             .as_ref()
             .map_or(CssPixels::default(), |token| token.consumed_block_size);
         let cells = &mut layout.cells;
-        if consumed > CssPixels::default() {
-            let input = &request.key.input;
+        if consumed > CssPixels::default() && !matches!(kind, FragmentedChild::FlowRootOverflow) {
             let total_block_size = if cells.has_definite_block_size() {
                 cells.content_block_size
             } else {
-                let sizing = run.sizing();
-                let constraints = input.containing_block_constraints;
-                let resolution_space =
-                    sizing.available_space_for_block_size_resolution(child, input.available_space, constraints);
-                sizing
-                    .used_block_size_if_treated_as_auto(
-                        sizing_context::SizedBox::new(child, cells),
-                        resolution_space,
-                        constraints,
-                        Some(consumed + layout.outcome.automatic_content_block_size),
-                        || unreachable!("a completed block-level run supplies its automatic content block size"),
-                    )
-                    .map_or(cells.content_block_size + consumed, |size| size.content_block_size)
+                measure_column_containing_block(run, child, request.key.input.clone()).content_block_size
             };
             cells.set_content_block_size((total_block_size - consumed).max(CssPixels::default()));
         }

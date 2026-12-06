@@ -1,0 +1,12 @@
+<!DOCTYPE html>
+<link rel="match" href="../../expected/css/multicol-transformed-flow-root-calc-size-ref.html">
+<style>
+    .columns { columns: 2; column-gap: 0; column-fill: auto; width: 200px; height: 100px; }
+    .root { display: flow-root; transform: translateX(0); height: calc-size(auto, size * 3); }
+    .contents { height: 50px; background: green; }
+    .next { height: 10px; background: blue; }
+</style>
+<div class="columns">
+    <div class="root"><div class="contents"></div></div>
+    <div class="next"></div>
+</div>
