@@ -25,12 +25,16 @@
             println(`Fetch rejected: ${error.name}`);
         }
 
-        const earlyHintsURL = httpTestServer().getStaticURL("Text/input/Fetch/resources/early-hints-incomplete-final-headers.py");
+        const earlyHintsURL = new URL(httpTestServer().getStaticURL("Text/input/Fetch/resources/early-hints-incomplete-final-headers.py"));
+        earlyHintsURL.searchParams.set("token", crypto.randomUUID());
         try {
             const response = await fetch(earlyHintsURL);
             println(`Fetch after Early Hints unexpectedly resolved: ${response.status}`);
         } catch (error) {
             println(`Fetch after Early Hints rejected: ${error.name}`);
         }
+        earlyHintsURL.searchParams.set("check", "");
+        const check = await fetch(earlyHintsURL);
+        println(await check.text());
     });
 </script>
