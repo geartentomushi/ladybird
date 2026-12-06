@@ -945,7 +945,7 @@ Status tags:
 
 ## Loading, Compatibility & Web APIs
 
-### PR #TBD — Expose mutable `ViewTransition.types` (`ViewTransitionTypeSet`) *(Active)*
+### [PR #250](https://github.com/geartentomushi/ladybird/pull/250) — Expose mutable `ViewTransition.types` (`ViewTransitionTypeSet`) *(Active)*
 - **Issue**: Scripts using View Transitions Level 2 could not read or mutate `transition.types` because `ViewTransitionTypeSet` and `ViewTransition.types` were missing, and calling `document.startViewTransition()` on an idle or detached document could hang without settling.
 - **Why it existed**: `ViewTransition` did not expose a `types` `setlike<DOMString>` object, and `Document::start_view_transition()` neither requested a rendering update for pending transition operations nor skipped transitions on non-fully-active documents.
 - **Fix**: Added the `ViewTransitionTypeSet` WebIDL `setlike<DOMString>` interface with per-wrapper-world cached `JS::Set` synchronization, exposed `[SameObject] readonly attribute ViewTransitionTypeSet types` on `ViewTransition`, and made `Document::start_view_transition()` skip non-fully-active documents and schedule a rendering update for active transitions.
