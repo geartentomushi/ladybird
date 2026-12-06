@@ -1556,8 +1556,7 @@ impl<'builder, 'context> LineBuilder<'builder, 'context> {
             let style = self.style(style_source);
             let auto_under = self.facts(node).is_text_node()
                 && super::text_emphasis::uses_auto_position(*style)
-                && self.context().pass.arena().text_line_break_language(node)
-                    == super::text_chunker::LineBreakLanguage::Chinese;
+                && self.context().pass.arena().text_emphasis_auto_under(node);
             self.line_mut(line_index).fragments[fragment_index].text_emphasis_auto_under = auto_under;
             let (fragment_baseline, emphasis_above) = if is_ellipsis
                 || self.facts(node).is_text_node()

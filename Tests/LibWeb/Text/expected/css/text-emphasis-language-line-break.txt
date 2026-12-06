@@ -1,0 +1,2 @@
+yue wraps like en: true
+cmn-CN wraps like en: true

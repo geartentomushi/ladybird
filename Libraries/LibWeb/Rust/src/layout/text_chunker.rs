@@ -32,65 +32,83 @@ pub(crate) enum LineBreakLanguage {
 
 impl LineBreakLanguage {
     pub(crate) fn from_tag(tag: &[u16]) -> Self {
-        let is_alpha = |subtag: &[u16]| {
-            subtag
+        let (primary, script) = language_and_script(tag);
+        if let Some(script) = script {
+            if is_chinese_script(script) {
+                Self::Chinese
+            } else if [b"jpan", b"hrkt", b"hira", b"kana"]
                 .iter()
-                .all(|&unit| u8::try_from(unit).is_ok_and(|unit| unit.is_ascii_alphabetic()))
-        };
-        let matches = |subtag: &[u16], expected: &[u8]| {
-            subtag.len() == expected.len()
-                && subtag
-                    .iter()
-                    .zip(expected)
-                    .all(|(&unit, &expected)| (unit | 0x20) == u16::from(expected))
-        };
-        let mut subtags = tag.split(|&unit| unit == u16::from(b'-'));
-        let primary = subtags.next().unwrap_or_default();
-        if !(2..=8).contains(&primary.len()) || !is_alpha(primary) {
-            return Self::Other;
-        }
-        let mut candidate = subtags.next();
-        // BCP47 permits up to three extlang subtags, only after a two- or three-letter primary language.
-        if primary.len() <= 3 {
-            for _ in 0..3 {
-                if !candidate.is_some_and(|subtag| subtag.len() == 3 && is_alpha(subtag)) {
-                    break;
-                }
-                candidate = subtags.next();
-            }
-        }
-        // https://drafts.csswg.org/css-text-4/#script-tagging
-        // Only this position can name a script. Region, variant, extension and private-use subtags cannot override it.
-        if let Some(script) = candidate.filter(|subtag| subtag.len() == 4 && is_alpha(subtag)) {
-            if [b"hant", b"hans", b"hani", b"hanb", b"bopo"]
-                .iter()
-                .any(|name| matches(script, *name))
+                .any(|name| tag_matches(script, *name))
             {
-                return Self::Chinese;
+                Self::Japanese
+            } else {
+                Self::Other
             }
-            if [b"jpan", b"hrkt", b"hira", b"kana"]
-                .iter()
-                .any(|name| matches(script, *name))
-            {
-                return Self::Japanese;
-            }
-            return Self::Other;
-        }
-        if matches(primary, b"ja") {
+        } else if tag_matches(primary, b"ja") {
             Self::Japanese
-        } else if matches(primary, b"zh")
-            || [
-                b"cdo", b"cjy", b"cmn", b"cnp", b"cpx", b"csp", b"czh", b"czo", b"gan", b"hak", b"hsn", b"luh", b"mnp",
-                b"nan", b"sjc", b"wuu", b"yue",
-            ]
-            .iter()
-            .any(|language| matches(primary, *language))
-        {
+        } else if tag_matches(primary, b"zh") {
             Self::Chinese
         } else {
             Self::Other
         }
     }
+}
+
+pub(crate) fn emphasis_auto_under(tag: &[u16]) -> bool {
+    let (primary, script) = language_and_script(tag);
+    if let Some(script) = script {
+        return is_chinese_script(script);
+    }
+    tag_matches(primary, b"zh")
+        || [
+            b"cdo", b"cjy", b"cmn", b"cnp", b"cpx", b"csp", b"czh", b"czo", b"gan", b"hak", b"hsn", b"luh", b"mnp",
+            b"nan", b"sjc", b"wuu", b"yue",
+        ]
+        .iter()
+        .any(|language| tag_matches(primary, *language))
+}
+
+fn tag_matches(subtag: &[u16], expected: &[u8]) -> bool {
+    subtag.len() == expected.len()
+        && subtag
+            .iter()
+            .zip(expected)
+            .all(|(&unit, &expected)| (unit | 0x20) == u16::from(expected))
+}
+
+fn is_chinese_script(script: &[u16]) -> bool {
+    [b"hant", b"hans", b"hani", b"hanb", b"bopo"]
+        .iter()
+        .any(|name| tag_matches(script, *name))
+}
+
+fn language_and_script(tag: &[u16]) -> (&[u16], Option<&[u16]>) {
+    let is_alpha = |subtag: &[u16]| {
+        subtag
+            .iter()
+            .all(|&unit| u8::try_from(unit).is_ok_and(|unit| unit.is_ascii_alphabetic()))
+    };
+    let mut subtags = tag.split(|&unit| unit == u16::from(b'-'));
+    let primary = subtags.next().unwrap_or_default();
+    if !(2..=8).contains(&primary.len()) || !is_alpha(primary) {
+        return (&[], None);
+    }
+    let mut candidate = subtags.next();
+    // BCP47 permits up to three extlang subtags, only after a two- or three-letter primary language.
+    if primary.len() <= 3 {
+        for _ in 0..3 {
+            if !candidate.is_some_and(|subtag| subtag.len() == 3 && is_alpha(subtag)) {
+                break;
+            }
+            candidate = subtags.next();
+        }
+    }
+    // https://drafts.csswg.org/css-text-4/#script-tagging
+    // Only this position can name a script. Region, variant, extension and private-use subtags cannot override it.
+    (
+        primary,
+        candidate.filter(|subtag| subtag.len() == 4 && is_alpha(subtag)),
+    )
 }
 
 #[cfg(test)]
@@ -122,13 +140,22 @@ mod language_tests {
             ("zh-cmn-Jpan", Japanese),
             ("ja-abc-def-ghi-Hans", Chinese),
             ("yue-Hant", Chinese),
-            ("yue", Chinese),
-            ("CMN-CN", Chinese),
-            ("nan-TW", Chinese),
+            ("yue", Other),
+            ("CMN-CN", Other),
+            ("nan-TW", Other),
             ("yue-Latn", Other),
         ] {
             let units: Vec<_> = tag.encode_utf16().collect();
             assert!(LineBreakLanguage::from_tag(&units) == expected, "{tag}");
+        }
+    }
+
+    #[test]
+    fn emphasis_auto_includes_chinese_macrolanguage_members_without_changing_wrapping() {
+        for (tag, expected) in [("yue", true), ("CMN-CN", true), ("nan-TW", true), ("yue-Latn", false)] {
+            let units: Vec<_> = tag.encode_utf16().collect();
+            assert!(LineBreakLanguage::from_tag(&units) == Other, "{tag}");
+            assert_eq!(super::emphasis_auto_under(&units), expected, "{tag}");
         }
     }
 
