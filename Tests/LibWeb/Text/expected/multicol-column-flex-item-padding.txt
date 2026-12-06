@@ -27,3 +27,9 @@ following-sibling
 50,0 50x90
 50,95 50x5
 computed height: 195px, offset height: 100
+following-sibling-in-third-column
+0,0 50x100 | 50,0 50x100 | 100,0 50x50
+0,0 50x90
+50,0 50x100 | 100,0 50x60
+100,50 50x5
+computed height: 250px, offset height: 100
