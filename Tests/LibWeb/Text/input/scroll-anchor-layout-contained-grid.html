@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<style>
+    #outer { width: 300px; height: 160px; overflow: auto; }
+    #grid { height: 20px; display: grid; grid-template-rows: 300px; contain: layout; }
+    #spacer { height: 120px; overflow-anchor: none; }
+    #tail { height: 600px; overflow-anchor: none; }
+</style>
+<script src="include.js"></script>
+<div id="outer">
+    <div id="grid"></div>
+    <div id="spacer"></div>
+    <div id="anchor">Keep this line in view</div>
+    <div id="tail"></div>
+</div>
+<script>
+    test(() => {
+        outer.scrollTop = 100;
+        const before = anchor.getBoundingClientRect().top;
+        spacer.style.height = "180px";
+        println(`Outer offset: ${outer.scrollTop}`);
+        println(`Anchor movement: ${anchor.getBoundingClientRect().top - before}`);
+    });
+</script>

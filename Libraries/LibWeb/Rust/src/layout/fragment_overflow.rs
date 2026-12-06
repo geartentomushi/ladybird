@@ -367,8 +367,9 @@ pub(crate) fn scrollable_overflow_of<'link>(
 
     // https://drafts.csswg.org/css-grid-2/#overflow
     // The grid is also included in a grid container's scrollable overflow region.
-    // INTEROP: For grids that can propagate their overflow, only include the tracks in scroll containers.
-    if include_in_flow_content_bounds && let Some(tracks) = fragment.grid().and_then(|grid| grid.used_tracks.as_ref()) {
+    // INTEROP: Blink only does this when the grid container is a scroll container, so the grid does not reach the
+    //          scrollable overflow of its ancestors.
+    if box_is_scroll_container && let Some(tracks) = fragment.grid().and_then(|grid| grid.used_tracks.as_ref()) {
         let grid_area = tracks.grid_area.translated_by(own.content_box.location());
         // NB: A grid with tracks in one axis only, e.g. columns but no rows, still reaches the overflow in that axis.
         if grid_area.width > CssPixels::default() {
