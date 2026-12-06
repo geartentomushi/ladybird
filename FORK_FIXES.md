@@ -174,7 +174,7 @@ Status tags:
 - **Why it existed**: The default stylesheet used physical `padding: 1px 3px`, which left 3px of padding on the left and right edges (the block axis) in vertical writing modes instead of 1px.
 - **Fix**: Switched the default text-input rule to logical `padding-block: 1px; padding-inline: 3px;` so block-axis padding stays 1px in every writing mode.
 
-### Report SVG text character rotation *(Active; PR pending)*
+### [PR #221](https://github.com/geartentomushi/ladybird/pull/221) — Report SVG text character rotation *(Active)*
 - **Issue**: Scripts could not call `getRotationOfChar()` on SVG text.
 - **Why it existed**: SVG text layout did not publish rotation with the character cells used by the DOM text APIs.
 - **Fix**: Return each character's rotation in degrees, accounting for writing mode, text orientation, the `rotate` list, and the direction of a text path.
