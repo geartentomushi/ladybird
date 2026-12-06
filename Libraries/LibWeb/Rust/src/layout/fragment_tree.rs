@@ -112,12 +112,19 @@ pub(crate) struct LineClampFacts {
 /// layout that produced it.
 #[derive(Clone)]
 pub(crate) enum FcPayload {
+    WithScrollbars(Box<ScrollbarPayload>),
     Table(std::sync::Arc<table_formatting_context::OwnedCollapsedTableBorders>),
     Grid(GridPayload),
     Flex(std::sync::Arc<formatting_context::FlexLayoutData>),
     Multicol(std::sync::Arc<fragmentation::MulticolLayoutData>),
     Math(std::sync::Arc<math_formatting_context::MathPaintData>),
     Svg(std::sync::Arc<SvgPayload>),
+}
+
+#[derive(Clone)]
+pub(crate) struct ScrollbarPayload {
+    gutters: geometry::Sides,
+    layout: Option<std::sync::Arc<FcPayload>>,
 }
 
 #[derive(Clone, Default)]
@@ -233,6 +240,7 @@ impl PartialEq for FcPayload {
     fn eq(&self, other: &Self) -> bool {
         use std::sync::Arc;
         match (self, other) {
+            (Self::WithScrollbars(left), Self::WithScrollbars(right)) => left.matches(right, Self::eq),
             (Self::Table(left), Self::Table(right)) => Arc::ptr_eq(left, right),
             (Self::Grid(left), Self::Grid(right)) => {
                 same_allocation(left.layout_data.as_ref(), right.layout_data.as_ref())
@@ -262,6 +270,7 @@ impl FcPayload {
     /// Whether the payloads hold equal values, as two layouts of one box do.
     pub(crate) fn same_value(&self, other: &Self) -> bool {
         match (self, other) {
+            (Self::WithScrollbars(left), Self::WithScrollbars(right)) => left.matches(right, Self::same_value),
             (Self::Table(left), Self::Table(right)) => left == right,
             (Self::Grid(left), Self::Grid(right)) => {
                 left.layout_data == right.layout_data && left.used_tracks == right.used_tracks
@@ -294,8 +303,26 @@ impl FcPayload {
                     && svg.text_character_cells.is_none()
                     && svg.text_own_character_cells.is_none()
             }
-            Self::Table(_) | Self::Flex(_) | Self::Multicol(_) | Self::Math(_) => false,
+            Self::Table(_) | Self::Flex(_) | Self::Multicol(_) | Self::Math(_) | Self::WithScrollbars(_) => false,
         }
+    }
+}
+
+impl ScrollbarPayload {
+    fn matches(&self, other: &Self, same_payload: fn(&FcPayload, &FcPayload) -> bool) -> bool {
+        self.gutters == other.gutters && payloads_match(self.layout.as_deref(), other.layout.as_deref(), same_payload)
+    }
+}
+
+fn payloads_match(
+    left: Option<&FcPayload>,
+    right: Option<&FcPayload>,
+    same: fn(&FcPayload, &FcPayload) -> bool,
+) -> bool {
+    match (left, right) {
+        (None, None) => true,
+        (Some(left), Some(right)) => same(left, right),
+        _ => false,
     }
 }
 
@@ -309,7 +336,7 @@ pub(crate) struct PendingPayload {
 impl PendingPayload {
     fn of_fragment(fragment: &Fragment) -> Self {
         Self {
-            payload: fragment.payload.clone(),
+            payload: fragment.layout_payload().cloned(),
             line_clamp: fragment.line_clamp,
         }
     }
@@ -371,7 +398,7 @@ pub(crate) struct Fragment {
     pub(crate) node: crate::layout::node_data::NodeSlotId,
     pub(crate) sides: BoxSides,
     pub(crate) line_data: Option<std::sync::Arc<inline_content::InlineContent>>,
-    pub(crate) payload: Option<std::sync::Arc<FcPayload>>,
+    payload: Option<std::sync::Arc<FcPayload>>,
     pub(crate) line_clamp: LineClampFacts,
     pub(crate) breaks: BreakFacts,
     pub(crate) scrollable_overflow: fragment_overflow::FragmentScrollableOverflow,
@@ -715,45 +742,86 @@ fn same_allocation<T>(left: Option<&std::sync::Arc<T>>, right: Option<&std::sync
 }
 
 impl Fragment {
+    pub(super) fn payload_heap_bytes(&self, sizer: &mut crate::heap_size::HeapSizer) -> usize {
+        let Some(payload) = &self.payload else {
+            return 0;
+        };
+        let mut bytes = sizer.arc_shallow(payload);
+        if bytes != 0
+            && let FcPayload::WithScrollbars(scrollbars) = payload.as_ref()
+        {
+            bytes += size_of_val(scrollbars.as_ref());
+            if let Some(layout) = &scrollbars.layout {
+                bytes += sizer.arc_shallow(layout);
+            }
+        }
+        bytes
+    }
+
+    fn layout_payload(&self) -> Option<&std::sync::Arc<FcPayload>> {
+        match self.payload.as_deref() {
+            Some(FcPayload::WithScrollbars(payload)) => payload.layout.as_ref(),
+            _ => self.payload.as_ref(),
+        }
+    }
+
+    pub(crate) fn scrollbar_gutters(&self) -> geometry::Sides {
+        match self.payload.as_deref() {
+            Some(FcPayload::WithScrollbars(payload)) => payload.gutters,
+            _ => geometry::Sides::default(),
+        }
+    }
+
+    pub(crate) fn padding_without_gutters(&self) -> geometry::Sides {
+        let padding = self.sides.padding;
+        let gutters = self.scrollbar_gutters();
+        geometry::Sides {
+            top: padding.top - gutters.top,
+            right: padding.right - gutters.right,
+            bottom: padding.bottom - gutters.bottom,
+            left: padding.left - gutters.left,
+        }
+    }
+
     pub(crate) fn collapsed_table_borders(
         &self,
     ) -> Option<&std::sync::Arc<table_formatting_context::OwnedCollapsedTableBorders>> {
-        match self.payload.as_deref()? {
+        match self.layout_payload()?.as_ref() {
             FcPayload::Table(borders) => Some(borders),
             _ => None,
         }
     }
 
     pub(crate) fn grid(&self) -> Option<&GridPayload> {
-        match self.payload.as_deref()? {
+        match self.layout_payload()?.as_ref() {
             FcPayload::Grid(grid) => Some(grid),
             _ => None,
         }
     }
 
     pub(crate) fn flex_layout_data(&self) -> Option<&std::sync::Arc<formatting_context::FlexLayoutData>> {
-        match self.payload.as_deref()? {
+        match self.layout_payload()?.as_ref() {
             FcPayload::Flex(data) => Some(data),
             _ => None,
         }
     }
 
     pub(crate) fn multicol_layout_data(&self) -> Option<&std::sync::Arc<fragmentation::MulticolLayoutData>> {
-        match self.payload.as_deref()? {
+        match self.layout_payload()?.as_ref() {
             FcPayload::Multicol(data) => Some(data),
             _ => None,
         }
     }
 
     pub(crate) fn math_paint_data(&self) -> Option<&std::sync::Arc<math_formatting_context::MathPaintData>> {
-        match self.payload.as_deref()? {
+        match self.layout_payload()?.as_ref() {
             FcPayload::Math(data) => Some(data),
             _ => None,
         }
     }
 
     pub(crate) fn svg(&self) -> Option<&SvgPayload> {
-        match self.payload.as_deref()? {
+        match self.layout_payload()?.as_ref() {
             FcPayload::Svg(svg) => Some(svg.as_ref()),
             _ => None,
         }
@@ -831,11 +899,7 @@ impl Fragment {
 
     fn has_payloads_matching(&self, previous: &Fragment, same_payload: fn(&FcPayload, &FcPayload) -> bool) -> bool {
         self.line_clamp == previous.line_clamp
-            && match (self.payload.as_deref(), previous.payload.as_deref()) {
-                (None, None) => true,
-                (Some(payload), Some(previous_payload)) => same_payload(payload, previous_payload),
-                _ => false,
-            }
+            && payloads_match(self.payload.as_deref(), previous.payload.as_deref(), same_payload)
     }
 
     fn has_same_box_properties_comparing_payloads(
@@ -1375,9 +1439,20 @@ pub(crate) struct FragmentGeometry {
 
 impl FragmentGeometry {
     /// Whether `fragment` shows the box as these cells, which `frame` holds, and lines do.
-    pub(crate) fn shows_box_of_fragment(&self, fragment: &Fragment, frame: geometry::Frame) -> bool {
-        fragment.sides == self.cells.box_sides().in_frame(frame, geometry::Frame::PHYSICAL)
+    pub(crate) fn shows_box_of_fragment(&self, fragment: &Fragment, pass: &LayoutPass<'_>) -> bool {
+        fragment.sides == self.cells.box_sides().in_frame(pass.frame, geometry::Frame::PHYSICAL)
+            && fragment.scrollbar_gutters() == Self::scrollbar_gutters(pass, fragment.node)
             && same_allocation(self.line_data.as_ref(), fragment.line_data.as_ref())
+    }
+
+    fn scrollbar_gutters(pass: &LayoutPass<'_>, node: NodeSlotId) -> geometry::Sides {
+        if pass.arena().classic_scrollbar_thickness != CssPixels::default() {
+            let (row, style) = pass.row_and_style(node);
+            if let Some(style) = style {
+                return style_values::classic_scrollbar_gutters(pass.arena(), node, style, row);
+            }
+        }
+        geometry::Sides::default()
     }
 }
 
@@ -1498,9 +1573,22 @@ fn snapshot_fragment(
     payload: PendingPayload,
     awaits_containing_block_size: bool,
 ) -> std::sync::Arc<Fragment> {
-    let FragmentGeometry { cells, line_data } = geometry;
+    let sides = geometry
+        .cells
+        .box_sides()
+        .in_frame(pass.frame, geometry::Frame::PHYSICAL);
+    let FragmentGeometry { line_data, .. } = geometry;
     let PendingPayload { payload, line_clamp } = payload;
-    let sides = cells.box_sides().in_frame(pass.frame, geometry::Frame::PHYSICAL);
+    let mut payload = payload.filter(|payload| !payload.holds_nothing());
+    let gutters = FragmentGeometry::scrollbar_gutters(pass, node);
+    if gutters != geometry::Sides::default() {
+        payload = Some(std::sync::Arc::new(FcPayload::WithScrollbars(Box::new(
+            ScrollbarPayload {
+                gutters,
+                layout: payload,
+            },
+        ))));
+    }
     let mut children = place_links_awaiting_size_of(pass, node, sides.content_size, children);
     if line_clamp.has_line_clamp_point && !breaks.continues_in_next {
         line_clamp_edge::clip_floats_at_block_end_content_edge(
@@ -1523,7 +1611,7 @@ fn snapshot_fragment(
         node,
         sides,
         line_data,
-        payload: payload.filter(|payload| !payload.holds_nothing()),
+        payload,
         line_clamp,
         breaks,
         scrollable_overflow: Default::default(),
@@ -1630,7 +1718,7 @@ fn fragment_of_placed_box(
     };
     let shows_box_as_placed = children.is_empty()
         && contents_shift == FfiCssPixelPoint::default()
-        && geometry.shows_box_of_fragment(&arrived, pass.frame)
+        && geometry.shows_box_of_fragment(&arrived, pass)
         && arrived.breaks == breaks;
     if shows_box_as_placed {
         return arrived;

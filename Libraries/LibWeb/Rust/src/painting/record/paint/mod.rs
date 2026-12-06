@@ -60,6 +60,7 @@ pub(crate) fn paint_phase_mask<O: Observer>(
     if !facts.empty_cells_property_applies {
         if facts.has_backdrop_filter
             || facts.has_box_shadow
+            || paintable_geometry::committed_scrollbar_gutters(recorder.source, paintable) != Default::default()
             || background_resolution::has_background_to_paint(
                 recorder.source,
                 paintable,
@@ -242,6 +243,7 @@ pub(crate) fn paint_base_with<O: Observer>(
             paint_background_of_fragments(recorder, paintable, &facts, fragment_count);
         } else {
             paint_background(recorder, paintable);
+            overlay::paint_classic_scrollbar_tracks(recorder, paintable);
             if facts.has_box_shadow {
                 let border_box_rect =
                     crate::painting::paintable_geometry::absolute_border_box_rect(recorder.source, paintable);

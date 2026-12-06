@@ -17,7 +17,7 @@ use super::node_facts;
 use super::partial_relayout::FfiPartialRelayoutHostFacts;
 use super::tree_builder::{FfiGeneratedImage, FfiPseudoElement, TreeBuildAnswer, TreeBuildJob};
 use super::tree_mutation::{HostWorkDue, OwedHostWork};
-use super::{ArenaHandle, LayoutNodeArena};
+use super::{ArenaHandle, CssPixels, LayoutNodeArena};
 use crate::abort_on_panic;
 use crate::css::css_pixels::CssPixelPoint;
 use crate::css::style::tree::StyleNodeID;
@@ -134,6 +134,8 @@ pub struct FfiLayoutUpdateDocumentFacts {
     pub suppresses_viewport_scrolling: bool,
     pub viewport_inline_size_raw: i32,
     pub viewport_block_size_raw: i32,
+    pub classic_scrollbar_thickness: crate::layout::CssPixels,
+    pub classic_scrollbar_min_track_length: crate::layout::CssPixels,
     /// The document's style node, which a layout tree build walks from.
     pub document_style_node: u32,
     /// The text-editable focused element, when it can be a priority candidate for scroll anchoring.
@@ -813,6 +815,8 @@ impl LayoutRoundJob {
     fn run_with(mut self, state: &mut ArenaHandle, work: &OwedHostWork) -> LayoutRoundAnswer {
         let facts = self.facts;
         state.arena_mut().suppresses_viewport_scrolling = facts.suppresses_viewport_scrolling;
+        state.arena_mut().classic_scrollbar_thickness = facts.classic_scrollbar_thickness;
+        state.arena_mut().classic_scrollbar_min_track_length = facts.classic_scrollbar_min_track_length;
         if self.build.is_none()
             && state.arena().layout_tree_update_marks_need_build()
             && let Some(document) = state.arena().document_style_node()
@@ -854,6 +858,8 @@ impl LayoutRoundJob {
         };
         let arena = state.arena();
         if self.layout == RoundLayout::PartialIfPlanned
+            // An auto scrollbar can change the intrinsic size contributions of boxes outside the boundary.
+            && facts.classic_scrollbar_thickness == CssPixels::default()
             && arena.partial_relayout_may_be_attempted(
                 arena.layout_root(),
                 arena.partial_relayout_boundary_roots.roots(),
@@ -1399,6 +1405,8 @@ mod tests {
             suppresses_viewport_scrolling: false,
             viewport_inline_size_raw: 0,
             viewport_block_size_raw: 0,
+            classic_scrollbar_thickness: crate::layout::CssPixels::default(),
+            classic_scrollbar_min_track_length: crate::layout::CssPixels::default(),
             document_style_node: 0,
             focused_editable_style_node: 0,
             has_stale_list_item_counters: false,

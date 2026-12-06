@@ -2346,9 +2346,22 @@ CSSPixelRect Element::bounding_client_rect_assuming_layout_clean(Layout::BegunRe
     return Painting::bounding_client_rect(*layout_node, viewport_mapping);
 }
 
+static CSSPixelPoint classic_scrollbar_start_offsets(Element const& element, UpdateLayoutReason reason)
+{
+    auto& document = const_cast<Document&>(element.document());
+    if (!Layout::classic_scrollbars_enabled(document))
+        return {};
+    Layout::ForcedReadScope read { document };
+    document.update_layout_if_needed_for_node(element, reason);
+    auto const* node = element.layout_node(read);
+    if (!node || !Painting::has_committed_box(*node))
+        return {};
+    return Painting::classic_scrollbar_start_offsets(*node);
+}
+
+// https://drafts.csswg.org/cssom-view/#dom-element-clienttop
 int Element::client_top() const
 {
-    // NOTE: We only need style information here, not layout metrics.
     const_cast<Document&>(document()).update_style_for_element(AbstractElement { const_cast<Element&>(*this) }, Document::StyleUpdateMode::OnlyIfNeeded);
 
     // 1. If the element has no associated CSS layout box or if the CSS layout box is inline, return zero.
@@ -2366,15 +2379,14 @@ int Element::client_top() const
     //    ignoring any transforms that apply to the element and its ancestors.
     // NB: Only the side's style and width are read, so its color resolves against nothing.
     auto const border_top = style_group<CSS::ComputedValues::BorderValues>()->border_top_value(Color::Transparent);
-    if (border_top.line_style == CSS::LineStyle::None || border_top.line_style == CSS::LineStyle::Hidden)
-        return 0;
-    return CSS::unscaled(border_top.width, CSS::effective_zoom(*this)).to_int();
+    auto width = border_top.line_style == CSS::LineStyle::None || border_top.line_style == CSS::LineStyle::Hidden ? CSSPixels {} : border_top.width;
+    auto scrollbar = classic_scrollbar_start_offsets(*this, UpdateLayoutReason::ElementClientHeight).y();
+    return CSS::unscaled(width + scrollbar, CSS::effective_zoom(*this)).to_int();
 }
 
 // https://drafts.csswg.org/cssom-view/#dom-element-clientleft
 int Element::client_left() const
 {
-    // NOTE: We only need style information here, not layout metrics.
     const_cast<Document&>(document()).update_style_for_element(AbstractElement { const_cast<Element&>(*this) }, Document::StyleUpdateMode::OnlyIfNeeded);
 
     // 1. If the element has no associated CSS layout box or if the CSS layout box is inline, return zero.
@@ -2392,9 +2404,9 @@ int Element::client_left() const
     //    ignoring any transforms that apply to the element and its ancestors.
     // NB: Only the side's style and width are read, so its color resolves against nothing.
     auto const border_left = style_group<CSS::ComputedValues::BorderValues>()->border_left_value(Color::Transparent);
-    if (border_left.line_style == CSS::LineStyle::None || border_left.line_style == CSS::LineStyle::Hidden)
-        return 0;
-    return CSS::unscaled(border_left.width, CSS::effective_zoom(*this)).to_int();
+    auto width = border_left.line_style == CSS::LineStyle::None || border_left.line_style == CSS::LineStyle::Hidden ? CSSPixels {} : border_left.width;
+    auto scrollbar = classic_scrollbar_start_offsets(*this, UpdateLayoutReason::ElementClientWidth).x();
+    return CSS::unscaled(width + scrollbar, CSS::effective_zoom(*this)).to_int();
 }
 
 // https://drafts.csswg.org/cssom-view/#dom-element-clientwidth
@@ -2427,7 +2439,7 @@ int Element::client_width() const
     // 3. Return the width of the padding edge excluding the width of any rendered scrollbar between the padding edge and the border edge,
     // ignoring any transforms that apply to the element and its ancestors.
     // INTEROP: The result is rounded to the nearest integer rather than truncated, as browsers do.
-    return round(CSS::unscaled(Painting::absolute_padding_box_rect(*layout_node).width(), CSS::effective_zoom(*layout_node))).to_int();
+    return round(CSS::unscaled(Painting::first_fragment_scrollport_rect(*layout_node).width(), CSS::effective_zoom(*layout_node))).to_int();
 }
 
 // https://drafts.csswg.org/cssom-view/#dom-element-clientheight
@@ -2460,7 +2472,7 @@ int Element::client_height() const
     // 3. Return the height of the padding edge excluding the height of any rendered scrollbar between the padding edge and the border edge,
     //    ignoring any transforms that apply to the element and its ancestors.
     // INTEROP: The result is rounded to the nearest integer rather than truncated, as browsers do.
-    return round(CSS::unscaled(Painting::absolute_padding_box_rect(*layout_node).height(), CSS::effective_zoom(*layout_node))).to_int();
+    return round(CSS::unscaled(Painting::first_fragment_scrollport_rect(*layout_node).height(), CSS::effective_zoom(*layout_node))).to_int();
 }
 
 // https://drafts.csswg.org/cssom-view/#dom-element-currentcsszoom
@@ -3895,7 +3907,7 @@ static CSSPixelPoint determine_the_scroll_into_view_position(Layout::BegunRead c
         scrolling_box_layout_node = as_if<Layout::NodeWithStyle>(layout_node);
         scrolling_box_rect = Painting::rect_to_viewport(*layout_node, Painting::scroll_snapport_rect(*layout_node), Layout::RustFFI::ViewportSpace::LayoutViewport);
         if (scroll_mode == ScrollIntoViewMode::IfNeeded)
-            visible_scrollport_rect = Painting::rect_to_viewport(*layout_node, Painting::absolute_padding_box_rect(*layout_node), Layout::RustFFI::ViewportSpace::LayoutViewport);
+            visible_scrollport_rect = Painting::rect_to_viewport(*layout_node, Painting::first_fragment_scrollport_rect(*layout_node), Layout::RustFFI::ViewportSpace::LayoutViewport);
     } else {
         return {};
     }
@@ -4169,7 +4181,7 @@ void scroll_a_target_into_view(Layout::BegunRead const& read, ScrollIntoViewTarg
         if (!scrolling_box.is_document()) {
             if (auto const* layout_node = scrolling_box.layout_node(read); layout_node && Painting::has_committed_box(*layout_node)) {
                 target_bounding_border_box.translate_by(Painting::presented_scroll_offset(*layout_node, Painting::scroll_offset(*layout_node)) - Painting::clamp_scroll_offset(*layout_node, position));
-                auto scrollport_rect = Painting::rect_to_viewport(*layout_node, Painting::absolute_padding_box_rect(*layout_node), Layout::RustFFI::ViewportSpace::LayoutViewport);
+                auto scrollport_rect = Painting::rect_to_viewport(*layout_node, Painting::first_fragment_scrollport_rect(*layout_node), Layout::RustFFI::ViewportSpace::LayoutViewport);
                 auto visible_rect = target_bounding_border_box.intersected(scrollport_rect);
                 if (!visible_rect.is_empty())
                     target_bounding_border_box = visible_rect;

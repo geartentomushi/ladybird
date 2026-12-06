@@ -210,7 +210,7 @@ pub(crate) fn wheel_scrollable_axes(arena: &impl PaintRead, slot: NodeSlotId) ->
     let Some(scrollable_overflow) = paintable_geometry::scrollable_overflow_rect(arena, slot) else {
         return PhysicalAxes::default();
     };
-    let scrollport = paintable_geometry::absolute_padding_box_rect(arena, slot);
+    let scrollport = paintable_geometry::absolute_scrollport_rect(arena, slot);
     axes.horizontal &= scrollable_overflow.width > scrollport.width;
     axes.vertical &= scrollable_overflow.height > scrollport.height;
     axes
@@ -218,7 +218,7 @@ pub(crate) fn wheel_scrollable_axes(arena: &impl PaintRead, slot: NodeSlotId) ->
 
 pub(crate) fn scroll_offset_bounds(arena: &impl PaintRead, slot: NodeSlotId) -> Option<(CssPixelPoint, CssPixelPoint)> {
     let overflow = paintable_geometry::scrollable_overflow_rect(arena, slot)?;
-    let scrollport = paintable_geometry::absolute_padding_box_rect(arena, slot);
+    let scrollport = paintable_geometry::absolute_scrollport_rect(arena, slot);
     let zero = CssPixels::from_raw(0);
     let minimum = CssPixelPoint::new(
         (overflow.left() - scrollport.left()).min(zero),
@@ -339,9 +339,6 @@ impl<'a, Arena: PaintRead> ChromeGeometry<'a, Arena> {
             return None;
         }
         let axes = self.wheel_scrollable_axes(slot);
-        if !axes.along(direction) {
-            return None;
-        }
         let style = self.arena.node_style_if_live(slot)?;
         if style.misc_interaction().scrollbar_width == css_enums::scrollbar_width::NONE {
             return None;
@@ -357,6 +354,48 @@ impl<'a, Arena: PaintRead> ChromeGeometry<'a, Arena> {
         };
         let zero = CssPixels::from_raw(0);
         let mut rect = paintable_geometry::absolute_padding_box_rect(self.arena, slot);
+        let gutters = paintable_geometry::committed_scrollbar_gutters(self.arena, slot);
+        let frame = crate::layout::geometry::Frame::of(style.writing_mode());
+        let rtl = style.direction() == css_enums::direction::RTL;
+        let has_reserved_gutter = match direction {
+            ScrollDirection::Horizontal => gutters.top != zero || gutters.bottom != zero,
+            ScrollDirection::Vertical => gutters.left != zero || gutters.right != zero,
+        };
+        let forced = match direction {
+            ScrollDirection::Horizontal => style.overflow_x() == css_enums::overflow::SCROLL,
+            ScrollDirection::Vertical => style.overflow_y() == css_enums::overflow::SCROLL,
+        };
+        if gutters != Default::default() && !has_reserved_gutter {
+            return None;
+        }
+        if !axes.along(direction) && !(has_reserved_gutter && forced) {
+            return None;
+        }
+        if has_reserved_gutter {
+            match direction {
+                ScrollDirection::Horizontal => {
+                    rect.x += gutters.left;
+                    rect.width = (rect.width - gutters.left - gutters.right).max(zero);
+                    let on_top =
+                        gutters.top != zero && (gutters.bottom == zero || frame.horizontal_axis_is_reversed() != rtl);
+                    let rect_thickness = rect_thickness.min(if on_top { gutters.top } else { gutters.bottom });
+                    if !on_top {
+                        rect.y = rect.bottom() - rect_thickness;
+                    }
+                    rect.height = rect_thickness;
+                }
+                ScrollDirection::Vertical => {
+                    rect.y += gutters.top;
+                    rect.height = (rect.height - gutters.top - gutters.bottom).max(zero);
+                    let rect_thickness = rect_thickness.min(if mirrored { gutters.left } else { gutters.right });
+                    if !mirrored {
+                        rect.x = rect.right() - rect_thickness;
+                    }
+                    rect.width = rect_thickness;
+                }
+            }
+            return Some(rect);
+        }
         match direction {
             ScrollDirection::Horizontal => {
                 if !adjusting_for_resizer && axes.vertical {
@@ -428,7 +467,7 @@ impl<'a, Arena: PaintRead> ChromeGeometry<'a, Arena> {
             (metrics.scroll_thumb_thickness_thin, metrics.scroll_thumb_padding_thin)
         };
         let usable_length = (primary_size(scrollbar_rect, direction) - thumb_margin * 2).max(CssPixels::from_raw(0));
-        let scrollport_size = primary_size(paintable_geometry::absolute_padding_box_rect(arena, slot), direction);
+        let scrollport_size = primary_size(paintable_geometry::absolute_scrollport_rect(arena, slot), direction);
         let min_thumb_length = usable_length.min(metrics.scroll_thumb_min_length);
         let thumb_length = usable_length
             .mul_by_fraction(CssPixelFraction::ratio_of(scrollport_size, overflow_length))
@@ -536,6 +575,19 @@ pub(crate) fn scrollbar_colors_for_paint(
             thumb,
             thumb_outline: thumb.lightened(1.2),
             track: Color(colors.track_color),
+        };
+    }
+
+    let gutters = paintable_geometry::committed_scrollbar_gutters(arena, slot);
+    if gutters != Default::default() {
+        let dark = color_style.inherited_ui().color_scheme == crate::css::color_resolution::PREFERRED_COLOR_SCHEME_DARK;
+        let gray = if dark { 42 } else { 240 };
+        let thumb = if dark { 151 } else { 113 };
+        let thumb = Color::from_rgb(thumb, thumb, thumb);
+        return ScrollbarColors {
+            thumb,
+            thumb_outline: thumb,
+            track: Color::from_rgb(gray, gray, gray),
         };
     }
 

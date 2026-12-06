@@ -188,6 +188,11 @@ enum class PaintViewportScrollbars {
     No,
 };
 
+enum class ClassicScrollbars {
+    No,
+    Yes,
+};
+
 enum class FileSchemeUrlsHaveTupleOrigins {
     No,
     Yes,
@@ -208,6 +213,7 @@ struct WebContentOptions {
     Optional<u16> echo_server_port {};
     Optional<u16> https_echo_server_port {};
     PaintViewportScrollbars paint_viewport_scrollbars { PaintViewportScrollbars::Yes };
+    ClassicScrollbars classic_scrollbars { ClassicScrollbars::No };
     FileSchemeUrlsHaveTupleOrigins file_scheme_urls_have_tuple_origins { FileSchemeUrlsHaveTupleOrigins::No };
     Optional<StringView> default_time_zone {};
     Optional<ByteString> proxy_autoconfig_url {};

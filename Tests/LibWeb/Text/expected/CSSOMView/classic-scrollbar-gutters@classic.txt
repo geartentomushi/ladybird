@@ -1,0 +1,18 @@
+mode: true
+client left: true
+client top: true
+clip margin: true
+ltr: true
+rtl: true
+both: true
+vertical: true
+scroll: true
+clip: true
+abspos: true
+auto overflow: true
+empty scrollport: true
+short secondary track: true
+long secondary track: true
+zero-size forced scrollport: true
+narrow border-box scrollport: true
+replaced element: true

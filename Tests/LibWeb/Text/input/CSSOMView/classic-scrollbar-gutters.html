@@ -1,0 +1,89 @@
+<!doctype html>
+<meta name="variant" content="?classic">
+<meta name="variant" content="?overlay">
+<style>
+    .scroller {
+        position: relative;
+        width: 100px;
+        height: 100px;
+        overflow: hidden;
+        scrollbar-gutter: stable;
+    }
+    .child { width: 100%; height: 100%; }
+</style>
+<script src="../include.js"></script>
+<div id="ltr" class="scroller"><div class="child"></div></div>
+<div id="rtl" dir="rtl" class="scroller"><div class="child"></div></div>
+<div id="rtl-scroll" dir="rtl" class="scroller" style="border: 2px solid"></div>
+<div id="top-scroll" dir="rtl" class="scroller" style="writing-mode: vertical-rl; border: 2px solid"></div>
+<div id="both" class="scroller" style="scrollbar-gutter: stable both-edges"><div class="child"></div></div>
+<div id="vertical" class="scroller" style="writing-mode: vertical-rl"><div class="child"></div></div>
+<div id="scroll" class="scroller" style="overflow-y: scroll; scrollbar-gutter: auto"><div class="child"></div></div>
+<div id="clip" class="scroller" style="overflow: clip"><div class="child"></div></div>
+<div id="clip-margin" style="width: 100px; height: 100px; overflow: hidden">
+    <div style="width: 100px; height: 100px; overflow: clip visible; overflow-clip-margin: 12px">
+        <div style="width: 150px; height: 150px"></div>
+    </div>
+</div>
+<div id="abspos" class="scroller" dir="rtl"><div class="child" style="position: absolute; left: 0; top: 0"></div></div>
+<div id="empty" style="width: 100px; height: 0; overflow: auto"><div style="width: 200px"></div></div>
+<div id="short-auto" style="width: 50px; height: 50px; overflow: auto"><div style="width: 50px; height: 90px"></div></div>
+<div id="long-auto" style="width: 100px; height: 100px; overflow: auto"><div style="width: 100px; height: 150px"></div></div>
+<div id="zero" style="width: 0; height: 0; border: solid; border-width: 0 40px 40px 0; overflow: scroll"></div>
+<div id="narrow-border-box" style="box-sizing: border-box; width: 14px; height: 90px; border: 2px solid; padding: 2px; overflow-y: scroll"></div>
+<img id="replaced" class="scroller" style="overflow: scroll"
+    src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'/%3E">
+<div style="position: relative">
+    <div id="shrink-to-fit" style="position: absolute">
+        <div id="auto" style="height: 10px; overflow: auto"><div style="width: 20px; height: 11px"></div></div>
+    </div>
+</div>
+<script>
+    test(() => {
+        const rtlScroll = document.getElementById("rtl-scroll");
+        rtlScroll.style.overflowY = "scroll";
+        const clientLeft = rtlScroll.clientLeft;
+        const topScroll = document.getElementById("top-scroll");
+        topScroll.style.overflowX = "scroll";
+        const clientTop = topScroll.clientTop;
+        const gutter = 100 - document.getElementById("ltr").firstElementChild.offsetWidth;
+        const expectClassic = new URLSearchParams(location.search).has("classic");
+        println(`mode: ${gutter === (expectClassic ? 15 : 0)}`);
+        println("client left: " + (clientLeft === 2 + gutter
+            && document.getElementById("rtl").clientLeft === 0));
+        println("client top: " + (clientTop === 2 + gutter));
+        const clipMargin = document.getElementById("clip-margin");
+        println("clip margin: " + (clipMargin.scrollWidth === 112 && clipMargin.scrollHeight === 150));
+        for (const [id, left, top, width, height] of [
+            ["ltr", 0, 0, 100 - gutter, 100],
+            ["rtl", gutter, 0, 100 - gutter, 100],
+            ["both", gutter, 0, 100 - 2 * gutter, 100],
+            ["vertical", 0, 0, 100, 100 - gutter],
+            ["scroll", 0, 0, 100 - gutter, 100],
+            ["clip", 0, 0, 100, 100],
+            ["abspos", gutter, 0, 100 - gutter, 100],
+        ]) {
+            const box = document.getElementById(id);
+            const child = box.firstElementChild;
+            println(`${box.id}: ${child.offsetLeft === left && child.offsetTop === top
+                && child.offsetWidth === width && child.offsetHeight === height
+                && box.clientWidth === width && box.clientHeight === height
+                && getComputedStyle(box).paddingLeft === "0px"}`);
+        }
+        println("auto overflow: " + (document.getElementById("auto").clientWidth === 20
+            && document.getElementById("shrink-to-fit").offsetWidth === 20 + gutter));
+        println("empty scrollport: " + (document.getElementById("empty").offsetHeight === 0));
+        const shortAuto = document.getElementById("short-auto");
+        const longAuto = document.getElementById("long-auto");
+        println("short secondary track: " + (shortAuto.clientWidth === 50 - gutter
+            && shortAuto.clientHeight === 50 && shortAuto.scrollWidth === 50));
+        println("long secondary track: " + (longAuto.clientWidth === 100 - gutter
+            && longAuto.clientHeight === 100 - gutter));
+        const zero = document.getElementById("zero");
+        println("zero-size forced scrollport: " + (zero.offsetWidth === 40 && zero.offsetHeight === 40));
+        const narrowBorderBox = document.getElementById("narrow-border-box");
+        println("narrow border-box scrollport: " + (narrowBorderBox.offsetWidth === 14
+            && narrowBorderBox.clientWidth === (expectClassic ? 4 : 10)));
+        println("replaced element: " + (document.getElementById("replaced").clientWidth === 100));
+    });
+</script>

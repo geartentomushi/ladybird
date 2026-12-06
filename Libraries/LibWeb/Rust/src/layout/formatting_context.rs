@@ -6,6 +6,7 @@
 
 use super::*;
 use crate::css::css_enums::baseline_metric;
+use crate::painting::chrome_geometry::PhysicalAxes;
 
 pub(super) const CALC_NUMERIC_KIND_LENGTH: u8 = 4;
 
@@ -4403,26 +4404,112 @@ enum LayoutStageKind {
     Boundary { containing_block: NodeSlotId },
 }
 
+fn auto_scrollbars_needed(
+    arena: &LayoutNodeArena,
+    fragments: &fragment_tree::CompletedPassFragments,
+) -> crate::fast_hash::FastMap<Node, PhysicalAxes> {
+    let mut needed = crate::fast_hash::FastMap::<Node, PhysicalAxes>::default();
+    let mut links: Vec<_> = fragments.roots.iter().collect();
+    while let Some(link) = links.pop() {
+        let fragment = &link.fragment;
+        links.extend(&fragment.children);
+        if !fragment.scrollable_overflow.has_scrollable_overflow {
+            continue;
+        }
+        let node = fragment.node;
+        let data = arena.data(node);
+        let Some(style) = node_facts::node_style_view(data) else {
+            continue;
+        };
+        if !style_values::can_reserve_classic_scrollbar_gutters(style, data) {
+            continue;
+        }
+        let sides = fragment.sides;
+        let padding = fragment.padding_without_gutters();
+        let gutters = fragment.scrollbar_gutters();
+        let zero = CssPixels::default();
+        let scrollport_width = sides.content_size.width + padding.left + padding.right;
+        let scrollport_height = sides.content_size.height + padding.top + padding.bottom;
+        if scrollport_width <= zero || scrollport_height <= zero {
+            continue;
+        }
+        let overflow_rect = fragment.scrollable_overflow.rect_relative_to_padding_box;
+        // Only add a scrollbar induced by the opposite scrollbar if its track has room for thumb travel.
+        let reserved = arena.classic_auto_scrollbars.get(&node).copied().unwrap_or_default();
+        let min_track_length = arena.classic_scrollbar_min_track_length;
+        let horizontal = style.overflow_x() == overflow::AUTO
+            && gutters.top == zero
+            && gutters.bottom == zero
+            && (!reserved.vertical || scrollport_width >= min_track_length)
+            && overflow_rect.width > scrollport_width;
+        let vertical = style.overflow_y() == overflow::AUTO
+            && gutters.left == zero
+            && gutters.right == zero
+            && (!reserved.horizontal || scrollport_height >= min_track_length)
+            && overflow_rect.height > scrollport_height;
+        if horizontal || vertical {
+            let axes = needed.entry(node).or_default();
+            axes.horizontal |= horizontal;
+            axes.vertical |= vertical;
+        }
+    }
+    needed
+}
+
 impl LayoutStageJob {
+    fn compute(&self, state: &super::ArenaHandle) -> LayoutStageOutput {
+        let input = LayoutStageInput {
+            arena: state.arena(),
+            scratch: state.layout_scratch(),
+            root: self.root,
+            stage: self.stage,
+        };
+        match self.kind {
+            LayoutStageKind::Root {
+                should_collect_devtools_layout_data,
+            } => compute_root_layout(input, should_collect_devtools_layout_data),
+            LayoutStageKind::Boundary { containing_block } => compute_subtree_layout_fragments(input, containing_block),
+        }
+    }
+
     /// Runs the stage over the arena and layout scratch of `state`, commits the fragments it
     /// computed, and settles the arena-local bookkeeping every stage owes its caller: cache
     /// maintenance, and the reset of the update flags the committed subtree satisfied. Answers what
     /// committing them owes the host.
     fn run(self, state: &mut super::ArenaHandle) -> commit::CommitNotifications {
-        let Self { kind, root, stage } = self;
+        let Self { kind, root, .. } = self;
+        let classic = state.arena().classic_scrollbar_thickness != CssPixels::default();
+        if classic {
+            let arena = state.arena_mut();
+            for node in std::mem::take(&mut arena.classic_auto_scrollbars).into_keys() {
+                if arena.slot_is_live(node) {
+                    arena.invalidate_fragments_and_intrinsic_sizes_of_self_and_ancestors(node);
+                }
+            }
+        }
         prepare_layout_stage(state, kind);
-        let input = LayoutStageInput {
-            arena: state.arena(),
-            scratch: state.layout_scratch(),
-            root,
-            stage,
-        };
-        let output = match kind {
-            LayoutStageKind::Root {
-                should_collect_devtools_layout_data,
-            } => compute_root_layout(input, should_collect_devtools_layout_data),
-            LayoutStageKind::Boundary { containing_block } => compute_subtree_layout_fragments(input, containing_block),
-        };
+        let mut output = self.compute(state);
+        if classic {
+            // Reserving one scrollbar can cause overflow in the other axis.
+            for _ in 0..4 {
+                let scrollbars = auto_scrollbars_needed(state.arena(), &output.fragments);
+                if scrollbars.is_empty() {
+                    break;
+                }
+                let (arena, scratch) = state.arena_mut_and_layout_scratch();
+                scratch.layout_trace.hand_back_to(&mut arena.layout_trace);
+                arena.leave_active_layout_pass();
+                for (node, axes) in scrollbars {
+                    let used = arena.classic_auto_scrollbars.entry(node).or_default();
+                    used.horizontal |= axes.horizontal;
+                    used.vertical |= axes.vertical;
+                    arena.invalidate_fragments_and_intrinsic_sizes_of_self_and_ancestors(node);
+                }
+                scratch.end_layout_pass(arena);
+                prepare_layout_stage(state, kind);
+                output = self.compute(state);
+            }
+        }
         let mut notifications = commit::commit_replacing(root, state.arena_mut(), &output.fragments);
         let super::run_state::HostFindings {
             messages,

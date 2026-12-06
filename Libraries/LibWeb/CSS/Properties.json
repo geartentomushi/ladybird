@@ -5808,7 +5808,7 @@
     "style-group": "MiscInteractionValues",
     "affects-layout": false,
     "animation-type": "discrete",
-    "__comment": "This property should affect layout per-spec, but ladybird always uses overlay scrollbars so it doesn't in practice.",
+    "__comment": "Only classic scrollbars use this property during layout.",
     "inherited": false,
     "initial": "auto",
     "requires-computation": "never"

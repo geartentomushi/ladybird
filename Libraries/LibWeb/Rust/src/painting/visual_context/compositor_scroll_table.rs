@@ -95,7 +95,7 @@ pub(crate) fn compositor_scroll_node_record(
         IntRect::new(0, 0, device_viewport_size.width, device_viewport_size.height)
     } else {
         DevicePixelConverter::new(device_pixels_per_css_pixel)
-            .rounded_device_rect(paintable_geometry::absolute_padding_box_rect(source, paintable))
+            .rounded_device_rect(paintable_geometry::absolute_scrollport_rect(source, paintable))
     };
     let scale = device_pixels_per_css_pixel;
     let wheel_scrollable_axes = wheel_scrollable_axes(paintable);

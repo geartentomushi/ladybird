@@ -31,7 +31,7 @@ pushd "${LADYBIRD_SOURCE_DIR}" > /dev/null || exit 255
 
     # If comparing to the baseline has no unexpected results this commit is bad, because we create the basseline from
     # the given bad commit.
-    if "${WPT_SCRIPT_PATH}" compare "${baseline_log_file}" "${@}"; then
+    if WPT_CLASSIC_SCROLLBARS="${WPT_CLASSIC_SCROLLBARS-false}" "${WPT_SCRIPT_PATH}" compare "${baseline_log_file}" "${@}"; then
         echo "Commit ${current_commit} is bad."
         exit 1
     fi

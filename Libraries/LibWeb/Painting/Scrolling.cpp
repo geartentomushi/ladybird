@@ -73,7 +73,7 @@ CSSPixelRect scroll_snapport_rect(Layout::Node const& node)
 {
     if (!has_committed_box(node))
         return {};
-    return scroll_snapport_rect(node, absolute_padding_box_rect(node));
+    return scroll_snapport_rect(node, first_fragment_scrollport_rect(node));
 }
 
 CSSPixelRect scroll_snapport_rect(Layout::Node const& node, CSSPixelRect scrollport)

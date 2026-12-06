@@ -571,9 +571,18 @@ pub(crate) fn cells_before_sizing(
     };
 
     let adjust_for_box_sizing = |unadjusted: crate::layout::CssPixels, computed_size: &ComputedSize, axis: Axis| {
-        // box-sizing: content-box and automatic sizes need no
-        // adjustment.
-        if style.box_sizing() == box_sizing::CONTENT_BOX || computed_size.is_auto() {
+        if computed_size.is_auto() {
+            return unadjusted;
+        }
+        if style.box_sizing() == box_sizing::CONTENT_BOX {
+            let gutters = style.scrollbar_gutters();
+            let gutter = match axis {
+                Axis::Inline => gutters.left + gutters.right,
+                Axis::Block => gutters.top + gutters.bottom,
+            };
+            if gutter != CssPixels::default() {
+                return (unadjusted - gutter).max(CssPixels::default());
+            }
             return unadjusted;
         }
 

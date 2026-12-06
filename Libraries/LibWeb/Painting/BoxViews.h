@@ -35,6 +35,8 @@ WEB_API Layout::Node* layout_node_for_committed_slot(Layout::BegunRead const&, L
 
 WEB_API CSSPixelRect absolute_rect(Layout::Node const&);
 WEB_API CSSPixelRect absolute_padding_box_rect(Layout::Node const&);
+WEB_API CSSPixelRect first_fragment_scrollport_rect(Layout::Node const&);
+CSSPixelPoint classic_scrollbar_start_offsets(Layout::Node const&);
 WEB_API CSSPixelRect absolute_border_box_rect(Layout::Node const&);
 WEB_API CSSPixelRect border_box_rect_of_fragments(Layout::Node const&);
 WEB_API CSSPixelSize unbroken_border_box_size(Layout::Node const&);

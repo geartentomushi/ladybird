@@ -6,6 +6,111 @@
 
 use super::*;
 
+pub(super) fn can_reserve_classic_scrollbar_gutters(style: ComputedValuesView<'_>, data: &NodeData) -> bool {
+    let kind = data.kind.get();
+    kind != NodeKind::Viewport
+        && kind != NodeKind::FrameSetBox
+        && !node_facts::has_flag(data, NodeFlag::IsDocumentElement)
+        && node_facts::kind_is_box(kind)
+        && !node_facts::kind_is_replaced_box(kind)
+        && !node_facts::kind_is_non_devolvable_widget(kind)
+        && style.misc_interaction().scrollbar_width != crate::css::css_enums::scrollbar_width::NONE
+}
+
+pub(super) fn classic_scrollbar_gutters(
+    arena: &LayoutNodeArena,
+    node: Node,
+    style: ComputedValuesView<'_>,
+    data: &NodeData,
+) -> geometry::Sides {
+    let thickness = arena.classic_scrollbar_thickness;
+    if thickness == CssPixels::default() || !can_reserve_classic_scrollbar_gutters(style, data) {
+        return geometry::Sides::default();
+    }
+
+    let frame = geometry::Frame::of(style.writing_mode());
+    let auto = arena.classic_auto_scrollbars.get(&node).copied().unwrap_or_default();
+    let (overflow_inline, overflow_block, auto_inline, auto_block) = if frame.is_transposed() {
+        (style.overflow_y(), style.overflow_x(), auto.vertical, auto.horizontal)
+    } else {
+        (style.overflow_x(), style.overflow_y(), auto.horizontal, auto.vertical)
+    };
+    let gutter = style.misc_interaction().scrollbar_gutter;
+    let inline_edge_gutter = overflow_block == overflow::SCROLL
+        || (overflow_block == overflow::AUTO && auto_block)
+        || (gutter != 0 && matches!(overflow_block, overflow::AUTO | overflow::HIDDEN));
+    let mut sides = geometry::Sides::default();
+    if inline_edge_gutter {
+        let is_rtl = style.direction() == direction::RTL;
+        // The engine stores stable and stable both-edges as 1 and 2.
+        if is_rtl || gutter == 2 {
+            sides.left = thickness;
+        }
+        if !is_rtl || gutter == 2 {
+            sides.right = thickness;
+        }
+    }
+    if overflow_inline == overflow::SCROLL || (overflow_inline == overflow::AUTO && auto_inline) {
+        sides.bottom = thickness;
+    }
+    let mut sides = sides.in_frame(frame, geometry::Frame::PHYSICAL);
+    let values = StyleValues::new(style);
+    let cap = |start: &mut CssPixels,
+               end: &mut CssPixels,
+               size: &ComputedSize,
+               min: &ComputedSize,
+               border: CssPixels,
+               padding_start: PaddingValue<'_>,
+               padding_end: PaddingValue<'_>| {
+        let zero = CssPixels::default();
+        if (*start == zero && *end == zero)
+            || !size.is_length_percentage()
+            || size.contains_percentage()
+            || !(min.is_auto() || (min.is_length_percentage() && !min.contains_percentage()))
+        {
+            return;
+        }
+        let min = if min.is_auto() { zero } else { min.to_px(zero) };
+        let mut available = size.to_px(zero).max(min);
+        if values.box_sizing() == box_sizing::BORDER_BOX {
+            available -= border;
+            if !padding_start.contains_percentage() {
+                available -= padding_start.to_px(zero);
+            }
+            if !padding_end.contains_percentage() {
+                available -= padding_end.to_px(zero);
+            }
+        }
+        let available = available.max(zero);
+        if *start != zero && *end != zero {
+            *start = (*start).min(available / 2);
+            *end = (*end).min(available / 2);
+        } else {
+            *start = (*start).min(available);
+            *end = (*end).min(available);
+        }
+    };
+    cap(
+        &mut sides.left,
+        &mut sides.right,
+        values.width(),
+        values.min_width(),
+        values.border_left_width() + values.border_right_width(),
+        values.padding_left(),
+        values.padding_right(),
+    );
+    cap(
+        &mut sides.top,
+        &mut sides.bottom,
+        values.height(),
+        values.min_height(),
+        values.border_top_width() + values.border_bottom_width(),
+        values.padding_top(),
+        values.padding_bottom(),
+    );
+    sides
+}
+
 /// A resolved px-or-auto inset produced by anchor resolution. It takes
 /// precedence over every style read and reports
 /// contains_anchor_function() == false.
@@ -164,21 +269,21 @@ impl AnchorResolvedValues {
 /// A padding read: the style's, or zero for a non-devolvable widget.
 #[derive(Clone, Copy)]
 pub(crate) enum PaddingValue<'a> {
-    FromStyle(&'a ComputedLengthPercentageOrAuto),
+    FromStyle(&'a ComputedLengthPercentageOrAuto, CssPixels),
     Zero,
 }
 
 impl PaddingValue<'_> {
     pub(crate) fn to_px(self, reference: CssPixels) -> CssPixels {
         match self {
-            Self::FromStyle(value) => value.to_px(reference),
+            Self::FromStyle(value, gutter) => value.to_px(reference) + gutter,
             Self::Zero => CssPixels::default(),
         }
     }
 
     pub(crate) fn contains_percentage(self) -> bool {
         match self {
-            Self::FromStyle(value) => value.contains_percentage(),
+            Self::FromStyle(value, _) => value.contains_percentage(),
             Self::Zero => false,
         }
     }
@@ -196,6 +301,7 @@ pub(crate) struct StyleValues<'a> {
     anchor_resolved_values: Option<&'a AnchorResolvedValues>,
     vertical_align_override: Option<u8>,
     is_non_devolvable_widget: bool,
+    scrollbar_gutters: geometry::Sides,
     frame: geometry::Frame,
 }
 
@@ -216,6 +322,7 @@ impl<'a> StyleValues<'a> {
             anchor_resolved_values: None,
             vertical_align_override: None,
             is_non_devolvable_widget: false,
+            scrollbar_gutters: geometry::Sides::default(),
             frame: geometry::Frame::PHYSICAL,
         }
     }
@@ -223,9 +330,27 @@ impl<'a> StyleValues<'a> {
     #[inline]
     pub(crate) fn for_node(pass: &LayoutPass<'a>, node: Node) -> Self {
         let (data, style) = pass.row_and_style(node);
-        StyleValues::new(style.expect("styled node must publish its style container before layout"))
-            .for_kind(data.kind.get())
-            .in_frame(pass.frame)
+        Self::for_layout_box(
+            pass,
+            node,
+            data,
+            style.expect("styled node must publish its style container before layout"),
+        )
+    }
+
+    pub(super) fn for_layout_box(
+        pass: &LayoutPass<'a>,
+        node: Node,
+        data: &NodeData,
+        style: ComputedValuesView<'a>,
+    ) -> Self {
+        let mut values = StyleValues::new(style).for_kind(data.kind.get()).in_frame(pass.frame);
+        values.scrollbar_gutters = classic_scrollbar_gutters(pass.arena(), node, style, data);
+        values
+    }
+
+    pub(crate) fn scrollbar_gutters(self) -> geometry::Sides {
+        self.scrollbar_gutters.in_frame(geometry::Frame::PHYSICAL, self.frame)
     }
 
     /// The view as seen from `frame`, whose sides and axes the box's sizes and box model properties are read in.
@@ -606,11 +731,15 @@ impl<'a> StyleValues<'a> {
     // AD-HOC: CSS UI only says a non-devolvable widget keeps its native appearance whatever its border; it doesn't say
     //         the border takes no room, nor anything about padding. A native control fills its box, so its border
     //         widths and its padding read as zero.
-    fn padding_unless_non_devolvable(self, padding: &'a ComputedLengthPercentageOrAuto) -> PaddingValue<'a> {
+    fn padding_unless_non_devolvable(
+        self,
+        padding: &'a ComputedLengthPercentageOrAuto,
+        gutter: CssPixels,
+    ) -> PaddingValue<'a> {
         if self.is_non_devolvable_widget {
             PaddingValue::Zero
         } else {
-            PaddingValue::FromStyle(padding)
+            PaddingValue::FromStyle(padding, gutter)
         }
     }
 
@@ -624,12 +753,14 @@ impl<'a> StyleValues<'a> {
 
     #[inline]
     fn physical_padding(self, side: geometry::Side) -> PaddingValue<'a> {
-        self.padding_unless_non_devolvable(match side {
-            geometry::Side::Top => self.style.padding_top(),
-            geometry::Side::Right => self.style.padding_right(),
-            geometry::Side::Bottom => self.style.padding_bottom(),
-            geometry::Side::Left => self.style.padding_left(),
-        })
+        let gutters = self.scrollbar_gutters;
+        let (padding, gutter) = match side {
+            geometry::Side::Top => (self.style.padding_top(), gutters.top),
+            geometry::Side::Right => (self.style.padding_right(), gutters.right),
+            geometry::Side::Bottom => (self.style.padding_bottom(), gutters.bottom),
+            geometry::Side::Left => (self.style.padding_left(), gutters.left),
+        };
+        self.padding_unless_non_devolvable(padding, gutter)
     }
 
     #[inline]
