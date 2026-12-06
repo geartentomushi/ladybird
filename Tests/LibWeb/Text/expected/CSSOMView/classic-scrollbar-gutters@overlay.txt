@@ -14,4 +14,5 @@ empty scrollport: true
 short secondary track: true
 long secondary track: true
 zero-size forced scrollport: true
+narrow border-box scrollport: true
 replaced element: true

@@ -55,7 +55,13 @@ pub(super) fn classic_scrollbar_gutters(
     }
     let mut sides = sides.in_frame(frame, geometry::Frame::PHYSICAL);
     let values = StyleValues::new(style);
-    let cap = |start: &mut CssPixels, end: &mut CssPixels, size: &ComputedSize, min: &ComputedSize| {
+    let cap = |start: &mut CssPixels,
+               end: &mut CssPixels,
+               size: &ComputedSize,
+               min: &ComputedSize,
+               border: CssPixels,
+               padding_start: PaddingValue<'_>,
+               padding_end: PaddingValue<'_>| {
         let zero = CssPixels::default();
         if (*start == zero && *end == zero)
             || !size.is_length_percentage()
@@ -65,7 +71,17 @@ pub(super) fn classic_scrollbar_gutters(
             return;
         }
         let min = if min.is_auto() { zero } else { min.to_px(zero) };
-        let available = size.to_px(zero).max(min).max(zero);
+        let mut available = size.to_px(zero).max(min);
+        if values.box_sizing() == box_sizing::BORDER_BOX {
+            available -= border;
+            if !padding_start.contains_percentage() {
+                available -= padding_start.to_px(zero);
+            }
+            if !padding_end.contains_percentage() {
+                available -= padding_end.to_px(zero);
+            }
+        }
+        let available = available.max(zero);
         if *start != zero && *end != zero {
             *start = (*start).min(available / 2);
             *end = (*end).min(available / 2);
@@ -74,8 +90,24 @@ pub(super) fn classic_scrollbar_gutters(
             *end = (*end).min(available);
         }
     };
-    cap(&mut sides.left, &mut sides.right, values.width(), values.min_width());
-    cap(&mut sides.top, &mut sides.bottom, values.height(), values.min_height());
+    cap(
+        &mut sides.left,
+        &mut sides.right,
+        values.width(),
+        values.min_width(),
+        values.border_left_width() + values.border_right_width(),
+        values.padding_left(),
+        values.padding_right(),
+    );
+    cap(
+        &mut sides.top,
+        &mut sides.bottom,
+        values.height(),
+        values.min_height(),
+        values.border_top_width() + values.border_bottom_width(),
+        values.padding_top(),
+        values.padding_bottom(),
+    );
     sides
 }
 

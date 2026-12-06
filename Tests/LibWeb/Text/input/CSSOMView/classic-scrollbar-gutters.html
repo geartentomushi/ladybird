@@ -30,6 +30,7 @@
 <div id="short-auto" style="width: 50px; height: 50px; overflow: auto"><div style="width: 50px; height: 90px"></div></div>
 <div id="long-auto" style="width: 100px; height: 100px; overflow: auto"><div style="width: 100px; height: 150px"></div></div>
 <div id="zero" style="width: 0; height: 0; border: solid; border-width: 0 40px 40px 0; overflow: scroll"></div>
+<div id="narrow-border-box" style="box-sizing: border-box; width: 14px; height: 90px; border: 2px solid; padding: 2px; overflow-y: scroll"></div>
 <img id="replaced" class="scroller" style="overflow: scroll"
     src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'/%3E">
 <div style="position: relative">
@@ -74,6 +75,9 @@
             && longAuto.clientHeight === 100 - gutter));
         const zero = document.getElementById("zero");
         println("zero-size forced scrollport: " + (zero.offsetWidth === 40 && zero.offsetHeight === 40));
+        const narrowBorderBox = document.getElementById("narrow-border-box");
+        println("narrow border-box scrollport: " + (narrowBorderBox.offsetWidth === 14
+            && narrowBorderBox.clientWidth === (expectClassic ? 4 : 10)));
         println("replaced element: " + (document.getElementById("replaced").clientWidth === 100));
     });
 </script>
