@@ -5539,7 +5539,7 @@ impl<'pass> BlockFormattingContext<'pass> {
             .run
             .fragmentainer
             .is_some_and(|fragmentainer| fragmentainer.space().column_abspos.is_some())
-            && Self::establishes_column_abspos_containing_block(facts)
+            && abspos_engine::establishes_column_containing_block(facts)
             && (formatting_context::formatting_context_type_created_by_box(facts).is_none()
                 || self.row_flex_can_break_inside(node)
                 || self.column_flex_can_break_inside(node)
@@ -8547,11 +8547,6 @@ impl<'pass> BlockFormattingContext<'pass> {
             })
     }
 
-    fn establishes_column_abspos_containing_block(facts: NodeFacts<'_>) -> bool {
-        facts.is_relatively_positioned()
-            || node_facts::has_flag(facts.data(), NodeFlag::EstablishesFixedPositionContainingBlock)
-    }
-
     fn column_flex_can_break_inside(&self, node: Node) -> bool {
         let Some(fragmentainer) = self.run.fragmentainer else {
             return false;
@@ -8586,7 +8581,7 @@ impl<'pass> BlockFormattingContext<'pass> {
             && self.children(node).all(|child| {
                 !self.facts(child).is_absolutely_positioned()
                     || (fragmentainer.space().supports_column_abspos
-                        && Self::establishes_column_abspos_containing_block(facts)
+                        && abspos_engine::establishes_column_containing_block(facts)
                         && self.run.pass.column_abspos_eligibility().allows(child))
             })
             && items.all(|item| {
@@ -9630,7 +9625,7 @@ impl<'pass> BlockFormattingContext<'pass> {
                     ..Default::default()
                 });
             if fragmentainer.column_abspos.is_some()
-                && (!is_column_flex || Self::establishes_column_abspos_containing_block(self.facts(node)))
+                && (!is_column_flex || abspos_engine::establishes_column_containing_block(self.facts(node)))
             {
                 child.column_containing_block_input = Some(Box::new(pending.input.clone()));
             }

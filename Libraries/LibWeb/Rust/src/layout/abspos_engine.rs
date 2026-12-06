@@ -127,6 +127,11 @@ impl ContainingBlockGeometry {
     }
 }
 
+pub(super) fn establishes_column_containing_block(facts: NodeFacts<'_>) -> bool {
+    facts.is_relatively_positioned()
+        || node_facts::has_flag(facts.data(), NodeFlag::EstablishesFixedPositionContainingBlock)
+}
+
 pub(super) fn can_fragment_in_columns(pass: &LayoutPass<'_>, entry: &abspos_inputs::PendingAbsposChild) -> bool {
     if !entry.inline_containing_block().is_invalid() || entry.containing_block_info_override.is_some() {
         return false;
@@ -162,7 +167,7 @@ pub(super) struct ColumnAbsposEligibility {
     chains_with_descendants: HashSet<Node>,
     chains_with_anchors: HashSet<Node>,
     column_local_anchor_providers: HashSet<Node>,
-    containing_blocks_with_unroutable_children: HashSet<Node>,
+    unroutable_containing_blocks: HashSet<Node>,
     chains_in_nested_columns: HashSet<Node>,
 }
 
@@ -176,7 +181,7 @@ impl ColumnAbsposEligibility {
     }
 
     pub(super) fn has_unroutable_children(&self, containing_block: Node) -> bool {
-        self.containing_blocks_with_unroutable_children.contains(&containing_block)
+        self.unroutable_containing_blocks.contains(&containing_block)
     }
 
     fn provides_column_local_anchor(&self, node: Node) -> bool {
@@ -509,8 +514,8 @@ pub(super) fn column_abspos_eligibility(pass: &LayoutPass<'_>) -> ColumnAbsposEl
         }
     }
     for (child, containing_block) in containing_blocks {
-        if !eligibility.allows(child) {
-            eligibility.containing_blocks_with_unroutable_children.insert(containing_block);
+        if !eligibility.allows(child) || !establishes_column_containing_block(NodeFacts::new(pass, containing_block)) {
+            eligibility.unroutable_containing_blocks.insert(containing_block);
         }
     }
     eligibility

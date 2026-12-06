@@ -1,22 +1,28 @@
 <!DOCTYPE html>
 <script src="include.js"></script>
 <style>
-    #columns { columns: 2; column-gap: 0; column-fill: auto; width: 100px; height: 100px; }
-    #flex { display: flex; flex-direction: column; height: 200px; }
-    #item { position: relative; flex: none; height: 200px; }
-    #later { height: 50px; break-inside: avoid; }
-    #positioned-clipped { position: absolute; top: 25%; height: 25%; width: 10px; overflow: hidden; }
+    .columns { columns: 2; column-gap: 0; column-fill: auto; width: 100px; height: 100px; }
+    .flex { display: flex; flex-direction: column; height: 200px; }
+    .item { position: relative; flex: none; height: 200px; }
+    .later { height: 50px; break-inside: avoid; }
+    .positioned { position: absolute; top: 25%; height: 25%; width: 10px; }
 </style>
-<div id="columns">
-    <div id="flex"><div id="item">
+<div class="columns">
+    <div id="flex" class="flex"><div id="item" class="item">
         <div style="height: 100px"></div>
-        <div id="later"><div id="positioned-clipped"></div></div>
+        <div id="later" class="later"><div id="positioned-clipped" class="positioned" style="overflow: hidden"></div></div>
+    </div></div>
+</div>
+<div class="columns">
+    <div id="sticky-flex" class="flex"><div id="sticky-item" class="item" style="position: sticky">
+        <div style="height: 100px"></div>
+        <div id="sticky-later" class="later"><div id="positioned-sticky" class="positioned"></div></div>
     </div></div>
 </div>
 <script>
     test(() => {
-        const { x: left, y: top } = document.getElementById("columns").getBoundingClientRect();
-        for (const box of document.querySelectorAll("#columns [id]")) {
+        for (const box of document.querySelectorAll(".columns [id]")) {
+            const { x: left, y: top } = box.closest(".columns").getBoundingClientRect();
             const rects = [...box.getClientRects()].map(({ x, y, width, height }) =>
                 `${x - left},${y - top} ${width}x${height}`);
             println(`${box.id}: ${rects.join(" | ")}`);
