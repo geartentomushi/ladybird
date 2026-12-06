@@ -174,6 +174,11 @@ Status tags:
 - **Why it existed**: The default stylesheet used physical `padding: 1px 3px`, which left 3px of padding on the left and right edges (the block axis) in vertical writing modes instead of 1px.
 - **Fix**: Switched the default text-input rule to logical `padding-block: 1px; padding-inline: 3px;` so block-axis padding stays 1px in every writing mode.
 
+### Resume in-flow nested multicol containers in outer columns *(Active; PR pending)*
+- **Issue**: A nested multicol container could overflow one outer column rather than continuing in the next.
+- **Why it existed**: Its independent block formatting context laid out all inner columns in a single run.
+- **Fix**: Lay out the inner columns that fit in one outer fragmentainer and keep the next inner column's break token in the outer break token.
+
 ### [PR #209](https://github.com/geartentomushi/ladybird/pull/209) — Size animated nested SVG viewports from XML attributes *(Active)*
 - **Issue**: A nested SVG could grow to the outer SVG's width when CSS animated its width to `inherit`.
 - **Why it existed**: Nested viewports used the same computed CSS sizing properties as outer SVG boxes, so CSS could override the XML dimensions.

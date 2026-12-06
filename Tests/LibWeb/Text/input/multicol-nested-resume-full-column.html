@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<style>
+body { margin: 0; }
+.outer { width: 200px; height: 100px; columns: 2; column-fill: auto; gap: 0; }
+.float { float: left; width: 100px; height: 100px; background: blue; }
+.inner { width: 50px; columns: 2; column-fill: auto; gap: 0; }
+.payload { height: 180px; background: green; }
+</style>
+<div class="outer">
+    <div style="height: 80px"></div>
+    <div class="float"></div>
+    <div class="inner"><div class="payload"></div></div>
+</div>
+<script>
+window.addEventListener("load", () => {
+    const rect = selector => {
+        return Array.from(document.querySelector(selector).getClientRects(),
+            r => [r.x, r.y, r.width, r.height].join(",")).join(" ");
+    };
+    internals.signalTestIsDone("float:" + rect(".float") + "\ninner:" + rect(".inner") + "\npayload:" + rect(".payload") + "\n");
+});
+</script>
