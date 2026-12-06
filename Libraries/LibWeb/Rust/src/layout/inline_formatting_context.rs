@@ -1730,11 +1730,19 @@ pub(super) type TextBoxTrimMemo = crate::fast_hash::FastMap<(Node, bool), bool>;
 
 impl TextBoxTrimSides {
     pub(crate) fn of_block_container(pass: &LayoutPass<'_>, block_container: Node) -> Self {
-        // FIXME: Trim the lines of vertical writing modes too.
-        if StyleValues::for_node(pass, block_container).writing_mode()
-            != crate::css::css_enums::writing_mode::HORIZONTAL_TB
-        {
-            return Self::default();
+        use crate::css::css_enums::{text_box_trim, writing_mode};
+
+        let style = StyleValues::for_node(pass, block_container);
+        match style.writing_mode() {
+            writing_mode::VERTICAL_LR | writing_mode::VERTICAL_RL => {
+                let trim = style.text_box_trim();
+                return Self {
+                    start: matches!(trim, text_box_trim::TRIM_START | text_box_trim::TRIM_BOTH),
+                    end: matches!(trim, text_box_trim::TRIM_END | text_box_trim::TRIM_BOTH),
+                };
+            }
+            writing_mode::HORIZONTAL_TB => {}
+            _ => return Self::default(),
         }
         let mut memo = pass.text_box_trim_memo();
         Self {

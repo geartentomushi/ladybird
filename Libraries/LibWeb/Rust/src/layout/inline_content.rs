@@ -263,8 +263,8 @@ impl InkOnlyHangingSpace {
 impl LineRecord {
     pub(crate) fn mirrored_block_offset(&self, block_offset: CssPixels, block_length: CssPixels) -> CssPixels {
         let line_block_start = self.block_end - self.block_length;
-        let line_content_block_end = self.block_end - self.clearance_block_length;
-        line_block_start + line_content_block_end - block_offset - block_length
+        // Clearance and block-end trim change the line's extent, not the position of its contents.
+        line_block_start + self.next_line_block_offset - block_offset - block_length
     }
 
     pub(crate) fn physical_horizontal_extent(&self) -> CssPixels {

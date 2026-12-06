@@ -1,0 +1,10 @@
+vertical-rl none: 80px, text shifts 0, 0
+vertical-rl trim-start: 70px, text shifts -10, -10
+vertical-rl trim-end: 66px, text shifts 0, 0
+vertical-rl trim-both: 56px, text shifts -10, -10
+vertical-rl none: 80px, text shifts 0, 0
+vertical-lr none: 80px, text shifts 0, 0
+vertical-lr trim-start: 66px, text shifts -14, -14
+vertical-lr trim-end: 70px, text shifts 0, 0
+vertical-lr trim-both: 56px, text shifts -14, -14
+vertical-lr none: 80px, text shifts 0, 0

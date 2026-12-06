@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<link rel="stylesheet" href="../../../Ref/input/wpt-import/fonts/ahem.css">
+<style>
+    #target {
+        font: 20px/40px Ahem;
+        inline-size: 100px;
+        text-box-edge: cap alphabetic;
+    }
+</style>
+<div id="target">A<br>B</div>
+<script src="../include.js"></script>
+<script>
+    asyncTest(async done => {
+        await document.fonts.ready;
+        const target = document.getElementById("target");
+        const range = document.createRange();
+
+        for (const mode of ["vertical-rl", "vertical-lr"]) {
+            target.style.writingMode = mode;
+            function blockOffsets() {
+                const box = target.getBoundingClientRect();
+                return [target.firstChild, target.lastChild].map(node => {
+                    range.selectNode(node);
+                    const text = range.getBoundingClientRect();
+                    return mode === "vertical-rl" ? box.right - text.right : text.left - box.left;
+                });
+            }
+
+            target.style.textBoxTrim = "none";
+            const initial = blockOffsets();
+            for (const trim of ["none", "trim-start", "trim-end", "trim-both", "none"]) {
+                target.style.textBoxTrim = trim;
+                const shifts = blockOffsets().map((offset, i) => offset - initial[i]);
+                println(`${mode} ${trim}: ${target.offsetWidth}px, text shifts ${shifts.join(", ")}`);
+            }
+        }
+        done();
+    });
+</script>
