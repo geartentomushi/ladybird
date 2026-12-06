@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html class="reftest-wait">
+<link rel="match" href="../expected/font-palette-cascade-layer-ref.html">
+<style id="order">@layer high, low;</style>
+<style>
+    @font-face {
+        font-family: Palette;
+        src: url(wpt-import/css/css-fonts/resources/COLR-palettes-test-font.ttf);
+    }
+    @layer low {
+        @font-palette-values --test { font-family: Palette; base-palette: 0; }
+    }
+    @layer high {
+        @font-palette-values --test { font-family: Palette; base-palette: 1; }
+    }
+    div { font: 48px Palette; font-palette: --test; }
+</style>
+<div>A</div>
+<script>
+    document.fonts.ready.then(() => requestAnimationFrame(() => requestAnimationFrame(() => {
+        document.getElementById("order").sheet.disabled = true;
+        document.documentElement.classList.remove("reftest-wait");
+    })));
+</script>

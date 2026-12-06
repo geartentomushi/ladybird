@@ -102,6 +102,7 @@ pub extern "C" fn rust_rule_list_has_font_or_layer_rules(list: &NativeRuleList) 
             rule.rule_type(),
             NativeRuleType::FontFace
                 | NativeRuleType::FontFeatureValues
+                | NativeRuleType::FontPaletteValues
                 | NativeRuleType::Import
                 | NativeRuleType::LayerBlock
                 | NativeRuleType::LayerStatement
@@ -407,6 +408,7 @@ impl<'a> RuleRef<'a> {
                 RulePayload::Property(property) => Some(property.name.clone()),
                 RulePayload::Keyframes(name) => Some(name.borrow().clone()),
                 RulePayload::CounterStyle(rule) => Some(rule.name()),
+                RulePayload::FontPaletteValues { name, .. } => Some(name.clone()),
                 RulePayload::PositionTry { name, .. } => Some(name.clone()),
                 _ => None,
             },
@@ -651,7 +653,7 @@ pub unsafe extern "C" fn rust_rule_list_visit_font_rules(
     let _ = list.visit_descendant_rules(&mut |rule| {
         if matches!(
             rule.rule_type(),
-            NativeRuleType::FontFace | NativeRuleType::FontFeatureValues
+            NativeRuleType::FontFace | NativeRuleType::FontFeatureValues | NativeRuleType::FontPaletteValues
         ) {
             unsafe {
                 visit(context, &NativeRuleView { rule, containers: &[] });

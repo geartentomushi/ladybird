@@ -37,7 +37,7 @@ namespace Gfx {
 
 static Atomic<u64> s_next_id { 1 };
 
-Font::Font(NonnullRefPtr<Typeface const> typeface, float point_width, float point_height, FontVariationSettings const variations, ShapeFeatures const& features, FontSynthesis synthesis, FontMetricOverrides metric_overrides)
+Font::Font(NonnullRefPtr<Typeface const> typeface, float point_width, float point_height, FontVariationSettings const variations, ShapeFeatures const& features, FontSynthesis synthesis, FontMetricOverrides metric_overrides, FontPalette const& palette)
     : m_id(s_next_id.fetch_add(1, AK::MemoryOrder::memory_order_relaxed))
     , m_typeface(move(typeface))
     , m_point_width(point_width)
@@ -46,6 +46,7 @@ Font::Font(NonnullRefPtr<Typeface const> typeface, float point_width, float poin
     , m_shape_features(features)
     , m_synthesis(synthesis)
     , m_metric_overrides(metric_overrides)
+    , m_palette(palette)
 {
     m_pixel_size = m_point_height * (DEFAULT_DPI / POINTS_PER_INCH);
     m_style = m_typeface->style_for_variations(m_font_variation_settings.to_sorted_list());
@@ -54,6 +55,65 @@ Font::Font(NonnullRefPtr<Typeface const> typeface, float point_width, float poin
     m_pixel_metrics.ascent = metric_overrides.ascent.value_or(m_pixel_metrics.ascent);
     m_pixel_metrics.descent = metric_overrides.descent.value_or(m_pixel_metrics.descent);
     m_pixel_metrics.line_gap = metric_overrides.line_gap.value_or(m_pixel_metrics.line_gap);
+}
+
+Vector<u32> Font::palette_colors() const
+{
+    if (m_is_invisible)
+        return {};
+    auto* face = hb_font_get_face(m_harfbuzz_font);
+    unsigned count = hb_ot_color_palette_get_colors(face, m_palette.index, 0, nullptr, nullptr);
+    Vector<hb_color_t> colors;
+    colors.resize(count);
+    hb_ot_color_palette_get_colors(face, m_palette.index, 0, &count, colors.data());
+    Vector<u32> result;
+    result.ensure_capacity(count);
+    for (unsigned i = 0; i < count; ++i) {
+        auto color = colors[i];
+        result.unchecked_append((static_cast<u32>(hb_color_get_alpha(color)) << 24)
+            | (static_cast<u32>(hb_color_get_red(color)) << 16)
+            | (static_cast<u32>(hb_color_get_green(color)) << 8)
+            | hb_color_get_blue(color));
+    }
+    for (auto const& entry : m_palette.overrides) {
+        if (entry.index < result.size())
+            result[entry.index] = entry.color;
+    }
+    return result;
+}
+
+NonnullRefPtr<Font const> Font::with_palette(u32 index, Optional<PaletteBackground> background, ReadonlySpan<FontPalette::Override> overrides) const
+{
+    if (m_is_invisible)
+        return *this;
+    auto* face = hb_font_get_face(m_harfbuzz_font);
+    auto count = hb_ot_color_palette_get_count(face);
+    if (count == 0)
+        return *this;
+
+    if (background.has_value()) {
+        auto flag = *background == PaletteBackground::Light
+            ? HB_OT_COLOR_PALETTE_FLAG_USABLE_WITH_LIGHT_BACKGROUND
+            : HB_OT_COLOR_PALETTE_FLAG_USABLE_WITH_DARK_BACKGROUND;
+        for (index = 0; index < count; ++index) {
+            if (hb_ot_color_palette_get_flags(face, index) & flag)
+                break;
+        }
+    }
+    if (index >= count)
+        index = 0;
+
+    FontPalette palette { .index = static_cast<u16>(index), .overrides = {} };
+    if (!overrides.is_empty()) {
+        auto color_count = hb_ot_color_palette_get_colors(face, index, 0, nullptr, nullptr);
+        for (auto const& entry : overrides) {
+            if (entry.index < color_count)
+                palette.overrides.append(entry);
+        }
+    }
+    if (palette == m_palette)
+        return *this;
+    return m_typeface->font(point_size(), variation_settings(), features(), synthesis(), m_metric_overrides, palette);
 }
 
 FontPixelMetrics Font::compute_pixel_metrics() const

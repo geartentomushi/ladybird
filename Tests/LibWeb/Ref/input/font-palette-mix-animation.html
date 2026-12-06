@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<link rel="match" href="../expected/font-palette-mix-animation-ref.html">
+<link rel="mismatch" href="../expected/font-palette-mix-animation-default.html">
+<style>
+    @font-face {
+        font-family: Palette;
+        src: url(wpt-import/css/css-fonts/resources/COLR-palettes-test-font.ttf);
+    }
+    @font-palette-values --black {
+        font-family: Palette;
+        override-colors: 3 black;
+    }
+    @font-palette-values --white {
+        font-family: Palette;
+        override-colors: 3 white;
+    }
+    @keyframes mix {
+        from { font-palette: --black; }
+        to { font-palette: --white; }
+    }
+    span {
+        font: 48px Palette;
+        animation: mix 2s linear -1s paused;
+    }
+</style>
+<span>A</span>

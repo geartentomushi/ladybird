@@ -133,8 +133,8 @@ void StyleSheetState::disconnect_font_faces_in_rule(RustRule const& rule)
             face->disconnect_from_css_rule();
     }
     // NB: A rule is disconnected before it leaves this sheet, so the sheet still declares its feature values.
-    if (rule.type() == RustRule::Type::FontFeatureValues)
-        forget_font_feature_values();
+    if (rule.type() == RustRule::Type::FontFeatureValues || rule.type() == RustRule::Type::FontPaletteValues)
+        forget_font_values();
     if (auto* children = Parser::ValueParserFFI::rust_rule_children(rule.handle()))
         disconnect_font_faces_in_rules(children);
 }
@@ -152,16 +152,20 @@ void StyleSheetState::disconnect_font_faces_in_rules(Parser::ValueParserFFI::Nat
             if (auto document = sheet.owning_document())
                 document->font_computer().forget_font_feature_values_declared_by(rule);
         }
+        if (rule.type() == RustRule::Type::FontPaletteValues) {
+            if (auto document = sheet.owning_document())
+                document->font_computer().forget_font_palette_values_declared_by(rule);
+        }
     });
 }
 
 // An @font-feature-values rule reaches the elements of every tree scope that owns its sheet, where an @font-face rule
 // only reaches the document's font source. So whoever owns the sheet, what was built from its feature values is
 // forgotten when the sheet comes, goes or changes.
-void StyleSheetState::forget_font_feature_values()
+void StyleSheetState::forget_font_values()
 {
     if (auto document = owning_document())
-        document->font_computer().forget_font_feature_values_declared_in(*this);
+        document->font_computer().forget_font_values_declared_in(*this);
 }
 
 void StyleSheetState::set_rules(RustRuleList rules)
@@ -288,6 +292,7 @@ static bool rule_may_affect_fonts(RustRule const& rule)
     switch (rule.type()) {
     case RustRule::Type::FontFace:
     case RustRule::Type::FontFeatureValues:
+    case RustRule::Type::FontPaletteValues:
     case RustRule::Type::Import:
     case RustRule::Type::LayerBlock:
     case RustRule::Type::LayerStatement:
@@ -460,7 +465,7 @@ void StyleSheetState::add_owning_document_or_shadow_root(DOM::Node& document_or_
     if (!disabled() && document_or_shadow_root.is_document() && !had_document_owner)
         document_or_shadow_root.document().font_computer().load_fonts_from_sheet(*this);
     if (!disabled())
-        forget_font_feature_values();
+        forget_font_values();
 
     for (auto const& import_rule : m_import_rules) {
         if (import_rule->loaded_style_sheet())
@@ -486,7 +491,7 @@ void StyleSheetState::remove_owning_document_or_shadow_root(DOM::Node& document_
     if (!disabled() && is_removing_last_document_owner)
         document_or_shadow_root.document().font_computer().unload_fonts_from_sheet(*this);
     if (!disabled())
-        forget_font_feature_values();
+        forget_font_values();
 
     m_owning_documents_or_shadow_roots.remove(document_or_shadow_root);
     document_or_shadow_root.document().note_style_sheet_set_change();
@@ -527,7 +532,7 @@ void StyleSheetState::set_disabled(bool disabled)
         document->font_computer().unload_fonts_from_sheet(*this);
         document->fonts()->synchronize_css_connected_font_order();
     }
-    forget_font_feature_values();
+    forget_font_values();
 
     invalidate_owners();
 }
@@ -589,7 +594,7 @@ void StyleSheetState::reload_fonts_after_media_query_change()
 // and maintain this ordering.
 void StyleSheetState::synchronize_fonts_after_rule_change()
 {
-    forget_font_feature_values();
+    forget_font_values();
     if (!has_document_owner())
         return;
 

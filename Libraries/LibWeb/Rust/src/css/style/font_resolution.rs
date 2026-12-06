@@ -6,7 +6,8 @@
 
 use super::HashMap;
 use super::bridge::{
-    FONT_RESOLUTION_FEATURE_INPUT_COUNT, FfiFontResolutionRequest, FfiHostHandle, FfiResolvedFont, FontSizeAdjustKind,
+    FONT_RESOLUTION_FEATURE_INPUT_COUNT, FfiFontResolutionRequest, FfiHostHandle, FfiResolvedFont,
+    FontResolutionFeatureInput, FontSizeAdjustKind,
 };
 use super::tree::TreeScopeID;
 use crate::css::host_shared::HostShared;
@@ -215,6 +216,8 @@ struct FontResolution {
 struct FontResolutions {
     /// Each holding its request once.
     resolutions: Vec<FontResolution>,
+    /// In resolution order for the mixed cache; empty for ordinary resolutions.
+    mixed_cascades: Vec<FrozenFontListRef>,
     /// The resolutions by the hash of their requests' identities.
     by_identity: HashMap<u64, SmallVec<[u32; 1]>>,
     /// The resolutions by the content of the values their requests name, for a request naming
@@ -226,6 +229,7 @@ impl FontResolutions {
     fn heap_size(&self) -> usize {
         use crate::heap_size::{map_bytes, small_vec_bytes, vec_bytes};
         vec_bytes(&self.resolutions)
+            + vec_bytes(&self.mixed_cascades)
             + self
                 .resolutions
                 .iter()
@@ -252,8 +256,8 @@ impl FontResolutions {
 /// font-environment generation. This is retained engine state: an evaluation step reads it and
 /// never calls the host.
 ///
-/// It names the cascades it was given without holding a reference to any of them. The host's
-/// cascade memo keeps every cascade it resolves alive until it publishes the font faces of a later
+/// Except for palette mixes, it names the cascades it was given without holding a reference.
+/// The host's cascade memo keeps those cascades alive until it publishes the font faces of a later
 /// generation, which empties the cache, and a lookup answers only for the generation the cache was
 /// filled at. So the engine never gives up the last reference to a cascade, whose release
 /// releases fonts into host caches, and nothing in the cache stops it from moving to another
@@ -266,6 +270,8 @@ impl FontResolutions {
 pub(super) struct FontResolutionCache {
     generation: Option<u64>,
     resolutions: ForkShared<FontResolutions>,
+    /// Mixed cascades can be evicted by the host memo and are owned here only through the current update.
+    mixed_resolutions: ForkShared<FontResolutions>,
     /// Whether a lookup finds a resolution made for equal values by other identities, which a
     /// style pass needs: it computes the values its requests name anew each time.
     matches_by_content: bool,
@@ -285,6 +291,7 @@ impl FontResolutionCache {
     pub(super) fn heap_size(&self) -> usize {
         use crate::heap_size::vec_bytes;
         self.resolutions.heap_size()
+            + self.mixed_resolutions.heap_size()
             + self.held_cascades.as_ref().map_or(0, vec_bytes)
             + vec_bytes(&self.carried)
             + size_of_val::<[TreeScopeID]>(&self.feature_values_shadow_scopes)
@@ -343,12 +350,17 @@ impl FontResolutionCache {
 
     /// Forget every resolution, keeping the requests they answered.
     fn carry_requests(&mut self) {
+        self.forget_mixed_resolutions();
         let resolutions = self.resolutions.take();
         self.carried
             .extend(resolutions.resolutions.into_iter().map(|resolution| resolution.request));
         if let Some(held) = &mut self.held_cascades {
             held.clear();
         }
+    }
+
+    pub(super) fn forget_mixed_resolutions(&mut self) {
+        self.mixed_resolutions.assign(FontResolutions::default());
     }
 
     /// Take the requests the earlier generations resolved, which no resolution of this one
@@ -377,16 +389,21 @@ impl FontResolutionCache {
         if self.generation != Some(request.font_environment_generation) {
             return None;
         }
-        if let Some(resolution) = self.resolutions.find(&request) {
+        let resolutions = if requests_palette_mix(&request) {
+            &self.mixed_resolutions
+        } else {
+            &self.resolutions
+        };
+        if let Some(resolution) = resolutions.find(&request) {
             return Some(resolution.ffi);
         }
         if !self.matches_by_content {
             return None;
         }
         // A family or feature value equal to one a resolution was made for resolves the same.
-        let candidates = self.resolutions.by_content.get(&request_content_hash(&request))?;
+        let candidates = resolutions.by_content.get(&request_content_hash(&request))?;
         candidates.iter().find_map(|&index| {
-            let resolution = &self.resolutions.resolutions[index as usize];
+            let resolution = &resolutions.resolutions[index as usize];
             resolution
                 .request
                 .names_values_equal_to(&request)
@@ -407,20 +424,32 @@ impl FontResolutionCache {
             held.extend(resolved_held);
         }
         let resolutions = resolved.resolutions.take().resolutions;
-        let count = resolutions.len();
+        let mixed = resolved.mixed_resolutions.take();
+        let count = resolutions.len() + mixed.resolutions.len();
         for resolution in resolutions {
             self.insert(resolution.request, resolution.ffi, None);
+        }
+        for (resolution, cascade) in mixed.resolutions.into_iter().zip(mixed.mixed_cascades) {
+            self.insert(resolution.request, resolution.ffi, Some(cascade));
         }
         count
     }
 
     fn insert(&mut self, request: FontRequest, ffi: FfiResolvedFont, font_cascade_list: Option<FrozenFontListRef>) {
-        if let (Some(held), Some(font_cascade_list)) = (&mut self.held_cascades, font_cascade_list) {
-            held.push(font_cascade_list);
-        }
         let request_ffi = request.ffi();
         let identity_hash = request_identity_hash(&request_ffi);
-        let resolutions = &mut *self.resolutions;
+        let is_mixed = requests_palette_mix(&request_ffi);
+        let (resolutions, mixed_cascade) = if is_mixed {
+            (
+                &mut *self.mixed_resolutions,
+                Some(font_cascade_list.expect("a mixed resolution owns its cascade")),
+            )
+        } else {
+            if let (Some(held), Some(font_cascade_list)) = (&mut self.held_cascades, font_cascade_list) {
+                held.push(font_cascade_list);
+            }
+            (&mut *self.resolutions, None)
+        };
         let resolution = FontResolution { request, ffi };
         let same_request = resolutions.by_identity.get(&identity_hash).and_then(|indices| {
             indices
@@ -430,10 +459,16 @@ impl FontResolutionCache {
         });
         if let Some(index) = same_request {
             resolutions.resolutions[index as usize] = resolution;
+            if let Some(cascade) = mixed_cascade {
+                resolutions.mixed_cascades[index as usize] = cascade;
+            }
             return;
         }
         let index = u32::try_from(resolutions.resolutions.len()).expect("a document resolves fewer than 2^32 fonts");
         resolutions.resolutions.push(resolution);
+        if let Some(cascade) = mixed_cascade {
+            resolutions.mixed_cascades.push(cascade);
+        }
         resolutions.by_identity.entry(identity_hash).or_default().push(index);
         resolutions
             .by_content
@@ -441,6 +476,13 @@ impl FontResolutionCache {
             .or_default()
             .push(index);
     }
+}
+
+fn requests_palette_mix(request: &FfiFontResolutionRequest) -> bool {
+    matches!(
+        requested_value(request.font_feature_values[FontResolutionFeatureInput::FontPalette as usize]),
+        Some(crate::css::style_value::StyleValueData::PaletteMix(_))
+    )
 }
 
 /// A `Web::CSS::FontFaceSnapshot`, which Rust only names by pointer.
@@ -596,10 +638,8 @@ impl FontResolverHost {
                 request.ffi(),
             )
         };
-        // SAFETY: A fork's resolution hands over a reference to the cascade it names.
-        let font_cascade_list = cache
-            .held_cascades
-            .is_some()
+        // SAFETY: Forks and palette-mix resolutions are handed a reference to the cascade.
+        let font_cascade_list = (cache.held_cascades.is_some() || requests_palette_mix(&request.ffi()))
             .then(|| unsafe { FrozenFontListRef::adopt(ffi.font_cascade_list.as_pointer()) });
         cache.insert(request, ffi, font_cascade_list);
     }
@@ -777,5 +817,58 @@ mod tests {
         assert_eq!(Arc::strong_count(&FORK_LIST), references);
         drop(resolver);
         assert_eq!(Arc::strong_count(&FORK_LIST), references);
+    }
+
+    #[test]
+    fn mixed_font_resolution_releases_its_cascade_after_the_update() {
+        use crate::css::css_tokenizer::TokenizerInput;
+        use crate::css::parser::value_parser::{ParseContext, ParseOutcome, parse_css_value_from_source};
+        use crate::css::property_metadata::property_id;
+
+        let ParseOutcome::Parsed(palette) = parse_css_value_from_source(
+            &ParseContext::default(),
+            property_id::FONT_PALETTE,
+            TokenizerInput::Latin1(b"palette-mix(light, dark)"),
+        ) else {
+            panic!("expected a palette mix");
+        };
+        let family = RetainedStyleValueData::from_owned(StyleValueData::Keyword { keyword: 1 });
+        let mut request = FfiFontResolutionRequest {
+            font_family: FfiHostHandle::from_pointer(family.pointer().cast()),
+            font_feature_values: [FfiHostHandle::from_pointer(std::ptr::null()); FONT_RESOLUTION_FEATURE_INPUT_COUNT],
+            font_size_raw: 1024,
+            font_slope: 0,
+            font_weight: 400.0,
+            font_width: 100.0,
+            font_optical_sizing: 0,
+            font_oblique_angle: 14.0,
+            font_synthesis: 0,
+            font_size_adjust: FontSizeAdjustKind::None,
+            font_size_adjust_metric: 0,
+            font_size_adjust_value: 0.0,
+            font_feature_values_scope: 0,
+            font_environment_generation: 1,
+        };
+        request.font_feature_values[FontResolutionFeatureInput::FontPalette as usize] =
+            FfiHostHandle::from_pointer(std::ptr::from_ref(&*palette).cast());
+
+        let cascade = Arc::new(FrozenFontList::empty());
+        let ffi = FfiResolvedFont {
+            font_cascade_list: FfiHostHandle::from_pointer(Arc::as_ptr(&cascade).cast()),
+            ..Default::default()
+        };
+        let mut cache = FontResolutionCache::default();
+        cache.prepare(request.font_environment_generation);
+        cache.insert(
+            FontRequest::new(request),
+            ffi,
+            Some(FrozenFontListRef::new(cascade.clone())),
+        );
+        assert_eq!(cache.lookup(request).unwrap().font_cascade_list, ffi.font_cascade_list);
+        assert_eq!(Arc::strong_count(&cascade), 2);
+
+        cache.forget_mixed_resolutions();
+        assert!(cache.lookup(request).is_none());
+        assert_eq!(Arc::strong_count(&cascade), 1);
     }
 }

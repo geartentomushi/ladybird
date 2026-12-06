@@ -1334,12 +1334,13 @@ pub(super) fn font_resolution_request<'a>(
     };
     let (font_size_adjust, font_size_adjust_metric, font_size_adjust_value) =
         font_size_adjust_of(value_of(prop::FONT_SIZE_ADJUST));
-    // Only `font-variant-alternates` reads `@font-feature-values`, so every other request resolves
-    // once for all scopes.
     let names_alternates = !font_feature_values[bridge::FontResolutionFeatureInput::FontVariantAlternates as usize]
         .as_pointer()
         .is_null();
-    let feature_values_scope = names_alternates
+    let names_palette = !font_feature_values[bridge::FontResolutionFeatureInput::FontPalette as usize]
+        .as_pointer()
+        .is_null();
+    let feature_values_scope = (names_alternates || names_palette)
         .then(feature_values_scope)
         .unwrap_or(TreeScopeID::DOCUMENT);
     bridge::FfiFontResolutionRequest {
@@ -1441,6 +1442,7 @@ const FONT_RESOLUTION_FEATURE_PROPERTIES: [(bridge::FontResolutionFeatureInput, 
         (Input::FontVariantAlternates, prop::FONT_VARIANT_ALTERNATES, NORMAL),
         (Input::FontKerning, prop::FONT_KERNING, AUTO),
         (Input::TextRendering, prop::TEXT_RENDERING, AUTO),
+        (Input::FontPalette, prop::FONT_PALETTE, NORMAL),
     ]
 };
 

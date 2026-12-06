@@ -103,7 +103,7 @@ using ComputedFontFamily = Variant<GenericFontFamily, ComputedFontFamilyName>;
 
 // The computed values a font resolution reads beside the family, by StyleEngineFFI::FontResolutionFeatureInput; a null
 // one has its property's initial value. They select the OpenType features and the variations of the fonts.
-static constexpr size_t font_resolution_feature_input_count = 11;
+static constexpr size_t font_resolution_feature_input_count = 12;
 using FontResolutionFeatureValues = Array<ValueComparingRefPtr<StyleValue const>, font_resolution_feature_input_count>;
 
 // A font-size-adjust that scales the size fonts are selected at: the metric it normalizes, and the proportion of the
@@ -248,7 +248,8 @@ public:
     // An @font-feature-values rule reaches the elements of every tree scope its sheet is in, where @font-face only
     // reaches the document's font source, so its sheet forgets what was built from it whoever owns the sheet.
     void forget_font_feature_values_declared_by(RustRuleView const&);
-    void forget_font_feature_values_declared_in(StyleSheetState const&);
+    void forget_font_palette_values_declared_by(RustRuleView const&);
+    void forget_font_values_declared_in(StyleSheetState const&);
 
     u64 environment_generation() const { return m_environment_generation; }
 

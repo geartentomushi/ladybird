@@ -27,7 +27,7 @@ RefPtr<Gfx::Font const> RegisteredTypefaces::font_described_by(DisplayListFontDe
         return nullptr;
     if (description.is_invisible)
         return typeface->value->invisible_font(description.point_size, description.variation_settings, {}, description.synthesis);
-    return typeface->value->font(description.point_size, description.variation_settings, {}, description.synthesis);
+    return typeface->value->font(description.point_size, description.variation_settings, {}, description.synthesis, {}, description.palette);
 }
 
 }

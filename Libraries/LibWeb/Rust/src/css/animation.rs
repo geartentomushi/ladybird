@@ -8142,6 +8142,27 @@ pub(crate) fn interpolate_value(
         // The property’s values cannot be meaningfully combined, thus it is not additive and interpolation swaps from Va to Vb at 50% (p=0.5), i.e.
         return discrete_value(context, from, to, delta);
     }
+    if property_id == crate::css::property_metadata::property_id::FONT_PALETTE {
+        if delta <= 0.0 || from == to {
+            return unsafe { handled_borrowed_value(from) };
+        }
+        if delta >= 1.0 {
+            return unsafe { handled_borrowed_value(to) };
+        }
+        return owned(StyleValueData::PaletteMix(StyleValueBox::new(
+            crate::css::style_value::PaletteMixPayload {
+                method: RetainedStyleValueData::none(),
+                palettes: RetainedStyleValueDataList::from_retained_values(vec![
+                    RetainedStyleValueData::from_arc(StyleValueArc::new(from.clone())),
+                    RetainedStyleValueData::from_arc(StyleValueArc::new(to.clone())),
+                ]),
+                percentages: RetainedStyleValueDataList::from_retained_values(vec![
+                    RetainedStyleValueData::none(),
+                    retained_percentage(delta * 100.0),
+                ]),
+            },
+        )));
+    }
     if is_sizing_property(property_id)
         && let Some(value) = combine_calc_size(context, from, to, |from, to| {
             // https://drafts.csswg.org/css-sizing-4/#interpolate-calc-size

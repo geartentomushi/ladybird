@@ -1,0 +1,16 @@
+<!DOCTYPE html>
+<style>
+    @font-face {
+        font-family: Palette;
+        src: url(../input/wpt-import/css/css-fonts/resources/COLR-palettes-test-font.ttf);
+    }
+    @font-palette-values --midpoint {
+        font-family: Palette;
+        override-colors: 3 rgb(99 99 99);
+    }
+    span {
+        font: 48px Palette;
+        font-palette: --midpoint;
+    }
+</style>
+<span>A</span>

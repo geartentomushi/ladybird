@@ -820,6 +820,21 @@ impl RetainedState {
             unreachable!("the style engine answers every row");
         }
         let values = |property| Some(writer.effective_value(property));
+        // Palette weights may read the element's own font metrics and line height.
+        let palette_index = bridge::FontResolutionFeatureInput::FontPalette as usize;
+        let final_request =
+            engine_sample::font_resolution_request(values, inputs, || self.font_feature_values_scope(target.node()));
+        let (request, resolved) = if final_request.font_feature_values[palette_index].address
+            != request.font_feature_values[palette_index].address
+        {
+            let Some(resolved) = self.resolved_font(final_request) else {
+                *suspended_font = Some(font_resolution::FontRequest::new(final_request));
+                return None;
+            };
+            (final_request, resolved)
+        } else {
+            (request, resolved)
+        };
         let line_height_used_after = engine_sample::used_line_height(values, &request, &resolved);
         let font = engine_sample::font_group_build_inputs(values, &request, line_height_used_after, &resolved);
         Some(DrivenValues {

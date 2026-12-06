@@ -177,6 +177,11 @@ void FontCascadeList::unref() const
     FFI::ladybird_gfx_frozen_font_list_release(this);
 }
 
+bool FontCascadeList::has_one_ref() const
+{
+    return FFI::ladybird_gfx_frozen_font_list_has_one_ref(this);
+}
+
 }
 
 extern "C" {

@@ -5,6 +5,7 @@
  */
 
 use super::arbitrary_substitution::contains_arbitrary_substitution_function;
+use super::color_parser::{parse_color_interpolation_method, parse_mix_percentage};
 use super::component_value::ComponentValue;
 use super::token_stream::TokenStream;
 use super::value_parser::{
@@ -20,7 +21,9 @@ use crate::css::css_enums::{
 };
 use crate::css::css_string::CssString;
 use crate::css::property_metadata::property_id;
-use crate::css::style_value::{FontSourcePayload, FunctionPayload, OpenTypeTaggedPayload, StyleValueBox, UrlPayload};
+use crate::css::style_value::{
+    FontSourcePayload, FunctionPayload, OpenTypeTaggedPayload, PaletteMixPayload, StyleValueBox, UrlPayload,
+};
 use crate::css::style_value::{
     RetainedByteList, RetainedRequestUrlModifierList, RetainedString, RetainedStyleValueData,
     RetainedStyleValueDataList, StyleValueData,
@@ -706,7 +709,77 @@ pub(crate) fn parse_font_descriptor(
     })
 }
 
+fn parse_palette(context: &ParseContext, component: &ComponentValue) -> Option<StyleValueData> {
+    if let Some(ident) = component.ident() {
+        if let Some(keyword @ (keyword::NORMAL | keyword::LIGHT | keyword::DARK)) =
+            keyword_from_ascii_case_insensitive(ident)
+        {
+            return Some(StyleValueData::Keyword { keyword });
+        }
+        if ident.starts_with(&[u16::from(b'-'), u16::from(b'-')]) {
+            return Some(StyleValueData::CustomIdent {
+                custom_ident: CssString::from_utf16(ident),
+            });
+        }
+        return None;
+    }
+    let (name, values) = component.function()?;
+    if !equals_ascii_case_insensitive(name, b"palette-mix") {
+        return None;
+    }
+    let mut stream = TokenStream::new(values);
+    let start = stream.current_index();
+    let method = parse_color_interpolation_method(&mut stream);
+    if method.is_some() {
+        stream.discard_whitespace();
+        if !stream.consume_a_token().is_comma() {
+            return None;
+        }
+    } else {
+        stream.position = start;
+    }
+    let retain = |value| RetainedStyleValueData::from_arc(StyleValueArc::new(value));
+    let mut palettes = Vec::new();
+    let mut percentages = Vec::new();
+    loop {
+        stream.discard_whitespace();
+        let mut percentage = parse_mix_percentage(context, property_id::FONT_PALETTE, &mut stream);
+        stream.discard_whitespace();
+        palettes.push(retain(parse_palette(context, stream.consume_a_token())?));
+        stream.discard_whitespace();
+        if percentage.is_none() {
+            percentage = parse_mix_percentage(context, property_id::FONT_PALETTE, &mut stream);
+            stream.discard_whitespace();
+        }
+        percentages.push(percentage.map_or_else(RetainedStyleValueData::none, retain));
+        if !stream.has_next_token() {
+            break;
+        }
+        if !stream.consume_a_token().is_comma() {
+            return None;
+        }
+    }
+    Some(StyleValueData::PaletteMix(StyleValueBox::new(PaletteMixPayload {
+        method: method.map_or_else(RetainedStyleValueData::none, retain),
+        palettes: RetainedStyleValueDataList::from_retained_values(palettes),
+        percentages: RetainedStyleValueDataList::from_retained_values(percentages),
+    })))
+}
+
 pub(crate) fn parse_font_property(context: &ParseContext, property: u16, values: &[ComponentValue]) -> ParseOutcome {
+    if property == property_id::FONT_PALETTE
+        && !contains_arbitrary_substitution_function(values)
+        && let [value] = values
+            .iter()
+            .filter(|value| !value.is_whitespace())
+            .collect::<Vec<_>>()
+            .as_slice()
+        && value.function().is_some()
+    {
+        return parse_palette(context, value).map_or(ParseOutcome::Invalid, |value| {
+            ParseOutcome::Parsed(StyleValueArc::new(value))
+        });
+    }
     if !matches!(
         property,
         property_id::FONT_FAMILY
@@ -833,6 +906,25 @@ mod tests {
     fn parse_descriptor(kind: FontDescriptorKind, source: &str) -> ParseOutcome {
         let values = consume_a_list_of_component_values(tokenize_for_parser(source.as_bytes())).unwrap();
         parse_font_descriptor(&context(), kind, &values)
+    }
+
+    #[test]
+    fn parses_palette_mixes() {
+        for source in [
+            "palette-mix(dark)",
+            "palette-mix(in srgb, palette-mix(25% dark, light), --custom 75%, normal)",
+        ] {
+            assert!(
+                matches!(parse(property_id::FONT_PALETTE, source), ParseOutcome::Parsed(_)),
+                "{source}"
+            );
+        }
+        for source in ["palette-mix()", "palette-mix(light,)", "palette-mix(dark -1%, light)"] {
+            assert!(
+                matches!(parse(property_id::FONT_PALETTE, source), ParseOutcome::Invalid),
+                "{source}"
+            );
+        }
     }
 
     #[test]

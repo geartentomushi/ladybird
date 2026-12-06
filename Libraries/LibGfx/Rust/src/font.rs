@@ -1678,6 +1678,16 @@ pub unsafe extern "C" fn ladybird_gfx_frozen_font_list_release(frozen: *const c_
 
 /// # Safety
 ///
+/// `frozen` must name a live frozen list.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ladybird_gfx_frozen_font_list_has_one_ref(frozen: *const c_void) -> bool {
+    // SAFETY: Borrow the reference the caller already owns without taking or giving up a count.
+    let frozen = unsafe { std::mem::ManuallyDrop::new(Arc::from_raw(frozen.cast::<FrozenFontList>())) };
+    Arc::strong_count(&frozen) == 1
+}
+
+/// # Safety
+///
 /// Both pointers must name live frozen lists returned by `ladybird_gfx_frozen_font_list_build`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn ladybird_gfx_frozen_font_lists_equal(list: *const c_void, other: *const c_void) -> bool {

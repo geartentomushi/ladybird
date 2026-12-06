@@ -1,0 +1,1 @@
+palette-mix(light 30%, dark 70%)

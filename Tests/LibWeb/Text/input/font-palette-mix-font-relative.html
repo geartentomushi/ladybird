@@ -1,0 +1,10 @@
+<!DOCTYPE html>
+<script src="include.js"></script>
+<div style="font-size: 10px">
+    <span id="target" style="font-size: 20px; font-palette: palette-mix(light calc((1 + sign(1em - 15px)) * 15%), dark)"></span>
+</div>
+<script>
+    test(() => {
+        println(getComputedStyle(target).fontPalette);
+    });
+</script>

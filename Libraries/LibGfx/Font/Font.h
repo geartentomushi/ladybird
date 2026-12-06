@@ -67,7 +67,7 @@ constexpr float text_shaping_resolution = 64;
 
 class Font : public AtomicRefCounted<Font> {
 public:
-    Font(NonnullRefPtr<Typeface const>, float point_width, float point_height, FontVariationSettings const variations, ShapeFeatures const& features, FontSynthesis synthesis = {}, FontMetricOverrides = {});
+    Font(NonnullRefPtr<Typeface const>, float point_width, float point_height, FontVariationSettings const variations, ShapeFeatures const& features, FontSynthesis synthesis = {}, FontMetricOverrides = {}, FontPalette const& = {});
     ~Font();
 
     u64 id() const { return m_id; }
@@ -93,6 +93,14 @@ public:
     ShapeFeatures const& features() const { return m_shape_features; }
     // How this font is drawn bolder or slanted than its face; weight() and slope() describe the face itself.
     FontSynthesis synthesis() const { return m_synthesis; }
+    FontPalette const& palette() const { return m_palette; }
+
+    enum class PaletteBackground {
+        Light,
+        Dark,
+    };
+    NonnullRefPtr<Font const> with_palette(u32 index, Optional<PaletteBackground>, ReadonlySpan<FontPalette::Override>) const;
+    Vector<u32> palette_colors() const;
 
     bool is_emoji_font() const;
 
@@ -130,6 +138,7 @@ private:
     ShapeFeatures m_shape_features;
     FontSynthesis m_synthesis;
     FontMetricOverrides m_metric_overrides;
+    FontPalette m_palette;
     FontPixelMetrics m_pixel_metrics;
     FaceStyle m_style;
 

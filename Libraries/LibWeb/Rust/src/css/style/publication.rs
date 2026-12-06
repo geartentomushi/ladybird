@@ -759,6 +759,9 @@ impl StyleEngine {
     /// no style update for as long as a task keeps the host from one.
     pub(crate) fn free_style_records_after_tick(&mut self) {
         self.reclaim_unreachable_computed_records();
+        if let Some(cache) = &mut self.retained.font_resolution {
+            cache.forget_mixed_resolutions();
+        }
     }
 
     /// Frees the installed records nothing holds, where nothing views them, and once enough were freed reclaims the

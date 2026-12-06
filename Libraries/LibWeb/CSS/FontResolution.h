@@ -104,7 +104,7 @@ private:
     FontCascadeMemo() = default;
 
     // Resolves against the newest table, through the memo. Called with m_mutex held.
-    NonnullRefPtr<Gfx::FontCascadeList const> resolve_into_memo(FontFaceSnapshot const&, ComputedFontCacheKey const&, FontFeatureValuesProvider const&) const;
+    NonnullRefPtr<Gfx::FontCascadeList const> resolve_into_memo(FontFaceSnapshot const&, ComputedFontCacheKey const&, FontFeatureValuesProvider const&, Vector<NonnullRefPtr<Gfx::FontCascadeList const>>& evicted) const;
     // The memo's cascade for the request where it also answers for the table of the generation, or null. Called with
     // m_mutex held.
     RefPtr<Gfx::FontCascadeList const> cascade_resolved_by(u64 generation, ComputedFontCacheKey const&) const;
@@ -115,10 +115,12 @@ private:
         u64 resolved_at_generation { 0 };
     };
 
-    // Guards the four members below. A resolution runs under it, so a cascade is resolved once however many threads
+    // Guards the members below. A resolution runs under it, so a cascade is resolved once however many threads
     // want it.
     mutable Mutex m_mutex;
     mutable HashMap<ComputedFontCacheKey, MemoizedCascade> m_cascades;
+    mutable size_t m_palette_mix_count { 0 };
+    mutable size_t m_palette_mix_sweep_threshold { 64 };
     // The newest snapshot generation resolved against or forgotten under. An older one would write a stale cascade
     // where every later request reads it.
     mutable u64 m_generation { 0 };
