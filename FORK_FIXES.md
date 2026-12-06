@@ -320,7 +320,7 @@ Status tags:
 - **Why it existed**: Scroll-into-view used viewport distances as local scroll offsets, and passed unscaled movement to outer scroll containers.
 - **Fix**: Align in the scroller's local space for axis-aligned CSS scales, and map the resulting movement back to viewport space before aligning outer scrollers.
 
-### PR: TBD — Reveal offscreen targets as large as the scrollport *(Active)*
+### [PR #257](https://github.com/geartentomushi/ladybird/pull/257) — Reveal offscreen targets as large as the scrollport *(Active)*
 - **Issue**: Nearest alignment left an offscreen target hidden when it was exactly as tall or as wide as the visible area, unlike Chrome and Firefox.
 - **Why it existed**: CSSOM View's nearest-alignment steps distinguish smaller and larger targets but leave equal sizes unspecified.
 - **Fix**: Treat equal sizes as smaller for alignment. This is an early pick of the equal-size fix in [unmerged upstream PR #17190](https://github.com/LadybirdBrowser/ladybird/pull/17190); drop the fork pick during the upstream sync once the fix lands.
