@@ -78,6 +78,7 @@ public:
             .weight = m_cached_weight_range,
             .slope = m_cached_slope,
             .width = m_cached_width_range,
+            .oblique_angles = m_cached_oblique_angles,
         };
     }
 
@@ -166,6 +167,7 @@ private:
     MetricOverride m_descent_override;
     MetricOverride m_line_gap_override;
     int m_cached_slope { 0 };
+    FontObliqueAngleRange m_cached_oblique_angles;
     FontWidthRange m_cached_width_range;
     bool m_width_descriptor_is_auto { true };
     GC::Ptr<FontLoader> m_font_loader;

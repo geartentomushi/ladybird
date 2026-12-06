@@ -265,7 +265,7 @@ enum class FontFamilySource : u8 {
     SystemOnly,
 };
 
-static RefPtr<Gfx::FontCascadeListBuilder> font_matching_algorithm(FontFaceSnapshot const& snapshot, Utf16FlyString const& family_name, FontFaceSnapshot::Family const* author_family, int weight, Percentage const& font_width, int slope, FontFaceSize size, Gfx::FontVariationSettings const& variations, ExplicitVariationAxes explicit_axes, Gfx::ShapeFeatures const& shape_features, Gfx::FontSynthesisRequest const& synthesis_request, FontFamilySource source)
+static RefPtr<Gfx::FontCascadeListBuilder> font_matching_algorithm(FontFaceSnapshot const& snapshot, Utf16FlyString const& family_name, FontFaceSnapshot::Family const* author_family, int weight, Percentage const& font_width, int slope, double oblique_angle, bool oblique_only, FontFaceSize size, Gfx::FontVariationSettings const& variations, ExplicitVariationAxes explicit_axes, Gfx::ShapeFeatures const& shape_features, Gfx::FontSynthesisRequest const& synthesis_request, FontFamilySource source)
 {
     // If a font family match occurs, the user agent assembles the set of font faces in that family and then
     // narrows the set to a single face using other font properties in the order given below.
@@ -298,10 +298,10 @@ static RefPtr<Gfx::FontCascadeListBuilder> font_matching_algorithm(FontFaceSnaps
     Vector<Parser::ValueParserFFI::FfiFontMatchingCandidate> weighed_candidates;
     weighed_candidates.ensure_capacity(matching_family_fonts.size());
     for (auto const& candidate : matching_family_fonts)
-        weighed_candidates.unchecked_append({ candidate.key.weight.min, candidate.key.weight.max, candidate.key.slope, candidate.key.width.min, candidate.key.width.max });
+        weighed_candidates.unchecked_append({ candidate.key.weight.min, candidate.key.weight.max, candidate.key.slope, candidate.key.width.min, candidate.key.width.max, candidate.key.oblique_angles.min, candidate.key.oblique_angles.max });
     Vector<size_t> order;
     order.resize(matching_family_fonts.size());
-    auto order_length = Parser::ValueParserFFI::rust_font_matching_order(weighed_candidates.span(), weight, font_width.value(), slope, order.span());
+    auto order_length = Parser::ValueParserFFI::rust_font_matching_order(weighed_candidates.span(), weight, font_width.value(), slope, static_cast<float>(oblique_angle), author_family != nullptr, oblique_only, order.span());
     for (auto index : order.span().trim(order_length)) {
         if (auto found_font = matching_family_fonts[index].font_with_point_size(snapshot, size, variations, explicit_axes, shape_features, synthesis_request))
             return found_font;
@@ -398,6 +398,7 @@ NonnullRefPtr<Gfx::FontCascadeList const> resolve_font_cascade(FontFaceSnapshot 
     // "oblique-only: Synthesis of an oblique face is allowed when the requested style is oblique, but not when it is
     // italic."
     auto synthesis_style = (key.font_synthesis >> StyleEngineFFI::FONT_SYNTHESIS_STYLE_SHIFT) & 3;
+    auto oblique_only = synthesis_style == StyleEngineFFI::FONT_SYNTHESIS_STYLE_OBLIQUE_ONLY;
     Gfx::FontSynthesisRequest synthesis_request {
         .weight = weight,
         .slope = slope,
@@ -511,8 +512,8 @@ NonnullRefPtr<Gfx::FontCascadeList const> resolve_font_cascade(FontFaceSnapshot 
         auto palette = palette_for_family(family);
         size.palette = &palette;
 
-        // An exact key is not necessarily the only match when a width range can also contain the requested width.
-        if (author_family && !author_family->has_width_ranges) {
+        // A width range or an oblique range can also contain the requested value.
+        if (author_family && !author_family->has_width_ranges && (slope == 1 || !author_family->has_oblique_faces)) {
             MatchingFontCandidate exact {
                 .key = {
                     .family_name = family,
@@ -530,7 +531,7 @@ NonnullRefPtr<Gfx::FontCascadeList const> resolve_font_cascade(FontFaceSnapshot 
         auto platform_family = font_family_name_for_platform(family);
         if (auto system_ui_font_kind = macos_system_ui_font_kind_from_family_name(platform_family.bytes_as_string_view()); system_ui_font_kind.has_value() && !Platform::FontPlugin::the().is_layout_test_mode()) {
             if (author_family) {
-                if (auto author_font = font_matching_algorithm(snapshot, family, author_family, weight, font_width, slope, size, variation, explicit_axes, shape_features, synthesis_request, FontFamilySource::AuthorOnly))
+                if (auto author_font = font_matching_algorithm(snapshot, family, author_family, weight, font_width, slope, key.font_oblique_angle, oblique_only, size, variation, explicit_axes, shape_features, synthesis_request, FontFamilySource::AuthorOnly))
                     return author_font;
             }
             if (auto system_font = find_macos_system_ui_font(system_ui_font_kind.value(), family))
@@ -538,7 +539,7 @@ NonnullRefPtr<Gfx::FontCascadeList const> resolve_font_cascade(FontFaceSnapshot 
         }
 #endif
 
-        if (auto found_font = font_matching_algorithm(snapshot, family, author_family, weight, font_width, slope, size, variation, explicit_axes, shape_features, synthesis_request, source); found_font && !found_font->is_empty())
+        if (auto found_font = font_matching_algorithm(snapshot, family, author_family, weight, font_width, slope, key.font_oblique_angle, oblique_only, size, variation, explicit_axes, shape_features, synthesis_request, source); found_font && !found_font->is_empty())
             return found_font;
 
         return {};

@@ -5,7 +5,7 @@
  */
 
 /// A face of the family being matched, as the font matching algorithm weighs it: its weight range,
-/// its slope, and its width range in percentages.
+/// its slope, its width range in percentages, and its oblique angle range in degrees.
 #[derive(Clone, Copy)]
 #[repr(C)]
 pub struct FfiFontMatchingCandidate {
@@ -14,6 +14,69 @@ pub struct FfiFontMatchingCandidate {
     pub slope: i32,
     pub width_min: f64,
     pub width_max: f64,
+    pub oblique_min: f32,
+    pub oblique_max: f32,
+}
+
+// Search from the requested angle, preferring larger angles at or above 11deg and
+// smaller positive angles below 11deg. Non-positive angles are the last resort.
+fn oblique_preference(angle: f32, min: f32, max: f32) -> (u8, f32) {
+    if (min..=max).contains(&angle) {
+        (0, 0.0)
+    } else if min > angle {
+        (if angle >= 11.0 { 1 } else { 2 }, min)
+    } else if max > 0.0 {
+        (if angle >= 11.0 { 2 } else { 1 }, -max)
+    } else {
+        (3, -max)
+    }
+}
+
+// https://drafts.csswg.org/css-fonts-4/#font-style-matching
+fn style_preference(candidate: &FfiFontMatchingCandidate, slope: i32, angle: f32, oblique_only: bool) -> (u8, f32) {
+    let (min, max) = (candidate.oblique_min, candidate.oblique_max);
+    match slope {
+        1 => {
+            if candidate.slope == 1 {
+                return (0, 0.0);
+            }
+            if oblique_only {
+                if candidate.slope == 0 {
+                    return (1, 0.0);
+                }
+                let (rank, angle) = oblique_preference(14.0, min, max);
+                return (rank + 2, angle);
+            }
+            if candidate.slope == 0 {
+                return (4, 0.0);
+            }
+            let (rank, angle) = oblique_preference(11.0, min, max);
+            (if rank == 3 { 5 } else { rank + 1 }, angle)
+        }
+        2 => {
+            // An oblique request uses any available oblique angle before last-resort italic.
+            // https://github.com/w3c/csswg-drafts/issues/9389#issuecomment-2625314278
+            if candidate.slope == 1 {
+                return (4, 0.0);
+            }
+            if angle < 0.0 {
+                oblique_preference(-angle, -max, -min)
+            } else {
+                oblique_preference(angle, min, max)
+            }
+        }
+        _ => {
+            if candidate.slope == 1 {
+                (2, 0.0)
+            } else if (min..=max).contains(&0.0) {
+                (0, 0.0)
+            } else if min > 0.0 {
+                (1, min)
+            } else {
+                (3, -max)
+            }
+        }
+    }
 }
 
 /// Writes the order in which to try a family's faces for the desired weight, width and slope to
@@ -25,6 +88,8 @@ fn font_matching_order(
     weight: i32,
     width: f64,
     slope: i32,
+    author_angle: Option<f32>,
+    oblique_only: bool,
     order: &mut [usize],
 ) -> usize {
     // 1. font-width is tried first. When there is no exact match, search one side of the
@@ -50,16 +115,20 @@ fn font_matching_order(
         .enumerate()
         .filter_map(|(index, candidate)| (width_preference(candidate) == best_width).then_some(index))
         .collect();
-    let mut narrow_to = |matches: &dyn Fn(&FfiFontMatchingCandidate) -> bool| {
-        if matching.iter().any(|&index| matches(&candidates[index])) {
-            matching.retain(|&index| matches(&candidates[index]));
-        }
-    };
 
     // 2. font-style is tried next.
-    // We don't have complete support of italic and oblique fonts, so matching on font-style can be simplified to:
-    // If a matching slope is found, all faces which don't have that matching slope are excluded from the matching set.
-    narrow_to(&|candidate| candidate.slope == slope);
+    if let Some(angle) = author_angle {
+        let preference = |index: usize| style_preference(&candidates[index], slope, angle, oblique_only);
+        let best = matching
+            .iter()
+            .map(|&index| preference(index))
+            .reduce(|a, b| if a < b { a } else { b })
+            .unwrap_or_default();
+        matching.retain(|&index| preference(index) == best);
+    } else if matching.iter().any(|&index| candidates[index].slope == slope) {
+        // Platform fonts still expose only a slope category.
+        matching.retain(|&index| candidates[index].slope == slope);
+    }
     matching.sort_by_key(|&index| candidates[index].weight_min);
 
     // The faces from the lightest one that matches on, and up to the heaviest one that does.
@@ -125,11 +194,22 @@ pub extern "C" fn rust_font_matching_order(
     weight: i32,
     width: f64,
     slope: i32,
+    angle: f32,
+    is_author_family: bool,
+    oblique_only: bool,
     order: ak::SpanMut<'_, usize>,
 ) -> usize {
     let order = order.into_slice();
     assert_eq!(candidates.as_slice().len(), order.len());
-    font_matching_order(candidates.as_slice(), weight, width, slope, order)
+    font_matching_order(
+        candidates.as_slice(),
+        weight,
+        width,
+        slope,
+        is_author_family.then_some(angle),
+        oblique_only,
+        order,
+    )
 }
 
 #[cfg(test)]
@@ -150,10 +230,12 @@ mod tests {
             slope: 0,
             width_min,
             width_max,
+            oblique_min: 0.0,
+            oblique_max: 0.0,
         });
         let matched_face = |width| {
             let mut order = [0; 4];
-            assert_eq!(font_matching_order(&faces, 400, width, 0, &mut order), 1);
+            assert_eq!(font_matching_order(&faces, 400, width, 0, None, false, &mut order), 1);
             order[0]
         };
         assert_eq!(matched_face(80.0), 0);
@@ -174,13 +256,54 @@ mod tests {
                 slope,
                 width_min,
                 width_max,
+                oblique_min: 0.0,
+                oblique_max: 0.0,
             },
         );
         let mut order = [0; 3];
-        font_matching_order(&faces, 400, 100.0, 1, &mut order);
+        font_matching_order(&faces, 400, 100.0, 1, Some(14.0), false, &mut order);
         assert_eq!(order[0], 2);
-        font_matching_order(&faces, 700, 100.0, 1, &mut order);
+        font_matching_order(&faces, 700, 100.0, 1, Some(14.0), false, &mut order);
         assert_eq!(order[0], 1);
+    }
+
+    #[test]
+    fn oblique_ranges_are_matched_by_containment_and_direction_before_weight() {
+        let faces = [
+            (2, 40.0, 50.0, 400),
+            (2, 30.0, 60.0, 700),
+            (2, 5.0, 10.0, 400),
+            (2, -60.0, -30.0, 700),
+            (2, -50.0, -40.0, 400),
+            (0, 0.0, 0.0, 400),
+        ]
+        .map(|(slope, oblique_min, oblique_max, weight)| FfiFontMatchingCandidate {
+            weight_min: weight,
+            weight_max: weight,
+            slope,
+            width_min: 100.0,
+            width_max: 100.0,
+            oblique_min,
+            oblique_max,
+        });
+        let matched_face = |faces: &[FfiFontMatchingCandidate], slope, angle| {
+            let mut order = vec![0; faces.len()];
+            assert_ne!(
+                font_matching_order(faces, 400, 100.0, slope, Some(angle), false, &mut order),
+                0
+            );
+            order[0]
+        };
+        assert_eq!(matched_face(&faces, 1, 14.0), 1);
+        assert_eq!(matched_face(&faces[3..], 1, 14.0), 2);
+        assert_eq!(matched_face(&faces, 2, 35.0), 1);
+        assert_eq!(matched_face(&faces, 2, 45.0), 0);
+        assert_eq!(matched_face(&faces, 2, 7.5), 2);
+        assert_eq!(matched_face(&faces, 2, 10.5), 2);
+        assert_eq!(matched_face(&faces, 2, 11.0), 1);
+        assert_eq!(matched_face(&faces, 2, -20.0), 3);
+        assert_eq!(matched_face(&faces, 2, -45.0), 4);
+        assert_eq!(matched_face(&faces, 0, 14.0), 5);
     }
 
     #[test]
@@ -191,10 +314,15 @@ mod tests {
             slope: 0,
             width_min: 100.0,
             width_max: 100.0,
+            oblique_min: 0.0,
+            oblique_max: 0.0,
         });
         let order = |weight| {
             let mut order = [0; 5];
-            assert_eq!(font_matching_order(&faces, weight, 100.0, 0, &mut order), 5);
+            assert_eq!(
+                font_matching_order(&faces, weight, 100.0, 0, None, false, &mut order),
+                5
+            );
             order
         };
         assert_eq!(order(400), [2, 1, 0, 3, 4]);

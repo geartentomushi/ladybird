@@ -16,7 +16,7 @@ use crate::css::parser::arbitrary_substitution::{
 };
 use crate::css::parser::color_parser::parse_color_value;
 use crate::css::parser::component_value::{ComponentValue, consume_a_list_of_component_values};
-use crate::css::parser::fonts_parser::{parse_font_descriptor, parse_font_family};
+use crate::css::parser::fonts_parser::{parse_font_descriptor, parse_font_family, parse_font_style_descriptor};
 use crate::css::parser::token_stream::TokenStream;
 use crate::css::parser::value_parser::{
     FfiValueParsingContext, FfiValueParsingContextKind, FontDescriptorKind, NumericRange, ParseContext, ParseOutcome,
@@ -466,6 +466,7 @@ fn parse_value_type(
                 ))
             }
         }
+        DescriptorValueType::FontStyleRange => parse_font_style_descriptor(context, values),
         DescriptorValueType::FontWeightAbsolutePair | DescriptorValueType::FontWidthPair => {
             let values = non_whitespace(values);
             if !(1..=2).contains(&values.len()) {

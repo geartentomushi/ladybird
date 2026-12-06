@@ -1,0 +1,6 @@
+reference fonts differ: true
+italic uses the nearer lower endpoint: true
+oblique uses the range containing 35deg: true
+the exact fractional angle wins: true
+CSSOM preserves descriptor endpoint order: true
+the font-style property rejects ranges: true

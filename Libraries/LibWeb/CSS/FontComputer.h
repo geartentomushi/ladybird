@@ -63,17 +63,33 @@ struct FontWidthRange {
     [[nodiscard]] bool operator==(FontWidthRange const&) const = default;
 };
 
+struct FontObliqueAngleRange {
+    float min { 0 };
+    float max { 0 };
+    [[nodiscard]] u32 hash() const
+    {
+        return pair_int_hash(Traits<float>::hash(min == 0 ? 0.0f : min), Traits<float>::hash(max == 0 ? 0.0f : max));
+    }
+    [[nodiscard]] bool operator==(FontObliqueAngleRange const&) const = default;
+};
+
 struct FontFaceKey {
     Utf16FlyString family_name;
     FontWeightRange weight;
     int slope { 0 };
     FontWidthRange width;
-    [[nodiscard]] u32 hash() const { return pair_int_hash(family_name.ascii_case_insensitive_hash(), pair_int_hash(weight.hash(), pair_int_hash(slope, width.hash()))); }
+    FontObliqueAngleRange oblique_angles {};
+    [[nodiscard]] u32 hash() const
+    {
+        auto style_hash = oblique_angles == FontObliqueAngleRange {} ? static_cast<u32>(slope) : pair_int_hash(slope, oblique_angles.hash());
+        return pair_int_hash(family_name.ascii_case_insensitive_hash(), pair_int_hash(weight.hash(), pair_int_hash(style_hash, width.hash())));
+    }
     [[nodiscard]] bool operator==(FontFaceKey const& other) const
     {
         return family_name.equals_ignoring_ascii_case(other.family_name)
             && weight == other.weight
             && slope == other.slope
+            && oblique_angles == other.oblique_angles
             && width == other.width;
     }
 };

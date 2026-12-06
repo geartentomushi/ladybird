@@ -184,9 +184,21 @@ pub(crate) fn parse_font_family(
 }
 
 fn parse_font_style(context: &ParseContext, values: &[ComponentValue]) -> Option<StyleValueData> {
+    parse_font_style_with_angles(context, values, false)
+}
+
+pub(crate) fn parse_font_style_descriptor(context: &ParseContext, values: &[ComponentValue]) -> Option<StyleValueData> {
+    parse_font_style_with_angles(context, values, true)
+}
+
+fn parse_font_style_with_angles(
+    context: &ParseContext,
+    values: &[ComponentValue],
+    allow_range: bool,
+) -> Option<StyleValueData> {
     let mut tokens = TokenStream::new(values);
     tokens.discard_whitespace();
-    let (keyword, _) = keyword_value(tokens.consume_a_token())?;
+    let (keyword, keyword_value) = keyword_value(tokens.consume_a_token())?;
     let font_style = keyword_to_font_style_keyword(keyword)?;
     tokens.discard_whitespace();
     let angle_value = if keyword == keyword::OBLIQUE && tokens.has_next_token() {
@@ -200,6 +212,18 @@ fn parse_font_style(context: &ParseContext, values: &[ComponentValue]) -> Option
         None
     };
     tokens.discard_whitespace();
+    if allow_range && tokens.has_next_token() {
+        let first_angle = angle_value?;
+        let second_angle = parse_angle_from_stream(
+            context,
+            property_id::FONT_STYLE,
+            &mut tokens,
+            NumericRange::new(-90.0, 90.0),
+        )?;
+        tokens.discard_whitespace();
+        return (!tokens.has_next_token())
+            .then(|| value_list(vec![keyword_value, first_angle, second_angle], 0, false));
+    }
     if tokens.has_next_token() {
         return None;
     }
