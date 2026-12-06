@@ -1427,8 +1427,14 @@ impl<'builder, 'context> LineBuilder<'builder, 'context> {
             start = end;
         }
         if has_mark {
-            let metrics = super::text_emphasis::Metrics::new(&mark.font(*style));
-            let height = metrics.ascent + metrics.descent;
+            let font = mark.font(*style);
+            let metrics = super::text_emphasis::Metrics::new(&font);
+            let mut height = metrics.ascent + metrics.descent;
+            if mark.upright
+                && let Some((_, width)) = mark.upright_ink(&font, &mark.shape(&font))
+            {
+                height = height.max(CssPixels::nearest_value_for_f32(width).ceil());
+            }
             let extent = super::text_emphasis::base_font_extent(
                 *style,
                 &glyphs.font,

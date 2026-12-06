@@ -1487,7 +1487,7 @@ pub(crate) fn text_emphasis_ink(
         DevicePixelConverter::new(1.0),
         &mark,
         base_extent,
-        (&font, shape.width()),
+        (&font, &shape),
         upright_base_center_delta(run, fragment, style),
     );
     let bounds = libgfx_rust::text_layout::glyph_run_bounding_box(&font, shape.glyphs(), 1.0);
@@ -1580,14 +1580,16 @@ impl EmphasisPlacement {
         converter: DevicePixelConverter,
         mark: &text_emphasis::Mark<'_>,
         base_extent: CssPixels,
-        shape: (&libgfx_rust::font::FontHandle, f32),
+        shape: (&libgfx_rust::font::FontHandle, &libgfx_rust::text_layout::ShapedText),
         upright_base_center_delta: f32,
     ) -> Self {
         let scale = converter.device_pixels_per_css_pixel();
         let anchor = converter.enclosing_device_rect(rect);
-        let (font, width) = shape;
+        let (font, shape) = shape;
         let metrics = text_emphasis::Metrics::new(font);
-        let cross_offset = mark.cross_offset(base_extent, &metrics).to_float();
+        let cross_offset = mark
+            .cross_offset(base_extent, &metrics, mark.upright_ink(font, shape))
+            .to_float();
         let (mut baseline, orientation) = if mark.upright {
             let x = rect.right() - fragment.baseline;
             let y = rect.y + (metrics.ascent - metrics.descent) / 2;
@@ -1615,7 +1617,7 @@ impl EmphasisPlacement {
             start.y += cross_offset * scale as f32;
             (start, orientation)
         };
-        baseline.x -= width / 2.0 * scale as f32;
+        baseline.x -= shape.width() / 2.0 * scale as f32;
         Self {
             baseline,
             anchor,
@@ -1705,7 +1707,7 @@ fn emphasis_glyphs<O: Observer>(
         recorder.converter,
         &mark,
         base_extent,
-        (&font, shape.width()),
+        (&font, &shape),
         upright_base_center_delta(run, fragment, style),
     );
     let font_id = FontResourceId(recorder.register_font(&font));

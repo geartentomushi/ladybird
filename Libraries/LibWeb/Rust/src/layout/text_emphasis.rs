@@ -122,9 +122,24 @@ impl<'a> Mark<'a> {
         shape_text(font, self.text, TextType::Common, 0.0, 0.0, 0.0)
     }
 
-    pub(crate) fn cross_offset(&self, base_extent: CssPixels, metrics: &Metrics) -> CssPixels {
+    pub(crate) fn upright_ink(&self, font: &FontHandle, shape: &ShapedText) -> Option<(f32, f32)> {
+        if !self.upright {
+            return None;
+        }
+        let [left, _, width, _] = glyph_run_ink_bounding_box(font, shape.glyphs(), 1.0);
+        (width > 0.0).then_some((left - shape.width() / 2.0, width))
+    }
+
+    pub(crate) fn cross_offset(
+        &self,
+        base_extent: CssPixels,
+        metrics: &Metrics,
+        upright_ink: Option<(f32, f32)>,
+    ) -> CssPixels {
         if self.upright {
-            let center = base_extent + (metrics.ascent + metrics.descent) / 2;
+            let half_height = (metrics.ascent + metrics.descent) / 2;
+            let ink_extent = upright_ink.map_or(0.0, |(left, width)| if self.under { left + width } else { -left });
+            let center = base_extent + half_height.max(CssPixels::nearest_value_for_f32(ink_extent));
             return if self.under { center } else { -center };
         }
         if self.under {
@@ -132,6 +147,28 @@ impl<'a> Mark<'a> {
         } else {
             -base_extent - metrics.descent
         }
+    }
+}
+
+#[cfg(test)]
+mod upright_mark_tests {
+    use super::{CssPixels, Mark, Metrics};
+
+    #[test]
+    fn upright_mark_offsets_use_the_near_ink_edge() {
+        let px = CssPixels::from_integer;
+        let metrics = Metrics {
+            ascent: px(5),
+            descent: px(1),
+        };
+        let mut mark = Mark {
+            text: &[b'x' as u16],
+            upright: true,
+            under: false,
+        };
+        assert_eq!(mark.cross_offset(px(12), &metrics, Some((-5.0, 18.0))), px(-17));
+        mark.under = true;
+        assert_eq!(mark.cross_offset(px(12), &metrics, Some((-5.0, 18.0))), px(25));
     }
 }
 
