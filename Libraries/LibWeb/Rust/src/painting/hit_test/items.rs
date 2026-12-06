@@ -22,7 +22,7 @@ use crate::painting::paintable_geometry;
 use crate::painting::record::PaintPhase;
 use crate::painting::style_queries;
 use crate::painting::text_fragment;
-use libgfx_rust::{FloatPoint, WindingRule};
+use libgfx_rust::WindingRule;
 
 /// A fragment of a row's inline content, read through whatever holds the row's committed side
 /// data.
