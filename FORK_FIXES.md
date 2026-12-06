@@ -164,6 +164,11 @@ Status tags:
 
 ## Layout & Rendering
 
+### [PR #189](https://github.com/geartentomushi/ladybird/pull/189) — Restore the build after merging column fragmentation changes *(Active)*
+- **Issue**: The fork stopped building after two multicolumn layout changes were merged.
+- **Why it existed**: The code that creates space for a continuing flex child did not initialize the new field for collecting absolutely positioned boxes in a column.
+- **Fix**: Leave the field empty for the flex child. The outer column keeps its own collector and receives any pending boxes that belong to it.
+
 ### [PR #176](https://github.com/geartentomushi/ladybird/pull/176) — Honor RTL inline-start insets on overconstrained absolute boxes *(Active)*
 - **Issue**: Absolutely positioned boxes with fixed opposing insets could start from the wrong edge in RTL containing blocks.
 - **Why it existed**: Placement always used the frame-start inset, even when the containing block's inline start was on the opposite side.
@@ -179,6 +184,11 @@ Status tags:
 - **Why it existed**: Layout only clamped the previous scroll offset to the new scroll range; it did not track how visible content moved.
 - **Fix**: Measure a visible anchor before relayout and use its movement to adjust the document or element's scroll position.
 
+### [PR #169](https://github.com/geartentomushi/ladybird/pull/169) — Continue absolutely positioned boxes across columns *(Active)*
+- **Issue**: An absolutely positioned box inside a fragmented containing block could be drawn entirely in one column, even when it crossed a column boundary.
+- **Why it existed**: The multicolumn layout collected positioned boxes from its columns, but laid each box out only once after laying out the columns.
+- **Fix**: Resolve the box's position against its containing block before fragmentation, then lay out and place its continuation in each column it occupies.
+
 ### [PR #156](https://github.com/geartentomushi/ladybird/pull/156) — Align vertical text at fractional positions *(Active)*
 - **Issue**: Vertical text in some absolutely positioned elements painted a pixel away from its background.
 - **Why it existed**: The glyph painter turned the text around an enclosing device rectangle whose starting edge could be a pixel away from the snapped background.
@@ -187,7 +197,12 @@ Status tags:
 ### [PR #172](https://github.com/geartentomushi/ladybird/pull/172) — Continue empty flex containers across columns *(Active)*
 - **Issue**: A tall empty flex box overflowed one column instead of continuing into the next.
 - **Why it existed**: Multicolumn layout treated every independent flex layout as a single unbreakable box.
-- **Fix**: Continue empty flex boxes with sliced decorations at column boundaries. Flex items and flex boxes with cloned decorations still do not fragment.
+- **Fix**: Continue empty flex boxes with sliced decorations at column boundaries. This change did not fragment items or boxes with cloned decorations.
+
+### [PR #185](https://github.com/geartentomushi/ladybird/pull/185) — Continue simple column flex items across columns *(Active)*
+- **Issue**: In a tall, single-line column flexbox, items with no content overflowed the column instead of continuing into the next one.
+- **Why it existed**: The column layout could resume an empty flex container, but it could not resume at an item.
+- **Fix**: Resume the same flex item in the next column without changing its flexed width, then place the remaining items in order. This handles tightly packed items with no contents or block-axis decorations or margins; it does not implement wrapping or forced or avoided item breaks.
 
 ### [PR #155](https://github.com/geartentomushi/ladybird/pull/155) — Preserve fractional x-height in CSS lengths *(Active)*
 - **Issue**: Shapes sized or positioned in `ex` units could be slightly too small or offset.
@@ -203,6 +218,11 @@ Status tags:
 - **Issue**: SVG shapes stayed too small under CSS zoom, including in two CSS masking tests.
 - **Why it existed**: SVG lengths stayed in user units, but the viewport did not apply CSS zoom to those units.
 - **Fix**: Size the outer SVG box in zoomed CSS pixels and map SVG user units through its viewport. Convert embedded HTML back to SVG user units so its CSS zoom is not applied twice.
+
+### Preserve SVG user-space lengths in computed styles *(Active)*
+- **Issue**: A computed SVG length such as `stroke-width: 1px` was returned as `0.5px` at zoom 2.
+- **Why it existed**: SVG user-space lengths are not scaled during style computation, but CSSOM divided them by the effective zoom anyway.
+- **Fix**: Only undo zoom for properties that were scaled, and convert inherited lengths when they cross between CSS boxes and SVG user space.
 
 ### [PR #147](https://github.com/geartentomushi/ladybird/pull/147) — Keep the corners of thin SVG rectangle strokes *(Active)*
 - **Issue**: A 1px stroked SVG rectangle, such as a frame drawn around content, had faint gray corners instead of solid square ones.
@@ -595,6 +615,16 @@ Status tags:
 - **Why it existed**: The parser accepted only explicit sides.
 - **Fix**: Accept `auto` by itself and preserve it in computed style. Used placement still depends on emphasis mark rendering.
 
+### Support `text-emphasis` and `text-emphasis-color` in CSSOM *(Active; [PR #164](https://github.com/geartentomushi/ladybird/pull/164))*
+- **Issue**: Authors could not set or query emphasis color or use the shorthand for mark style and color.
+- **Why it existed**: Ladybird did not register the color longhand or expand the shorthand.
+- **Fix**: Parse and inherit the color, let the shorthand set both longhands, and resolve the color in computed-style queries. This does not paint marks.
+
+### Support `text-emphasis-style` in CSSOM *(Active; [PR #163](https://github.com/geartentomushi/ladybird/pull/163))*
+- **Issue**: Style declarations and computed-style queries did not recognize `text-emphasis-style`.
+- **Why it existed**: Ladybird recognized the mark position but not the mark shape, fill, or string.
+- **Fix**: Parse and inherit the mark style and compute the default shape from the writing mode. This does not paint marks.
+
 ### [PR #110](https://github.com/geartentomushi/ladybird/pull/110) — Match `@font-face` width ranges *(Active)*
 - **Issue**: Variable web fonts declared with a width range could lose to the wrong face or render outside the declared range.
 - **Why it existed**: The width descriptor accepted only one value and face matching rounded widths to preset categories.
@@ -703,6 +733,11 @@ Status tags:
 - **Issue**: Scripts could schedule tasks but could not yield back to the event loop without losing their scheduling priority or abort signal.
 - **Why it existed**: LibWeb did not expose the continuation part of the Prioritized Task Scheduling API.
 - **Fix**: Added prioritized, abortable continuations and propagated scheduling state through promise callbacks and microtasks.
+
+### PR #TBD — Preserve scheduler task priority across rendering *(Active)*
+- **Issue**: A rendering opportunity could cause a lower-priority scheduler task to run ahead of a higher-priority posted task or continuation.
+- **Why it existed**: When rendering blocked the highest-priority scheduler task, selection fell back to a lower-priority task in front of rendering.
+- **Fix**: Run the intervening rendering task first when it can run, so the scheduler tasks can then run in priority order.
 
 ### Honor the `Clear-Site-Data` response header *(Active; [PR #127](https://github.com/geartentomushi/ladybird/pull/127))*
 - **Issue**: Sites could not use a response header to reset stored data, and service workers could continue controlling pages after a site requested a reset.

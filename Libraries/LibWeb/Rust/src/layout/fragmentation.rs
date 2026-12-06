@@ -187,6 +187,11 @@ pub(crate) enum BlockResume {
     InEmptyFlexContainer {
         remaining_block_size: CssPixels,
     },
+    InColumnFlex {
+        item_index: usize,
+        padding_top: CssPixels,
+        border_top: CssPixels,
+    },
     AtLine {
         position: LinePosition,
         child: Option<Rc<BlockBreakToken>>,
@@ -219,7 +224,10 @@ impl BlockResume {
         match self {
             BlockResume::BeforeChild { child, .. } => Some(*child),
             BlockResume::InsideChild(token) => Some(token.node),
-            BlockResume::AfterChildren | BlockResume::InEmptyFlexContainer { .. } | BlockResume::AtLine { .. } => None,
+            BlockResume::AfterChildren
+            | BlockResume::InEmptyFlexContainer { .. }
+            | BlockResume::InColumnFlex { .. }
+            | BlockResume::AtLine { .. } => None,
         }
     }
 }
@@ -230,7 +238,9 @@ impl BlockBreakToken {
             BlockResume::BeforeChild { after_forced_break, .. } => *after_forced_break,
             BlockResume::InsideChild(token) => token.follows_forced_break(),
             BlockResume::AtLine { child, .. } => child.as_ref().is_some_and(|token| token.follows_forced_break()),
-            BlockResume::AfterChildren | BlockResume::InEmptyFlexContainer { .. } => false,
+            BlockResume::AfterChildren
+            | BlockResume::InEmptyFlexContainer { .. }
+            | BlockResume::InColumnFlex { .. } => false,
         }
     }
 }
@@ -274,6 +284,7 @@ impl ColumnBoxLayouts {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct FragmentainerOutcome {
     pub(crate) outgoing: Option<Rc<BlockBreakToken>>,
+    pub(super) has_breakable_column_flex_items: bool,
     pub(crate) needs_early_break_before: Option<Node>,
     pub(crate) minimal_space_shortage: Option<CssPixels>,
     pub(crate) tallest_unbreakable_block_size: CssPixels,
@@ -299,9 +310,37 @@ pub(crate) struct FragmentainerSpace {
     pub(crate) keeps_box_layouts: bool,
     pub(crate) early_break_before: Option<Node>,
     pub(crate) allows_early_break_requests: bool,
+    pub(crate) column_abspos: Option<RefCell<ColumnAbspos>>,
+}
+
+#[derive(Default)]
+pub(crate) struct ColumnAbspos {
+    pub(crate) entries: Vec<abspos_inputs::PendingAbsposChild>,
+    pub(crate) containing_blocks: Vec<ColumnAbsposContainingBlock>,
+}
+
+pub(crate) struct ColumnAbsposContainingBlock {
+    pub(crate) node: Node,
+    pub(crate) cells: used_values::RootInputCells,
+    pub(crate) input: Box<super::geometry::LayoutInput>,
+    pub(crate) offset: FfiCssPixelPoint,
 }
 
 impl FragmentainerSpace {
+    pub(super) fn for_child(&self, block_size: Option<CssPixels>, incoming: Option<Rc<BlockBreakToken>>) -> Self {
+        Self {
+            block_size,
+            honors_forced_breaks: false,
+            incoming,
+            inline_items: self.inline_items.clone(),
+            box_layouts: self.box_layouts.clone(),
+            keeps_box_layouts: false,
+            early_break_before: None,
+            allows_early_break_requests: false,
+            column_abspos: None,
+        }
+    }
+
     pub(crate) fn exceeds(&self, block_end: CssPixels) -> bool {
         self.block_size.is_some_and(|block_size| block_end > block_size)
     }
@@ -326,6 +365,10 @@ impl std::ops::Deref for Fragmentainer<'_> {
 impl<'run> Fragmentainer<'run> {
     pub(crate) fn new(space: &'run FragmentainerSpace, outcome: &'run RefCell<FragmentainerOutcome>) -> Self {
         Self { space, outcome }
+    }
+
+    pub(crate) fn space(&self) -> &'run FragmentainerSpace {
+        self.space
     }
 
     pub(crate) fn outcome_mut(&self) -> RefMut<'run, FragmentainerOutcome> {

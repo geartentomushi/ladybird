@@ -113,7 +113,7 @@ GC::Ptr<Task> TaskQueue::take_first_runnable()
 
         if (is_runnable_now(task)) {
             auto* selected = &task;
-            Task const* first_other_source = task.source() != Task::Source::PostedTask ? &task : nullptr;
+            Task* first_other_source = task.source() != Task::Source::PostedTask ? &task : nullptr;
             auto reached_overtake_limit = [&](Task const& older_task) {
                 return older_task.id() == m_overtaken_task_id && m_continuation_overtakes >= max_continuation_overtakes;
             };
@@ -152,9 +152,15 @@ GC::Ptr<Task> TaskQueue::take_first_runnable()
                             selected_before_other_source = selected;
                     }
                 }
-                if (highest_blocked_priority > priority)
-                    selected = selected_before_other_source;
-                if (selected != selected_before_other_source) {
+                if (highest_blocked_priority > priority) {
+                    VERIFY(first_other_source);
+                    // Run rendering first rather than letting it cause a priority inversion between scheduler tasks.
+                    if (first_other_source->source() == Task::Source::Rendering && !m_event_loop->running_rendering_task()
+                        && !m_event_loop->rendering_task_yields_to_document_loading())
+                        selected = first_other_source;
+                    else
+                        selected = selected_before_other_source;
+                } else if (selected != selected_before_other_source) {
                     VERIFY(first_other_source);
                     if (m_overtaken_task_id != first_other_source->id()) {
                         m_overtaken_task_id = first_other_source->id();

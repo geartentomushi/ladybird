@@ -1976,6 +1976,74 @@ impl RunFragmentBuilder {
         self.root_node
     }
 
+    pub(crate) fn resolve_column_abspos_positions(
+        &self,
+        pass: &LayoutPass<'_>,
+        abspos: &mut super::fragmentation::ColumnAbspos,
+    ) {
+        self.with_placements(pass, |placements| {
+            abspos.containing_blocks.retain_mut(|block| {
+                let mut node = block.node;
+                while node != self.root_node {
+                    let Some(placement) = placements.placement_of(node) else {
+                        return false;
+                    };
+                    block.offset =
+                        formatting_context::point_add(block.offset, placement.content_offset_in_containing_block);
+                    node = placements.placement_containing_block(pass, node, self.root_node);
+                }
+                true
+            });
+            for entry in &mut abspos.entries {
+                propagate_payload_toward_run_root_space(entry, self.root_node, placements, pass);
+            }
+        });
+    }
+
+    pub(crate) fn adopt_column_abspos_contents(
+        &self,
+        mut contents: RunContents,
+        containing_block_offset: FfiCssPixelPoint,
+    ) {
+        let mut inner = self.inner.borrow_mut();
+        inner.holds_links_beside_their_sealed_containing_blocks = true;
+        inner.top_scope_links.append(&mut contents.scoped_descendants);
+        let PayloadsPastRun {
+            mut pending_abspos,
+            mut anchor_candidates,
+            mut inline_containing_block_rects,
+            abspos_containing_block_info,
+        } = contents.payloads_past_run;
+        translate_payloads_in_space_of(&mut pending_abspos, contents.node, containing_block_offset);
+        translate_payloads_in_space_of(&mut anchor_candidates, contents.node, containing_block_offset);
+        translate_payloads_in_space_of(
+            &mut inline_containing_block_rects,
+            contents.node,
+            containing_block_offset,
+        );
+        for entry in &mut pending_abspos {
+            if entry.coordinate_space_box == contents.node {
+                entry.coordinate_space_box = self.root_node;
+            }
+        }
+        for candidate in &mut anchor_candidates {
+            if candidate.coordinate_space_box == contents.node {
+                candidate.coordinate_space_box = self.root_node;
+            }
+        }
+        for rect in &mut inline_containing_block_rects {
+            if rect.coordinate_space_box == contents.node {
+                rect.coordinate_space_box = self.root_node;
+            }
+        }
+        inner.pending_abspos_at_root.extend(pending_abspos);
+        inner.anchor_candidates_at_root.extend(anchor_candidates);
+        inner
+            .inline_containing_block_rects_at_root
+            .extend(inline_containing_block_rects);
+        inner.receive_abspos_containing_block_info(abspos_containing_block_info);
+    }
+
     /// Notes that the run placed `node` in `placement`, which is final, with the sizes and box sides
     /// `cells_for_contained_abspos` of a box that may be the containing block of absolutely positioned boxes.
     pub(crate) fn note_placed_box(
