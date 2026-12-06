@@ -698,7 +698,12 @@ pub(crate) fn node_is_flex_or_grid_container(style: Option<ComputedValuesView<'_
 
 pub(crate) fn node_applies_text_overflow_ellipsis(style: Option<ComputedValuesView<'_>>) -> bool {
     style.is_some_and(|style| {
-        style.text_overflow() == text_overflow::ELLIPSIS && style.overflow_x() != overflow::VISIBLE
+        matches!(
+            style.text_overflow(),
+            crate::css::style_value::StyleValueData::Keyword {
+                keyword: keyword::ELLIPSIS
+            }
+        ) && style.overflow_x() != overflow::VISIBLE
     })
 }
 

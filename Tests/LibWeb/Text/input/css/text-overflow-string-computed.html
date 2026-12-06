@@ -1,0 +1,16 @@
+<!DOCTYPE html>
+<meta charset="utf-8">
+<script src="../include.js"></script>
+<div id="target"></div>
+<script>
+test(() => {
+    const target = document.getElementById("target");
+    for (const value of ['clip', 'ellipsis', '""', "'…>>'", '"abc \\" def"', '"line\\a break"']) {
+        target.style.textOverflow = value;
+        println(`${CSS.supports("text-overflow", value)}: ${target.style.textOverflow} / ${getComputedStyle(target).textOverflow}`);
+        target.style.removeProperty("text-overflow");
+    }
+    for (const value of ['marker', '"marker" ellipsis'])
+        println(`${value}: ${CSS.supports("text-overflow", value)}`);
+});
+</script>

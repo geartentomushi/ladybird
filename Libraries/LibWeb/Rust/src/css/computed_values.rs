@@ -6076,9 +6076,7 @@ impl ComputedAspectRatio {
 
 impl BoxValues {
     fn initial() -> Self {
-        use crate::css::css_enums::{
-            baseline_source, field_sizing, resize, text_box_trim, text_overflow, vertical_align,
-        };
+        use crate::css::css_enums::{baseline_source, field_sizing, resize, text_box_trim, vertical_align};
         use crate::css::display::FfiDisplay;
 
         Self {
@@ -6088,7 +6086,6 @@ impl BoxValues {
             baseline_source: baseline_source::AUTO,
             text_box_trim: text_box_trim::NONE,
             resize: resize::NONE,
-            text_overflow: text_overflow::CLIP,
             grid_auto_flow_row: true,
             grid_auto_flow_dense: false,
             column_width: ComputedSize::keyword(ComputedSizeKind::Auto),
@@ -6115,6 +6112,7 @@ impl BoxValues {
             is_inline_size_container: false,
             is_scroll_state_container: false,
             container_name: RetainedUtf16FlyStringList::from_vec(Vec::new()),
+            text_overflow: ComputedStyleValueHandle::keyword(crate::css::css_enums::keyword::CLIP),
         }
     }
 }

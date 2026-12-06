@@ -706,6 +706,11 @@ Status tags:
 
 ## CSSOM & Style Performance
 
+### Parse CSS text-overflow strings *(Active; PR pending)*
+- **Issue**: Style declarations and computed-style queries rejected string values for `text-overflow`.
+- **Why it existed**: The property accepted only the `clip` and `ellipsis` keywords.
+- **Fix**: Accept strings and preserve them through the cascade and CSS serialization. This does not paint the marker.
+
 ### [PR #178](https://github.com/geartentomushi/ladybird/pull/178) — Parse and compute `text-combine-upright` *(Active)*
 - **Issue**: Pages could not set or read `text-combine-upright` through CSSOM.
 - **Why it existed**: Ladybird did not recognize the property.
