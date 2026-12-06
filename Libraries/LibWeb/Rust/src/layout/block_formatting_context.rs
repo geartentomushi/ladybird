@@ -8495,7 +8495,6 @@ impl<'pass> BlockFormattingContext<'pass> {
             let mut content_block_size = CssPixels::default();
             let mut column_index = 0;
             let collects_abspos = self.run.fragments.is_some()
-                && self.run.pass.frame.is_physical()
                 && !is_right_to_left
                 && next_spanner.is_none()
                 && !follows_spanner
