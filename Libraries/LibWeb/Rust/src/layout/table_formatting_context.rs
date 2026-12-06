@@ -129,6 +129,8 @@ pub(crate) struct OwnedCollapsedTableBorders {
     pub(crate) column_offsets: Vec<CssPixels>,
     pub(crate) horizontal_edges: Vec<CollapsedBorderEdge>,
     pub(crate) vertical_edges: Vec<CollapsedBorderEdge>,
+    pub(crate) reverse_x: bool,
+    pub(crate) reverse_y: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1731,21 +1733,28 @@ impl<'pass> TableFormattingContext<'pass> {
                 *offset = extent - *offset;
             }
         };
-        if frame.horizontal_axis_is_reversed() {
+        let reverse_inline = frame.horizontal_axis_is_reversed();
+        let reverse_block = frame.vertical_axis_is_reversed();
+        if reverse_inline {
             reverse_offsets(&mut column_offsets);
         }
-        if frame.vertical_axis_is_reversed() {
+        if reverse_block {
             reverse_offsets(&mut row_offsets);
         }
-        if frame.is_transposed() {
+        let (reverse_x, reverse_y) = if frame.is_transposed() {
             std::mem::swap(&mut column_offsets, &mut row_offsets);
-        }
+            (reverse_block, reverse_inline)
+        } else {
+            (reverse_inline, reverse_block)
+        };
         let (horizontal_edges, vertical_edges) = grid.take_physical_edges(frame);
         self.collapsed_table_borders = Some(std::sync::Arc::new(OwnedCollapsedTableBorders {
             row_offsets,
             column_offsets,
             horizontal_edges,
             vertical_edges,
+            reverse_x,
+            reverse_y,
         }));
     }
 

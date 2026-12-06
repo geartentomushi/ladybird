@@ -9,10 +9,18 @@
   .rows tr, .groups tbody { border-block: 1px solid; }
   .columns col, .groups colgroup { border-inline: 1px solid; }
   td { width: 20px; height: 20px; padding: 0; }
+  .odd { left: 180px; border-style: none; }
+  .odd tr:first-child { border-block-end: 5px solid red; }
+  .odd td div { width: 20px; height: 40px; background: blue; }
+  .odd tr + tr div { background: lime; }
 </style>
 <table class="rows">
   <tr><td></td><td></td></tr>
   <tr><td></td><td></td></tr>
+</table>
+<table class="odd">
+  <tr><td><div></div></td></tr>
+  <tr><td><div></div></td></tr>
 </table>
 <table class="columns">
   <colgroup><col><col></colgroup>
