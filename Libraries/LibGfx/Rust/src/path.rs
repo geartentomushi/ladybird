@@ -12,7 +12,7 @@ use crate::matrix::AffineTransform;
 use crate::paint_enums::WindingRule;
 use geometry::PathGeometry;
 pub use geometry::PathVerb;
-pub use measure::PathVertex;
+pub use measure::{ContourMeasure, PathVertex};
 pub use projection::{PathProjection, SlidingEdge};
 
 mod arcs;
@@ -284,6 +284,11 @@ impl Path {
         Self::from_geometry(geometry)
     }
 
+    /// The measure of the first subpath that has length.
+    pub fn first_contour_measure(&self) -> Option<ContourMeasure> {
+        ContourMeasure::contours_of(&self.geometry).next()
+    }
+
     /// The outlines of the given glyphs, laid along the first subpath of this path that has length, as SVG lays out
     /// text on a path: Each glyph is centered on the point at the distance of the middle of its advance (its x position
     /// plus the offset, plus half its advance), turned to the direction of the path there, and moved off the path, at
@@ -291,7 +296,7 @@ impl Path {
     /// https://svgwg.org/svg2-draft/text.html#TextLayoutPath
     pub fn place_glyph_runs_along(&self, runs: &[GlyphRun], offset: f32) -> Path {
         let mut geometry = PathGeometry::new();
-        let Some(contour) = measure::ContourMeasure::contours_of(&self.geometry).next() else {
+        let Some(contour) = self.first_contour_measure() else {
             return Self::from_geometry(geometry);
         };
         let path_length = contour.length();

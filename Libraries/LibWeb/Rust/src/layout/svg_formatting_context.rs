@@ -6,6 +6,7 @@
 
 use super::*;
 use crate::layout::used_transform;
+use ak::math;
 use libgfx_rust::{FloatPoint, FloatRect, FloatSize};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -39,6 +40,8 @@ pub struct FfiSvgTextCharacterCell {
     /// Where the alignment point of the typographic character is along the block axis: The current text position the
     /// character was placed at, which the dominant baseline of its font is aligned to.
     pub alignment_point_y: f32,
+    /// The rotation in degrees of the typographic character this cell belongs to.
+    pub rotation: f32,
     /// Whether this code unit is the first, in document order, of the typographic character whose
     /// cell this is. A later code unit of the same character carries the same cell, unmarked.
     pub starts_typographic_character: bool,
@@ -167,8 +170,6 @@ fn path_of_rects(rects: &[FloatRect]) -> libgfx_rust::path::Path {
 /// A unit of a writing system - such as a Latin alphabetic letter (including its diacritics),
 /// Hangul syllable, Chinese ideographic character, Myanmar syllable cluster - that is indivisible
 /// with respect to a particular typographic operation [...]
-/// FIXME: The glyphs are taken to be in code unit order, which holds for the left-to-right text
-///        this layout shapes.
 fn append_svg_text_character_cells(
     cells: &mut Vec<FfiSvgTextCharacterCell>,
     glyphs: &libgfx_rust::text_layout::GlyphBuffer,
@@ -178,54 +179,53 @@ fn append_svg_text_character_cells(
     height: f32,
     spacing_after_each_character: f32,
 ) {
-    let placed: Vec<_> = glyphs.placed().collect();
-    let mut covered = 0usize;
-    let mut index = 0usize;
-    while index < placed.len() && covered < length_in_code_units {
-        let first = placed[index];
-        // A glyph that maps to no code unit of its own (a combining mark's, e.g.) belongs to the
-        // typographic character before it, so it extends that character's cell. One at the start
-        // of the run has no character before it, so it joins the character after it instead.
-        let mut next = index + 1;
-        let mut code_units = first.glyph.length_in_code_units();
-        while next < placed.len() && (placed[next].glyph.length_in_code_units() == 0 || code_units == 0) {
-            code_units += placed[next].glyph.length_in_code_units();
-            next += 1;
-        }
-        let end_x = placed.get(next).map_or(run_end_x, |glyph| glyph.x);
-        let code_units = code_units.max(1).min(length_in_code_units - covered);
-        let cell = FfiSvgTextCharacterCell {
-            x: first.x,
-            y: top,
-            width: end_x - first.x - spacing_after_each_character,
-            height,
-            alignment_point_y: 0.0,
-            starts_typographic_character: true,
-        };
-        cells.push(cell);
-        cells.extend(std::iter::repeat_n(
-            FfiSvgTextCharacterCell {
-                starts_typographic_character: false,
-                ..cell
-            },
-            code_units - 1,
-        ));
-        covered += code_units;
-        index = next;
-    }
-    // A code unit no glyph accounts for gets an empty cell at the run's end, so that indices keep
-    // lining up with the characters.
-    cells.extend(std::iter::repeat_n(
+    let start = cells.len();
+    cells.resize(
+        start + length_in_code_units,
         FfiSvgTextCharacterCell {
             x: run_end_x,
             y: top,
             width: 0.0,
             height,
             alignment_point_y: 0.0,
+            rotation: 0.0,
             starts_typographic_character: false,
         },
-        length_in_code_units - covered,
-    ));
+    );
+    let mut glyphs = glyphs.placed().peekable();
+    while let Some(first) = glyphs.next() {
+        let cluster_start = first.cluster_start as usize;
+        if cluster_start >= length_in_code_units {
+            continue;
+        }
+        while glyphs
+            .next_if(|glyph| glyph.cluster_start == first.cluster_start)
+            .is_some()
+        {}
+        let end_x = glyphs.peek().map_or(run_end_x, |glyph| glyph.x);
+        let code_units = first
+            .glyph
+            .length_in_code_units()
+            .min(length_in_code_units - cluster_start);
+        if code_units == 0 {
+            continue;
+        }
+        let cell = FfiSvgTextCharacterCell {
+            x: first.x,
+            y: top,
+            width: end_x - first.x - spacing_after_each_character,
+            height,
+            alignment_point_y: 0.0,
+            rotation: 0.0,
+            starts_typographic_character: true,
+        };
+        let cluster = &mut cells[start + cluster_start..][..code_units];
+        cluster[0] = cell;
+        cluster[1..].fill(FfiSvgTextCharacterCell {
+            starts_typographic_character: false,
+            ..cell
+        });
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -280,7 +280,7 @@ pub struct FfiSvgLengthValue {
     pub unit: u8,
 }
 
-/// One addressable character's entries in the four positioning lists; an exhausted list has an absent value.
+/// One addressable character's entries in the coordinate lists.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 #[repr(C)]
 pub struct FfiSvgTextPosition {
@@ -296,6 +296,7 @@ struct SvgTextPosition {
     y: Option<f32>,
     dx: Option<f32>,
     dy: Option<f32>,
+    rotation: Option<f32>,
 }
 
 impl SvgTextPosition {
@@ -1955,8 +1956,9 @@ impl<'pass> SvgFormattingContext<'pass> {
             .map(|(source, white_space_collapse)| (source.as_slice(), *white_space_collapse))
             .collect();
         let mut processed_text = self.processed_svg_text.borrow_mut();
+        let texts = process_svg_text_white_space(&borrowed_sources);
         let mut element_offsets = std::collections::HashMap::<Node, usize>::new();
-        for (node, text) in text_nodes.iter().zip(process_svg_text_white_space(&borrowed_sources)) {
+        for (node, text) in text_nodes.iter().zip(texts) {
             let mut positions = vec![SvgTextPosition::default(); text.len()];
             let mut element = self.parent(*node);
             // https://svgwg.org/svg2-draft/text.html#TextLayoutAlgorithm
@@ -1964,22 +1966,20 @@ impl<'pass> SvgFormattingContext<'pass> {
             // NB: Walk outward so each coordinate takes the innermost specified value. Every code point consumes an
             //     entry, including a combining mark that shares its base character's position. The second code unit
             //     of a surrogate pair is part of the code point before it, and takes no entry of its own.
-            let starts_code_point: Vec<bool> = (0..text.len())
-                .map(|index| {
+            let code_point_starts: Vec<_> = (0..text.len())
+                .filter(|&index| {
                     !(index > 0
                         && (0xdc00..=0xdfff).contains(&text[index])
                         && (0xd800..=0xdbff).contains(&text[index - 1]))
                 })
                 .collect();
-            let code_point_count = starts_code_point.iter().filter(|&&starts| starts).count();
+            let mut unresolved_rotation_end = code_point_starts.len();
             loop {
                 let offset = element_offsets.entry(element).or_default();
-                if let Some(values) = self.run.pass.arena().svg_text_positions(element) {
-                    let code_point_positions = positions
-                        .iter_mut()
-                        .zip(&starts_code_point)
-                        .filter_map(|(position, &starts)| starts.then_some(position));
-                    for (position, value) in code_point_positions.zip(values.iter().skip(*offset)) {
+                let values = self.run.pass.arena().svg_text_positions(element);
+                if let Some(values) = values.as_deref().and_then(|values| values.get(*offset..)) {
+                    for (&start, value) in code_point_starts.iter().zip(values) {
+                        let position = &mut positions[start];
                         for (coordinate, length, reference) in [
                             (&mut position.x, value.x, self.viewport_width),
                             (&mut position.y, value.y, self.viewport_height),
@@ -1992,7 +1992,32 @@ impl<'pass> SvgFormattingContext<'pass> {
                         }
                     }
                 }
-                *offset += code_point_count;
+                if unresolved_rotation_end != 0
+                    && let Some(angles) = self.run.pass.arena().svg_text_rotations(element)
+                    && let Some(&last_angle) = angles.last()
+                {
+                    let remaining_angles = angles.get(*offset..).unwrap_or_default();
+                    let explicit_end = remaining_angles.len().min(unresolved_rotation_end);
+                    for (&start, &angle) in code_point_starts[..explicit_end].iter().zip(remaining_angles) {
+                        if angle.is_finite() {
+                            positions[start].rotation.get_or_insert(angle);
+                        }
+                    }
+                    if last_angle.is_finite() {
+                        for &start in &code_point_starts[explicit_end..unresolved_rotation_end] {
+                            positions[start].rotation.get_or_insert(last_angle);
+                        }
+                        unresolved_rotation_end = explicit_end;
+                    }
+                    while unresolved_rotation_end != 0
+                        && positions[code_point_starts[unresolved_rotation_end - 1]]
+                            .rotation
+                            .is_some()
+                    {
+                        unresolved_rotation_end -= 1;
+                    }
+                }
+                *offset += code_point_starts.len();
                 if element == root {
                     break;
                 }
@@ -2461,18 +2486,36 @@ impl<'pass> SvgFormattingContext<'pass> {
     ) -> ShapedSvgText {
         // A positioning boundary prevents an optional ligature from joining characters across it. A nonzero
         // letter spacing disables those ligatures while retaining combining marks in their shaping clusters.
-        let spacing = if spacing == 0.0
-            && self
-                .svg_text_run_positions(node)
-                .iter()
-                .skip(1)
-                .any(|position| position.is_specified())
-        {
+        let positions = self.svg_text_run_positions(node);
+        let spacing = if spacing == 0.0 && positions.iter().skip(1).any(|position| position.is_specified()) {
             f32::MIN_POSITIVE
         } else {
             spacing
         };
-        self.shape_svg_text(self.style(self.parent(node)), text, baseline_start, spacing)
+        let style = self.style(self.parent(node));
+        let mut shaped = self.shape_svg_text(style, text, baseline_start, spacing);
+        let writing_mode = style.writing_mode();
+        let mut rotation = 0.0;
+        for (index, cell) in shaped.character_cells.iter_mut().enumerate() {
+            if index == 0 || cell.starts_typographic_character {
+                let orientation = match writing_mode {
+                    writing_mode::HORIZONTAL_TB => 0.0,
+                    writing_mode::SIDEWAYS_LR => -90.0,
+                    _ if super::inline_level_iterator::text_is_set_upright(
+                        writing_mode,
+                        style.text_orientation(),
+                        super::text_chunker::code_point_at(text, index),
+                    ) =>
+                    {
+                        0.0
+                    }
+                    _ => 90.0,
+                };
+                rotation = orientation + positions[index].rotation.unwrap_or(0.0);
+            }
+            cell.rotation = rotation;
+        }
+        shaped
     }
 
     /// Measures every chunk once, using the same character boundaries and adjustments as glyph placement.
@@ -3122,7 +3165,7 @@ impl<'pass> SvgFormattingContext<'pass> {
     /// the element it's in. Also returns the glyph cell of each of its characters.
     /// https://svgwg.org/svg2-draft/text.html#TextPathElement
     /// FIXME: The character cells are those of the text shaped from the origin; they aren't moved
-    ///        onto the path or rotated along it, so only their advances are meaningful.
+    ///        onto the path, so only their advances and rotations are meaningful.
     /// Where some of its own text follows a child element, also returns the parts its path paints in.
     fn svg_text_path_box_path(
         &self,
@@ -3144,6 +3187,7 @@ impl<'pass> SvgFormattingContext<'pass> {
         let mut runs: Vec<(Node, Vec<libgfx_rust::path::GlyphRun>)> = Vec::new();
         let mut after_child = Node::INVALID;
         let mut character_cells = Vec::new();
+        let mut run_cells = Vec::new();
         // NB: Each text content element inside the <textPath> paints its own text, in its own style.
         let mut runs_of_elements: Vec<(Node, Vec<libgfx_rust::path::GlyphRun>)> = Vec::new();
         let mut cells_of_elements: std::collections::HashMap<Node, Vec<FfiSvgTextCharacterCell>> =
@@ -3199,8 +3243,7 @@ impl<'pass> SvgFormattingContext<'pass> {
             shaped.shift_glyphs(&shifts);
             advance += shaped.advance + shift.x + trailing_shift.x;
             shift_off_path += shift.y + trailing_shift.y;
-            let first_cell = character_cells.len();
-            self.append_svg_run_dom_cells(node, shaped.character_cells, &mut character_cells);
+            run_cells.push((node, shaped.character_cells));
             let owner = self.parent(node);
             if owner == text_path_box || self.node_kind(owner) != NodeKind::SVGTextBox {
                 match runs.last_mut() {
@@ -3218,15 +3261,6 @@ impl<'pass> SvgFormattingContext<'pass> {
                 Some((_, element_runs)) => element_runs.extend(shaped.runs),
                 None => runs_of_elements.push((owner, shaped.runs)),
             }
-            // The cells of an element's characters count toward each element it's in, as they do in a <text>.
-            let mut element = owner;
-            while element != text_path_box && self.node_kind(element) == NodeKind::SVGTextBox {
-                cells_of_elements
-                    .entry(element)
-                    .or_default()
-                    .extend_from_slice(&character_cells[first_cell..]);
-                element = self.parent(element);
-            }
         });
 
         // https://svgwg.org/svg2-draft/text.html#TextPathElementStartOffsetAttribute
@@ -3242,6 +3276,39 @@ impl<'pass> SvgFormattingContext<'pass> {
                 text_anchor::MIDDLE => start_offset -= (extent_start + extent_end) / 2.0 - leading_dx,
                 text_anchor::END => start_offset -= extent_end - leading_dx,
                 _ => unreachable!("invalid text-anchor value"),
+            }
+        }
+
+        let contour = shape_path.first_contour_measure();
+        for (node, mut cells) in run_cells {
+            if let Some(contour) = &contour {
+                let writing_mode = self.style(self.parent(node)).writing_mode();
+                let inline_axis_rotation = if writing_mode == writing_mode::HORIZONTAL_TB {
+                    0.0
+                } else {
+                    90.0
+                };
+                let mut path_rotation = 0.0;
+                for (index, cell) in cells.iter_mut().enumerate() {
+                    if index == 0 || cell.starts_typographic_character {
+                        let distance = start_offset + cell.x + cell.width / 2.0;
+                        let (_, tangent) = contour.position_and_tangent(distance);
+                        path_rotation = math::atan2(f64::from(tangent.y), f64::from(tangent.x)).to_degrees() as f32
+                            - inline_axis_rotation;
+                    }
+                    cell.rotation += path_rotation;
+                }
+            }
+            let first_cell = character_cells.len();
+            self.append_svg_run_dom_cells(node, cells, &mut character_cells);
+            // The cells of an element's characters count toward each element it's in, as they do in a <text>.
+            let mut element = self.parent(node);
+            while element != text_path_box && self.node_kind(element) == NodeKind::SVGTextBox {
+                cells_of_elements
+                    .entry(element)
+                    .or_default()
+                    .extend_from_slice(&character_cells[first_cell..]);
+                element = self.parent(element);
             }
         }
 

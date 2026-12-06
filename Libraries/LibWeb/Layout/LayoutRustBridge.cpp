@@ -45,6 +45,7 @@
 #include <LibWeb/MathML/AttributeNames.h>
 #include <LibWeb/Painting/PaintableTypes.h>
 #include <LibWeb/Painting/ScrollSnap.h>
+#include <LibWeb/SVG/AttributeNames.h>
 #include <LibWeb/SVG/FragmentIdentifier.h>
 #include <LibWeb/SVG/SVGCircleElement.h>
 #include <LibWeb/SVG/SVGClipPathElement.h>
@@ -553,8 +554,10 @@ void publish_svg_attribute_facts(DOM::Element& element)
     VERIFY(element.style_node_id() != 0);
     auto points = svg_shape_points(element);
     Vector<RustFFI::FfiSvgTextPosition> text_positions;
+    Utf16String text_rotations;
     if (auto const* text_element = as_if<SVG::SVGTextPositioningElement>(element)) {
         auto positioning = text_element->parsed_text_positioning();
+        text_rotations = text_element->get_attribute_value(SVG::AttributeNames::rotate);
         auto length = max(max(positioning.x.size(), positioning.y.size()), max(positioning.dx.size(), positioning.dy.size()));
         text_positions.ensure_capacity(length);
         auto value_at = [](auto const& values, size_t index) {
@@ -575,7 +578,8 @@ void publish_svg_attribute_facts(DOM::Element& element)
         element.style_node_id().value(),
         build_svg_attribute_facts(element),
         ReadonlySpan<RustFFI::FfiFloatPoint> { reinterpret_cast<RustFFI::FfiFloatPoint const*>(points.data()), points.size() },
-        text_positions.span());
+        text_positions.span(),
+        move(text_rotations).into_raw());
 }
 
 // The unit of a published MathML length. Mirrors Rust `math_length_unit`.

@@ -8,7 +8,6 @@
 
 #include <LibWeb/DOM/Document.h>
 #include <LibWeb/SVG/AttributeNames.h>
-#include <LibWeb/SVG/AttributeParsing.h>
 #include <LibWeb/SVG/SVGAnimatedLengthList.h>
 #include <LibWeb/SVG/SVGAnimatedNumberList.h>
 #include <LibWeb/SVG/SVGLength.h>
@@ -51,14 +50,13 @@ void SVGTextPositioningElement::attribute_changed(Utf16FlyString const& name, Op
         m_rotate->synchronize();
 
     // The attributes position the element's characters, so the text has to be laid out with their new values.
-    if (old_value != value && name.is_one_of(AttributeNames::x, AttributeNames::y, AttributeNames::dx, AttributeNames::dy))
+    if (old_value != value && name.is_one_of(AttributeNames::x, AttributeNames::y, AttributeNames::dx, AttributeNames::dy, AttributeNames::rotate))
         set_needs_layout_update(DOM::SetNeedsLayoutReason::StyleChange);
 }
 
 SVGTextPositioningElement::ParsedTextPositioning SVGTextPositioningElement::parsed_text_positioning() const
 {
     // https://svgwg.org/svg2-draft/text.html#TSpanAttributes
-    // FIXME: Implement support for the rotate attribute.
     return {
         .x = SVGLengthList::parse(get_attribute_value(AttributeNames::x)),
         .y = SVGLengthList::parse(get_attribute_value(AttributeNames::y)),
