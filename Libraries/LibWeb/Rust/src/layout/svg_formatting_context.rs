@@ -2480,19 +2480,13 @@ impl<'pass> SvgFormattingContext<'pass> {
                 .iter()
                 .any(|position| position.rotation.is_some_and(|angle| angle != 0.0))
             {
-                let mut cluster_origin: Option<libgfx_rust::text_layout::PlacedGlyph> = None;
                 rotations.extend(glyphs.placed().map(|glyph| {
-                    if cluster_origin.is_none_or(|origin| origin.cluster_start != glyph.cluster_start) {
-                        cluster_origin = Some(glyph);
-                    }
-                    let origin = cluster_origin.unwrap();
+                    let index = run_offset + glyph.cluster_start as usize;
                     libgfx_rust::path::GlyphRotation {
-                        degrees: positions[run_offset + glyph.cluster_start as usize]
-                            .rotation
-                            .unwrap_or(0.0),
+                        degrees: positions[index].rotation.unwrap_or(0.0),
                         offset: FloatPoint {
-                            x: glyph.x - origin.x,
-                            y: glyph.y - origin.y,
+                            x: glyph.x - shaped_text.character_cells[index].x,
+                            y: glyph.y - cell_top,
                         },
                     }
                 }));
