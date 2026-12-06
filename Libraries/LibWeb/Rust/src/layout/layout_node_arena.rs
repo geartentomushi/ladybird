@@ -2929,10 +2929,14 @@ impl LayoutNodeArena {
                     && previous != new
                 {
                     // SAFETY: The caller holds both style records alive for the comparison.
-                    let (old, new) = unsafe { (previous.view().text_overflow(), new.view().text_overflow()) };
-                    text_control_marker_changed = old != new
-                        && (matches!(old, crate::css::style_value::StyleValueData::String { .. })
-                            || matches!(new, crate::css::style_value::StyleValueData::String { .. }));
+                    let (old, new) = unsafe { (previous.view(), new.view()) };
+                    let (old_marker, new_marker) = (old.text_overflow(), new.text_overflow());
+                    text_control_marker_changed =
+                        (matches!(old_marker, crate::css::style_value::StyleValueData::String { .. })
+                            || matches!(new_marker, crate::css::style_value::StyleValueData::String { .. }))
+                            && (old_marker != new_marker
+                                || super::node_facts::node_applies_text_overflow_ellipsis(Some(old))
+                                    != super::node_facts::node_applies_text_overflow_ellipsis(Some(new)));
                 }
                 if let (Some(previous), Some(new), Some(node)) = (previous, payloads, self.dom_node_style_node(slot)) {
                     self.note_scroll_anchor_style_change(node, previous, new);
