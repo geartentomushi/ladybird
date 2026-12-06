@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<script src="../../include.js"></script>
+<style id="rules"></style>
+<body>
+<script>
+    test(() => {
+        rules.textContent = Array.from({ length: 1000 }, (_, index) =>
+            `.item-${index} { --length: ${index}px; width: var(--length); }`).join("\n");
+        const recordsAfterAppending = (from, to) => {
+            for (let index = from; index < to; ++index) {
+                const element = document.createElement("div");
+                element.className = `item-${index}`;
+                document.body.appendChild(element);
+            }
+            document.body.offsetWidth;
+            return internals.styleMemoryReport().owners.records;
+        };
+        const before = recordsAfterAppending(0, 500);
+        const after = recordsAfterAppending(500, 1000);
+        println(`Unregistered stylesheet declarations fit the records budget: ${(after - before) / 500 <= 312}`);
+    });
+</script>
