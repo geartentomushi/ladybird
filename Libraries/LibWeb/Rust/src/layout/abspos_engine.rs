@@ -651,6 +651,7 @@ impl<'pass> AbsposEngine<'pass> {
                     early_break_before,
                     allows_early_break_requests: attempts < 16,
                     column_abspos: None,
+                    flow_root_overflow: Vec::new(),
                 };
                 let fragment = formatting_context::run_fragmentainer(
                     run,
@@ -715,6 +716,7 @@ impl<'pass> AbsposEngine<'pass> {
                 continues_in_next: outgoing.is_some(),
                 clones_decoration,
                 decoration_frame: run.pass.frame,
+                ..Default::default()
             };
             let mut arrival = Some(
                 fragment
@@ -938,7 +940,7 @@ impl<'pass> AbsposEngine<'pass> {
         NodeFacts::new(&self.pass, node)
     }
 
-    fn base_containing_block_info(
+    pub(super) fn base_containing_block_info(
         &self,
         node: Node,
         inline_containing_block_rect: Option<CssPixelRect>,

@@ -220,6 +220,11 @@ Status tags:
 - **Why it existed**: Column layout collected relatively positioned containing blocks but missed static transformed ones, and excluded fixed boxes even when their containing block was local.
 - **Fix**: Collect in-flow blocks that establish a fixed-position containing block and use the existing column continuation pass for boxes positioned against them.
 
+### Continue fixed boxes through a transformed flow-root in multicol *(Active; PR pending)*
+- **Issue**: A fixed-position descendant of a transformed `display: flow-root` did not continue into the next column.
+- **Why it existed**: Independent block formatting contexts were laid out outside the column flow and were not registered as column containing blocks.
+- **Fix**: Fragment eligible transformed flow-roots in their own block formatting context and pass their positioned descendants to the existing column continuation pass.
+
 ### Keep nested positioned boxes in the same column flow *(Active; PR pending)*
 - **Issue**: A positioned descendant of another positioned box could paint in the wrong column when a transform established its containing block.
 - **Why it existed**: The column continuation pass did not collect descendants of the positioned fragments it placed.

@@ -1,0 +1,8 @@
+<!DOCTYPE html>
+<link rel="match" href="../../expected/css/multicol-transformed-flow-root-line-gap-ref.html">
+<style>
+    .columns { columns: 2; column-gap: 0; column-fill: auto; width: 200px; height: 75px; }
+    .root { display: flow-root; transform: translateX(0); font: 20px/30px Ahem; }
+    .next { height: 10px; background: blue; }
+</style>
+<div class="columns"><div class="root">XX XX XX XX XX XX XX XX XX</div><div class="next"></div></div>

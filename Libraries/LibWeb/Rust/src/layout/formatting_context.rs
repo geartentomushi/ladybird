@@ -252,6 +252,13 @@ struct FragmentainerRunParts {
     root_payload: fragment_tree::PendingPayload,
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum FragmentedChild {
+    Flex,
+    FlowRoot { may_detach_overflow: bool },
+    FlowRootOverflow,
+}
+
 pub(super) fn layout_fragmented_child(
     run: &FormattingContextRun,
     child: Node,
@@ -259,6 +266,7 @@ pub(super) fn layout_fragmented_child(
     cells: used_values::RootInputCells,
     fragmentainer: &fragmentation::FragmentainerSpace,
     percentage_block_insets_have_definite_basis: bool,
+    kind: FragmentedChild,
 ) -> (ChildLayout, fragmentation::FragmentainerOutcome) {
     let facts = NodeFacts::new(&run.pass, child);
     let plan = child_run_plan(
@@ -280,7 +288,7 @@ pub(super) fn layout_fragmented_child(
         None,
     );
     let FragmentainerRunParts {
-        outcome,
+        mut outcome,
         contents,
         root_line_data,
         root_payload,
@@ -299,14 +307,104 @@ pub(super) fn layout_fragmented_child(
             parent_abspos.entries.append(&mut child_abspos.entries);
         }
     }
+    let mut breaks = fragment_tree::BreakFacts::default();
+    if !matches!(kind, FragmentedChild::Flex) {
+        let consumed = fragmentainer
+            .incoming
+            .as_ref()
+            .map_or(CssPixels::default(), |token| token.consumed_block_size);
+        let cells = &mut layout.cells;
+        if consumed > CssPixels::default() && !matches!(kind, FragmentedChild::FlowRootOverflow) {
+            let remaining_block_size = if cells.has_definite_block_size() {
+                cells.content_block_size - consumed
+            } else {
+                let measurement_request = RunRequest {
+                    mode: RunMode::Measure,
+                    caller: RunCaller::ResultQuery,
+                    ..request.clone()
+                };
+                let mut measured = self::layout(run.pass, &measurement_request, RunSideInputs::default());
+                run.pass.receive_residue(measured.take_residue());
+                let measured_cells = measured.cells();
+                let sizing = run.sizing();
+                let constraints = request.key.input.containing_block_constraints;
+                let resolution_space = sizing.available_space_for_block_size_resolution(
+                    child,
+                    request.key.input.available_space,
+                    constraints,
+                );
+                let total_block_size = measured_cells
+                    .content_block_size
+                    .max(consumed + layout.outcome.automatic_content_block_size);
+                sizing.clamp_block_size_to_min_max(
+                    sizing_context::SizedBox::new(child, &measured_cells),
+                    total_block_size,
+                    resolution_space,
+                    constraints,
+                ) - consumed
+            };
+            cells.set_content_block_size(remaining_block_size);
+        }
+        if fragmentainer.incoming.is_some() {
+            cells.padding_top = CssPixels::default();
+            cells.border_top = CssPixels::default();
+        }
+        if matches!(kind, FragmentedChild::FlowRootOverflow) {
+            cells.set_content_block_size(CssPixels::default());
+            cells.margin_top = CssPixels::default();
+            cells.padding_bottom = CssPixels::default();
+            cells.border_bottom = CssPixels::default();
+            cells.margin_bottom = CssPixels::default();
+            if let Some(token) = &mut outcome.outgoing {
+                std::rc::Rc::make_mut(token).consumed_block_size = consumed;
+            }
+        } else if let Some(capacity) = fragmentainer.block_size
+            && (outcome.outgoing.is_some() || cells.content_block_size > capacity && !outcome.overflows)
+        {
+            let token = outcome.outgoing.get_or_insert_with(|| {
+                std::rc::Rc::new(fragmentation::BlockBreakToken {
+                    node: child,
+                    consumed_block_size: CssPixels::default(),
+                    resume: fragmentation::BlockResume::AfterChildren,
+                    deferred_floats: Vec::new(),
+                })
+            });
+            outcome.flow_root_box_ended = matches!(
+                kind,
+                FragmentedChild::FlowRoot {
+                    may_detach_overflow: true
+                }
+            ) && cells.has_definite_block_size()
+                && cells.content_block_size + cells.border_box_bottom(false) <= capacity;
+            if !outcome.flow_root_box_ended {
+                cells.set_content_block_size(if cells.has_definite_block_size() {
+                    cells.content_block_size.min(capacity)
+                } else {
+                    capacity
+                });
+                cells.padding_bottom = CssPixels::default();
+                cells.border_bottom = CssPixels::default();
+                cells.margin_bottom = CssPixels::default();
+            }
+            std::rc::Rc::make_mut(token).consumed_block_size = consumed + cells.content_block_size;
+        }
+        breaks = fragment_tree::BreakFacts {
+            continues_from_previous: fragmentainer.incoming.is_some(),
+            continues_in_next: outcome.outgoing.is_some(),
+            only_contents_continue: outcome.flow_root_box_ended,
+            decoration_frame: run.pass.frame,
+            clones_decoration: false,
+        };
+    }
     layout.fragment = contents.map(|contents| {
-        contents.into_run_root_fragment(
+        contents.into_run_root_fragment_with_breaks(
             &run.pass,
             fragment_tree::FragmentGeometry {
                 cells: layout.cells,
                 line_data: root_line_data,
             },
             root_payload,
+            breaks,
         )
     });
     (
@@ -655,6 +753,15 @@ pub(crate) fn place_child(
     let column_abspos = run
         .fragmentainer
         .and_then(|fragmentainer| fragmentainer.space().column_abspos.as_ref());
+    let fragmented_flow_root_input = placed_child
+        .column_containing_block_input
+        .as_deref()
+        .filter(|_| {
+            facts_decided_by_parent.fragment_facts.breaks.box_is_broken()
+                && formatting_context_type_created_by_box(NodeFacts::new(pass, node))
+                    == Some(FormattingContextType::Block)
+        })
+        .cloned();
     if let Some(column_abspos) = column_abspos
         && (placed_child.column_containing_block_input.is_some()
             || placed_child.column_containing_block_cells.is_some())
@@ -672,6 +779,7 @@ pub(crate) fn place_child(
             });
     }
     let mut abspos_boxes_placed_with_it = Vec::new();
+    let mut full_flow_root_cells = None;
     loop {
         let mut batch = fragments.take_drainable_abspos(node, pass);
         if batch.is_empty() {
@@ -686,6 +794,26 @@ pub(crate) fn place_child(
                     .any(|block| block.node == entry.containing_block())
                     && abspos_engine::can_fragment_in_columns(pass, entry)
             }));
+        }
+        if let Some(input) = &fragmented_flow_root_input {
+            let engine = abspos_engine::AbsposEngine::for_run(run);
+            for entry in &mut batch {
+                let facts = NodeFacts::new(pass, entry.child_box);
+                if entry.containing_block() == node
+                    && entry.containing_block_info_override.is_none()
+                    && facts.is_fixed_position()
+                    && facts.is_replaced_box()
+                {
+                    let cells = full_flow_root_cells
+                        .get_or_insert_with(|| measure_column_containing_block(run, node, input.clone()));
+                    entry.containing_block_info_override = Some(engine.base_containing_block_info(
+                        entry.child_box,
+                        None,
+                        &abspos_engine::ContainingBlockGeometry::from_box_metrics(cells, FfiCssPixelPoint::default()),
+                        None,
+                    ));
+                }
+            }
         }
         abspos_boxes_placed_with_it.extend(lay_out_pending_abspos_children(run, batch));
     }

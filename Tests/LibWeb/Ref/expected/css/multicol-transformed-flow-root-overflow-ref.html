@@ -1,0 +1,8 @@
+<!DOCTYPE html>
+<style>
+    .expected { position: relative; display: flex; }
+    .expected > div { width: 100px; height: 100px; background: green; }
+    .expected > div + div { height: 25px; }
+    .expected > .next { position: absolute; top: 20px; height: 10px; background: blue; }
+</style>
+<div class="expected"><div></div><div></div><div class="next"></div></div>

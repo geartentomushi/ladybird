@@ -1,0 +1,15 @@
+<!DOCTYPE html>
+<link rel="match" href="../../expected/css/multicol-transformed-flow-root-fixed-image-ref.html">
+<style>
+    .columns { columns: 2; column-gap: 0; column-fill: auto; width: 200px; height: 100px; }
+    .root { display: flow-root; transform: translateX(0); height: 150px; }
+    img { position: fixed; top: 0; left: 0; width: 10px; height: 100%; background: green; }
+    .next { height: 10px; background: blue; }
+</style>
+<div class="columns">
+    <div class="root">
+        <div style="height: 20px"></div>
+        <img src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='1' height='1'/%3E">
+    </div>
+    <div class="next"></div>
+</div>
