@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<link rel="stylesheet" href="../../../Ref/input/wpt-import/fonts/ahem.css">
+<style>
+    .target { font: 20px/2 Ahem; text-box: trim-both text; }
+    .pre-line { white-space: pre-line; }
+    .inline-padding { padding-inline: 5px; }
+    .block-padding { padding-block: 5px; }
+</style>
+<div class="target" id="nested"><span><span>
+    <div class="child">A</div>
+</span></span></div>
+<div class="target" id="multiple"><span><div class="child">A</div></span><span><div class="child">B</div></span><span><div class="child">C</div></span></div>
+<div class="target" id="text-around">X<span><div class="child">A</div>Y</span></div>
+<div class="target" id="empty-inlines"><span></span><span><div class="child">A</div></span><span></span></div>
+<div class="target" id="inline-padding"><span class="inline-padding"><div class="child">A</div></span></div>
+<div class="target" id="block-padding"><span><div class="child block-padding">A</div></span></div>
+<div class="target" id="forced-break"><span class="pre-line">
+<div class="child">A</div></span></div>
+<script src="../include.js"></script>
+<script>
+    asyncTest(async done => {
+        await document.fonts.ready;
+        for (const target of document.querySelectorAll(".target")) {
+            const { top, height } = target.getBoundingClientRect();
+            const children = Array.from(target.querySelectorAll(".child"), child => {
+                const rect = child.getBoundingClientRect();
+                return `${rect.top - top}/${rect.height}`;
+            });
+            println(`${target.id}: ${height} ${children.join(" ")}`);
+        }
+        done();
+    });
+</script>
