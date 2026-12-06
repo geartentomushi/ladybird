@@ -26,6 +26,7 @@
     <table id="caption-only" style="border-spacing: 2px"><caption style="width: 40px; height: 50px"></caption></table>
     <table id="caption-margin"><caption style="width: 40px; height: 50px; margin: 1px 2px 3px 4px"></caption></table>
     <table id="overflowing-caption"><caption><div style="position: relative; left: 80px; width: 20px; height: 10px"></div></caption><tr><td>XX</td></tr></table>
+    <div id="contained-table-parent" style="width: 50px"><table id="contained-table" style="contain: layout"><caption>C</caption><tr><td>XX<div style="position: absolute; left: 80px; top: 0; width: 20px; height: 10px"></div></td></tr></table></div>
 </div>
 <script>
     // The geometry of a table element describes its table wrapper box, which contains its captions.
@@ -45,6 +46,8 @@
         }
         const caption = document.querySelector("#top-caption caption").getBoundingClientRect();
         println(`caption: ${caption.width}x${caption.height}`);
+        const parent = document.getElementById("contained-table-parent");
+        println(`contained-table-parent: scroll ${parent.scrollWidth}x${parent.scrollHeight}`);
         done();
     });
 </script>

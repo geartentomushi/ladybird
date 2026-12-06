@@ -262,6 +262,17 @@ fn inline_box_unions(
 }
 
 // https://drafts.csswg.org/css-overflow-3/#scrollable-overflow-calculation
+fn wraps_layout_contained_table_grid_box(arena: &LayoutNodeArena, wrapper: &Fragment) -> bool {
+    wrapper.children.iter().any(|link| {
+        let node = link.fragment.node;
+        GeometryRead::node(arena, node)
+            .and_then(|row| row.style())
+            .is_some_and(|style| {
+                style.display().is_table_inside() && style_queries::has_layout_containment(arena, node, style)
+            })
+    })
+}
+
 pub(crate) fn scrollable_overflow_of<'link>(
     arena: &LayoutNodeArena,
     fragment: &Fragment,
@@ -542,7 +553,17 @@ pub(crate) fn scrollable_overflow_of<'link>(
         // - The scrollable overflow areas of all of the above boxes (including zero-area boxes and accounting for
         //   transforms as described above). Visible overflow propagates as-is; clipped overflow is restricted to
         //   its overflow clip edge. Scroll containers trap the overflow.
-        if child_style.is_some_and(|style| style_queries::has_layout_containment(arena, child_node, style)) {
+        // NB: A table's layout containment is on its table grid box, but the element's principal box is its table
+        //     wrapper box. So the grid's overflow reaches the wrapper, and the wrapper keeps it from its ancestors.
+        let child_has_layout_containment = if child_row.kind() == NodeKind::TableWrapper {
+            wraps_layout_contained_table_grid_box(arena, child)
+        } else {
+            let child_is_table_grid_box_of_this_wrapper =
+                kind == NodeKind::TableWrapper && child_style.is_some_and(|style| style.display().is_table_inside());
+            !child_is_table_grid_box_of_this_wrapper
+                && child_style.is_some_and(|style| style_queries::has_layout_containment(arena, child_node, style))
+        };
+        if child_has_layout_containment {
             continue;
         }
         let (child_overflow_x, child_overflow_y) = child_style
