@@ -1,0 +1,14 @@
+<!DOCTYPE html>
+<link rel="match" href="../expected/multicol-positioned-descendant-later-fragment.html">
+<style>
+    .columns { columns: 2; column-fill: auto; column-gap: 0; width: 100px; height: 100px; }
+    .containing-block { position: relative; }
+    .parent { position: absolute; width: 50px; height: 200px; background: silver; }
+    .spacer { height: 125px; }
+    .child { position: absolute; width: 50px; height: 100px; background: green; }
+</style>
+<div class="columns">
+    <div class="containing-block">
+        <div class="parent"><div class="spacer"></div><div class="child"></div></div>
+    </div>
+</div>
