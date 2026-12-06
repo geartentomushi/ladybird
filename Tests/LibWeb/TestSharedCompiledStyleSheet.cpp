@@ -8,6 +8,7 @@
 #include <LibWeb/Bindings/MainThreadVM.h>
 #include <LibWeb/Bindings/PrincipalHostDefined.h>
 #include <LibWeb/CSS/StyleComputer.h>
+#include <LibWeb/CSS/StyleScope.h>
 #include <LibWeb/DOM/Element.h>
 #include <LibWeb/HTML/HTMLDocument.h>
 #include <LibWeb/HTML/Window.h>
@@ -46,6 +47,29 @@ static void push_out_detached_sheets(Web::DOM::Document& document)
 {
     for (size_t index = 0; index < Web::CSS::StyleComputer::max_detached_shared_compiled_style_sheets; ++index)
         append_style(document, Utf16String::formatted("/* filler {} */", index))->remove();
+}
+
+TEST_CASE(devtools_can_list_the_html_sheet_before_a_form_connects)
+{
+    using Web::CSS::StyleScope;
+    using Selection = StyleScope::UserAgentStyleSheetSelection;
+    auto document = create_document();
+    auto has_html_sheet = [&](Selection selection) {
+        bool found = false;
+        StyleScope::for_each_user_agent_stylesheet(document.ptr(), selection, [&](auto&, auto const& identifier) {
+            if (identifier.url.has_value() && identifier.url.value() == "CSS/HTMLDocument.css"_utf16)
+                found = true;
+        });
+        return found;
+    };
+
+    EXPECT(!has_html_sheet(Selection::Active));
+    EXPECT(has_html_sheet(Selection::IncludeInactiveElementSheets));
+    EXPECT(!has_html_sheet(Selection::Active));
+
+    auto form = MUST(document->create_element("form"_utf16, Web::Bindings::ElementCreationOptions {}));
+    MUST(document->document_element()->append_child(form));
+    EXPECT(has_html_sheet(Selection::Active));
 }
 
 TEST_CASE(unique_style_text_is_retained_only_up_to_the_detached_sheet_limit)

@@ -400,7 +400,7 @@ void StyleScope::release_shaped_texts()
     Parser::ValueParserFFI::rust_style_release_shaped_texts();
 }
 
-void StyleScope::for_each_user_agent_stylesheet(DOM::Document const* document, bool include_mathml_and_svg_stylesheets, Function<void(CSS::StyleSheetState&, StyleSheetIdentifier const&)> const& callback)
+void StyleScope::for_each_user_agent_stylesheet(DOM::Document const* document, UserAgentStyleSheetSelection selection, Function<void(CSS::StyleSheetState&, StyleSheetIdentifier const&)> const& callback)
 {
     auto callback_with_identifier = [&](StyleSheetState& sheet, Utf16String url) {
         StyleSheetIdentifier identifier {
@@ -410,15 +410,16 @@ void StyleScope::for_each_user_agent_stylesheet(DOM::Document const* document, b
         callback(sheet, identifier);
     };
 
+    auto include_inactive = selection == UserAgentStyleSheetSelection::IncludeInactiveElementSheets;
     callback_with_identifier(default_stylesheet(), "CSS/Default.css"_utf16);
-    if (document && document->is_html_document() && document->has_form_or_fieldset_element())
+    if (document && document->is_html_document() && (include_inactive || document->has_form_or_fieldset_element()))
         callback_with_identifier(html_document_stylesheet(), "CSS/HTMLDocument.css"_utf16);
     if (document && document->in_quirks_mode())
         callback_with_identifier(quirks_mode_stylesheet(), "CSS/QuirksMode.css"_utf16);
     // Both sheets declare a default namespace, so every selector in them - the universal one
     // included - is restricted to the namespace it belongs to. Neither decides anything for a
     // document with no element in it, and every element of every page was evaluating them.
-    if (include_mathml_and_svg_stylesheets) {
+    if (include_inactive || (document && document->needs_mathml_and_svg_user_agent_style_sheets())) {
         callback_with_identifier(mathml_stylesheet(), "MathML/Default.css"_utf16);
         callback_with_identifier(svg_stylesheet(), "SVG/Default.css"_utf16);
     }
@@ -427,7 +428,7 @@ void StyleScope::for_each_user_agent_stylesheet(DOM::Document const* document, b
 void StyleScope::for_each_stylesheet(CascadeOrigin cascade_origin, Function<void(CSS::StyleSheetState&)> const& callback) const
 {
     if (cascade_origin == CascadeOrigin::UserAgent) {
-        for_each_user_agent_stylesheet(&document(), document().needs_mathml_and_svg_user_agent_style_sheets(), [&](auto& sheet, auto const&) {
+        for_each_user_agent_stylesheet(&document(), UserAgentStyleSheetSelection::Active, [&](auto& sheet, auto const&) {
             callback(sheet);
         });
     }
