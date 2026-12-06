@@ -2696,14 +2696,26 @@ impl<'context> InlineFormattingContext<'context> {
         (reused_lines, item_index)
     }
 
+    pub(crate) fn text_indentation(&self) -> TextIndentation {
+        let parent = self.pass.parent(self.containing_block);
+        if !parent.is_invalid() {
+            let facts = self.facts(parent);
+            if node_facts::node_is_ruby_column(facts.data(), facts.computed_values_view_if_styled()) {
+                return TextIndentation::default();
+            }
+        }
+        TextIndentation::of(
+            self.style(self.containing_block),
+            self.input.containing_block_constraints.inline_basis(),
+        )
+    }
+
     pub(crate) fn content_sizes_from_items(
         &self,
         items: &[inline_level_iterator::Item],
         prepared: &prepared_inline_content::PreparedInlineContent,
     ) -> sizing_context::ContentInlineSizes {
-        let containing_style = self.style(self.containing_block);
-        let text_indentation =
-            TextIndentation::of(containing_style, self.input.containing_block_constraints.inline_basis());
+        let text_indentation = self.text_indentation();
         let mut max_content_lines =
             ContentSizingLines::new(LinesWithoutLineBoxes::indented_by(false, text_indentation));
         let mut min_content_lines = ContentSizingLines::new(LinesWithoutLineBoxes::indented_by(true, text_indentation));
@@ -5393,7 +5405,7 @@ pub(crate) struct TextIndentation {
 }
 
 impl TextIndentation {
-    pub(crate) fn of(style: StyleValues<'_>, inline_basis: CssPixels) -> Self {
+    fn of(style: StyleValues<'_>, inline_basis: CssPixels) -> Self {
         Self {
             inline_size: style.text_indent().to_px(inline_basis),
             hanging: style.text_indent_hanging(),
