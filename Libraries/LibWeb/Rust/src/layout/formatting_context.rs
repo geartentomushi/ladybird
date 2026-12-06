@@ -260,6 +260,52 @@ pub(super) enum FragmentedChild {
     FlowRootOverflow,
 }
 
+#[derive(PartialEq)]
+struct MulticolMeasurementKey {
+    request: fc_run_cache::LayoutRequest,
+    root_containing_block: Node,
+    capacity: Option<CssPixels>,
+    incoming: Option<std::rc::Rc<fragmentation::BlockBreakToken>>,
+}
+
+struct MulticolMeasurement {
+    key: MulticolMeasurementKey,
+    layout: LayoutResult,
+    outcome: fragmentation::FragmentainerOutcome,
+}
+
+#[derive(Default)]
+pub(crate) struct MulticolMeasurements {
+    by_box: std::cell::RefCell<HashMap<Node, Vec<MulticolMeasurement>>>,
+}
+
+impl MulticolMeasurements {
+    fn get(
+        &self,
+        child: Node,
+        key: &MulticolMeasurementKey,
+    ) -> Option<(LayoutResult, fragmentation::FragmentainerOutcome)> {
+        let by_box = self.by_box.borrow();
+        let entry = by_box.get(&child)?.iter().find(|entry| &entry.key == key)?;
+        Some((entry.layout.clone(), entry.outcome.clone()))
+    }
+
+    fn store(
+        &self,
+        child: Node,
+        key: MulticolMeasurementKey,
+        layout: LayoutResult,
+        outcome: fragmentation::FragmentainerOutcome,
+    ) {
+        let mut by_box = self.by_box.borrow_mut();
+        let entries = by_box.entry(child).or_default();
+        if entries.len() == 16 {
+            entries.remove(0);
+        }
+        entries.push(MulticolMeasurement { key, layout, outcome });
+    }
+}
+
 pub(super) fn measure_unfragmented_child(
     run: &FormattingContextRun,
     child: Node,
@@ -305,6 +351,24 @@ pub(super) fn layout_fragmented_child(
         percentage_block_insets_have_definite_basis,
     );
     let request = RunRequest::of_child(run, child, plan, cells);
+    let measurement_key = (matches!(kind, FragmentedChild::Multicol)
+        && request.mode == RunMode::Measure
+        && fragmentainer.column_abspos.is_none())
+    .then(|| MulticolMeasurementKey {
+        request: request.key.clone(),
+        root_containing_block: request.root_containing_block,
+        capacity: fragmentainer.block_size,
+        incoming: fragmentainer.incoming.clone(),
+    });
+    let measurements = fragmentainer.multicol_measurements.as_deref();
+    if let Some((measurements, key)) = measurements.zip(measurement_key.as_ref())
+        && let Some((layout, outcome)) = measurements.get(child, key)
+    {
+        return (
+            child_layout_from_outputs(&run.pass, &request, LayoutResultHandle::Owned(layout)),
+            outcome,
+        );
+    }
     let (mut layout, parts) = execute_run(
         run.pass,
         &request,
@@ -460,6 +524,10 @@ pub(super) fn layout_fragmented_child(
             breaks,
         )
     });
+    if let Some((measurements, key)) = measurements.zip(measurement_key) {
+        debug_assert!(layout.fragment.is_none() && fragmentainer.column_abspos.is_none());
+        measurements.store(child, key, layout.clone(), outcome.clone());
+    }
     (
         child_layout_from_outputs(&run.pass, &request, LayoutResultHandle::Owned(layout)),
         outcome,
@@ -1860,6 +1928,7 @@ pub(crate) enum OwnBlockSizeObservation {
 }
 
 /// What a layout run hands back: what the root's parent takes in of the root, and which inputs the run observed.
+#[derive(Clone)]
 pub(crate) struct LayoutResult {
     /// The root's cells as its parent keeps them once the run is done, in the parent's frame: where the parent owns
     /// them, those it handed the run with the content block size the root adopted, and else those the run left.

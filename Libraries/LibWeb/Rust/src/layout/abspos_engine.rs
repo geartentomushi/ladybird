@@ -1017,6 +1017,7 @@ impl<'pass> AbsposEngine<'pass> {
                     block_size: (!is_last_allowed_column).then_some(capacity),
                     has_content_before_root: false,
                     is_multicol_child: false,
+                    multicol_measurements: None,
                     honors_forced_breaks: !is_last_allowed_column,
                     incoming: incoming.clone(),
                     inline_items: std::rc::Rc::clone(&inline_items),
