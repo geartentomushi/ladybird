@@ -855,7 +855,7 @@ impl CustomPropertyRegistry {
 
 /// A registered value an attr() substituted into, where `tainted` says it did, which stays
 /// tainted as an unresolved value carrying what it computed to.
-fn attr_tainted(value: RetainedStyleValueData, tainted: bool) -> RetainedStyleValueData {
+pub(crate) fn attr_tainted(value: RetainedStyleValueData, tainted: bool) -> RetainedStyleValueData {
     if !tainted {
         return value;
     }

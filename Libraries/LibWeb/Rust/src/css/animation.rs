@@ -6467,6 +6467,16 @@ fn interpolate_registered_transform(
     }
 }
 
+fn unwrap_attr_tainted_transform_endpoint(value: &StyleValueData) -> (&StyleValueData, bool) {
+    if let StyleValueData::Unresolved(payload) = value
+        && payload.contains_attr_tainted_values
+        && let Some(parsed) = payload.parsed_value.optional_data()
+    {
+        return (parsed, true);
+    }
+    (value, false)
+}
+
 fn transform_list_from_values(values: Vec<RetainedStyleValueData>, separator: u8, collapsible: bool) -> StyleValueData {
     if values.is_empty() {
         return StyleValueData::Keyword {
@@ -8253,8 +8263,13 @@ pub(crate) fn interpolate_value(
         // https://drafts.css-houdini.org/css-properties-values-api/#animation-behavior-of-custom-properties
         // When referenced by animations and transitions, custom property values interpolate by computed value, in accordance with the type that they parsed as.
         // Transform functions and transform lists instead interpolate as per the transform property.
-        if let Some(value) = interpolate_registered_transform(context, from, to, delta) {
-            return owned(value);
+        let (transform_from, from_tainted) = unwrap_attr_tainted_transform_endpoint(from);
+        let (transform_to, to_tainted) = unwrap_attr_tainted_transform_endpoint(to);
+        if let Some(value) = interpolate_registered_transform(context, transform_from, transform_to, delta) {
+            return handled_retained_value(crate::css::custom_properties::attr_tainted(
+                RetainedStyleValueData::from_owned(value),
+                from_tainted || to_tainted,
+            ));
         }
         let result = interpolate_scalar_value(property_id, from, to, delta, &[]);
         if !result.handled || result.value.is_none() && context.is_some_and(|context| context.allow_discrete) {

@@ -9,5 +9,6 @@ Accumulated zero scale: scale(2)
 Skew with an omitted angle: skew(20deg, 10deg)
 Comma-separated transforms interpolate pairwise: matrix3d(2.5, 0, 0, 0, 0, 2.5, 0, 0, 0, 0, 1, 0, 50, 0, 0, 1), scale(3)
 Comma-separated transforms with different lengths: translateX(200px), scale(4)
+Transform from an attribute: translateX(150px)
 Matrix fallback starts a CSS transition: true
 Transition between unlike transform functions: matrix3d(2.5, 0, 0, 0, 0, 2.5, 0, 0, 0, 0, 1, 0, 0, 0, 50, 1)

@@ -7,7 +7,7 @@
     @property --scale-list { syntax: "<transform-list>"; inherits: false; initial-value: scale(3); }
     @property --comma-transforms { syntax: "<transform-function>#"; inherits: false; initial-value: scale(1), scale(2); }
 </style>
-<div id="target"></div>
+<div id="target" data-translation="200"></div>
 <script>
     test(() => {
         function halfway(animation) {
@@ -73,6 +73,11 @@
         halfway(differentLengths);
         print("Comma-separated transforms with different lengths", "--comma-transforms");
         differentLengths.cancel();
+
+        const attr = target.animate({ "--operation": ["translateX(100px)", "translateX(attr(data-translation px))"] }, 1000);
+        halfway(attr);
+        print("Transform from an attribute", "--operation");
+        attr.cancel();
 
         target.style.setProperty("--operation", "translateZ(100px)");
         getComputedStyle(target).getPropertyValue("--operation");
