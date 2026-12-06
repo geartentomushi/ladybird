@@ -169,7 +169,7 @@ Status tags:
 - **Why it existed**: Nested viewports used the same computed CSS sizing properties as outer SVG boxes, so CSS could override the XML dimensions.
 - **Fix**: Size nested viewports independently from their width and height attributes, including when an SVG animation changes either attribute.
 
-### PR #TBD — Continue nested absolutely positioned boxes across columns *(Active)*
+### [PR #197](https://github.com/geartentomushi/ladybird/pull/197) — Continue nested absolutely positioned boxes across columns *(Active)*
 - **Issue**: An absolutely positioned box inside another absolutely positioned box could stay in one column instead of continuing across the columns.
 - **Why it existed**: The inner box was laid out separately even when the box it was positioned against had already joined the column layout.
 - **Fix**: Hand eligible inner boxes to the same column layout, including any extra columns their continuations need.
