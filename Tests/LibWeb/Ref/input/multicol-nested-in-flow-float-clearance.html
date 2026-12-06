@@ -1,0 +1,9 @@
+<!DOCTYPE html>
+<link rel="match" href="../expected/multicol-nested-in-flow-wide.html">
+<style>
+    .outer { width: 200px; height: 100px; columns: 2; gap: 0; column-fill: auto; }
+    .float { float: left; width: 100px; height: 20px; background: green; }
+    .inner { clear: both; columns: 2; gap: 0; column-fill: auto;
+             height: 180px; background: green; }
+</style>
+<div class="outer"><div class="float"></div><div class="inner"><div style="height: 360px"></div></div></div>

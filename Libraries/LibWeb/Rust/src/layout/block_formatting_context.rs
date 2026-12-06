@@ -5619,7 +5619,14 @@ impl<'pass> BlockFormattingContext<'pass> {
                 (metrics.border_box_left(false), metrics.border_box_top(false))
             });
             let multicol = self.nested_multicol_can_break_inside(node);
-            if !avoids_floats
+            let block_start = containing_block_rect_in_root_now.y + placement.content_block_offset;
+            if (!avoids_floats
+                || (multicol
+                    && self.floats.borrow().iter().all(|float| {
+                        float.margin_box_rect_in_root_coordinate_space.bottom()
+                            + self.block_offset_adjustment_from_pending_ancestor_block_start_margins(float.box_)
+                            <= block_start - self.metrics_of(sized_child).border_box_top(false)
+                    })))
                 && flow_places_box
                 && self.allows_unforced_breaks()
                 && let Some(fragmentainer) = self.run.fragmentainer.as_ref()
@@ -5628,7 +5635,6 @@ impl<'pass> BlockFormattingContext<'pass> {
                     || self.column_flow_root_can_break_inside(node)
                     || multicol)
             {
-                let block_start = containing_block_rect_in_root_now.y + placement.content_block_offset;
                 let available = fragmentainer.block_size.map(|size| size - block_start);
                 let cells = self.metrics_of(sized_child);
                 let multicol_fits_fresh_column = if multicol
