@@ -765,7 +765,7 @@ Status tags:
 - **Why it existed**: The speculative HTML parser fetched image URLs even when the element used `loading="lazy"`.
 - **Fix**: The speculative scanner skips lazy images and lets the normal image-loading algorithm decide when to fetch them.
 
-### Keep ruby annotations inside paragraphs *(Active; PR pending)*
+### Keep ruby annotations inside paragraphs *(Active; [PR #203](https://github.com/geartentomushi/ladybird/pull/203))*
 - **Issue**: A `<ruby>` element inside a paragraph pushed itself and the following text outside the paragraph.
 - **Why it existed**: The HTML parser incorrectly closed open paragraphs when it encountered a `<ruby>` start tag.
 - **Fix**: Handle `<ruby>` using the standard in-body start-tag rule, which leaves the paragraph open.
