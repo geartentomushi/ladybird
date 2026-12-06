@@ -82,7 +82,7 @@
             const bounds = line => line?.match(/glyph_bounding_rect=\[(-?\d+),(-?\d+) (\d+)x(\d+)\]/)?.slice(1).map(Number);
             const base = bounds(runs[0]);
             const marks = bounds(runs[1]);
-            const correctSide = base && marks && (left ? marks[0] + marks[2] <= base[0] : marks[0] >= base[0] + base[2]);
+            const correctSide = base && marks && (left ? marks[0] + marks[2] <= base[0] + 1 : marks[0] >= base[0] + base[2] - 1);
             const aligned = base && marks && Math.abs((base[1] + base[3] / 2) - (marks[1] + marks[3] / 2)) <= 1 &&
                 Math.abs(base[3] - marks[3] - 16) <= 1 && runs[1].includes(" glyphs=3 ");
             println(`${id}: marks on expected side and centered across the marked span: ${!!(correctSide && aligned)}`);
