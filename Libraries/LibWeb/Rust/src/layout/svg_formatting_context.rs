@@ -284,11 +284,13 @@ fn fill_svg_text_character_cells(
             } else {
                 0.0
             };
+            let advance = (pen_x - cluster_start_x) - spacing;
             let cell = FfiSvgTextCharacterCell {
                 x: cluster_start_x,
                 alignment_point_x: cluster_start_x,
                 y: cell_y.start,
-                width: (pen_x - cluster_start_x) - spacing,
+                width: advance,
+                advance,
                 height,
                 alignment_point_y: 0.0,
                 rotation: 0.0,
@@ -2983,6 +2985,11 @@ impl<'pass> SvgFormattingContext<'pass> {
             &positions,
             &mut shaped.character_cells,
         );
+        if on_path {
+            for cell in &mut shaped.character_cells {
+                cell.paint_rotation = 0.0;
+            }
+        }
         shaped
     }
 
@@ -4200,6 +4207,10 @@ impl<'pass> SvgFormattingContext<'pass> {
                 cell.x += shift.x;
                 cell.y += shift.y;
                 cell.alignment_point_x = cell.x;
+                if cell.is_rtl {
+                    cell.alignment_point_x += cell.advance;
+                    cell.advance_rotation = 180.0;
+                }
                 let end = cell.x + cell.width;
                 extent_start = extent_start.min(cell.x).min(end);
                 extent_end = extent_end.max(cell.x).max(end);
