@@ -1,0 +1,6 @@
+Initially scrollable: true
+Outer offset: 100
+Inner offset: 0
+Initially scrollable: true
+Outer offset: 100
+Inner offset: 0

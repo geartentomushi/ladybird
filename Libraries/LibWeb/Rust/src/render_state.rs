@@ -475,7 +475,12 @@ impl ArenaChange {
             ),
             Self::Paint(change) => change.apply(arena),
             Self::Style(change) => change.apply(state.engine_mut()),
-            Self::Engine(write) => write.apply(state.engine_mut()),
+            Self::Engine(write) => {
+                if let crate::css::style::engine_calls::EngineWrite::Publish(publication) = &write {
+                    publication.note_scroll_anchor_reparenting(arena);
+                }
+                write.apply(state.engine_mut());
+            }
             Self::Rule(write) => write.apply(state.engine_mut()),
         }
     }

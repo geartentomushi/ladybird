@@ -119,6 +119,18 @@ pub(in crate::css::style) struct ProjectionPublication {
 }
 
 impl ProjectionPublication {
+    pub(in crate::css::style) fn reparented_elements<'a>(
+        &'a self,
+        previous: &'a super::Projection,
+    ) -> impl Iterator<Item = StyleNodeID> + 'a {
+        self.relations_written.iter().copied().filter(|&node| {
+            previous.written_relations(node).is_some_and(|old| {
+                let new = self.rows.get(node.element_slot()).and_then(relations_of);
+                new.is_none_or(|new| new.parent != old.parent)
+            })
+        })
+    }
+
     /// How many elements' links the publication wrote, each of which may deepen the tree by a level.
     #[must_use]
     pub(in crate::css::style) fn link_rows_written(&self) -> usize {
