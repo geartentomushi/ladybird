@@ -1,0 +1,18 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<table rules="groups" frame="box"><tr><td></td></tr></table>
+<table><tr><td></td></tr></table>
+<script>
+test(() => {
+    const [framed, plain] = document.querySelectorAll("table");
+    for (const border of ["0", "", "invalid", "10"]) {
+        framed.setAttribute("border", border);
+        const style = getComputedStyle(framed);
+        println([style.borderTopWidth, style.borderRightWidth, style.borderBottomWidth, style.borderLeftWidth].join(" "));
+
+        plain.setAttribute("border", border);
+        const cellStyle = getComputedStyle(plain.rows[0].cells[0]);
+        println([cellStyle.borderTopWidth, cellStyle.borderTopStyle].join(" "));
+    }
+});
+</script>

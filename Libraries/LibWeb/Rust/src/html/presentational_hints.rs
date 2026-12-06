@@ -856,11 +856,8 @@ fn table_child_align_hint(hints: &mut PresentationalHints, value: Utf16StringUni
     }
 }
 
-/// The border of a table, which its border attribute gives, or zero.
-fn table_border(table: Element<'_>) -> u32 {
-    attribute(table, "border")
-        .and_then(|border| parse_non_negative_integer(&code_units(border.units())))
-        .unwrap_or(0)
+fn table_border_width(value: Utf16StringUnits<'_>) -> u32 {
+    parse_non_negative_integer(&code_units(value)).unwrap_or(1)
 }
 
 // https://html.spec.whatwg.org/multipage/rendering.html#tables-2
@@ -1010,18 +1007,18 @@ fn table_presentational_hints(element: Element<'_>, hints: &mut PresentationalHi
                 hints.set(property_id::BORDER_SPACING, px_value(f64::from(spacing)));
             }
         } else if units_equal_ascii(name, "border") {
-            let border = parse_non_negative_integer(&code_units(value)).unwrap_or(0);
-            if border != 0 {
-                let width = px_value(f64::from(border));
-                for (style_property, width_property) in [
-                    (property_id::BORDER_LEFT_STYLE, property_id::BORDER_LEFT_WIDTH),
-                    (property_id::BORDER_TOP_STYLE, property_id::BORDER_TOP_WIDTH),
-                    (property_id::BORDER_RIGHT_STYLE, property_id::BORDER_RIGHT_WIDTH),
-                    (property_id::BORDER_BOTTOM_STYLE, property_id::BORDER_BOTTOM_WIDTH),
-                ] {
+            let border = table_border_width(value);
+            let width = px_value(f64::from(border));
+            for (style_property, width_property) in [
+                (property_id::BORDER_LEFT_STYLE, property_id::BORDER_LEFT_WIDTH),
+                (property_id::BORDER_TOP_STYLE, property_id::BORDER_TOP_WIDTH),
+                (property_id::BORDER_RIGHT_STYLE, property_id::BORDER_RIGHT_WIDTH),
+                (property_id::BORDER_BOTTOM_STYLE, property_id::BORDER_BOTTOM_WIDTH),
+            ] {
+                if border != 0 {
                     hints.set(style_property, keyword_value(keyword::OUTSET));
-                    hints.set(width_property, width.clone());
                 }
+                hints.set(width_property, width.clone());
             }
         } else if units_equal_ascii(name, "bordercolor") {
             // https://html.spec.whatwg.org/multipage/rendering.html#tables-2:attr-table-bordercolor
@@ -1198,7 +1195,7 @@ fn table_cell_presentational_hints(element: Element<'_>, hints: &mut Presentatio
         return;
     }
 
-    if table_border(table) == 0 {
+    if attribute(table, "border").is_none_or(|border| table_border_width(border.units()) == 0) {
         return;
     }
     // INTEROP: Like other browsers, a bordered table's cells inherit their border colour, which the table's sections
