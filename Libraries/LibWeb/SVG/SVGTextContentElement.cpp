@@ -24,7 +24,9 @@ static Gfx::AffineTransform glyph_cell_rotation(Layout::RustFFI::FfiSvgTextChara
 {
     Gfx::AffineTransform transform;
     transform.translate(cell.baseline_x, cell.baseline_y);
+    transform.scale(1, cell.paint_y_scale);
     transform.rotate_radians(AK::to_radians(direction * cell.paint_rotation));
+    transform.scale(1, 1 / cell.paint_y_scale);
     transform.translate(-cell.baseline_x, -cell.baseline_y);
     return transform;
 }

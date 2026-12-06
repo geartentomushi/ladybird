@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<html class="reftest-wait">
+<link rel="match" href="../expected/svg-text-vertical-scaled-emoji-ref.html">
+<style>
+    @font-face {
+        font-family: ColorEmoji;
+        src: url("../data/fonts/NotoColorEmoji-Regular_subset.ttf");
+    }
+    text { font: 48px ColorEmoji; }
+</style>
+<svg width="180" height="160">
+    <text id="emoji" x="70" y="90" style="writing-mode: sideways-rl" rotate="-90" lengthAdjust="spacingAndGlyphs">&#x1fae8;</text>
+</svg>
+<script>
+document.fonts.ready.then(() => {
+    emoji.setAttribute("textLength", emoji.getComputedTextLength() / 2);
+    document.documentElement.classList.remove("reftest-wait");
+});
+</script>
