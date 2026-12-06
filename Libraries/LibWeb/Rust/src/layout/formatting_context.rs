@@ -314,12 +314,25 @@ pub(super) fn layout_fragmented_child(
             .map_or(CssPixels::default(), |token| token.consumed_block_size);
         let cells = &mut layout.cells;
         if consumed > CssPixels::default() && !matches!(kind, FragmentedChild::FlowRootOverflow) {
-            let total_block_size = if cells.has_definite_block_size() {
-                cells.content_block_size
+            let remaining_block_size = if cells.has_definite_block_size() {
+                cells.content_block_size - consumed
             } else {
-                measure_column_containing_block(run, child, request.key.input.clone()).content_block_size
+                let measurement_request = RunRequest {
+                    mode: RunMode::Measure,
+                    caller: RunCaller::ResultQuery,
+                    ..request.clone()
+                };
+                let mut measured = self::layout(run.pass, &measurement_request, RunSideInputs::default());
+                run.pass.receive_residue(measured.take_residue());
+                let total_block_size = measured.cells().content_block_size;
+                let remaining = total_block_size - consumed;
+                if total_block_size >= measured.outcome.automatic_content_block_size {
+                    remaining.max(layout.outcome.automatic_content_block_size)
+                } else {
+                    remaining
+                }
             };
-            cells.set_content_block_size((total_block_size - consumed).max(CssPixels::default()));
+            cells.set_content_block_size(remaining_block_size);
         }
         if fragmentainer.incoming.is_some() {
             cells.padding_top = CssPixels::default();
