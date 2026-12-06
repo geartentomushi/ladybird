@@ -27,7 +27,6 @@ public:
         Vector<SVGLengthValue> y;
         Vector<SVGLengthValue> dx;
         Vector<SVGLengthValue> dy;
-        Vector<float> rotate;
     };
     ParsedTextPositioning parsed_text_positioning() const;
 

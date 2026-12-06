@@ -1078,6 +1078,7 @@ struct StyleNodeTables {
     svg_points: CowMap<StyleNodeID, std::sync::Arc<[super::svg_formatting_context::FfiFloatPoint]>>,
     /// One entry per addressable character covered by a text positioning element's attribute lists.
     svg_text_positions: CowMap<StyleNodeID, std::sync::Arc<[super::svg_formatting_context::FfiSvgTextPosition]>>,
+    svg_text_rotations: CowMap<StyleNodeID, ak::Utf16String>,
     /// The elements carrying each anchor name, in tree order. The DOM's registry republishes a
     /// name's list whenever it changes.
     anchor_name_elements: CowMap<ScopedAnchorName, Vec<StyleNodeID>>,
@@ -2713,6 +2714,7 @@ impl LayoutNodeArena {
             math_attribute_facts,
             svg_points,
             svg_text_positions,
+            svg_text_rotations,
             anchor_name_elements,
             implicit_anchor_elements,
             implicit_anchor_candidates,
@@ -2729,6 +2731,7 @@ impl LayoutNodeArena {
         let removed_local_mask_layers = local_mask_layers.remove(&style_node);
         svg_points.remove(&style_node);
         svg_text_positions.remove(&style_node);
+        svg_text_rotations.remove(&style_node);
         math_attribute_facts.remove(&style_node);
         implicit_anchor_elements.retain(|element, anchor| *element != style_node && *anchor != style_node);
         let removed_implicit_anchor = implicit_anchor_candidates.remove(&style_node);
@@ -3867,6 +3870,12 @@ impl LayoutNodeArena {
             .cloned()
     }
 
+    pub(crate) fn svg_text_rotations(&self, id: NodeSlotId) -> Option<&ak::Utf16String> {
+        self.style_node_tables
+            .svg_text_rotations
+            .get(&self.node_style_node(id)?)
+    }
+
     /// The element an SVG reference resolves to, named by the atom its URL fragment interned to.
     /// `SVGGraphicsElement::resolve_fragment_identifier_to_element` asks the document first and the
     /// shadow tree the referring element sits in second, so the lookup is made in that order.
@@ -3906,6 +3915,7 @@ impl LayoutNodeArena {
         facts: super::svg_formatting_context::FfiSvgAttributeFacts,
         points: &[super::svg_formatting_context::FfiFloatPoint],
         text_positions: &[super::svg_formatting_context::FfiSvgTextPosition],
+        text_rotations: ak::Utf16String,
     ) {
         let retained = Self::published_reference_atoms(&facts);
         let replaced = self
@@ -3927,6 +3937,13 @@ impl LayoutNodeArena {
             published_positions.remove(&style_node);
         } else {
             published_positions.insert(style_node, text_positions.into());
+        }
+        if text_rotations.length_in_code_units() == 0 {
+            self.style_node_tables.svg_text_rotations.remove(&style_node);
+        } else {
+            self.style_node_tables
+                .svg_text_rotations
+                .insert(style_node, text_rotations);
         }
     }
 

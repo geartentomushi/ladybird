@@ -45,6 +45,7 @@
 #include <LibWeb/MathML/AttributeNames.h>
 #include <LibWeb/Painting/PaintableTypes.h>
 #include <LibWeb/Painting/ScrollSnap.h>
+#include <LibWeb/SVG/AttributeNames.h>
 #include <LibWeb/SVG/FragmentIdentifier.h>
 #include <LibWeb/SVG/SVGCircleElement.h>
 #include <LibWeb/SVG/SVGClipPathElement.h>
@@ -553,9 +554,11 @@ void publish_svg_attribute_facts(DOM::Element& element)
     VERIFY(element.style_node_id() != 0);
     auto points = svg_shape_points(element);
     Vector<RustFFI::FfiSvgTextPosition> text_positions;
+    Utf16String text_rotations;
     if (auto const* text_element = as_if<SVG::SVGTextPositioningElement>(element)) {
         auto positioning = text_element->parsed_text_positioning();
-        auto length = max(max(max(positioning.x.size(), positioning.y.size()), max(positioning.dx.size(), positioning.dy.size())), positioning.rotate.size());
+        text_rotations = text_element->get_attribute_value(SVG::AttributeNames::rotate);
+        auto length = max(max(positioning.x.size(), positioning.y.size()), max(positioning.dx.size(), positioning.dy.size()));
         text_positions.ensure_capacity(length);
         auto value_at = [](auto const& values, size_t index) {
             return index < values.size() ? to_ffi_svg_length_value(values[index]) : RustFFI::FfiSvgLengthValue {};
@@ -566,8 +569,6 @@ void publish_svg_attribute_facts(DOM::Element& element)
                 .y = value_at(positioning.y, index),
                 .dx = value_at(positioning.dx, index),
                 .dy = value_at(positioning.dy, index),
-                .rotation = positioning.rotate.is_empty() ? 0.0f : positioning.rotate[min(index, positioning.rotate.size() - 1)],
-                .has_rotation = !positioning.rotate.is_empty(),
             });
         }
     }
@@ -577,7 +578,8 @@ void publish_svg_attribute_facts(DOM::Element& element)
         element.style_node_id().value(),
         build_svg_attribute_facts(element),
         ReadonlySpan<RustFFI::FfiFloatPoint> { reinterpret_cast<RustFFI::FfiFloatPoint const*>(points.data()), points.size() },
-        text_positions.span());
+        text_positions.span(),
+        move(text_rotations).into_raw());
 }
 
 // The unit of a published MathML length. Mirrors Rust `math_length_unit`.

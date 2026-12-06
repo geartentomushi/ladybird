@@ -280,7 +280,7 @@ pub struct FfiSvgLengthValue {
     pub unit: u8,
 }
 
-/// One addressable character's entries in the positioning lists. An exhausted rotate list repeats its last value.
+/// One addressable character's entries in the coordinate lists.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 #[repr(C)]
 pub struct FfiSvgTextPosition {
@@ -288,8 +288,6 @@ pub struct FfiSvgTextPosition {
     pub y: FfiSvgLengthValue,
     pub dx: FfiSvgLengthValue,
     pub dy: FfiSvgLengthValue,
-    pub rotation: f32,
-    pub has_rotation: bool,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -1958,8 +1956,30 @@ impl<'pass> SvgFormattingContext<'pass> {
             .map(|(source, white_space_collapse)| (source.as_slice(), *white_space_collapse))
             .collect();
         let mut processed_text = self.processed_svg_text.borrow_mut();
+        let texts = process_svg_text_white_space(&borrowed_sources);
+        let mut rotation_limits = std::collections::HashMap::<Node, usize>::new();
+        for (node, text) in text_nodes.iter().zip(&texts) {
+            let mut element = self.parent(*node);
+            loop {
+                if self.run.pass.arena().svg_text_rotations(element).is_some() {
+                    *rotation_limits.entry(element).or_default() += text.len();
+                }
+                if element == root {
+                    break;
+                }
+                element = self.parent(element);
+            }
+        }
+        let rotations: std::collections::HashMap<_, _> = rotation_limits
+            .into_iter()
+            .filter(|&(_, limit)| limit != 0)
+            .map(|(element, limit)| {
+                let input = self.run.pass.arena().svg_text_rotations(element).unwrap();
+                (element, crate::svg::parse_text_rotations(input, limit))
+            })
+            .collect();
         let mut element_offsets = std::collections::HashMap::<Node, usize>::new();
-        for (node, text) in text_nodes.iter().zip(process_svg_text_white_space(&borrowed_sources)) {
+        for (node, text) in text_nodes.iter().zip(texts) {
             let mut positions = vec![SvgTextPosition::default(); text.len()];
             let mut element = self.parent(*node);
             // https://svgwg.org/svg2-draft/text.html#TextLayoutAlgorithm
@@ -1977,13 +1997,15 @@ impl<'pass> SvgFormattingContext<'pass> {
             let code_point_count = starts_code_point.iter().filter(|&&starts| starts).count();
             loop {
                 let offset = element_offsets.entry(element).or_default();
-                if let Some(values) = self.run.pass.arena().svg_text_positions(element) {
+                let values = self.run.pass.arena().svg_text_positions(element);
+                let angles = rotations.get(&element);
+                if values.is_some() || angles.is_some() {
                     let code_point_positions = positions
                         .iter_mut()
                         .zip(&starts_code_point)
                         .filter_map(|(position, &starts)| starts.then_some(position));
                     for (index, position) in code_point_positions.enumerate() {
-                        let value = values.get(*offset + index);
+                        let value = values.as_ref().and_then(|values| values.get(*offset + index));
                         if let Some(value) = value {
                             for (coordinate, length, reference) in [
                                 (&mut position.x, value.x, self.viewport_width),
@@ -1997,10 +2019,10 @@ impl<'pass> SvgFormattingContext<'pass> {
                             }
                         }
                         if position.rotation.is_none() {
-                            position.rotation = value
-                                .or_else(|| values.last())
-                                .filter(|value| value.has_rotation && value.rotation.is_finite())
-                                .map(|value| value.rotation);
+                            position.rotation = angles
+                                .and_then(|angles| angles.get(*offset + index).or_else(|| angles.last()))
+                                .copied()
+                                .filter(|angle| angle.is_finite());
                         }
                     }
                 }

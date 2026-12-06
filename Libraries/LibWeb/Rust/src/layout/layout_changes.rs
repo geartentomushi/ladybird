@@ -104,6 +104,7 @@ pub(crate) enum LayoutChange {
         facts: Box<FfiSvgAttributeFacts>,
         points: Box<[FfiFloatPoint]>,
         text_positions: Box<[FfiSvgTextPosition]>,
+        text_rotations: ak::Utf16String,
     },
     /// The parsed MathML attributes a MathML element published, which its layout reads.
     MathAttributeFacts {
@@ -337,8 +338,9 @@ impl LayoutChange {
                 facts,
                 points,
                 text_positions,
+                text_rotations,
             } => {
-                arena.set_style_node_svg_attribute_facts(element, *facts, &points, &text_positions);
+                arena.set_style_node_svg_attribute_facts(element, *facts, &points, &text_positions, text_rotations);
             }
             Self::MathAttributeFacts { element, facts } => arena.set_style_node_math_attribute_facts(element, *facts),
             Self::SvgStyleReferences { element, references } => {
@@ -769,13 +771,16 @@ pub extern "C" fn render_state_set_identity_in_focused_text_control(host: &Docum
 /// Publishes what the SVG element `element` names parses to. A `<polyline>` or `<polygon>` passes its `points` list
 /// beside the facts, and a text positioning element passes its length lists.
 #[unsafe(no_mangle)]
-pub extern "C" fn render_state_set_svg_attribute_facts(
+pub unsafe extern "C" fn render_state_set_svg_attribute_facts(
     host: &DocumentHost,
     element: u32,
     facts: FfiSvgAttributeFacts,
     points: ak::Span<'_, FfiFloatPoint>,
     text_positions: ak::Span<'_, FfiSvgTextPosition>,
+    text_rotations: usize,
 ) {
+    // SAFETY: The caller transfers its ownership of the raw string.
+    let text_rotations = unsafe { ak::Utf16String::from_raw_owned(text_rotations) };
     let Some(element) = StyleNodeID::from_raw(element) else {
         return;
     };
@@ -784,6 +789,7 @@ pub extern "C" fn render_state_set_svg_attribute_facts(
         facts: Box::new(facts),
         points: points.as_slice().into(),
         text_positions: text_positions.as_slice().into(),
+        text_rotations,
     };
     queue(host, change);
 }

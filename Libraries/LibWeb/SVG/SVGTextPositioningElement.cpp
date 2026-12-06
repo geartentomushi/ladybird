@@ -8,7 +8,6 @@
 
 #include <LibWeb/DOM/Document.h>
 #include <LibWeb/SVG/AttributeNames.h>
-#include <LibWeb/SVG/AttributeParsing.h>
 #include <LibWeb/SVG/SVGAnimatedLengthList.h>
 #include <LibWeb/SVG/SVGAnimatedNumberList.h>
 #include <LibWeb/SVG/SVGLength.h>
@@ -63,7 +62,6 @@ SVGTextPositioningElement::ParsedTextPositioning SVGTextPositioningElement::pars
         .y = SVGLengthList::parse(get_attribute_value(AttributeNames::y)),
         .dx = SVGLengthList::parse(get_attribute_value(AttributeNames::dx)),
         .dy = SVGLengthList::parse(get_attribute_value(AttributeNames::dy)),
-        .rotate = parse_table_values(get_attribute_value(AttributeNames::rotate)),
     };
 }
 
