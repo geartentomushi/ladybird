@@ -169,6 +169,11 @@ Status tags:
 
 ## Layout & Rendering
 
+### Include table captions in table size measurements *(Active; PR pending)*
+- **Issue**: For a table with a caption, scripts reading `clientWidth`/`clientHeight` or `scrollWidth`/`scrollHeight` got the size of the table grid alone, without the caption. A table that holds only a caption also came out 2px too big in every measurement, including `offsetWidth`/`offsetHeight`.
+- **Why it existed**: Those properties measured the inner table box instead of the outer box that holds both the table and its captions (the box `offsetWidth` already used). Separately, table layout added the gap between cells (`border-spacing`) even when the table had no cells.
+- **Fix**: Measure the outer table box for client and scroll sizes too, and lay out a table with no cells without any cell spacing, as the CSS Tables spec says. Chrome and Firefox both give these sizes.
+
 ### [PR #234](https://github.com/geartentomushi/ladybird/pull/234) — Keep scroll dimensions of layout-contained boxes *(Active)*
 - **Issue**: A layout-contained box could report zero scroll width or height even when a child extended thousands of pixels in that direction.
 - **Why it existed**: Ladybird counted some child extents only when scrolling was enabled, so changing the box's overflow setting could change its reported dimensions.
