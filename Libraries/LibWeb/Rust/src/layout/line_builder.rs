@@ -2243,7 +2243,8 @@ impl<'builder, 'context> LineBuilder<'builder, 'context> {
         line_box_baseline: CssPixels,
     ) -> (CssPixels, Option<CssPixels>) {
         let sides = self.context().text_box_trim_sides();
-        if (!sides.start && !sides.end) || !self.line(line_index).counts_toward_widows_and_orphans() {
+        let measures_end_trim = self.context().measures_line_end_trim();
+        if (!sides.start && !measures_end_trim) || !self.line(line_index).counts_toward_widows_and_orphans() {
             return (CssPixels::default(), None);
         }
         // "trim the block-start side of the first formatted line to the specified metric of its root inline box"
@@ -2265,7 +2266,7 @@ impl<'builder, 'context> LineBuilder<'builder, 'context> {
         } else {
             CssPixels::default()
         };
-        let end = sides.end.then_some(end_trim);
+        let end = measures_end_trim.then_some(end_trim);
         (start, end)
     }
 

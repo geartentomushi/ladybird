@@ -1924,7 +1924,7 @@ impl FragmentainerLineLimit {
                 self.minimum_line_block_size
                     .map_or(line_block_size, |minimum| minimum.min(line_block_size)),
             );
-            let trim = if context.fragment_trim_sides.end {
+            let trim = if context.fragment_trim_sides.end || context.trims_column_end_at_line_break {
                 line.text_box_trim_end().unwrap_or_default()
             } else {
                 CssPixels::default()
@@ -1984,6 +1984,8 @@ pub(crate) struct InlineFormattingContext<'context> {
     floats_laid_out_ahead_of_lines: RefCell<HashMap<Node, block_formatting_context::FloatLaidOutAheadOfItsPosition>>,
     text_box_trim_sides: TextBoxTrimSides,
     fragment_trim_sides: TextBoxTrimSides,
+    trims_column_end_at_line_break: bool,
+    ends_column_at_line_break: Cell<bool>,
     line_root_has_continuation: Cell<bool>,
 }
 
@@ -2154,6 +2156,8 @@ impl<'context> InlineFormattingContext<'context> {
             floats_laid_out_ahead_of_lines: RefCell::new(HashMap::default()),
             text_box_trim_sides,
             fragment_trim_sides: TextBoxTrimSides::default(),
+            trims_column_end_at_line_break: false,
+            ends_column_at_line_break: Cell::new(false),
             line_root_has_continuation: Cell::new(false),
         }
     }
@@ -2164,6 +2168,31 @@ impl<'context> InlineFormattingContext<'context> {
 
     pub(super) fn trims_fragment_start(&self) -> bool {
         self.fragment_trim_sides.start
+    }
+
+    pub(super) fn measures_line_end_trim(&self) -> bool {
+        self.text_box_trim_sides.end || self.trims_column_end_at_line_break
+    }
+
+    fn can_trim_column_end_at_line_break(&self) -> bool {
+        let root = self.run.box_;
+        let column_style = self.style(root);
+        if root == self.containing_block
+            || !self.facts(root).lays_out_in_columns()
+            || self.block_container.has_cloned_block_end_decoration_in_column
+            || column_style.writing_mode() != crate::css::css_enums::writing_mode::HORIZONTAL_TB
+            || !TextBoxTrimSides::of_style(column_style).end
+        {
+            return false;
+        }
+        let mut node = self.containing_block;
+        while node != root {
+            if node.is_invalid() || TextBoxTrimSides::of_style(self.style(node)).end {
+                return false;
+            }
+            node = self.pass.parent(node);
+        }
+        true
     }
 
     fn trims_start_of_resumed_column(&self, fragmentation: &fragmentation::LineRootFragmentation) -> bool {
@@ -4618,6 +4647,7 @@ impl<'context> InlineFormattingContext<'context> {
     pub(crate) fn generate_line_boxes(&mut self, mut iterator: inline_level_iterator::InlineLevelIterator) {
         self.fragmented_inlines_in_pre_order = iterator.fragmented_inlines_in_pre_order(self);
         self.line_root_has_continuation.set(false);
+        self.ends_column_at_line_break.set(false);
         let fragmentation = self.parent.line_root_fragmentation(self.containing_block);
         let resume = fragmentation.as_ref().and_then(|fragmentation| fragmentation.resume);
         self.fragments_lines
@@ -4632,6 +4662,7 @@ impl<'context> InlineFormattingContext<'context> {
         } else {
             TextBoxTrimSides::default()
         };
+        self.trims_column_end_at_line_break = self.fragments_lines.get() && self.can_trim_column_end_at_line_break();
         if self.fragments_lines.get()
             && !self.fragment_trim_sides.start
             && fragmentation
@@ -4651,7 +4682,7 @@ impl<'context> InlineFormattingContext<'context> {
         //     text-box-trim trimmed it.
         let (reused_lines, reused_item_count) = if self.parent.has_line_clamp()
             || self.text_box_trim_sides.start
-            || self.text_box_trim_sides.end
+            || self.measures_line_end_trim()
             || resume.is_some()
             || optimizes_line_breaks
             || self.parent.pending_outside_marker_line().is_some()
@@ -4938,6 +4969,7 @@ impl<'context> InlineFormattingContext<'context> {
         }
 
         if !self.fragment_trim_sides.end
+            && !self.trims_column_end_at_line_break
             && self.parent.keeps_column_box_layouts()
             && let Some(last_line) = self.line_data().line_boxes.iter().rfind(|line| !line.is_empty())
         {
@@ -4961,6 +4993,8 @@ impl<'context> InlineFormattingContext<'context> {
                 let (dropped_atomic_inlines, next_line_start) =
                     self.keep_lines_of_fragmentainer(&fragmentation, stopped_at_line_limit || interrupted_at.is_some());
                 kept_lines_end = next_line_start;
+                self.ends_column_at_line_break
+                    .set(self.trims_column_end_at_line_break && next_line_start.is_some());
                 if let Some((line_index, position, continuation)) = interrupted_at
                     && line_index < self.line_data().line_boxes.len()
                 {
@@ -5061,13 +5095,19 @@ impl<'context> InlineFormattingContext<'context> {
                 self.fragmentainer_stop_token.replace(stop_token);
             }
         }
-        if self.fragment_trim_sides.end
+        if (self.fragment_trim_sides.end || self.trims_column_end_at_line_break)
             && self.parent.keeps_column_box_layouts()
             && let Some(last_line) = self.line_data().line_boxes.iter().rfind(|line| !line.is_empty())
         {
-            let end_trim = self
-                .last_formatted_line_end_trim(&self.line_data().line_boxes)
-                .map_or(CssPixels::default(), |(_, trim)| trim);
+            let end_trim = if self.fragment_trim_sides.end
+                || self.ends_column_at_line_break.get()
+                || (self.text_box_trim_sides.end && !self.line_root_has_continuation.get())
+            {
+                self.last_formatted_line_end_trim(&self.line_data().line_boxes)
+                    .map_or(CssPixels::default(), |(_, trim)| trim)
+            } else {
+                CssPixels::default()
+            };
             self.parent.note_column_content_block_end(
                 self.content_box_position_in_bfc_root().y + last_line.block_end - end_trim,
             );
@@ -5216,7 +5256,10 @@ impl<'context> InlineFormattingContext<'context> {
         if uses_token_ink_metrics && let [line] = self.line_data.get_mut().line_boxes.as_mut_slice() {
             math_formatting_context::size_token_line_to_ink(line);
         }
-        if self.text_box_trim_sides.end && (self.fragment_trim_sides.end || !self.line_root_has_continuation.get()) {
+        if self.ends_column_at_line_break.get()
+            || (self.text_box_trim_sides.end
+                && (self.fragment_trim_sides.end || !self.line_root_has_continuation.get()))
+        {
             self.trim_block_end_of_last_formatted_line();
         }
         if self.run.fragments.is_some() {
@@ -5405,11 +5448,14 @@ impl<'context> InlineFormattingContext<'context> {
         fragmentation: &fragmentation::LineRootFragmentation,
         stopped_at_line_limit: bool,
     ) -> (Vec<Node>, Option<fragmentation::LinePosition>) {
-        let (line_count, end_trim) = {
+        let (line_count, last_formatted_line, end_trim) = {
             let data = self.line_data();
             (
                 data.line_boxes.len(),
-                if stopped_at_line_limit {
+                data.line_boxes
+                    .iter()
+                    .rposition(|line| line.counts_toward_widows_and_orphans()),
+                if stopped_at_line_limit || !self.text_box_trim_sides.end {
                     None
                 } else {
                     self.last_formatted_line_end_trim(&data.line_boxes)
@@ -5425,7 +5471,10 @@ impl<'context> InlineFormattingContext<'context> {
                 let outer_end_trim = end_trim
                     .filter(|&(last_formatted_line, _)| index == last_formatted_line)
                     .map_or_else(CssPixels::default, |(_, trim)| trim);
-                let trim = if self.fragment_trim_sides.end {
+                let trim = if self.fragment_trim_sides.end
+                    || (self.trims_column_end_at_line_break
+                        && (stopped_at_line_limit || last_formatted_line.is_some_and(|last| index < last)))
+                {
                     line.text_box_trim_end().unwrap_or_default()
                 } else {
                     outer_end_trim
