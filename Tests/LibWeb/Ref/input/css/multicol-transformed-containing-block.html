@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<link rel="match" href="../../expected/css/multicol-transformed-containing-block-ref.html">
+<style>
+    .columns {
+        columns: 2;
+        column-fill: auto;
+        column-gap: 10px;
+        width: 110px;
+        height: 50px;
+        margin-bottom: 10px;
+    }
+    .containing-block { transform: translateX(5px); }
+    .red { height: 50px; background: red; }
+    .positioned { width: 50px; top: 0; left: 0; background: green; }
+</style>
+<div class="columns">
+    <div class="containing-block">
+        <div class="red"></div>
+        <div style="height: 20px"></div>
+        <div class="positioned" style="position: absolute; height: 50px"></div>
+    </div>
+</div>
+<div class="columns">
+    <div class="containing-block">
+        <div class="red" style="height: 100px"></div>
+        <div class="positioned" style="position: fixed; height: 100px"></div>
+    </div>
+</div>

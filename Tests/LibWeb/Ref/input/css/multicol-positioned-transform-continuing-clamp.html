@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<link rel="match" href="../../expected/css/multicol-positioned-transform-continuing-clamp-ref.html">
+<style>
+    .columns { columns: 2; column-gap: 10px; column-fill: auto; width: 210px; height: 100px; }
+    .relative { position: relative; }
+    .positioned {
+        position: absolute;
+        inset: 0 auto auto 0;
+        width: 100px;
+        height: 150px;
+        transform: translateX(0);
+        line-clamp: 1;
+        line-height: 20px;
+        color: transparent;
+    }
+    .float { float: left; width: 20px; height: 120px; background: green; }
+</style>
+<div class="columns">
+    <div class="relative">
+        <div class="positioned"><div class="float"></div>First<br>Second</div>
+    </div>
+</div>

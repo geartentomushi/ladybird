@@ -12,6 +12,7 @@ use crate::css::style_value::{AnchorPayload, AnchorSizePayload};
 use crate::painting::paint_read::{GeometryRead, PaintRead};
 use box_alignment::{AxisDirections, OverflowSafety, SelfAlignment, SelfKeyword, SelfPosition};
 use formatting_context::RunMode;
+use std::collections::VecDeque;
 
 pub(crate) fn aligned_static_offset(
     static_position_rect: abspos_inputs::StaticPositionRect,
@@ -127,7 +128,7 @@ pub(super) fn can_fragment_in_columns(pass: &LayoutPass<'_>, entry: &abspos_inpu
     let containing_style = StyleValues::for_node(pass, entry.containing_block());
     let anchor = style.anchor();
     let marker = facts.list_item_marker();
-    !facts.is_fixed_position()
+    (!facts.is_fixed_position() || !NodeFacts::new(pass, entry.containing_block()).is_viewport())
         && !facts.is_replaced_box()
         && !facts.lays_out_in_columns()
         && !facts.uses_button_layout()
@@ -201,52 +202,143 @@ fn has_forced_column_break(pass: LayoutPass<'_>, node: Node) -> bool {
     false
 }
 
+struct ColumnContainingBlock {
+    first_column: usize,
+    offset: FfiCssPixelPoint,
+    cells: used_values::RootInputCells,
+    in_flow_input: Option<Box<LayoutInput>>,
+    is_fragmented: bool,
+    measured_cells: Option<used_values::RootInputCells>,
+}
+
+#[derive(Default)]
+struct ColumnAbsposLayout {
+    containing_blocks: HashMap<Node, ColumnContainingBlock>,
+    entries: VecDeque<(usize, abspos_inputs::PendingAbsposChild)>,
+}
+
+impl ColumnAbsposLayout {
+    fn place_positioned_containing_block(
+        &mut self,
+        run: &FormattingContextRun,
+        node: Node,
+        column: usize,
+        offset: FfiCssPixelPoint,
+        cells: used_values::RootInputCells,
+    ) -> bool {
+        let pass = &run.pass;
+        if pass.first_child(node).is_invalid() {
+            return false;
+        }
+        let mut fixed_containing_block = abspos_inputs::ContainingBlockSearch::starting_at(node, true);
+        pass.arena()
+            .continue_containing_block_search(&mut fixed_containing_block, run.box_);
+        if !node_facts::has_flag(
+            NodeFacts::new(pass, node).data(),
+            NodeFlag::EstablishesFixedPositionContainingBlock,
+        ) && !self
+            .containing_blocks
+            .contains_key(&fixed_containing_block.containing_block)
+        {
+            return false;
+        }
+        self.containing_blocks.insert(
+            node,
+            ColumnContainingBlock {
+                first_column: column,
+                offset,
+                cells,
+                in_flow_input: None,
+                is_fragmented: false,
+                measured_cells: None,
+            },
+        );
+        true
+    }
+
+    fn collect_positioned_descendants(
+        &mut self,
+        run: &FormattingContextRun,
+        node: Node,
+        column: usize,
+        offset: FfiCssPixelPoint,
+        arrival: &mut Option<fragment_tree::RunRootFragment>,
+    ) {
+        let Some(payloads) = arrival.as_mut().and_then(|root| root.payloads_past_run.as_deref_mut()) else {
+            return;
+        };
+        let containing_blocks = &self.containing_blocks;
+        self.entries.extend(
+            payloads
+                .pending_abspos
+                .extract_if(.., |entry| {
+                    if entry.coordinate_space_box != node {
+                        return false;
+                    }
+                    let mut resolved = *entry;
+                    formatting_context::resolve_pending_abspos_containing_block(&run.pass, &mut resolved, run.box_);
+                    let containing_block = resolved.containing_block();
+                    let collects = containing_blocks.get(&containing_block).is_some_and(|block| {
+                        (block.in_flow_input.is_none()
+                            || node_facts::has_flag(
+                                NodeFacts::new(&run.pass, containing_block).data(),
+                                NodeFlag::EstablishesFixedPositionContainingBlock,
+                            ))
+                            && can_fragment_in_columns(&run.pass, &resolved)
+                    });
+                    if collects {
+                        *entry = resolved;
+                    }
+                    collects
+                })
+                .map(|mut entry| {
+                    entry.static_position_rect =
+                        formatting_context::translate_static_position_rect(entry.static_position_rect, offset);
+                    entry.coordinate_space_box = run.box_;
+                    (column, entry)
+                }),
+        );
+    }
+}
+
 pub(super) fn layout_column_abspos(
     run: &FormattingContextRun<'_>,
     columns: Vec<fragmentation::ColumnAbspos>,
     geometry: fragmentation::ColumnGeometry,
     block_size: CssPixels,
 ) -> usize {
-    struct ContainingBlock {
-        first_column: usize,
-        offset: FfiCssPixelPoint,
-        cells: used_values::RootInputCells,
-        input: Box<LayoutInput>,
-        is_fragmented: bool,
-        measured_cells: Option<used_values::RootInputCells>,
-    }
-    let mut containing_blocks = HashMap::<Node, ContainingBlock>::default();
-    let mut entries = Vec::new();
+    let mut column_abspos = ColumnAbsposLayout::default();
     for (column_index, column) in columns.into_iter().enumerate() {
         for block in column.containing_blocks {
-            containing_blocks
+            column_abspos
+                .containing_blocks
                 .entry(block.node)
                 .and_modify(|block| block.is_fragmented = true)
-                .or_insert(ContainingBlock {
+                .or_insert(ColumnContainingBlock {
                     first_column: column_index,
                     offset: block.offset,
                     cells: block.cells,
-                    input: block.input,
+                    in_flow_input: Some(block.input),
                     is_fragmented: false,
                     measured_cells: None,
                 });
         }
-        entries.extend(column.entries.into_iter().map(|entry| (column_index, entry)));
+        column_abspos
+            .entries
+            .extend(column.entries.into_iter().map(|entry| (column_index, entry)));
     }
 
     let mut column_count = 0;
-    for (static_column, mut entry) in entries {
-        let Some(block) = containing_blocks.get_mut(&entry.containing_block()) else {
+    while let Some((static_column, mut entry)) = column_abspos.entries.pop_front() {
+        let Some(block) = column_abspos.containing_blocks.get_mut(&entry.containing_block()) else {
             continue;
         };
         let mut cells = block.cells;
-        if block.is_fragmented {
+        if block.is_fragmented
+            && let Some(input) = &block.in_flow_input
+        {
             let measured = block.measured_cells.get_or_insert_with(|| {
-                formatting_context::measure_column_containing_block(
-                    run,
-                    entry.containing_block(),
-                    (*block.input).clone(),
-                )
+                formatting_context::measure_column_containing_block(run, entry.containing_block(), (**input).clone())
             });
             cells.set_content_block_size(measured.content_block_size);
         }
@@ -286,6 +378,7 @@ pub(super) fn layout_column_abspos(
                 containing_block_column: block.first_column,
                 containing_block_offset: block.offset,
             },
+            &mut column_abspos,
         ));
     }
     column_count
@@ -299,6 +392,13 @@ struct ColumnPlacement {
 }
 
 impl ColumnPlacement {
+    fn content_origin_in_column(&self, inline_offset: CssPixels, block_offset: CssPixels) -> FfiCssPixelPoint {
+        FfiCssPixelPoint {
+            x: self.containing_block_offset.x + inline_offset,
+            y: block_offset,
+        }
+    }
+
     fn containing_block_origin(&self) -> FfiCssPixelPoint {
         FfiCssPixelPoint {
             x: self.containing_block_offset.x + self.geometry.pitch() * self.containing_block_column,
@@ -370,6 +470,7 @@ impl<'pass> AbsposEngine<'pass> {
         node: Node,
         inputs: std::sync::Arc<abspos_inputs::AbsposLayoutInputs>,
         placement: ColumnPlacement,
+        column_abspos: &mut ColumnAbsposLayout,
     ) -> usize {
         let (available_space, constraints) = out_of_flow_root_space(&inputs);
         let cells = used_values::cells_before_sizing(&self.pass, node, ContainingBlockConstraints::default());
@@ -446,9 +547,18 @@ impl<'pass> AbsposEngine<'pass> {
             .result()
             .map_or(CssPixels::default(), |result| result.automatic_content_block_size);
         let space_after_start = placement.block_size - block_start_in_column - metrics.border_box_top(false);
+        let content_start = block_start_in_column + metrics.border_box_top(false);
+        let collects_contained_abspos = column_abspos.place_positioned_containing_block(
+            run,
+            node,
+            column,
+            placement.content_origin_in_column(offset.inline_offset, content_start),
+            metrics,
+        );
 
-        if metrics.content_block_size.max(laid_out_content_block_size) + metrics.border_box_bottom(false)
-            <= space_after_start
+        if !collects_contained_abspos
+            && metrics.content_block_size.max(laid_out_content_block_size) + metrics.border_box_bottom(false)
+                <= space_after_start
             && !has_forced_column_break(self.pass, node)
         {
             let laid_out = formatting_context::layout_inside_child_with_input_cells(
@@ -462,19 +572,24 @@ impl<'pass> AbsposEngine<'pass> {
                 false,
                 true,
             );
+            let child = laid_out.placed_child();
+            let mut arrival = laid_out.into_fragment_arrival(run);
+            column_abspos.collect_positioned_descendants(
+                run,
+                node,
+                column,
+                placement.content_origin_in_column(offset.inline_offset, content_start),
+                &mut arrival,
+            );
             self.place_column_fragment(
                 run,
                 node,
                 &inputs,
                 used_insets,
-                laid_out.placed_child(),
-                placement.offset_in_containing_block(
-                    column,
-                    offset.inline_offset,
-                    block_start_in_column + metrics.border_box_top(false),
-                ),
+                child,
+                placement.offset_in_containing_block(column, offset.inline_offset, content_start),
                 placement.containing_block_origin(),
-                laid_out.into_fragment_arrival(run),
+                arrival,
             );
             return column + 1;
         }
@@ -560,17 +675,27 @@ impl<'pass> AbsposEngine<'pass> {
                 cells,
                 line_data: fragment.root_line_data,
             };
-            let root = fragment
-                .contents
-                .expect("the positioned fragmentainer builds fragments")
-                .into_run_root_fragment(&run.pass, geometry.clone(), fragment_tree::PendingPayload::default());
+            let breaks = fragment_tree::BreakFacts {
+                continues_from_previous: incoming.is_some(),
+                continues_in_next: outgoing.is_some(),
+                decoration_frame: run.pass.frame,
+            };
+            let mut arrival = Some(
+                fragment
+                    .contents
+                    .expect("the positioned fragmentainer builds fragments")
+                    .into_run_root_fragment_with_breaks(&run.pass, geometry.clone(), fragment.root_payload, breaks),
+            );
+            column_abspos.collect_positioned_descendants(
+                run,
+                node,
+                column,
+                placement.content_origin_in_column(offset.inline_offset, content_start),
+                &mut arrival,
+            );
             let placed = formatting_context::PlacedChild::new(geometry).with_fragment_facts(
                 run_state::FragmentFactsDecidedByParent {
-                    breaks: fragment_tree::BreakFacts {
-                        continues_from_previous: incoming.is_some(),
-                        continues_in_next: outgoing.is_some(),
-                        decoration_frame: run.pass.frame,
-                    },
+                    breaks,
                     ..Default::default()
                 },
             );
@@ -582,7 +707,7 @@ impl<'pass> AbsposEngine<'pass> {
                 placed,
                 placement.offset_in_containing_block(column, offset.inline_offset, content_start),
                 placement.containing_block_origin(),
-                Some(root),
+                arrival,
             );
             if outgoing.is_none() {
                 return column + 1;

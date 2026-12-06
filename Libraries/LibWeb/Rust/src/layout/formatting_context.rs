@@ -212,13 +212,14 @@ pub(crate) fn run_fragmentainer(
         outcome,
         contents,
         root_line_data,
-        ..
+        root_payload,
     } = parts.expect("the run of a fragmentainer leaves its parts for the run it belongs to");
     fragmentation::FragmentainerRunResult {
         layout,
         outcome,
         contents,
         root_line_data,
+        root_payload,
     }
 }
 
