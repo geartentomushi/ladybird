@@ -1020,12 +1020,14 @@ static bool draws_same_glyph_raster_shifted_by_whole_pixels(TextShadowLayer cons
 void DisplayListPlayerSkia::play_command(PaintTextShadow const& command)
 {
     auto glyphs = inline_objects<DisplayListGlyph>(command.glyphs);
+    auto emphasis_glyphs = inline_objects<DisplayListGlyph>(command.emphasis_glyphs);
     auto layers = inline_objects<TextShadowLayer>(command.layers);
-    if (glyphs.is_empty() || layers.is_empty())
+    if (layers.is_empty() || (glyphs.is_empty() && emphasis_glyphs.is_empty()))
         return;
 
-    auto blob = raster_cache().text_blob(font(command.font_id), command.font_id, command.scale, glyphs, command.font_smoothing);
-    if (!blob)
+    auto blob = glyphs.is_empty() ? nullptr : raster_cache().text_blob(font(command.font_id), command.font_id, command.scale, glyphs, command.font_smoothing);
+    auto emphasis_blob = emphasis_glyphs.is_empty() ? nullptr : raster_cache().text_blob(font(command.emphasis_font_id), command.emphasis_font_id, command.scale, emphasis_glyphs, command.font_smoothing);
+    if (!blob && !emphasis_blob)
         return;
 
     // Each saveLayer costs Skia a render pass, so consecutive shadows share one layer whenever they can be drawn as
@@ -1057,11 +1059,17 @@ void DisplayListPlayerSkia::play_command(PaintTextShadow const& command)
         // to find where the shadows land.
         auto glyph_rect = command.rect.translated(anchor.rounded_offset);
         auto glyph_translation = command.translation + anchor.offset;
-        auto glyph_bounds = glyph_run_bounds_including_antialiasing(*blob, glyph_rect, glyph_translation, command.orientation);
+        auto emphasis_translation = command.emphasis_translation + anchor.offset;
+        auto glyph_bounds = blob ? glyph_run_bounds_including_antialiasing(*blob, glyph_rect, glyph_translation, command.orientation) : SkRect::MakeEmpty();
+        if (emphasis_blob)
+            glyph_bounds.join(glyph_run_bounds_including_antialiasing(*emphasis_blob, {}, emphasis_translation, Gfx::GlyphRunOrientation::Horizontal));
         canvas.saveLayer(SkCanvas::SaveLayerRec(&glyph_bounds, &shadow_paint, nullptr, 0));
         SkPaint glyph_paint;
         glyph_paint.setColor(to_skia_color(anchor.color.with_alpha(255)));
-        draw_glyph_run(canvas, *blob, glyph_rect, glyph_translation, command.orientation, glyph_paint);
+        if (blob)
+            draw_glyph_run(canvas, *blob, glyph_rect, glyph_translation, command.orientation, glyph_paint);
+        if (emphasis_blob)
+            draw_glyph_run(canvas, *emphasis_blob, {}, emphasis_translation, Gfx::GlyphRunOrientation::Horizontal, glyph_paint);
         canvas.restore();
 
         group_start = group_end;

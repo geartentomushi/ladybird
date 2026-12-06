@@ -375,6 +375,25 @@ impl ClusterExtent {
 }
 
 impl ClusterGeometry {
+    pub(crate) fn center_for_range(&self, start: usize, end: usize) -> Option<f32> {
+        let first = self.clusters.partition_point(|cluster| cluster.end() <= start);
+        let mut left = f32::INFINITY;
+        let mut right = f32::NEG_INFINITY;
+        for cluster in self.clusters[first..]
+            .iter()
+            .take_while(|cluster| cluster.start() < end)
+        {
+            if cluster.right <= cluster.left {
+                continue;
+            }
+            let a = cluster.x_at(start.max(cluster.start()));
+            let b = cluster.x_at(end.min(cluster.end()));
+            left = left.min(a.min(b));
+            right = right.max(a.max(b));
+        }
+        (left < right).then(|| (left + right) / 2.0)
+    }
+
     /// The bytes the geometry holds on the heap.
     pub(crate) fn heap_bytes(&self) -> usize {
         crate::heap_size::vec_bytes(&self.clusters)
@@ -569,6 +588,7 @@ pub struct FragmentRecord {
     /// Whether the fragment is the ellipsis that text-overflow draws, rather than content.
     pub is_text_overflow_ellipsis: bool,
     pub is_atomic_inline: bool,
+    pub(crate) text_emphasis_auto_under: bool,
     pub white_space_collapse: u8,
     pub(crate) content_baselines: Option<formatting_context::BaselineCoordinates>,
     pub line_index: u32,

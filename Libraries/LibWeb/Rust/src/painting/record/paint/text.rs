@@ -7,9 +7,13 @@
 use crate::painting::paint_read::{GeometryRead, PaintRead};
 use crate::painting::record::trace::Observer;
 
+use crate::css::color_resolution::{ColorResolutionInput, to_color};
 use crate::css::css_pixels::{CssPixelRect, CssPixels};
+use crate::css::property_metadata::property_id;
 use crate::css::svg_paint::svg_paint_color;
 use crate::layout::node_data::{NodeFlag, NodeSlotId};
+use crate::layout::text_chunker::GraphemeSegmenter;
+use crate::layout::text_emphasis;
 use crate::painting::display_list::builder::PendingInlineClip;
 use crate::painting::display_list::commands::{DisplayListGlyph, FontResourceId, PaintOuterBoxShadow, TextShadowLayer};
 use crate::painting::display_list::device_pixels::DevicePixelConverter;
@@ -22,8 +26,8 @@ use crate::painting::selection::{HighlightPseudoElement, SearchTextHighlights, S
 use crate::painting::text_fragment::{self, SelectionOffsets};
 use libgfx_rust::path::Path;
 use libgfx_rust::{
-    AffineTransform, Color, CornerRadii, FloatPoint, GlyphRunOrientation, IntPoint, IntRect, ShouldAntiAlias,
-    WindingRule,
+    AffineTransform, Color, CornerRadii, FloatPoint, FloatRect, GlyphRunOrientation, IntPoint, IntRect,
+    ShouldAntiAlias, WindingRule,
 };
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -672,7 +676,7 @@ pub(crate) fn paint_fragments<O: Observer>(recorder: &mut PaintRecorder<'_, O>, 
         let clip = PendingInlineClip::subtracting_path(&highlight_path, WindingRule::Nonzero);
         let clip_depth = recorder.recorder.ambient_inline_clip_depth();
         recorder.recorder.push_ambient_inline_clips(&[clip]);
-        paint_text_fragment(recorder, block, &normal_span, &[], true, None);
+        paint_text_fragment(recorder, block, &normal_span, &[], true, false, None);
         recorder.recorder.truncate_ambient_inline_clips(clip_depth);
         stroked_highlights.insert(span.fragment_index);
     }
@@ -685,6 +689,7 @@ pub(crate) fn paint_fragments<O: Observer>(recorder: &mut PaintRecorder<'_, O>, 
             span,
             &sets,
             !stroked_highlights.contains(&span.fragment_index),
+            true,
             None,
         );
     }
@@ -745,7 +750,7 @@ pub(crate) fn paint_fragments<O: Observer>(recorder: &mut PaintRecorder<'_, O>, 
     {
         let sets =
             crate::painting::record::paint::text_decoration::decoration_sets_for_span(recorder.source, block, span);
-        paint_text_fragment(recorder, block, span, &sets, true, None);
+        paint_text_fragment(recorder, block, span, &sets, true, true, None);
     }
 }
 
@@ -924,7 +929,7 @@ pub(crate) fn paint_current_search_text_match<O: Observer>(
     for (block, span) in &matched_spans {
         let sets =
             crate::painting::record::paint::text_decoration::decoration_sets_for_span(recorder.source, *block, span);
-        paint_text_fragment(recorder, *block, span, &sets, true, scale_transform);
+        paint_text_fragment(recorder, *block, span, &sets, true, true, scale_transform);
     }
     recorder.recorder.set_ambient_inline_transform(unscaled_transform);
 }
@@ -1104,16 +1109,24 @@ fn paint_text_shadow<O: Observer>(
     // shadow filter that TextShadowPainter puts on the text's layer.
     // Shadow layers are ordered front-to-back, so we paint them in reverse.
     let (layers, shadows_bounding_rect) = text_shadow_layers_and_bounds(shadow_layers, fragment_device_rect, scale);
-    let font_smoothing = recorder
-        .source
-        .node_style_if_live(fragment.style_source)
-        .unwrap()
-        .inherited_text()
-        .font_smoothing;
+    let style = recorder.source.node_style_if_live(fragment.style_source).unwrap();
+    let font_smoothing = style.inherited_text().font_smoothing;
+    let emphasis = emphasis_glyphs(recorder, block, fragment, span, style, fragment_absolute_rect);
     let paint_glyph_shadows = |recorder: &mut PaintRecorder<'_, O>, layers: &[TextShadowLayer]| {
+        let bounds = emphasis.as_ref().map_or(shadows_bounding_rect, |emphasis| {
+            layers.iter().fold(shadows_bounding_rect, |bounds, layer| {
+                let margin = layer.blur_radius * 2;
+                bounds.united(IntRect::new(
+                    emphasis.bounds.x + layer.rounded_offset.x - margin,
+                    emphasis.bounds.y + layer.rounded_offset.y - margin,
+                    emphasis.bounds.width + margin * 2,
+                    emphasis.bounds.height + margin * 2,
+                ))
+            })
+        });
         recorder.recorder.paint_text_shadow(
             layers,
-            shadows_bounding_rect,
+            bounds,
             fragment_device_rect,
             baseline_start,
             GlyphRunForRecording {
@@ -1127,6 +1140,9 @@ fn paint_text_shadow<O: Observer>(
                     .filter(|placed| placed.glyph.should_paint())
                     .map(DisplayListGlyph::from),
             },
+            emphasis
+                .as_ref()
+                .map(|marks| (marks.font_id, marks.baseline, marks.glyphs.as_slice())),
             scale,
             orientation,
             ForceDarkRole::None,
@@ -1266,6 +1282,7 @@ fn paint_text_fragment<O: Observer>(
     span: &RenderSpan,
     decoration_sets: &[crate::painting::record::paint::text_decoration::TextDecorationSet],
     draw_glyphs: bool,
+    draw_emphasis: bool,
     inline_transform: Option<AffineTransform>,
 ) {
     if span.start_code_unit == span.end_code_unit {
@@ -1389,6 +1406,28 @@ fn paint_text_fragment<O: Observer>(
 
     recorder.recorder.set_glyph_run_text(None);
 
+    if draw_emphasis
+        && let Some(emphasis) = emphasis_glyphs(recorder, block, fragment, span, style, fragment_absolute_rect)
+    {
+        let color = style
+            .text_emphasis_value(property_id::TEXT_EMPHASIS_COLOR)
+            .and_then(|value| to_color(value, &ColorResolutionInput::for_style(style)))
+            .map_or(Color(style.current_color()), |color| {
+                Color::from_rgba(color.r, color.g, color.b, color.a)
+            });
+        recorder.recorder.draw_glyph_run(
+            emphasis.baseline,
+            emphasis.run(style.inherited_text().font_smoothing),
+            color,
+            0.0,
+            emphasis.bounds,
+            scale,
+            GlyphRunOrientation::Horizontal,
+            emphasis.bounds,
+            ForceDarkRole::Foreground,
+        );
+    }
+
     let decoration_box = span_decoration_box(recorder.source, fragment, span);
     for set in decoration_sets {
         crate::painting::record::paint::text_decoration::paint_decoration_lines(
@@ -1401,6 +1440,173 @@ fn paint_text_fragment<O: Observer>(
             ForceDarkRole::Foreground,
         );
     }
+}
+
+fn fragment_emphasis<'a>(
+    source: &'a impl PaintRead,
+    fragment: &FragmentRecord,
+    style: crate::css::computed_value_views::ComputedValuesView<'a>,
+) -> Option<text_emphasis::Mark<'a>> {
+    if !text_fragment::is_horizontal(fragment) || fragment.is_block_ellipsis || fragment.is_text_overflow_ellipsis {
+        return None;
+    }
+    let mark = text_emphasis::Mark::for_style(style, fragment.text_emphasis_auto_under)?;
+    if std::iter::successors(Some(fragment.style_source), |&node| source.node_parent_if_live(node))
+        .filter_map(|node| source.node_style_if_live(node))
+        .any(text_emphasis::is_ruby)
+    {
+        return None;
+    }
+    Some(mark)
+}
+
+pub(crate) fn text_emphasis_ink(
+    source: &impl PaintRead,
+    fragment: &FragmentRecord,
+    style: crate::css::computed_value_views::ComputedValuesView<'_>,
+    rect: CssPixelRect,
+) -> Option<CssPixelRect> {
+    let mark = fragment_emphasis(source, fragment, style)?;
+    let run = fragment.glyph_run.as_ref()?;
+    let font = mark.font(style);
+    let shape = mark.shape(&font);
+    let [x, y, width, height] = libgfx_rust::text_layout::glyph_run_bounding_box(&font, shape.glyphs(), 1.0);
+    let center = shape.width() / 2.0;
+    let pixel = CssPixels::nearest_value_for_f32;
+    let base_extent = text_emphasis::base_font_extent(style, &run.font, &run.glyphs, mark.under);
+    Some(CssPixelRect::new(
+        rect.x + pixel(x - center).floor(),
+        rect.y + fragment.baseline + mark.baseline_offset(base_extent, &font) + pixel(y).floor(),
+        rect.width + pixel(width + 2.0).ceil(),
+        pixel(height + 2.0).ceil(),
+    ))
+}
+
+pub(crate) enum EmphasisGraphemeBoundaries {
+    SingleCodeUnits(usize),
+    Segmented(Box<[usize]>),
+}
+
+impl EmphasisGraphemeBoundaries {
+    fn new(text: &[u16]) -> Self {
+        let segmenter = GraphemeSegmenter::new(text);
+        if matches!(segmenter, GraphemeSegmenter::SingleCodeUnits { .. }) {
+            return Self::SingleCodeUnits(text.len());
+        }
+        let mut boundaries = vec![0];
+        while let Some(next) = segmenter.next_boundary(*boundaries.last().unwrap(), false) {
+            boundaries.push(next);
+        }
+        Self::Segmented(boundaries.into_boxed_slice())
+    }
+
+    fn next_grapheme_boundary(&self, index: usize, inclusive: bool) -> Option<usize> {
+        match self {
+            Self::SingleCodeUnits(length) => {
+                let next = index + usize::from(!inclusive);
+                (next <= *length).then_some(next)
+            }
+            Self::Segmented(boundaries) => {
+                let first =
+                    boundaries.partition_point(|&boundary| boundary < index || (!inclusive && boundary == index));
+                boundaries.get(first).copied()
+            }
+        }
+    }
+}
+
+struct EmphasisGlyphs {
+    baseline: FloatPoint,
+    bounds: IntRect,
+    font_id: FontResourceId,
+    glyphs: Vec<DisplayListGlyph>,
+}
+
+impl EmphasisGlyphs {
+    fn run(&self, font_smoothing: u8) -> GlyphRunForRecording<impl Iterator<Item = DisplayListGlyph> + '_> {
+        GlyphRunForRecording {
+            font_smoothing,
+            font_id: self.font_id,
+            glyphs: self.glyphs.iter().copied(),
+        }
+    }
+}
+
+fn emphasis_glyphs<O: Observer>(
+    recorder: &mut PaintRecorder<'_, O>,
+    block: NodeSlotId,
+    fragment: &FragmentRecord,
+    span: &RenderSpan,
+    style: crate::css::computed_value_views::ComputedValuesView<'_>,
+    rect: CssPixelRect,
+) -> Option<EmphasisGlyphs> {
+    let source = recorder.source;
+    let mark = fragment_emphasis(source, fragment, style)?;
+    let rendered = source.rendered_text(fragment.layout_node)?;
+    let run = fragment.glyph_run.as_ref()?;
+    let font = mark.font(style);
+    let shape = mark.shape(&font);
+    let scale = recorder.inputs.device_pixels_per_css_pixel;
+    let bounds = libgfx_rust::text_layout::glyph_run_bounding_box(&font, shape.glyphs(), scale as f32);
+    let base_extent = *recorder
+        .emphasis_base_extents
+        .entry((block, span.fragment_index))
+        .or_insert_with(|| text_emphasis::base_font_extent(style, &run.font, &run.glyphs, mark.under));
+    let baseline = FloatPoint {
+        x: (rect.x.to_double() * scale) as f32,
+        y: ((rect.y + fragment.baseline + mark.baseline_offset(base_extent, &font)).to_double() * scale) as f32,
+    };
+    let font_id = FontResourceId(recorder.register_font(&font));
+    let boundaries = recorder
+        .emphasis_grapheme_boundaries
+        .entry(fragment.layout_node)
+        .or_insert_with(|| EmphasisGraphemeBoundaries::new(&rendered.text));
+    let end = fragment.start + span.end_code_unit;
+    let mut mark_glyphs = Vec::new();
+    let mut mark_bounds = IntRect::default();
+    run.with_cluster_geometry(|geometry| {
+        let mut start = fragment.start + span.start_code_unit;
+        let Some(boundary) = boundaries.next_grapheme_boundary(start, true) else {
+            return;
+        };
+        start = boundary;
+        while start < end {
+            let Some(next) = boundaries.next_grapheme_boundary(start, false) else {
+                break;
+            };
+            if next <= fragment.start + fragment.length_in_code_units
+                && text_emphasis::can_mark(&rendered.text[start..next])
+                && let Some(center) = geometry.center_for_range(start - fragment.start, next - fragment.start)
+            {
+                let x_shift = center - shape.width() / 2.0;
+                let glyph_bounds = libgfx_rust::enclosing_int_rect(FloatRect::from_array([
+                    bounds[0] + baseline.x + x_shift * scale as f32,
+                    bounds[1] + baseline.y,
+                    bounds[2],
+                    bounds[3],
+                ]));
+                mark_glyphs.extend(
+                    shape
+                        .glyphs()
+                        .placed()
+                        .filter(|placed| placed.glyph.should_paint())
+                        .map(|placed| {
+                            let mut glyph = DisplayListGlyph::from(placed);
+                            glyph.position.x += x_shift;
+                            glyph
+                        }),
+                );
+                mark_bounds = mark_bounds.united(glyph_bounds);
+            }
+            start = next;
+        }
+    });
+    (!mark_glyphs.is_empty()).then_some(EmphasisGlyphs {
+        baseline,
+        bounds: mark_bounds,
+        font_id,
+        glyphs: mark_glyphs,
+    })
 }
 
 /// The part of a fragment that the decorations of `span` run along: the whole fragment, or the span's range of it.
@@ -1460,6 +1666,17 @@ pub(crate) fn paint_cursor<O: Observer>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cached_grapheme_boundaries_preserve_context_at_span_edges() {
+        let text: Vec<u16> = "a\r\nb\r\nc".encode_utf16().collect();
+        let content = EmphasisGraphemeBoundaries::new(&text);
+        assert_eq!(content.next_grapheme_boundary(1, true), Some(1));
+        assert_eq!(content.next_grapheme_boundary(2, true), Some(3));
+        assert_eq!(content.next_grapheme_boundary(3, false), Some(4));
+        assert_eq!(content.next_grapheme_boundary(5, true), Some(6));
+        assert_eq!(content.next_grapheme_boundary(7, false), None);
+    }
 
     #[test]
     fn vertical_glyph_bounds_follow_the_players_rotation() {

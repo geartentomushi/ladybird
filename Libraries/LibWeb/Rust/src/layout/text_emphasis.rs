@@ -1,0 +1,244 @@
+/*
+ * Copyright (c) 2026-present, the Ladybird developers.
+ *
+ * SPDX-License-Identifier: BSD-2-Clause
+ */
+
+use crate::css::computed_value_views::ComputedValuesView;
+use crate::css::css_enums::{keyword, writing_mode};
+use crate::css::css_pixels::CssPixels;
+use crate::css::property_metadata::property_id;
+use crate::css::style_value::StyleValueData;
+use icu_normalizer::DecomposingNormalizer;
+use icu_properties::CodePointMapData;
+use icu_properties::props::{GeneralCategory, GeneralCategoryGroup};
+use libgfx_rust::font::{FontHandle, emoji_presentation_for_code_point};
+use libgfx_rust::text_layout::{GlyphBuffer, ShapedText, TextType, glyph_run_ink_bounding_box, shape_text};
+
+pub(crate) const SCALE: f32 = 0.5;
+// Each placement records its own glyphs, so bound the size of an author-supplied mark.
+const MAX_MARK_CODE_UNITS: usize = 256;
+
+pub(crate) struct Mark<'a> {
+    pub text: &'a [u16],
+    pub under: bool,
+}
+
+pub(crate) fn uses_auto_position(style: ComputedValuesView<'_>) -> bool {
+    matches!(
+        style.text_emphasis_value(property_id::TEXT_EMPHASIS_POSITION),
+        Some(StyleValueData::Keyword { keyword: keyword::AUTO })
+    )
+}
+
+impl<'a> Mark<'a> {
+    pub(crate) fn for_style(style: ComputedValuesView<'a>, auto_under: bool) -> Option<Self> {
+        if style.writing_mode() != writing_mode::HORIZONTAL_TB {
+            return None;
+        }
+        let value = style.text_emphasis_value(property_id::TEXT_EMPHASIS_STYLE)?;
+        let text = match value {
+            StyleValueData::String { string, .. } => {
+                let text = string.units();
+                first_mark_grapheme(text)?
+            }
+            value => {
+                let (open, shape) = match value {
+                    StyleValueData::Keyword { keyword } => (false, *keyword),
+                    StyleValueData::ValueList { values, .. } => {
+                        let [fill, shape] = values.as_slice() else { return None };
+                        let Some(StyleValueData::Keyword { keyword }) = shape.optional_data() else {
+                            return None;
+                        };
+                        (
+                            matches!(
+                                fill.optional_data(),
+                                Some(StyleValueData::Keyword { keyword: keyword::OPEN })
+                            ),
+                            *keyword,
+                        )
+                    }
+                    _ => return None,
+                };
+                match (open, shape) {
+                    (false, keyword::DOT) => &[0x2022],
+                    (true, keyword::DOT) => &[0x25e6],
+                    (false, keyword::CIRCLE) => &[0x25cf],
+                    (true, keyword::CIRCLE) => &[0x25cb],
+                    (false, keyword::DOUBLE_CIRCLE) => &[0x25c9],
+                    (true, keyword::DOUBLE_CIRCLE) => &[0x25ce],
+                    (false, keyword::TRIANGLE) => &[0x25b2],
+                    (true, keyword::TRIANGLE) => &[0x25b3],
+                    (false, keyword::SESAME) => &[0xfe45],
+                    (true, keyword::SESAME) => &[0xfe46],
+                    _ => return None,
+                }
+            }
+        };
+        let position = style.text_emphasis_value(property_id::TEXT_EMPHASIS_POSITION);
+        let horizontal_position = match position {
+            Some(StyleValueData::ValueList { values, .. }) => values.as_slice().first()?.optional_data(),
+            position => position,
+        };
+        let under = auto_under
+            || matches!(
+                horizontal_position,
+                Some(StyleValueData::Keyword {
+                    keyword: keyword::UNDER
+                })
+            );
+        Some(Self { text, under })
+    }
+
+    pub(crate) fn font(&self, style: ComputedValuesView<'_>) -> FontHandle {
+        let mut chars = char::decode_utf16(self.text.iter().copied())
+            .map(|ch| u32::from(ch.unwrap_or(char::REPLACEMENT_CHARACTER)));
+        let code_point = chars.next().expect("nonempty emphasis mark");
+        let presentation = emoji_presentation_for_code_point(code_point, chars.next(), chars.next());
+        style
+            .frozen_font_list()
+            .font_for_code_point(code_point, presentation)
+            .scaled(SCALE)
+    }
+
+    pub(crate) fn shape(&self, font: &FontHandle) -> ShapedText {
+        shape_text(font, self.text, TextType::Common, 0.0, 0.0, 0.0)
+    }
+
+    pub(crate) fn baseline_offset(&self, base_extent: CssPixels, font: &FontHandle) -> CssPixels {
+        let metrics = Metrics::new(font);
+        if self.under {
+            base_extent + metrics.ascent
+        } else {
+            -base_extent - metrics.descent
+        }
+    }
+}
+
+fn first_mark_grapheme(text: &[u16]) -> Option<&[u16]> {
+    bounded_first_mark_grapheme(text, |prefix| {
+        super::text_chunker::GraphemeSegmenter::new(prefix).next_boundary(0, false)
+    })
+}
+
+fn bounded_first_mark_grapheme(text: &[u16], first_boundary: impl FnOnce(&[u16]) -> Option<usize>) -> Option<&[u16]> {
+    let prefix = &text[..text.len().min(MAX_MARK_CODE_UNITS + 2)];
+    let end = first_boundary(prefix)?;
+    (0 < end && end <= MAX_MARK_CODE_UNITS).then(|| &text[..end])
+}
+
+#[cfg(test)]
+mod string_mark_tests {
+    use super::{MAX_MARK_CODE_UNITS, bounded_first_mark_grapheme, first_mark_grapheme};
+
+    #[test]
+    fn string_mark_limits_the_first_grapheme_without_truncating_it() {
+        let text = vec![u16::from(b'a'); MAX_MARK_CODE_UNITS * 2];
+        assert_eq!(
+            bounded_first_mark_grapheme(&text, |_| Some(MAX_MARK_CODE_UNITS)),
+            Some(&text[..MAX_MARK_CODE_UNITS]),
+        );
+        assert_eq!(
+            bounded_first_mark_grapheme(&text, |prefix| {
+                assert_eq!(prefix.len(), MAX_MARK_CODE_UNITS + 2);
+                Some(MAX_MARK_CODE_UNITS + 1)
+            }),
+            None,
+        );
+        assert_eq!(first_mark_grapheme(&text), Some(&text[..1]));
+    }
+}
+
+pub(crate) fn base_font_extent(
+    style: ComputedValuesView<'_>,
+    font: &FontHandle,
+    glyphs: &GlyphBuffer,
+    under: bool,
+) -> CssPixels {
+    let metric = super::line_builder::font_metric_in_whole_pixels;
+    let primary = if under {
+        style.font_descent()
+    } else {
+        style.font_ascent()
+    };
+    if font == style.frozen_font_list().first_available_font() {
+        return metric(primary);
+    }
+    // A fallback font's metrics can be larger even when none of its ink protrudes on this side.
+    let [_, top, _, height] = glyph_run_ink_bounding_box(font, glyphs, 1.0);
+    if height <= 0.0 {
+        return metric(primary);
+    }
+    let ink = if under { top + height } else { -top };
+    metric(primary).max(CssPixels::nearest_value_for_f32(ink).ceil())
+}
+
+pub(crate) struct Metrics {
+    pub ascent: CssPixels,
+    pub descent: CssPixels,
+}
+
+impl Metrics {
+    pub(crate) fn new(font: &FontHandle) -> Self {
+        let facts = font.facts();
+        let metric = super::line_builder::font_metric_in_whole_pixels;
+        let half_gap = metric(facts.line_gap) / 2;
+        Self {
+            ascent: metric(facts.ascent) + half_gap,
+            descent: metric(facts.descent) + half_gap,
+        }
+    }
+}
+
+pub(crate) fn is_ruby(style: ComputedValuesView<'_>) -> bool {
+    let display = style.display();
+    display.is_ruby_inside() || display.is_internal_ruby()
+}
+
+pub(crate) fn can_mark(cluster: &[u16]) -> bool {
+    let mut chars = char::decode_utf16(cluster.iter().copied());
+    let Some(Ok(first)) = chars.next() else { return false };
+    if first.is_ascii_alphanumeric() {
+        return true;
+    }
+    let categories = CodePointMapData::<GeneralCategory>::new();
+    let category = categories.get(first);
+    if GeneralCategoryGroup::Separator.contains(category) {
+        return chars
+            .flatten()
+            .any(|ch| GeneralCategoryGroup::Mark.contains(categories.get(ch)));
+    }
+    if GeneralCategoryGroup::Punctuation.contains(category) {
+        // https://drafts.csswg.org/css-text-decor-4/#text-emphasis-style-property
+        let mut normalized = DecomposingNormalizer::new_nfkd().normalize_iter(std::iter::once(first));
+        return normalized.next().is_some_and(|ch| "#%‰‱٪؉؊&⁊@§¶⁋⁓〽".contains(ch)) && normalized.next().is_none();
+    }
+    !matches!(
+        category,
+        GeneralCategory::Control | GeneralCategory::Format | GeneralCategory::Unassigned
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::can_mark;
+
+    #[test]
+    fn skips_spaces_controls_and_most_punctuation() {
+        for text in [
+            " ",
+            "\u{3000}",
+            "。",
+            "（",
+            "\u{200b}",
+            "\u{0378}",
+            " \u{200c}",
+            " \u{e0061}",
+        ] {
+            assert!(!can_mark(&text.encode_utf16().collect::<Vec<_>>()), "{text:?}");
+        }
+        for text in ["漢", "#", "＃", " \u{301}"] {
+            assert!(can_mark(&text.encode_utf16().collect::<Vec<_>>()), "{text:?}");
+        }
+    }
+}

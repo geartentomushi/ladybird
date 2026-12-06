@@ -6090,16 +6090,21 @@ impl LayoutNodeArena {
 
     pub(crate) fn text_line_break_language(&self, id: NodeSlotId) -> super::text_chunker::LineBreakLanguage {
         use super::text_chunker::LineBreakLanguage;
+        self.with_text_layout_language_tag(id, LineBreakLanguage::from_tag)
+    }
+
+    pub(crate) fn text_emphasis_auto_under(&self, id: NodeSlotId) -> bool {
+        self.with_text_layout_language_tag(id, super::text_chunker::emphasis_auto_under)
+    }
+
+    fn with_text_layout_language_tag<R>(&self, id: NodeSlotId, classify: impl FnOnce(&[u16]) -> R) -> R {
         if self.data(id).kind.get() == NodeKind::GeneratedTextNode {
-            return self
-                .generated_text_language_tag(id)
-                .as_deref()
-                .map_or(LineBreakLanguage::Other, LineBreakLanguage::from_tag);
+            return classify(self.generated_text_language_tag(id).as_deref().unwrap_or_default());
         }
         let Some(node) = self.node_style_node(id).filter(|node| node.text_index().is_some()) else {
-            return LineBreakLanguage::Other;
+            return classify(&[]);
         };
-        self.with_style_store(|engine| LineBreakLanguage::from_tag(engine.text_line_break_language_tag(node)))
+        self.with_style_store(|engine| classify(engine.text_line_break_language_tag(node)))
     }
 
     pub(crate) fn set_text_content(&mut self, id: NodeSlotId, content: TextContent) {

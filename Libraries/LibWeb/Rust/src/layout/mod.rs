@@ -70,6 +70,7 @@ pub(crate) mod style_values;
 pub mod svg_formatting_context;
 pub mod table_formatting_context;
 pub(crate) mod text_chunker;
+pub(crate) mod text_emphasis;
 pub(crate) mod text_queries;
 mod text_transform;
 mod trace;

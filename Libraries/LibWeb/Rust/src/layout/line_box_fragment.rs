@@ -163,6 +163,7 @@ impl LineBoxFragmentData {
             is_block_ellipsis: false,
             is_text_overflow_ellipsis: false,
             is_atomic_inline: facts.is_atomic_inline,
+            text_emphasis_auto_under: false,
             white_space_collapse: facts.white_space_collapse,
             content_baselines: None,
             line_index: 0,

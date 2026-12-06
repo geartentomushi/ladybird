@@ -17,6 +17,8 @@ ak = { path = "../../../AK/Rust" }
 chardetng = "1.0.0"
 foldhash = "0.2"
 hashbrown = "0.17.1"
+icu_normalizer = { version = "2.2.0", default-features = false, features = ["compiled_data"] }
+icu_properties = { version = "2.2.0", default-features = false, features = ["compiled_data"] }
 ladybird_allocator = { path = "../../RustAllocator", optional = true }
 libcompositing_rust = { path = "../../LibCompositing/Rust" }
 libcompress_rust = { path = "../../LibCompress/Rust" }

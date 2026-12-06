@@ -1001,12 +1001,15 @@ display_list_record_fields!(TextShadowLayer {
     color
 });
 
-// Every text-shadow layer of one glyph run, in painting order (the bottom-most layer first).
+// Every text-shadow layer of the text and its emphasis marks, in painting order (the bottom-most layer first).
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[repr(C)]
 pub struct PaintTextShadow {
     pub font_id: FontResourceId,
     pub glyphs: DisplayListDataSpan,
+    pub emphasis_font_id: FontResourceId,
+    pub emphasis_glyphs: DisplayListDataSpan,
+    pub emphasis_translation: FloatPoint,
     pub layers: DisplayListDataSpan,
     pub shadows_bounding_rect: IntRect,
     pub rect: IntRect,
@@ -1018,6 +1021,9 @@ pub struct PaintTextShadow {
 display_list_record_fields!(PaintTextShadow {
     font_id,
     glyphs,
+    emphasis_font_id = FontResourceId::default(),
+    emphasis_glyphs,
+    emphasis_translation,
     layers,
     shadows_bounding_rect,
     rect,

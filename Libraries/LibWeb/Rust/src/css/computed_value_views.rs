@@ -862,6 +862,10 @@ impl<'a> ComputedValuesView<'a> {
         self.inherited_text().ruby_position.data()
     }
 
+    pub(crate) fn text_emphasis_value(self, property: u16) -> Option<&'a StyleValueData> {
+        self.0.0.value(property).optional_data()
+    }
+
     /// The `counter-reset` list, empty for `none`.
     pub(crate) fn counter_reset(self) -> &'a [crate::css::style_value::RetainedCounterDefinition] {
         counter_definitions(&self.content().counter_reset)

@@ -1,0 +1,23 @@
+<!doctype html>
+<meta charset="utf-8">
+<script src="../include.js"></script>
+<style>
+    @font-face {
+        font-family: Mplus;
+        src: url("../wpt-import/fonts/mplus-1p-regular.woff");
+    }
+    div { font: 30px/1 Mplus; width: 185px; line-break: loose; }
+</style>
+<div lang="en">文文文文文文・字<span>字</span></div>
+<div lang="yue">文文文文文文・字<span>字</span></div>
+<div lang="cmn-CN">文文文文文文・字<span>字</span></div>
+<script>
+    promiseTest(async () => {
+        await document.fonts.load("30px Mplus");
+        const [control, ...samples] = document.querySelectorAll("span");
+        for (const sample of samples) {
+            const matches = sample.getBoundingClientRect().left === control.getBoundingClientRect().left;
+            println(`${sample.parentElement.lang} wraps like en: ${matches}`);
+        }
+    });
+</script>

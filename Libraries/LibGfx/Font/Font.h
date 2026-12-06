@@ -84,6 +84,7 @@ public:
     FlyString const& family() const { return m_typeface->family(); }
 
     NonnullRefPtr<Font> invisible_variant() const;
+    NonnullRefPtr<Font> scaled(float scale) const;
     bool is_invisible() const { return m_is_invisible; }
 
     Typeface const& typeface() const { return m_typeface; }

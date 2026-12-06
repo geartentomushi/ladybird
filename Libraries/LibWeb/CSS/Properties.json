@@ -6190,7 +6190,6 @@
     "percentages-resolve-to": "length"
   },
   "text-emphasis": {
-    "affects-layout": false,
     "initial": "none",
     "longhands": [
       "text-emphasis-style",
@@ -6208,7 +6207,6 @@
     ]
   },
   "text-emphasis-position": {
-    "__comment": "FIXME: Use this position when text emphasis rendering is implemented.",
     "animation-type": "discrete",
     "inherited": true,
     "initial": "over right",
@@ -6222,7 +6220,6 @@
     ]
   },
   "text-emphasis-style": {
-    "affects-layout": false,
     "animation-type": "discrete",
     "inherited": true,
     "initial": "none",

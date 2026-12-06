@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html class="reftest-wait">
+<style>
+    @font-face {
+        font-family: Ahem;
+        src: url("../../data/fonts/Ahem.ttf");
+    }
+    div { font: 32px/1 Ahem; }
+    rt { color: green; }
+    .under { color: blue; }
+    .under ruby { ruby-position: under; }
+    .under rt { color: inherit; }
+    .string rt { color: purple; }
+</style>
+<div><ruby>a<rt>•</rt></ruby> <ruby>b<rt>•</rt></ruby>c</div>
+<div class="under"><ruby>a<rt>x</rt></ruby> <ruby>b<rt>x</rt></ruby>c</div>
+<div class="string"><ruby>a<rt>^</rt></ruby> <ruby>b<rt>^</rt></ruby>c</div>
+<div class="under"><ruby>a<rt>x</rt></ruby> <ruby>b<rt>x</rt></ruby>c</div>
+<script>
+    document.fonts.ready.then(() => document.documentElement.classList.remove("reftest-wait"));
+</script>

@@ -1389,6 +1389,59 @@ impl<'builder, 'context> LineBuilder<'builder, 'context> {
         }
     }
 
+    fn text_emphasis_bounds(
+        &self,
+        fragment: &super::line_box_fragment::LineBoxFragmentData,
+        style: StyleValues,
+        mut bounds: TextLayoutBounds,
+    ) -> TextLayoutBounds {
+        let Some(mark) = super::text_emphasis::Mark::for_style(*style, fragment.text_emphasis_auto_under) else {
+            return bounds;
+        };
+        let Some(glyphs) = &fragment.glyphs else {
+            return bounds;
+        };
+        if fragment.writing_mode != writing_mode::HORIZONTAL_TB
+            || fragment.is_block_ellipsis
+            || fragment.is_text_overflow_ellipsis
+        {
+            return bounds;
+        }
+        let pass = &self.context().pass;
+        let mut ancestor = fragment.style_source;
+        while !ancestor.is_invalid() {
+            if NodeFacts::new(pass, ancestor)
+                .computed_values_view_if_styled()
+                .is_some_and(super::text_emphasis::is_ruby)
+            {
+                return bounds;
+            }
+            ancestor = pass.parent(ancestor);
+        }
+        let text = fragment.text();
+        let segmenter = super::text_chunker::GraphemeSegmenter::new(text);
+        let mut start = 0;
+        let mut has_mark = false;
+        while let Some(end) = segmenter.next_boundary(start, false) {
+            if super::text_emphasis::can_mark(&text[start..end]) {
+                has_mark = true;
+                break;
+            }
+            start = end;
+        }
+        if has_mark {
+            let metrics = super::text_emphasis::Metrics::new(&mark.font(*style));
+            let height = metrics.ascent + metrics.descent;
+            let extent = super::text_emphasis::base_font_extent(*style, &glyphs.font, &glyphs.glyphs, mark.under);
+            if mark.under {
+                bounds.descent = bounds.descent.max(extent + height);
+            } else {
+                bounds.ascent = bounds.ascent.max(extent + height);
+            }
+        }
+        bounds
+    }
+
     /// How far the box that `metrics` describe reaches above the baseline of the line box, where `style` aligns it
     /// within the box of `parent_style`.
     fn extent_above_line_box_baseline(
@@ -1501,27 +1554,31 @@ impl<'builder, 'context> LineBuilder<'builder, 'context> {
                 )
             };
             let style = self.style(style_source);
-            let fragment_baseline = if is_ellipsis
+            let auto_under = self.facts(node).is_text_node()
+                && super::text_emphasis::uses_auto_position(*style)
+                && self.context().pass.arena().text_emphasis_auto_under(node);
+            self.line_mut(line_index).fragments[fragment_index].text_emphasis_auto_under = auto_under;
+            let (fragment_baseline, emphasis_above) = if is_ellipsis
                 || self.facts(node).is_text_node()
                 || self.facts(node).is_fragmented_inline()
             {
-                self.text_fragment_layout_bounds(line_index, fragment_index, style)
-                    .ascent
+                let bounds = self.text_fragment_layout_bounds(line_index, fragment_index, style);
+                let marked = self.text_emphasis_bounds(&self.line(line_index).fragments[fragment_index], style, bounds);
+                (bounds.ascent, marked.ascent - bounds.ascent)
             } else {
                 let box_cells = box_cells.expect("the fragment of an element item carries the cells of its box");
                 let content_baselines = content_baselines
                     .expect("the fragment of an element item carries the content baselines of its box")
                     .into();
                 let parent_style = self.parent_style(style_source);
-                if self.line(line_index).fragments[fragment_index].is_atomic_inline
+                let baseline = if self.line(line_index).fragments[fragment_index].is_atomic_inline
                     && !self.facts(node).is_list_item_marker_box()
                     && formatting_context::dominant_baseline_is_central(parent_style)
                     && (!style.vertical_align_is_keyword()
                         || matches!(
                             style.vertical_align_keyword(),
                             vertical_align::BASELINE | vertical_align::SUB | vertical_align::SUPER
-                        ))
-                {
+                        )) {
                     // https://drafts.csswg.org/css-inline-3/#alignment-baseline-property
                     // NB: On a line whose dominant baseline is the central one, an atomic inline aligns its central
                     //     baseline with its parent's, which lies above the alphabetic baseline the line records.
@@ -1553,7 +1610,8 @@ impl<'builder, 'context> LineBuilder<'builder, 'context> {
                     }
                 } else {
                     formatting_context::inline_box_baseline(&self.context().pass, node, &box_cells, content_baselines)
-                }
+                };
+                (baseline, CssPixels::default())
             };
             self.line_mut(line_index).fragments[fragment_index].baseline = fragment_baseline;
             if has_line_relative_aligned_subtree
@@ -1589,7 +1647,8 @@ impl<'builder, 'context> LineBuilder<'builder, 'context> {
             let metrics = self.fragment_alignment_metrics(line_index, fragment_index, style);
             let adjusted_baseline =
                 self.extent_above_line_box_baseline(alignment_style, self.parent_style(style_source), metrics)
-                    - enclosing_shift;
+                    - enclosing_shift
+                    + emphasis_above;
             if self.fragment_extends_line_box(line_index, text, fragment_index) {
                 line_box_baseline = line_box_baseline.max(adjusted_baseline);
             }
@@ -2487,6 +2546,7 @@ impl<'builder, 'context> LineBuilder<'builder, 'context> {
                 )
             } else {
                 let bounds = self.text_fragment_layout_bounds(line_index, fragment_index, style);
+                let bounds = self.text_emphasis_bounds(&self.line(line_index).fragments[fragment_index], style, bounds);
                 (
                     snapshot.block_offset + snapshot.baseline - bounds.ascent,
                     snapshot.block_offset + snapshot.baseline + bounds.descent,
