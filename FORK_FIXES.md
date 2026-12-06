@@ -707,6 +707,11 @@ Status tags:
 - **Why it existed**: Scrolling moved the popup visually without rechecking its position against the available space.
 - **Fix**: Recheck position options against the scrolled anchor geometry and keep the current option when it still fits.
 
+### [PR #217](https://github.com/geartentomushi/ladybird/pull/217) — Keep anchors available inside columns *(Active)*
+- **Issue**: An absolutely positioned box inside a column could lose its anchor's position and size.
+- **Why it existed**: Column continuation delayed laying out the positioned box that contained the anchor until after the other box looked it up.
+- **Fix**: Lay out anchor providers before lookups that happen inside the column, while still allowing continuations when lookups happen after column layout.
+
 ---
 
 ## CSSOM & Style Performance

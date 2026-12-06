@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<style>
+#columns { columns: 2; column-fill: auto; column-gap: 10px; width: 210px; height: 100px; }
+.relative { position: relative; }
+.absolute { position: absolute; }
+#inner { columns: 2; column-fill: auto; column-gap: 10px; width: 100px; height: 50px; }
+#anchor { anchor-name: --inner; width: 20px; height: 30px; }
+#target { left: anchor(--inner left, -1px); top: anchor(--inner top, -1px); width: anchor-size(--inner width, 0px); }
+</style>
+<div id="columns">
+    <div class="relative" id="containing-block">
+        <div class="relative">
+            <div class="absolute">
+                <div id="inner"><div id="anchor"></div></div>
+            </div>
+        </div>
+        <div class="absolute" id="target"></div>
+    </div>
+</div>
+<script>
+    test(() => {
+        const origin = columns.getBoundingClientRect();
+        const rect = document.getElementById("target").getBoundingClientRect();
+        println(`Target: ${rect.x - origin.x}, ${rect.y - origin.y}, ${rect.width}`);
+    });
+</script>

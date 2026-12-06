@@ -126,7 +126,7 @@ pub(crate) enum InsetValue<'a> {
     Resolved(ResolvedInsetOverride),
 }
 
-impl InsetValue<'_> {
+impl<'a> InsetValue<'a> {
     pub(crate) fn auto_value() -> Self {
         Self::Resolved(ResolvedInsetOverride::Auto)
     }
@@ -165,16 +165,11 @@ impl InsetValue<'_> {
         }
     }
 
-    /// The calculated style value carrying the anchor() function, for the
-    /// abspos engine's anchor-aware resolution.
-    pub(crate) fn anchor_bearing_calculated(self) -> *const c_void {
+    pub(crate) fn style_value(self) -> Option<&'a crate::css::style_value::StyleValueData> {
         match self {
-            Self::FromStyle(value) => value
-                .length_percentage()
-                .expect("anchor-bearing inset must hold a style value")
-                .calculated_pointer(),
-            Self::BareAnchor(wrapper) => std::ptr::from_ref(wrapper).cast(),
-            Self::Resolved(_) => unreachable!("resolved inset overrides never carry anchor functions"),
+            Self::FromStyle(value) => value.length_percentage().map(|value| value.style_value()),
+            Self::BareAnchor(wrapper) => Some(wrapper),
+            Self::Resolved(_) => None,
         }
     }
 }

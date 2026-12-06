@@ -66,6 +66,10 @@ impl<'a> LengthPercentageRef<'a> {
     pub(crate) fn over(value: &'a StyleValueData) -> Self {
         Self { value }
     }
+
+    pub(crate) fn style_value(self) -> &'a StyleValueData {
+        self.value
+    }
 }
 
 impl LengthPercentageRef<'_> {

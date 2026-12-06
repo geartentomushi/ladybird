@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<style>
+#columns {
+    columns: 2;
+    column-fill: auto;
+    column-gap: 10px;
+    width: 210px;
+    height: 100px;
+}
+#containing-block, .relative {
+    position: relative;
+}
+.absolute, #target {
+    position: absolute;
+}
+#anchor {
+    anchor-name: --anchor;
+    margin: 10px 0 0 10px;
+    width: 40px;
+    height: 60px;
+}
+#target {
+    position-anchor: --anchor;
+    left: anchor(left);
+    top: anchor(top);
+    width: anchor-size(width);
+    height: anchor-size(height);
+}
+</style>
+<div id="columns">
+    <div id="containing-block">
+        <div class="relative">
+            <div class="absolute"><div id="anchor"></div></div>
+        </div>
+        <div id="target"></div>
+    </div>
+</div>
+<script>
+    test(() => {
+        const origin = document.getElementById("containing-block").getBoundingClientRect();
+        const target = document.getElementById("target").getBoundingClientRect();
+        println(`Target: ${target.x - origin.x}, ${target.y - origin.y}, ${target.width}, ${target.height}`);
+    });
+</script>
