@@ -1041,13 +1041,19 @@ mod tests {
         arena.insert_child(parent.slot, first.slot, NodeSlotId::INVALID);
         arena.insert_child(parent.slot, second.slot, NodeSlotId::INVALID);
         arena.set_node_flag(parent.slot, NodeFlag::NeedsLayoutUpdate, true);
+        arena.set_node_flag(second.slot, NodeFlag::NeedsLayoutUpdate, true);
         let root_epoch = arena.data(root.slot).fragment_cache_epoch;
         let parent_epoch = arena.data(parent.slot).fragment_cache_epoch;
+        let second_epoch = arena.data(second.slot).fragment_cache_epoch;
 
         arena.set_scroll_dependent_layout_updates(vec![first.slot, second.slot]);
 
         assert!(node_is_dirty(&arena, &first));
         assert!(node_is_dirty(&arena, &second));
+        assert_eq!(
+            arena.data(second.slot).fragment_cache_epoch,
+            second_epoch.wrapping_add(1)
+        );
         assert_eq!(arena.data(root.slot).fragment_cache_epoch, root_epoch.wrapping_add(1));
         assert_eq!(
             arena.data(parent.slot).fragment_cache_epoch,
