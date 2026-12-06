@@ -24,5 +24,9 @@
         rt.textContent = "z";
         wrapper.querySelector("rtc").append(rt);
         println("An appended reading through a boxless wrapper pairs: " + paired());
+        wrapper.style.display = "block";
+        println("A boxed wrapper interrupts pairing: " + (!paired()));
+        wrapper.style.display = "contents";
+        println("Restoring the boxless wrapper restores pairing: " + paired());
     });
 </script>
