@@ -675,7 +675,7 @@ pub(crate) fn paint_fragments<O: Observer>(recorder: &mut PaintRecorder<'_, O>, 
         let clip = PendingInlineClip::subtracting_path(&highlight_path, WindingRule::Nonzero);
         let clip_depth = recorder.recorder.ambient_inline_clip_depth();
         recorder.recorder.push_ambient_inline_clips(&[clip]);
-        paint_text_fragment(recorder, block, &normal_span, &[], true, None);
+        paint_text_fragment(recorder, block, &normal_span, &[], true, false, None);
         recorder.recorder.truncate_ambient_inline_clips(clip_depth);
         stroked_highlights.insert(span.fragment_index);
     }
@@ -688,6 +688,7 @@ pub(crate) fn paint_fragments<O: Observer>(recorder: &mut PaintRecorder<'_, O>, 
             span,
             &sets,
             !stroked_highlights.contains(&span.fragment_index),
+            true,
             None,
         );
     }
@@ -748,7 +749,7 @@ pub(crate) fn paint_fragments<O: Observer>(recorder: &mut PaintRecorder<'_, O>, 
     {
         let sets =
             crate::painting::record::paint::text_decoration::decoration_sets_for_span(recorder.source, block, span);
-        paint_text_fragment(recorder, block, span, &sets, true, None);
+        paint_text_fragment(recorder, block, span, &sets, true, true, None);
     }
 }
 
@@ -927,7 +928,7 @@ pub(crate) fn paint_current_search_text_match<O: Observer>(
     for (block, span) in &matched_spans {
         let sets =
             crate::painting::record::paint::text_decoration::decoration_sets_for_span(recorder.source, *block, span);
-        paint_text_fragment(recorder, *block, span, &sets, true, scale_transform);
+        paint_text_fragment(recorder, *block, span, &sets, true, true, scale_transform);
     }
     recorder.recorder.set_ambient_inline_transform(unscaled_transform);
 }
@@ -1269,6 +1270,7 @@ fn paint_text_fragment<O: Observer>(
     span: &RenderSpan,
     decoration_sets: &[crate::painting::record::paint::text_decoration::TextDecorationSet],
     draw_glyphs: bool,
+    draw_emphasis: bool,
     inline_transform: Option<AffineTransform>,
 ) {
     if span.start_code_unit == span.end_code_unit {
@@ -1392,8 +1394,8 @@ fn paint_text_fragment<O: Observer>(
 
     recorder.recorder.set_glyph_run_text(None);
 
-    if draw_glyphs {
-        paint_text_emphasis(recorder, fragment, span, style, fragment_absolute_rect);
+    if draw_emphasis {
+        paint_text_emphasis(recorder, fragment, span, style, fragment_absolute_rect, None);
     }
 
     let decoration_box = span_decoration_box(recorder.source, fragment, span);
