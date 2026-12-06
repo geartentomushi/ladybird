@@ -129,7 +129,7 @@ pub fn property_animation_type(property_id: u16) -> u8 {
 /// Besides properties which directly affect layout, this includes properties which can change the
 /// accumulated visual context, scrollable overflow, or stacking-context structure, and properties
 /// which can indirectly expose geometry changes through animations, container queries, or SVG
-/// currentColor strokes.
+/// currentColor and context-fill strokes.
 /// Value-aware callers can refine this conservative property-level answer when both sides are
 /// available.
 pub fn property_may_affect_layout_geometry(property_id: u16) -> bool {
@@ -460,6 +460,7 @@ mod tests {
         assert!(property_may_affect_layout_geometry(property_id::OPACITY));
         assert!(property_may_affect_layout_geometry(property_id::TEXT_RENDERING));
         assert!(property_may_affect_layout_geometry(property_id::STROKE));
+        assert!(property_may_affect_layout_geometry(property_id::FILL));
         assert!(property_may_affect_layout_geometry(property_id::STROKE_WIDTH));
         assert!(property_may_affect_layout_geometry(property_id::ANIMATION_NAME));
         assert!(property_may_affect_layout_geometry(property_id::TRANSITION_PROPERTY));

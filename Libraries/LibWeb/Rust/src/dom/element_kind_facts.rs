@@ -260,7 +260,7 @@ const LISTED_CLASSES: &[(NodeClassId, ClassFacts)] = &[
     ),
     (
         NodeClassId::SVGUseElement,
-        ClassFacts::adjustment(UNBOXABLE_SVG_GRAPHICS_ELEMENT),
+        ClassFacts::of(UNBOXABLE_SVG_GRAPHICS_ELEMENT, construction::IS_SVG_USE_ELEMENT),
     ),
     (
         NodeClassId::SVGMarkerElement,

@@ -4,7 +4,10 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
-use super::bridge::{ElementBoxKind, FfiAnimationInvalidation, FfiStyleInvalidationField, element_adjustment_fact};
+use super::bridge::{
+    ElementBoxKind, FfiAnimationInvalidation, FfiStyleInvalidationField, element_adjustment_fact,
+    element_construction_fact,
+};
 use super::computed::{StyleRecordView, ViewLonghands};
 use super::position_try::{cascaded_position_try_scope, position_try_declaration_scope};
 use super::{RetainedState, StyleNodeID};
@@ -60,6 +63,7 @@ pub(crate) struct PseudoElementRecordMove<'a> {
 pub(crate) struct ElementDamageFacts {
     is_pseudo_element: bool,
     is_svg_graphics_element: bool,
+    is_svg_use_element: bool,
     folds_transform_into_layout: bool,
     propagates_overflow_to_viewport: bool,
     is_field_set: bool,
@@ -1138,6 +1142,8 @@ impl RetainedState {
         ElementDamageFacts {
             is_pseudo_element,
             is_svg_graphics_element,
+            is_svg_use_element: !is_pseudo_element
+                && self.projection.construction_facts(node) & element_construction_fact::IS_SVG_USE_ELEMENT != 0,
             folds_transform_into_layout: is_svg_graphics_element
                 && self.element_folds_transform_into_svg_container_layout(node),
             propagates_overflow_to_viewport: !is_pseudo_element && self.element_propagates_overflow_to_viewport(node),
@@ -1551,6 +1557,10 @@ pub(crate) fn element_record_damage_of_views(facts: ElementDamageFacts, record_m
     // currentColor. A color-only change can therefore alter the visible stroke width and the SVG
     // container bounds without changing the stroke longhand itself.
     if facts.is_svg_graphics_element && color_changed && stroke_uses_current_color {
+        damage.ensure_level(INVALIDATION_RELAYOUT);
+    }
+    // The fill of a use element can supply the stroke of a shape in its instance tree.
+    if facts.is_svg_use_element && old_values.inherited_svg().fill != new_values.inherited_svg().fill {
         damage.ensure_level(INVALIDATION_RELAYOUT);
     }
     // The layout of SVG text places its text decoration lines along with its glyphs, so a change to the lines has to

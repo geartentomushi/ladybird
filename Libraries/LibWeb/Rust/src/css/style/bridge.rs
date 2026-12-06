@@ -800,6 +800,7 @@ pub mod element_construction_fact {
     pub const CONTENT_VISIBILITY_FORCE_LAYOUT: u32 = 1 << 14;
     pub const IS_SVG_GROUP_ELEMENT: u32 = 1 << 15;
     pub const IS_SVG_MARKER_ELEMENT: u32 = 1 << 21;
+    pub const IS_SVG_USE_ELEMENT: u32 = 1 << 22;
     /// The layout algorithm a MathML element's tag name selects, as a `MathLayoutKind` in these bits.
     pub const MATHML_LAYOUT_KIND_SHIFT: u32 = 16;
     pub const MATHML_LAYOUT_KIND_MASK: u32 = 0x1f << MATHML_LAYOUT_KIND_SHIFT;
