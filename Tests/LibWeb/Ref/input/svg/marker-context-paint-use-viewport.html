@@ -1,0 +1,14 @@
+<!doctype html>
+<link rel="match" href="../../expected/svg/marker-context-paint-use-viewport-ref.html">
+<svg width="120" height="60">
+    <defs>
+        <linearGradient id="gradient" gradientUnits="userSpaceOnUse" x2="80">
+            <stop stop-color="green"/>
+            <stop offset="1" stop-color="blue"/>
+        </linearGradient>
+        <symbol id="symbol" viewBox="0 0 20 10">
+            <rect x="5" width="10" height="10" fill="context-fill"/>
+        </symbol>
+    </defs>
+    <use href="#symbol" x="20" y="10" width="80" height="40" fill="url(#gradient)"/>
+</svg>

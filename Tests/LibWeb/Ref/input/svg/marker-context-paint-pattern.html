@@ -1,0 +1,14 @@
+<!doctype html>
+<link rel="match" href="../../expected/svg/marker-context-paint-pattern-ref.html">
+<svg width="120" height="60">
+    <defs>
+        <pattern id="stripes" width="20" height="20" patternUnits="userSpaceOnUse">
+            <rect width="10" height="20" fill="green"/>
+            <rect x="10" width="10" height="20" fill="blue"/>
+        </pattern>
+        <marker id="marker" markerWidth="30" markerHeight="20" markerUnits="userSpaceOnUse">
+            <rect width="30" height="20" fill="context-fill"/>
+        </marker>
+    </defs>
+    <path d="M10 15h45" fill="url(#stripes)" marker-end="url(#marker)"/>
+</svg>
