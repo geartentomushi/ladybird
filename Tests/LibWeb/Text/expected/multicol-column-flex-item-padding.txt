@@ -12,3 +12,7 @@ end-only
 after-block
 50,0 50x100 | 100,0 50x40
 50,0 50x100 | 100,0 50x40
+deferred-end-only
+0,0 50x100 | 50,0 50x20
+0,0 50x90
+50,0 50x20

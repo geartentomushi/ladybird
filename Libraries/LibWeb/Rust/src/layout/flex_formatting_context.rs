@@ -5000,11 +5000,17 @@ impl<'pass> FlexFormattingContext<'pass> {
             }
             if item_content_end <= fragment_end && item_end > fragment_end {
                 fragmentainer.note_space_shortage(item_end - consumed);
-                fragment_end = if item_content_end > item_fragment_start {
-                    item_content_end
+                if item_content_end > item_fragment_start {
+                    fragment_end = item_content_end;
+                } else if item_fragment_start > consumed {
+                    fragmentainer.outcome_mut().column_flex_fragment_block_size = Some(fragment_end - consumed);
+                    fragment_end = item_fragment_start;
+                    break;
+                } else if incoming.is_none() && next_item == 0 && fragmentainer.has_content_before_root {
+                    return false;
                 } else {
-                    item_end
-                };
+                    fragment_end = item_end;
+                }
             }
             let content_start = item_content_start.max(consumed);
             let size = (item_content_end.min(fragment_end) - content_start).max(zero);
