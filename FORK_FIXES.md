@@ -249,6 +249,11 @@ Status tags:
 - **Why it existed**: `BlockFormattingContext` gated column abspos collection on `self.run.pass.frame.is_physical()`, and `RunFragmentBuilder::adopt_column_abspos_contents` left adopted links without their containing block's first-fragment physical content size, causing reversed-axis frames (`vertical-rl`, `sideways-lr`, `sideways-rl`) to convert child offsets against a zero-sized containing block.
 - **Fix**: Enabled column abspos collection for non-physical writing-mode frames and recorded each column containing block's `first_fragment_cells` so `adopt_column_abspos_contents` stamps the containing block's physical content size on adopted links. Takes `css/css-break/flexbox/` from 101 to 103 passing WPTs (+2, 0 regressions; completes 27/27 of F1 including `multi-line-row-flex-fragmentation-057.html` and `single-line-row-flex-fragmentation-031.html`).
 
+### [PR #193](https://github.com/geartentomushi/ladybird/pull/193) — Preserve auto-margin alignment in fragmented column flexboxes *(Active)*
+- **Issue**: An auto margin that centered an empty item or pushed it to the end could stop a single-line column flexbox from continuing across columns.
+- **Why it existed**: The continuation path required tightly packed items, so it rejected the space created by auto-margin alignment.
+- **Fix**: Account for resolved block-axis auto margins when checking the item stream. Fragment the flexbox and place each item at its aligned offset.
+
 ### [PR #155](https://github.com/geartentomushi/ladybird/pull/155) — Preserve fractional x-height in CSS lengths *(Active)*
 - **Issue**: Shapes sized or positioned in `ex` units could be slightly too small or offset.
 - **Why it existed**: Ladybird rounded the font's x-height to a layout pixel increment before multiplying it by the CSS length, which magnified small rounding errors.

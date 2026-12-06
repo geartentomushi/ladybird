@@ -4937,7 +4937,11 @@ impl<'pass> FlexFormattingContext<'pass> {
             self.treat_used_cross_size_of_item_as_definite(index, container_cross_size_is_auto);
             self.copy_dimensions_from_flex_item_to_box(index, false, inline_size);
             let cells = self.flex_item_details[index].cells;
-            if self.flex_items[index].main_offset != items_block_end
+            let item = &self.flex_items[index];
+            if item.margins.main_before_is_auto {
+                items_block_end += item.margins.main_before;
+            }
+            if item.main_offset != items_block_end
                 || cells.margin_top != zero
                 || cells.margin_bottom != zero
                 || cells.border_box_top(false) != zero
@@ -4946,6 +4950,9 @@ impl<'pass> FlexFormattingContext<'pass> {
                 return false;
             }
             items_block_end += cells.content_block_size;
+            if item.margins.main_after_is_auto {
+                items_block_end += item.margins.main_after;
+            }
         }
         if items_block_end > block_size {
             return false;
