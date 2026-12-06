@@ -270,6 +270,7 @@ impl BlockBreakToken {
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct MulticolBreak {
     pub(super) incoming: Option<Rc<BlockBreakToken>>,
+    pub(super) columns_used_in_row: usize,
     pub(super) flow_root_overflow: Vec<FlowRootOverflow>,
 }
 

@@ -1,0 +1,4 @@
+Outer slices: 334
+Inner columns: 1000
+Last column height: 404
+Total content height: 2402

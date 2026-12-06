@@ -8683,6 +8683,7 @@ impl<'pass> BlockFormattingContext<'pass> {
         let mut rows = Vec::new();
         let mut row_block_offset = CssPixels::default();
         let mut incoming = None;
+        let mut columns_before_slice = 0;
         let mut continuing_flow_root_overflow = Vec::new();
         let outer = self
             .run
@@ -8695,6 +8696,7 @@ impl<'pass> BlockFormattingContext<'pass> {
                     unreachable!("a nested multicol resumes between its columns");
                 };
                 incoming = resume.incoming.clone();
+                columns_before_slice = resume.columns_used_in_row;
                 continuing_flow_root_overflow.clone_from(&resume.flow_root_overflow);
                 token.consumed_block_size
             });
@@ -8746,7 +8748,8 @@ impl<'pass> BlockFormattingContext<'pass> {
                     break;
                 }
                 let origin = column_origin(column_index, row_block_offset);
-                let is_last_allowed_column = column_index + 1 >= fragmentation::MAXIMUM_COLUMN_COUNT;
+                let columns_used_in_row = columns_before_slice + column_index + 1;
+                let is_last_allowed_column = columns_used_in_row >= fragmentation::MAXIMUM_COLUMN_COUNT;
                 let ColumnLayout {
                     outcome,
                     consumed_block_size,
@@ -8803,7 +8806,7 @@ impl<'pass> BlockFormattingContext<'pass> {
                     break;
                 };
                 if outer_capacity.is_some() && !ends_in_outer_column && column_index + 1 >= geometry.count {
-                    next_outer_column = Some(outgoing);
+                    next_outer_column = Some((outgoing, columns_used_in_row));
                     continuing_flow_root_overflow = flow_root_overflow;
                     break;
                 }
@@ -8868,6 +8871,7 @@ impl<'pass> BlockFormattingContext<'pass> {
             let Some(next) = self.sibling_boxes_from(self.next_sibling(spanner)).next() else {
                 break;
             };
+            columns_before_slice = 0;
             incoming = Some(std::rc::Rc::new(fragmentation::BlockBreakToken {
                 node: root,
                 consumed_block_size: CssPixels::default(),
@@ -8882,11 +8886,14 @@ impl<'pass> BlockFormattingContext<'pass> {
             && (next_outer_column.is_some()
                 || outer_capacity.is_some() && definite_block_size.is_some() && !ends_in_outer_column)
         {
+            let (incoming, columns_used_in_row) =
+                next_outer_column.map_or((None, 0), |(token, count)| (Some(token), count));
             outer.outcome_mut().outgoing = Some(std::rc::Rc::new(fragmentation::BlockBreakToken {
                 node: root,
                 consumed_block_size: consumed_in_outer + row_block_offset,
                 resume: fragmentation::BlockResume::InMulticol(std::rc::Rc::new(fragmentation::MulticolBreak {
-                    incoming: next_outer_column,
+                    incoming,
+                    columns_used_in_row,
                     flow_root_overflow: continuing_flow_root_overflow,
                 })),
                 deferred_floats: Vec::new(),

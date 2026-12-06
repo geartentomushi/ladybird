@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<style>
+.outer { width: 80px; height: 2px; columns: 2; column-fill: auto; gap: 0; }
+.inner { width: 30px; columns: 3; column-fill: auto; gap: 0; }
+.payload { height: 2402px; }
+</style>
+<div class="outer"><div class="inner"><div class="payload"></div></div></div>
+<script>
+window.addEventListener("load", () => {
+    const slices = document.querySelector(".inner").getClientRects();
+    const columns = Array.from(document.querySelector(".payload").getClientRects());
+    const height = columns.reduce((sum, column) => sum + column.height, 0);
+    internals.signalTestIsDone(`Outer slices: ${slices.length}
+Inner columns: ${columns.length}
+Last column height: ${columns.at(-1).height}
+Total content height: ${height}
+`);
+});
+</script>
