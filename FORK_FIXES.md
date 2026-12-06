@@ -214,7 +214,7 @@ Status tags:
 ### Paint SVG markers with the referencing shape's fill and stroke *(Active)*
 - **Issue**: Marker contents using `context-fill` or `context-stroke` did not pick up the referencing shape's paint.
 - **Why it existed**: The paint parser rejected both keywords, and marker recording carried no context paint.
-- **Fix**: Resolve the keywords per marker placement or `<use>` instance. Colors use the context element's `currentColor`; gradients and patterns use its coordinate system.
+- **Fix**: Resolve the keywords per marker placement or `<use>` instance. Markers use the referencing shape's resolved colors, while `<use>` instances resolve `currentColor` in the instance tree. Gradients and patterns use the context element's coordinate system.
 
 ### [PR #221](https://github.com/geartentomushi/ladybird/pull/221) — Report SVG text character rotation *(Active)*
 - **Issue**: Scripts could not call `getRotationOfChar()` on SVG text.

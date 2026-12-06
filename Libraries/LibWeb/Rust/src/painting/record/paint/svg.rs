@@ -174,7 +174,7 @@ fn resolve_svg_paint<O: Observer>(
             continue;
         }
         recorder.mark_live_producer();
-        let mut resolved = direct_svg_paint(paint, style.current_color(), parent, context_kind);
+        let mut resolved = direct_svg_paint(paint, current_color, parent, context_kind);
         if let Some(server) = &mut resolved.server
             && let Some(element_to_path) = path_to_element.inverse()
         {
