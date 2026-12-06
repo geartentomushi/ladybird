@@ -36,7 +36,6 @@ impl LayoutScratch {
     /// Releases scratch storage that no later pass reads.
     pub(crate) fn trim(&mut self) {
         self.fragment_builder_scratch.trim();
-        *self.text_box_trim_memo.get_mut().unwrap() = Default::default();
     }
 
     /// Counts what the scratch keeps of one pass for the next.
@@ -237,7 +236,6 @@ impl LayoutScratch {
 
     /// Brings the run memos up to date with what the arena's writes since the last call did to their boxes.
     pub(super) fn apply_memo_invalidations(&mut self, arena: &mut LayoutNodeArena) {
-        self.text_box_trim_memo.get_mut().unwrap().clear();
         let slot_count = arena.slot_capacity();
         self.intrinsic_size_caches.cover_slots(slot_count);
         self.text_memos.cover_text_states(arena.text_state_capacity());
@@ -256,6 +254,7 @@ impl LayoutScratch {
 
     /// Brings the run memos up to date with what the commit into `arena` did to their boxes, and sweeps the run cache.
     pub(crate) fn end_layout_pass(&mut self, arena: &mut LayoutNodeArena) {
+        *self.text_box_trim_memo.get_mut().unwrap() = Default::default();
         (
             self.live_gradient_projections_before_cleanup,
             self.peak_live_gradient_projections,
@@ -599,30 +598,31 @@ mod tests {
     use super::*;
 
     #[test]
-    fn text_box_trim_memo_is_reported_until_idle_cleanup() {
+    fn text_box_trim_memo_is_reported_until_the_pass_ends() {
         use super::super::memory_report::{LayoutMemoryOwner, LayoutMemoryReport};
 
         let mut scratch = LayoutScratch::default();
         let mut arena = LayoutNodeArena::new();
         let node = arena.allocate_for_test().slot;
+        scratch.apply_memo_invalidations(&mut arena);
         scratch
             .text_box_trim_memo
             .get_mut()
             .unwrap()
             .insert((node, true), false);
-        scratch.apply_memo_invalidations(&mut arena);
         let memo = scratch.text_box_trim_memo.get_mut().unwrap();
-        assert!(memo.is_empty());
         let memo_bytes = crate::heap_size::map_bytes(memo);
         assert!(memo_bytes > 0);
 
         let mut before = LayoutMemoryReport::default();
         scratch.report_memory(&mut before);
-        scratch.trim();
+        scratch.end_layout_pass(&mut arena);
         let mut after = LayoutMemoryReport::default();
         scratch.report_memory(&mut after);
 
-        assert_eq!(scratch.text_box_trim_memo.get_mut().unwrap().capacity(), 0);
+        let memo = scratch.text_box_trim_memo.get_mut().unwrap();
+        assert!(memo.is_empty());
+        assert_eq!(memo.capacity(), 0);
         assert_eq!(
             before.bytes(LayoutMemoryOwner::Memos),
             after.bytes(LayoutMemoryOwner::Memos) + memo_bytes
