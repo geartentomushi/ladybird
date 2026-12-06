@@ -436,14 +436,22 @@ fn absolutize_url(payload: &UrlPayload, base_url: &[u8]) -> Absolutized {
 }
 
 /// Resolve typed custom-property URLs before serializing them for substitution into longhands.
-pub(crate) fn absolutize_registered_urls(value: &StyleValueData, base_url: &[u8]) -> Absolutized {
+pub(crate) fn absolutize_registered_urls(
+    value: &StyleValueData,
+    base_url: &[u8],
+    sheet: Option<StyleSheetResourceContext<'_>>,
+) -> Absolutized {
     match value {
         StyleValueData::Url(payload) => absolutize_url(payload, base_url),
+        StyleValueData::Image(payload) => {
+            absolutize_image(payload, base_url, sheet, true).unwrap_or(Absolutized::Unchanged)
+        }
         StyleValueData::ValueList {
             values,
             separator,
             collapsible,
-        } => match absolutize_list_if_changed(values, |value| Some(absolutize_registered_urls(value, base_url))) {
+        } => match absolutize_list_if_changed(values, |value| Some(absolutize_registered_urls(value, base_url, sheet)))
+        {
             Some(Some(values)) => Absolutized::Changed(retain_new(StyleValueData::ValueList {
                 values: RetainedStyleValueDataList::from_retained_values(values),
                 separator: *separator,
@@ -474,24 +482,25 @@ fn retained_null() -> RetainedStyleValueData {
     RetainedStyleValueData::none()
 }
 
-fn absolutize_image(value: &StyleValueData, context: &AbsolutizationContext) -> Option<Absolutized> {
-    let StyleValueData::Image(image_payload) = value else {
-        return None;
-    };
+fn absolutize_image(
+    image_payload: &ImagePayload,
+    document_base_url: &[u8],
+    style_sheet_resource_context: Option<StyleSheetResourceContext<'_>>,
+    typed: bool,
+) -> Option<Absolutized> {
     let ImagePayload {
         url,
         url_type,
         url_modifiers,
         resource_context,
-    } = &**image_payload;
+    } = image_payload;
     // https://drafts.csswg.org/css-values-4/#local-urls
     // When serializing a url() with the local url flag set, it must serialize as just the fragment.
     if url.is_empty() || url.is_fragment() {
         return Some(Absolutized::Unchanged);
     }
 
-    let base_url = context
-        .style_sheet_resource_context
+    let base_url = style_sheet_resource_context
         .map(|resource_context| resource_context.base_url)
         .filter(|base_url| !base_url.is_empty())
         .or_else(|| {
@@ -499,14 +508,14 @@ fn absolutize_image(value: &StyleValueData, context: &AbsolutizationContext) -> 
                 .has_base_url
                 .then(|| resource_context.base_url.ascii_bytes())
         })
-        .unwrap_or(context.document_base_url);
+        .unwrap_or(document_base_url);
     if base_url.is_empty() {
         return Some(Absolutized::Unchanged);
     }
 
     let url_string = url.url_input();
     let should_absolutize_url_for_computed_value =
-        context.style_sheet_resource_context.is_some() || resource_context.should_absolutize_url_for_computed_value;
+        typed || style_sheet_resource_context.is_some() || resource_context.should_absolutize_url_for_computed_value;
     let absolutized_url = if should_absolutize_url_for_computed_value {
         if liburl_rust::basic_parse(url_string, liburl_rust::BasicParseOptions::new()).is_some() {
             url.clone()
@@ -526,8 +535,7 @@ fn absolutize_image(value: &StyleValueData, context: &AbsolutizationContext) -> 
     let base_url = std::str::from_utf8(base_url).ok()?;
     let base_url = crate::css::style_value::RetainedString::from_ascii(base_url.to_owned());
 
-    let (has_parent_style_sheet_origin_clean, parent_style_sheet_origin_clean) = context
-        .style_sheet_resource_context
+    let (has_parent_style_sheet_origin_clean, parent_style_sheet_origin_clean) = style_sheet_resource_context
         .map(|context| (true, context.origin_clean))
         .unwrap_or((
             resource_context.has_parent_style_sheet_origin_clean,
@@ -2442,7 +2450,12 @@ pub(crate) fn absolutize(value: &StyleValueData, context: &AbsolutizationContext
                 .unwrap_or(context.document_base_url);
             Some(absolutize_url(url_payload, base_url))
         }
-        StyleValueData::Image { .. } => absolutize_image(value, context),
+        StyleValueData::Image(payload) => absolutize_image(
+            payload,
+            context.document_base_url,
+            context.style_sheet_resource_context,
+            false,
+        ),
         // https://drafts.csswg.org/css-values-5/#random-caching
         // If the random function's <random-value-sharing> is fixed <number>, the random base value is that number.
         // Otherwise, it is the base value drawn for the function's random caching key.

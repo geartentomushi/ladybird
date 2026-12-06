@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<link rel="stylesheet" href="resources/registered-image-url-substitution.css">
+<script src="../include.js"></script>
+<style>
+    @property --alias {
+        syntax: "<url>";
+        inherits: false;
+        initial-value: url(https://example.test/initial.svg);
+    }
+
+    #target {
+        --alias: var(--image);
+        background-image: var(--alias);
+    }
+</style>
+<div id="target"></div>
+<script>
+    test(() => {
+        const expected = `url("${new URL("resources/image.svg", location.href)}")`;
+        const style = getComputedStyle(target);
+        println(style.getPropertyValue("--alias") === expected);
+        println(style.backgroundImage === expected);
+    });
+</script>

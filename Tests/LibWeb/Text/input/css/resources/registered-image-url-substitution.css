@@ -1,0 +1,9 @@
+@property --image {
+    syntax: "<image>";
+    inherits: false;
+    initial-value: url(https://example.test/initial.svg);
+}
+
+#target {
+    --image: url(image.svg);
+}

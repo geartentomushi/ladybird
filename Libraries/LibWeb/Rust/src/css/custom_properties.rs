@@ -837,7 +837,11 @@ impl CustomPropertyRegistry {
                 .map(|context| context.base_url)
                 .filter(|base_url| !base_url.is_empty())
                 .unwrap_or(document_base_url);
-            let parsed = match crate::css::absolutize::absolutize_registered_urls(parsed.data(), base_url) {
+            let parsed = match crate::css::absolutize::absolutize_registered_urls(
+                parsed.data(),
+                base_url,
+                style_sheet_resource_context,
+            ) {
                 crate::css::absolutize::Absolutized::Changed(value) => value,
                 crate::css::absolutize::Absolutized::Unchanged => parsed,
             };
@@ -2463,9 +2467,10 @@ fn registered_style_query_values_are_equal(
     };
     if let Some(base_url) = query_base_url
         && let crate::css::absolutize::Absolutized::Changed(query) =
-            crate::css::absolutize::absolutize_registered_urls(&query, base_url)
+            crate::css::absolutize::absolutize_registered_urls(&query, base_url, None)
     {
-        return computed == *query.data();
+        return serialize_resolved_style_value_to_utf16(&computed)
+            == serialize_resolved_style_value_to_utf16(query.data());
     }
     let color_resolution_input = resolution_context
         .style_query_color_resolution_input
