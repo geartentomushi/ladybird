@@ -1675,10 +1675,8 @@ impl RetainedState {
         for (winner, classified, _) in resolved {
             if let Some(classified) = classified {
                 let is_default = matches!(classified.value, ResolvedWinnerValue::RollbackDefault(_));
-                if is_default {
-                    if let Some(counterpart) = logical_counterpart(winner.property, flow.0, flow.1) {
-                        reverted_counterparts.push(counterpart);
-                    }
+                if is_default && let Some(counterpart) = logical_counterpart(winner.property, flow.0, flow.1) {
+                    reverted_counterparts.push(counterpart);
                 }
                 let has_cascaded_value = !is_default && !reverted_counterparts.contains(&winner.property);
                 decided.take(winner, classified, defaulting, has_cascaded_value);
