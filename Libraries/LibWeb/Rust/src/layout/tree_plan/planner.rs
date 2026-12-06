@@ -4271,6 +4271,21 @@ fn row_box_shape(arena: &LayoutNodeArena, row: NodeSlotId) -> Option<BoxShape> {
     })
 }
 
+fn ruby_column_parent(element: StyleNodeID, arena: &LayoutNodeArena, engine: &RetainedState) -> bool {
+    let mut parent = arena.flat_tree_parent(element);
+    while let Some(ancestor) = parent {
+        let Some(record) = engine.element_layout_inputs(ancestor).record else {
+            break;
+        };
+        let style = crate::css::computed_value_views::ComputedValuesView::of(record.payloads);
+        if !style.display().is_contents() {
+            return ruby_formatting_context::lays_out_ruby_columns(style);
+        }
+        parent = arena.flat_tree_parent(ancestor);
+    }
+    false
+}
+
 /// Reads what the walk needs of `element` to plan its box. `layout_svg_resource_with_forced_root` and
 /// `layout_svg_pattern` select the construction mode for the root of an SVG resource.
 fn prepare_element(
@@ -4348,12 +4363,7 @@ fn prepare_element(
             Some(NodeKind::InlineNode)
                 if kind_display.is_internal_ruby()
                     && kind_display.internal == crate::css::css_enums::display_internal::RUBY_TEXT_CONTAINER
-                    && arena.flat_tree_parent(element).is_some_and(|parent| {
-                        engine.element_layout_inputs(parent).record.is_some_and(|record| {
-                            let style = crate::css::computed_value_views::ComputedValuesView::of(record.payloads);
-                            ruby_formatting_context::lays_out_ruby_columns(style)
-                        })
-                    }) =>
+                    && ruby_column_parent(element, arena, engine) =>
             {
                 Some(NodeKind::BlockContainer)
             }

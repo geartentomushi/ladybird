@@ -1,0 +1,2 @@
+A boxless wrapper preserves pairing: true
+An appended reading through a boxless wrapper pairs: true
