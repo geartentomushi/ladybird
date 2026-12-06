@@ -1062,14 +1062,14 @@ void DisplayListPlayerSkia::play_command(PaintTextShadow const& command)
         auto emphasis_translation = command.emphasis_translation + anchor.offset;
         auto glyph_bounds = blob ? glyph_run_bounds_including_antialiasing(*blob, glyph_rect, glyph_translation, command.orientation) : SkRect::MakeEmpty();
         if (emphasis_blob)
-            glyph_bounds.join(glyph_run_bounds_including_antialiasing(*emphasis_blob, {}, emphasis_translation, Gfx::GlyphRunOrientation::Horizontal));
+            glyph_bounds.join(glyph_run_bounds_including_antialiasing(*emphasis_blob, glyph_rect, emphasis_translation, command.emphasis_orientation));
         canvas.saveLayer(SkCanvas::SaveLayerRec(&glyph_bounds, &shadow_paint, nullptr, 0));
         SkPaint glyph_paint;
         glyph_paint.setColor(to_skia_color(anchor.color.with_alpha(255)));
         if (blob)
             draw_glyph_run(canvas, *blob, glyph_rect, glyph_translation, command.orientation, glyph_paint);
         if (emphasis_blob)
-            draw_glyph_run(canvas, *emphasis_blob, {}, emphasis_translation, Gfx::GlyphRunOrientation::Horizontal, glyph_paint);
+            draw_glyph_run(canvas, *emphasis_blob, glyph_rect, emphasis_translation, command.emphasis_orientation, glyph_paint);
         canvas.restore();
 
         group_start = group_end;

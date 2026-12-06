@@ -1017,6 +1017,7 @@ pub struct PaintTextShadow {
     pub scale: f32,
     pub orientation: GlyphRunOrientation,
     pub font_smoothing: u8,
+    pub emphasis_orientation: GlyphRunOrientation,
 }
 display_list_record_fields!(PaintTextShadow {
     font_id,
@@ -1030,7 +1031,8 @@ display_list_record_fields!(PaintTextShadow {
     translation,
     scale = 1.0,
     orientation,
-    font_smoothing
+    font_smoothing,
+    emphasis_orientation
 });
 
 impl DisplayListCommand for PaintTextShadow {
