@@ -4942,22 +4942,20 @@ impl<'pass> FlexFormattingContext<'pass> {
             self.copy_dimensions_from_flex_item_to_box(index, false, inline_size);
             let cells = self.flex_item_details[index].cells;
             let item = &self.flex_items[index];
-            if item.margins.main_before_is_auto {
-                items_block_end += item.margins.main_before;
-            }
-            if item.main_offset - cells.padding_top != items_block_end
-                || cells.margin_top != zero
-                || cells.margin_bottom != zero
+            let style = self.flex_item_details[index].inputs.style;
+            if item.main_offset - cells.padding_top != items_block_end + item.margins.main_before
+                || cells.margin_top < zero
+                || cells.margin_bottom < zero
+                || (cells.margin_top != zero && style.margin_top().contains_percentage())
+                || (cells.margin_bottom != zero && style.margin_bottom().contains_percentage())
                 || cells.border_top != zero
                 || cells.border_bottom != zero
             {
                 return false;
             }
-            items_block_end = item.main_offset + cells.content_block_size + cells.padding_bottom;
+            items_block_end =
+                item.main_offset + cells.content_block_size + cells.padding_bottom + item.margins.main_after;
             tallest_padding = tallest_padding.max(cells.padding_top).max(cells.padding_bottom);
-            if item.margins.main_after_is_auto {
-                items_block_end += item.margins.main_after;
-            }
         }
         if items_block_end > block_size {
             return false;
@@ -5035,6 +5033,8 @@ impl<'pass> FlexFormattingContext<'pass> {
             let continues_from_previous = consumed > item_start;
             let continues = fragment_end < item_end;
             placed_item.geometry.cells.set_content_block_size(size);
+            placed_item.geometry.cells.margin_top = cells.margin_top.min((item_start - consumed).max(zero));
+            placed_item.geometry.cells.margin_bottom = cells.margin_bottom.min((fragment_end - item_end).max(zero));
             if continues_from_previous {
                 placed_item.geometry.cells.padding_top = zero;
             }
