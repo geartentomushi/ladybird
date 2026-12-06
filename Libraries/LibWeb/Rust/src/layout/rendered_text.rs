@@ -6,10 +6,9 @@
 
 use super::LayoutNodeArena;
 use super::node_data::NodeSlotId;
-use super::text_chunker::GraphemeSegmenter;
 use super::text_transform::{TextRenderingOptions, may_require_bidi_processing, render_text};
 use crate::css::css_enums::text_transform;
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
 /// Selects the beginning or end of a transformed span for offsets inside it.
 #[derive(Clone, Copy)]
@@ -41,7 +40,6 @@ pub(crate) struct RenderedText {
     dom_start_offset: usize,
     dom_length_in_code_units: usize,
     edits: Vec<RenderedTextEdit>,
-    grapheme_boundaries: OnceLock<Option<Box<[usize]>>>,
     /// The DOM text as it was written, kept only under an SVG box: SVG text shapes the element's
     /// raw character data, not the white-space-collapsed rendering every other box uses. Text on a
     /// path also reads text whose parent is not a text box, such as an <a> inside a <textPath>.
@@ -428,27 +426,6 @@ impl TextMemos {
 }
 
 impl RenderedText {
-    pub(crate) fn next_grapheme_boundary(&self, index: usize, inclusive: bool) -> Option<usize> {
-        let boundaries = self.grapheme_boundaries.get_or_init(|| {
-            let segmenter = GraphemeSegmenter::new(&self.text);
-            if matches!(segmenter, GraphemeSegmenter::SingleCodeUnits { .. }) {
-                return None;
-            }
-            let mut boundaries = vec![0];
-            while let Some(next) = segmenter.next_boundary(*boundaries.last().unwrap(), false) {
-                boundaries.push(next);
-            }
-            Some(boundaries.into_boxed_slice())
-        });
-        if let Some(boundaries) = boundaries {
-            let first = boundaries.partition_point(|&boundary| boundary < index || (!inclusive && boundary == index));
-            boundaries.get(first).copied()
-        } else {
-            let next = index + usize::from(!inclusive);
-            (next <= self.text.len()).then_some(next)
-        }
-    }
-
     /// The bytes the text holds on the heap.
     pub(crate) fn heap_bytes(&self) -> usize {
         crate::heap_size::vec_bytes(&self.text)
@@ -684,7 +661,6 @@ fn sync_text_content(arena: &mut LayoutNodeArena, id: NodeSlotId) {
                 dom_start_offset: source_range.start,
                 dom_length_in_code_units: source_range.length,
                 edits: rendered.edits,
-                grapheme_boundaries: OnceLock::new(),
             }),
             rendering_key: Some(key),
         };
@@ -712,16 +688,6 @@ mod tests {
             rendered_start_offset: rendered_start,
             rendered_length_in_code_units: rendered_length,
         }
-    }
-
-    #[test]
-    fn cached_grapheme_boundaries_preserve_context_at_span_edges() {
-        let content = content("a\u{301}b🇦🇧🇨🇩", 0, 11, Vec::new());
-        assert_eq!(content.next_grapheme_boundary(1, true), Some(2));
-        assert_eq!(content.next_grapheme_boundary(4, true), Some(7));
-        assert_eq!(content.next_grapheme_boundary(7, true), Some(7));
-        assert_eq!(content.next_grapheme_boundary(7, false), Some(11));
-        assert_eq!(content.next_grapheme_boundary(11, false), None);
     }
 
     #[test]

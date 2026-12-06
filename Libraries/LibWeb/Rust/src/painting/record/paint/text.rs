@@ -12,6 +12,7 @@ use crate::css::css_pixels::{CssPixelRect, CssPixels};
 use crate::css::property_metadata::property_id;
 use crate::css::svg_paint::svg_paint_color;
 use crate::layout::node_data::{NodeFlag, NodeSlotId};
+use crate::layout::text_chunker::GraphemeSegmenter;
 use crate::layout::text_emphasis;
 use crate::painting::display_list::builder::PendingInlineClip;
 use crate::painting::display_list::commands::{DisplayListGlyph, FontResourceId, PaintOuterBoxShadow, TextShadowLayer};
@@ -1453,6 +1454,39 @@ pub(crate) fn text_emphasis_ink(
     ))
 }
 
+pub(crate) enum EmphasisGraphemeBoundaries {
+    SingleCodeUnits(usize),
+    Segmented(Box<[usize]>),
+}
+
+impl EmphasisGraphemeBoundaries {
+    fn new(text: &[u16]) -> Self {
+        let segmenter = GraphemeSegmenter::new(text);
+        if matches!(segmenter, GraphemeSegmenter::SingleCodeUnits { .. }) {
+            return Self::SingleCodeUnits(text.len());
+        }
+        let mut boundaries = vec![0];
+        while let Some(next) = segmenter.next_boundary(*boundaries.last().unwrap(), false) {
+            boundaries.push(next);
+        }
+        Self::Segmented(boundaries.into_boxed_slice())
+    }
+
+    fn next_grapheme_boundary(&self, index: usize, inclusive: bool) -> Option<usize> {
+        match self {
+            Self::SingleCodeUnits(length) => {
+                let next = index + usize::from(!inclusive);
+                (next <= *length).then_some(next)
+            }
+            Self::Segmented(boundaries) => {
+                let first =
+                    boundaries.partition_point(|&boundary| boundary < index || (!inclusive && boundary == index));
+                boundaries.get(first).copied()
+            }
+        }
+    }
+}
+
 fn paint_text_emphasis<O: Observer>(
     recorder: &mut PaintRecorder<'_, O>,
     fragment: &FragmentRecord,
@@ -1481,15 +1515,19 @@ fn paint_text_emphasis<O: Observer>(
     let bounds = libgfx_rust::text_layout::glyph_run_bounding_box(&font, shape.glyphs(), scale as f32);
     let mark_baseline = rect.y + fragment.baseline + mark.baseline_offset(style, &run.font, &font);
     let font_id = FontResourceId(recorder.register_font(&font));
+    let boundaries = recorder
+        .emphasis_grapheme_boundaries
+        .entry(fragment.layout_node)
+        .or_insert_with(|| EmphasisGraphemeBoundaries::new(&rendered.text));
     let end = fragment.start + span.end_code_unit;
     run.with_cluster_geometry(|geometry| {
         let mut start = fragment.start + span.start_code_unit;
-        let Some(boundary) = rendered.next_grapheme_boundary(start, true) else {
+        let Some(boundary) = boundaries.next_grapheme_boundary(start, true) else {
             return;
         };
         start = boundary;
         while start < end {
-            let Some(next) = rendered.next_grapheme_boundary(start, false) else {
+            let Some(next) = boundaries.next_grapheme_boundary(start, false) else {
                 break;
             };
             if next <= fragment.start + fragment.length_in_code_units
@@ -1612,6 +1650,17 @@ pub(crate) fn paint_cursor<O: Observer>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cached_grapheme_boundaries_preserve_context_at_span_edges() {
+        let text: Vec<u16> = "a\u{301}b🇦🇧🇨🇩".encode_utf16().collect();
+        let content = EmphasisGraphemeBoundaries::new(&text);
+        assert_eq!(content.next_grapheme_boundary(1, true), Some(2));
+        assert_eq!(content.next_grapheme_boundary(4, true), Some(7));
+        assert_eq!(content.next_grapheme_boundary(7, true), Some(7));
+        assert_eq!(content.next_grapheme_boundary(7, false), Some(11));
+        assert_eq!(content.next_grapheme_boundary(11, false), None);
+    }
 
     #[test]
     fn vertical_glyph_bounds_follow_the_players_rotation() {

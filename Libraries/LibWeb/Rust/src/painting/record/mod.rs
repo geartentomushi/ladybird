@@ -134,6 +134,7 @@ pub struct PaintRecorder<'a, O: Observer> {
     pub(crate) inputs: &'a RecordingInputs,
     pub(crate) recorder: DisplayListRecorder,
     pub(crate) converter: DevicePixelConverter,
+    pub(crate) emphasis_grapheme_boundaries: FastMap<NodeSlotId, paint::text::EmphasisGraphemeBoundaries>,
     pub(crate) svg_resource_walk: Option<SvgResourceWalk>,
     svg_mask_recording_costs: FastMap<NodeSlotId, usize>,
     record_first_local_masks_only: bool,
