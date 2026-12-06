@@ -787,6 +787,11 @@ Status tags:
 - **Why it existed**: Column continuation delayed laying out the positioned box that contained the anchor until after the other box looked it up.
 - **Fix**: Lay out anchor providers before lookups that happen inside the column, while still allowing continuations when lookups happen after column layout.
 
+### [PR #228](https://github.com/geartentomushi/ladybird/pull/228) — Expose visual SVG character geometry for bidirectional text *(Active)*
+- **Issue**: SVG text query APIs (`getExtentOfChar`, `getStartPositionOfChar`, `getEndPositionOfChar`) returned left-to-right logical coordinates instead of visual positions for Hebrew, Arabic, and mixed-direction text, and `direction="rtl"` anchored `text-anchor` on the wrong edge.
+- **Why it existed**: SVG text layout shaped every run left-to-right with `TextType::Common` without running the Unicode Bidirectional Algorithm, walked shaped glyphs assuming code-unit order, and returned `(x, y)` / `(x + width, y)` for start and end positions regardless of character direction.
+- **Fix**: Resolved bidi levels and visual run order per SVG text chunk using ICU, shaped each directional run with explicit `Ltr`/`Rtl` direction, populated logical-index character cells with visual positions and `is_rtl` flags, flipped `text-anchor` for RTL direction, and swapped start/end edges for RTL characters in `SVGTextContentElement`.
+
 ---
 
 ## CSSOM & Style Performance

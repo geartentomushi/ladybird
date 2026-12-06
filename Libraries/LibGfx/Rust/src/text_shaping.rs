@@ -312,7 +312,7 @@ fn code_points(text: &[u16]) -> impl Iterator<Item = u32> + '_ {
 
 // Whether letter-spacing goes after the last glyph of the cluster starting at cluster_start: Every cluster takes it but
 // one that starts with a character of a cursive script.
-fn cluster_takes_letter_spacing(text: &[u16], cluster_start: u32) -> bool {
+pub fn cluster_takes_letter_spacing(text: &[u16], cluster_start: u32) -> bool {
     // https://drafts.csswg.org/css-text-3/#cursive-tracking
     // Otherwise, if the UA cannot expand text from a cursive script without breaking its cursive connections, it must
     // not apply spacing between any pair of that script's typographic letter units at all (effectively treating each
