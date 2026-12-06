@@ -211,6 +211,11 @@ Status tags:
 - **Why it existed**: The default stylesheet was missing the HTML rendering rule for those forms.
 - **Fix**: Apply the [HTML tables rule](https://html.spec.whatwg.org/multipage/rendering.html#tables-2) only in HTML documents, so the listed direct children are hidden even if the page declares an important display value. XHTML documents keep their previous behavior.
 
+### [PR #245](https://github.com/geartentomushi/ladybird/pull/245) — Honor the legacy table `rules` attribute *(Active)*
+- **Issue**: Tables with `rules` did not draw the requested lines between rows, columns, cells, or groups.
+- **Why it existed**: The attribute set border colors but did not select collapsed borders or give lines to the correct table parts.
+- **Fix**: Apply the HTML presentational hints to the table and its matching rows, cells, and groups, while preserving explicit page styles and the outer border from the `border` attribute.
+
 ### Render CSS text-overflow strings *(Active; PR pending)*
 - **Issue**: Clipped text showed no author-supplied overflow marker.
 - **Why it existed**: Inline layout only drew the built-in ellipsis.

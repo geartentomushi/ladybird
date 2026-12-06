@@ -1,0 +1,8 @@
+0px 0px 0px 0px
+0px none
+1px 1px 1px 1px
+1px inset
+1px 1px 1px 1px
+1px inset
+10px 10px 10px 10px
+1px inset
