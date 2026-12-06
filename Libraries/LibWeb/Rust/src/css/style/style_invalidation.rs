@@ -692,7 +692,8 @@ fn property_invalidation_impl(
             result.ensure_visual_context(VISUAL_CONTEXT_UPDATE_VALUES);
         }
         result.ensure_level(INVALIDATION_REPAINT);
-    } else if property_metadata::property_affects_layout(property)
+    } else if property == property_id::TEXT_OVERFLOW
+        || property_metadata::property_affects_layout(property)
         || (property == property_id::COLOR && new.is_floating() && shape_gradient_uses_current_color(new))
         || (matches!(
             property,

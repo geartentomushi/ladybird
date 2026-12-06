@@ -38,6 +38,21 @@ pub(super) fn resolved_level(level: u8) -> u8 {
     level & LEVEL_MASK
 }
 
+pub(super) fn resolve_isolated_line(text: &[u16], base_direction: u8) -> (Vec<u8>, Vec<i32>) {
+    let mut levels = vec![0; text.len()];
+    let mut indices = vec![0; text.len()];
+    if !text.is_empty() {
+        let length = i32::try_from(text.len()).expect("a bidi line fits in 32 bits");
+        let base_level = u8::from(base_direction == direction::RTL);
+        // SAFETY: The buffers contain length elements and both calls use them synchronously.
+        unsafe {
+            unicode_bidi_resolve_paragraph(text.as_ptr(), length, base_level, false, levels.as_mut_ptr());
+            unicode_bidi_reorder_line(levels.as_ptr(), length, base_level, indices.as_mut_ptr());
+        }
+    }
+    (levels, indices)
+}
+
 pub(super) fn preserves_newlines(collapse: u8) -> bool {
     matches!(
         collapse,

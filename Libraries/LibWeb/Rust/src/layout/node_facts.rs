@@ -707,7 +707,7 @@ pub(crate) fn node_applies_text_overflow_ellipsis(style: Option<ComputedValuesVi
             style.text_overflow(),
             crate::css::style_value::StyleValueData::Keyword {
                 keyword: keyword::ELLIPSIS
-            }
+            } | crate::css::style_value::StyleValueData::String { .. }
         ) && inline_overflow != overflow::VISIBLE
     })
 }
