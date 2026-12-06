@@ -229,9 +229,11 @@ pub(crate) fn measure_column_containing_block(
     input: LayoutInput,
 ) -> used_values::RootInputCells {
     let root_cells = used_values::cells_before_sizing(&run.pass, node, input.containing_block_constraints);
+    let formatting_context_type =
+        formatting_context_type_created_by_box(NodeFacts::new(&run.pass, node)).unwrap_or(FormattingContextType::Block);
     let request = RunRequest {
         node,
-        key: fc_run_cache::LayoutRequest::new(&run.pass, FormattingContextType::Block, input, root_cells),
+        key: fc_run_cache::LayoutRequest::new(&run.pass, formatting_context_type, input, root_cells),
         root_containing_block: run.pass.in_flow_containing_block(node),
         caller: RunCaller::ResultQuery,
         mode: RunMode::Measure,
@@ -282,6 +284,20 @@ pub(super) fn layout_fragmented_child(
         root_line_data,
         root_payload,
     } = parts.expect("a fragmented child hands back its fragmentainer parts");
+    if let Some(child_abspos) = fragmentainer.column_abspos.as_ref() {
+        let mut child_abspos = std::mem::take(&mut *child_abspos.borrow_mut());
+        if outcome.needs_early_break_before.is_none()
+            && let Some(parent_abspos) = run
+                .fragmentainer
+                .and_then(|parent| parent.space().column_abspos.as_ref())
+        {
+            let mut parent_abspos = parent_abspos.borrow_mut();
+            parent_abspos
+                .containing_blocks
+                .append(&mut child_abspos.containing_blocks);
+            parent_abspos.entries.append(&mut child_abspos.entries);
+        }
+    }
     layout.fragment = contents.map(|contents| {
         contents.into_run_root_fragment(
             &run.pass,
@@ -644,6 +660,7 @@ pub(crate) fn place_child(
             .containing_blocks
             .push(fragmentation::ColumnAbsposContainingBlock {
                 node,
+                coordinate_space_box: node,
                 cells: geometry.cells,
                 input,
                 offset: FfiCssPixelPoint::default(),
