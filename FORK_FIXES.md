@@ -179,6 +179,11 @@ Status tags:
 - **Why it existed**: SVG text layout did not publish rotation with the character cells used by the DOM text APIs.
 - **Fix**: Return each character's rotation in degrees, accounting for writing mode, text orientation, the `rotate` list, and the direction of a text path.
 
+### [PR #224](https://github.com/geartentomushi/ladybird/pull/224) — Hide forms that are direct children of table structure *(Active)*
+- **Issue**: Forms directly inside a table, table section, or row rendered as blocks.
+- **Why it existed**: The default stylesheet was missing the HTML rendering rule for those forms.
+- **Fix**: Apply the [HTML tables rule](https://html.spec.whatwg.org/multipage/rendering.html#tables-2) only in HTML documents, so the listed direct children are hidden even if the page declares an important display value. XHTML documents keep their previous behavior.
+
 ### [PR #209](https://github.com/geartentomushi/ladybird/pull/209) — Size animated nested SVG viewports from XML attributes *(Active)*
 - **Issue**: A nested SVG could grow to the outer SVG's width when CSS animated its width to `inherit`.
 - **Why it existed**: Nested viewports used the same computed CSS sizing properties as outer SVG boxes, so CSS could override the XML dimensions.

@@ -876,6 +876,7 @@ set(GENERATED_SOURCES
     CSS/DescriptorID.cpp
     CSS/Enums.cpp
     CSS/GeneratedCSSNumericFactoryMethods.idl
+    CSS/HTMLDocumentStyleSheetSource.cpp
     CSS/Keyword.cpp
     CSS/MediaFeatureID.h
     CSS/PropertyID.cpp

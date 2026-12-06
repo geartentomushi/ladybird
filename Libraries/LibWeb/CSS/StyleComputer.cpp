@@ -386,12 +386,15 @@ static constexpr Utf16View utf16_view(char16_t const (&string)[length])
 Optional<Utf16String> StyleComputer::user_agent_style_sheet_source(Utf16View name)
 {
     extern String const& default_stylesheet_source;
+    extern String const& html_document_stylesheet_source;
     extern String const& quirks_mode_stylesheet_source;
     extern String const& mathml_stylesheet_source;
     extern String const& svg_stylesheet_source;
 
     if (name == utf16_view(u"CSS/Default.css"))
         return Utf16String::from_utf8(default_stylesheet_source);
+    if (name == utf16_view(u"CSS/HTMLDocument.css"))
+        return Utf16String::from_utf8(html_document_stylesheet_source);
     if (name == utf16_view(u"CSS/QuirksMode.css"))
         return Utf16String::from_utf8(quirks_mode_stylesheet_source);
     if (name == utf16_view(u"MathML/Default.css"))

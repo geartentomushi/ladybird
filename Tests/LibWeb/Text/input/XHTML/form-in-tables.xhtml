@@ -1,0 +1,17 @@
+<html xmlns="http://www.w3.org/1999/xhtml">
+<body>
+<table>
+    <form></form>
+    <thead><form></form></thead>
+    <tbody><form></form><tr><form></form></tr></tbody>
+    <tfoot><form></form></tfoot>
+</table>
+<script src="../include.js"></script>
+<script>
+    test(() => {
+        for (const form of document.querySelectorAll("form"))
+            println(`${form.parentElement.localName} > form: ${getComputedStyle(form).display}`);
+    });
+</script>
+</body>
+</html>

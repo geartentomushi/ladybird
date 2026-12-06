@@ -3001,7 +3001,7 @@ Vector<Web::CSS::StyleSheetIdentifier> PageClient::list_style_sheets() const
         });
     }
 
-    Web::CSS::StyleScope::for_each_user_agent_stylesheet(document && document->in_quirks_mode(), true, [&](auto&, auto const& identifier) {
+    Web::CSS::StyleScope::for_each_user_agent_stylesheet(document.ptr(), Web::CSS::StyleScope::UserAgentStyleSheetSelection::IncludeInactiveElementSheets, [&](auto&, auto const& identifier) {
         results.append(identifier);
     });
 

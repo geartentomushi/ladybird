@@ -1,0 +1,5 @@
+table > form: block
+thead > form: block
+tbody > form: block
+tr > form: block
+tfoot > form: block

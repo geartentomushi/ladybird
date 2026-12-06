@@ -2788,6 +2788,7 @@ static StyleComputer::NonAuthorStyleSheetsKey non_author_style_sheets_key(DOM::D
         .in_quirks_mode = document.in_quirks_mode(),
         .needs_mathml_and_svg_user_agent_style_sheets = document.needs_mathml_and_svg_user_agent_style_sheets(),
         .is_html_document = document.document_type() == DOM::Document::Type::HTML,
+        .has_form_or_fieldset_element = document.has_form_or_fieldset_element(),
         .user_style_sheet = style_scope.m_user_style_sheet.ptr(),
     };
 }

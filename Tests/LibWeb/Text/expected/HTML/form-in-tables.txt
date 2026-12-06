@@ -1,0 +1,8 @@
+table before inserting a form: table
+table > form: none
+thead > form: none
+tbody > form: none
+tr > form: none
+tfoot > form: none
+form in a cell: block
+form outside the table: block
