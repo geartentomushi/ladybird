@@ -861,9 +861,10 @@ void Request::handle_fetch_complete(int result_code)
 
     // https://fetch.spec.whatwg.org/#concept-http-network-fetch
     // 11. If bytes is failure, then terminate fetchParams’s controller.
-    // NB: A decoding failure is a body error after the response headers arrived. Expose that response even if libcurl
-    //     could not produce a single decoded byte, after storing its cookies and HSTS policy.
-    if (result_code == CURLE_BAD_CONTENT_ENCODING) {
+    // NB: libcurl also reports malformed chunked bodies as receive errors. Once the final headers are complete,
+    //     a receive error belongs to the body even if libcurl could not produce a single decoded byte.
+    if (result_code == CURLE_BAD_CONTENT_ENCODING
+        || (result_code == CURLE_RECV_ERROR && m_received_complete_response_headers && acquire_status_code() >= 200)) {
         if (defer_until_response_cookies_and_hsts_policy_are_stored([this, result_code] { handle_fetch_complete(result_code); }))
             return;
         transfer_headers_to_client_if_needed();
@@ -884,6 +885,7 @@ void Request::handle_fetch_complete(int result_code)
 void Request::reset_for_retry()
 {
     m_response_headers->clear();
+    m_received_complete_response_headers = false;
     m_reason_phrase.clear();
     m_status_code.clear();
     m_response_storage_state = ResponseStorageState::NotStarted;
@@ -2046,6 +2048,7 @@ size_t Request::on_header_received(void* buffer, size_t size, size_t nmemb, void
     // libcurl reports interim responses too; retain only the final header block.
     if (header_line.starts_with("HTTP/"sv)) {
         request.m_response_headers->clear();
+        request.m_received_complete_response_headers = false;
         request.m_received_response_header_names.clear();
         request.m_reason_phrase.clear();
 
@@ -2064,6 +2067,11 @@ size_t Request::on_header_received(void* buffer, size_t size, size_t nmemb, void
             }
         }
 
+        return total_size;
+    }
+
+    if (header_line.is_one_of("\r\n"sv, "\n"sv)) {
+        request.m_received_complete_response_headers = true;
         return total_size;
     }
 

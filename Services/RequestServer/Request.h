@@ -382,6 +382,7 @@ private:
     NonnullRefPtr<HTTP::HeaderList> m_response_headers;
     // Cache the first spelling of each header name to avoid repeated HeaderList searches.
     HashTable<ByteString, CaseInsensitiveASCIIStringTraits> m_received_response_header_names;
+    bool m_received_complete_response_headers { false };
     bool m_sent_response_headers_to_client { false };
 
     AllocatingMemoryStream m_response_buffer;

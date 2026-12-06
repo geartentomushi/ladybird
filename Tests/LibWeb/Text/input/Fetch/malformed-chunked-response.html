@@ -1,0 +1,28 @@
+<!doctype html>
+<script src="../include.js"></script>
+<script>
+    promiseTest(async () => {
+        const url = await httpTestServer().createEcho("GET", "/malformed-chunked-response", {
+            status: 200,
+            headers: {
+                "Access-Control-Allow-Origin": "*",
+                "Content-Type": "text/plain",
+                "Transfer-Encoding": "chunked",
+                "Cache-Control": "no-store",
+            },
+            body: "not a chunk size\r\n",
+        });
+        try {
+            const response = await fetch(url);
+            println(`Response status: ${response.status}`);
+            try {
+                await response.text();
+                println("Body unexpectedly resolved");
+            } catch (error) {
+                println(`Body rejected: ${error.name}`);
+            }
+        } catch (error) {
+            println(`Fetch rejected: ${error.name}`);
+        }
+    });
+</script>
