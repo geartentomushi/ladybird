@@ -1,0 +1,103 @@
+<!doctype html>
+<script src="../include.js"></script>
+<style>
+    html { font-size: 10px; }
+    svg { zoom: 2; }
+    rect { stroke-width: 6px; margin-top: 6px; padding-left: 6px; }
+    #transition { transition: stroke-width 1s linear, margin-top 1s linear, padding-left 1s linear; }
+    #implicit { animation: implicit 1s linear both paused; }
+    @keyframes implicit {
+        to { stroke-width: 10px; margin-top: 10px; padding-left: 10px; }
+    }
+    #rem-stroke { animation: rem-stroke 1s linear both paused; }
+    @keyframes rem-stroke {
+        from { stroke-width: .6rem; }
+        to { stroke-width: 1rem; }
+    }
+    #rem-implicit, #rem-transition { stroke-width: .6rem; }
+    #rem-implicit { animation: rem-implicit 1s linear both paused; }
+    #rem-transition { transition: stroke-width 1s linear; }
+    @keyframes rem-implicit {
+        to { stroke-width: 1rem; }
+    }
+    #outer { zoom: 1; animation: outer-box 1s linear both paused; }
+    @keyframes outer-box {
+        from { margin-top: 6px; padding-left: 12px; }
+        to { margin-top: 10px; padding-left: 20px; }
+    }
+</style>
+<svg>
+    <rect id="transition" width="10" height="10"></rect>
+    <rect id="implicit" width="10" height="10"></rect>
+</svg>
+<svg style="zoom: 1">
+    <rect id="rem-stroke" width="10" height="10"></rect>
+    <rect id="rem-implicit" width="10" height="10"></rect>
+    <rect id="rem-transition" width="10" height="10"></rect>
+</svg>
+<svg id="outer" width="100" height="100"></svg>
+<script>
+    test(() => {
+        const properties = ["stroke-width", "margin-top", "padding-left"];
+        const transition = document.getElementById("transition");
+        getComputedStyle(transition).strokeWidth;
+        transition.style.strokeWidth = transition.style.marginTop = transition.style.paddingLeft = "10px";
+        getComputedStyle(transition).strokeWidth;
+
+        for (const target of [transition, document.getElementById("implicit")]) {
+            const animations = target.getAnimations();
+            println(`${target.id} animations: ${animations.length}`);
+            for (const animation of animations)
+                animation.pause();
+            for (const time of [0, 500, 999, 1000]) {
+                for (const animation of animations)
+                    animation.currentTime = time;
+                const resolved = getComputedStyle(target);
+                const typed = target.computedStyleMap();
+                println(`${time}ms: ${properties.map(name => resolved.getPropertyValue(name)).join(", ")} / ${properties.map(name => typed.get(name)).join(", ")}`);
+            }
+            const strokeAnimation = animations.find(animation => !animation.transitionProperty || animation.transitionProperty === "stroke-width");
+            println(`stroke-width keyframes: ${strokeAnimation.effect.getKeyframes().map(frame => frame.strokeWidth).join(", ")}`);
+        }
+
+        document.documentElement.style.zoom = 2;
+        const target = document.getElementById("rem-stroke");
+        const animation = target.getAnimations()[0];
+        const samples = [0, 500, 1000].map(time => {
+            animation.currentTime = time;
+            return getComputedStyle(target).strokeWidth;
+        });
+        println(`rem stroke-width samples: ${samples.join(", ")}`);
+        println(`rem stroke-width keyframes: ${animation.effect.getKeyframes().map(frame => frame.strokeWidth).join(", ")}`);
+        animation.currentTime = 500;
+        animation.commitStyles();
+        println(`rem stroke-width committed: ${target.style.strokeWidth}`);
+
+        const remTransition = document.getElementById("rem-transition");
+        println(`rem stroke-width before transition: ${getComputedStyle(remTransition).strokeWidth}`);
+        remTransition.style.strokeWidth = "1rem";
+        getComputedStyle(remTransition).strokeWidth;
+        for (const target of [document.getElementById("rem-implicit"), remTransition]) {
+            const animation = target.getAnimations()[0];
+            animation.pause();
+            const samples = [0, 500, 1000].map(time => {
+                animation.currentTime = time;
+                return getComputedStyle(target).strokeWidth;
+            });
+            println(`${target.id} samples: ${samples.join(", ")}`);
+            println(`${target.id} keyframes: ${animation.effect.getKeyframes().map(frame => frame.strokeWidth).join(", ")}`);
+        }
+
+        const outer = document.getElementById("outer");
+        const boxAnimation = outer.getAnimations()[0];
+        for (const time of [0, 500, 1000]) {
+            boxAnimation.currentTime = time;
+            const style = getComputedStyle(outer);
+            println(`outer SVG at ${time}ms: ${style.marginTop}, ${style.paddingLeft}`);
+        }
+        println(`outer SVG keyframes: ${boxAnimation.effect.getKeyframes().map(frame => `${frame.marginTop}, ${frame.paddingLeft}`).join(" / ")}`);
+        boxAnimation.currentTime = 500;
+        boxAnimation.commitStyles();
+        println(`outer SVG committed: ${outer.style.marginTop}, ${outer.style.paddingLeft}`);
+    });
+</script>

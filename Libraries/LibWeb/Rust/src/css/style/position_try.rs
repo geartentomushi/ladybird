@@ -1023,10 +1023,7 @@ impl RetainedState {
         };
 
         const LONGHAND_WORD_COUNT: usize = crate::css::property_metadata::NUMBER_OF_LONGHAND_PROPERTIES.div_ceil(64);
-        let root_font_is_unzoomed = inputs.root_effective_zoom != 1.0
-            && environment.box_type_input.is_svg_element
-            && !environment.box_type_input.has_svg_css_box
-            && inputs.has_svg_document_element;
+        let root_font_is_unzoomed = inputs.has_svg_document_element;
         let mut store = crate::css::cascaded_properties::CascadedPropertyStore::new();
         for property in FIRST_LONGHAND_PROPERTY_ID..=LAST_LONGHAND_PROPERTY_ID {
             if !is_required_driver_input(property) {
@@ -1079,6 +1076,7 @@ impl RetainedState {
                         &mut effective_color_scheme,
                         false,
                         false,
+                        None,
                     );
                 }
                 declared

@@ -873,6 +873,7 @@ fn svg_axis_case(svg: bool, vertical: bool) -> [f64; 3] {
                 &mut color_scheme,
                 false,
                 false,
+                None,
             );
         }
         [prop::WIDTH, prop::HEIGHT, prop::MARGIN_LEFT].map(|property| match writer.get(property).unwrap().data() {
@@ -1009,6 +1010,7 @@ fn font_phase_axis_case(
                         &mut color_scheme,
                         false,
                         false,
+                        None,
                     );
                 }
             }

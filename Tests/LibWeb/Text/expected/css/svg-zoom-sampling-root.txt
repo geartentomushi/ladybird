@@ -1,0 +1,7 @@
+before transition: 6px
+explicit samples: 6px, 8px, 10px
+explicit keyframes: 6px, 10px
+implicit samples: 6px, 8px, 10px
+implicit keyframes: 6px, 10px
+transition samples: 6px, 8px, 10px
+transition keyframes: 6px, 10px

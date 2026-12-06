@@ -769,7 +769,8 @@ extern "C" WEB_API CommitStylesResult web_animation_commit_styles(RustFFI::Anima
                 if (value)
                     declarations.set(property, value.release_nonnull());
             } else {
-                declarations.set(property, CSS::unscaled_by_zoom(property.id(), style->property(property.id()), computed_style->effective_zoom()));
+                auto zoom = CSS::animation_lengths_use_svg_user_units(property.id(), *target) ? 1.0 : computed_style->effective_zoom();
+                declarations.set(property, CSS::unscaled_by_zoom(property.id(), style->property(property.id()), zoom));
             }
         }
     }
@@ -787,6 +788,12 @@ extern "C" WEB_API CommitStylesResult web_animation_commit_styles(RustFFI::Anima
 // NB: What the reflection of the keyframes of a CSS animation or transition asks of the style of its target.
 extern "C" WEB_API bool web_animation_compute_css_keyframe_values(DOM::Element* target, bool has_pseudo_element, u8 pseudo_element, CSS::ComputedValuesFFI::FfiReflectedKeyframeProperty const* properties, size_t property_count, size_t keyframe_count, CSS::ComputedValuesFFI::FfiStyleSheetResourceContext const* resource_context, void* context, CSS::StyleComputer::CSSKeyframeValueCallback emit);
 extern "C" WEB_API double web_animation_effective_zoom_of_target(DOM::Element* target, bool has_pseudo_element, u8 pseudo_element);
+extern "C" WEB_API bool web_animation_lengths_use_svg_user_units(DOM::Element const* target, u16 property_id);
+
+extern "C" WEB_API bool web_animation_lengths_use_svg_user_units(DOM::Element const* target, u16 property_id)
+{
+    return CSS::animation_lengths_use_svg_user_units(static_cast<CSS::PropertyID>(property_id), *target);
+}
 
 extern "C" WEB_API bool web_animation_compute_css_keyframe_values(DOM::Element* target, bool has_pseudo_element, u8 pseudo_element, CSS::ComputedValuesFFI::FfiReflectedKeyframeProperty const* properties, size_t property_count, size_t keyframe_count, CSS::ComputedValuesFFI::FfiStyleSheetResourceContext const* resource_context, void* context, CSS::StyleComputer::CSSKeyframeValueCallback emit)
 {

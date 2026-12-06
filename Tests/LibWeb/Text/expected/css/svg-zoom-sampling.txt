@@ -1,0 +1,25 @@
+transition animations: 3
+0ms: 6px, 6px, 6px / 6px, 6px, 6px
+500ms: 8px, 8px, 8px / 8px, 8px, 8px
+999ms: 9.996px, 9.996px, 9.996px / 9.996px, 9.996px, 9.996px
+1000ms: 10px, 10px, 10px / 10px, 10px, 10px
+stroke-width keyframes: 6px, 10px
+implicit animations: 1
+0ms: 6px, 6px, 6px / 6px, 6px, 6px
+500ms: 8px, 8px, 8px / 8px, 8px, 8px
+999ms: 9.996px, 9.996px, 9.996px / 9.996px, 9.996px, 9.996px
+1000ms: 10px, 10px, 10px / 10px, 10px, 10px
+stroke-width keyframes: 6px, 10px
+rem stroke-width samples: 6px, 8px, 10px
+rem stroke-width keyframes: 6px, 10px
+rem stroke-width committed: 8px
+rem stroke-width before transition: 6px
+rem-implicit samples: 6px, 8px, 10px
+rem-implicit keyframes: 6px, 10px
+rem-transition samples: 6px, 8px, 10px
+rem-transition keyframes: 6px, 10px
+outer SVG at 0ms: 6px, 12px
+outer SVG at 500ms: 8px, 16px
+outer SVG at 1000ms: 10px, 20px
+outer SVG keyframes: 6px, 12px / 10px, 20px
+outer SVG committed: 8px, 16px

@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" style="zoom: 2; font-size: 10px">
+    <style>
+        rect { stroke-width: .6rem; }
+        #explicit { animation: explicit 1s linear both paused; }
+        #implicit { animation: implicit 1s linear both paused; }
+        #transition { transition: stroke-width 1s linear; }
+        @keyframes explicit {
+            from { stroke-width: .6rem; }
+            to { stroke-width: 1rem; }
+        }
+        @keyframes implicit {
+            to { stroke-width: 1rem; }
+        }
+    </style>
+    <rect id="explicit" width="10" height="10"/>
+    <rect id="implicit" width="10" height="10"/>
+    <rect id="transition" width="10" height="10"/>
+    <text id="results"/>
+    <script><![CDATA[
+        const transition = document.getElementById("transition");
+        const lines = [`before transition: ${getComputedStyle(transition).strokeWidth}`];
+        transition.style.strokeWidth = "1rem";
+        getComputedStyle(transition).strokeWidth;
+
+        for (const target of document.querySelectorAll("rect")) {
+            const animation = target.getAnimations()[0];
+            animation.pause();
+            const samples = [0, 500, 1000].map(time => {
+                animation.currentTime = time;
+                return getComputedStyle(target).strokeWidth;
+            });
+            lines.push(`${target.id} samples: ${samples.join(", ")}`);
+            lines.push(`${target.id} keyframes: ${animation.effect.getKeyframes().map(frame => frame.strokeWidth).join(", ")}`);
+        }
+
+        const output = lines.join("\n");
+        document.getElementById("results").textContent = output;
+        if (window.internals)
+            internals.signalTestIsDone(output);
+    ]]></script>
+</svg>
