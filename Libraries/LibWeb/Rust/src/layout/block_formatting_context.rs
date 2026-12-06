@@ -5637,6 +5637,12 @@ impl<'pass> BlockFormattingContext<'pass> {
                     {
                         fragmentainer.note_space_shortage(block_size + shortage);
                     }
+                    if outcome.tallest_unbreakable_block_size > CssPixels::default() {
+                        fragmentainer.note_unbreakable_block_size(outcome.tallest_unbreakable_block_size);
+                    }
+                    if outcome.overflows {
+                        fragmentainer.outcome_mut().overflows = true;
+                    }
                     break (layout, pre_run_table_border_box, Some(outcome));
                 }
             }
