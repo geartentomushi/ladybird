@@ -1,0 +1,7 @@
+initial popup top: 60
+scrolled anchor top: 40
+scrolled popup top: 60
+shared scroller, initial popup top: 60
+opposite fixed inset, initial popup top: 90
+opposite fixed inset, popup still fits: 50
+shared scroller, popup flips below: 60

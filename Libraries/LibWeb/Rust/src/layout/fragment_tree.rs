@@ -1002,6 +1002,7 @@ pub(crate) struct AnchorCandidate {
     pub(crate) node: crate::layout::node_data::NodeSlotId,
     pub(crate) border_box_rect: CssPixelRect,
     pub(crate) coordinate_space_box: crate::layout::node_data::NodeSlotId,
+    pub(crate) default_scroll_shift: Option<abspos_inputs::DefaultScrollShift>,
 }
 
 /// The padding-box rect of an inline box that acts as an abspos containing
@@ -2151,6 +2152,7 @@ impl RunFragmentBuilder {
             node,
             border_box_rect,
             coordinate_space_box,
+            default_scroll_shift: None,
         };
         if coordinate_space_box == self.root_node {
             inner.anchor_candidates_at_root.push(candidate);
@@ -2313,15 +2315,12 @@ impl RunFragmentBuilder {
             .any(|entry| entry.inline_containing_block() == inline_box)
     }
 
-    pub(crate) fn find_anchor_candidate(
-        &self,
-        node: crate::layout::node_data::NodeSlotId,
-    ) -> Option<(CssPixelRect, crate::layout::node_data::NodeSlotId)> {
+    pub(crate) fn find_anchor_candidate(&self, node: crate::layout::node_data::NodeSlotId) -> Option<AnchorCandidate> {
         self.inner
             .borrow()
             .iter_anchor_candidates()
             .find(|candidate| candidate.node == node)
-            .map(|candidate| (candidate.border_box_rect, candidate.coordinate_space_box))
+            .copied()
     }
 
     pub(crate) fn take_drainable_abspos(
@@ -2732,6 +2731,7 @@ impl RunFragmentBuilder {
             node,
             border_box_rect,
             coordinate_space_box: containing_block.unwrap_or(node),
+            default_scroll_shift: facts.default_scroll_shift,
         });
         for mut candidate in anchor_candidates_from_placed_box.into_iter().chain(own_candidate) {
             propagate_payload_into_containing_block_space(

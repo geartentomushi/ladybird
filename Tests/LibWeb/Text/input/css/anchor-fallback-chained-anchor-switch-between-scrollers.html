@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<style>
+    #container { position: relative; width: 200px; height: 200px; }
+    .scroller { position: absolute; inset: 0; overflow: auto; scrollbar-width: none; }
+    .anchor { width: 30px; height: 20px; }
+    #old { anchor-name: --old; margin-top: 120px; }
+    #new { anchor-name: --new; margin-top: 180px; }
+    .popup { position: absolute; left: 0; bottom: anchor(top); width: 30px; height: 60px; }
+    #upstream { position-anchor: --old; position-try-fallbacks: --switch; anchor-name: --upstream; }
+    #downstream { position-anchor: --upstream; position-try-fallbacks: flip-block; height: 55px; }
+    #control { position-anchor: --upstream; height: 55px; }
+    @position-try --switch { position-anchor: --new; }
+</style>
+<div id="container">
+    <div class="scroller" id="old-scroller">
+        <div class="anchor" id="old"></div>
+        <div style="height: 400px"></div>
+    </div>
+    <div class="scroller" id="new-scroller">
+        <div class="anchor" id="new"></div>
+        <div style="height: 400px"></div>
+    </div>
+    <div class="popup" id="upstream"></div>
+    <div class="popup" id="downstream"></div>
+    <div class="popup" id="control"></div>
+</div>
+<script>
+    asyncTest(async done => {
+        const top = box => box.getBoundingClientRect().top - container.getBoundingClientRect().top;
+        const printPositions = () => println(`upstream: ${top(upstream)}; downstream: ${top(downstream)}; no fallback: ${top(control)}`);
+        await animationFrame();
+        printPositions();
+        document.getElementById("new-scroller").scrollTop = 50;
+        document.getElementById("old-scroller").scrollTop = 90;
+        await animationFrame();
+        await animationFrame();
+        printPositions();
+        done();
+    });
+</script>

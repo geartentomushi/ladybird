@@ -1,0 +1,3 @@
+initial popup top: 85
+anchor-centered popup still fits: 30
+popup switches when clipped by 1px: 14

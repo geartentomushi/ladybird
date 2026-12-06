@@ -1,0 +1,9 @@
+initial popup top: 60
+initial chained popup top: 60
+initial mixed popup top: 60
+sticky anchor top: 100
+popup still above: 40
+chained anchor top: 40
+chained popup flips below: 60
+named sticky anchor top: 100
+mixed popup flips below its resting anchor position: 60

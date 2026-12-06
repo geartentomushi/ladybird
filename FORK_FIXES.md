@@ -611,6 +611,11 @@ Status tags:
 - **Why it existed**: The decoration painter always drew lines from the start to the end of each text fragment.
 - **Fix**: Lines now start and end inset (or extended, for negative values) at the decorated box's start and end, across line breaks, right-to-left and vertical text, `box-decoration-break: clone`, percentages and SVG text.
 
+### [Anchor fallback after scrolling](https://github.com/geartentomushi/ladybird/pull/183) — Recheck anchor position fallbacks after scrolling *(Active)*
+- **Issue**: An anchored popup could move outside its containing box when scrolling, even when a different position would still fit.
+- **Why it existed**: Scrolling moved the popup visually without rechecking its position against the available space.
+- **Fix**: Recheck position options against the scrolled anchor geometry and keep the current option when it still fits.
+
 ---
 
 ## CSSOM & Style Performance

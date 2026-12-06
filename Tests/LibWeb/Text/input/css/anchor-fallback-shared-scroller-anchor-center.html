@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<style>
+    #scroller { position: relative; width: 200px; height: 200px; overflow: auto; scrollbar-width: none; }
+    #anchor { anchor-name: --target; height: 20px; margin-top: 90px; }
+    #popup {
+        position: absolute;
+        position-anchor: --target;
+        align-self: anchor-center;
+        left: 0;
+        width: 30px;
+        height: 30px;
+        position-try-fallbacks: --other;
+    }
+    @position-try --other { top: 100px; align-self: start; }
+</style>
+<div id="scroller">
+    <div id="anchor"></div>
+    <div style="height: 400px"></div>
+    <div id="popup"></div>
+</div>
+<script>
+    asyncTest(async done => {
+        const top = () => popup.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
+        await animationFrame();
+        println(`initial popup top: ${top()}`);
+        scroller.scrollTop = 55;
+        await animationFrame();
+        await animationFrame();
+        println(`anchor-centered popup still fits: ${top()}`);
+        scroller.scrollTop = 86;
+        await animationFrame();
+        await animationFrame();
+        println(`popup switches when clipped by 1px: ${top()}`);
+        done();
+    });
+</script>

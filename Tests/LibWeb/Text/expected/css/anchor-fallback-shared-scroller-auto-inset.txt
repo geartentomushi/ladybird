@@ -1,0 +1,5 @@
+initial popup top: 180
+scrolled anchor top: 20
+popup switches to the fitting option: 20
+initial stretched popup: top 0, height 100
+stretched popup switches when clipped: top 100, height 40

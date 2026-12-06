@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<style>
+    #container { position: relative; width: 200px; height: 200px; }
+    #scroller { height: 100%; overflow: auto; scrollbar-width: none; }
+    #anchor { anchor-name: --target; width: 30px; height: 20px; margin-top: 120px; }
+    #popup {
+        position: absolute;
+        left: anchor(--target left);
+        bottom: anchor(--target top);
+        width: 30px;
+        height: 60px;
+        position-try-fallbacks: flip-block;
+    }
+    #fixed-inset {
+        position: absolute;
+        top: 90px;
+        bottom: anchor(--target top);
+        left: 40px;
+        width: 30px;
+        height: 20px;
+        position-try-fallbacks: --other;
+    }
+    @position-try --other { top: 100px; bottom: auto; }
+</style>
+<div id="container">
+    <div id="scroller">
+        <div id="anchor"></div>
+        <div style="height: 400px"></div>
+        <div id="fixed-inset"></div>
+    </div>
+    <div id="popup"></div>
+</div>
+<script>
+    asyncTest(async done => {
+        const popupTop = () => popup.getBoundingClientRect().top - container.getBoundingClientRect().top;
+        await animationFrame();
+        println(`initial popup top: ${popupTop()}`);
+        scroller.scrollTop = 80;
+        await animationFrame();
+        await animationFrame();
+        println(`scrolled anchor top: ${anchor.getBoundingClientRect().top - container.getBoundingClientRect().top}`);
+        println(`scrolled popup top: ${popupTop()}`);
+        scroller.scrollTop = 0;
+        scroller.style.position = "relative";
+        scroller.appendChild(popup);
+        await animationFrame();
+        println(`shared scroller, initial popup top: ${popupTop()}`);
+        const fixedInsetTop = () => document.getElementById("fixed-inset").getBoundingClientRect().top
+            - container.getBoundingClientRect().top;
+        println(`opposite fixed inset, initial popup top: ${fixedInsetTop()}`);
+        scroller.scrollTop = 40;
+        await animationFrame();
+        await animationFrame();
+        println(`opposite fixed inset, popup still fits: ${fixedInsetTop()}`);
+        scroller.scrollTop = 80;
+        await animationFrame();
+        await animationFrame();
+        println(`shared scroller, popup flips below: ${popupTop()}`);
+        done();
+    });
+</script>

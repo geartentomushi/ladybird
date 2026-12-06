@@ -8,9 +8,12 @@ use super::scroll_state::{NO_SCROLL_STATE_SLOT, ScrollState, ScrollStateSlot};
 use super::{SpatialData, StickyData, UniqueNodeId, VisualContextTree};
 use crate::css::computed_value_types::ComputedLengthPercentageOrAuto;
 use crate::css::css_pixels::{CssPixelPoint, CssPixelRect, CssPixelSize, CssPixels};
+use crate::layout::LayoutNodeArena;
+use crate::layout::abspos_inputs::DefaultScrollShift;
 use crate::layout::geometry::{Frame, Side};
-use crate::layout::node_data::NodeSlotId;
+use crate::layout::node_data::{NodeFlag, NodeSlotId};
 use crate::painting::host::FfiVisualContextTreeInputs;
+use crate::painting::paint_read::GeometryRead;
 use crate::painting::paintable_data::FfiPixelBox;
 use crate::painting::paintable_geometry;
 use crate::painting::paintable_rows::PaintableRowsRead;
@@ -309,4 +312,136 @@ pub(crate) fn refresh_scroll_state(layout_arena: &impl PaintableRowsRead, scroll
             scroll_state.set_own_offset(slot, CssPixelPoint::new(-offset.x, -offset.y));
         }
     }
+}
+
+/// The non-scroll-container movement of a laid-out anchor relative to the position option's containing block.
+pub(crate) fn anchor_scroll_adjustment(
+    arena: &LayoutNodeArena,
+    scroll_offsets: &std::sync::OnceLock<Vec<FloatPoint>>,
+    anchor: NodeSlotId,
+    containing_block: NodeSlotId,
+    current_shift: impl Fn(NodeSlotId) -> Option<Option<DefaultScrollShift>>,
+) -> CssPixelPoint {
+    use super::box_build::{anchor_scroll_shifts, scroll_like_nodes_up_to_viewport};
+    use super::{VISUAL_VIEWPORT_NODE_INDEX, device_offset_for_index};
+
+    let state = &arena.paint_state().visual_context;
+    let rows = arena.paintable_rows();
+    let (Some(tree), Some(inputs)) = (state.tree.as_deref(), state.last_tree_inputs) else {
+        return CssPixelPoint::default();
+    };
+    if !rows.paintable_row_is_populated(anchor) || !rows.paintable_row_is_populated(containing_block) {
+        return CssPixelPoint::default();
+    }
+    let spatial_of = |slot| {
+        if rows.paintable_row_is_populated(slot) {
+            rows.paintable_data(slot).accumulated_visual_context.spatial
+        } else {
+            VISUAL_VIEWPORT_NODE_INDEX
+        }
+    };
+    let movement_nodes = |mut spatial: super::SpatialNodeIndex| {
+        let mut nodes = Vec::new();
+        while spatial != VISUAL_VIEWPORT_NODE_INDEX {
+            let Some(node) = tree.spatial_nodes.get(spatial.0 as usize) else {
+                break;
+            };
+            match node.data {
+                SpatialData::Sticky(_) | SpatialData::AnchorScrollShift(_) => nodes.push(spatial),
+                SpatialData::Dead => break,
+                _ => {}
+            }
+            spatial = node.parent;
+        }
+        nodes
+    };
+    let mut anchor_nodes = movement_nodes(spatial_of(anchor));
+    let mut block_nodes = movement_nodes(spatial_of(containing_block));
+    while !anchor_nodes.is_empty() && anchor_nodes.last() == block_nodes.last() {
+        anchor_nodes.pop();
+        block_nodes.pop();
+    }
+    let replacement_shifts = |slot| {
+        let mut changed = false;
+        let shifts = anchor_scroll_shifts(
+            slot,
+            |node| {
+                let committed = || {
+                    let anchor = arena.default_scroll_shift_anchor(node);
+                    if anchor.is_invalid() {
+                        return None;
+                    }
+                    let flags = rows.node_flags_if_live(node);
+                    Some(DefaultScrollShift {
+                        anchor,
+                        compensates_for_horizontal_scroll: flags & NodeFlag::CompensatesForHorizontalScroll as u32 != 0,
+                        compensates_for_vertical_scroll: flags & NodeFlag::CompensatesForVerticalScroll as u32 != 0,
+                    })
+                };
+                if let Some(current) = current_shift(node) {
+                    changed |= current.filter(|shift| !shift.anchor.is_invalid()) != committed();
+                    current
+                } else {
+                    committed()
+                }
+            },
+            |node| scroll_like_nodes_up_to_viewport(|index| tree.spatial_nodes.get(index.0 as usize), spatial_of(node)),
+        );
+        changed.then_some(shifts)
+    };
+    let anchor_shifts = replacement_shifts(anchor);
+    let block_shifts = replacement_shifts(containing_block);
+    if anchor_nodes.is_empty() && block_nodes.is_empty() && anchor_shifts.is_none() && block_shifts.is_none() {
+        return CssPixelPoint::default();
+    }
+    let scale = inputs.device_pixels_per_css_pixel;
+    let offsets = scroll_offsets.get_or_init(|| {
+        let mut offsets = vec![FloatPoint::default(); tree.spatial_nodes.len()];
+        for (index, node) in tree.spatial_nodes.iter().enumerate() {
+            if let SpatialData::Scroll(scroll) = node.data {
+                let offset = arena.row_scroll_offset(scroll.owner_paintable);
+                offsets[index] = FloatPoint {
+                    x: -offset.x.to_float() * scale as f32,
+                    y: -offset.y.to_float() * scale as f32,
+                };
+            }
+        }
+        tree.resolve_sticky_offsets_in_place(&mut offsets);
+        offsets
+    });
+    let sum = |slot, nodes: Vec<super::SpatialNodeIndex>, replacement: Option<Vec<super::AnchorScrollShift>>| {
+        let mut delta = FloatPoint::default();
+        for index in nodes {
+            let offset = match tree.spatial_nodes[index.0 as usize].data {
+                SpatialData::Sticky(_) => device_offset_for_index(offsets, index),
+                SpatialData::AnchorScrollShift(shift) => {
+                    if replacement.is_some()
+                        && arena
+                            .paintable_visual_context_node_handles(slot)
+                            .is_some_and(|handles| handles.spatial.contains(&index))
+                    {
+                        continue;
+                    }
+                    shift.masked_offset(offsets)
+                }
+                _ => unreachable!(),
+            };
+            delta.x += offset.x;
+            delta.y += offset.y;
+        }
+        if let Some(replacement) = replacement {
+            for shift in replacement {
+                let offset = shift.masked_offset(offsets);
+                delta.x += offset.x;
+                delta.y += offset.y;
+            }
+        }
+        delta
+    };
+    let anchor = sum(anchor, anchor_nodes, anchor_shifts);
+    let block = sum(containing_block, block_nodes, block_shifts);
+    CssPixelPoint::new(
+        CssPixels::nearest_value_for(f64::from(anchor.x - block.x) / scale),
+        CssPixels::nearest_value_for(f64::from(anchor.y - block.y) / scale),
+    )
 }

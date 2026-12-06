@@ -1,0 +1,4 @@
+initial: above
+still fits at the edge: above
+overflows by one pixel: below
+both placements fit: below

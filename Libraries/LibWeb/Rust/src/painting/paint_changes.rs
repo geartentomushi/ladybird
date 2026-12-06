@@ -233,6 +233,7 @@ impl PaintChange {
                 may_change_shape: true,
                 ..
             } | Self::SetSvgShapeIndex { .. }
+                | Self::SetViewportScrollOffset(_)
         )
     }
 

@@ -1,0 +1,3 @@
+initial popup top: 100
+named anchor: 55; default anchor: 125
+popup still fits between anchors: 55

@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<style>
+    #scroller { position: relative; width: 200px; height: 200px; overflow: auto; scrollbar-width: none; }
+    #nested { position: relative; margin-top: 100px; height: 50px; overflow: auto; }
+    #named { anchor-name: --named; }
+    #default { anchor-name: --default; margin-top: 20px; }
+    .anchor { height: 20px; }
+    #popup {
+        position: absolute;
+        position-anchor: --default;
+        top: anchor(--named top);
+        bottom: anchor(top);
+        left: 0;
+        width: 30px;
+        height: 50px;
+        position-try-fallbacks: --other;
+    }
+    @position-try --other { top: 120px; bottom: auto; }
+</style>
+<div id="scroller">
+    <div id="nested">
+        <div id="named" class="anchor"></div>
+        <div style="height: 100px"></div>
+    </div>
+    <div id="default" class="anchor"></div>
+    <div style="height: 400px"></div>
+    <div id="popup"></div>
+</div>
+<script>
+    asyncTest(async done => {
+        const top = box => box.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
+        await animationFrame();
+        println(`initial popup top: ${top(popup)}`);
+        scroller.scrollTop = 45;
+        await animationFrame();
+        await animationFrame();
+        println(`named anchor: ${top(named)}; default anchor: ${top(document.getElementById("default"))}`);
+        println(`popup still fits between anchors: ${top(popup)}`);
+        done();
+    });
+</script>
