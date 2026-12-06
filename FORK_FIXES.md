@@ -761,6 +761,11 @@ Status tags:
 
 ## CSSOM & Style Performance
 
+### [PR #230](https://github.com/geartentomushi/ladybird/pull/230) — Parse the SVG `marker` properties *(Active)*
+- **Issue**: `marker`, `marker-start`, `marker-mid` and `marker-end` were unknown, so style declarations, SVG `marker-*` attributes and `getComputedStyle()` ignored them (computed `marker: none` failed).
+- **Why it existed**: The properties were never added to the CSS property list; upstream has them only in its unmerged SVG marker painting PR ([LadybirdBrowser/ladybird#16396](https://github.com/LadybirdBrowser/ladybird/pull/16396)).
+- **Fix**: Cherry-picked that PR's cascade commits: the three inherited `none | <url>` longhands, the `marker` shorthand that sets all three, and the SVG presentation attributes. Markers are still not placed or painted.
+
 ### Parse CSS text-overflow strings *(Active; PR pending)*
 - **Issue**: Style declarations and computed-style queries rejected string values for `text-overflow`.
 - **Why it existed**: The property accepted only the `clip` and `ellipsis` keywords.
