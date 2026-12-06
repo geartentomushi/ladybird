@@ -1,0 +1,16 @@
+<!DOCTYPE html>
+<script src="include.js"></script>
+<style>
+    .columns { columns: 2; gap: 0; }
+</style>
+<div id="probe" style="width: 640px"></div>
+<script>
+    test(() => {
+        for (const depth of [6, 8, 10]) {
+            probe.innerHTML = '<div class="columns">'.repeat(depth)
+                + '<div style="height: 24px; font: 16px/16px monospace">a<br>b</div>'
+                + '</div>'.repeat(depth);
+            println(`${depth}: ${probe.offsetHeight}`);
+        }
+    });
+</script>

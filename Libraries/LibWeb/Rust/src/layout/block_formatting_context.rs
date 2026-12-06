@@ -1644,6 +1644,7 @@ pub(crate) struct BlockFormattingContext<'pass> {
     break_mode: Cell<BreakMode>,
     column_inline_items: OnceCell<std::rc::Rc<inline_level_iterator::InlineItemCache>>,
     column_box_layouts: OnceCell<std::rc::Rc<fragmentation::ColumnBoxLayouts>>,
+    column_multicol_measurements: OnceCell<std::rc::Rc<formatting_context::MulticolMeasurements>>,
     /// The lowest block end in the root, among the contents laid out so far, that a column tests against its own end.
     lowest_column_content_block_end_in_root: Cell<Option<CssPixels>>,
     /// The children of the run's root that its flow laid out, in tree order.
@@ -1864,6 +1865,7 @@ impl<'pass> BlockFormattingContext<'pass> {
             break_mode: Cell::new(BreakMode::AllBreaks),
             column_inline_items: OnceCell::new(),
             column_box_layouts: OnceCell::new(),
+            column_multicol_measurements: OnceCell::new(),
             lowest_column_content_block_end_in_root: Cell::new(None),
             root_flow_children: RefCell::new(Vec::new()),
             root_lines: RefCell::new(used_values::LineDataState::Empty),
@@ -5619,9 +5621,8 @@ impl<'pass> BlockFormattingContext<'pass> {
                 (metrics.border_box_left(false), metrics.border_box_top(false))
             });
             let multicol = self.nested_multicol_can_break_inside(node);
-            let resuming_multicol = continuation.is_some_and(|token| {
-                matches!(token.resume, fragmentation::BlockResume::InMulticol(_))
-            });
+            let resuming_multicol =
+                continuation.is_some_and(|token| matches!(token.resume, fragmentation::BlockResume::InMulticol(_)));
             let block_start = containing_block_rect_in_root_now.y + placement.content_block_offset;
             if (!avoids_floats
                 || resuming_multicol
@@ -9106,6 +9107,11 @@ impl<'pass> BlockFormattingContext<'pass> {
         let mut minimal_space_shortage_of_discarded_attempts = None;
         let inline_items = self.column_inline_items.get_or_init(Default::default);
         let box_layouts = self.column_box_layouts.get_or_init(Default::default);
+        let multicol_measurements = self
+            .run
+            .fragmentainer
+            .and_then(|fragmentainer| fragmentainer.multicol_measurements.clone())
+            .unwrap_or_else(|| self.column_multicol_measurements.get_or_init(Default::default).clone());
         // NB: The children of a root with inline children are lines, which leave no box to place in a later pass.
         let keeps_box_layouts = matches!(column_layout_use, ColumnLayoutUse::ContentMeasurement { .. })
             && self.run.fragments.is_some()
@@ -9130,6 +9136,7 @@ impl<'pass> BlockFormattingContext<'pass> {
                 block_size,
                 has_content_before_root: false,
                 is_multicol_child: false,
+                multicol_measurements: Some(multicol_measurements.clone()),
                 honors_forced_breaks,
                 incoming: incoming.clone(),
                 inline_items: inline_items.clone(),
