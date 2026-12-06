@@ -1435,6 +1435,7 @@ pub(crate) fn text_emphasis_ink(
     rect: CssPixelRect,
 ) -> Option<CssPixelRect> {
     let mark = fragment_emphasis(source, fragment, style)?;
+    let run = fragment.glyph_run.as_ref()?;
     let font = mark.font(style);
     let shape = mark.shape(&font);
     let [x, y, width, height] = libgfx_rust::text_layout::glyph_run_bounding_box(&font, shape.glyphs(), 1.0);
@@ -1442,7 +1443,7 @@ pub(crate) fn text_emphasis_ink(
     let pixel = CssPixels::nearest_value_for_f32;
     Some(CssPixelRect::new(
         rect.x + pixel(x - center).floor(),
-        rect.y + fragment.baseline + mark.baseline_offset(style, &font) + pixel(y).floor(),
+        rect.y + fragment.baseline + mark.baseline_offset(style, &run.font, &font) + pixel(y).floor(),
         rect.width + pixel(width + 2.0).ceil(),
         pixel(height + 2.0).ceil(),
     ))
@@ -1473,7 +1474,7 @@ fn paint_text_emphasis<O: Observer>(
     let shape = mark.shape(&font);
     let scale = recorder.inputs.device_pixels_per_css_pixel;
     let bounds = libgfx_rust::text_layout::glyph_run_bounding_box(&font, shape.glyphs(), scale as f32);
-    let mark_baseline = rect.y + fragment.baseline + mark.baseline_offset(style, &font);
+    let mark_baseline = rect.y + fragment.baseline + mark.baseline_offset(style, &run.font, &font);
     let font_id = FontResourceId(recorder.register_font(&font));
     let end = fragment.start + span.end_code_unit;
     source.with_grapheme_segmenter(fragment.layout_node, |segmenter| {

@@ -1398,8 +1398,10 @@ impl<'builder, 'context> LineBuilder<'builder, 'context> {
         let Some(mark) = super::text_emphasis::Mark::for_style(*style, fragment.text_emphasis_auto_under) else {
             return bounds;
         };
+        let Some(glyphs) = &fragment.glyphs else {
+            return bounds;
+        };
         if fragment.writing_mode != writing_mode::HORIZONTAL_TB
-            || fragment.glyphs.is_none()
             || fragment.is_block_ellipsis
             || fragment.is_text_overflow_ellipsis
         {
@@ -1430,14 +1432,11 @@ impl<'builder, 'context> LineBuilder<'builder, 'context> {
         if has_mark {
             let metrics = super::text_emphasis::Metrics::new(&mark.font(*style));
             let height = metrics.ascent + metrics.descent;
+            let (ascent, descent) = super::text_emphasis::base_font_extents(*style, &glyphs.font);
             if mark.under {
-                bounds.descent = bounds
-                    .descent
-                    .max(font_metric_in_whole_pixels(style.font_descent()) + height);
+                bounds.descent = bounds.descent.max(descent + height);
             } else {
-                bounds.ascent = bounds
-                    .ascent
-                    .max(font_metric_in_whole_pixels(style.font_ascent()) + height);
+                bounds.ascent = bounds.ascent.max(ascent + height);
             }
         }
         bounds

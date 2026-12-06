@@ -105,13 +105,18 @@ impl<'a> Mark<'a> {
         shape_text(font, self.text, TextType::Common, 0.0, 0.0, 0.0)
     }
 
-    pub(crate) fn baseline_offset(&self, style: ComputedValuesView<'_>, font: &FontHandle) -> CssPixels {
+    pub(crate) fn baseline_offset(
+        &self,
+        style: ComputedValuesView<'_>,
+        run_font: &FontHandle,
+        font: &FontHandle,
+    ) -> CssPixels {
         let metrics = Metrics::new(font);
-        let metric = super::line_builder::font_metric_in_whole_pixels;
+        let (ascent, descent) = base_font_extents(style, run_font);
         if self.under {
-            metric(style.font_descent()) + metrics.ascent
+            descent + metrics.ascent
         } else {
-            -metric(style.font_ascent()) - metrics.descent
+            -ascent - metrics.descent
         }
     }
 }
@@ -136,6 +141,15 @@ mod string_mark_tests {
         text.insert(1, u16::from(b'b'));
         assert_eq!(first_mark_grapheme(&text), Some(&text[..1]));
     }
+}
+
+pub(crate) fn base_font_extents(style: ComputedValuesView<'_>, font: &FontHandle) -> (CssPixels, CssPixels) {
+    let facts = font.facts();
+    let metric = super::line_builder::font_metric_in_whole_pixels;
+    (
+        metric(style.font_ascent()).max(metric(facts.ascent)),
+        metric(style.font_descent()).max(metric(facts.descent)),
+    )
 }
 
 pub(crate) struct Metrics {
