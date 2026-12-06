@@ -4502,6 +4502,45 @@ impl<'pass> FlexFormattingContext<'pass> {
             && !fragmentation::avoids_column_break_inside(style.break_inside())
     }
 
+    fn align_fragmented_items_by_baseline(
+        &mut self,
+        run: &FormattingContextRun<'pass>,
+        percentage_basis_is_definite: bool,
+    ) {
+        if !self.flex_lines.iter().any(|line| line.has_baseline_aligned_items) {
+            return;
+        }
+        let measure_run = FormattingContextRun::new(
+            run.state,
+            run.box_,
+            run.pass,
+            formatting_context::RunMode::Measure,
+            run.treat_block_axis_percentage_insets_as_auto_beyond_root,
+            None,
+        );
+        for index in 0..self.flex_items.len() {
+            if !self.item_participates_in_baseline_alignment(index) {
+                continue;
+            }
+            let node = self.flex_items[index].box_;
+            let (cells, input) = self.item_run_request(index);
+            let laid_out = formatting_context::layout_inside_child_with_input_cells(
+                &measure_run,
+                None,
+                None,
+                node,
+                input,
+                cells,
+                None,
+                false,
+                percentage_basis_is_definite,
+            );
+            self.flex_item_details[index].orthogonal_flow_baselines = laid_out.orthogonal_flow_baselines();
+            self.flex_item_details[index].content_baselines = laid_out.baselines();
+        }
+        self.resolve_baseline_aligned_items();
+    }
+
     fn layout_row_item_fragments(
         &mut self,
         run: &FormattingContextRun<'pass>,
@@ -4532,45 +4571,11 @@ impl<'pass> FlexFormattingContext<'pass> {
 
         let percentage_basis_is_definite =
             run.percentage_block_insets_of_root_children_have_definite_basis(&self.container_cells);
-        let mut has_baseline_items = false;
         for index in 0..item_count {
             self.treat_used_cross_size_of_item_as_definite(index, container_cross_size_is_auto);
             self.copy_dimensions_from_flex_item_to_box(index, true, inline_size);
-            if self.item_participates_in_baseline_alignment(index) {
-                has_baseline_items = true;
-            }
         }
-        if has_baseline_items {
-            let measure_run = FormattingContextRun::new(
-                run.state,
-                run.box_,
-                run.pass,
-                formatting_context::RunMode::Measure,
-                run.treat_block_axis_percentage_insets_as_auto_beyond_root,
-                None,
-            );
-            for index in 0..item_count {
-                if !self.item_participates_in_baseline_alignment(index) {
-                    continue;
-                }
-                let node = self.flex_items[index].box_;
-                let (cells, input) = self.item_run_request(index);
-                let laid_out = formatting_context::layout_inside_child_with_input_cells(
-                    &measure_run,
-                    None,
-                    None,
-                    node,
-                    input,
-                    cells,
-                    None,
-                    false,
-                    percentage_basis_is_definite,
-                );
-                self.flex_item_details[index].orthogonal_flow_baselines = laid_out.orthogonal_flow_baselines();
-                self.flex_item_details[index].content_baselines = laid_out.baselines();
-            }
-            self.resolve_baseline_aligned_items();
-        }
+        self.align_fragmented_items_by_baseline(run, percentage_basis_is_definite);
 
         let available = fragmentainer.block_size;
         if available.is_none() && incoming_pending.is_none() {
@@ -4973,17 +4978,19 @@ impl<'pass> FlexFormattingContext<'pass> {
         }
         fragmentainer.outcome_mut().has_breakable_column_flex_items = true;
         fragmentainer.note_unbreakable_block_size(tallest_padding);
-        if incoming.is_none()
-            && (!has_item_contents || fragmentainer.block_size.is_none())
+        let fresh_box_fits = incoming.is_none()
             && remaining_content <= available
-            && (fragmentainer.block_size.is_none() || remaining_content + end_decoration <= available)
-        {
+            && (fragmentainer.block_size.is_none() || remaining_content + end_decoration <= available);
+        if fresh_box_fits && (!has_item_contents || fragmentainer.block_size.is_none()) {
             return false;
         }
 
         let mut fragment_end = (consumed + available).min(block_size);
         let percentage_basis_is_definite =
             run.percentage_block_insets_of_root_children_have_definite_basis(&self.container_cells);
+        if fresh_box_fits {
+            self.align_fragmented_items_by_baseline(run, percentage_basis_is_definite);
+        }
         let mut next_lines = Vec::with_capacity(self.flex_lines.len());
         let mut items_fit = true;
         for line_index in 0..self.flex_lines.len() {

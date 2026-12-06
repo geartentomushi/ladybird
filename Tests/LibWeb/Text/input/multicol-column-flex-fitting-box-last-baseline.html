@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<script src="include.js"></script>
+<style>
+    #columns { columns: 2; column-gap: 0; column-fill: auto; width: 100px; height: 100px; }
+    #flex { display: flex; flex-direction: column; align-items: last baseline; height: 60px; }
+    #flex > div { flex: none; height: 20px; }
+    .block { height: 10px; }
+</style>
+<div id="columns">
+    <div id="flex">
+        <div id="first" style="width: 20px"><div class="block"></div></div>
+        <div id="second" style="width: 10px"><div class="block"></div></div>
+    </div>
+</div>
+<script>
+    test(() => {
+        const left = document.getElementById("flex").getBoundingClientRect().left;
+        for (const item of document.querySelectorAll("#flex > div"))
+            println(`${item.id}: ${item.getBoundingClientRect().left - left}`);
+    });
+</script>
