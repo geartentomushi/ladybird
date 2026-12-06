@@ -7961,13 +7961,23 @@ impl<'pass> BlockFormattingContext<'pass> {
             let facts = self.facts(current);
             let can_descend_into_row_flex = is_break_before
                 && self.row_flex_can_break_inside(current)
-                && self.style(current).flex_wrap() != flex_wrap::WRAP_REVERSE
-                && self
-                    .run
-                    .pass
-                    .children(current)
-                    .filter(|&child| self.facts(child).is_box() && self.is_first_or_last_in_flow_candidate(child))
-                    .all(|child| self.style(child).order() == 0);
+                && ({
+                    let mut in_flow =
+                        self.run.pass.children(current).filter(|&child| {
+                            self.facts(child).is_box() && self.is_first_or_last_in_flow_candidate(child)
+                        });
+                    let first = in_flow.next();
+                    let second = in_flow.next();
+                    match (first, second) {
+                        (_, None) => true,
+                        (Some(first), Some(second)) => {
+                            self.style(current).flex_wrap() != flex_wrap::WRAP_REVERSE
+                                && self.style(second).order() == self.style(first).order()
+                                && in_flow.all(|child| self.style(child).order() == self.style(first).order())
+                        }
+                        (None, Some(_)) => unreachable!(),
+                    }
+                });
             let is_row_flex_item = is_break_before
                 && chain
                     .len()
