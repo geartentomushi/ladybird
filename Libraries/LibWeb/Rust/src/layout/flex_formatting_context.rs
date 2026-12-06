@@ -4934,6 +4934,7 @@ impl<'pass> FlexFormattingContext<'pass> {
         let reverse = self.is_direction_reverse();
         let index_in_block_order = |position| if reverse { item_count - 1 - position } else { position };
         let mut items_block_end = zero;
+        let mut tallest_padding = zero;
         for position in 0..item_count {
             let index = index_in_block_order(position);
             self.treat_used_cross_size_of_item_as_definite(index, container_cross_size_is_auto);
@@ -4943,15 +4944,16 @@ impl<'pass> FlexFormattingContext<'pass> {
             if item.margins.main_before_is_auto {
                 items_block_end += item.margins.main_before;
             }
-            if item.main_offset != items_block_end
+            if item.main_offset - cells.padding_top != items_block_end
                 || cells.margin_top != zero
                 || cells.margin_bottom != zero
-                || cells.border_box_top(false) != zero
-                || cells.border_box_bottom(false) != zero
+                || cells.border_top != zero
+                || cells.border_bottom != zero
             {
                 return false;
             }
-            items_block_end += cells.content_block_size;
+            items_block_end = item.main_offset + cells.content_block_size + cells.padding_bottom;
+            tallest_padding = tallest_padding.max(cells.padding_top).max(cells.padding_bottom);
             if item.margins.main_after_is_auto {
                 items_block_end += item.margins.main_after;
             }
@@ -4960,11 +4962,12 @@ impl<'pass> FlexFormattingContext<'pass> {
             return false;
         }
         fragmentainer.outcome_mut().has_breakable_column_flex_items = true;
+        fragmentainer.note_unbreakable_block_size(tallest_padding);
         if incoming.is_none() && remaining_content <= available && !breaks_before_end_decoration {
             return false;
         }
 
-        let fragment_end = (consumed + available).min(block_size);
+        let mut fragment_end = (consumed + available).min(block_size);
         let percentage_basis_is_definite =
             run.percentage_block_insets_of_root_children_have_definite_basis(&self.container_cells);
         let mut next_item = first_item;
@@ -4972,17 +4975,38 @@ impl<'pass> FlexFormattingContext<'pass> {
             let index = index_in_block_order(next_item);
             let item = &self.flex_items[index];
             let node = item.box_;
-            let item_start = item.main_offset;
-            let mut offset = self.item_content_offset(index);
-            offset.y = (item_start - consumed).max(zero);
             let (cells, input) = self.item_run_request(index);
-            let item_consumed = (consumed - item_start).max(zero);
-            let remaining = cells.content_block_size - item_consumed;
-            let room = fragment_end - consumed - offset.y;
-            if room < zero || (room == zero && remaining > zero) {
+            let item_content_start = item.main_offset;
+            let item_content_end = item_content_start + cells.content_block_size;
+            let item_start = item_content_start - cells.padding_top;
+            let item_end = item_content_end + cells.padding_bottom;
+            let item_fragment_start = item_start.max(consumed);
+            if item_fragment_start > fragment_end
+                || (item_fragment_start == fragment_end && item_end > item_fragment_start)
+            {
                 break;
             }
-            let size = remaining.min(room);
+            if item_content_start > fragment_end {
+                fragmentainer.note_space_shortage(item_content_start - consumed);
+                if item_start > consumed {
+                    fragmentainer.outcome_mut().column_flex_fragment_block_size = Some(fragment_end - consumed);
+                    fragment_end = item_start;
+                    break;
+                }
+                fragment_end = item_content_start;
+            }
+            if item_content_end <= fragment_end && item_end > fragment_end {
+                fragmentainer.note_space_shortage(item_end - consumed);
+                fragment_end = if item_content_end > item_fragment_start {
+                    item_content_end
+                } else {
+                    item_end
+                };
+            }
+            let content_start = item_content_start.max(consumed);
+            let size = (item_content_end.min(fragment_end) - content_start).max(zero);
+            let mut offset = self.item_content_offset(index);
+            offset.y = content_start - consumed;
             let layout = formatting_context::layout_inside_child_with_input_cells(
                 run,
                 None,
@@ -4995,14 +5019,21 @@ impl<'pass> FlexFormattingContext<'pass> {
                 percentage_basis_is_definite,
             );
             let (arrival, mut placed_item) = self.take_in_item_layout(run, index, layout);
-            let continues = size < remaining;
+            let continues_from_previous = consumed > item_start;
+            let continues = fragment_end < item_end;
             placed_item.geometry.cells.set_content_block_size(size);
+            if continues_from_previous {
+                placed_item.geometry.cells.padding_top = zero;
+            }
+            if continues {
+                placed_item.geometry.cells.padding_bottom = zero;
+            }
             formatting_context::place_child(
                 run,
                 node,
                 placed_item.with_fragment_facts(run_state::FragmentFactsDecidedByParent {
                     breaks: fragment_tree::BreakFacts {
-                        continues_from_previous: item_consumed > zero,
+                        continues_from_previous,
                         continues_in_next: continues,
                         decoration_frame: run.pass.frame,
                         ..Default::default()
@@ -5018,8 +5049,10 @@ impl<'pass> FlexFormattingContext<'pass> {
             }
             next_item += 1;
         }
+        let breaks_before_end_decoration = breaks_before_end_decoration
+            || (end_decoration > zero && fragment_end == block_size && remaining_content > available);
         if fragment_end < block_size || breaks_before_end_decoration {
-            fragmentainer.note_space_shortage(if breaks_before_end_decoration {
+            fragmentainer.note_space_shortage(if breaks_before_end_decoration && fragment_end == block_size {
                 remaining_content + end_decoration
             } else {
                 remaining_content

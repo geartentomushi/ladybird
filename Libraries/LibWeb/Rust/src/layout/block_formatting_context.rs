@@ -5910,6 +5910,7 @@ impl<'pass> BlockFormattingContext<'pass> {
         // NB: A child its own run laid out is placed as that run handed it back, and any other with its cells here.
         let mut child_handed_back_by_its_run = None;
         let mut independent_child_break = None;
+        let mut column_flex_fragment_block_size = None;
         let mut has_breakable_column_flex_items = false;
         let mut ran_fragmented_flow_root = false;
         let mut flow_root_box_ended = false;
@@ -5942,6 +5943,7 @@ impl<'pass> BlockFormattingContext<'pass> {
             if let Some(outcome) = fragmentainer_outcome {
                 flow_root_box_ended = outcome.flow_root_box_ended;
                 independent_child_break = outcome.outgoing;
+                column_flex_fragment_block_size = outcome.column_flex_fragment_block_size;
                 has_breakable_column_flex_items =
                     outcome.has_breakable_column_flex_items || outcome.has_breakable_row_flex_items;
                 ran_fragmented_flow_root = independent_type == Some(formatting_context::FormattingContextType::Block);
@@ -6244,7 +6246,8 @@ impl<'pass> BlockFormattingContext<'pass> {
                 )
             });
             if let Some(token) = &independent_child_break {
-                let fragment_content_size = (token.consumed_block_size - consumed).max(CssPixels::default());
+                let fragment_content_size = column_flex_fragment_block_size
+                    .unwrap_or_else(|| (token.consumed_block_size - consumed).max(CssPixels::default()));
                 laid_out.cells.set_content_block_size(fragment_content_size);
                 let row_box_ended_here = matches!(
                     token.resume,

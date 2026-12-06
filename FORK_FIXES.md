@@ -290,6 +290,11 @@ Status tags:
 - **Why it existed**: The continuation path required tightly packed items, so it rejected the space created by auto-margin alignment.
 - **Fix**: Account for resolved block-axis auto margins when checking the item stream. Fragment the flexbox and place each item at its aligned offset.
 
+### [PR pending](#layout--rendering) — Slice flex item padding across columns *(Active)*
+- **Issue**: Block-axis padding on an empty item stopped a single-line column flexbox from continuing across columns.
+- **Why it existed**: The item stream required undecorated items and treated their content edges as their outer edges.
+- **Fix**: Include the padding in the item stream. Keep each padding edge together and paint it only on the fragment that contains it.
+
 ### [PR #155](https://github.com/geartentomushi/ladybird/pull/155) — Preserve fractional x-height in CSS lengths *(Active)*
 - **Issue**: Shapes sized or positioned in `ex` units could be slightly too small or offset.
 - **Why it existed**: Ladybird rounded the font's x-height to a layout pixel increment before multiplying it by the CSS length, which magnified small rounding errors.

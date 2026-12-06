@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<script src="include.js"></script>
+<style>
+    body { margin: 0; }
+    .columns { columns: 3; column-gap: 0; column-fill: auto; width: 150px; height: 100px; }
+    .flex { display: flex; flex-direction: column; }
+</style>
+<div id="split" class="columns">
+    <div class="flex">
+        <div style="height: 40px"></div>
+        <div style="height: 120px; padding: 20px"></div>
+    </div>
+</div>
+<div id="deferred-start" class="columns">
+    <div class="flex">
+        <div style="height: 90px"></div>
+        <div style="height: 120px; padding: 20px"></div>
+    </div>
+</div>
+<div id="end-only" class="columns">
+    <div class="flex"><div style="height: 100px; padding-bottom: 20px"></div></div>
+</div>
+<script>
+    test(() => {
+        for (const columns of document.querySelectorAll(".columns")) {
+            const origin = columns.getBoundingClientRect();
+            const flex = columns.firstElementChild;
+            println(columns.id);
+            for (const box of [flex, ...flex.children]) {
+                println([...box.getClientRects()].map(({ x, y, width, height }) =>
+                    `${x - origin.x},${y - origin.y} ${width}x${height}`).join(" | "));
+            }
+        }
+    });
+</script>
