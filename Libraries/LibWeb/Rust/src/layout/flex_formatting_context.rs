@@ -4974,6 +4974,7 @@ impl<'pass> FlexFormattingContext<'pass> {
         fragmentainer.outcome_mut().has_breakable_column_flex_items = true;
         fragmentainer.note_unbreakable_block_size(tallest_padding);
         if incoming.is_none()
+            && (!has_item_contents || fragmentainer.block_size.is_none())
             && remaining_content <= available
             && (fragmentainer.block_size.is_none() || remaining_content + end_decoration <= available)
         {

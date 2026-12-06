@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<script src="include.js"></script>
+<style>
+    #columns { columns: 2; column-gap: 0; column-fill: auto; width: 100px; height: 100px; }
+    #flex { display: flex; flex-direction: column; height: 50px; }
+    #item { flex: none; height: 20px; }
+    #overflow { height: 180px; }
+    #sibling { height: 10px; }
+</style>
+<div id="columns">
+    <div id="flex"><div id="item"><div id="overflow"></div></div></div>
+    <div id="sibling"></div>
+</div>
+<script>
+    test(() => {
+        const { x: left, y: top } = document.getElementById("columns").getBoundingClientRect();
+        for (const box of document.querySelectorAll("#columns [id]")) {
+            const rects = [...box.getClientRects()].map(({ x, y, width, height }) =>
+                `${x - left},${y - top} ${width}x${height}`);
+            println(`${box.id}: ${rects.join(" | ")}`);
+        }
+    });
+</script>
