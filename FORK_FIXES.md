@@ -853,6 +853,11 @@ Status tags:
 
 ## CSSOM & Style Performance
 
+### Keep native widget frames after CSS rollback *(Active; PR pending)*
+- **Issue**: Form controls could lose their native frame when author styles reverted both a logical border property and its physical counterpart.
+- **Why it existed**: The cascade treated an internal default used to reset the pair as an author value that disables native appearance.
+- **Fix**: Keep applying the default to the property pair without attributing it to the author. Values from a lower author layer still disable native appearance.
+
 ### [PR #230](https://github.com/geartentomushi/ladybird/pull/230) — Parse the SVG `marker` properties *(Active)*
 - **Issue**: `marker`, `marker-start`, `marker-mid` and `marker-end` were unknown, so style declarations, SVG `marker-*` attributes and `getComputedStyle()` ignored them (computed `marker: none` failed).
 - **Why it existed**: The properties were never added to the CSS property list; upstream has them only in its unmerged SVG marker painting PR ([LadybirdBrowser/ladybird#16396](https://github.com/LadybirdBrowser/ladybird/pull/16396)).
