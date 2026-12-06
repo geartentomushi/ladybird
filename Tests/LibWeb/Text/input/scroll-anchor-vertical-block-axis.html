@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<script src="include.js"></script>
+<style>
+    .scroller { overflow: hidden; width: 200px; height: 100px; }
+    .columns { overflow: auto; block-size: 600px; inline-size: 200px; }
+    .before { block-size: 100px; }
+    .line { block-size: 50px; }
+</style>
+<div class="scroller" style="writing-mode: vertical-lr">
+    <div class="columns"><div class="before"></div><div class="line">Anchor</div></div>
+</div>
+<div class="scroller" style="writing-mode: vertical-rl">
+    <div class="columns"><div class="before"></div><div class="line">Anchor</div></div>
+</div>
+<script>
+    test(() => {
+        for (const [scroller, sign] of [...document.querySelectorAll(".scroller")].map((box, index) => [box, index ? -1 : 1])) {
+            const columns = scroller.firstElementChild;
+            const line = columns.lastElementChild;
+            scroller.scrollTo(sign * 100, 20);
+            const start = line.getBoundingClientRect().left;
+            const before = document.createElement("div");
+            before.className = "line";
+            columns.prepend(before);
+            println(`${scroller.style.writingMode}: ${scroller.scrollLeft}, ${scroller.scrollTop}; shift ${line.getBoundingClientRect().left - start}`);
+        }
+    });
+</script>

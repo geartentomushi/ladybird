@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<script src="include.js"></script>
+<iframe width="200" height="100"></iframe>
+<script>
+    asyncTest(done => {
+        const frame = document.querySelector("iframe");
+        frame.onload = () => {
+            const win = frame.contentWindow;
+            const doc = frame.contentDocument;
+            const anchor = doc.getElementById("anchor");
+            win.scrollTo(-100, 20);
+            const start = anchor.getBoundingClientRect().right;
+            const before = doc.createElement("div");
+            before.style.blockSize = "50px";
+            doc.body.prepend(before);
+            println(`Viewport: ${win.scrollX}, ${win.scrollY}; shift ${anchor.getBoundingClientRect().right - start}`);
+            done();
+        };
+        frame.srcdoc = `<!DOCTYPE html><style>
+            html { writing-mode: vertical-rl; }
+            body { margin: 0; block-size: 600px; inline-size: 200px; }
+        </style><div style="block-size: 100px"></div>
+        <div id="anchor" style="block-size: 50px">Anchor</div>`;
+    });
+</script>

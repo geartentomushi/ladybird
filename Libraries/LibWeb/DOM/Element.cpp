@@ -3271,6 +3271,11 @@ double Element::scroll_left() const
         return 0.0;
 
     // 9. Return the x-coordinate of the scrolling area at the alignment point with the left of the padding edge of the element.
+    if (style_node_id() != 0)
+        const_cast<Document&>(document).flush_scroll_anchor_adjustments(style_node_id());
+    layout_node = this->layout_node(read);
+    if (!layout_node || !layout_node->is_scroll_container())
+        return 0.0;
     // FIXME: Is this correct?
     return CSS::unscaled(Painting::scroll_offset(*layout_node).x(), CSS::effective_zoom(*layout_node)).to_double();
 }

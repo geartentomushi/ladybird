@@ -1,0 +1,2 @@
+vertical-lr: 150, 20; shift 0
+vertical-rl: -150, 20; shift 0

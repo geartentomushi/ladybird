@@ -265,6 +265,11 @@ Status tags:
 - **Why it existed**: The outer panel stopped searching for an anchor at every nested scroll container, even when its contents fit without scrolling.
 - **Fix**: Search through nested scroll containers that have no scrollable overflow, while leaving independently scrollable contents to their own container.
 
+### PR: TBD — Anchor scrolling in vertical writing modes *(Active)*
+- **Issue**: Visible content could jump when earlier columns grew in a vertical or sideways writing mode.
+- **Why it existed**: Scroll anchoring only ran in horizontal writing mode and measured movement from the top edge.
+- **Fix**: Measure from the scroller's block-start edge and adjust only its block-axis scroll offset.
+
 ### [PR #156](https://github.com/geartentomushi/ladybird/pull/156) — Align vertical text at fractional positions *(Active)*
 - **Issue**: Vertical text in some absolutely positioned elements painted a pixel away from its background.
 - **Why it existed**: The glyph painter turned the text around an enclosing device rectangle whose starting edge could be a pixel away from the snapped background.

@@ -226,7 +226,7 @@ void register_geometry_host(Layout::NodeArena& arena)
         .set_scroll_offset = [](void* context, Layout::BegunRead const* read, Compositing::RustFFI::NodeSlotId slot, CSSPixelPoint offset) {
             auto* layout_node = static_cast<Layout::NodeArena*>(context)->node_if_live(*read, slot);
             VERIFY(layout_node);
-            // NB: Layout already clamped the offset; it may have deferred the vertical clamp for scroll anchoring.
+            // NB: Layout already clamped the offset; it may have deferred the block-axis clamp for scroll anchoring.
             //     The compositor takes in the frame's scroll range without jumping back to this thread's offset.
             auto navigable = layout_node->document().navigable();
             auto stable_node_id = async_scroll_node_stable_id(*layout_node);

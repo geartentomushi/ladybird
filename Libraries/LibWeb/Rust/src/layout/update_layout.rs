@@ -1003,7 +1003,7 @@ impl LayoutRoundAnswer {
                 arena.scroll_anchor_out_of_flow_changes.clear();
             }
             let rows = arena.paintable_rows();
-            let mut pending_slots = crate::fast_hash::FastSet::default();
+            let mut pending_slots = crate::fast_hash::FastMap::default();
             let pending = anchors
                 .into_iter()
                 .filter_map(|snapshot| {
@@ -1011,17 +1011,21 @@ impl LayoutRoundAnswer {
                     if adjustment.previous_offset == adjustment.offset {
                         return None;
                     }
-                    pending_slots.insert(adjustment.slot);
+                    pending_slots.insert(adjustment.slot, adjustment.previous_offset.x != adjustment.offset.x);
                     Some((snapshot.scroller, snapshot))
                 })
                 .collect();
             self.clamped_scroll_offsets.retain_mut(|(slot, offset)| {
-                if !pending_slots.contains(slot) {
+                let Some(&adjusts_x) = pending_slots.get(slot) else {
                     return true;
-                }
+                };
                 let current = arena.row_scroll_offset(*slot);
-                offset.y = current.y;
-                offset.x != current.x
+                if adjusts_x {
+                    offset.x = current.x;
+                } else {
+                    offset.y = current.y;
+                }
+                *offset != current
             });
             arena.pending_scroll_anchors = pending;
             self.has_pending_scroll_anchors = !arena.pending_scroll_anchors.is_empty()

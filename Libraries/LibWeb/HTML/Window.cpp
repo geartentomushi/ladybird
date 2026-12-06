@@ -1903,8 +1903,15 @@ double Window::scroll_x() const
 {
     // The scrollX attribute must return the x-coordinate, relative to the initial containing block origin,
     // of the left of the viewport, or zero if there is no viewport.
-    if (auto const navigable = associated_document().navigable())
+    auto& document = const_cast<DOM::Document&>(associated_document());
+    if (auto const navigable = document.navigable()) {
+        if (navigable->viewport_rect().x() == 0)
+            return 0;
+        if (auto* root = document.document_element())
+            document.update_layout_if_needed_for_node(*root, DOM::UpdateLayoutReason::WindowScrollX);
+        document.flush_scroll_anchor_adjustments(CSS::StyleNodeID {});
         return navigable->viewport_rect().x().to_double();
+    }
     return 0;
 }
 

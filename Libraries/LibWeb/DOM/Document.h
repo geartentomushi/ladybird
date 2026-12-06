@@ -275,6 +275,7 @@ enum class InvalidateLayoutTreeReason {
     X(ViewTransitionCapture, false)                 \
     X(ViewTransitionPseudoElementStyles, false)     \
     X(WindowScroll, false)                          \
+    X(WindowScrollX, true)                          \
     X(WindowScrollY, true)
 
 enum class UpdateLayoutReason {
