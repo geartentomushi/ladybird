@@ -4825,9 +4825,11 @@ impl<'pass> FlexFormattingContext<'pass> {
             }
         }
 
-        let container_box_continues = container_fragment_end < block_size
-            || breaks_before_end_decoration
-            || (container_cross_size_is_auto && !next_pending.is_empty());
+        let container_box_continues = if container_cross_size_is_auto {
+            !next_pending.is_empty() || breaks_before_end_decoration
+        } else {
+            container_fragment_end < block_size || breaks_before_end_decoration
+        };
         if container_box_continues || !next_pending.is_empty() {
             if container_box_continues {
                 fragmentainer.note_space_shortage(if breaks_before_end_decoration {
