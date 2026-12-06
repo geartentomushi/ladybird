@@ -1,0 +1,14 @@
+<!DOCTYPE html>
+<link rel="match" href="../../expected/css/horizontal-text-emphasis-ref.html">
+<style>
+    div { font: 32px/4 monospace; }
+    .over { text-emphasis: filled circle green; }
+    .under { text-emphasis: open circle; text-emphasis-position: under left; color: blue; }
+    .string { text-emphasis: '^' purple; }
+    .auto { text-emphasis: open circle; text-emphasis-position: auto; color: blue; }
+    .none { text-emphasis-style: none; }
+</style>
+<div class="over">a b<span class="none">c</span></div>
+<div class="under">a b<span class="none">c</span></div>
+<div class="string">a b<span class="none">c</span></div>
+<div class="auto" lang="Zh">a b<span class="none">c</span></div>

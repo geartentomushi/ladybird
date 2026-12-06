@@ -391,6 +391,9 @@ fn include_text_paint_effects(
     let Some(style) = source.node_style_if_live(fragment.style_source) else {
         return;
     };
+    if let Some(emphasis) = text::text_emphasis_ink(source, fragment, style, rect) {
+        bounds.unite(emphasis);
+    }
     let stroke_reach = text_stroke_reach(style);
     if stroke_reach > CssPixels::default() {
         bounds.unite(inflated(

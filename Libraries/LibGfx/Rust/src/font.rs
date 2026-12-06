@@ -14,6 +14,7 @@ use std::sync::Arc;
 unsafe extern "C" {
     fn ladybird_gfx_font_snapshot(font: *const c_void, out_snapshot: *mut FfiFontSnapshot);
     fn ladybird_gfx_font_is_emoji_font(font: *const c_void) -> bool;
+    fn ladybird_gfx_font_scaled(font: *const c_void, scale: f32) -> *const c_void;
     fn ladybird_gfx_font_ref(font: *const c_void);
     fn ladybird_gfx_font_unref(font: *const c_void);
     fn ladybird_gfx_emoji_presentation_for_code_point(
@@ -244,6 +245,11 @@ impl FontHandle {
             // SAFETY: The entry's retained reference keeps the font live.
             unsafe { ladybird_gfx_font_is_emoji_font(self.as_raw()) }
         })
+    }
+
+    pub fn scaled(&self, scale: f32) -> Self {
+        // SAFETY: The original is live and the FFI returns one owned reference to the scaled font.
+        unsafe { Self::adopt(ladybird_gfx_font_scaled(self.as_raw(), scale)) }
     }
 
     /// Whether the font stands in for one that is still loading, whose glyphs draw nothing.

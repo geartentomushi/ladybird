@@ -166,6 +166,10 @@ extern "C" fn ladybird_gfx_font_ref(_raw: *const std::ffi::c_void) {}
 #[unsafe(no_mangle)]
 extern "C" fn ladybird_gfx_font_unref(_raw: *const std::ffi::c_void) {}
 #[unsafe(no_mangle)]
+extern "C" fn ladybird_gfx_font_scaled(raw: *const std::ffi::c_void, _scale: f32) -> *const std::ffi::c_void {
+    raw
+}
+#[unsafe(no_mangle)]
 unsafe extern "C" fn ladybird_gfx_decoded_image_frame_retain(
     frame: *const std::ffi::c_void,
     out_snapshot: *mut libgfx_rust::image_frame::FfiImageFrameSnapshot,

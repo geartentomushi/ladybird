@@ -110,7 +110,7 @@ pub(super) fn transform_uses_locale(transform: u8) -> bool {
     )
 }
 
-/// Enrolls the text under `root` whose casing or loose line breaking depends on its language, and answers whether there was
+/// Enrolls the text under `root` whose casing, loose line breaking or emphasis depends on its language, and answers whether there was
 /// any. This only enrolls text; source views are requested after DOM language invalidation completes.
 pub(crate) fn enroll_text_after_language_change(arena: &mut LayoutNodeArena, root: NodeSlotId) -> bool {
     let depends_on_language = |arena: &LayoutNodeArena, node: NodeSlotId| {
@@ -122,6 +122,7 @@ pub(crate) fn enroll_text_after_language_change(arena: &mut LayoutNodeArena, roo
             && arena.style_view(parent).is_some_and(|values| {
                 transform_uses_locale(values.inherited_text().text_transform)
                     || values.line_break() == crate::css::css_enums::line_break::LOOSE
+                    || super::text_emphasis::uses_auto_position(values)
             })
     };
     let mut enrolled = Vec::new();

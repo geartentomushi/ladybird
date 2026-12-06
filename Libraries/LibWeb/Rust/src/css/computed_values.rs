@@ -735,6 +735,12 @@ pub(crate) fn style_payloads_layout_inputs_equal(
     if a.style_bits() != b.style_bits() {
         return false;
     }
+    use crate::css::property_metadata::property_id as p;
+    for property in [p::TEXT_EMPHASIS_STYLE, p::TEXT_EMPHASIS_POSITION] {
+        if a.value(property) != b.value(property) {
+            return false;
+        }
+    }
     if is_svg_box {
         // SAFETY: Each style holds a live payload of each group.
         let (first, second) = unsafe {

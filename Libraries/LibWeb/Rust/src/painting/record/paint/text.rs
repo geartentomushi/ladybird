@@ -7,9 +7,12 @@
 use crate::painting::paint_read::{GeometryRead, PaintRead};
 use crate::painting::record::trace::Observer;
 
+use crate::css::color_resolution::{ColorResolutionInput, to_color};
 use crate::css::css_pixels::{CssPixelRect, CssPixels};
+use crate::css::property_metadata::property_id;
 use crate::css::svg_paint::svg_paint_color;
 use crate::layout::node_data::{NodeFlag, NodeSlotId};
+use crate::layout::text_emphasis;
 use crate::painting::display_list::builder::PendingInlineClip;
 use crate::painting::display_list::commands::{DisplayListGlyph, FontResourceId, PaintOuterBoxShadow, TextShadowLayer};
 use crate::painting::display_list::device_pixels::DevicePixelConverter;
@@ -22,8 +25,8 @@ use crate::painting::selection::{HighlightPseudoElement, SearchTextHighlights, S
 use crate::painting::text_fragment::{self, SelectionOffsets};
 use libgfx_rust::path::Path;
 use libgfx_rust::{
-    AffineTransform, Color, CornerRadii, FloatPoint, GlyphRunOrientation, IntPoint, IntRect, ShouldAntiAlias,
-    WindingRule,
+    AffineTransform, Color, CornerRadii, FloatPoint, FloatRect, GlyphRunOrientation, IntPoint, IntRect,
+    ShouldAntiAlias, WindingRule,
 };
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -1389,6 +1392,10 @@ fn paint_text_fragment<O: Observer>(
 
     recorder.recorder.set_glyph_run_text(None);
 
+    if draw_glyphs {
+        paint_text_emphasis(recorder, fragment, span, style, fragment_absolute_rect);
+    }
+
     let decoration_box = span_decoration_box(recorder.source, fragment, span);
     for set in decoration_sets {
         crate::painting::record::paint::text_decoration::paint_decoration_lines(
@@ -1401,6 +1408,123 @@ fn paint_text_fragment<O: Observer>(
             ForceDarkRole::Foreground,
         );
     }
+}
+
+fn fragment_emphasis<'a>(
+    source: &'a impl PaintRead,
+    fragment: &FragmentRecord,
+    style: crate::css::computed_value_views::ComputedValuesView<'a>,
+) -> Option<text_emphasis::Mark<'a>> {
+    if !text_fragment::is_horizontal(fragment) || fragment.is_block_ellipsis || fragment.is_text_overflow_ellipsis {
+        return None;
+    }
+    let mark = text_emphasis::Mark::for_style(style, fragment.text_emphasis_auto_under)?;
+    if std::iter::successors(Some(fragment.style_source), |&node| source.node_parent_if_live(node))
+        .filter_map(|node| source.node_style_if_live(node))
+        .any(text_emphasis::is_ruby)
+    {
+        return None;
+    }
+    Some(mark)
+}
+
+pub(crate) fn text_emphasis_ink(
+    source: &impl PaintRead,
+    fragment: &FragmentRecord,
+    style: crate::css::computed_value_views::ComputedValuesView<'_>,
+    rect: CssPixelRect,
+) -> Option<CssPixelRect> {
+    let mark = fragment_emphasis(source, fragment, style)?;
+    let font = mark.font(style);
+    let shape = mark.shape(&font);
+    let [x, y, width, height] = libgfx_rust::text_layout::glyph_run_bounding_box(&font, shape.glyphs(), 1.0);
+    let center = shape.width() / 2.0;
+    let pixel = CssPixels::nearest_value_for_f32;
+    Some(CssPixelRect::new(
+        rect.x + pixel(x - center).floor(),
+        rect.y + fragment.baseline + mark.baseline_offset(style, &font) + pixel(y).floor(),
+        rect.width + pixel(width + 2.0).ceil(),
+        pixel(height + 2.0).ceil(),
+    ))
+}
+
+fn paint_text_emphasis<O: Observer>(
+    recorder: &mut PaintRecorder<'_, O>,
+    fragment: &FragmentRecord,
+    span: &RenderSpan,
+    style: crate::css::computed_value_views::ComputedValuesView<'_>,
+    rect: CssPixelRect,
+) {
+    let source = recorder.source;
+    let Some(mark) = fragment_emphasis(source, fragment, style) else {
+        return;
+    };
+    let Some(rendered) = source.rendered_text(fragment.layout_node) else {
+        return;
+    };
+    let Some(run) = &fragment.glyph_run else { return };
+    let color = style
+        .text_emphasis_value(property_id::TEXT_EMPHASIS_COLOR)
+        .and_then(|value| to_color(value, &ColorResolutionInput::for_style(style)))
+        .map_or(Color(style.current_color()), |color| {
+            Color::from_rgba(color.r, color.g, color.b, color.a)
+        });
+    let font = mark.font(style);
+    let shape = mark.shape(&font);
+    let scale = recorder.inputs.device_pixels_per_css_pixel;
+    let bounds = libgfx_rust::text_layout::glyph_run_bounding_box(&font, shape.glyphs(), scale as f32);
+    let mark_baseline = rect.y + fragment.baseline + mark.baseline_offset(style, &font);
+    let font_id = FontResourceId(recorder.register_font(&font));
+    let end = fragment.start + span.end_code_unit;
+    source.with_grapheme_segmenter(fragment.layout_node, |segmenter| {
+        run.with_cluster_geometry(|geometry| {
+            let mut start = fragment.start + span.start_code_unit;
+            let Some(boundary) = segmenter.next_boundary(start, true) else {
+                return;
+            };
+            start = boundary;
+            while start < end {
+                let Some(next) = segmenter.next_boundary(start, false) else {
+                    break;
+                };
+                if next <= fragment.start + fragment.length_in_code_units
+                    && text_emphasis::can_mark(&rendered.text[start..next])
+                    && let Some(center) = geometry.center_for_range(start - fragment.start, next - fragment.start)
+                {
+                    let baseline = FloatPoint {
+                        x: ((rect.x.to_double() + f64::from(center) - f64::from(shape.width()) / 2.0) * scale) as f32,
+                        y: (mark_baseline.to_double() * scale) as f32,
+                    };
+                    let glyph_bounds = libgfx_rust::enclosing_int_rect(FloatRect::from_array([
+                        bounds[0] + baseline.x,
+                        bounds[1] + baseline.y,
+                        bounds[2],
+                        bounds[3],
+                    ]));
+                    recorder.recorder.draw_glyph_run(
+                        baseline,
+                        GlyphRunForRecording {
+                            font_smoothing: style.inherited_text().font_smoothing,
+                            font_id,
+                            glyphs: shape
+                                .glyphs()
+                                .placed()
+                                .filter(|placed| placed.glyph.should_paint())
+                                .map(DisplayListGlyph::from),
+                        },
+                        color,
+                        0.0,
+                        glyph_bounds,
+                        scale,
+                        GlyphRunOrientation::Horizontal,
+                        glyph_bounds,
+                        ForceDarkRole::Foreground,
+                    );
+                }
+                start = next;
+            }
+        });
+    });
 }
 
 /// The part of a fragment that the decorations of `span` run along: the whole fragment, or the span's range of it.

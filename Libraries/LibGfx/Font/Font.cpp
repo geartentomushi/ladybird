@@ -29,6 +29,7 @@ static_assert(IsTriviallyCopyable<Gfx::ShapeFeature>);
 extern "C" {
 void ladybird_gfx_font_snapshot(void const*, Gfx::FFI::FfiFontSnapshot*);
 bool ladybird_gfx_font_is_emoji_font(void const*);
+void const* ladybird_gfx_font_scaled(void const*, float);
 void ladybird_gfx_font_ref(void const*);
 void ladybird_gfx_font_unref(void const*);
 }
@@ -240,6 +241,13 @@ NonnullRefPtr<Font> Font::invisible_variant() const
     return m_typeface->invisible_font(m_point_height, m_font_variation_settings, m_shape_features, m_synthesis, m_metric_overrides);
 }
 
+NonnullRefPtr<Font> Font::scaled(float scale) const
+{
+    if (m_is_invisible)
+        return m_typeface->invisible_font(m_point_height * scale, m_font_variation_settings, m_shape_features, m_synthesis, m_metric_overrides);
+    return m_typeface->font(m_point_height * scale, m_font_variation_settings, m_shape_features, m_synthesis, m_metric_overrides, m_palette);
+}
+
 float Font::pixel_size() const
 {
     return m_pixel_size;
@@ -380,6 +388,11 @@ extern "C" bool ladybird_gfx_font_is_emoji_font(void const* font)
 {
     VERIFY(font);
     return static_cast<Gfx::Font const*>(font)->is_emoji_font();
+}
+
+extern "C" void const* ladybird_gfx_font_scaled(void const* font, float scale)
+{
+    return &static_cast<Gfx::Font const*>(font)->scaled(scale).leak_ref();
 }
 
 extern "C" void ladybird_gfx_font_ref(void const* font)
