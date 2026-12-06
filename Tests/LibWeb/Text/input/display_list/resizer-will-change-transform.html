@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<style>
+    #box {
+        width: 100px;
+        height: 100px;
+        overflow: hidden;
+        resize: both;
+        background: lightsalmon;
+    }
+</style>
+<div id="box"></div>
+<script>
+    test(() => {
+        const box = document.getElementById("box");
+        const resizerLines = () => internals.dumpDisplayList().split("\n")
+            .filter(line => line.includes("DrawLine") && line.includes("#box") && line.includes("phase=overlay"));
+
+        const plain = resizerLines();
+        println("Plain resizer draws lines: " + (plain.length > 0));
+
+        box.style.willChange = "transform";
+        const promoted = resizerLines();
+        println("Promoted resizer draws the same lines: " + (
+            plain.length > 0 && JSON.stringify(plain.map(geometry)) === JSON.stringify(promoted.map(geometry))
+        ));
+
+        box.style.resize = "none";
+        println("No lines without a resizer: " + (resizerLines().length === 0));
+
+        box.style.resize = "both";
+        println("Grip returns after re-enabling resize: " + (resizerLines().length === plain.length));
+
+        function geometry(line) {
+            return line.slice(line.indexOf(" color="));
+        }
+    });
+</script>

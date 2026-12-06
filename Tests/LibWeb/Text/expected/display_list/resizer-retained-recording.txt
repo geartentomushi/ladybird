@@ -1,0 +1,3 @@
+Both recordings reuse unchanged paint data: true
+Retained recording drops the overlay: true
+Retained recording redraws the grip: true

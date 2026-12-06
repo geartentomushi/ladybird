@@ -725,6 +725,19 @@ impl LayoutNodeArena {
         }
     }
 
+    pub(crate) fn refresh_resizer_paint_order(&mut self, row: NodeSlotId) {
+        if !self.paintable_row_is_populated(row) {
+            return;
+        }
+        let Some(inputs) = self.committed_side_data(row).prepared_order_inputs() else {
+            return;
+        };
+        let has_resizer = crate::painting::chrome_geometry::has_resizer(self, row);
+        if self.update_paint_order_inputs(row, inputs.with_resizer(has_resizer)) {
+            self.note_paint_order_changed(row);
+        }
+    }
+
     // A row whose ordering decisions changed is placed differently by its ancestors' plans and
     // may plan its own descendants differently.
     pub(crate) fn note_paint_order_changed(&mut self, row: NodeSlotId) {

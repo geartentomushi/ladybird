@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<style>
+    #box {
+        width: 100px;
+        height: 100px;
+        overflow: hidden;
+        resize: both;
+        background: lightsalmon;
+        will-change: transform;
+    }
+</style>
+<div id="box"></div>
+<script>
+    test(() => {
+        const box = document.getElementById("box");
+        const record = () => {
+            internals.beginDisplayListTrace();
+            internals.recordDisplayListForTesting(false, false, true);
+            return internals.takeDisplayListTrace();
+        };
+
+        internals.recordDisplayListForTesting(false, true, true);
+
+        box.style.resize = "none";
+        const removal = record();
+
+        box.style.resize = "both";
+        const restoration = record();
+        const copiesBackground = trace => /^\s*@viewport\/background COPY$/m.test(trace);
+        const reused = copiesBackground(removal) && copiesBackground(restoration);
+        const removed = !removal.includes("#box/overlay");
+        const restored = /#box\/overlay RECORD$/m.test(restoration);
+        println("Both recordings reuse unchanged paint data: " + reused);
+        println("Retained recording drops the overlay: " + removed);
+        println("Retained recording redraws the grip: " + restored);
+        if (!reused || !removed || !restored) println(removal + restoration);
+    });
+</script>
