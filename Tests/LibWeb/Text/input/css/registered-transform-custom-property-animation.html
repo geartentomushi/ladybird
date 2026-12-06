@@ -4,6 +4,7 @@
     @property --operation { syntax: "<transform-function>"; inherits: false; initial-value: translateX(100px); }
     @property --operations { syntax: "<transform-list>"; inherits: false; initial-value: translateX(100px) scale(2); }
     @property --optional-transform { syntax: "<transform-list> | none"; inherits: false; initial-value: none; }
+    @property --scale-list { syntax: "<transform-list>"; inherits: false; initial-value: scale(3); }
 </style>
 <div id="target"></div>
 <script>
@@ -46,6 +47,16 @@
         discrete.currentTime = 750;
         print("Keyword endpoint after midpoint", "--optional-transform");
         discrete.cancel();
+
+        const mixedScale = target.animate({ "--operation": ["scale(100%)", "scale(3)"] }, 1000);
+        halfway(mixedScale);
+        print("Mixed scale units", "--operation");
+        mixedScale.cancel();
+
+        const zeroScale = target.animate({ "--scale-list": ["scale(0%)", "scale(0%)"] }, { duration: 1000, composite: "accumulate" });
+        halfway(zeroScale);
+        print("Accumulated zero scale", "--scale-list");
+        zeroScale.cancel();
 
         target.style.setProperty("--operation", "translateZ(100px)");
         getComputedStyle(target).getPropertyValue("--operation");

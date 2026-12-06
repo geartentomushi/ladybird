@@ -6341,6 +6341,22 @@ fn interpolate_transform_list_impl(
                 )?);
                 continue;
             }
+            if matches!(
+                transform_function,
+                TRANSFORM_FUNCTION_SCALE
+                    | TRANSFORM_FUNCTION_SCALE_X
+                    | TRANSFORM_FUNCTION_SCALE_Y
+                    | TRANSFORM_FUNCTION_SCALE_Z
+                    | TRANSFORM_FUNCTION_SCALE_3D
+            ) {
+                arguments.push(retained_number(interpolate_f64(
+                    resolve_transform_scale_component(context, from.data())?,
+                    resolve_transform_scale_component(context, to.data())?,
+                    delta,
+                    None,
+                )));
+                continue;
+            }
             arguments.push(interpolate_scalar_value(property_id, from.data(), to.data(), delta, &[]).into_value()?);
         }
         let transformation = RetainedStyleValueData::from_arc(StyleValueArc::new(StyleValueData::Transformation(
@@ -6697,8 +6713,8 @@ fn accumulate_transform_functions_impl(
             .zip(&animated_arguments)
             .map(|(underlying, animated)| {
                 Some(retained_number(
-                    resolve_animation_number(context, underlying.data())?
-                        + resolve_animation_number(context, animated.data())?
+                    resolve_transform_scale_component(context, underlying.data())?
+                        + resolve_transform_scale_component(context, animated.data())?
                         - 1.0,
                 ))
             })
@@ -6919,6 +6935,15 @@ fn resolve_animation_number(context: Option<&FfiAnimationContext>, value: &Style
             .and_then(|context| crate::css::calc::resolve_calculated_number_with_context(value, &context))
             .or_else(|| crate::css::calc::resolve_calculated_number_without_context(value)),
         _ => None,
+    }
+}
+
+fn resolve_transform_scale_component(context: Option<&FfiAnimationContext>, value: &StyleValueData) -> Option<f64> {
+    match value {
+        StyleValueData::Percentage { value } => Some(*value / 100.0),
+        value => resolve_animation_number(context, value).or_else(|| {
+            crate::css::calc::resolve_calculated_percentage_without_context(value).map(|value| value / 100.0)
+        }),
     }
 }
 
