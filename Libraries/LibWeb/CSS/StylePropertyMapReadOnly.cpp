@@ -292,7 +292,7 @@ void web_css_style_map_property_names(bool is_computed, void* raw_source, void* 
                     return;
 
                 element.document().update_style_for_element(element);
-                for (auto id = to_underlying(first_longhand_property_id); id <= to_underlying(last_longhand_property_id); ++id)
+                for (auto id = to_underlying(first_longhand_property_id); id <= to_underlying(last_public_longhand_property_id); ++id)
                     append(names, string_from_property_id(static_cast<PropertyID>(id)).to_utf16_string().into_raw());
                 for (auto const& name : computed_custom_property_names(element))
                     append(names, name.to_utf16_string().into_raw());
@@ -313,7 +313,7 @@ size_t web_css_style_map_property_count(bool is_computed, void* raw_source)
                     return 0;
 
                 element.document().update_style_for_element(element);
-                return number_of_longhand_properties + computed_custom_property_names(element).size();
+                return number_of_public_longhand_properties + computed_custom_property_names(element).size();
             },
             [](GC::Ref<CSSStyleDeclaration> const& declaration) -> size_t {
                 return declaration->length();

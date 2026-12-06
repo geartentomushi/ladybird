@@ -70,6 +70,7 @@ public:
     void note_svg_paint_resource_description_may_have_changed();
 
     RefPtr<CSS::StyleValue const> parse_presentation_attribute(CSS::PropertyID, Utf16View) const;
+    Optional<CSS::PropertyID> svg_viewport_size_property(Utf16FlyString const& attribute) const;
 
 protected:
     explicit SVGElement(DOM::RustMadePrefix);

@@ -257,7 +257,24 @@ bool SVGElement::is_presentational_hint(Utf16FlyString const& name) const
 void SVGElement::apply_presentational_hints(Vector<CSS::StyleProperty>& properties) const
 {
     Base::apply_presentational_hints(properties);
-    properties.extend(presentation_attribute_style());
+    auto is_nested_svg = is_svg_svg_element() && !CSS::svg_element_has_css_layout_box(*this);
+    for (auto const& property : presentation_attribute_style()) {
+        switch (property.property_id) {
+        case CSS::PropertyID::Width:
+        case CSS::PropertyID::Height:
+            if (is_nested_svg)
+                continue;
+            break;
+        case CSS::PropertyID::LibwebSvgViewportWidth:
+        case CSS::PropertyID::LibwebSvgViewportHeight:
+            if (!is_nested_svg)
+                continue;
+            break;
+        default:
+            break;
+        }
+        properties.append(property);
+    }
 }
 
 Vector<CSS::StyleProperty> const& SVGElement::presentation_attribute_style() const
@@ -273,9 +290,24 @@ Vector<CSS::StyleProperty> const& SVGElement::presentation_attribute_style() con
             if (auto style_value = parse_presentation_attribute(*property_id, value))
                 presentation_attribute_style.append({ .property_id = *property_id, .value = style_value.release_nonnull() });
         }
+        if (auto property_id = svg_viewport_size_property(name.as_string()); property_id.has_value()) {
+            if (auto style_value = parse_presentation_attribute(*property_id, value))
+                presentation_attribute_style.append({ .property_id = *property_id, .value = style_value.release_nonnull() });
+        }
     });
     m_presentation_attribute_style = move(presentation_attribute_style);
     return *m_presentation_attribute_style;
+}
+
+Optional<CSS::PropertyID> SVGElement::svg_viewport_size_property(Utf16FlyString const& attribute) const
+{
+    if (!is_svg_svg_element())
+        return {};
+    if (attribute == AttributeNames::width)
+        return CSS::PropertyID::LibwebSvgViewportWidth;
+    if (attribute == AttributeNames::height)
+        return CSS::PropertyID::LibwebSvgViewportHeight;
+    return {};
 }
 
 namespace {
@@ -367,29 +399,32 @@ void SVGElement::update_presentation_attribute_style(Utf16FlyString const& name,
     if (!m_presentation_attribute_style.has_value() || namespace_.has_value())
         return;
 
-    auto property_id = property_id_for_presentational_attribute(name, local_name());
-    if (!property_id.has_value())
-        return;
-
-    RefPtr<CSS::StyleValue const> style_value;
-    if (value.has_value())
-        style_value = parse_presentation_attribute(*property_id, *value);
-    auto existing_index = m_presentation_attribute_style->find_first_index_if([&](auto const& property) {
-        return property.property_id == *property_id;
-    });
-    if (style_value) {
-        if (existing_index.has_value()) {
-            (*m_presentation_attribute_style)[*existing_index].value = style_value.release_nonnull();
+    bool changed = false;
+    for (auto property_id : { property_id_for_presentational_attribute(name, local_name()), svg_viewport_size_property(name) }) {
+        if (!property_id.has_value())
+            continue;
+        RefPtr<CSS::StyleValue const> style_value;
+        if (value.has_value())
+            style_value = parse_presentation_attribute(*property_id, *value);
+        auto existing_index = m_presentation_attribute_style->find_first_index_if([&](auto const& property) {
+            return property.property_id == *property_id;
+        });
+        if (style_value) {
+            if (existing_index.has_value()) {
+                (*m_presentation_attribute_style)[*existing_index].value = style_value.release_nonnull();
+            } else {
+                m_presentation_attribute_style->append({ .property_id = *property_id, .value = style_value.release_nonnull() });
+            }
+        } else if (existing_index.has_value()) {
+            m_presentation_attribute_style->remove(*existing_index);
         } else {
-            m_presentation_attribute_style->append({ .property_id = *property_id, .value = style_value.release_nonnull() });
+            continue;
         }
-    } else if (existing_index.has_value()) {
-        m_presentation_attribute_style->remove(*existing_index);
-    } else {
-        return;
+        changed = true;
     }
 
-    publish_presentation_attribute_style();
+    if (changed)
+        publish_presentation_attribute_style();
 }
 
 void SVGElement::publish_presentation_attribute_style()

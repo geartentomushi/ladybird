@@ -83,7 +83,13 @@ def populate_all_property_longhands(properties: dict) -> None:
         raise ValueError("Missing 'all' property")
 
     for name, value in properties.items():
-        if "longhands" in value or "legacy-alias-for" in value or name == "direction" or name == "unicode-bidi":
+        if (
+            "longhands" in value
+            or "legacy-alias-for" in value
+            or value.get("internal")
+            or name == "direction"
+            or name == "unicode-bidi"
+        ):
             continue
         all_entry["longhands"].append(name)
 
@@ -136,6 +142,7 @@ def property_ids_in_enum_order(properties: dict) -> tuple[list, list, list]:
             else:
                 noninherited_longhand_property_ids.append(name)
 
+    noninherited_longhand_property_ids.sort(key=lambda name: bool(properties[name].get("internal")))
     return shorthand_property_ids, inherited_longhand_property_ids, noninherited_longhand_property_ids
 
 
@@ -181,6 +188,8 @@ static constexpr PropertyListEntry s_property_list[] = {
         (noninherited_longhand_property_ids, False),
     ):
         for name in ids:
+            if properties[name].get("internal"):
+                continue
             out.write(f'    {{ "{name}"sv, {"true" if is_inherited else "false"} }},\n')
 
     out.write("""};
@@ -226,6 +235,9 @@ enum class PropertyID : {property_id_underlying_type} {{
     last_property_id = noninherited_longhand_property_ids[-1]
     first_longhand_property_id = inherited_longhand_property_ids[0]
     last_longhand_property_id = noninherited_longhand_property_ids[-1]
+    last_public_longhand_property_id = next(
+        name for name in reversed(noninherited_longhand_property_ids) if not properties[name].get("internal")
+    )
     first_inherited_property_id = inherited_longhand_property_ids[0]
     last_inherited_property_id = inherited_longhand_property_ids[-1]
 
@@ -274,6 +286,8 @@ constexpr PropertyID last_inherited_property_id = PropertyID::{title_casify(last
 constexpr PropertyID first_longhand_property_id = PropertyID::{title_casify(first_longhand_property_id)};
 constexpr PropertyID last_longhand_property_id = PropertyID::{title_casify(last_longhand_property_id)};
 constexpr size_t number_of_longhand_properties = to_underlying(last_longhand_property_id) - to_underlying(first_longhand_property_id) + 1;
+constexpr auto last_public_longhand_property_id = PropertyID::{title_casify(last_public_longhand_property_id)};
+constexpr size_t number_of_public_longhand_properties = to_underlying(last_public_longhand_property_id) - to_underlying(first_longhand_property_id) + 1;
 
 struct LogicalAliasMappingContext {{
     WritingMode writing_mode;
@@ -333,6 +347,8 @@ static auto generate_camel_case_property_table()
 """)
 
     for name, value in properties.items():
+        if value.get("internal"):
+            continue
         legacy_alias_for = value.get("legacy-alias-for")
         target = title_casify(legacy_alias_for) if legacy_alias_for is not None else title_casify(name)
         out.write(f"""
@@ -363,6 +379,8 @@ Optional<PropertyID> property_id_from_camel_case_string(Utf16View string)
 
     property_ids_by_name = {}
     for name, value in properties.items():
+        if value.get("internal"):
+            continue
         legacy_alias_for = value.get("legacy-alias-for")
         target = title_casify(legacy_alias_for) if legacy_alias_for is not None else title_casify(name)
         property_ids_by_name[name] = f"PropertyID::{target}"

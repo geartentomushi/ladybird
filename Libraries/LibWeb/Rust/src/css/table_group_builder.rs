@@ -588,6 +588,12 @@ fn build_svg_reset_group(
         ry: ComputedLengthPercentageOrAuto::from_data(values.handle(property_id::RY)),
         x: retained(property_id::X),
         y: retained(property_id::Y),
+        viewport_width: ComputedLengthPercentageOrAuto::from_data(
+            values.handle(property_id::_LIBWEB_SVG_VIEWPORT_WIDTH),
+        ),
+        viewport_height: ComputedLengthPercentageOrAuto::from_data(
+            values.handle(property_id::_LIBWEB_SVG_VIEWPORT_HEIGHT),
+        ),
         stop_color: color(property_id::STOP_COLOR),
         stop_opacity: opacity(property_id::STOP_OPACITY) as f32,
         flood_color: color(property_id::FLOOD_COLOR),

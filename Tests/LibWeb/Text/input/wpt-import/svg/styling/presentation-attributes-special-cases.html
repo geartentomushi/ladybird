@@ -21,13 +21,24 @@ if (propertiesAreSupported(["cx", "cy"])) {
 }
 
 if (propertiesAreSupported(["x", "y", "width", "height"])) {
-  for (let e of ["foreignObject", "image", "rect", "svg"]) {
+  for (let e of ["foreignObject", "image", "rect"]) {
     test(function() {
       for (let p of ["x", "y", "width", "height"]) {
         assertPresentationAttributeIsSupported(e, p, "1", p);
       }
     }, `x, y, width, and height presentation attributes supported on ${e} element`);
   }
+}
+
+if (propertiesAreSupported(["x", "y", "width", "height"])) {
+  test(function() {
+    for (let p of ["x", "y"]) {
+      assertPresentationAttributeIsSupported("svg", p, "1", p);
+    }
+    for (let p of ["width", "height"]) {
+      assertPresentationAttributeIsNotSupported("svg", p, "1", p);
+    }
+  }, "x and y, but not width and height, are presentation attributes on nested svg elements");
 }
 
 if (CSS.supports("r", "initial")) {

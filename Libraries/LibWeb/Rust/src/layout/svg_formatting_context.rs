@@ -3816,12 +3816,24 @@ impl<'pass> SvgFormattingContext<'pass> {
         let nested_viewport_y = style.y().to_px(self.viewport_height);
         // The value auto for width and height on the ‘svg’ element is treated as 100%.
         // https://svgwg.org/svg2-draft/geometry.html#Sizing
-        let nested_viewport_width = if style.width().is_auto() {
+        // Only the outermost <svg> is sized by the CSS width and height properties.
+        let nested_svg_size = (self.node_kind(viewport) == NodeKind::SVGSVGBox).then(|| {
+            let svg = style.svg_reset();
+            (
+                svg.viewport_width.to_px(self.viewport_width),
+                svg.viewport_height.to_px(self.viewport_height),
+            )
+        });
+        let nested_viewport_width = if let Some((width, _)) = nested_svg_size {
+            width
+        } else if style.width().is_auto() {
             self.viewport_width
         } else {
             style.width().to_px(self.viewport_width)
         };
-        let nested_viewport_height = if style.height().is_auto() {
+        let nested_viewport_height = if let Some((_, height)) = nested_svg_size {
+            height
+        } else if style.height().is_auto() {
             self.viewport_height
         } else {
             style.height().to_px(self.viewport_height)

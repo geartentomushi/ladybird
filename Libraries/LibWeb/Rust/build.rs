@@ -814,6 +814,7 @@ fn generate_property_metadata(manifest_dir: &Path, out_dir: &Path) -> Result<(),
             noninherited_longhands.push(name.clone());
         }
     }
+    noninherited_longhands.sort_by_key(|name| properties[name]["internal"].as_bool().unwrap_or(false));
 
     // Identifier assignment: Custom = 0, then the three runs in order.
     let mut ids = std::collections::HashMap::new();
@@ -1106,6 +1107,7 @@ fn generate_property_metadata(manifest_dir: &Path, out_dir: &Path) -> Result<(),
                     let object = value.as_object().unwrap();
                     !object.contains_key("longhands")
                         && !object.contains_key("legacy-alias-for")
+                        && !value["internal"].as_bool().unwrap_or(false)
                         && name.as_str() != "all"
                         && name.as_str() != "direction"
                         && name.as_str() != "unicode-bidi"
@@ -1139,6 +1141,7 @@ fn generate_property_metadata(manifest_dir: &Path, out_dir: &Path) -> Result<(),
     // their canonical IDs instead of assigning separate IDs.
     let mut property_name_lookup: Vec<(&str, u16)> = properties
         .iter()
+        .filter(|(_, value)| !value["internal"].as_bool().unwrap_or(false))
         .map(|(name, value)| {
             let object = value.as_object().unwrap();
             let target = object
@@ -1420,17 +1423,12 @@ fn generate_property_metadata(manifest_dir: &Path, out_dir: &Path) -> Result<(),
             expanded_longhands(longhand.as_str().unwrap(), properties, all_longhands, result);
         }
     }
-    let all_longhands: Vec<String> = inherited_longhands
-        .iter()
-        .chain(&noninherited_longhands)
-        .filter(|name| name.as_str() != "direction" && name.as_str() != "unicode-bidi")
-        .cloned()
-        .collect();
+    let all_longhands = &immediate_longhands[shorthands.iter().position(|name| name == "all").unwrap()];
     let expanded_shorthand_longhands: Vec<Vec<String>> = shorthands
         .iter()
         .map(|name| {
             let mut result = Vec::new();
-            expanded_longhands(name, &properties, &all_longhands, &mut result);
+            expanded_longhands(name, &properties, all_longhands, &mut result);
             result
         })
         .collect();
