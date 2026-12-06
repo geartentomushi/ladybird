@@ -1,0 +1,12 @@
+transition animations: 3
+0ms: 6px, 6px, 6px / 6px, 6px, 6px
+500ms: 8px, 8px, 8px / 8px, 8px, 8px
+999ms: 9.996px, 9.996px, 9.996px / 9.996px, 9.996px, 9.996px
+1000ms: 10px, 10px, 10px / 10px, 10px, 10px
+stroke-width keyframes: 6px, 10px
+implicit animations: 1
+0ms: 6px, 6px, 6px / 6px, 6px, 6px
+500ms: 8px, 8px, 8px / 8px, 8px, 8px
+999ms: 9.996px, 9.996px, 9.996px / 9.996px, 9.996px, 9.996px
+1000ms: 10px, 10px, 10px / 10px, 10px, 10px
+stroke-width keyframes: 6px, 10px

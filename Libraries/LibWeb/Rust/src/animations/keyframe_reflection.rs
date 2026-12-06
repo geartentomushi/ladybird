@@ -165,7 +165,7 @@ pub(crate) fn css_keyframes_of_copy(effect: &ReflectedEffect) -> Vec<CssKeyframe
     if let Some(set) = effect.keyframes.as_deref()
         && set.origin() == KeyframeOrigin::Transition
     {
-        unscale_by_zoom(&mut frames, f64::from(set.computed_value_zoom()));
+        unscale_by_zoom(&mut frames, f64::from(set.computed_value_zoom()), None);
     }
     frames
 }
@@ -185,7 +185,7 @@ pub(crate) fn computed_css_keyframes(effect: &ReflectedEffect) -> Vec<CssKeyfram
         return frames;
     };
     if set.origin() == KeyframeOrigin::Transition {
-        unscale_by_zoom(&mut frames, f64::from(set.computed_value_zoom()));
+        unscale_by_zoom(&mut frames, f64::from(set.computed_value_zoom()), None);
         return frames;
     }
     if set.declared_keyframes().is_none() {
@@ -273,20 +273,24 @@ pub(crate) fn computed_css_keyframes(effect: &ReflectedEffect) -> Vec<CssKeyfram
         // SAFETY: The effect keeps its target alive.
         unsafe { web_animation_effective_zoom_of_target(target, pseudo_element.is_some(), pseudo_element.unwrap_or(0)) }
     });
-    unscale_by_zoom(&mut frames, zoom);
+    unscale_by_zoom(&mut frames, zoom, target.filter(|_| pseudo_element.is_none()));
     frames
 }
 
 /// Unscales the values of the longhands `frames` give by the effective zoom `zoom`.
 /// https://drafts.csswg.org/css-viewport/#zoom-om
-fn unscale_by_zoom(frames: &mut [CssKeyframe], zoom: f64) {
+fn unscale_by_zoom(frames: &mut [CssKeyframe], zoom: f64, target: Option<NonNull<c_void>>) {
     use crate::css::property_metadata::property_id;
+    if zoom == 1.0 {
+        return;
+    }
     for frame in frames {
         for (property, value) in &mut frame.properties {
-            if matches!(
-                property,
-                KeyframeProperty::Id(property_id::ZOOM) | KeyframeProperty::Custom(_)
-            ) {
+            let KeyframeProperty::Id(id) = *property else {
+                continue;
+            };
+            if id == property_id::ZOOM || target.is_some_and(|target| animation_lengths_use_svg_user_units(target, id))
+            {
                 continue;
             }
             let unscaled = crate::css::style_value::rust_style_value_unscaled_by_zoom(value.data(), zoom);
@@ -296,6 +300,11 @@ fn unscale_by_zoom(frames: &mut [CssKeyframe], zoom: f64) {
             }
         }
     }
+}
+
+pub(super) fn animation_lengths_use_svg_user_units(target: NonNull<c_void>, property: u16) -> bool {
+    // SAFETY: The caller keeps the target element alive.
+    unsafe { web_animation_lengths_use_svg_user_units(target, property) }
 }
 
 /// Computes over the style of the host's `DOM::Element` `target`, or its pseudo-element of the host's
@@ -389,6 +398,8 @@ fn compute_css_keyframe_values(
 }
 
 unsafe extern "C" {
+    fn web_animation_lengths_use_svg_user_units(target: NonNull<c_void>, property: u16) -> bool;
+
     /// Computes over the style of the target what the declarations `properties` of `keyframe_count` keyframes, from a
     /// style sheet with `resource_context`, compute to, emitting each computed value with the index of its keyframe and
     /// each value of the target with `keyframe_count`, or answers false where the target has no style. `properties`
@@ -416,6 +427,11 @@ unsafe extern "C" {
 #[cfg(test)]
 mod ffi_test_stubs {
     use super::*;
+
+    #[unsafe(no_mangle)]
+    extern "C" fn web_animation_lengths_use_svg_user_units(_target: NonNull<c_void>, _property: u16) -> bool {
+        false
+    }
 
     #[unsafe(no_mangle)]
     extern "C" fn web_animation_compute_css_keyframe_values(

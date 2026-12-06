@@ -541,6 +541,10 @@ impl RetainedState {
         self.projection.adjustment_facts(node)
     }
 
+    pub(crate) fn has_svg_document_element(&self) -> bool {
+        self.document_style_computation_inputs.has_svg_document_element
+    }
+
     /// Record what the element gives the natural size of its replaced content.
     pub fn set_element_replaced_content_input(&mut self, node: StyleNodeID, input: ReplacedContentInput) {
         // NB: A fork shares the table until either side writes it, so an input that moves nothing writes nothing.

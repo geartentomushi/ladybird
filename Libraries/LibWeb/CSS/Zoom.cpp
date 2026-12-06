@@ -16,6 +16,12 @@
 
 namespace Web::CSS {
 
+bool animation_lengths_use_svg_user_units(PropertyID property_id, DOM::Element const& element)
+{
+    return element.is_svg_element()
+        && StyleValueFFI::rust_animation_lengths_use_svg_user_units(to_underlying(property_id), svg_element_has_css_layout_box(element));
+}
+
 // https://drafts.csswg.org/css-viewport/#zoom-om
 // Computed style APIs (i.e., all values returned by getComputedStyle()) that are non-auto and non-percentage lengths
 // must be unscaled.
@@ -35,7 +41,8 @@ NonnullRefPtr<StyleValue const> unscaled_by_zoom_for_cssom(PropertyID property_i
             property_id = map_logical_alias_to_physical_property(property_id, { style.writing_mode(), style.direction() });
         auto const* animation = style.animated_properties();
         bool const is_animated = animation && ComputedValuesFFI::rust_animated_overlay_effective_value(animation->overlay(), to_underlying(property_id), style.is_property_important(property_id));
-        if (!is_animated && !StyleValueFFI::rust_zoom_applies_to_property_lengths(to_underlying(property_id), svg_element_has_css_layout_box(abstract_element.element())))
+        if (is_animated ? animation_lengths_use_svg_user_units(property_id, abstract_element.element())
+                        : !StyleValueFFI::rust_zoom_applies_to_property_lengths(to_underlying(property_id), svg_element_has_css_layout_box(abstract_element.element())))
             return value;
     }
     return unscaled_by_zoom(property_id, move(value), zoom);

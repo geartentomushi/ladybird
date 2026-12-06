@@ -1079,6 +1079,7 @@ impl RetainedState {
                         &mut effective_color_scheme,
                         false,
                         false,
+                        None,
                     );
                 }
                 declared

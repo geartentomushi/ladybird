@@ -3200,6 +3200,22 @@ pub(crate) fn zoom_applies_to_property_lengths(property: u16, is_svg: bool, has_
             ))
 }
 
+pub(crate) fn animation_lengths_use_svg_user_units(property: u16, is_svg: bool, has_svg_css_box: bool) -> bool {
+    use crate::css::property_metadata::property_id as prop;
+    matches!(
+        property,
+        prop::STROKE_WIDTH
+            | prop::MARGIN_TOP
+            | prop::MARGIN_RIGHT
+            | prop::MARGIN_BOTTOM
+            | prop::MARGIN_LEFT
+            | prop::PADDING_TOP
+            | prop::PADDING_RIGHT
+            | prop::PADDING_BOTTOM
+            | prop::PADDING_LEFT
+    ) && !zoom_applies_to_property_lengths(property, is_svg, has_svg_css_box)
+}
+
 /// https://drafts.csswg.org/css-viewport/#effective-zoom
 /// The zoom a longhand drive applies to the lengths it computes.
 #[derive(Clone, Copy)]
@@ -3401,6 +3417,7 @@ pub(crate) unsafe fn drive_property_computation(
     effective_color_scheme: &mut i16,
     coordinate_overflow_keywords: bool,
     preserve_background_lists: bool,
+    animation_svg_box: Option<bool>,
 ) {
     use crate::css::property_metadata::{
         NUMBER_OF_LONGHAND_PROPERTIES, REQUIRES_COMPUTATION_ALWAYS, REQUIRES_COMPUTATION_CASCADED,
@@ -3559,7 +3576,8 @@ pub(crate) unsafe fn drive_property_computation(
             inherited_property_id,
             box_type_input.is_svg_element,
             box_type_input.has_svg_css_box,
-        );
+        ) && !animation_svg_box
+            .is_some_and(|has_css_box| animation_lengths_use_svg_user_units(inherited_property_id, true, has_css_box));
 
         let mut value: Option<&RetainedStyleValueData> = None;
         let mut source_slot = -1;
@@ -3724,7 +3742,7 @@ pub(crate) unsafe fn drive_property_computation(
         };
         let root_font_scale = if !root_font_is_unzoomed
             && !zoom.applies_to_lengths
-            && !box_type_input.has_svg_css_box
+            && !animation_svg_box.unwrap_or(box_type_input.has_svg_css_box)
             && matches!(
                 inherited_property_id,
                 prop::MARGIN_TOP
@@ -6657,6 +6675,7 @@ unsafe fn create_document_style_record(
                     &mut effective_color_scheme,
                     true,
                     false,
+                    None,
                 );
             }
         }
@@ -6746,6 +6765,8 @@ fn compute_animation_keyframe_longhands(
     let parent_snapshot = inheritance_parent_record.map(keyframe_parent_snapshot_of_record);
     use crate::css::style::bridge::element_adjustment_fact as fact;
     let target_facts = style_engine.element_adjustment_facts(target);
+    let animation_svg_box = (pseudo.is_none() && target_facts & fact::IS_SVG_ELEMENT != 0)
+        .then_some(target_facts & (fact::IS_SVG_CONTAINER | fact::FORCE_POSITION_STATIC) == fact::IS_SVG_CONTAINER);
     let parent_facts = style_engine
         .inheritance_parent(target)
         .map_or(0, |parent| style_engine.element_adjustment_facts(parent));
@@ -6826,8 +6847,7 @@ fn compute_animation_keyframe_longhands(
                 values[index] = Some(value);
                 continue;
             }
-            // The animation driver takes unzoomed declarations and computes zoomed endpoints
-            // for interpolation and export. Inherited CSS-box lengths are already zoomed.
+            // Inherited CSS-box lengths must cross into SVG user space before the keyframe drive.
             let id = property.physical_property_id;
             let scales_lengths = |facts| {
                 zoom_applies_to_property_lengths(
@@ -6912,12 +6932,13 @@ fn compute_animation_keyframe_longhands(
                         phase,
                         length_resolution_context,
                         None,
-                        false,
+                        style_engine.has_svg_document_element(),
                         None,
                         &mut results,
                         &mut effective_color_scheme,
                         false,
                         preserve_background_lists,
+                        animation_svg_box,
                     );
                 }
             }

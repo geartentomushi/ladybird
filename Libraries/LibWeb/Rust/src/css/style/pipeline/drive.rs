@@ -673,6 +673,7 @@ impl RetainedState {
                 effective_color_scheme,
                 true,
                 false,
+                None,
             );
             counters.add(
                 Counter::EnginePhysicalLonghandEvaluations,

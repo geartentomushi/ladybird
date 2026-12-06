@@ -1947,7 +1947,17 @@ pub unsafe extern "C" fn animations_document_animations_run_transition_step(
                 delay: action.delay,
                 duration: action.active_duration,
                 timing_function: action.timing_function.cast(),
-                computed_value_zoom,
+                computed_value_zoom: if computed_value_zoom != 1.0
+                    && target.pseudo_element.is_none()
+                    && action.custom_name == 0
+                    && super::keyframe_reflection::animation_lengths_use_svg_user_units(
+                        target.element,
+                        action.property_id,
+                    ) {
+                    1.0
+                } else {
+                    computed_value_zoom
+                },
             };
             let timeline = timeline
                 .get_or_insert_with(|| default_document_timeline(element_node_document(target.element)))
@@ -2305,7 +2315,15 @@ pub unsafe extern "C" fn animations_element_animations_adopt_lane_transitions(
             delay: lane_transition.delay,
             duration: lane_transition.duration,
             timing_function: lane_transition.timing_function.cast(),
-            computed_value_zoom: effective_zoom,
+            computed_value_zoom: if effective_zoom != 1.0
+                && super::keyframe_reflection::animation_lengths_use_svg_user_units(
+                    element,
+                    lane_transition.property_id,
+                ) {
+                1.0
+            } else {
+                effective_zoom
+            },
         };
         // SAFETY: Guaranteed by the caller.
         let transition = unsafe { start_a_provisional_transition(&start, timeline.clone(), perform) };

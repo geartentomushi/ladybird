@@ -1,0 +1,40 @@
+<!doctype html>
+<script src="../include.js"></script>
+<style>
+    svg { zoom: 2; }
+    rect { stroke-width: 6px; margin-top: 6px; padding-left: 6px; }
+    #transition { transition: stroke-width 1s linear, margin-top 1s linear, padding-left 1s linear; }
+    #implicit { animation: implicit 1s linear both paused; }
+    @keyframes implicit {
+        to { stroke-width: 10px; margin-top: 10px; padding-left: 10px; }
+    }
+</style>
+<svg>
+    <rect id="transition" width="10" height="10"></rect>
+    <rect id="implicit" width="10" height="10"></rect>
+</svg>
+<script>
+    test(() => {
+        const properties = ["stroke-width", "margin-top", "padding-left"];
+        const transition = document.getElementById("transition");
+        getComputedStyle(transition).strokeWidth;
+        transition.style.strokeWidth = transition.style.marginTop = transition.style.paddingLeft = "10px";
+        getComputedStyle(transition).strokeWidth;
+
+        for (const target of [transition, document.getElementById("implicit")]) {
+            const animations = target.getAnimations();
+            println(`${target.id} animations: ${animations.length}`);
+            for (const animation of animations)
+                animation.pause();
+            for (const time of [0, 500, 999, 1000]) {
+                for (const animation of animations)
+                    animation.currentTime = time;
+                const resolved = getComputedStyle(target);
+                const typed = target.computedStyleMap();
+                println(`${time}ms: ${properties.map(name => resolved.getPropertyValue(name)).join(", ")} / ${properties.map(name => typed.get(name)).join(", ")}`);
+            }
+            const strokeAnimation = animations.find(animation => !animation.transitionProperty || animation.transitionProperty === "stroke-width");
+            println(`stroke-width keyframes: ${strokeAnimation.effect.getKeyframes().map(frame => frame.strokeWidth).join(", ")}`);
+        }
+    });
+</script>
