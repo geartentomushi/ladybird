@@ -6261,9 +6261,18 @@ impl<'pass> BlockFormattingContext<'pass> {
                     laid_out.cells.margin_bottom = CssPixels::default();
                 }
             } else {
-                laid_out
-                    .cells
-                    .set_content_block_size((total_block_size - consumed).max(CssPixels::default()));
+                let unused_fragment_space =
+                    continuation
+                        .as_ref()
+                        .map_or(CssPixels::default(), |token| match token.resume {
+                            fragmentation::BlockResume::InColumnFlex {
+                                unused_fragment_space, ..
+                            } => unused_fragment_space,
+                            _ => CssPixels::default(),
+                        });
+                laid_out.cells.set_content_block_size(
+                    (total_block_size - consumed - unused_fragment_space).max(CssPixels::default()),
+                );
                 if continued_after_row_box_ended {
                     laid_out.cells.padding_bottom = CssPixels::default();
                     laid_out.cells.border_bottom = CssPixels::default();

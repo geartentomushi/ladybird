@@ -30,6 +30,12 @@
         <div style="padding-bottom: 20px"></div>
     </div>
 </div>
+<div id="definite-height" class="columns">
+    <div class="flex" style="height: 250px">
+        <div style="height: 90px"></div>
+        <div style="height: 120px; padding: 20px"></div>
+    </div>
+</div>
 <script>
     test(() => {
         for (const columns of document.querySelectorAll(".columns")) {
@@ -40,6 +46,8 @@
                 println([...box.getClientRects()].map(({ x, y, width, height }) =>
                     `${x - origin.x},${y - origin.y} ${width}x${height}`).join(" | "));
             }
+            if (flex.style.height)
+                println(`computed height: ${getComputedStyle(flex).height}, offset height: ${flex.offsetHeight}`);
         }
     });
 </script>

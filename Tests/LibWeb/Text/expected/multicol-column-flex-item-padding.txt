@@ -16,3 +16,8 @@ deferred-end-only
 0,0 50x100 | 50,0 50x20
 0,0 50x90
 50,0 50x20
+definite-height
+0,0 50x100 | 50,0 50x100 | 100,0 50x50
+0,0 50x90
+50,0 50x100 | 100,0 50x60
+computed height: 250px, offset height: 100

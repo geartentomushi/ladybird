@@ -4913,9 +4913,13 @@ impl<'pass> FlexFormattingContext<'pass> {
             return false;
         };
         let incoming = fragmentainer.incoming.as_deref();
-        let first_item = match incoming.map(|token| &token.resume) {
-            None => 0,
-            Some(fragmentation::BlockResume::InColumnFlex { item_index, .. }) => *item_index,
+        let (first_item, unused_fragment_space) = match incoming.map(|token| &token.resume) {
+            None => (0, CssPixels::default()),
+            Some(fragmentation::BlockResume::InColumnFlex {
+                item_index,
+                unused_fragment_space,
+                ..
+            }) => (*item_index, *unused_fragment_space),
             _ => unreachable!("a flex container continues with its item stream"),
         };
         let consumed = incoming.map_or(CssPixels::default(), |token| token.consumed_block_size);
@@ -5061,6 +5065,18 @@ impl<'pass> FlexFormattingContext<'pass> {
         let breaks_before_end_decoration = breaks_before_end_decoration
             || (end_decoration > zero && fragment_end == block_size && remaining_content > available);
         if fragment_end < block_size || breaks_before_end_decoration {
+            let mut outcome = fragmentainer.outcome_mut();
+            let painted_block_size = outcome
+                .column_flex_fragment_block_size
+                .unwrap_or(fragment_end - consumed);
+            let unused_fragment_space = if container_cells.has_definite_block_size() {
+                outcome.column_flex_fragment_block_size =
+                    Some(painted_block_size.min((remaining_content - unused_fragment_space).max(zero)));
+                unused_fragment_space + (painted_block_size - (fragment_end - consumed)).max(zero)
+            } else {
+                zero
+            };
+            drop(outcome);
             fragmentainer.note_space_shortage(if breaks_before_end_decoration && fragment_end == block_size {
                 remaining_content + end_decoration
             } else {
@@ -5071,6 +5087,7 @@ impl<'pass> FlexFormattingContext<'pass> {
                 consumed_block_size: fragment_end,
                 resume: fragmentation::BlockResume::InColumnFlex {
                     item_index: next_item,
+                    unused_fragment_space,
                     padding_top: container_cells.padding_top(),
                     border_top: container_cells.border_top(),
                 },
