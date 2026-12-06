@@ -2771,6 +2771,7 @@ impl<'pass> SvgFormattingContext<'pass> {
         )
     }
 
+    #[expect(clippy::too_many_arguments)]
     fn shape_svg_text_in_direction(
         &self,
         style: StyleValues<'_>,
