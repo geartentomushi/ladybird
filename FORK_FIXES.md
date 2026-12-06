@@ -820,6 +820,11 @@ Status tags:
 - **Why it existed**: The speculative HTML parser fetched image URLs even when the element used `loading="lazy"`.
 - **Fix**: The speculative scanner skips lazy images and lets the normal image-loading algorithm decide when to fetch them.
 
+### Keep ruby annotations inside paragraphs *(Active; [PR #203](https://github.com/geartentomushi/ladybird/pull/203))*
+- **Issue**: A `<ruby>` element inside a paragraph pushed itself and the following text outside the paragraph.
+- **Why it existed**: The HTML parser incorrectly closed open paragraphs when it encountered a `<ruby>` start tag.
+- **Fix**: Handle `<ruby>` using the standard in-body start-tag rule, which leaves the paragraph open.
+
 ### [PR #10](https://github.com/geartentomushi/ladybird/pull/10) — Expose `Navigator.userAgentData` and User-Agent Client Hints *(Active)*
 - **Issue**: Sites reading `navigator.userAgentData` or `Sec-CH-UA*` headers received `undefined` / missing headers.
 - **Why it existed**: Ladybird did not implement the User-Agent Client Hints JS API or request headers.

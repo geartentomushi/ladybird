@@ -1,0 +1,15 @@
+<!doctype html>
+<meta charset="utf-8">
+<script src="../include.js"></script>
+<p id="paragraph">Read <ruby>漢<rt>kan</rt></ruby> today.</p>
+<script>
+    test(() => {
+        const paragraph = document.getElementById("paragraph");
+        println(paragraph.outerHTML);
+        const fragment = document.createElement("div");
+        fragment.innerHTML = "<p>Left <ruby>a<rt>reading</rt></ruby> right</p>";
+        println(fragment.innerHTML);
+        fragment.innerHTML = "<p><b>first</p><ruby>漢<rt>kan</rt></ruby>";
+        println(fragment.innerHTML);
+    });
+</script>
