@@ -766,6 +766,11 @@ Status tags:
 - **Why it existed**: The width descriptor accepted only one value and face matching rounded widths to preset categories.
 - **Fix**: Accept ranges for both `font-width` and `font-stretch`, match their exact percentage bounds, and constrain the width applied by CSS to the chosen face's range.
 
+### [PR pending](https://github.com/geartentomushi/ladybird/pulls) — Match `@font-face` oblique angle ranges *(Active)*
+- **Issue**: Requests for italic or oblique text could select the wrong web font.
+- **Why it existed**: The style descriptor did not accept two angles, and matching did not distinguish between different oblique angles.
+- **Fix**: Keep both angle bounds for matching, and prefer ranges that contain the requested angle before searching nearby angles in the appropriate direction.
+
 ### Apply per-face font metric overrides *(Active; PR pending)*
 - **Issue**: Fallback fonts with `@font-face` metric overrides used the original font metrics for normal line height, inline layout, and `lh`/`rlh` lengths.
 - **Why it existed**: The descriptors were serialized for CSSOM but not carried into the fonts used by style and layout.

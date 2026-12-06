@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<style>
+    @font-face {
+        font-family: RefHash;
+        src: url(../../../Assets/HashSans.woff);
+    }
+    @font-face {
+        font-family: RefLato;
+        src: url(../../../Assets/Lato-Bold.ttf);
+    }
+    @font-face {
+        font-family: Matched;
+        font-style: oblique 60deg 30deg;
+        src: url(../../../Assets/HashSans.woff);
+    }
+    @font-face {
+        font-family: Matched;
+        font-style: oblique 40deg 50deg;
+        src: url(../../../Assets/Lato-Bold.ttf);
+    }
+    @font-face {
+        font-family: Fractional;
+        font-style: oblique 35.2deg;
+        src: url(../../../Assets/HashSans.woff);
+    }
+    @font-face {
+        font-family: Fractional;
+        font-style: oblique 40deg;
+        src: url(../../../Assets/Lato-Bold.ttf);
+    }
+    span { font-size: 40px; font-synthesis: none; }
+</style>
+<span id="ref-hash" style="font-family: RefHash">WWWW</span>
+<span id="ref-lato" style="font-family: RefLato">WWWW</span>
+<span id="italic" style="font-family: Matched; font-style: italic">WWWW</span>
+<span id="oblique" style="font-family: Matched; font-style: oblique 35deg">WWWW</span>
+<span id="fractional" style="font-family: Fractional; font-style: oblique 35.2deg">WWWW</span>
+<script src="../include.js"></script>
+<script>
+    promiseTest(async () => {
+        await document.fonts.ready;
+        const width = id => document.getElementById(id).offsetWidth;
+        const hashWidth = width("ref-hash");
+        println(`reference fonts differ: ${hashWidth !== width("ref-lato")}`);
+        println(`italic uses the nearer lower endpoint: ${width("italic") === hashWidth}`);
+        println(`oblique uses the range containing 35deg: ${width("oblique") === hashWidth}`);
+        println(`the exact fractional angle wins: ${width("fractional") === hashWidth}`);
+        println(`CSSOM preserves descriptor endpoint order: ${document.styleSheets[0].cssRules[2].style.getPropertyValue("font-style") === "oblique 60deg 30deg"}`);
+        println(`the font-style property rejects ranges: ${!CSS.supports("font-style", "oblique 60deg 30deg")}`);
+    });
+</script>

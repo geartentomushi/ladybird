@@ -56,10 +56,9 @@
       },
       "font-style": {
         "initial": "auto",
-        "FIXME": "Support angles for oblique",
         "syntax": [
           "auto",
-          "<'font-style'>"
+          "<font-style-range>"
         ]
       },
       "font-variation-settings": {

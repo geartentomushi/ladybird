@@ -79,6 +79,7 @@ public:
     struct Family {
         Vector<FontFaceKey const*> face_keys;
         bool has_width_ranges { false };
+        bool has_oblique_faces { false };
     };
 
     struct PaletteValues {
@@ -184,6 +185,7 @@ private:
             auto& family = m_families.ensure(entry.key.family_name);
             family.face_keys.append(&entry.key);
             family.has_width_ranges |= entry.key.width.min != entry.key.width.max;
+            family.has_oblique_faces |= entry.key.slope == 2;
         }
     }
 

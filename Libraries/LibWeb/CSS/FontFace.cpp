@@ -13,6 +13,7 @@
 #include <LibCore/Promise.h>
 #include <LibGC/Heap.h>
 #include <LibGC/Weak.h>
+#include <LibGfx/Font/FontStyleMapping.h>
 #include <LibGfx/Font/FontSupport.h>
 #include <LibGfx/Font/Typeface.h>
 #include <LibJS/Runtime/ArrayBuffer.h>
@@ -32,6 +33,7 @@
 #include <LibWeb/CSS/Parser/Parser.h>
 #include <LibWeb/CSS/StyleComputer.h>
 #include <LibWeb/CSS/StyleSheetState.h>
+#include <LibWeb/CSS/StyleValues/AngleStyleValue.h>
 #include <LibWeb/CSS/StyleValues/CalculatedStyleValue.h>
 #include <LibWeb/CSS/StyleValues/ComputationContext.h>
 #include <LibWeb/CSS/StyleValues/CustomIdentStyleValue.h>
@@ -142,12 +144,38 @@ static FontWeightRange compute_weight_range(StyleValue const& value)
     return { 400, 400 };
 }
 
-static int compute_slope(StyleValue const& value)
+struct FontFaceStyle {
+    int slope { 0 };
+    FontObliqueAngleRange angles;
+};
+
+static FontFaceStyle compute_face_style(StyleValue const& value)
 {
     if (value.to_keyword() == Keyword::Auto || value.to_keyword() == Keyword::Normal)
-        return 0;
+        return {};
 
-    return StyleComputer::compute_font_style(value)->as_font_style().to_font_slope();
+    auto degrees = [](StyleValue const& angle) {
+        if (angle.is_angle())
+            return static_cast<float>(angle.as_angle().angle().to_degrees());
+        VERIFY(angle.is_calculated());
+        return static_cast<float>(angle.as_calculated().resolve_angle({}).value_or(Angle::make_degrees(14)).to_degrees());
+    };
+    if (value.is_value_list()) {
+        auto angles = value.as_value_list().values();
+        VERIFY(angles.size() == 3);
+        auto first = degrees(angles[1]);
+        auto second = degrees(angles[2]);
+        return { Gfx::name_to_slope("Oblique"sv), { min(first, second), max(first, second) } };
+    }
+
+    auto style_value = StyleComputer::compute_font_style(value);
+    auto const& style = style_value->as_font_style();
+    if (style.font_style() != FontStyleKeyword::Oblique)
+        return { style.to_font_slope(), {} };
+
+    auto angle = style.angle();
+    auto oblique = angle ? degrees(*angle) : 14.0f;
+    return { style.to_font_slope(), { oblique, oblique } };
 }
 
 static FontWidthRange compute_width_range(StyleValue const& value)
@@ -853,9 +881,12 @@ void FontFaceState::apply_descriptor(DescriptorID descriptor, StyleValue const& 
         m_family = string_from_style_value(value);
         text = m_family.to_utf16_string();
         break;
-    case DescriptorID::FontStyle:
-        m_cached_slope = compute_slope(*absolutized());
+    case DescriptorID::FontStyle: {
+        auto style = compute_face_style(*absolutized());
+        m_cached_slope = style.slope;
+        m_cached_oblique_angles = style.angles;
         break;
+    }
     case DescriptorID::FontWeight:
         m_cached_weight_range = compute_weight_range(*absolutized());
         m_weight_descriptor_is_auto = value.to_keyword() == Keyword::Auto;
