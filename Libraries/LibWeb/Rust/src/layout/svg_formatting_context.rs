@@ -366,12 +366,12 @@ fn fill_vertical_svg_text_character_cells(
 }
 
 fn apply_svg_text_cell_rotations(
+    writing_mode: u8,
     style: StyleValues<'_>,
     text: &[u16],
     positions: &[SvgTextPosition],
     cells: &mut [FfiSvgTextCharacterCell],
 ) {
-    let writing_mode = style.writing_mode();
     let mut rotation = 0.0;
     let mut paint_rotation = 0.0;
     for (index, cell) in cells.iter_mut().enumerate() {
@@ -1427,7 +1427,7 @@ pub(super) struct SvgFormattingContext<'pass> {
     /// sets it once the root is definite. A nested context takes it from the context that creates it.
     percentage_block_insets_of_run_root_children_have_definite_basis: bool,
     current_text_position: FfiFloatPoint,
-    text_axis: SvgTextAxis,
+    text_writing_mode: u8,
     /// How far 'text-anchor' moved the chunk in user units, independent of its glyph scale.
     text_anchor_shift: f32,
     /// Each explicitly sized text content element's adjustment and the extent and advance of its adjusted subtree.
@@ -1487,7 +1487,7 @@ impl<'pass> SvgFormattingContext<'pass> {
             viewport_is_committed_viewport: false,
             percentage_block_insets_of_run_root_children_have_definite_basis,
             current_text_position: FfiFloatPoint::default(),
-            text_axis: SvgTextAxis::Horizontal,
+            text_writing_mode: writing_mode::HORIZONTAL_TB,
             text_anchor_shift: 0.0,
             text_length_adjustments: RefCell::new(std::collections::HashMap::new()),
             text_positions: RefCell::new(std::collections::HashMap::new()),
@@ -2584,11 +2584,12 @@ impl<'pass> SvgFormattingContext<'pass> {
         cells: &[FfiSvgTextCharacterCell],
     ) -> (Vec<SvgTextPosition>, FfiFloatPoint) {
         let (mut positions, shift) = self.svg_text_character_positions(node, cells);
-        if self.text_axis.is_vertical() {
+        let axis = SvgTextAxis::for_writing_mode(self.text_writing_mode);
+        if axis.is_vertical() {
             for position in &mut positions {
-                *position = self.text_axis.logical_position(*position);
+                *position = axis.logical_position(*position);
             }
-            let sign = if self.text_axis == SvgTextAxis::Up { -1.0 } else { 1.0 };
+            let sign = if axis == SvgTextAxis::Up { -1.0 } else { 1.0 };
             return (
                 positions,
                 FfiFloatPoint {
@@ -2616,7 +2617,7 @@ impl<'pass> SvgFormattingContext<'pass> {
             // Equivalent to alphabetic in horizontal writing modes and in vertical writing modes
             // when text-orientation is sideways. Equivalent to central in vertical writing modes
             // when text-orientation is mixed or upright.
-            match style.writing_mode() {
+            match self.text_writing_mode {
                 writing_mode::VERTICAL_RL | writing_mode::VERTICAL_LR
                     if style.text_orientation() != text_orientation::SIDEWAYS =>
                 {
@@ -2652,7 +2653,7 @@ impl<'pass> SvgFormattingContext<'pass> {
     fn for_each_svg_font_run(
         style: StyleValues<'_>,
         text: &[u16],
-        vertical: bool,
+        vertical_writing_mode: Option<u8>,
         mut run: impl FnMut(&libgfx_rust::font::FontHandle, &[u16], bool),
     ) {
         if text.is_empty() {
@@ -2675,17 +2676,18 @@ impl<'pass> SvgFormattingContext<'pass> {
         let font_for =
             |offset: usize| frozen_font_list.font_for_code_point(code_point_at(text, offset), presentation_at(offset));
         let is_upright = |offset| {
-            vertical
-                && super::inline_level_iterator::text_is_set_upright(
-                    style.writing_mode(),
+            vertical_writing_mode.is_some_and(|writing_mode| {
+                super::inline_level_iterator::text_is_set_upright(
+                    writing_mode,
                     style.text_orientation(),
                     code_point_at(text, offset),
                 )
+            })
         };
         let mut last_font = font_for(0);
         let mut upright = is_upright(0);
         let mut run_start = 0;
-        let graphemes = vertical.then(|| super::text_chunker::GraphemeSegmenter::new(text));
+        let graphemes = vertical_writing_mode.map(|_| super::text_chunker::GraphemeSegmenter::new(text));
         let mut grapheme_end = 0;
         let mut previous_code_point = code_point_at(text, 0);
         let mut joiner_joins_emoji = false;
@@ -2754,7 +2756,7 @@ impl<'pass> SvgFormattingContext<'pass> {
         baseline_start: FfiFloatPoint,
         text_length_spacing: f32,
         positions: &[SvgTextPosition],
-        vertical: bool,
+        on_path: bool,
     ) -> ShapedSvgText {
         self.shape_svg_text_in_direction(
             style,
@@ -2763,7 +2765,7 @@ impl<'pass> SvgFormattingContext<'pass> {
             text_length_spacing,
             libgfx_rust::text_layout::TextType::Common,
             positions,
-            vertical,
+            !on_path && SvgTextAxis::for_writing_mode(self.text_writing_mode).is_vertical(),
         )
     }
 
@@ -2778,6 +2780,7 @@ impl<'pass> SvgFormattingContext<'pass> {
         vertical: bool,
     ) -> ShapedSvgText {
         let is_rtl = text_type == libgfx_rust::text_layout::TextType::Rtl;
+        let axis = SvgTextAxis::for_writing_mode(self.text_writing_mode);
         let mut shaped_text = ShapedSvgText {
             runs: Vec::new(),
             run_text_starts: Vec::new(),
@@ -2791,12 +2794,17 @@ impl<'pass> SvgFormattingContext<'pass> {
         let word_spacing = style.word_spacing().to_double() as f32;
         let mut font_runs = Vec::new();
         let mut offset = 0usize;
-        Self::for_each_svg_font_run(style, text, vertical, |font, run_text, upright| {
-            let start = offset;
-            let end = start + run_text.len();
-            offset = end;
-            font_runs.push((font.clone(), start, end, upright));
-        });
+        Self::for_each_svg_font_run(
+            style,
+            text,
+            vertical.then_some(self.text_writing_mode),
+            |font, run_text, upright| {
+                let start = offset;
+                let end = start + run_text.len();
+                offset = end;
+                font_runs.push((font.clone(), start, end, upright));
+            },
+        );
         // Within an RTL run, font-fallback segments sit right-to-left visually.
         if is_rtl {
             font_runs.reverse();
@@ -2872,7 +2880,6 @@ impl<'pass> SvgFormattingContext<'pass> {
                 }));
             }
             if vertical {
-                let axis = self.text_axis;
                 let cells = &mut shaped_text.character_cells[start..end];
                 let font_size = style.font_size().to_double() as f32;
                 let baseline_offset = self.svg_dominant_baseline_offset(style);
@@ -2971,15 +2978,14 @@ impl<'pass> SvgFormattingContext<'pass> {
             spacing
         };
         let style = self.style(self.parent(node));
-        let mut shaped = self.shape_svg_text(
+        let mut shaped = self.shape_svg_text(style, text, baseline_start, spacing, &positions, on_path);
+        apply_svg_text_cell_rotations(
+            self.text_writing_mode,
             style,
             text,
-            baseline_start,
-            spacing,
             &positions,
-            !on_path && self.text_axis.is_vertical(),
+            &mut shaped.character_cells,
         );
-        apply_svg_text_cell_rotations(style, text, &positions, &mut shaped.character_cells);
         shaped
     }
 
@@ -3462,6 +3468,7 @@ impl<'pass> SvgFormattingContext<'pass> {
         let mut bidi_shaped_runs = self.bidi_shaped_runs.borrow_mut();
         for ((run, mut shaped), positions) in runs.into_iter().zip(assembled).zip(run_positions) {
             apply_svg_text_cell_rotations(
+                self.text_writing_mode,
                 self.style(run.text_box),
                 &run.text,
                 &positions,
@@ -3487,14 +3494,14 @@ impl<'pass> SvgFormattingContext<'pass> {
         //     element starts at (0, 0) regardless of the current text position, while a <tspan>
         //     without 'x'/'y' continues at the current text position.
         if attributes.is_text_element {
-            self.text_axis = SvgTextAxis::for_writing_mode(self.style(text_box).writing_mode());
+            self.text_writing_mode = self.style(text_box).writing_mode();
             self.current_text_position = FfiFloatPoint::default();
             self.text_anchor_shift = 0.0;
             self.text_length_adjustments.borrow_mut().clear();
             self.text_chunks.borrow_mut().clear();
             self.first_text_runs.borrow_mut().clear();
             self.bidi_shaped_runs.borrow_mut().clear();
-            if !self.text_axis.is_vertical() {
+            if !SvgTextAxis::for_writing_mode(self.text_writing_mode).is_vertical() {
                 self.prepare_svg_bidi_text(text_box);
             }
         }
@@ -3504,7 +3511,7 @@ impl<'pass> SvgFormattingContext<'pass> {
             self.svg_text_glyph_scale(self.parent(text_box))
         };
         let glyph_scale = self.svg_text_glyph_scale(text_box);
-        let axis = self.text_axis;
+        let axis = SvgTextAxis::for_writing_mode(self.text_writing_mode);
         // Each box shapes before its glyph scale is applied. Keep the physical cursor at the same position across
         // element boundaries, even when the parent and child scale their glyphs differently.
         self.current_text_position.x *= parent_scale / glyph_scale;
@@ -3559,7 +3566,6 @@ impl<'pass> SvgFormattingContext<'pass> {
                     x: self.current_text_position.x,
                     y: self.current_text_position.y + dominant_baseline_offset,
                 };
-                    }
                 let (mut shaped, positions) = if let Some(mut shaped) = bidi_shaped {
                     if shaped.character_cells.iter().any(|cell| cell.paint_rotation != 0.0) {
                         shaped.glyph_cells = SvgCssPixelRect::default();
@@ -4042,7 +4048,10 @@ impl<'pass> SvgFormattingContext<'pass> {
                 }
                 if found_first && let Some(first) = self.first_rendered_svg_text_node(element) {
                     let position = self.text_positions.borrow()[&first][0];
-                    measurement.advance += self.text_axis.logical_position(position).dx.unwrap_or(0.0);
+                    measurement.advance += SvgTextAxis::for_writing_mode(self.text_writing_mode)
+                        .logical_position(position)
+                        .dx
+                        .unwrap_or(0.0);
                 }
                 found_first = true;
                 measurement.start = measurement.start.min(measurement.advance + child.start);
@@ -4248,8 +4257,7 @@ impl<'pass> SvgFormattingContext<'pass> {
         let contour = shape_path.first_contour_measure();
         for (node, mut cells) in run_cells {
             if let Some(contour) = &contour {
-                let writing_mode = self.style(self.parent(node)).writing_mode();
-                let inline_axis_rotation = if writing_mode == writing_mode::HORIZONTAL_TB {
+                let inline_axis_rotation = if self.text_writing_mode == writing_mode::HORIZONTAL_TB {
                     0.0
                 } else {
                     90.0
