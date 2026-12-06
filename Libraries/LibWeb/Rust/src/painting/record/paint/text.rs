@@ -1600,6 +1600,18 @@ impl EmphasisPlacement {
             )
         } else {
             let (mut start, orientation) = glyph_run_origin(fragment, rect, anchor, scale);
+            // Snap the start of each mark, not the start of the base run.
+            let anchor = WideRect::of(anchor);
+            match orientation {
+                GlyphRunOrientation::Horizontal => {}
+                GlyphRunOrientation::Vertical => {
+                    start.x = ((anchor.x - anchor.y) as f64 + rect.y.to_double() * scale) as f32;
+                }
+                GlyphRunOrientation::VerticalCounterclockwise => {
+                    start.x = ((anchor.x + anchor.y + anchor.height) as f64
+                        - (rect.y.to_double() + rect.height.to_double()) * scale) as f32;
+                }
+            }
             start.y += cross_offset * scale as f32;
             (start, orientation)
         };
@@ -1616,8 +1628,26 @@ impl EmphasisPlacement {
     fn advance(&self, offset: f32) -> FloatPoint {
         if self.advance_is_vertical {
             FloatPoint { x: 0.0, y: offset }
-        } else {
+        } else if self.orientation == GlyphRunOrientation::Horizontal {
             FloatPoint { x: offset, y: 0.0 }
+        } else {
+            let anchor = WideRect::of(self.anchor);
+            let x = self.baseline.x + offset * self.scale;
+            let snapped = match self.orientation {
+                GlyphRunOrientation::Vertical => {
+                    let origin = (anchor.x - anchor.y) as f32;
+                    origin + (x - origin).round()
+                }
+                GlyphRunOrientation::VerticalCounterclockwise => {
+                    let origin = (anchor.x + anchor.y + anchor.height) as f32;
+                    origin - (origin - x).round()
+                }
+                GlyphRunOrientation::Horizontal => unreachable!(),
+            };
+            FloatPoint {
+                x: (snapped - self.baseline.x) / self.scale,
+                y: 0.0,
+            }
         }
     }
 
@@ -1799,6 +1829,29 @@ mod tests {
         assert_eq!(content.next_grapheme_boundary(3, false), Some(4));
         assert_eq!(content.next_grapheme_boundary(5, true), Some(6));
         assert_eq!(content.next_grapheme_boundary(7, false), None);
+    }
+
+    #[test]
+    fn sideways_emphasis_snaps_each_mark_in_physical_coordinates() {
+        let mut placement = EmphasisPlacement {
+            baseline: FloatPoint { x: 19.0, y: 0.0 },
+            anchor: IntRect::new(20, 10, 16, 30),
+            orientation: GlyphRunOrientation::Vertical,
+            advance_is_vertical: false,
+            scale: 2.0,
+        };
+        let offsets = [0.8, 6.6, 12.4];
+        assert_eq!(
+            offsets.map(|offset| 10.0 + (placement.baseline.x + placement.advance(offset).x * 2.0 - 20.0)),
+            [11.0, 22.0, 34.0]
+        );
+
+        placement.baseline.x = 29.0;
+        placement.orientation = GlyphRunOrientation::VerticalCounterclockwise;
+        assert_eq!(
+            offsets.map(|offset| 60.0 - placement.baseline.x - placement.advance(offset).x * 2.0),
+            [29.0, 18.0, 6.0]
+        );
     }
 
     #[test]
