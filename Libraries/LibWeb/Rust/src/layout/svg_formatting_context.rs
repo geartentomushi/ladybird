@@ -2427,6 +2427,7 @@ impl<'pass> SvgFormattingContext<'pass> {
         text: &[u16],
         baseline_start: FfiFloatPoint,
         text_length_spacing: f32,
+        rotation_boundaries: &[usize],
     ) -> ShapedSvgText {
         let mut shaped_text = ShapedSvgText {
             runs: Vec::new(),
@@ -2438,50 +2439,62 @@ impl<'pass> SvgFormattingContext<'pass> {
         //     part of the character's cell.
         let letter_spacing = style.letter_spacing().to_double() as f32 + text_length_spacing;
         let word_spacing = style.word_spacing().to_double() as f32;
+        let mut font_run_start = 0;
         Self::for_each_svg_font_run(style, text, |font, run_text| {
-            let run_start_x = baseline_start.x + shaped_text.advance;
-            let shaped = libgfx_rust::text_layout::shape_text(
-                font,
-                run_text,
-                libgfx_rust::text_layout::TextType::Common,
-                run_start_x,
-                letter_spacing,
-                word_spacing,
-            );
-            // https://svgwg.org/svg2-draft/coords.html#BoundingBoxes
-            // The full glyph cell must have width equal to the horizontal advance and height equal to the EM box for
-            // horizontal text.
-            // For example, for horizontal text, the calculations must assume that each glyph extends vertically to the
-            // full ascent and descent values for the font.
-            // NB: The glyphs of one run sit side by side on one baseline, so the union of their cells is a single rect.
-            // FIXME: Take writing mode into account.
-            let facts = font.facts();
-            let cell_top = baseline_start.y - facts.ascent;
-            let cell_height = facts.ascent + facts.descent;
-            shaped_text.glyph_cells.unite(float_rect_to_css_pixels(FloatRect::new(
-                run_start_x,
-                cell_top,
-                shaped.width() - text_length_spacing,
-                cell_height,
-            )));
-            append_svg_text_character_cells(
-                &mut shaped_text.character_cells,
-                shaped.glyphs(),
-                run_text.len(),
-                run_start_x + shaped.width(),
-                cell_top,
-                cell_height,
-                text_length_spacing,
-            );
-            shaped_text.advance += shaped.width();
-            let mut glyphs = shaped.into_glyphs();
-            if baseline_start.y != 0.0 {
-                glyphs.shift_baseline(baseline_start.y);
+            let font_run_end = font_run_start + run_text.len();
+            let boundaries = &rotation_boundaries[rotation_boundaries.partition_point(|&index| index <= font_run_start)
+                ..rotation_boundaries.partition_point(|&index| index < font_run_end)];
+            let mut run_start = font_run_start;
+            let mut shape_run = |run_text: &[u16]| {
+                let run_start_x = baseline_start.x + shaped_text.advance;
+                let shaped = libgfx_rust::text_layout::shape_text(
+                    font,
+                    run_text,
+                    libgfx_rust::text_layout::TextType::Common,
+                    run_start_x,
+                    letter_spacing,
+                    word_spacing,
+                );
+                // https://svgwg.org/svg2-draft/coords.html#BoundingBoxes
+                // The full glyph cell must have width equal to the horizontal advance and height equal to the EM box for
+                // horizontal text.
+                // For example, for horizontal text, the calculations must assume that each glyph extends vertically to the
+                // full ascent and descent values for the font.
+                // NB: The glyphs of one run sit side by side on one baseline, so the union of their cells is a single rect.
+                // FIXME: Take writing mode into account.
+                let facts = font.facts();
+                let cell_top = baseline_start.y - facts.ascent;
+                let cell_height = facts.ascent + facts.descent;
+                shaped_text.glyph_cells.unite(float_rect_to_css_pixels(FloatRect::new(
+                    run_start_x,
+                    cell_top,
+                    shaped.width() - text_length_spacing,
+                    cell_height,
+                )));
+                append_svg_text_character_cells(
+                    &mut shaped_text.character_cells,
+                    shaped.glyphs(),
+                    run_text.len(),
+                    run_start_x + shaped.width(),
+                    cell_top,
+                    cell_height,
+                    text_length_spacing,
+                );
+                shaped_text.advance += shaped.width();
+                let mut glyphs = shaped.into_glyphs();
+                if baseline_start.y != 0.0 {
+                    glyphs.shift_baseline(baseline_start.y);
+                }
+                shaped_text.runs.push(libgfx_rust::path::GlyphRun {
+                    font: font.clone(),
+                    glyphs,
+                });
+            };
+            for end in boundaries.iter().copied().chain(std::iter::once(font_run_end)) {
+                shape_run(&text[run_start..end]);
+                run_start = end;
             }
-            shaped_text.runs.push(libgfx_rust::path::GlyphRun {
-                font: font.clone(),
-                glyphs,
-            });
+            font_run_start = font_run_end;
         });
         shaped_text
     }
@@ -2496,25 +2509,33 @@ impl<'pass> SvgFormattingContext<'pass> {
         // A positioning boundary prevents an optional ligature from joining characters across it. A nonzero
         // letter spacing disables those ligatures while retaining combining marks in their shaping clusters.
         let positions = self.svg_text_run_positions(node);
-        let mut previous_rotation = None;
-        let different_rotations = positions.iter().enumerate().any(|(index, position)| {
-            if index > 0 && (0xdc00..=0xdfff).contains(&text[index]) && (0xd800..=0xdbff).contains(&text[index - 1]) {
-                return false;
-            }
-            let rotation = position.rotation.unwrap_or(0.0);
-            previous_rotation
-                .replace(rotation)
-                .is_some_and(|previous| previous != rotation)
-        });
-        let spacing = if spacing == 0.0
-            && (different_rotations || positions.iter().skip(1).any(|position| position.is_specified()))
-        {
+        let spacing = if spacing == 0.0 && positions.iter().skip(1).any(|position| position.is_specified()) {
             f32::MIN_POSITIVE
         } else {
             spacing
         };
         let style = self.style(self.parent(node));
-        let mut shaped = self.shape_svg_text(style, text, baseline_start, spacing);
+        let mut shaped = self.shape_svg_text(style, text, baseline_start, spacing, &[]);
+        let mut segmenter = None;
+        let mut previous_rotation = 0.0;
+        let mut rotation_boundaries = Vec::new();
+        for (index, (cell, position)) in shaped.character_cells.iter().zip(&positions).enumerate() {
+            let rotation = position.rotation.unwrap_or(0.0);
+            if index == 0 || cell.starts_typographic_character {
+                previous_rotation = rotation;
+            } else if rotation != previous_rotation
+                && segmenter
+                    .get_or_insert_with(|| super::text_chunker::GraphemeSegmenter::new(text))
+                    .next_boundary(index, true)
+                    == Some(index)
+            {
+                rotation_boundaries.push(index);
+                previous_rotation = rotation;
+            }
+        }
+        if !rotation_boundaries.is_empty() {
+            shaped = self.shape_svg_text(style, text, baseline_start, spacing, &rotation_boundaries);
+        }
         let writing_mode = style.writing_mode();
         let mut rotation = 0.0;
         for (index, cell) in shaped.character_cells.iter_mut().enumerate() {
