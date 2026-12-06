@@ -5177,6 +5177,13 @@ impl<'pass> FlexFormattingContext<'pass> {
             if let Some(child_break) = child_break {
                 child_breaks.push(child_break);
             }
+            let item_facts = self.facts(node);
+            if fragmentainer.space().column_abspos.is_some()
+                && (item_facts.is_relatively_positioned()
+                    || node_facts::has_flag(item_facts.data(), NodeFlag::EstablishesFixedPositionContainingBlock))
+            {
+                placed_item.column_containing_block_cells = Some(placed_item.geometry.cells);
+            }
             placed_item.geometry.cells.set_content_block_size(size);
             if continues_from_previous {
                 placed_item.geometry.cells.margin_top = zero;
