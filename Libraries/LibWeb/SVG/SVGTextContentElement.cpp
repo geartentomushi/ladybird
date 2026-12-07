@@ -196,7 +196,7 @@ WebIDL::ExceptionOr<GC::Ref<Geometry::DOMPoint>> SVGTextContentElement::get_end_
     // 5. Let advance be cluster's advance.
     // 6. Set p to p + advance · direction.
     // 7. Return a newly created, detached SVGPoint object representing the point p.
-    Gfx::FloatPoint advance { cluster.advance, 0 };
+    Gfx::FloatPoint advance { cluster.has_path_position ? cluster.width : cluster.advance, 0 };
     if (cluster.advance_rotation != 0) {
         Gfx::AffineTransform rotation;
         rotation.rotate_radians(AK::to_radians(cluster.advance_rotation));

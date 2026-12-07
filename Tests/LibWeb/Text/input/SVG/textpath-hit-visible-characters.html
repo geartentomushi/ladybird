@@ -21,6 +21,8 @@
         const expanded = document.getElementById("expanded");
         println(expanded.getCharNumAtPosition({ x: 32, y: 124 }));
         println(expanded.getCharNumAtPosition({ x: 15, y: 124 }));
+        const { x, y } = expanded.getEndPositionOfChar(0);
+        println(`${x}, ${y}`);
         done();
     });
 </script>
