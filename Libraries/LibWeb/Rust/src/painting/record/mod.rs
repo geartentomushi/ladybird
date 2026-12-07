@@ -34,7 +34,9 @@ use crate::fast_hash::FastMap;
 use crate::layout::node_data::{NodeFlag, NodeSlotId};
 use crate::painting::border_radii::BorderRadii;
 use crate::painting::display_list::builder::{DisplayListBuilder, PendingInlineClip, RecordedDisplayList};
-use crate::painting::display_list::commands::{ContextRef, DeclarePatternTile, DisplayListDataSpan, SpatialNodeIndex, VISUAL_VIEWPORT_NODE_INDEX};
+use crate::painting::display_list::commands::{
+    ContextRef, DeclarePatternTile, DisplayListDataSpan, SpatialNodeIndex, VISUAL_VIEWPORT_NODE_INDEX,
+};
 use crate::painting::display_list::device_pixels::DevicePixelConverter;
 use crate::painting::display_list::recorder::DisplayListRecorder;
 use crate::painting::paintable_data::{InlineBoxPieceRecord, PaintableData};
@@ -927,7 +929,12 @@ impl<O: Observer> PaintRecorder<'_, O> {
             &records,
             ContextRef::default(),
         );
-        let tile = order_tree::RecordedChunk::with_pattern_tiles(builder.take_chunk(), placeholders, tiles, image_draws.into_boxed_slice());
+        let tile = order_tree::RecordedChunk::with_pattern_tiles(
+            builder.take_chunk(),
+            placeholders,
+            tiles,
+            image_draws.into_boxed_slice(),
+        );
         self.run_pattern_tiles.insert(id, tile.clone());
         self.scratch.pattern_tile_records.insert(key, (id, tile.clone()));
         self.pattern_tiles_by_records.insert(records, (id, tile));

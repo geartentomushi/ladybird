@@ -98,7 +98,8 @@ fn a_reused_chunk_supplies_its_pattern_tile_to_the_next_tape() {
         &[],
         ContextRef::default(),
     );
-    let declaration = RecordedChunk::with_pattern_tiles(builder.take_chunk(), false, Default::default(), Box::default());
+    let declaration =
+        RecordedChunk::with_pattern_tiles(builder.take_chunk(), false, Default::default(), Box::default());
     builder.append(
         &FillPath {
             path_bounding_rect: rect,
