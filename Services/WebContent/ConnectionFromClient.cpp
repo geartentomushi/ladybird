@@ -392,7 +392,7 @@ void ConnectionFromClient::abort_navigation_service_worker_fetch(u64 request_id)
     async_did_handle_navigation_service_worker_fetch(request_id, true, to_underlying(Web::Fetch::Infrastructure::Response::Type::Error), {});
 }
 
-void ConnectionFromClient::handle_navigation_service_worker_fetch(u64 request_id, URL::URL scope, Web::HTML::WorkerAgentOwnerToken owner_token, Vector<URL::URL> urls, ByteString method, Optional<ByteBuffer> body, Vector<HTTP::Header> headers, Web::Fetch::Infrastructure::RequestDestination destination, Web::Fetch::Infrastructure::RequestReferrerType referrer, Web::ReferrerPolicy::ReferrerPolicy referrer_policy, URL::Origin origin, URL::URL creation_url, Optional<URL::URL> top_level_creation_url, Optional<URL::Origin> top_level_origin, Web::HTML::EnvironmentId resulting_client_id, bool is_reload_navigation)
+void ConnectionFromClient::handle_navigation_service_worker_fetch(u64 request_id, URL::URL scope, Web::HTML::WorkerAgentOwnerToken owner_token, Vector<URL::URL> urls, ByteString method, Optional<ByteBuffer> body, Vector<HTTP::Header> headers, Web::Fetch::Infrastructure::RequestDestination destination, Web::Fetch::Infrastructure::RequestReferrerType referrer, Web::ReferrerPolicy::ReferrerPolicy referrer_policy, URL::Origin origin, URL::URL creation_url, Optional<URL::URL> top_level_creation_url, Optional<URL::Origin> top_level_origin, Web::HTML::EnvironmentId resulting_client_id, bool is_reload_navigation, bool is_history_navigation)
 {
     using namespace Web::Fetch::Infrastructure;
     if (urls.is_empty()) {
@@ -416,6 +416,7 @@ void ConnectionFromClient::handle_navigation_service_worker_fetch(u64 request_id
     request->set_referrer_policy(referrer_policy);
     request->set_origin(move(origin));
     request->set_reload_navigation(is_reload_navigation);
+    request->set_history_navigation(is_history_navigation);
     request->set_reserved_client_snapshot(make_ref_counted<ReservedClientContextSnapshot>(ReservedClientContext {
         .environment = { move(creation_url), move(top_level_creation_url), move(top_level_origin) },
         .kind = ReservedClientContext::Environment {},

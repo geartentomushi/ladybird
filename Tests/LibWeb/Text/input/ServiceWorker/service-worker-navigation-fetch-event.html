@@ -69,6 +69,8 @@
                 }
                 if (url.pathname.endsWith("/page.html"))
                     event.respondWith(page("intercepted navigation", event));
+                if (url.pathname.endsWith("/history.html"))
+                    event.respondWith(page("history navigation " + event.request.isHistoryNavigation, event));
                 if (url.pathname.endsWith("/empty.html"))
                     event.respondWith(new Response(null, { headers: { "Content-Type": "text/html" } }));
                 if (url.pathname.endsWith("/redirect.html"))
@@ -182,6 +184,12 @@
         println(await load(noLocationURL));
         println(await navigate(outOfScopeURL));
         println(await navigate(new URL("page.html?again", scope).href));
+        println(await navigate(new URL("history.html", scope).href));
+        println(await navigate(networkPageURL));
+        println(await new Promise(resolve => {
+            window.addEventListener("message", event => resolve(event.data), { once: true });
+            iframe.contentWindow.history.back();
+        }));
 
         const form = document.createElement("form");
         form.method = "POST";
