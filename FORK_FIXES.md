@@ -191,6 +191,11 @@ Status tags:
 - **Why it existed**: The row layout only recognized direct-child spanners and could not resume a spanner's own fragments.
 - **Fix**: End the current inner row at the descendant spanner, lay it out across the inner multicol, and resume the row after the spanner even across an outer column break.
 
+### [PR #284](https://github.com/geartentomushi/ladybird/pull/284) — Keep cell spacing out of the row heights of tables without cells *(Active)*
+- **Issue**: A table with a fixed height and `border-spacing` but no cells (only empty rows) gave its rows the whole table height, so a 100px table with 10px spacing had a 100px row instead of an 80px one.
+- **Why it existed**: PR #241 dropped cell spacing for tables without columns so caption-only tables would not be 2px too big, but that also gave the rows the space the spacing should have taken.
+- **Fix**: Rows in such a table now get the table height minus the spacing around and between them, while the table keeps its specified size and never grows because of the spacing, which matches Chrome. Caption-only tables keep the sizes from PR #241.
+
 ### [PR #252](https://github.com/geartentomushi/ladybird/pull/252) — Paint collapsed table borders on the correct axes in vertical writing modes *(Active)*
 - **Issue**: In vertical tables, collapsed borders could run along the wrong cell edges or outside the table.
 - **Why it existed**: Layout resolved the borders in the table's writing mode, but painting treated the resulting grid as horizontal.

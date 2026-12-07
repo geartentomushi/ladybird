@@ -1113,6 +1113,9 @@ pub(super) struct TableFormattingContext<'pass> {
     participant_constraints: ContainingBlockConstraints,
     available_space: AvailableSpace,
     table_block_size: CssPixels,
+    /// The smallest block size of an empty table whose specified block size was kept out of its rows by its border
+    /// spacing (see empty_table_row_spacing).
+    empty_table_min_block_size: CssPixels,
     /// The block size that percentage block sizes of rows and cells resolve against (see compute_table_block_size).
     table_percentage_basis: CssPixels,
     /// The border box inline size a flex container sizes the table box to, if it does.
@@ -1279,6 +1282,7 @@ impl<'pass> TableFormattingContext<'pass> {
             participant_constraints: ContainingBlockConstraints::default(),
             available_space: AvailableSpace::default(),
             table_block_size: CssPixels::default(),
+            empty_table_min_block_size: CssPixels::default(),
             table_percentage_basis: CssPixels::default(),
             forced_border_box_inline_size: None,
             automatic_content_block_size: CssPixels::default(),
@@ -1510,6 +1514,19 @@ impl<'pass> TableFormattingContext<'pass> {
     /// FIXME: A grid with columns but no rows has no slot either, but its columns are still sized here.
     fn is_empty_table(&self) -> bool {
         self.columns.is_empty()
+    }
+
+    /// The border spacing an empty table with rows keeps out of the block size given to them.
+    // INTEROP: §3.2 [B] leaves rows and row groups of an empty table unsized. Like Chrome, they get the table's
+    //          specified block size minus the border spacing around and between them, while the table itself stays as
+    //          large as specified and is never enlarged by the spacing. Firefox gives the rows the whole size.
+    fn empty_table_row_spacing(&self, visible_rows: usize) -> CssPixels {
+        let style = self.style(self.run.box_);
+        if !self.is_empty_table() || visible_rows == 0 || style.border_collapse() != BORDER_COLLAPSE_SEPARATE {
+            CssPixels::default()
+        } else {
+            style.border_spacing_vertical() * (visible_rows + 1)
+        }
     }
 
     fn border_spacing_inline(&self) -> CssPixels {
@@ -3257,12 +3274,15 @@ impl<'pass> TableFormattingContext<'pass> {
         } else {
             self.border_spacing_block() * (visible_rows + 1)
         };
+        let empty_table_row_spacing = self.empty_table_row_spacing(visible_rows);
+        self.empty_table_min_block_size = CssPixels::default();
         if let Some(minimum) = self.min_border_box_block_size_from_flex_item {
             let used = &self.table_box_cells;
             let collapsed = used.uses_collapsing_borders_model();
             let content_min =
                 minimum - used.border_box_top(collapsed) - used.border_box_bottom(collapsed) - row_spacing;
-            self.table_block_size = self.table_block_size.max(content_min);
+            self.table_block_size = self.table_block_size.max(content_min - empty_table_row_spacing);
+            self.empty_table_min_block_size = content_min;
         }
         let table_style = self.style(self.run.box_);
         // https://quirks.spec.whatwg.org/#the-percentage-height-calculation-quirk
@@ -3314,9 +3334,15 @@ impl<'pass> TableFormattingContext<'pass> {
             specified = Some(specified.map_or(minimum, |size| size.max(minimum)));
         }
         if let Some(specified) = specified {
-            self.table_block_size = self.table_block_size.max(specified - row_spacing);
+            self.table_block_size = self
+                .table_block_size
+                .max(specified - row_spacing - empty_table_row_spacing);
+            self.empty_table_min_block_size = self.empty_table_min_block_size.max(specified);
         }
-        let table_percentage_basis = self.table_block_size + row_spacing;
+        if empty_table_row_spacing == CssPixels::default() {
+            self.empty_table_min_block_size = CssPixels::default();
+        }
+        let table_percentage_basis = self.table_block_size + row_spacing + empty_table_row_spacing;
         for row in &mut self.rows {
             // Reference size is the largest of
             // - its initial base block size and
@@ -3637,6 +3663,7 @@ impl<'pass> TableFormattingContext<'pass> {
         // Add undistributable space due to border spacing: https://www.w3.org/TR/css-tables-3/#computing-undistributable-space.
         let spacing = self.border_spacing_block();
         self.table_block_size += (visible + 1) * spacing;
+        self.table_block_size = self.table_block_size.max(self.empty_table_min_block_size);
     }
 
     fn position_row_boxes(&mut self) {
