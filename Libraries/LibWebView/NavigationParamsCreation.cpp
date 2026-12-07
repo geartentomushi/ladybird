@@ -447,10 +447,7 @@ void NavigationParamsCreation::try_service_worker_fetch(Vector<NonnullRefPtr<Web
                 return;
             }
             if (!result.has_value()) {
-                if (request->method().is_one_of("GET"sv, "HEAD"sv))
-                    complete(nullptr);
-                else
-                    complete(Response::network_error("The service worker declined the non-idempotent navigation"_string));
+                complete(nullptr);
                 return;
             }
             auto client = weak_client.strong_ref();
