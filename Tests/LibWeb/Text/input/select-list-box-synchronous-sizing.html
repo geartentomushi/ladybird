@@ -18,5 +18,10 @@
 
         option.remove();
         println(`Removing the option immediately restores the width: ${getComputedStyle(listbox).width === widthAfterParsing}`);
+
+        const widthBeforeRelabeling = getComputedStyle(listbox).width;
+        listbox.options[0].label = "An even longer label for the original list box option";
+        const widthAfterRelabeling = getComputedStyle(listbox).width;
+        println(`Relabeling an existing option immediately widens the list box: ${parseFloat(widthAfterRelabeling) > parseFloat(widthBeforeRelabeling)}`);
     });
 </script>
