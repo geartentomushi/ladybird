@@ -1809,23 +1809,48 @@ impl RunContents {
         if !self.holds_links_beside_their_sealed_containing_blocks {
             return;
         }
-        let mut local_containing_blocks = HashMap::default();
-        for link in &self.scoped_descendants {
-            if link.placement.abspos_layout_inputs().is_none() {
-                local_containing_blocks
-                    .entry(link.fragment.node)
-                    .or_insert((link.fragment.breaks.continues_from_previous, Vec::new()));
-            }
+        fn column_abspos_size(link: &PendingLink) -> Option<FfiCssPixelSize> {
+            link.placement
+                .abspos_layout_inputs()
+                .filter(|inputs| inputs.placed_in_columns)?;
+            link.containing_block_size
         }
-        self.scoped_descendants.retain(|link| {
-            if let Some((true, links)) = local_containing_blocks.get_mut(&link.placement.containing_block)
-                && link
-                    .placement
-                    .abspos_layout_inputs()
-                    .is_some_and(|inputs| inputs.placed_in_columns)
-                && let Some(size) = link.containing_block_size
-            {
-                links.push(
+        fn attach(
+            pass: &LayoutPass<'_>,
+            fragment: &Fragment,
+            pending: &mut HashMap<crate::layout::node_data::NodeSlotId, Vec<FragmentLink>>,
+            attached: &mut HashSet<crate::layout::node_data::NodeSlotId>,
+        ) -> Option<std::sync::Arc<Fragment>> {
+            let added = pending
+                .remove(&fragment.node)
+                .filter(|_| fragment.breaks.continues_from_previous);
+            let mut children = None;
+            for (index, child) in fragment.children.iter().enumerate() {
+                if pending.is_empty() {
+                    break;
+                }
+                if child.placement.abspos_layout_inputs().is_none()
+                    && let Some(rebuilt) = attach(pass, &child.fragment, pending, attached)
+                {
+                    children.get_or_insert_with(|| fragment.children.clone())[index].fragment = rebuilt;
+                }
+            }
+            if let Some(added) = added {
+                attached.insert(fragment.node);
+                children.get_or_insert_with(|| fragment.children.clone()).extend(added);
+            }
+            let mut rebuilt = fragment.with_scrollable_overflow_and_children(fragment.scrollable_overflow, children?);
+            rebuilt.scrollable_overflow = fragment_overflow::scrollable_overflow_of(
+                pass.arena(),
+                &rebuilt,
+                fragment_overflow::contained_links(&rebuilt),
+            );
+            Some(rebuilt_fragment(pass, rebuilt))
+        }
+        let mut pending = HashMap::<_, Vec<_>>::default();
+        for link in &self.scoped_descendants {
+            if let Some(size) = column_abspos_size(link) {
+                pending.entry(link.placement.containing_block).or_default().push(
                     PendingLink {
                         fragment: link.fragment.clone(),
                         placement: link.placement.clone(),
@@ -1833,26 +1858,21 @@ impl RunContents {
                     }
                     .into_link(size),
                 );
-                return false;
-            }
-            true
-        });
-        for link in &mut self.scoped_descendants {
-            if let Some((true, added)) = local_containing_blocks.remove(&link.fragment.node)
-                && !added.is_empty()
-            {
-                let fragment = &link.fragment;
-                let overflow = fragment_overflow::scrollable_overflow_of(
-                    pass.arena(),
-                    fragment,
-                    fragment_overflow::contained_links(fragment).chain(added.iter()),
-                );
-                let mut children = fragment.children.clone();
-                children.extend(added);
-                link.fragment =
-                    rebuilt_fragment(pass, fragment.with_scrollable_overflow_and_children(overflow, children));
             }
         }
+        let mut attached = HashSet::default();
+        for link in &mut self.scoped_descendants {
+            if pending.is_empty() {
+                break;
+            }
+            if link.placement.abspos_layout_inputs().is_none()
+                && let Some(rebuilt) = attach(pass, &link.fragment, &mut pending, &mut attached)
+            {
+                link.fragment = rebuilt;
+            }
+        }
+        self.scoped_descendants
+            .retain(|link| !attached.contains(&link.placement.containing_block) || column_abspos_size(link).is_none());
     }
 
     /// The root's fragment around what the run laid out inside it, showing the root's own layout `geometry` and what
