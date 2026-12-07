@@ -1,0 +1,24 @@
+<!doctype html>
+<style>
+    .group {
+        animation: change 10s linear infinite;
+        color: var(--animated-color);
+    }
+
+    @keyframes change {
+        from { --animated-color: red; }
+        to { --animated-color: blue; }
+    }
+
+    .target {
+        opacity: 1;
+        transition: opacity 0.3s;
+    }
+
+    @starting-style {
+        .target {
+            opacity: 0;
+        }
+    }
+</style>
+<div class="group"><div class="target">Starting style</div></div>
