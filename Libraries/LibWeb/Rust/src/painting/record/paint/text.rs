@@ -1423,30 +1423,8 @@ fn paint_text_fragment<O: Observer>(
 
     recorder.recorder.set_glyph_run_text(None);
 
-    if draw_emphasis
-        && let Some(emphasis) = emphasis_glyphs(recorder, block, fragment, span, style, fragment_absolute_rect)
-    {
-        let color = style
-            .text_emphasis_value(property_id::TEXT_EMPHASIS_COLOR)
-            .and_then(|value| to_color(value, &ColorResolutionInput::for_style(style)))
-            .map_or(Color(style.current_color()), |color| {
-                Color::from_rgba(color.r, color.g, color.b, color.a)
-            });
-        recorder.recorder.draw_glyph_run(
-            emphasis.baseline,
-            emphasis.run(style.inherited_text().font_smoothing),
-            color,
-            0.0,
-            if emphasis.orientation == GlyphRunOrientation::Horizontal {
-                emphasis.bounds
-            } else {
-                fragment_device_rect
-            },
-            scale,
-            emphasis.orientation,
-            emphasis.bounds,
-            ForceDarkRole::Foreground,
-        );
+    if draw_emphasis {
+        paint_text_emphasis(recorder, block, fragment, span, style, fragment_absolute_rect, None);
     }
 
     let decoration_box = span_decoration_box(recorder.source, fragment, span);
@@ -1461,6 +1439,46 @@ fn paint_text_fragment<O: Observer>(
             ForceDarkRole::Foreground,
         );
     }
+}
+
+pub(crate) fn paint_text_emphasis<O: Observer>(
+    recorder: &mut PaintRecorder<'_, O>,
+    block: NodeSlotId,
+    fragment: &FragmentRecord,
+    span: &RenderSpan,
+    style: crate::css::computed_value_views::ComputedValuesView<'_>,
+    rect: CssPixelRect,
+    mask_color: Option<Color>,
+) {
+    let Some(emphasis) = emphasis_glyphs(recorder, block, fragment, span, style, rect) else {
+        return;
+    };
+    let (color, force_dark_role) = if let Some(mask_color) = mask_color {
+        (mask_color, ForceDarkRole::None)
+    } else {
+        let color = style
+            .text_emphasis_value(property_id::TEXT_EMPHASIS_COLOR)
+            .and_then(|value| to_color(value, &ColorResolutionInput::for_style(style)))
+            .map_or(Color(style.current_color()), |color| {
+                Color::from_rgba(color.r, color.g, color.b, color.a)
+            });
+        (color, ForceDarkRole::Foreground)
+    };
+    recorder.recorder.draw_glyph_run(
+        emphasis.baseline,
+        emphasis.run(style.inherited_text().font_smoothing),
+        color,
+        0.0,
+        if emphasis.orientation == GlyphRunOrientation::Horizontal {
+            emphasis.bounds
+        } else {
+            recorder.converter.enclosing_device_rect(rect)
+        },
+        recorder.inputs.device_pixels_per_css_pixel,
+        emphasis.orientation,
+        emphasis.bounds,
+        force_dark_role,
+    );
 }
 
 fn fragment_emphasis<'a>(

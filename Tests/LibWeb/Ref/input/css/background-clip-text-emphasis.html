@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html class="reftest-wait">
+<link rel="match" href="../../expected/css/background-clip-text-emphasis.html">
+<style>
+    @font-face { font-family: Ahem; src: url("../../data/fonts/Ahem.ttf"); }
+    div {
+        font: 48px/2 Ahem;
+        -webkit-font-smoothing: none;
+        text-emphasis: "x" transparent;
+        color: transparent;
+        background-color: green;
+        background-clip: text;
+    }
+    .vertical {
+        writing-mode: vertical-rl;
+        text-orientation: upright;
+        padding-inline-start: 2px;
+    }
+</style>
+<div>xx xx</div>
+<div class="vertical">xx xx</div>
+<script>
+    document.fonts.ready.then(() => document.documentElement.classList.remove("reftest-wait"));
+</script>

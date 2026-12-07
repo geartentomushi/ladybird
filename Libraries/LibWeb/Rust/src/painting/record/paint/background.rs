@@ -32,7 +32,7 @@ use crate::painting::record::paint::gradient_resolution::{
     ResolvedGradientPaint, gradient_paint_value, record_gradient_fill, record_resolved_gradient_fill,
 };
 use crate::painting::record::paint::table_backgrounds;
-use crate::painting::record::paint::text_decoration;
+use crate::painting::record::paint::{text, text_decoration};
 use crate::painting::visual_context::SpatialData;
 use libgfx_rust::{
     AffineTransform, CompositingAndBlendingOperator, FloatRect, FloatSize, IntRect, IntSize, MaskKind, ScalingMode,
@@ -1665,6 +1665,7 @@ fn source_rect_for_visible_image_part(
 fn append_text_clip_paths<O: Observer>(recorder: &mut PaintRecorder<'_, O>, fragments: &[(NodeSlotId, usize)]) {
     let converter = recorder.converter;
     let scale = recorder.inputs.device_pixels_per_css_pixel;
+    let mask_color = libgfx_rust::Color::from_rgb(0, 0, 0);
 
     for &(owner, fragment_index) in fragments {
         let side = recorder.source.committed_side_data(owner);
@@ -1675,20 +1676,16 @@ fn append_text_clip_paths<O: Observer>(recorder: &mut PaintRecorder<'_, O>, frag
         let fragment_absolute_rect = crate::painting::text_fragment::absolute_rect(recorder.source, fragment);
         let fragment_absolute_device_rect = converter.enclosing_device_rect(fragment_absolute_rect);
         let font_id = recorder.register_font(&run.font);
-        let emission = crate::painting::record::paint::text::glyph_run_emission(
+        let emission = text::glyph_run_emission(
             fragment,
             run,
             fragment_absolute_rect,
             fragment_absolute_device_rect,
             scale,
         );
-        let stroke_width = recorder
-            .source
-            .node_style_if_live(fragment.style_source)
-            .unwrap()
-            .inherited_text()
-            .webkit_text_stroke_width
-            * scale;
+        let style = recorder.source.node_style_if_live(fragment.style_source).unwrap();
+        let inherited_text = style.inherited_text();
+        let stroke_width = inherited_text.webkit_text_stroke_width * scale;
         for width in [0.0, stroke_width as f32]
             .into_iter()
             .take(if stroke_width > 0.0 { 2 } else { 1 })
@@ -1696,12 +1693,7 @@ fn append_text_clip_paths<O: Observer>(recorder: &mut PaintRecorder<'_, O>, frag
             recorder.recorder.draw_glyph_run(
                 emission.baseline_start,
                 crate::painting::display_list::recorder::GlyphRunForRecording {
-                    font_smoothing: recorder
-                        .source
-                        .node_style_if_live(fragment.style_source)
-                        .unwrap()
-                        .inherited_text()
-                        .font_smoothing,
+                    font_smoothing: inherited_text.font_smoothing,
                     font_id: crate::painting::display_list::commands::FontResourceId(font_id),
                     glyphs: run
                         .glyphs
@@ -1709,7 +1701,7 @@ fn append_text_clip_paths<O: Observer>(recorder: &mut PaintRecorder<'_, O>, frag
                         .filter(|placed| placed.glyph.should_paint())
                         .map(crate::painting::display_list::commands::DisplayListGlyph::from),
                 },
-                libgfx_rust::Color::from_rgb(0, 0, 0),
+                mask_color,
                 width,
                 fragment_absolute_device_rect,
                 scale,
@@ -1721,9 +1713,9 @@ fn append_text_clip_paths<O: Observer>(recorder: &mut PaintRecorder<'_, O>, frag
 
         // https://drafts.csswg.org/css-backgrounds-4/#valdef-background-clip-text
         // The background is painted within (clipped to) the intersection of the border box and the geometry of the
-        // text including any decorations [...]
-        // NB: Like the glyphs, the lines mask the background with their whole coverage, whatever their color.
-        let span = crate::painting::record::paint::text::RenderSpan {
+        // text including any decorations and emphasis marks [...]
+        // NB: Like the glyphs, they mask the background with their whole coverage, whatever their color.
+        let span = text::RenderSpan {
             fragment_index: fragment_index as u32,
             start_code_unit: 0,
             end_code_unit: fragment.length_in_code_units,
@@ -1732,8 +1724,17 @@ fn append_text_clip_paths<O: Observer>(recorder: &mut PaintRecorder<'_, O>, frag
             highlights: Vec::new(),
             decoration_color: None,
         };
+        text::paint_text_emphasis(
+            recorder,
+            owner,
+            fragment,
+            &span,
+            style,
+            fragment_absolute_rect,
+            Some(mask_color),
+        );
         for mut set in text_decoration::decoration_sets_for_span(recorder.source, owner, &span) {
-            set.color = libgfx_rust::Color::from_rgb(0, 0, 0).0;
+            set.color = mask_color.0;
             text_decoration::paint_decoration_lines(
                 recorder,
                 owner,
