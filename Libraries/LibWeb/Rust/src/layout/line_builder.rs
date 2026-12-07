@@ -1415,18 +1415,7 @@ impl<'builder, 'context> LineBuilder<'builder, 'context> {
             }
             ancestor = pass.parent(ancestor);
         }
-        let text = fragment.text();
-        let segmenter = super::text_chunker::GraphemeSegmenter::new(text);
-        let mut start = 0;
-        let mut has_mark = false;
-        while let Some(end) = segmenter.next_boundary(start, false) {
-            if super::text_emphasis::can_mark(&text[start..end]) {
-                has_mark = true;
-                break;
-            }
-            start = end;
-        }
-        if has_mark {
+        if super::text_emphasis::has_markable_grapheme(fragment.text()) {
             let font = mark.font(*style);
             let metrics = super::text_emphasis::Metrics::new(&font);
             let ink = if mark.upright {

@@ -9,6 +9,7 @@ use crate::css::css_enums::{keyword, text_orientation, writing_mode};
 use crate::css::css_pixels::CssPixels;
 use crate::css::property_metadata::property_id;
 use crate::css::style_value::StyleValueData;
+use crate::layout::text_chunker::GraphemeSegmenter;
 use icu_normalizer::DecomposingNormalizer;
 use icu_properties::CodePointMapData;
 use icu_properties::props::{GeneralCategory, GeneralCategoryGroup};
@@ -314,6 +315,18 @@ pub(crate) fn is_ruby(style: ComputedValuesView<'_>) -> bool {
     display.is_ruby_inside() || display.is_internal_ruby()
 }
 
+pub(crate) fn has_markable_grapheme(text: &[u16]) -> bool {
+    let segmenter = GraphemeSegmenter::new(text);
+    let mut start = 0;
+    while let Some(end) = segmenter.next_boundary(start, false) {
+        if can_mark(&text[start..end]) {
+            return true;
+        }
+        start = end;
+    }
+    false
+}
+
 pub(crate) fn can_mark(cluster: &[u16]) -> bool {
     let mut chars = char::decode_utf16(cluster.iter().copied());
     let Some(Ok(first)) = chars.next() else { return false };
@@ -340,7 +353,23 @@ pub(crate) fn can_mark(cluster: &[u16]) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::can_mark;
+    use super::{can_mark, has_markable_grapheme};
+
+    #[test]
+    fn finds_no_emphasis_ink_in_runs_without_markable_graphemes() {
+        for text in ["", " .(!", " \r\n"] {
+            assert!(
+                !has_markable_grapheme(&text.encode_utf16().collect::<Vec<_>>()),
+                "{text:?}"
+            );
+        }
+        for text in [".a(", " #!"] {
+            assert!(
+                has_markable_grapheme(&text.encode_utf16().collect::<Vec<_>>()),
+                "{text:?}"
+            );
+        }
+    }
 
     #[test]
     fn skips_spaces_controls_and_most_punctuation() {

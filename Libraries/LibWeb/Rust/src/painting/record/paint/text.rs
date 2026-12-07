@@ -1480,6 +1480,13 @@ pub(crate) fn text_emphasis_ink(
 ) -> Option<CssPixelRect> {
     let mark = fragment_emphasis(source, fragment, style)?;
     let run = fragment.glyph_run.as_ref()?;
+    let rendered = source.rendered_text(fragment.layout_node)?;
+    let text = rendered
+        .text
+        .get(fragment.start..fragment.start + fragment.length_in_code_units)?;
+    if !text_emphasis::has_markable_grapheme(text) {
+        return None;
+    }
     let font = mark.font(style);
     let shape = mark.shape(&font);
     let base_extent = text_emphasis::base_font_extent(style, &run.font, &run.glyphs, mark.under, run.is_upright);
