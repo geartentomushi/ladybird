@@ -47,6 +47,16 @@ impl AnnotationBounds {
     }
 }
 
+pub(super) fn is_ruby_base_wrapper(pass: &super::LayoutPass<'_>, wrapper: Node) -> bool {
+    let parent = pass.parent(wrapper);
+    if parent.is_invalid() || !NodeFacts::new(pass, wrapper).is_anonymous() {
+        return false;
+    }
+    let facts = NodeFacts::new(pass, parent);
+    super::node_facts::node_is_ruby_column(facts.data(), facts.computed_values_view_if_styled())
+        && !is_annotation_wrapper(pass, wrapper)
+}
+
 pub(super) fn lays_out_ruby_columns(style: ComputedValuesView<'_>) -> bool {
     style.display().is_ruby_inside()
         && matches!(
@@ -398,6 +408,103 @@ impl<'pass> FormattingContextAlgorithm<'pass> for RubyColumnFormattingContext {
             annotations.push((wrapper, layout, top));
         }
 
+        let reading_start = start;
+        let reading_end = end;
+        let vertical_lr = run.pass.frame.writing_mode() == writing_mode::VERTICAL_LR;
+        let mut placed_bases = Vec::with_capacity(bases.len());
+        for (child, layout) in &bases {
+            let top = base_ascent - base_metrics(*child, layout).0;
+            let mut placed = layout.placed_child();
+            if let Some(lines) = &mut placed.geometry.line_data {
+                let plane = super::inline_content::PhysicalPlane::of(lines, Default::default());
+                let mut offsets = Vec::new();
+                for (index, fragment) in lines.fragments.iter().enumerate() {
+                    let Some(glyphs) = &fragment.glyph_run else { continue };
+                    let Some(style) = run.pass.computed_values_view_if_styled(fragment.style_source) else {
+                        continue;
+                    };
+                    let Some(mark) = super::text_emphasis::Mark::for_style(style, fragment.text_emphasis_auto_under)
+                    else {
+                        continue;
+                    };
+                    if fragment.is_block_ellipsis
+                        || fragment.is_text_overflow_ellipsis
+                        || !NodeFacts::new(&run.pass, fragment.layout_node).is_text_node()
+                    {
+                        continue;
+                    }
+                    let mut ancestor = fragment.style_source;
+                    let mut in_annotation = false;
+                    while !ancestor.is_invalid() {
+                        if run
+                            .pass
+                            .computed_values_view_if_styled(ancestor)
+                            .is_some_and(super::text_emphasis::is_ruby_annotation)
+                        {
+                            in_annotation = true;
+                            break;
+                        }
+                        ancestor = run.pass.parent(ancestor);
+                    }
+                    if in_annotation {
+                        continue;
+                    }
+                    let rendered = run.pass.text_content(fragment.layout_node).rendered();
+                    if !super::text_emphasis::has_markable_grapheme(
+                        &rendered.text[fragment.start..fragment.start + fragment.length_in_code_units],
+                    ) {
+                        continue;
+                    }
+                    let at_block_end = mark.under ^ vertical_lr;
+                    let offset =
+                        plane.block_offset_in_line(fragment.line_index, fragment.block_offset, fragment.block_length);
+                    let baseline = top
+                        + offset
+                        + if vertical_lr {
+                            fragment.block_length - fragment.baseline
+                        } else {
+                            fragment.baseline
+                        };
+                    let reading_extent = if at_block_end {
+                        reading_end - baseline
+                    } else {
+                        baseline - reading_start
+                    };
+                    let base_extent = super::text_emphasis::base_font_extent(
+                        style,
+                        &glyphs.font,
+                        &glyphs.glyphs,
+                        mark.under,
+                        glyphs.is_upright,
+                    );
+                    let extent = base_extent.max(reading_extent);
+                    let font = mark.font(style);
+                    let metrics = super::text_emphasis::Metrics::new(&font);
+                    let ink = if mark.upright {
+                        mark.upright_ink(&font, &mark.shape(&font)).map(|ink| ink.cross)
+                    } else {
+                        None
+                    };
+                    let reach = extent + mark.cross_size(&metrics, ink);
+                    if at_block_end {
+                        end = end.max(baseline + reach);
+                        bounds.include(true, baseline + reach);
+                    } else {
+                        start = start.min(baseline - reach);
+                        bounds.include(false, baseline - reach);
+                    }
+                    offsets.push((index, extent));
+                }
+                if !offsets.is_empty() {
+                    let lines = std::sync::Arc::make_mut(lines);
+                    for (index, extent) in offsets {
+                        lines.fragments[index].set_ruby_emphasis_base_extent(extent);
+                    }
+                }
+            }
+            placed_bases.push(placed);
+        }
+
         let above = start_edge - start;
         let below = end - end_edge;
         let mut root_cells = root_cells.into_inner();
@@ -419,7 +526,7 @@ impl<'pass> FormattingContextAlgorithm<'pass> for RubyColumnFormattingContext {
         let rtl = StyleValues::for_node(&run.pass, run.box_).direction() == direction::RTL;
         let mut start = CssPixels::default();
         let mut base_placements = Vec::new();
-        for (index, (child, layout)) in bases.into_iter().enumerate() {
+        for (index, ((child, layout), placed)) in bases.into_iter().zip(placed_bases).enumerate() {
             let cells = layout.cells();
             let track_width = column_widths[index];
             let (ascent, _) = base_metrics(child, &layout);
@@ -429,29 +536,23 @@ impl<'pass> FormattingContextAlgorithm<'pass> for RubyColumnFormattingContext {
                 (track_width - cells.content_inline_size) / 2
             };
             let left = if rtl { inline_size - start - track_width } else { start };
-            base_placements.push((child, layout, left + indent, base_ascent - ascent));
+            base_placements.push((child, layout, placed, left + indent, base_ascent - ascent));
             start += track_width;
         }
-        for (child, layout, x, top) in
+        for (child, layout, placed, x, top) in
             base_placements
                 .into_iter()
                 .chain(annotations.into_iter().map(|(child, layout, top)| {
                     let x = (inline_size - layout.cells().content_inline_size) / 2;
-                    (child, layout, x, top)
+                    let placed = layout.placed_child();
+                    (child, layout, placed, x, top)
                 }))
         {
             let offset = FfiCssPixelPoint {
                 x,
                 y: extra_above + top,
             };
-            formatting_context::place_child(
-                run,
-                child,
-                layout.placed_child(),
-                offset,
-                None,
-                layout.into_fragment_arrival(run),
-            );
+            formatting_context::place_child(run, child, placed, offset, None, layout.into_fragment_arrival(run));
         }
         let baseline = base_ascent + extra_above;
         let mut placed_bounds = AnnotationBounds::default();

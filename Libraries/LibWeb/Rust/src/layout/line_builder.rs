@@ -758,7 +758,7 @@ impl<'builder, 'context> LineBuilder<'builder, 'context> {
         {
             let mut line = self.line_mut(line_index);
             let fragment = &mut line.fragments[fragment_index];
-            fragment.content_baselines = Some(content_baselines);
+            fragment.alignment_data = inline_content::FragmentAlignmentData::BoxBaselines(content_baselines);
             fragment.box_cells = Some(box_cells);
         }
         self.max_block_size_on_current_line = self.max_block_size_on_current_line.max(margin_block_size);
@@ -1405,11 +1405,14 @@ impl<'builder, 'context> LineBuilder<'builder, 'context> {
             return bounds;
         }
         let pass = &self.context().pass;
+        if ruby_formatting_context::is_ruby_base_wrapper(pass, self.context().containing_block) {
+            return bounds;
+        }
         let mut ancestor = fragment.style_source;
         while !ancestor.is_invalid() {
             if NodeFacts::new(pass, ancestor)
                 .computed_values_view_if_styled()
-                .is_some_and(super::text_emphasis::is_ruby)
+                .is_some_and(super::text_emphasis::is_ruby_annotation)
             {
                 return bounds;
             }
@@ -1546,7 +1549,7 @@ impl<'builder, 'context> LineBuilder<'builder, 'context> {
                 (
                     fragment.layout_node,
                     fragment.style_source,
-                    fragment.content_baselines,
+                    fragment.content_baselines(),
                     fragment.box_cells,
                     fragment.is_block_ellipsis || fragment.is_text_overflow_ellipsis,
                 )

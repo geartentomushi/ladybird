@@ -1,0 +1,7 @@
+horizontal-tb over: true
+horizontal-tb under: true
+vertical-rl over: true
+vertical-rl under: true
+vertical-lr over: true
+vertical-lr under: true
+Removing emphasis removes the mark: true

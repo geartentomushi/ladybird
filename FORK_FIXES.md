@@ -1005,6 +1005,11 @@ Status tags:
 - **Why it existed**: Ladybird dropped `@font-palette-values` rules while parsing.
 - **Fix**: Parse the rule and its descriptors and expose them through `CSSFontPaletteValuesRule`. This does not change how fonts are painted.
 
+### [PR #280](https://github.com/geartentomushi/ladybird/pull/280) — Paint emphasis marks on ruby bases *(Active)*
+- **Issue**: Ruby bases lost their text emphasis marks.
+- **Why it existed**: Layout and painting ignored marks inside ruby instead of accounting for its readings.
+- **Fix**: Place emphasis marks beyond the readings on the same side of each ruby base and include them in the ruby column's layout and paint bounds.
+
 ### [PR #279](https://github.com/geartentomushi/ladybird/pull/279) — Stack nested ruby readings *(Active)*
 - **Issue**: Inner and outer ruby readings on the same side could overlap.
 - **Why it existed**: Outer ruby columns only considered their own annotation levels when placing a reading.

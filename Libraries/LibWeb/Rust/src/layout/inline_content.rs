@@ -584,6 +584,13 @@ impl ClusterGeometry {
 }
 
 #[derive(Clone, PartialEq)]
+pub(super) enum FragmentAlignmentData {
+    None,
+    BoxBaselines(formatting_context::BaselineCoordinates),
+    RubyEmphasis(CssPixels),
+}
+
+#[derive(Clone, PartialEq)]
 pub struct FragmentRecord {
     pub layout_node: NodeSlotId,
     pub style_source: NodeSlotId,
@@ -605,7 +612,7 @@ pub struct FragmentRecord {
     pub is_atomic_inline: bool,
     pub(crate) text_emphasis_auto_under: bool,
     pub white_space_collapse: u8,
-    pub(crate) content_baselines: Option<formatting_context::BaselineCoordinates>,
+    pub(super) alignment_data: FragmentAlignmentData,
     pub line_index: u32,
     pub dom_start_offset_in_node: usize,
     pub dom_end_offset_in_node: usize,
@@ -1217,6 +1224,24 @@ impl InlineContent {
 }
 
 impl FragmentRecord {
+    pub(super) fn set_ruby_emphasis_base_extent(&mut self, extent: CssPixels) {
+        self.alignment_data = FragmentAlignmentData::RubyEmphasis(extent);
+    }
+
+    pub(crate) fn ruby_emphasis_base_extent(&self) -> Option<CssPixels> {
+        match self.alignment_data {
+            FragmentAlignmentData::RubyEmphasis(extent) => Some(extent),
+            _ => None,
+        }
+    }
+
+    pub(super) fn content_baselines(&self) -> Option<formatting_context::BaselineCoordinates> {
+        match self.alignment_data {
+            FragmentAlignmentData::BoxBaselines(baselines) => Some(baselines),
+            _ => None,
+        }
+    }
+
     fn finish_text_offsets(&mut self, arena: &LayoutNodeArena) {
         let end = self.start + self.length_in_code_units;
         let dom_offset =

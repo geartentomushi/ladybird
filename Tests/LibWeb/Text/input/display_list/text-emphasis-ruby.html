@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<style>
+    @font-face {
+        font-family: Ahem;
+        src: url("../../../Ref/data/fonts/Ahem.ttf");
+    }
+    #sample { font: 32px/3 Ahem; text-emphasis: "x" red; }
+    rt { line-height: 1; }
+</style>
+<div id="sample"><ruby><span>a</span><rt>b</rt></ruby></div>
+<script>
+    promiseTest(async () => {
+        const faces = await document.fonts.load("32px Ahem", "abx");
+        if (!faces.length) {
+            println("Ahem did not load");
+            return;
+        }
+        const sample = document.getElementById("sample");
+        const ruby = sample.querySelector("ruby");
+        const reading = sample.querySelector("rt");
+        const marks = () => internals.dumpDisplayList().split("\n")
+            .filter(line => line.includes("DrawGlyphRun") && line.includes("color=rgb(255, 0, 0)"));
+        for (const mode of ["horizontal-tb", "vertical-rl", "vertical-lr"]) {
+            sample.style.writingMode = mode;
+            for (const under of [false, true]) {
+                ruby.style.rubyPosition = under ? "under" : "over";
+                sample.style.textEmphasisPosition = under ? "under left" : "over right";
+                const mark = marks();
+                const rect = reading.getBoundingClientRect();
+                const bounds = mark[0]?.match(/glyph_bounding_rect=\[(-?\d+),(-?\d+) (\d+)x(\d+)\]/)?.slice(1).map(Number);
+                const [x, y, width, height] = bounds ?? [];
+                const outside = mode === "horizontal-tb"
+                    ? (under ? y >= rect.bottom - 1 : y + height <= rect.top + 1)
+                    : (under ? x + width <= rect.left + 1 : x >= rect.right - 1);
+                println(`${mode} ${ruby.style.rubyPosition}: ${mark.length === 1 && outside}`);
+            }
+        }
+        sample.style.textEmphasis = "none";
+        println(`Removing emphasis removes the mark: ${marks().length === 0}`);
+    });
+</script>

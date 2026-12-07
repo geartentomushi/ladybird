@@ -3063,7 +3063,7 @@ impl<'context> InlineFormattingContext<'context> {
                     || fragment.inline_offset != expected_inline_offset
                     || fragment.inline_length != item.inline_size
                     || fragment.block_length != atomic_inline.content_block_size
-                    || fragment.content_baselines
+                    || fragment.content_baselines()
                         != Some(item.content_baselines().coordinates_for_inline_alignment(
                             self.facts(item.node),
                             self.style(self.style_source(item.node)),
@@ -5254,13 +5254,7 @@ impl<'context> InlineFormattingContext<'context> {
             }
         }
 
-        let parent = self.pass.parent(self.containing_block);
-        let is_ruby_base = self.facts(self.containing_block).is_anonymous()
-            && !parent.is_invalid()
-            && node_facts::node_is_ruby_column(
-                self.facts(parent).data(),
-                self.facts(parent).computed_values_view_if_styled(),
-            );
+        let is_ruby_base = ruby_formatting_context::is_ruby_base_wrapper(&self.pass, self.containing_block);
         let mut ruby_annotation_bounds = ruby_formatting_context::AnnotationBounds::default();
         for line_index in 0..self.line_data().line_boxes.len() {
             if self.line_data().line_boxes[line_index].has_block_level_box {
