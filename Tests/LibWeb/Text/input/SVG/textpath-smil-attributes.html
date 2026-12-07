@@ -13,14 +13,17 @@
         attributeName="startOffset" dur="10s" from="0" to="100"/></textPath></text>
     <text><textPath id="trailingDotNumber" href="#fallback" startOffset="50.">Text</textPath></text>
     <text><textPath id="trailingDotPercentage" href="#fallback" startOffset="50.%">Text</textPath></text>
+    <text><textPath id="livePath" href="#fallback">Text<animate
+        attributeName="path" dur="0.1s" fill="freeze" from="M 20 220 L 380 220" to="M 20 260 L 380 260"/></textPath></text>
 </svg>
 <script>
 promiseTest(async () => {
-    while (stage.getCurrentTime() === 0)
+    while (stage.getCurrentTime() < 0.15)
         await new Promise(resolve => requestAnimationFrame(resolve));
+    const point = (element, coordinate) => Math.round(element.getStartPositionOfChar(0)[coordinate]);
+    println(`Path after the clock runs without a seek: ${point(livePath, "y")}`);
     stage.pauseAnimations();
 
-    const point = (element, coordinate) => Math.round(element.getStartPositionOfChar(0)[coordinate]);
     println(`Static offsets with a trailing decimal point: ${point(trailingDotNumber, "x")}, ${point(trailingDotPercentage, "x")}`);
     stage.setCurrentTime(0);
     println(`Before path animation: ${point(animated, "y")}`);

@@ -1,3 +1,4 @@
+Path after the clock runs without a seek: 260
 Static offsets with a trailing decimal point: 70, 200
 Before path animation: 100
 Length offset position and animated value: 80, 60
