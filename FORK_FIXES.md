@@ -176,6 +176,11 @@ Status tags:
 
 ## Layout & Rendering
 
+### Continue row flex items at the multicolumn limit *(Active; PR pending)*
+- **Issue**: Row flex content could repeat or move to the wrong column when a multicolumn container reached 1,000 columns.
+- **Why it existed**: The last column has no height limit, so row flex layout started again instead of using its continuation.
+- **Fix**: Resume from the last break and lay out only the remaining flex content in the final column.
+
 ### [PR #252](https://github.com/geartentomushi/ladybird/pull/252) — Paint collapsed table borders on the correct axes in vertical writing modes *(Active)*
 - **Issue**: In vertical tables, collapsed borders could run along the wrong cell edges or outside the table.
 - **Why it existed**: Layout resolved the borders in the table's writing mode, but painting treated the resulting grid as horizontal.

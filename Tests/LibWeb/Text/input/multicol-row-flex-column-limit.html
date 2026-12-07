@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<script src="include.js"></script>
+<style>
+    body { margin: 0; }
+    .columns { columns: 3; column-gap: 0; column-fill: auto; width: 30px; height: 2px; }
+    .spacer { height: 1996px; }
+    .flex { display: flex; width: 10px; }
+    .wrapped { flex-wrap: wrap; }
+    .item { flex: none; width: 10px; }
+    .wrapped > .item { break-inside: avoid; }
+    .wrapped > .item, .item > div { height: 2px; }
+</style>
+<div class="columns">
+    <div class="spacer"></div>
+    <div class="flex wrapped">
+        <div class="item"></div><div class="item"></div><div class="item"></div><div class="item"></div>
+    </div>
+</div>
+<div class="columns">
+    <div class="spacer"></div>
+    <div class="flex">
+        <div class="item"><div></div><div></div><div></div><div></div></div>
+    </div>
+</div>
+<script>
+    test(() => {
+        for (const columns of document.querySelectorAll(".columns")) {
+            const origin = columns.getBoundingClientRect();
+            const describe = node => [...node.getClientRects()].map(({ x, y, width, height }) =>
+                `${x - origin.x},${y - origin.y} ${width}x${height}`).join(" | ");
+            const flex = columns.querySelector(".flex");
+            println(`${flex.classList.contains("wrapped") ? "Wrapped lines" : "Split item"}: ${describe(flex)}`);
+            for (const child of flex.querySelectorAll(".wrapped > .item, .item > div"))
+                println(describe(child));
+        }
+    });
+</script>
