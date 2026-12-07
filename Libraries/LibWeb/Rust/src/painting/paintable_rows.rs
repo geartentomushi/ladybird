@@ -252,6 +252,7 @@ impl UniqueNodeIdColumn {
 
 #[derive(Clone, Default)]
 pub(crate) struct PaintableRowStore {
+    pub(crate) first_line_backgrounds: Arc<crate::painting::published_frame::FirstLineBackgrounds>,
     rows: CowColumn<PaintableData, PAINTABLE_SLOTS_PER_CHUNK>,
     pub(crate) ink_overflow: CowColumn<crate::painting::ink_overflow::InkOverflow, PAINTABLE_SLOTS_PER_CHUNK>,
     pub(crate) ink_overflow_stamp: u64,
@@ -766,6 +767,7 @@ impl LayoutNodeArena {
         let paint_facts = self.publish_paint_facts();
         let store = &mut self.paintable_rows;
         PublishedRows {
+            first_line_backgrounds: Arc::clone(&store.first_line_backgrounds),
             geometry_epoch: store.absolute_rect_memo_epoch,
             ink_overflow: store.ink_overflow.publish(),
             ink_overflow_stamp: store.ink_overflow_stamp,

@@ -482,6 +482,11 @@ Status tags:
 - **Why it existed**: Ladybird rounded the font's x-height to a layout pixel increment before multiplying it by the CSS length, which magnified small rounding errors.
 - **Fix**: Keep the font's x-height unrounded when resolving `ex` and `rex` lengths.
 
+### Paint the `::first-line` background color *(Active; PR pending)*
+- **Issue**: The first-line background color computed correctly but was not painted, so `text-box-trim-first-line-pseudo-003` did not match its reference.
+- **Fix**: Paint the solid background behind the first formatted line using its inline extent and the pseudo font's ascent and descent, aligned to the baseline positioned by the existing trim metrics from [upstream Ladybird PR #16986](https://github.com/LadybirdBrowser/ladybird/pull/16986).
+- **Scope**: Background images and other box decorations are unchanged.
+
 ### Use the `::first-line` font for shaping and text-box trimming *(Active; PR pending)*
 - **Issue**: First-line font size and family computed correctly but did not affect glyphs, wrapping, or the root inline box's trim metrics.
 - **Fix**: Shape and measure the first formatted line with its pseudo font. Resume with the ordinary font at the accepted break's text node and UTF-16 offset. Use the same first-line font for the root strut and the [upstream Ladybird PR #16986](https://github.com/LadybirdBrowser/ladybird/pull/16986) trim metrics. First-line background painting is separate.

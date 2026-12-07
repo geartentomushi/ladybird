@@ -467,13 +467,17 @@ impl RetainedState {
         self.published_pseudo_record(node, pseudo_kind::FIRST_LETTER).is_some()
     }
 
-    pub(crate) fn first_line_colors(&self) -> impl Iterator<Item = (StyleNodeID, u32)> + '_ {
+    pub(crate) fn first_line_paint_colors(&self) -> impl Iterator<Item = (StyleNodeID, Option<u32>, Option<u32>)> + '_ {
         self.computed_group_sets
             .nodes_with_pseudo_style(pseudo_kind::FIRST_LINE)
             .filter_map(|node| {
                 let record = self.published_pseudo_record(node, pseudo_kind::FIRST_LINE)?;
                 let view = self.style_record_view(record.raw())?;
-                (!view.inherits_text_color()).then(|| (node, view.computed_values().current_color()))
+                let values = view.computed_values();
+                let foreground = (!view.inherits_text_color()).then(|| values.current_color());
+                let background = values.background_color();
+                let background = (libgfx_rust::Color(background).alpha() != 0).then_some(background);
+                (foreground.is_some() || background.is_some()).then_some((node, foreground, background))
             })
     }
 
