@@ -20,7 +20,8 @@ use crate::layout::LayoutNodeArena;
 use crate::layout::PublishedTextSlot;
 use crate::layout::SLOTS_PER_CHUNK;
 use crate::layout::fragment_tree::FragmentLink;
-use crate::layout::node_data::{NodeSlotId, PaintNode};
+use crate::layout::node_data::{NodeKind, NodeSlotId, PaintNode};
+use crate::layout::node_facts::{self, NodeFlag};
 use crate::layout::tree_shape::PUBLISHED_ROWS_PER_CHUNK;
 use crate::painting::layer_image_paint_facts::LayerImagePaintFactsTable;
 use crate::painting::paint_read::PaintRow;
@@ -377,28 +378,55 @@ impl LayoutNodeArena {
     fn first_line_colors(&self, rows: &PublishedRows) -> FirstLineColors {
         self.with_style_store(|engine| {
             let mut colors = FirstLineColors::default();
+            let mut line_owners = FastMap::default();
+            let mut origins = FastMap::default();
+            let mut path_to_owner = Vec::new();
             for (element, color) in engine.first_line_colors() {
                 let block = self.bound_row(element);
-                let Some(row) = rows.node(block) else {
-                    continue;
+                let mut current = block;
+                let mut owner = loop {
+                    if let Some(&owner) = line_owners.get(&current) {
+                        break owner;
+                    }
+                    let Some(row) = rows.node(current) else {
+                        break None;
+                    };
+                    let Some(style) = row.style() else {
+                        break None;
+                    };
+                    let display = style.display();
+                    if !(display.is_flow_root_inside() || display.is_flow_inside() && !display.is_inline_outside())
+                        || !rows.paintable_row_is_populated(current)
+                    {
+                        break None;
+                    }
+                    if let Some(index) = rows.committed_side_data(current).lines().iter().position(is_formatted_line) {
+                        break Some((current, index, 0usize));
+                    }
+                    if node_facts::has_flag(row, NodeFlag::ChildrenAreInline) {
+                        break None;
+                    }
+                    let Some(child) = first_in_flow_child(rows, row) else {
+                        break None;
+                    };
+                    path_to_owner.push(current);
+                    current = child;
                 };
-                let Some(style) = row.style() else {
-                    continue;
-                };
-                let display = style.display();
-                if !(display.is_flow_root_inside() || display.is_flow_inside() && !display.is_inline_outside())
-                    || !rows.paintable_row_is_populated(block)
-                {
-                    continue;
+                line_owners.insert(current, owner);
+                for ancestor in path_to_owner.drain(..).rev() {
+                    owner = owner.map(|(owner, index, distance)| (owner, index, distance + 1));
+                    line_owners.insert(ancestor, owner);
                 }
+                if let Some((owner, index, distance)) = owner {
+                    let origin = origins.entry(owner).or_insert((index, distance, color));
+                    if distance < origin.1 {
+                        *origin = (index, distance, color);
+                    }
+                }
+            }
+            for (block, (line_index, _, color)) in origins {
                 let side = rows.committed_side_data(block);
-                let Some(line) = side
-                    .lines()
-                    .iter()
-                    .find(|line| line.fragment_count != 0 || line.has_forced_break)
-                else {
-                    continue;
-                };
+                let line = &side.lines()[line_index];
                 let mut inherits = FastMap::default();
                 inherits.insert(block, true);
                 let mut path = Vec::new();
@@ -438,6 +466,21 @@ impl LayoutNodeArena {
             colors
         })
     }
+}
+
+fn is_formatted_line(line: &crate::layout::inline_content::LineRecord) -> bool {
+    line.fragment_count != 0 || line.has_forced_break
+}
+
+fn first_in_flow_child(rows: &PublishedRows, parent: &PaintNode) -> Option<NodeSlotId> {
+    let mut child = parent.first_child;
+    while let Some(row) = rows.node(child) {
+        if row.kind != NodeKind::ListItemMarkerBox && !node_facts::node_is_out_of_flow(row, row.style()) {
+            return Some(child);
+        }
+        child = row.next_sibling;
+    }
+    None
 }
 
 impl PublishedFrame {
