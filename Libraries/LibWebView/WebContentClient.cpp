@@ -188,6 +188,8 @@ bool WebContentClient::hosts_a_document_of_origin(URL::Origin const& origin)
 {
     bool hosts_one = false;
     for_each_page([&](WebContentPage& page) {
+        if (!page.has_traversable())
+            return IterationDecision::Continue;
         page.for_each_hosted_document([&](CanonicalDocument& document) {
             hosts_one = document.origin().is_same_origin(origin);
             return hosts_one ? IterationDecision::Break : IterationDecision::Continue;
@@ -287,6 +289,30 @@ void WebContentClient::gamepad_stop_effects(Web::Gamepad::GamepadHandle handle)
 void WebContentClient::die()
 {
     did_lose_process();
+}
+
+u64 WebContentClient::probe_navigation_service_worker_registration(URL::URL url, Function<void(Optional<bool>)> steps)
+{
+    url.set_username(""sv);
+    url.set_password(""sv);
+    url.set_query({});
+    url.set_fragment({});
+    auto id = m_next_navigation_service_worker_fetch_id++;
+    m_navigation_service_worker_probes.set(id, move(steps));
+    async_probe_navigation_service_worker_registration(id, url);
+    return id;
+}
+
+void WebContentClient::cancel_navigation_service_worker_registration_probe(u64 id)
+{
+    if (auto steps = m_navigation_service_worker_probes.get(id); steps.has_value())
+        *steps = {};
+}
+
+void WebContentClient::did_probe_navigation_service_worker_registration(u64 id, bool owns_registration)
+{
+    if (auto steps = m_navigation_service_worker_probes.take(id); steps.has_value() && *steps)
+        (*steps)(owns_registration);
 }
 
 u64 WebContentClient::handle_navigation_service_worker_fetch(Web::Fetch::Infrastructure::Request const& request, Web::HTML::EnvironmentId const& resulting_client_id, Function<void(bool, u8, Optional<Web::HTML::NavigationResponseDescriptor>)> steps)
@@ -741,6 +767,11 @@ void WebContentClient::did_lose_process()
     auto navigation_service_worker_fetches = move(m_navigation_service_worker_fetches);
     for (auto& [_, steps] : navigation_service_worker_fetches)
         steps(true, to_underlying(Web::Fetch::Infrastructure::Response::Type::Error), {});
+    auto navigation_service_worker_probes = move(m_navigation_service_worker_probes);
+    for (auto& [_, steps] : navigation_service_worker_probes) {
+        if (steps)
+            steps({});
+    }
 
     auto pending_site_storage_clears = move(m_pending_site_storage_clears);
     for (auto& [_, pending] : pending_site_storage_clears) {

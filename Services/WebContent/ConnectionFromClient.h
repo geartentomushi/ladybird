@@ -149,6 +149,7 @@ private:
     virtual void report_navigation_response_violation(Web::PageId page_id, Web::HTML::CrossProcessId navigable_id, Web::ContentSecurityPolicy::SerializedPolicy policy, Utf16String directive, URL::URL resource) override;
     virtual void take_text_directive_user_activation(Web::PageId page_id, Web::HTML::CrossProcessId navigable_id, u64 request_id) override;
     virtual void abort_navigation_service_worker_fetch(u64 request_id) override;
+    virtual void probe_navigation_service_worker_registration(u64 request_id, URL::URL url) override;
     virtual void handle_navigation_service_worker_fetch(u64 request_id, Vector<URL::URL> urls, ByteString method, Optional<ByteBuffer> body, Vector<HTTP::Header> headers, Web::Fetch::Infrastructure::RequestDestination destination, Web::Fetch::Infrastructure::RequestReferrerType referrer, Web::ReferrerPolicy::ReferrerPolicy referrer_policy, URL::Origin origin, URL::URL creation_url, Optional<URL::URL> top_level_creation_url, Optional<URL::Origin> top_level_origin, Web::HTML::EnvironmentId resulting_client_id, bool is_reload_navigation) override;
     virtual void close_traversable_from_script(Web::PageId page_id, Web::HTML::CrossProcessId navigable_id) override;
     virtual void run_focusing_steps_for_navigable(Web::PageId page_id, Web::HTML::CrossProcessId navigable_id, Web::HTML::FocusTrigger) override;

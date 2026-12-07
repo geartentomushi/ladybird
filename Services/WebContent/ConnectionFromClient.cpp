@@ -395,15 +395,27 @@ void ConnectionFromClient::abort_navigation_service_worker_fetch(u64 request_id)
     async_did_handle_navigation_service_worker_fetch(request_id, true, to_underlying(Web::Fetch::Infrastructure::Response::Type::Error), {});
 }
 
-void ConnectionFromClient::handle_navigation_service_worker_fetch(u64 request_id, Vector<URL::URL> urls, ByteString method, Optional<ByteBuffer> body, Vector<HTTP::Header> headers, Web::Fetch::Infrastructure::RequestDestination destination, Web::Fetch::Infrastructure::RequestReferrerType referrer, Web::ReferrerPolicy::ReferrerPolicy referrer_policy, URL::Origin origin, URL::URL creation_url, Optional<URL::URL> top_level_creation_url, Optional<URL::Origin> top_level_origin, Web::HTML::EnvironmentId resulting_client_id, bool is_reload_navigation)
+static Web::ServiceWorker::ServiceWorkerRecord* active_navigation_worker(URL::URL const& url)
 {
-    using namespace Web::Fetch::Infrastructure;
-    auto const& url = urls.last();
     auto storage_key = Web::StorageAPI::obtain_a_storage_key(url.origin());
     auto registration = storage_key.has_value() ? Web::ServiceWorker::Registration::match(*storage_key, url) : Optional<Web::ServiceWorker::Registration&> {};
     auto worker = registration.has_value() ? registration->active_worker() : nullptr;
     if (!worker || worker->state != Web::ServiceWorker::ServiceWorkerState::Activated
-        || !worker->script_url.origin().is_same_origin(url.origin())) {
+        || !worker->script_url.origin().is_same_origin(url.origin()))
+        return nullptr;
+    return worker;
+}
+
+void ConnectionFromClient::probe_navigation_service_worker_registration(u64 request_id, URL::URL url)
+{
+    async_did_probe_navigation_service_worker_registration(request_id, !!active_navigation_worker(url));
+}
+
+void ConnectionFromClient::handle_navigation_service_worker_fetch(u64 request_id, Vector<URL::URL> urls, ByteString method, Optional<ByteBuffer> body, Vector<HTTP::Header> headers, Web::Fetch::Infrastructure::RequestDestination destination, Web::Fetch::Infrastructure::RequestReferrerType referrer, Web::ReferrerPolicy::ReferrerPolicy referrer_policy, URL::Origin origin, URL::URL creation_url, Optional<URL::URL> top_level_creation_url, Optional<URL::Origin> top_level_origin, Web::HTML::EnvironmentId resulting_client_id, bool is_reload_navigation)
+{
+    using namespace Web::Fetch::Infrastructure;
+    auto worker = active_navigation_worker(urls.last());
+    if (!worker) {
         async_did_handle_navigation_service_worker_fetch(request_id, false, 0, {});
         return;
     }

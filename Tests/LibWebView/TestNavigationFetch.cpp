@@ -363,21 +363,14 @@ TEST_CASE(closing_a_page_does_not_settle_a_pending_service_worker_navigation_pro
     auto& page = view->page();
     RefPtr client = &page.client();
 
-    auto request = Request::create();
     auto url = URL::Parser::basic_parse("https://example.test/"sv).release_value();
-    request->set_url(url);
-    request->set_origin(url.origin());
-    request->set_destination(Request::Destination::Document);
-    auto reserved_client = WebView::create_a_navigation_reserved_client(view->traversable(), url);
-    request->set_reserved_client_snapshot(reserved_client.context);
     struct ProbeResult : RefCounted<ProbeResult> {
         bool completed { false };
     };
     auto result = make_ref_counted<ProbeResult>();
-    client->handle_navigation_service_worker_fetch(request, reserved_client.id, [result](bool owns_registration, u8 response_type, auto response) {
-        EXPECT(!owns_registration);
-        EXPECT_EQ(response_type, 0u);
-        EXPECT(!response.has_value());
+    client->probe_navigation_service_worker_registration(url, [result](Optional<bool> owns_registration) {
+        EXPECT(owns_registration.has_value());
+        EXPECT(!owns_registration.value_or(true));
         result->completed = true;
     });
 
