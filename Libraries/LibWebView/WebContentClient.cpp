@@ -314,7 +314,8 @@ u64 WebContentClient::handle_navigation_service_worker_fetch(URL::URL const& sco
     auto const& environment = request.reserved_client_snapshot()->environment;
     async_handle_navigation_service_worker_fetch(request_id, scope, owner_token, request.url_list_including_earlier_hops(), request.method(), body,
         request.header_list()->headers(), *request.destination(), request.referrer(), request.referrer_policy(),
-        request.origin().get<URL::Origin>(), environment.creation_url, environment.top_level_creation_url, environment.top_level_origin, resulting_client_id, request.reload_navigation());
+        request.origin().get<URL::Origin>(), environment.creation_url, environment.top_level_creation_url, environment.top_level_origin, resulting_client_id,
+        request.reload_navigation(), request.history_navigation());
     return request_id;
 }
 
