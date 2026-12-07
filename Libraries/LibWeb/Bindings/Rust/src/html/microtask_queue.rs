@@ -108,6 +108,7 @@ pub(crate) struct PromiseJob {
 pub(crate) struct CallbackMicrotask {
     callback: CallbackFunction,
     decoded_svg_document: Option<CppCell>,
+    scheduling_state: Option<CppCell>,
 }
 
 /// Steps of Rust code, a function that runs them, which run in the realm as callbacks do.
@@ -227,6 +228,7 @@ pub(crate) fn queue_microtask(vm: &Vm, global_realm: Gc<Realm>, callback: Callba
         Microtask::Callback(CallbackMicrotask {
             callback,
             decoded_svg_document,
+            scheduling_state: current_scheduling_state(),
         }),
     );
 }
@@ -253,6 +255,7 @@ fn with_scheduling_state<T>(vm: &Vm, state: Option<&CppCell>, steps: impl FnOnce
 fn run_microtask(vm: &Vm, microtask: Microtask) {
     let state = match &microtask {
         Microtask::PromiseJob(job) => job.scheduling_state.clone(),
+        Microtask::Callback(task) => task.scheduling_state.clone(),
         _ => None,
     };
     with_scheduling_state(vm, state.as_ref(), || run_microtask_steps(vm, microtask));
