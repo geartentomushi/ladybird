@@ -18,6 +18,9 @@
     <text><textPath id="tiedOffset" href="#fallback">Text<animate
         attributeName="startOffset" dur="10s" from="0" to="100"/><animate
         attributeName="startOffset" dur="10s" to="180"/></textPath></text>
+    <text><textPath id="stackedPath" href="#fallback">Text<animate
+        attributeName="path" dur="10s" from="M 20 100 L 380 100" to="M 20 200 L 380 200"/><animate
+        attributeName="path" dur="10s" to="M 20 250 L 200 250 L 380 250"/></textPath></text>
 </svg>
 <script>
 promiseTest(async () => {
@@ -37,10 +40,13 @@ promiseTest(async () => {
     }
     stage.setCurrentTime(0);
     println(`Before path animation: ${point(animated, "y")}`);
+    stage.setCurrentTime(2.5);
+    println(`Incompatible to-path keeps the lower-priority sample before its switch: ${point(stackedPath, "y")}`);
     stage.setCurrentTime(5);
     println(`Length offset position and animated value: ${point(lengthOffset, "x")}, ${lengthOffset.startOffset.animVal.value}`);
     println(`To-animation uses the running lower-priority offset: ${point(stackedOffset, "x")}`);
     println(`Equal begin times use sibling order: ${point(tiedOffset, "x")}`);
+    println(`Incompatible to-path takes over at its switch: ${point(stackedPath, "y")}`);
     stage.setCurrentTime(7);
     println(`Halfway through path animation: ${point(animated, "y")}`);
     println(`Between startOffset keyframes: ${point(offset, "x")}`);

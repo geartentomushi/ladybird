@@ -455,17 +455,26 @@ Optional<SVGTextPathAttributeValue> SVGAnimationElement::sample_text_path_attrib
         ++index;
 
     auto const& from = frames[index];
-    auto from_value = [&]() -> SVGTextPathAttributeValue {
-        if (from.value.has_value())
-            return *from.value;
-        if (underlying.has_value())
-            return *underlying;
+    Optional<SVGTextPathAttributeValue> base;
+    auto const* from_value = from.value.ptr();
+    if (!from_value)
+        from_value = underlying.ptr();
+    if (!from_value) {
         if (animation.name == AttributeNames::path)
-            return parse_path_data(target.get_attribute_value(AttributeNames::path));
-        return target.base_start_offset().value_or(SVGLengthValue::number(0));
-    }();
+            base = SVGTextPathAttributeValue { parse_path_data(target.get_attribute_value(AttributeNames::path)) };
+        else
+            base = SVGTextPathAttributeValue { target.base_start_offset().value_or(SVGLengthValue::number(0)) };
+        from_value = base.ptr();
+    }
+    auto select_from = [&]() -> Optional<SVGTextPathAttributeValue> {
+        if (from_value == underlying.ptr())
+            return {};
+        if (base.has_value())
+            return base.release_value();
+        return *from_value;
+    };
     if (index + 1 == frames.size() || progress.value == from.offset)
-        return from_value;
+        return select_from();
 
     auto const& to = frames[index + 1];
     auto fraction = (progress.value - from.offset) / (to.offset - from.offset);
@@ -475,14 +484,14 @@ Optional<SVGTextPathAttributeValue> SVGAnimationElement::sample_text_path_attrib
     }
     auto const& to_value = *to.value;
     if (fraction == 0)
-        return from_value;
+        return select_from();
     if (fraction == 1)
         return to_value;
     if (animation.name == AttributeNames::path) {
-        if (auto path = from_value.get<Path>().interpolate(to_value.get<Path>(), static_cast<float>(fraction)); path.has_value())
+        if (auto path = from_value->get<Path>().interpolate(to_value.get<Path>(), static_cast<float>(fraction)); path.has_value())
             return SVGTextPathAttributeValue { path.release_value() };
     } else {
-        auto from_offset = from_value.get<SVGLengthValue>();
+        auto from_offset = from_value->get<SVGLengthValue>();
         auto to_offset = to_value.get<SVGLengthValue>();
         auto interpolate = [fraction](double start, double end) { return start + (end - start) * fraction; };
         if (from_offset.kind() == SVGLengthValue::Kind::Length && to_offset.kind() == SVGLengthValue::Kind::Length && from_offset.unit() == to_offset.unit())
@@ -501,7 +510,9 @@ Optional<SVGTextPathAttributeValue> SVGAnimationElement::sample_text_path_attrib
         if (from_absolute.has_value() && to_absolute.has_value())
             return SVGTextPathAttributeValue { SVGLengthValue::number(interpolate(*from_absolute, *to_absolute)) };
     }
-    return fraction < 0.5 ? from_value : to_value;
+    if (fraction < 0.5)
+        return select_from();
+    return to_value;
 }
 
 // https://svgwg.org/specs/animations/#__svg__SVGAnimationElement__onbegin
