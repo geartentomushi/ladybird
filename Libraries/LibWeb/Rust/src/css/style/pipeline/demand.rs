@@ -554,7 +554,13 @@ impl StyleEngine {
         node: StyleNodeID,
         demand: RecordDemand,
     ) -> RecordDemandAnswer {
-        if let Some(pending) = self.retained.pending_input_of_record_demand(node, &self.host) {
+        let starting_style = matches!(demand, RecordDemand::Element(FfiRecordDemand::ElementStartingStyle));
+        // Transition steps read the after-change records of the pass being installed. Derived
+        // inputs recorded during installation belong to the next pass, not this starting style.
+        if let Some(pending) = self
+            .retained
+            .pending_input_of_record_demand(node, &self.host, !starting_style)
+        {
             panic!(
                 "a read runs style updates until none is pending, so no input is pending as the engine answers it: \
                  {node:?} reads {pending}"
@@ -570,7 +576,6 @@ impl StyleEngine {
             true => self.retained.element_declarations.hide_inline_for_demand(node),
             false => None,
         };
-        let starting_style = matches!(demand, RecordDemand::Element(FfiRecordDemand::ElementStartingStyle));
         let record = self.demand_element(node, without_inline_style || starting_style, starting_style);
         if let Some(hidden) = hidden_inline_declarations {
             self.retained
@@ -735,7 +740,7 @@ impl StyleEngine {
         if self.retained.live_style.is_none() {
             return Ok(None);
         }
-        if let Some(pending) = self.retained.pending_input_of_record_demand(node, &self.host) {
+        if let Some(pending) = self.retained.pending_input_of_record_demand(node, &self.host, true) {
             return Err(pending);
         }
         let Some(demanded) = self.demand_element(node, false, false) else {

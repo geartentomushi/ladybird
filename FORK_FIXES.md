@@ -1149,6 +1149,11 @@ Status tags:
 - **Why it existed**: Canceled provisional transitions (including on pseudo-elements) were still published after the transition decision, causing style stabilization to loop or hit an assertion.
 - **Fix**: Stopped publishing canceled provisional transitions once the transition decision is made and added crash tests for both elements and pseudo-elements.
 
+### Keep starting-style reads on the current style pass *(Active; PR pending)*
+- **Issue**: Shopify could crash while a descendant resolved its starting style.
+- **Why it existed**: An ancestor's animation queued a derived custom-property input during installation. The starting-style read treated that input as an outstanding prerequisite, even though it belongs to the next style pass.
+- **Fix**: Resolve starting styles against the current pass without rejecting deferred inputs. Ordinary style demands still check for those inputs.
+
 ### [PR #39](https://github.com/geartentomushi/ladybird/pull/39) — Reduce selector checks on Rakuten *(Active)*
 - **Issue**: Rakuten took noticeably longer to load in Ladybird.
 - **Why it existed**: As the page added or removed elements, Ladybird checked thousands of CSS `:has()` conditions, including many the change could not affect.
