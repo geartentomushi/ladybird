@@ -859,8 +859,10 @@ impl<O: Observer> PaintRecorder<'_, O> {
                 continue;
             }
             let clip_depth = self.recorder.ambient_inline_clip_depth();
-            self.recorder
-                .push_ambient_inline_clips(&[transformed_int_rect_clip(to_enclosing_space, mask.rect)]);
+            if mask.origin != MaskLayerOrigin::SvgClip {
+                self.recorder
+                    .push_ambient_inline_clips(&[transformed_int_rect_clip(to_enclosing_space, mask.rect)]);
+            }
             mask_groups.push((self.recorder.begin_isolated_group(), *mask, clip_depth));
         }
 
@@ -937,11 +939,17 @@ impl<O: Observer> PaintRecorder<'_, O> {
                     to_enclosing_space,
                     walk.consumer_clip_rect,
                 );
+                if mask.origin == MaskLayerOrigin::SvgClip && self.recorder.group_mask_is_empty(&group) {
+                    // A zero-length mask span would make replay draw the group unmasked.
+                    self.recorder.fill_rect_transparent(mask.rect);
+                }
             }
             self.recorder.finish_group_with_effects(
                 group,
                 IsolatedGroupEffects {
                     clip_rect: walk.consumer_clip_rect,
+                    clip_geometry_bounds: (mask.origin == MaskLayerOrigin::SvgClip)
+                        .then(|| to_enclosing_space.map_rect(mask.rect.to_float())),
                     opacity: 1.0,
                     filter: None,
                     compositing_and_blending_operator: CompositingAndBlendingOperator::Normal,
@@ -955,6 +963,7 @@ impl<O: Observer> PaintRecorder<'_, O> {
                 group,
                 IsolatedGroupEffects {
                     clip_rect: walk.consumer_clip_rect,
+                    clip_geometry_bounds: None,
                     opacity: effects.opacity,
                     filter: effects.filter,
                     compositing_and_blending_operator: effects.blend_mode,

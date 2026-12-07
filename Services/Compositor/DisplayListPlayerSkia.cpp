@@ -1479,11 +1479,32 @@ void DisplayListPlayerSkia::play_command(PaintConicGradient const& command)
     surface().canvas().drawRect(to_skia_rect(rect), paint);
 }
 
+static void clip_to_enclosing_device_pixels(SkCanvas& canvas, SkRect const& rect)
+{
+    if (rect.isEmpty()) {
+        canvas.clipRect(rect);
+        return;
+    }
+
+    auto matrix = canvas.getLocalToDevice();
+    auto matrix_2d = matrix.asM33();
+    if (matrix_2d.hasPerspective())
+        return;
+    auto bounds = matrix_2d.mapRect(rect);
+    if (!bounds.isFinite())
+        return;
+    canvas.resetMatrix();
+    canvas.clipRect(SkRect::Make(bounds.roundOut()));
+    canvas.setMatrix(matrix);
+}
+
 void DisplayListPlayerSkia::begin_isolated_group(RustFFI::IsolatedGroup const& group)
 {
     auto& canvas = surface().canvas();
     canvas.save();
     canvas.clipRect(to_skia_rect(group.clip_rect), true);
+    if (group.clip_geometry_bounds.has_value())
+        clip_to_enclosing_device_pixels(canvas, to_skia_rect(group.clip_geometry_bounds.value()));
     SkPaint group_paint;
     if (group.opacity < 1.0f)
         group_paint.setAlphaf(group.opacity);
@@ -1828,6 +1849,17 @@ static sk_sp<SkBlender> masked_backdrop_source_over_blender()
     return sk_ref_sp(blender);
 }
 
+static void clip_to_mask_bounds(SkCanvas& canvas, ReplayMask const& mask, bool anti_alias)
+{
+    auto rect = to_skia_rect(mask.rect.to_type<float>());
+    // An SVG clip's geometry supplies its own coverage. Bound the layer in whole device pixels
+    // so the bounds cannot cut into that coverage under a transform.
+    if (mask.rect_is_geometry_bounds)
+        clip_to_enclosing_device_pixels(canvas, rect);
+    else
+        canvas.clipRect(rect, anti_alias);
+}
+
 // A mask that applies to a box's filtered backdrop starts its layer with that backdrop, read from the
 // layer's parent, as push_layer() does for an unmasked box. The box's opacity and blend mode then apply
 // to the masked backdrop and content together.
@@ -1835,7 +1867,7 @@ void DisplayListPlayerSkia::push_mask(ReplayMask const& mask, ReplayLayer const*
 {
     auto& canvas = surface().canvas();
     canvas.save();
-    canvas.clipRect(to_skia_rect(mask.rect.to_type<float>()), true);
+    clip_to_mask_bounds(canvas, mask, true);
     if (backdrop && backdrop->backdrop_filter_bytes_size) {
         SkPaint paint;
         if (backdrop->opacity < 1.0f)
@@ -1859,7 +1891,7 @@ void DisplayListPlayerSkia::begin_mask_content(ReplayMask const& mask)
         paint.setColorFilter(SkLumaColorFilter::Make());
     canvas.saveLayer(nullptr, &paint);
     canvas.save();
-    canvas.clipRect(to_skia_rect(mask.rect.to_type<float>()));
+    clip_to_mask_bounds(canvas, mask, false);
 }
 
 void DisplayListPlayerSkia::pop_mask()

@@ -258,6 +258,7 @@ pub struct GlyphRunForRecording<Glyphs: IntoIterator<Item = DisplayListGlyph>> {
 
 pub struct IsolatedGroupEffects {
     pub clip_rect: FloatRect,
+    pub clip_geometry_bounds: Option<FloatRect>,
     pub opacity: f32,
     pub filter: Option<std::sync::Arc<Vec<u8>>>,
     pub compositing_and_blending_operator: CompositingAndBlendingOperator,
@@ -1059,6 +1060,10 @@ impl DisplayListRecorder {
         self.builder.begin_group_mask(&mut group.group);
     }
 
+    pub fn group_mask_is_empty(&self, group: &OpenRecorderGroup) -> bool {
+        self.builder.group_mask_span(&group.group).is_empty()
+    }
+
     pub fn is_recording_inside_group(&self) -> bool {
         self.builder.open_group_depth() > 0
     }
@@ -1074,6 +1079,7 @@ impl DisplayListRecorder {
             group,
             IsolatedGroupEffects {
                 clip_rect,
+                clip_geometry_bounds: None,
                 opacity: 1.0,
                 filter: None,
                 compositing_and_blending_operator,
@@ -1092,6 +1098,7 @@ impl DisplayListRecorder {
         };
         let command = DrawIsolatedGroup {
             clip_rect: effects.clip_rect,
+            clip_geometry_bounds: effects.clip_geometry_bounds.into(),
             content,
             mask,
             filter,

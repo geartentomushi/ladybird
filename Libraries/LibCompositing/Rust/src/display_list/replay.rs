@@ -27,8 +27,9 @@ use crate::host::{
 };
 use crate::visual_context::queries::TreeCullingScratch;
 use crate::visual_context::{
-    ClipNodeData, ContextRef, EffectNodeData, EntriesWorkedOutAsRead, RasterRoot, SpatialNodeTransforms,
-    VisualContextTree, WorldTransformsWorkedOutAsRead, device_offset_for_index, resolve_leaf_to_context_matrices,
+    ClipNodeData, ContextRef, EffectNodeData, EntriesWorkedOutAsRead, MaskLayerOrigin, RasterRoot,
+    SpatialNodeTransforms, VisualContextTree, WorldTransformsWorkedOutAsRead, device_offset_for_index,
+    resolve_leaf_to_context_matrices,
 };
 use libgfx_rust::filter::Filter;
 use libgfx_rust::path::Path;
@@ -518,6 +519,7 @@ fn play_record_resolving_frame_state<'t, Painter: ReplayPainter + ?Sized>(
             let filter = span_bytes(payload, command.filter);
             painter.begin_isolated_group(&IsolatedGroup {
                 clip_rect: command.clip_rect,
+                clip_geometry_bounds: command.clip_geometry_bounds,
                 opacity: command.opacity,
                 compositing_and_blending_operator: command.compositing_and_blending_operator,
                 filter_bytes: filter.as_ptr(),
@@ -937,6 +939,7 @@ fn replay_mask_of(mask: &crate::visual_context::MaskData) -> ReplayMask {
     ReplayMask {
         rect: mask.rect,
         kind: mask.kind,
+        rect_is_geometry_bounds: mask.origin == MaskLayerOrigin::SvgClip,
     }
 }
 
@@ -2549,6 +2552,7 @@ mod tests {
             group,
             &DrawIsolatedGroup {
                 clip_rect: rect.to_float(),
+                clip_geometry_bounds: Default::default(),
                 content,
                 mask: crate::display_list::commands::DisplayListDataSpan::default(),
                 filter: crate::display_list::commands::DisplayListDataSpan::default(),

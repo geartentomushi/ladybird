@@ -121,6 +121,7 @@ fn records_in_isolated_group(records: &[u8], viewport_size: FloatSize) -> Vec<u8
         // NB: The image is clipped to its viewport where it is drawn. The group's clip lies a pixel outside of it, so it
         //     neither cuts content nor antialiases the edges of the image a second time.
         clip_rect: FloatRect::new(-1.0, -1.0, viewport_size.width + 2.0, viewport_size.height + 2.0),
+        clip_geometry_bounds: Default::default(),
         content: DisplayListDataSpan {
             offset: u32::try_from(content_offset).expect("display list payload exceeds u32"),
             size: u32::try_from(records.len()).expect("display list payload exceeds u32"),
@@ -509,6 +510,7 @@ mod tests {
             group,
             &DrawIsolatedGroup {
                 clip_rect: FloatRect::new(0.0, 0.0, 10.0, 10.0),
+                clip_geometry_bounds: Default::default(),
                 content,
                 mask,
                 filter,

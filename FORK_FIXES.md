@@ -724,6 +724,11 @@ Status tags:
 - **Why it existed**: SVG painting only recorded masks and clip paths that referenced SVG resources.
 - **Fix**: Record CSS image layers when painting the SVG graphic, using its fill, stroke, and viewport boxes to place and clip the mask.
 
+### Antialias SVG clip paths inside transformed groups *(Active; PR pending)*
+- **Issue**: Edges clipped with `clip-path: url(#…)` could look jagged inside transformed SVG groups, including in SVG images.
+- **Why it existed**: The renderer applied the clip path's transformed bounds as an extra clip, cutting into the edge pixels the path had already antialiased.
+- **Fix**: Bound clip mask layers in whole device pixels, so the clip path alone sets edge coverage in inline SVG and SVG images.
+
 ### [PR #14](https://github.com/geartentomushi/ladybird/pull/14) — Align flex items by their last baselines *(Active)*
 - **Issue**: Flex containers using `align-items: last baseline` or `align-self: last baseline` misaligned items.
 - **Why it existed**: Flexbox formatting context only computed first baselines, ignoring `last baseline`.
