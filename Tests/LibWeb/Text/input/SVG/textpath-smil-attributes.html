@@ -14,13 +14,18 @@
     <text><textPath id="trailingDotNumber" href="#fallback" startOffset="50.">Text</textPath></text>
     <text><textPath id="trailingDotPercentage" href="#fallback" startOffset="50.%">Text</textPath></text>
     <text><textPath id="livePath" href="#fallback">Text<animate
-        attributeName="path" dur="0.1s" fill="freeze" from="M 20 220 L 380 220" to="M 20 260 L 380 260"/></textPath></text>
+        attributeName="path" dur="1s" fill="freeze" from="M 20 220 L 380 220" to="M 20 260 L 380 260"/></textPath></text>
 </svg>
 <script>
 promiseTest(async () => {
-    while (stage.getCurrentTime() < 0.15)
+    while (stage.getCurrentTime() < 0.1)
         await new Promise(resolve => requestAnimationFrame(resolve));
     const point = (element, coordinate) => Math.round(element.getStartPositionOfChar(0)[coordinate]);
+    const time = stage.getCurrentTime();
+    const liveY = point(livePath, "y");
+    println(`Intermediate path matches the running clock: ${liveY > 220 && liveY < 260 && Math.abs(liveY - (220 + time * 40)) <= 1}`);
+    while (stage.getCurrentTime() < 1.05)
+        await new Promise(resolve => requestAnimationFrame(resolve));
     println(`Path after the clock runs without a seek: ${point(livePath, "y")}`);
     stage.pauseAnimations();
 
