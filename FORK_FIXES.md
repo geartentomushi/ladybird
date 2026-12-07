@@ -176,7 +176,7 @@ Status tags:
 
 ## Layout & Rendering
 
-### Continue row flex items at the multicolumn limit *(Active; PR pending)*
+### [PR #270](https://github.com/geartentomushi/ladybird/pull/270) — Continue row flex items at the multicolumn limit *(Active)*
 - **Issue**: Row flex content could repeat or move to the wrong column when a multicolumn container reached 1,000 columns.
 - **Why it existed**: The last column has no height limit, so row flex layout started again instead of using its continuation.
 - **Fix**: Resume from the last break and lay out only the remaining flex content in the final column.
