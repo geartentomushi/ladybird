@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
+#include <AK/InsertionSort.h>
 #include <LibGC/Heap.h>
 #include <LibURL/URL.h>
 #include <LibWeb/SVG/AttributeNames.h>
@@ -43,36 +44,34 @@ Utf16String SVGTextPathElement::effective_path_data() const
 
 void SVGTextPathElement::refresh_animated_attributes()
 {
-    Optional<Path> path;
-    Optional<SVGLengthValue> start_offset;
-    Optional<double> path_begin;
-    Optional<double> offset_begin;
+    struct Animation {
+        SVGAnimateElement const* element;
+        double begin;
+    };
+    Vector<Animation> animations;
     for (auto* node = first_child(); node; node = node->next_sibling()) {
         auto const* animation = as_if<SVGAnimateElement>(node);
-        if (!animation)
+        if (!animation || !animation->text_path_attribute_animation())
             continue;
-        auto const* track = animation->text_path_attribute_animation();
-        if (!track)
-            continue;
-        auto begin = animation->interval_begin_time();
-        if (!begin.has_value())
-            continue;
-        auto& previous_begin = track->name == AttributeNames::path ? path_begin : offset_begin;
-        if (previous_begin.has_value() && *previous_begin > *begin)
-            continue;
-        auto sample = animation->sample_text_path_attribute(*this);
-        if (!sample.has_value())
-            continue;
-        previous_begin = begin;
-        if (auto* sampled_path = sample->get_pointer<Path>())
-            path = move(*sampled_path);
-        else
-            start_offset = sample->get<SVGLengthValue>();
+        if (auto begin = animation->interval_begin_time(); begin.has_value())
+            animations.append({ animation, *begin });
+    }
+    insertion_sort(animations, [](auto const& a, auto const& b) { return a.begin < b.begin; });
+
+    Optional<SVGTextPathAttributeValue> path;
+    Optional<SVGTextPathAttributeValue> offset;
+    for (auto const& animation : animations) {
+        auto& underlying = animation.element->text_path_attribute_animation()->name == AttributeNames::path ? path : offset;
+        if (auto sample = animation.element->sample_text_path_attribute(*this, underlying); sample.has_value())
+            underlying = sample.release_value();
     }
 
     Optional<Utf16String> path_data;
     if (path.has_value())
-        path_data = Utf16String::from_utf8(path->serialize());
+        path_data = Utf16String::from_utf8(path->get<Path>().serialize());
+    Optional<SVGLengthValue> start_offset;
+    if (offset.has_value())
+        start_offset = offset->get<SVGLengthValue>();
     if (path_data == m_animated_path && start_offset == m_animated_start_offset)
         return;
 

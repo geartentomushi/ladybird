@@ -440,7 +440,7 @@ void SVGAnimationElement::apply_attribute_animation()
     }
 }
 
-Optional<SVGTextPathAttributeValue> SVGAnimationElement::sample_text_path_attribute(SVGTextPathElement const& target) const
+Optional<SVGTextPathAttributeValue> SVGAnimationElement::sample_text_path_attribute(SVGTextPathElement const& target, Optional<SVGTextPathAttributeValue> const& underlying) const
 {
     if (!m_text_path_attribute_animation.has_value() || !m_animation_time_container->has_begun())
         return {};
@@ -458,6 +458,8 @@ Optional<SVGTextPathAttributeValue> SVGAnimationElement::sample_text_path_attrib
     auto from_value = [&]() -> SVGTextPathAttributeValue {
         if (from.value.has_value())
             return *from.value;
+        if (underlying.has_value())
+            return *underlying;
         if (animation.name == AttributeNames::path)
             return parse_path_data(target.get_attribute_value(AttributeNames::path));
         return target.base_start_offset().value_or(SVGLengthValue::number(0));
