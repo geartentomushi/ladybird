@@ -1110,7 +1110,13 @@ fn paint_text_shadow<O: Observer>(
     // filter text shadows either: DarkModeFilter::ApplyToFlagsIfNeeded recolors only the paint flags, never the
     // shadow filter that TextShadowPainter puts on the text's layer.
     // Shadow layers are ordered front-to-back, so we paint them in reverse.
-    let (layers, shadows_bounding_rect) = text_shadow_layers_and_bounds(shadow_layers, fragment_device_rect, scale);
+    let mut shadow_source_rect = fragment_device_rect;
+    if run.is_upright {
+        shadow_source_rect = shadow_source_rect.united(converter.enclosing_device_rect(
+            text_fragment::glyph_rect_of_fragment_at(fragment, run, fragment_absolute_rect),
+        ));
+    }
+    let (layers, shadows_bounding_rect) = text_shadow_layers_and_bounds(shadow_layers, shadow_source_rect, scale);
     let style = recorder.source.node_style_if_live(fragment.style_source).unwrap();
     let font_smoothing = style.inherited_text().font_smoothing;
     let emphasis = emphasis_glyphs(recorder, block, fragment, span, style, fragment_absolute_rect);

@@ -31,7 +31,9 @@
         const mask = bottom(lines.find(line => line.includes(" mask=")), "mask");
         const base = bottom(lines.find(line => line.includes('text="aa"') && line.includes("DrawGlyphRun")), "glyph_bounding_rect");
         const shadow = lines.find(line => line.includes("PaintTextShadow") && line.includes("emphasis_glyphs=2"));
-        const shadowBottom = Math.max(base + 32, bottom(shadow, "shadows_bounding_rect"));
+        const mark = bottom(lines.find(line => line.includes("DrawGlyphRun") && line.includes("color=rgb(255, 0, 0)")), "glyph_bounding_rect");
+        const shadowBottom = bottom(shadow, "shadows_bounding_rect");
+        println(`Shadow command covers both base and emphasis ink: ${shadowBottom >= Math.max(base, mark) + 32}`);
         println(`No-clip mask covers the actual base and emphasis shadow overflow: ${mask >= shadowBottom && mask <= shadowBottom + 1}`);
         done();
     });
