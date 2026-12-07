@@ -525,9 +525,8 @@ impl LayoutNodeArena {
                 .filter_map(|(block, (index, _, color, element))| {
                     let style = engine.first_line_style(element)?;
                     let side = rows.committed_side_data(block);
-                    let line = &side.lines()[index];
                     let size = crate::painting::paintable_geometry::committed_content_size(rows, block);
-                    let rect = first_line_background_rect(line, style, size)?;
+                    let rect = first_line_background_rect(&side, index, style, size)?;
                     Some((block, (index, rect, color)))
                 })
                 .collect();
@@ -537,7 +536,8 @@ impl LayoutNodeArena {
 }
 
 fn first_line_background_rect(
-    line: &crate::layout::inline_content::LineRecord,
+    side: &CommittedSideData,
+    line_index: usize,
     style: crate::css::computed_value_views::ComputedValuesView<'_>,
     size: crate::layout::used_values::FfiCssPixelSize,
 ) -> Option<CssPixelRect> {
@@ -545,11 +545,23 @@ fn first_line_background_rect(
     use crate::layout::geometry::Frame;
     use crate::layout::line_builder::font_metric_in_whole_pixels;
 
+    let line = &side.lines()[line_index];
     if line.fragment_count == 0 {
         return None;
     }
     let frame = Frame::of(line.writing_mode);
     let line_rect = frame.rect_from_physical(line.rect.into(), size);
+    let mut inline_start = line_rect.x;
+    let mut inline_end = line_rect.x + line_rect.width;
+    for piece in side
+        .inline_box_pieces()
+        .iter()
+        .filter(|piece| piece.line_index as usize == line_index && !piece.is_geometry_only_placeholder)
+    {
+        let rect = frame.rect_from_physical(piece.border_box_rect.into(), size);
+        inline_start = inline_start.min(rect.x);
+        inline_end = inline_end.max(rect.x + rect.width);
+    }
     let ascent = font_metric_in_whole_pixels(style.font_ascent());
     let height = ascent + font_metric_in_whole_pixels(style.font_descent());
     let top = line.block_start + line.baseline - ascent;
@@ -558,7 +570,7 @@ fn first_line_background_rect(
     } else {
         top
     };
-    let rect = CssPixelRect::new(line_rect.x, top, line_rect.width, height);
+    let rect = CssPixelRect::new(inline_start, top, inline_end - inline_start, height);
     (!rect.is_empty()).then(|| frame.rect_to_physical(rect, size))
 }
 
