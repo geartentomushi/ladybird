@@ -1034,6 +1034,11 @@ Status tags:
 - **Why it existed**: The inline layout treated the bases and annotations as one sequence.
 - **Fix**: Pair horizontal ruby bases and readings in document order, including individual readings within an explicit annotation container, without counting intervening whitespace. Place annotations on the side selected by `ruby-position`. Share a wide spanning annotation’s excess width among its base columns and add justification opportunities at base boundaries so the bases align with their unannotated counterparts on a justified line.
 
+### [PR #283](https://github.com/geartentomushi/ladybird/pull/283) — Center text emphasis marks without letter spacing *(Active)*
+- **Issue**: Letter spacing shifted emphasis marks away from the centers of the characters they decorate.
+- **Why it existed**: Emphasis painting centered the marks over the character advances including the added spacing.
+- **Fix**: Exclude added spacing from the base character's width when centering marks, without moving the text or changing selection geometry.
+
 ### [PR #240](https://github.com/geartentomushi/ladybird/pull/240) — Paint emphasis marks in vertical text *(Active)*
 - **Issue**: CSS emphasis marks did not paint in vertical or sideways text.
 - **Why it existed**: The layout and paint code only placed marks along horizontal lines.

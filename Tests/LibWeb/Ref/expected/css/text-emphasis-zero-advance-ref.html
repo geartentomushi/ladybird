@@ -1,0 +1,14 @@
+<!DOCTYPE html>
+<html class="reftest-wait">
+<style>
+    @font-face {
+        font-family: Lato;
+        src: url("../../input/wpt-import/fonts/Lato-Medium.ttf");
+    }
+    body { margin: 40px; font: 64px/1.7 Lato; }
+    span { position: relative; left: -18px; color: transparent; text-emphasis: dot green; }
+</style>
+<span>p</span>
+<script>
+    document.fonts.ready.then(() => document.documentElement.classList.remove("reftest-wait"));
+</script>
