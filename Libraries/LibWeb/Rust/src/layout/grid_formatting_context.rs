@@ -2669,6 +2669,13 @@ impl<'pass> GridFormattingContext<'pass> {
             .offset(container_size - self.track_sum(axis), OverflowSafety::Unsafe)
     }
 
+    // Absolute positioning happens after the grid has been sized, so the padding edges are those of its final size,
+    // which its content can make larger than the size it was laid out against (one from its aspect-ratio, e.g.).
+    fn container_content_size(&self, axis: Axis) -> CssPixels {
+        let cells = self.container_cells.get();
+        axis.select(cells.content_inline_size, cells.content_block_size)
+    }
+
     fn container_padding_start(&self, axis: Axis) -> CssPixels {
         let used = &self.container_cells;
         let (left_or_top, right_or_bottom) = axis.select(
@@ -3223,7 +3230,7 @@ impl<'pass> GridFormattingContext<'pass> {
     fn min_content_contribution_with(&self, item: GridItem, axis: Axis, preferred_behaves_as_auto: bool) -> CssPixels {
         let max = self.maximum_size(item, axis);
         let maximum = if max.is_length_percentage() && !max.contains_percentage() {
-            max.to_px(CssPixels::default())
+            self.outer_maximum_size(item, axis)
         } else if axis.is_column()
             && max.is_length_percentage()
             && formatting_context::cyclic_percentage_intrinsic_contribution(
@@ -3280,7 +3287,7 @@ impl<'pass> GridFormattingContext<'pass> {
     fn max_content_contribution_with(&self, item: GridItem, axis: Axis, preferred_behaves_as_auto: bool) -> CssPixels {
         let max = self.maximum_size(item, axis);
         let maximum = if max.is_length_percentage() && !max.contains_percentage() {
-            max.to_px(CssPixels::default())
+            self.outer_maximum_size(item, axis)
         } else {
             CssPixels::from_raw(i32::MAX)
         };
@@ -3326,6 +3333,18 @@ impl<'pass> GridFormattingContext<'pass> {
     // hypothetical auto-sized float that contains only that box, if that hypothetical float's containing block is
     // zero-sized/infinitely-sized.
     // NB: The box in that float has its min and max sizes applied, and its min size wins over its max size.
+    // A maximum clamps an outer size, so it includes the item's margins, borders and padding, whatever its box-sizing.
+    fn outer_maximum_size(&self, item: GridItem, axis: Axis) -> CssPixels {
+        let inner_maximum = self.sizing().calculate_inner_size_for_property(
+            sizing_context::SizedBox::new(item.box_, &self.cells_of(item)),
+            axis.sizing_axis(),
+            axis.select(SizingProperty::MaxWidth, SizingProperty::MaxHeight),
+            self.item_available_space(item),
+            self.track_sizing_constraints(),
+        );
+        self.add_outer_size(item, axis, inner_maximum)
+    }
+
     fn clamp_contribution(&self, item: GridItem, axis: Axis, content: CssPixels, maximum: CssPixels) -> CssPixels {
         let contribution = self.add_outer_size(item, axis, content).min(maximum);
         if !self.minimum_size(item, axis).is_length_percentage() {
@@ -5281,10 +5300,12 @@ impl<'pass> GridFormattingContext<'pass> {
         ) = Some(minimum);
         let collapsed = collapsed_gutters(self.axis_tracks(axis));
         let gap_count = collapsed.iter().filter(|&&collapse| !collapse).count();
-        // NB: The distributed space includes the gaps, which take their share or the gap, whichever is larger.
+        // https://drafts.csswg.org/css-align-3/#distribution-values
+        // The free space is what the tracks and the gaps leave, and each gap grows by its share of it.
+        let gap_sum = minimum * gap_count;
         let distributed_space = self
             .content_alignment(axis)
-            .distributed_space(container - track_sum, gap_count + 1);
+            .distributed_space(container - track_sum - gap_sum, gap_count + 1);
         let gaps = axis.select(&mut self.column_gaps, &mut self.row_gaps);
         let mut gaps_kept = 0;
         let mut widened = false;
@@ -5292,10 +5313,10 @@ impl<'pass> GridFormattingContext<'pass> {
             gap.base_size = if collapse {
                 CssPixels::default()
             } else {
-                let size = distributed_space.space_after(gaps_kept).max(minimum);
+                let share = distributed_space.space_after(gaps_kept);
                 gaps_kept += 1;
-                widened |= size > minimum;
-                size
+                widened |= share > CssPixels::default();
+                minimum + share
             };
         }
         widened
@@ -5367,11 +5388,10 @@ impl<'pass> GridFormattingContext<'pass> {
         let Some((position, span)) = placement else {
             let padding_start = self.container_padding_start(axis);
             let padding_end = self.container_padding_end(axis);
-            let content_size = match self.axis_available(axis) {
-                AvailableSize::Definite(size) => size,
-                _ => self.track_sum(axis),
-            };
-            return (-padding_start, content_size + padding_start + padding_end);
+            return (
+                -padding_start,
+                self.container_content_size(axis) + padding_start + padding_end,
+            );
         };
         self.placed_axis_grid_area(axis, position, span, &self.axis_track_offsets(axis))
     }
@@ -5469,12 +5489,7 @@ impl<'pass> GridFormattingContext<'pass> {
             if is_start {
                 -self.container_padding_start(axis)
             } else {
-                let mut offset = match self.axis_available(axis) {
-                    AvailableSize::Definite(size) => size,
-                    _ => self.track_sum(axis),
-                };
-                offset += self.container_padding_end(axis);
-                offset
+                self.container_content_size(axis) + self.container_padding_end(axis)
             }
         };
         let start_offset = start_line.map_or_else(|| augmented_edge(true), |line| explicit_line_position(line, false));
@@ -6701,7 +6716,6 @@ impl<'pass> GridFormattingContext<'pass> {
         self.initialize_tracks(grid_style, &columns, &rows);
         if let Some(lanes) = self.lanes {
             self.run_grid_lanes_track_sizing_and_placement(lanes);
-            self.resolve_track_spacing(Axis::Column);
             return self.track_sum(Axis::Column);
         }
         self.resolve_column_metrics_for_track_sizing();
@@ -6717,7 +6731,8 @@ impl<'pass> GridFormattingContext<'pass> {
             self.resolve_item_sizes(Axis::Row);
             self.re_resolve_columns_with_row_sizes();
         }
-        self.resolve_track_spacing(Axis::Column);
+        // An intrinsic size is the tracks and the gutters as they were sized, without the space that content alignment
+        // would distribute among them.
         self.track_sum(Axis::Column)
     }
 
@@ -6877,6 +6892,11 @@ impl<'pass> GridFormattingContext<'pass> {
                 _ => alignment.container_start,
             }
         };
+        // NB: A safe alignment falls back to the start of the grid area where the child overflows it.
+        let static_position_safe_fallback = |child: Node, axis: Axis| {
+            let alignment = self.item_alignment_of(child, axis);
+            (alignment.safety == OverflowSafety::Safe).then_some(alignment.container_start)
+        };
         let (horizontal_axis, vertical_axis) = if self.grid_axes_are_transposed {
             (Axis::Row, Axis::Column)
         } else {
@@ -6895,6 +6915,8 @@ impl<'pass> GridFormattingContext<'pass> {
                     inline_alignment: static_position_alignment(child, horizontal_axis),
                     block_alignment: static_position_alignment(child, vertical_axis),
                     alignment_derives_from_own_computed_values: true,
+                    inline_safe_fallback: static_position_safe_fallback(child, horizontal_axis),
+                    block_safe_fallback: static_position_safe_fallback(child, vertical_axis),
                 };
                 // The grid area supplies both the containing block and the
                 // static position for the grid's own abspos children.

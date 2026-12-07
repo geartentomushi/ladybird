@@ -12,7 +12,6 @@
 #include <AK/Utf16View.h>
 #include <LibWeb/DOM/RustFFI.h>
 #include <LibWeb/Export.h>
-#include <LibWeb/HTML/AutocompleteElement.h>
 #include <LibWeb/HTML/HTMLElement.h>
 #include <LibWeb/WebIDL/ExceptionOr.h>
 #include <LibWebCommon/HTML/SelectItem.h>
@@ -21,11 +20,8 @@
 
 namespace Web::HTML {
 
-class WEB_API HTMLSelectElement final
-    : public HTMLElement
-    , public AutocompleteElement {
+class WEB_API HTMLSelectElement final : public HTMLElement {
     WEB_WRAPPABLE(HTMLSelectElement, HTMLElement);
-    AUTOCOMPLETE_ELEMENT(HTMLElement, HTMLSelectElement);
 
 public:
     virtual ~HTMLSelectElement() override;
@@ -72,10 +68,6 @@ public:
     bool user_validity() const { return m_select_core.user_validity; }
     void set_user_validity(bool);
 
-    // https://html.spec.whatwg.org/multipage/form-elements.html#the-select-element%3Asuffering-from-being-missing
-    // NB: libweb_rust works out whether the element is suffering from being missing, see Rust/src/html/select.rs.
-    virtual bool suffering_from_being_missing() const override;
-
     virtual bool is_mutable() const override;
 
 private:
@@ -87,7 +79,7 @@ private:
 
     virtual void computed_properties_changed() override;
 
-    virtual bool needs_preparation_for_style_computation() const override { return m_list_box_needs_update; }
+    virtual bool needs_preparation_for_style_computation() const override;
     virtual void prepare_for_style_computation() override;
 
     virtual void children_changed(ChildrenChangedMetadata const&) override;
@@ -109,24 +101,33 @@ private:
     DOM::RustFFI::SelectCore m_select_core { 0, false };
 
     bool m_is_open { false };
-    Vector<GC::Ref<HTMLOptionElement>> m_select_item_option_elements;
-    GC::Ptr<DOM::Element> m_inner_text_element;
-    GC::Ptr<DOM::Element> m_selected_label_element;
-    GC::Ptr<DOM::Element> m_label_sizer_element;
-    GC::Ptr<DOM::Element> m_chevron_icon_element;
     bool m_chevron_icon_hidden { false };
+    Vector<GC::Ref<HTMLOptionElement>> m_select_item_option_elements;
+    GC::Member<DOM::Element> m_inner_text_element;
+    GC::Member<DOM::Element> m_selected_label_element;
+    GC::Member<DOM::Element> m_label_sizer_element;
+    GC::Member<DOM::Element> m_chevron_icon_element;
 
     void create_list_box_shadow_tree(DOM::ShadowRoot&);
     void update_list_box();
-    void handle_list_box_mousedown(UIEvents::MouseEvent&);
+    void handle_list_box_mousedown(DOM::Event const&, UIEvents::MouseEventData const&);
     void choose_list_box_row(size_t index, bool extend);
 
-    GC::Ptr<DOM::Element> m_list_box_element;
-    GC::Ptr<HTMLSlotElement> m_list_box_slot;
-    Vector<GC::Ref<HTMLOptionElement>> m_list_box_options;
-    Optional<size_t> m_list_box_anchor_index;
-    Optional<size_t> m_list_box_focus_index;
-    bool m_list_box_needs_update { false };
+    // OPTIMIZATION: The state of a select that renders as a list box lives outside the element, which allocates it the
+    //               first time it makes the shadow tree of a list box and keeps it until it dies, so that every select
+    //               is a smaller cell.
+    struct ListBoxState {
+        AK_ALLOC_WITH_KMALLOC;
+
+        GC::Ptr<DOM::Element> element;
+        GC::Ptr<HTMLSlotElement> slot;
+        Vector<GC::Ref<HTMLOptionElement>> options;
+        Optional<size_t> anchor_index;
+        Optional<size_t> focus_index;
+        bool needs_update { false };
+    };
+    GC::Ptr<DOM::Element> list_box_element() const { return m_list_box_state ? m_list_box_state->element : nullptr; }
+    OwnPtr<ListBoxState> m_list_box_state;
 };
 
 // https://html.spec.whatwg.org/multipage/form-elements.html#dom-select-item

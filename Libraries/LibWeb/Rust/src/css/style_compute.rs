@@ -316,6 +316,13 @@ pub(crate) fn length_unit_is_container_relative(unit: u8) -> bool {
     )
 }
 
+pub(crate) fn length_unit_is_absolute_or_local_font_relative(unit: u8) -> bool {
+    matches!(
+        length_unit_kinds().get(unit as usize),
+        Some(LengthUnitKind::Px | LengthUnitKind::Absolute { .. } | LengthUnitKind::FontRelative { root: false, .. })
+    )
+}
+
 fn select_font_metric(metrics: &FfiFontMetrics, metric: FontMetricSelector) -> f64 {
     match metric {
         FontMetricSelector::FontSize => metrics.font_size,
@@ -5298,6 +5305,7 @@ pub(crate) fn font_value_computes_natively(property_id: u16, data: &StyleValueDa
         | prop::FONT_KERNING
         | prop::FONT_LANGUAGE_OVERRIDE
         | prop::FONT_OPTICAL_SIZING
+        | prop::FONT_SYNTHESIS_SMALL_CAPS
         | prop::FONT_SYNTHESIS_STYLE
         | prop::FONT_SYNTHESIS_WEIGHT
         | prop::FONT_VARIANT_ALTERNATES
@@ -8477,6 +8485,25 @@ pub extern "C" fn rust_style_record_longhand(
     crate::css::style::ViewLonghands::of_record(record)
         .handle(property)
         .map_or(std::ptr::null(), |value| value.pointer().cast())
+}
+
+/// Whether the style records `first` and `second` compute `property` to the same value, without their animations.
+#[unsafe(no_mangle)]
+pub extern "C" fn rust_style_records_compute_alike(
+    first: &crate::css::style::pipeline::Record,
+    second: &crate::css::style::pipeline::Record,
+    property: u16,
+) -> bool {
+    let value = |record| {
+        Some(
+            crate::css::style::ViewLonghands::of_record(record)
+                .handle(property)?
+                .pointer(),
+        )
+    };
+    value(first)
+        .zip(value(second))
+        .is_some_and(|(first, second)| crate::css::transition::values_equal(first, second))
 }
 
 /// One bit per longhand of the style `record`: whether its value is important.

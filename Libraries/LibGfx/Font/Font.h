@@ -11,11 +11,11 @@
 
 #include <AK/Atomic.h>
 #include <AK/AtomicRefCounted.h>
-#include <AK/FlyString.h>
 #include <AK/Once.h>
 #include <AK/Optional.h>
 #include <AK/OwnPtr.h>
 #include <AK/RefPtr.h>
+#include <AK/Utf16FlyString.h>
 #include <AK/Utf16String.h>
 #include <LibGfx/Font/Typeface.h>
 #include <LibGfx/RasterizerData.h>
@@ -65,6 +65,14 @@ enum FontWidth {
 
 constexpr float text_shaping_resolution = 64;
 
+// NB: Rust reads these values from a font's snapshot.
+enum class SmallCapsSynthesis : u8 {
+    None,
+    LowercaseLetters,
+    AllLetters,
+    UppercaseLetters,
+};
+
 class Font : public AtomicRefCounted<Font> {
 public:
     Font(NonnullRefPtr<Typeface const>, float point_width, float point_height, FontVariationSettings const variations, ShapeFeatures const& features, FontSynthesis synthesis = {}, FontMetricOverrides = {}, FontPalette const& = {});
@@ -81,10 +89,20 @@ public:
     u16 width() const { return m_style.width; }
     int x_height() const { return m_point_height; } // FIXME: Read from font
     float width(Utf16View const&) const;
-    FlyString const& family() const { return m_typeface->family(); }
+    Utf16FlyString const& family() const { return m_typeface->family(); }
 
     NonnullRefPtr<Font> invisible_variant() const;
     NonnullRefPtr<Font> scaled(float scale) const;
+
+    // https://drafts.csswg.org/css-fonts-4/#font-variant-caps-prop
+    // Which letters the font hands to its small caps variant: those that font-variant-caps asks small capitals of,
+    // where the face lacks the forms asked for.
+    SmallCapsSynthesis small_caps_synthesis() const;
+    // The font that draws the small capitals of this font's small_caps_synthesis(), mapping the case of text in the
+    // language: the face's own small capitals where it has them, and synthesized ones otherwise.
+    NonnullRefPtr<Font> synthetic_small_caps_variant(CaseLanguage) const;
+    // This font, which synthesizes small capitals only where font-synthesis-small-caps allows it.
+    NonnullRefPtr<Font> with_small_caps_synthesis_allowed(bool) const;
     bool is_invisible() const { return m_is_invisible; }
 
     Typeface const& typeface() const { return m_typeface; }
@@ -120,6 +138,10 @@ private:
 
     bool m_is_invisible { false };
     u64 m_id { 0 };
+
+    // A font of this font's face and variations at another size, features or synthesis, which is invisible when this
+    // font is.
+    NonnullRefPtr<Font> derived_variant(float point_size, ShapeFeatures const&, FontSynthesis) const;
 
     hb_font_t* create_harfbuzz_font() const;
     FontPixelMetrics compute_pixel_metrics() const;

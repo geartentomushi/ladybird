@@ -11,17 +11,12 @@
 #include <AK/WeakPtr.h>
 #include <LibFetch/Fetch/Engine/FetchByteChannel.h>
 #include <LibFetch/Fetch/Engine/FetchExecutor.h>
-#include <LibFetch/Fetch/Engine/Ids.h>
-#include <LibFetch/Fetch/Engine/NetworkActivity.h>
-#include <LibFetch/Fetch/Engine/NetworkInterception.h>
 #include <LibFetch/Fetch/Infrastructure/FetchControlBlock.h>
 #include <LibFetch/Fetch/Infrastructure/FetchTimingInfo.h>
 #include <LibFetch/Fetch/Infrastructure/NetworkObservation.h>
+#include <LibGC/Cell.h>
 #include <LibGC/Function.h>
 #include <LibGC/Ptr.h>
-#include <LibJS/Forward.h>
-#include <LibJS/Heap/Cell.h>
-#include <LibJS/Runtime/VM.h>
 #include <LibWeb/Export.h>
 #include <LibWeb/Fetch/Infrastructure/FetchControllerRegistry.h>
 #include <LibWeb/Fetch/Infrastructure/Task.h>
@@ -29,6 +24,9 @@
 #include <LibWeb/HTML/EventLoop/Task.h>
 #include <LibWeb/HTML/StructuredSerializeTypes.h>
 #include <LibWeb/ServiceWorker/ServiceWorkerRecord.h>
+#include <LibWebCommon/Fetch/Engine/Ids.h>
+#include <LibWebCommon/Fetch/Engine/NetworkActivity.h>
+#include <LibWebCommon/Fetch/Engine/NetworkInterception.h>
 
 namespace Web::ServiceWorker {
 
@@ -39,8 +37,8 @@ class FetchEventAbortSignal;
 namespace Web::Fetch::Infrastructure {
 
 // https://fetch.spec.whatwg.org/#fetch-controller
-class WEB_API FetchController : public JS::Cell {
-    GC_CELL(FetchController, JS::Cell);
+class WEB_API FetchController : public GC::Cell {
+    GC_CELL(FetchController, GC::Cell);
     GC_DECLARE_ALLOCATOR(FetchController);
 
 public:
@@ -53,32 +51,32 @@ public:
     [[nodiscard]] WeakPtr<FetchControllerRegistry> const& registry() const { return m_registry; }
     [[nodiscard]] FetchControlBlock& control_block() const { return *m_control_block; }
 
-    void set_report_timing_steps(GC::Ref<GC::Function<void(JS::Object&)>> report_timing_steps);
-    void set_next_manual_redirect_steps(GC::Ref<GC::Function<void()>> next_manual_redirect_steps);
+    // NB: The report timing steps are given the relevant settings object of the global object.
+    void set_report_timing_steps(GC::Ref<GC::Function<void(HTML::EnvironmentSettingsObject&)>> report_timing_steps);
 
     [[nodiscard]] State state() const { return m_control_block->state(); }
     [[nodiscard]] RefPtr<FetchTimingInfo> full_timing_info() const { return m_control_block->full_timing_info(); }
 
     [[nodiscard]] bool has_report_timing_steps() const { return m_report_timing_steps != nullptr; }
-    void report_timing(JS::Object&) const;
-    void process_next_manual_redirect() const;
-
-    // Posts the answer to the manual redirect handed over last, unless it was answered before.
-    void resolve_redirect(Engine::Command::ResolveRedirect::Resolution);
+    void report_timing(HTML::EnvironmentSettingsObject&) const;
 
     void resolve_network_interception(Engine::ContinuationId, Engine::NetworkDecision);
-    [[nodiscard]] bool has_unanswered_redirect() const { return m_redirect_continuation_id.has_value(); }
-    // The continuation of the manual redirect handed over last, if it waits for an answer.
-    void set_redirect_continuation_id(Optional<Engine::ContinuationId> continuation_id) { m_redirect_continuation_id = continuation_id; }
 
     // Once the network has delivered all of the delivery's body, runs the steps given its end time, unless the fetch has
     // ended. An abort, termination, stop or later call drops it.
     void when_body_ends(Engine::DeliveryId, GC::Ptr<GC::Function<void(HighResolutionTime::DOMHighResTimeStamp)>> steps);
     void did_end_body(Engine::Event::EndOfBody const&);
     void did_end_fetch();
-    [[nodiscard]] NonnullRefPtr<FetchTimingInfo> extract_full_timing_info() const;
-    void abort(JS::Realm&, Optional<JS::Value>);
+    // https://fetch.spec.whatwg.org/#fetch-controller-abort
+    // NB: Aborts the controller without an error. The Rust bindings run the steps, given the realm to create the
+    //     fallback error in.
+    void abort(HTML::EnvironmentSettingsObject&);
+    void abort_with_reason(JS::Realm&, JS::Value);
+    // Step 1 of aborting the controller, for the Rust bindings.
+    void set_state_to_aborted();
     Optional<HTML::IPCSerializationRecord> const& serialized_abort_reason() const { return m_serialized_abort_reason; }
+    // A new, empty serialized abort reason, for the Rust bindings to set.
+    HTML::IPCSerializationRecord& reset_serialized_abort_reason();
     void terminate();
 
     // Creates the controller's fetch params, whose fetch runs the algorithms. Called once.
@@ -89,13 +87,16 @@ public:
     // The request the controller's fetch params were created with.
     [[nodiscard]] NonnullRefPtr<Request> request() const;
 
-    // The realm that started the fetch.
+    // The realm that started the fetch, which the response's body streams are created in. It may be that of another
+    // world than the main one, which a settings object does not tell apart.
     void set_realm(JS::Realm& realm) { m_realm = realm; }
     [[nodiscard]] JS::Realm& realm() const
     {
         VERIFY(m_realm);
         return *m_realm;
     }
+    // The settings object of the principal realm of the realm that started the fetch.
+    [[nodiscard]] HTML::EnvironmentSettingsObject& settings_object() const;
 
     // AD-HOC: Whether the preload whose response the fetch consumes reports its own timing to Resource Timing.
     [[nodiscard]] bool preload_reports_timing() const { return m_preload_reports_timing; }
@@ -132,14 +133,13 @@ public:
     // The network observation of the request the controller's fetch params were created with.
     [[nodiscard]] RefPtr<NetworkObservation> const& network_observation() const { return m_network_observation; }
 
-    // The network observation of one of the fetch's CORS preflights, which the controller keeps from the preflight's
-    // first network event on.
-    [[nodiscard]] NonnullRefPtr<NetworkObservation> cors_preflight_network_observation(Engine::CorsPreflightId);
-
     // The fetch's own request as its latest network event reported it, or as it was when main fetch handed the fetch to
     // its engine.
     [[nodiscard]] Optional<Engine::Event::ObservedRequest> const& observed_request() const { return m_observed_request; }
     void set_observed_request(Engine::Event::ObservedRequest observed_request) { m_observed_request = move(observed_request); }
+
+    [[nodiscard]] bool has_reported_network_activity() const { return m_has_reported_network_activity; }
+    void set_has_reported_network_activity() { m_has_reported_network_activity = true; }
 
     [[nodiscard]] TaskDestination const& task_destination() const { return m_task_destination; }
     void set_task_destination(TaskDestination task_destination) { m_task_destination = move(task_destination); }
@@ -173,7 +173,7 @@ public:
 private:
     explicit FetchController(FetchControllerRegistry&);
 
-    virtual void visit_edges(JS::Cell::Visitor&) override;
+    virtual void visit_edges(GC::Cell::Visitor&) override;
     virtual void finalize() override;
 
     WeakPtr<FetchControllerRegistry> m_registry;
@@ -182,13 +182,13 @@ private:
     RefPtr<Request> m_request;
     GC::Ptr<JS::Realm> m_realm;
     RefPtr<NetworkObservation> m_network_observation;
-    HashMap<Engine::CorsPreflightId, NonnullRefPtr<NetworkObservation>> m_cors_preflight_network_observations;
     Optional<Engine::Event::ObservedRequest> m_observed_request;
+    bool m_has_reported_network_activity { false };
 
     // https://fetch.spec.whatwg.org/#fetch-controller-report-timing-steps
     // report timing steps (default null)
     //    Null or an algorithm accepting a global object.
-    GC::Ptr<GC::Function<void(JS::Object&)>> m_report_timing_steps;
+    GC::Ptr<GC::Function<void(HTML::EnvironmentSettingsObject&)>> m_report_timing_steps;
 
     struct AwaitedEndOfBody {
         Engine::DeliveryId delivery_id;
@@ -201,14 +201,6 @@ private:
     // serialized abort reason (default null)
     //     Null or a Record (result of StructuredSerialize).
     Optional<HTML::IPCSerializationRecord> m_serialized_abort_reason;
-
-    // https://fetch.spec.whatwg.org/#fetch-controller-next-manual-redirect-steps
-    // next manual redirect steps (default null)
-    //     Null or an algorithm accepting nothing.
-    GC::Ptr<GC::Function<void()>> m_next_manual_redirect_steps;
-
-    // The continuation of the manual redirect opened last, until it is answered.
-    Optional<Engine::ContinuationId> m_redirect_continuation_id;
 
     // AD-HOC: The fetch params' algorithms are kept on their controller, which every copy of the fetch params shares.
     // https://fetch.spec.whatwg.org/#fetch-params-process-request-body
@@ -261,8 +253,8 @@ private:
 
 JS::Value deserialize_serialized_abort_reason(JS::Object&, Optional<HTML::IPCSerializationRecord> const&);
 
-class FetchControllerHolder : public JS::Cell {
-    GC_CELL(FetchControllerHolder, JS::Cell);
+class FetchControllerHolder : public GC::Cell {
+    GC_CELL(FetchControllerHolder, GC::Cell);
     GC_DECLARE_ALLOCATOR(FetchControllerHolder);
 
 public:

@@ -1,5 +1,5 @@
 // https://w3c.github.io/webcodecs/#videodecoder-interface
-[Exposed=(Window,DedicatedWorker), SecureContext]
+[Exposed=(Window,DedicatedWorker), SecureContext, RustBindings]
 interface VideoDecoder : EventTarget {
     constructor(VideoDecoderInit init);
 

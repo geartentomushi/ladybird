@@ -11,13 +11,16 @@ use core::cell::Cell;
 use core::num::NonZeroU32;
 
 use libgc_api::Trace;
+use libgc_api::capi::GCHeap;
 use libgc_api::member::write_barrier;
 
 use super::event_target::EventTargetMember;
 use super::id_map::IdMapField;
+use super::node_ref::NodeRef;
 use super::strings::FlyStringField;
 use super::strings::StringField;
 use super::weak_cells::WeakCellRegistryField;
+use super::weak_cells::WeakCoreListField;
 use crate::css::style::tree::StyleNodeID;
 use crate::css::style::tree::TreeScopeID;
 use crate::render_state::DocumentHost;
@@ -267,9 +270,13 @@ impl StyleEngineHostField {
     }
 }
 
-/// The state of a Text node beyond that of every CharacterData node, which C++ embeds in DOM::Text as its only storage
-/// of it.
+/// The state of a Text node beyond that of every CharacterData node, which C++ embeds in DOM::Text::RareData as its only
+/// storage of it, at TEXT_RARE_DATA_CORE_OFFSET. A Text node without rare data has no assigned slot and no maximum
+/// length.
 /// https://dom.spec.whatwg.org/#text
+///
+/// OPTIMIZATION: Only a Text node assigned to a slot, or the text node of a text control, has any of this state, so it
+///               lives in the rare data, and every Text node is a smaller cell.
 #[derive(Trace)]
 #[repr(C)]
 pub struct TextCore {
@@ -277,24 +284,16 @@ pub struct TextCore {
     /// The maximum length of the text of the form control whose value the node holds, or TEXT_NO_MAX_LENGTH for none,
     /// which only C++ reads and writes.
     max_length: Cell<u32>,
-    /// Whether the node holds the value of a password input, which only C++ reads and writes.
-    is_password_input: Cell<bool>,
+    // NB: Whether the node holds the value of a password input is NODE_IS_PASSWORD_INPUT_TEXT.
 }
 
 /// What a Text node's max_length holds where it has no maximum length.
 pub const TEXT_NO_MAX_LENGTH: u32 = u32::MAX;
 
-impl TextCore {
-    /// The core of a new Text node: one without an assigned slot, a maximum length, or a password to hold.
-    #[inline(always)]
-    pub(super) fn new() -> Self {
-        Self {
-            assigned_slot: ElementMember(Cell::new(0)),
-            max_length: Cell::new(TEXT_NO_MAX_LENGTH),
-            is_password_input: Cell::new(false),
-        }
-    }
+/// Where DOM::Text::RareData keeps its TextCore, in bytes from its start, which Text.cpp asserts.
+pub const TEXT_RARE_DATA_CORE_OFFSET: usize = 88;
 
+impl TextCore {
     /// https://dom.spec.whatwg.org/#slotable-assigned-slot
     #[inline(always)]
     pub fn assigned_slot(&self) -> Option<NodePointer> {
@@ -402,7 +401,8 @@ pub const DOCUMENT_HAS_EDITING_HISTORY: u8 = 1 << 6;
 /// selection, which C++ sets while it dispatches the input event of an editing command.
 pub const DOCUMENT_PRESERVES_SELECTION_OFFSETS_DURING_IDENTICAL_REPLACEMENT: u8 = 1 << 7;
 
-// The flags of a document's core that concern its style engine, a bit each in its style flags byte, which C++ keeps.
+// The flags of a document's core that concern its style engine, a bit each in its style flags byte, which C++ keeps but
+// where noted.
 
 /// Whether the document's style engine may have deferred a style change transaction for a geometry read, which the
 /// DOM's mutations consume first, see DOM::Document::flush_deferred_style_change_event(). C++ keeps it as the style
@@ -412,6 +412,18 @@ pub const DOCUMENT_STYLE_MAY_HAVE_DEFERRED_STYLE_CHANGE_EVENT: u8 = 1 << 0;
 /// the document's mode changes.
 /// https://dom.spec.whatwg.org/#concept-document-quirks
 pub const DOCUMENT_STYLE_IN_QUIRKS_MODE: u8 = 1 << 1;
+/// Whether the document's top layer contains an element, which Rust keeps, see top_layer.rs, so that C++ reads the top
+/// layer only where it has members, such as as an element is removed.
+/// https://drafts.csswg.org/css-position-4/#document-top-layer
+pub const DOCUMENT_STYLE_HAS_TOP_LAYER_ELEMENTS: u8 = 1 << 2;
+/// Whether an element with auto directionality, such as a dir=auto or bdi element, has ever been connected in the
+/// document, which C++ sets as it finds one. It is never cleared. Without one, the text that joins or leaves the
+/// document decides no element's directionality.
+pub const DOCUMENT_STYLE_HAS_ELEMENT_WITH_AUTO_DIRECTIONALITY: u8 = 1 << 3;
+/// Whether the document's style engine has noted arrivals it has yet to take in, and no children wait to arrive in a
+/// display:none subtree, which C++ keeps as the style engine's state of either changes. Under it, a node that waits to
+/// arrive with its parent element needs no arrival of its own recorded.
+pub const DOCUMENT_STYLE_NOTES_ARRIVALS_WITHOUT_WAITING_CHILDREN: u8 = 1 << 4;
 
 /// The state of a document that the DOM algorithms in Rust read, which C++ embeds in DOM::Document as its only storage
 /// of it.
@@ -429,16 +441,18 @@ pub struct DocumentCore {
     style_flags: Cell<u8>,
     /// The document's Window, which is its relevant global object while it has a browsing context.
     window: WindowMember,
+    /// The script element that the document's currentScript returns, which C++ sets as it runs the element's script.
+    /// https://html.spec.whatwg.org/multipage/dom.html#dom-document-currentscript
+    current_script: ElementMember,
     /// The live ranges whose start node's node document is the document, as its DOM::WeakCellRegistry of them mirrors
     /// them, see weak_cells.rs.
     /// https://dom.spec.whatwg.org/#concept-live-range
     #[gc(untraced = "the document holds its live ranges weakly")]
     live_ranges: WeakCellRegistryField,
-    /// The NodeIterator objects whose root's node document is the document, as its DOM::WeakCellRegistry of them
-    /// mirrors them.
+    /// The NodeIterator objects whose root's node document is the document, see traversal.rs.
     /// https://dom.spec.whatwg.org/#nodeiterator
     #[gc(untraced = "the document holds its NodeIterators weakly")]
-    node_iterators: WeakCellRegistryField,
+    node_iterators: WeakCoreListField,
     /// The stamp of the last change to the children of a node whose node document is the document, see
     /// tree_version.rs.
     node_tree_version: Cell<u64>,
@@ -451,11 +465,18 @@ pub struct DocumentCore {
     /// The DOM tree version of the document that the tree positions of its elements, which C++ keeps to sort its
     /// animations, were taken at. An attribute change moves no element, so it keeps them, see attributes.rs.
     element_tree_positions_dom_tree_version: Cell<u64>,
+    /// The version counters of the trees whose root is an element whose node document is the document, see
+    /// tree_version.rs.
+    element_rooted_tree_versions: TreeVersions,
     /// The elements of the document tree by their IDs, see id_map.rs.
     #[gc(untraced = "the map holds its elements weakly")]
     ids: IdMapField,
     /// The host of the style engine that tracks the document's tree, which the DOM algorithms tell of what they change.
     style_engine_host: StyleEngineHostField,
+    /// The address of the heap the document was allocated in, which every node whose node document it is is allocated
+    /// in too, see node_objects.rs. Rust writes it as it makes the document, and it never changes.
+    #[gc(untraced = "the heap is no cell")]
+    heap: usize,
 }
 
 /// The number of attribute types whose changes DocumentCore counts for the collections.
@@ -465,34 +486,47 @@ pub const COLLECTION_ATTRIBUTE_TYPE_COUNT: usize = 5;
 const _: () = assert!(core::mem::offset_of!(DocumentCore, window) == 4);
 
 impl DocumentCore {
-    /// The core of a new document, which has no flags, Window, live ranges, NodeIterators or elements with IDs, and
-    /// whose tree versions rust_dom_start_tree_versions_of_document() starts, as the constructor of DOM::Document makes
-    /// it.
+    pub(super) const CURRENT_SCRIPT_OFFSET: usize = core::mem::offset_of!(DocumentCore, current_script);
+
+    /// The core of a new document allocated in `heap`, which has no flags, Window, live ranges, NodeIterators or elements
+    /// with IDs, and whose tree versions rust_dom_start_tree_versions_of_document() starts, as the constructor of
+    /// DOM::Document makes it.
     #[inline(always)]
-    pub(super) fn new() -> Self {
+    pub(super) fn new(heap: *mut GCHeap) -> Self {
         Self {
             flags: Cell::new(0),
             custom_element_registry_is_global: Cell::new(false),
             style_flags: Cell::new(0),
             window: WindowMember(EventTargetMember::null()),
+            current_script: ElementMember::new(None),
             live_ranges: WeakCellRegistryField::empty(),
-            node_iterators: WeakCellRegistryField::empty(),
+            node_iterators: WeakCoreListField::empty(),
             node_tree_version: Cell::new(0),
             element_tree_version: Cell::new(0),
             collection_attribute_versions: Default::default(),
             element_tree_positions_dom_tree_version: Cell::new(0),
+            element_rooted_tree_versions: TreeVersions::new(),
             ids: IdMapField::empty(),
             style_engine_host: StyleEngineHostField::null(),
+            heap: heap.expose_provenance(),
         }
     }
 
-    /// Releases the document's map of elements by ID, as LibGC destroys the document.
+    /// The heap the document was allocated in.
+    #[inline(always)]
+    pub(super) fn heap(&self) -> *mut GCHeap {
+        core::ptr::with_exposed_provenance_mut(self.heap)
+    }
+
+    /// Releases the document's map of elements by ID and its NodeIterators, as LibGC destroys the document.
     ///
     /// # Safety
     ///
-    /// The core must be that of a document that is being destroyed, and nothing may read the map after.
+    /// The core must be that of a document that is being destroyed, and nothing may read the map or the NodeIterators
+    /// after.
     pub(super) unsafe fn release(&self, main_thread: &mut MainThread<'_>) {
         self.ids.release(main_thread);
+        self.node_iterators.release();
     }
 
     /// The DOCUMENT_* flags.
@@ -514,11 +548,40 @@ impl DocumentCore {
         self.style_flags.get() & DOCUMENT_STYLE_MAY_HAVE_DEFERRED_STYLE_CHANGE_EVENT != 0
     }
 
+    /// Sets whether the document's top layer contains an element, see DOCUMENT_STYLE_HAS_TOP_LAYER_ELEMENTS.
+    #[inline(always)]
+    pub(super) fn set_has_top_layer_elements(&self, value: bool) {
+        let flags = self.style_flags.get();
+        self.style_flags.set(if value {
+            flags | DOCUMENT_STYLE_HAS_TOP_LAYER_ELEMENTS
+        } else {
+            flags & !DOCUMENT_STYLE_HAS_TOP_LAYER_ELEMENTS
+        });
+    }
+
     /// The host of the style engine that tracks the document's tree, or none while none tracks it.
     #[inline(always)]
     pub fn style_engine_host(&self) -> Option<&DocumentHost> {
         // SAFETY: C++ points the field at the host of the document's style engine, which lives as long as the document.
         unsafe { self.style_engine_host.0.get().as_ref() }
+    }
+
+    /// Whether an element with auto directionality has ever been connected in the document, see
+    /// DOCUMENT_STYLE_HAS_ELEMENT_WITH_AUTO_DIRECTIONALITY.
+    #[inline(always)]
+    pub(super) fn has_element_with_auto_directionality(&self) -> bool {
+        self.style_flags.get() & DOCUMENT_STYLE_HAS_ELEMENT_WITH_AUTO_DIRECTIONALITY != 0
+    }
+
+    /// Whether a connecting node that waits to arrive with its parent element needs no arrival of its own recorded: the
+    /// document's style engine notes arrivals while no children wait in a display:none subtree, and has no deferred
+    /// style change event to consume, see DOCUMENT_STYLE_NOTES_ARRIVALS_WITHOUT_WAITING_CHILDREN and
+    /// DOCUMENT_STYLE_MAY_HAVE_DEFERRED_STYLE_CHANGE_EVENT.
+    #[inline(always)]
+    pub(super) fn arrivals_wait_with_parent_elements(&self) -> bool {
+        let flags = DOCUMENT_STYLE_NOTES_ARRIVALS_WITHOUT_WAITING_CHILDREN
+            | DOCUMENT_STYLE_MAY_HAVE_DEFERRED_STYLE_CHANGE_EVENT;
+        (self.style_flags.get() & flags) == DOCUMENT_STYLE_NOTES_ARRIVALS_WITHOUT_WAITING_CHILDREN
     }
 
     /// Whether the document is in quirks mode, see DOCUMENT_STYLE_IN_QUIRKS_MODE.
@@ -545,6 +608,15 @@ impl DocumentCore {
         &self.window
     }
 
+    /// The script element that the document's currentScript returns.
+    #[inline(always)]
+    pub(super) fn current_script(&self) -> Option<NodeRef> {
+        // SAFETY: The document keeps its current script alive.
+        self.current_script
+            .get()
+            .map(|element| unsafe { NodeRef::from_pointer(element) })
+    }
+
     #[inline(always)]
     pub fn may_have_blocking_wheel_event_listener(&self) -> bool {
         self.flags.get() & DOCUMENT_MAY_HAVE_BLOCKING_WHEEL_EVENT_LISTENER != 0
@@ -556,7 +628,7 @@ impl DocumentCore {
     }
 
     #[inline(always)]
-    pub fn node_iterators(&self) -> &WeakCellRegistryField {
+    pub fn node_iterators(&self) -> &WeakCoreListField {
         &self.node_iterators
     }
 
@@ -576,6 +648,12 @@ impl DocumentCore {
         if elements_changed {
             self.element_tree_version.set(stamp);
         }
+    }
+
+    /// The version counters of the trees whose root is an element whose node document is the document.
+    #[inline(always)]
+    pub(super) fn element_rooted_tree_versions(&self) -> &TreeVersions {
+        &self.element_rooted_tree_versions
     }
 
     #[inline(always)]
@@ -641,6 +719,8 @@ pub const NODE_IS_CLOSED_SHADOW_ROOT: u8 = 1 << 3;
 /// Whether the node has joined a connected tree in an insertion that has yet to run the insertion steps or the
 /// post-connection steps with it, see insert.rs. A node that leaves a connected tree loses the flag.
 pub const NODE_AWAITS_CONNECTION_STEPS: u8 = 1 << 4;
+/// Whether the node is a Text node that holds the value of a password input, which only C++ reads and writes.
+pub const NODE_IS_PASSWORD_INPUT_TEXT: u8 = 1 << 5;
 
 /// The type of a node, laid out as C++'s DOM::NodeType, which is what C++ sees it as.
 /// https://dom.spec.whatwg.org/#dom-node-nodetype
@@ -868,17 +948,18 @@ impl NodeCore {
     }
 }
 
-/// The version counters of the tree a ParentNode heads, which C++ embeds in DOM::ParentNode as its only storage of them.
-/// See tree_version.rs.
+/// The version counters of the tree a document or a DocumentFragment heads, which C++ embeds in DOM::Document and
+/// DOM::DocumentFragment as their only storage of them, or of the trees whose root is an element of a document, which
+/// its DocumentCore keeps. An element keeps none. See tree_version.rs.
 #[derive(Trace)]
 #[repr(C)]
-pub struct ParentNodeCore {
+pub struct TreeVersions {
     dom_tree_version: Cell<u64>,
     character_data_version: Cell<u64>,
 }
 
-impl ParentNodeCore {
-    /// The core of a new ParentNode, whose children never changed.
+impl TreeVersions {
+    /// The counters of a new document or DocumentFragment, whose children never changed.
     #[inline(always)]
     pub(super) fn new() -> Self {
         Self {
@@ -956,7 +1037,7 @@ impl DocumentFragmentCore {
 #[cfg(test)]
 impl DocumentCore {
     pub(crate) fn for_test() -> Self {
-        Self::new()
+        Self::new(core::ptr::null_mut())
     }
 
     pub(crate) fn set_flags_for_test(&self, flags: u8) {
@@ -1053,7 +1134,6 @@ impl TextCore {
         Self {
             assigned_slot: ElementMember::null_for_test(),
             max_length: Cell::new(TEXT_NO_MAX_LENGTH),
-            is_password_input: Cell::new(false),
         }
     }
 
@@ -1062,8 +1142,10 @@ impl TextCore {
     }
 }
 
+const _: () = assert!(size_of::<TextCore>() == 8 && align_of::<TextCore>() == 4);
+
 #[cfg(test)]
-impl ParentNodeCore {
+impl TreeVersions {
     pub(crate) fn for_test() -> Self {
         Self {
             dom_tree_version: Cell::new(0),

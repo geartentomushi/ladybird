@@ -1,5 +1,5 @@
 // https://w3c.github.io/ServiceWorker/#clients-interface
-[Exposed=ServiceWorker]
+[Exposed=ServiceWorker, RustBindings]
 interface Clients {
     // The objects returned will be new instances every time.
     [NewObject, CreatesPromise] Promise<(Client or undefined)> get(DOMString id);

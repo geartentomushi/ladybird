@@ -38,6 +38,7 @@ WebWorkerClient::~WebWorkerClient()
 {
     remove_blob_url_entries();
     release_file_system_handles();
+    IndexedDBRegistry::the().remove_owner(*this);
 }
 
 void WebWorkerClient::set_host(WebContentClient& host)
@@ -61,6 +62,7 @@ void WebWorkerClient::die()
 {
     remove_blob_url_entries();
     release_file_system_handles();
+    IndexedDBRegistry::the().remove_owner(*this);
     WorkerAgentManager::the().worker_did_die(m_agent_id);
 
     // NB: The process of a worker on a thread goes on, and so may its use of the decoder.
@@ -227,20 +229,27 @@ void WebWorkerClient::did_request_file(ByteString path, i32 request_id)
         async_handle_file_return(0, file.release_value(), request_id);
 }
 
-Messages::WebWorkerClient::RequestMediaServerConnectionResponse WebWorkerClient::request_media_server_connection()
+void WebWorkerClient::request_media_server_connection()
 {
-    auto connection = connect_new_media_server_client(m_media_server_client, child_id(), is_private(), [weak_self = make_weak_ptr<WebWorkerClient>()]() -> ErrorOr<IPC::TransportHandle> {
+    // A MediaServer cannot take in new platform features once it is running, so it is not launched without them.
+    Application::the().when_platform_features_are_current([weak_self = make_weak_ptr<WebWorkerClient>()] {
         auto self = weak_self.strong_ref();
-        if (!self)
-            return Error::from_string_literal("The worker is gone");
-        TRY(ensure_audio_server_is_running(self->m_audio_server_client, self->child_id(), self->is_private()));
-        return connect_new_audio_server_client(*self->m_audio_server_client, self->m_audio_tab_id);
+        if (!self || !self->is_open())
+            return;
+        auto connection = connect_new_media_server_client(self->m_media_server_client, self->child_id(), self->is_private(), [weak_self]() -> ErrorOr<IPC::TransportHandle> {
+            auto self = weak_self.strong_ref();
+            if (!self)
+                return Error::from_string_literal("The worker is gone");
+            TRY(ensure_audio_server_is_running(self->m_audio_server_client, self->child_id(), self->is_private()));
+            return connect_new_audio_server_client(*self->m_audio_server_client, self->m_audio_tab_id);
+        });
+        if (connection.is_error()) {
+            warnln("Unable to connect a MediaServer client: {}", connection.error());
+            self->async_media_server_connection_ready(OptionalNone {});
+            return;
+        }
+        self->async_media_server_connection_ready(move(connection.value().handle));
     });
-    if (connection.is_error()) {
-        warnln("Unable to connect a MediaServer client: {}", connection.error());
-        return OptionalNone {};
-    }
-    return move(connection.value().handle);
 }
 
 Messages::WebWorkerClient::RequestImageDecoderConnectionResponse WebWorkerClient::request_image_decoder_connection()
@@ -278,6 +287,34 @@ void WebWorkerClient::register_dedicated_worker(Web::HTML::WorkerAgentStartReque
 {
     auto outside_settings = hosted_environment(request.outside_settings.id);
     WorkerAgentManager::the().register_dedicated_worker(*this, outside_settings, move(request), move(worker_transport));
+}
+
+Messages::WebWorkerClient::ConnectToIndexedDbResponse WebWorkerClient::connect_to_indexed_db(Web::HTML::EnvironmentId environment_id)
+{
+    auto session = this->session();
+    auto environment = hosted_environment(environment_id);
+    if (!session || !environment.has_value())
+        return OptionalNone {};
+    auto storage_key = obtain_a_storage_key(*environment);
+    if (!storage_key.has_value())
+        return OptionalNone {};
+    return IndexedDBRegistry::the().connect(*session, storage_key->to_string(), *this);
+}
+
+void WebWorkerClient::indexed_db_request(u64 client_id, ByteBuffer request)
+{
+    if (!IndexedDBRegistry::the().handle_request(*this, client_id, request.bytes()))
+        did_misbehave("indexed_db_request"sv, "the request is for another process's client, or doesn't decode"sv);
+}
+
+void WebWorkerClient::disconnect_from_indexed_db(u64 client_id)
+{
+    IndexedDBRegistry::the().disconnect(*this, client_id);
+}
+
+void WebWorkerClient::indexed_db_events(u64 client_id, ByteBuffer events)
+{
+    async_indexed_db_events(client_id, events.bytes());
 }
 
 }

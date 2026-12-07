@@ -2979,6 +2979,7 @@ fn font_resolution_selects_by(property: u16) -> bool {
             | prop::FONT_SIZE_ADJUST
             | prop::FONT_SYNTHESIS_WEIGHT
             | prop::FONT_SYNTHESIS_STYLE
+            | prop::FONT_SYNTHESIS_SMALL_CAPS
     )
 }
 

@@ -16,11 +16,11 @@
 namespace Web::HTML {
 
 // https://w3c.github.io/beacon/#sendbeacon-method
-WebIDL::ExceptionOr<bool> NavigatorBeaconPartial::send_beacon(Utf16View url, Fetch::NullableBodyInit const& data)
+WebIDL::ExceptionOr<bool> NavigatorBeaconPartial::send_beacon(Utf16View url, Fetch::BodyInitABI const* data)
 {
     auto& navigator = as<Navigator>(*this);
-    auto& realm = navigator.window().principal_realm();
     auto& relevant_settings_object = HTML::relevant_settings_object(navigator.window());
+    auto& realm = relevant_settings_object.realm();
 
     // 1. Set base to this's relevant settings object's API base URL.
     // NB: This is handled by the encoding_parse_url() call below.
@@ -43,9 +43,9 @@ WebIDL::ExceptionOr<bool> NavigatorBeaconPartial::send_beacon(Utf16View url, Fet
 
     // 6. If data is not null:
     GC::Ptr<Fetch::Infrastructure::Body> transmitted_data;
-    if (!data.has<Empty>()) {
+    if (data) {
         // 6.1 Set transmittedData and contentType to the result of extracting data's byte stream with the keepalive flag set.
-        auto body_with_type = TRY(Fetch::extract_body(realm, data.downcast<Fetch::BodyInit>(), true));
+        auto body_with_type = TRY(Fetch::extract_body(realm, Fetch::body_init_from_abi(*data), true));
         transmitted_data = body_with_type.body;
         auto& content_type = body_with_type.type;
 
@@ -89,7 +89,7 @@ WebIDL::ExceptionOr<bool> NavigatorBeaconPartial::send_beacon(Utf16View url, Fet
     req->set_unsafe_request(true);
 
     // 7.2 Fetch req.
-    (void)Fetch::Fetching::fetch(realm, req, Fetch::Infrastructure::FetchAlgorithms::create(Fetch::Infrastructure::FetchAlgorithms::Input { Fetch::Engine::BodyIntent::DrainAndDiscard }));
+    (void)Fetch::Fetching::fetch(relevant_settings_object, req, Fetch::Infrastructure::FetchAlgorithms::create(Fetch::Infrastructure::FetchAlgorithms::Input { Fetch::Engine::BodyIntent::DrainAndDiscard }));
 
     return true;
 }

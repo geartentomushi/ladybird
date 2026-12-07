@@ -59,6 +59,10 @@ pub struct TransformData {
 
 impl TransformData {
     pub fn matrix_including_origin(&self) -> FloatMatrix4x4 {
+        // A translation moves content alike around every origin, and working it out around one would round it.
+        if self.matrix.is_2d_affine() && self.matrix.extract_2d_affine().is_identity_or_translation() {
+            return self.matrix;
+        }
         translation_matrix(self.origin.x, self.origin.y, 0.0)
             .multiplied(self.matrix)
             .multiplied(translation_matrix(-self.origin.x, -self.origin.y, 0.0))
@@ -189,7 +193,9 @@ pub struct StickyData {
     pub border_box_size: FloatSize,
     pub scrollport_size: FloatSize,
     pub containing_block_region: FloatRect,
-    pub needs_parent_offset_adjustment: bool,
+    /// The nearest sticky ancestor whose box holds the containing block. The containing block region moves with that
+    /// box and the sticky boxes above it, but not with sticky boxes inside the containing block.
+    pub containing_block_sticky: Option<SpatialNodeIndex>,
     /// The nearest scroll container of the box when it has no scroll node, because it has no scrollable overflow and
     /// passes its scrolls on. Its scrollport never moves, and the geometry above is relative to it rather than to the
     /// scroller.
@@ -222,7 +228,7 @@ impl StickyData {
             border_box_size: FloatSize::default(),
             scrollport_size: FloatSize::default(),
             containing_block_region: FloatRect::default(),
-            needs_parent_offset_adjustment: false,
+            containing_block_sticky: None,
             non_scrolling_scroll_container: NodeSlotId::INVALID,
             inset_top: None,
             inset_right: None,
@@ -310,6 +316,17 @@ impl LocalTransform {
     pub fn is_transform_or_perspective(&self) -> bool {
         matches!(self.kind, LocalTransformKind::Affine2D | LocalTransformKind::Projective)
     }
+
+    /// Whether what is on whole device pixels above the node is on whole device pixels below it: the node is no
+    /// transform, or one that only translates, by whole device pixels.
+    pub fn keeps_content_on_whole_device_pixels(&self) -> bool {
+        !self.is_transform_or_perspective() || matrix_translates_by_whole_device_pixels(&self.matrix)
+    }
+}
+
+/// Whether the matrix is the identity or a translation in the plane by whole device pixels.
+pub(crate) fn matrix_translates_by_whole_device_pixels(matrix: &FloatMatrix4x4) -> bool {
+    matrix.is_2d_affine() && matrix.extract_2d_affine().is_whole_pixel_translation()
 }
 
 #[derive(Clone, PartialEq, Encode, Decode)]

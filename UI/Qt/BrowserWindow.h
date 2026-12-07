@@ -172,6 +172,9 @@ public:
     // Closes a tab that isn't worth reopening, such as an empty tab that other tabs took the place of.
     void close_tab_without_keeping_it(int index);
     void discard_tab(Tab&);
+    // If the user may unload the tab, the views of the other tabs unloaded along with it.
+    Optional<Vector<u64>> other_tabs_to_unload_with(Tab&);
+    void unload_tab(Tab&);
 
     // Pinned tabs always fill the start of the strip: indices [0, pinned_tab_count()).
     int pinned_tab_count() const;
@@ -181,7 +184,7 @@ public:
     void unpin_tab(Tab&);
     void activate_first_unpinned_tab();
 
-    Tab& create_new_tab(Web::HTML::ActivateTab activate_tab, TabLocation);
+    Tab& create_new_tab(Web::HTML::ActivateTab activate_tab, TabLocation, Optional<SessionStore::ReopenedTab> = {});
     void duplicate_tab(Tab&, Web::HTML::ActivateTab = Web::HTML::ActivateTab::Yes, Optional<i32> history_step = {});
     void open_history_entry_in_new_tab(Tab&, int delta, Web::HTML::ActivateTab);
     void update_tab_audio_button(Tab&);
@@ -233,6 +236,8 @@ public:
     }
 
     void update_tabs_display();
+    bool is_sidebar_expanded() const { return m_sidebar_expanded; }
+    void toggle_sidebar();
 
     void rebuild_bookmarks_menu();
     enum class DetachedWindowFollowsPointer : bool {
@@ -250,7 +255,7 @@ public:
 
     double refresh_rate() const { return m_screen_observer->refresh_rate(); }
     Optional<u64> display_id() const { return m_screen_observer->display_id(); }
-    bool screen_shows_high_dynamic_range() const { return m_screen_observer->screen_shows_high_dynamic_range(); }
+    Optional<float> high_dynamic_range_headroom() const { return m_screen_observer->high_dynamic_range_headroom(); }
 
     void on_devtools_enabled();
     void on_devtools_disabled();
@@ -295,7 +300,7 @@ private:
     virtual void config_variable_changed(WebView::ConfigVariableID) override;
 
     Tab& create_restored_tab(RestoredSessionTab const&, int index, bool defer);
-    void initialize_tab(Tab*);
+    void initialize_tab(Tab*, Optional<SessionStore::ReopenedTab> = {});
     void initialize_tab_view(Tab*);
     void uninitialize_tab(Tab*);
     void update_window_title(QString const&);
@@ -309,6 +314,11 @@ private:
     void update_resize_cursor(QPoint const&);
     void refresh_resize_cursor_at_current_position(bool force_reapply = false);
     void clear_resize_cursor();
+    void set_client_side_decoration_flags(bool);
+#if defined(AK_OS_WINDOWS)
+    void give_frameless_window_native_frame_styles();
+    QMargins maximized_window_overhang() const;
+#endif
     bool should_draw_window_border() const;
     void update_window_border();
     void report_session_window_geometry();
@@ -350,6 +360,15 @@ private:
 
     TabWidget* m_tabs_container { nullptr };
     Tab* m_current_tab { nullptr };
+
+    struct SidebarLayout {
+        bool vertical_tabs_enabled { false };
+        bool everything_in_sidebar { false };
+        WebView::VerticalTabsPosition position { WebView::VerticalTabsPosition::Left };
+        bool operator==(SidebarLayout const&) const = default;
+    };
+    Optional<SidebarLayout> m_sidebar_layout;
+    bool m_sidebar_expanded { true };
     Array<QPointer<PageCard>, 3> m_page_cards;
     QPointer<WebContentView> m_page_cards_view;
     Vector<QPointer<Tab>> m_background_tabs_from_current_tab;

@@ -279,18 +279,11 @@ Media::DecoderErrorOr<ParseMediaSegmentResult> WebMByteStreamParser::parse_media
                 if (block.lacing() != Block::Lacing::None)
                     return Media::DecoderError::with_description(Media::DecoderErrorCategory::NotImplemented, "Block lacing is not supported"sv);
                 auto frame_data = TRY(streamer.read_raw_octets(data_size));
-                auto codec_id = codec_id_for_track(block.track_number());
-                auto track = m_track_entries.get(block.track_number());
-                auto has_alpha = codec_id == Media::CodecID::VP9 && track.has_value()
-                    && (*track)->track_type() == TrackEntry::TrackType::Video
-                    && (*track)->video_track().map([](auto const& video) { return video.has_alpha; }).value_or(false);
-                FixedArray<u8> alpha_data;
-                if (has_alpha) {
-                    auto range = block.alpha_data();
-                    if (range.has_value()) {
-                        TRY(cursor.seek(range->position, AK::SeekMode::SetPosition));
-                        alpha_data = TRY(streamer.read_raw_octets(range->size));
-                    }
+                auto flags = block.only_keyframes() ? Media::FrameFlags::Keyframe : Media::FrameFlags::None;
+                Optional<FixedArray<u8>> alpha_data;
+                if (track_has_alpha_in_block_additions(block.track_number())) {
+                    flags |= Media::FrameFlags::AlphaIsCodedBesidePictures;
+                    alpha_data = TRY(Media::Matroska::Reader::read_alpha_of_block(streamer, block));
                 }
                 TRY(cursor.seek(current_position, AK::SeekMode::SetPosition));
 
@@ -301,16 +294,16 @@ Media::DecoderErrorOr<ParseMediaSegmentResult> WebMByteStreamParser::parse_media
                     codec_configuration = MUST(FixedArray<u8>::create(codec_initialization_data_for_track(block.track_number())));
 
                 auto coded_frame = Media::CodedFrame(
-                    codec_id,
+                    codec_id_for_track(block.track_number()),
                     block.timestamp().value(),
                     block.timestamp().value(),
                     block.duration().value_or(AK::Duration::zero()),
-                    block.only_keyframes() ? Media::FrameFlags::Keyframe : Media::FrameFlags::None,
+                    flags,
                     move(frame_data),
                     move(codec_configuration));
-                coded_frame.set_has_alpha(has_alpha);
-                DECODER_TRY_ALLOC(coded_frame.set_alpha_data(move(alpha_data)));
                 coded_frame.set_maximum_scene_luminance(block.maximum_scene_luminance());
+                if (alpha_data.has_value())
+                    coded_frame.set_alpha_data(alpha_data.release_value());
                 result.coded_frames.append({
                     .track_number = block.track_number(),
                     .coded_frame = move(coded_frame),

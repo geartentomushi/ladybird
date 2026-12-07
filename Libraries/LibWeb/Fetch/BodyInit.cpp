@@ -6,8 +6,6 @@
  */
 
 #include <LibGC/Heap.h>
-#include <LibJS/Runtime/Completion.h>
-#include <LibJS/Runtime/TypedArray.h>
 #include <LibWeb/DOMURL/URLSearchParams.h>
 #include <LibWeb/Fetch/BodyInit.h>
 #include <LibWeb/Fetch/Infrastructure/HTTP/Bodies.h>
@@ -16,30 +14,14 @@
 #include <LibWeb/Platform/EventLoopPlugin.h>
 #include <LibWeb/Streams/ReadableStream.h>
 #include <LibWeb/WebIDL/AbstractOperations.h>
-#include <LibWeb/WebIDL/Buffers.h>
 #include <LibWeb/WebIDL/ExceptionOr.h>
 #include <LibWeb/XHR/FormData.h>
 
 namespace Web::Fetch {
 
-struct BodyInitABI {
-    enum class Kind : u8 {
-        Blob,
-        Bytes,
-        FormData,
-        URLSearchParams,
-        String,
-    };
-
-    Kind kind;
-    void* cell;
-    ReadonlyBytes bytes;
-    FlatPtr string;
-};
-
 extern "C" {
 
-// Called by Bindings/Rust/src/fetch/body_init.rs.
+// Called by Bindings/Rust/src/fetch/body_init.rs, which checks a ReadableStream before it extracts it.
 Infrastructure::Body* web_fetch_safely_extract_body(void* realm, BodyInitABI const*, FlatPtr* out_type);
 
 // Defined in Bindings/Rust/src/html/form_submission.rs.
@@ -78,7 +60,7 @@ WebIDL::ExceptionOr<Infrastructure::BodyWithType> extract_body(JS::Realm& realm,
     // 4. Otherwise, set stream to a new ReadableStream object, and set up stream with byte reading support.
     else {
         stream = Streams::ReadableStream::create(realm);
-        stream->set_up_with_byte_reading_support(realm);
+        stream->set_up_with_byte_reading_support();
     }
 
     // 5. Assert: stream is a ReadableStream object.
@@ -100,7 +82,7 @@ WebIDL::ExceptionOr<Infrastructure::BodyWithType> extract_body(JS::Realm& realm,
     TRY(object.visit(
         [&](GC::Ref<FileAPI::Blob> blob) -> WebIDL::ExceptionOr<void> {
             // Set source to object.
-            source = TRY_OR_THROW_OOM(realm.vm(), blob->immutable_bytes());
+            source = MUST(blob->immutable_bytes());
             // Set length to object’s size.
             length = blob->size();
             // If object’s type attribute is not the empty byte sequence, set type to its value.
@@ -116,11 +98,6 @@ WebIDL::ExceptionOr<Infrastructure::BodyWithType> extract_body(JS::Realm& realm,
         [&](Core::ImmutableBytes const& bytes) -> WebIDL::ExceptionOr<void> {
             // Set source to object.
             source = bytes;
-            return {};
-        },
-        [&](WebIDL::BufferSourceVariant buffer_source) -> WebIDL::ExceptionOr<void> {
-            // Set source to a copy of the bytes held by object.
-            source = Core::ImmutableBytes::adopt(MUST(WebIDL::get_buffer_source_copy(buffer_source)));
             return {};
         },
         [&](GC::Ref<XHR::FormData> form_data) -> WebIDL::ExceptionOr<void> {
@@ -190,10 +167,7 @@ WebIDL::ExceptionOr<Infrastructure::BodyWithType> extract_body(JS::Realm& realm,
         // Whenever one or more bytes are available and stream is not errored, enqueue the result of creating a
         // Uint8Array from the available bytes into stream.
         if (!bytes.is_empty() && !stream->is_errored()) {
-            auto array_buffer = JS::ArrayBuffer::create(realm, move(bytes));
-            auto chunk = JS::Uint8Array::create(realm, array_buffer->byte_length(), *array_buffer);
-
-            stream->enqueue(chunk).release_value_but_fixme_should_propagate_errors();
+            stream->enqueue_bytes(bytes).release_value_but_fixme_should_propagate_errors();
         }
 
         // When running action is done, close stream.
@@ -207,24 +181,32 @@ WebIDL::ExceptionOr<Infrastructure::BodyWithType> extract_body(JS::Realm& realm,
     return Infrastructure::BodyWithType { .body = body, .type = move(type) };
 }
 
+BodyInitOrReadableBytes body_init_from_abi(BodyInitABI const& object)
+{
+    switch (object.kind) {
+    case BodyInitABI::Kind::Blob:
+        return GC::Ref { *static_cast<FileAPI::Blob*>(object.cell) };
+    case BodyInitABI::Kind::Bytes:
+        return object.bytes;
+    case BodyInitABI::Kind::FormData:
+        return GC::Ref { *static_cast<XHR::FormData*>(object.cell) };
+    case BodyInitABI::Kind::URLSearchParams:
+        return GC::Ref { *static_cast<DOMURL::URLSearchParams*>(object.cell) };
+    case BodyInitABI::Kind::String:
+        return Utf16String::from_raw(object.string);
+    case BodyInitABI::Kind::ReadableStream:
+        return GC::Ref { *static_cast<Streams::ReadableStream*>(object.cell) };
+    case BodyInitABI::Kind::BufferSource:
+        // NB: This is the step of extracting a BufferSource: "Set source to a copy of the bytes held by object." Each
+        //     caller extracts the body right away, before any script can change the bytes.
+        return Core::ImmutableBytes::adopt(MUST(WebIDL::get_buffer_source_copy(object.cell)));
+    }
+    VERIFY_NOT_REACHED();
+}
+
 Infrastructure::Body* web_fetch_safely_extract_body(void* realm, BodyInitABI const* object, FlatPtr* out_type)
 {
-    auto body_init = [&]() -> BodyInitOrReadableBytes {
-        switch (object->kind) {
-        case BodyInitABI::Kind::Blob:
-            return GC::Ref { *static_cast<FileAPI::Blob*>(object->cell) };
-        case BodyInitABI::Kind::Bytes:
-            return object->bytes;
-        case BodyInitABI::Kind::FormData:
-            return GC::Ref { *static_cast<XHR::FormData*>(object->cell) };
-        case BodyInitABI::Kind::URLSearchParams:
-            return GC::Ref { *static_cast<DOMURL::URLSearchParams*>(object->cell) };
-        case BodyInitABI::Kind::String:
-            return Utf16String::from_raw(object->string);
-        }
-        VERIFY_NOT_REACHED();
-    }();
-    auto body_with_type = safely_extract_body(*static_cast<JS::Realm*>(realm), body_init);
+    auto body_with_type = safely_extract_body(*static_cast<JS::Realm*>(realm), body_init_from_abi(*object));
     *out_type = body_with_type.type.has_value() ? move(*body_with_type.type).into_raw() : 0;
     return body_with_type.body.ptr();
 }

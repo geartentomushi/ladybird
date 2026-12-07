@@ -24,6 +24,20 @@ SourceBufferDemuxer::SourceBufferDemuxer(Vector<Media::Track> const& tracks)
 
 SourceBufferDemuxer::~SourceBufferDemuxer() = default;
 
+void SourceBufferDemuxer::set_container_id(Media::ContainerID container_id)
+{
+    MutexLocker locker { m_mutex };
+    m_container_id = container_id;
+}
+
+String SourceBufferDemuxer::name() const
+{
+    MutexLocker locker { m_mutex };
+    if (!m_container_id.has_value())
+        return "Source Buffer"_string;
+    return MUST(String::formatted("{} Source Buffer", *m_container_id));
+}
+
 SourceBufferDemuxer::ChangeBatch::ChangeBatch(RefPtr<SourceBufferDemuxer> demuxer)
     : m_demuxer(move(demuxer))
 {
@@ -210,7 +224,7 @@ void SourceBufferDemuxer::recalculate_run_bounds(FrameRun& run)
 
 static size_t buffered_byte_count(Media::CodedFrame const& frame)
 {
-    auto byte_count = SourceBufferDemuxer::buffered_bytes_per_frame + frame.data().size() + frame.alpha_data().size();
+    auto byte_count = SourceBufferDemuxer::buffered_bytes_per_frame + frame.data().size() + frame.alpha_data().map([](auto alpha_data) { return alpha_data.size(); }).value_or(0);
     if (auto configuration = frame.new_codec_configuration(); configuration.has_value())
         byte_count += configuration.value().size();
     return byte_count;
@@ -316,7 +330,6 @@ void SourceBufferDemuxer::add_coded_frame(Media::Track const& track, Media::Code
 // Delivery is in decode order, so a reordered frame's presentation can end after that of a later delivered frame.
 void SourceBufferDemuxer::note_delivered_frame(TrackData& data, Media::CodedFrame const& frame)
 {
-    data.last_delivered_frame_has_alpha = frame.has_alpha();
     auto end = frame.presentation_timestamp() + frame.duration();
     if (!data.highest_delivered_presentation_end.has_value() || end > data.highest_delivered_presentation_end.value())
         data.highest_delivered_presentation_end = end;
@@ -567,15 +580,22 @@ size_t SourceBufferDemuxer::total_bytes(Media::Track const& track) const
     return track_data(track).total_bytes;
 }
 
-bool SourceBufferDemuxer::is_frame_evictable(TrackData const& data, Media::CodedFrame const& frame, AK::Duration current_time)
+SourceBufferDemuxer::ProtectedPresentationRange SourceBufferDemuxer::protected_presentation_range_while_locked(TrackData const& data, AK::Duration current_time) const
 {
-    auto time_range_start = current_time;
-    auto time_range_end = current_time;
-    if (data.cursor.presentation_timestamp.has_value()) {
-        time_range_start = min(time_range_start, data.cursor.presentation_timestamp.value());
-        time_range_end = max(time_range_end, data.cursor.presentation_timestamp.value());
-    }
-    return frame.presentation_timestamp() < time_range_start || frame.presentation_timestamp() > time_range_end;
+    ProtectedPresentationRange range { current_time, current_time };
+    auto include = [&](AK::Duration timestamp) {
+        range.start = min(range.start, timestamp);
+        range.end = max(range.end, timestamp);
+    };
+    if (data.cursor.presentation_timestamp.has_value())
+        include(data.cursor.presentation_timestamp.value());
+    // A reader's first read follows a seek to the playback position, and a later seek can move its cursor back to a
+    // keyframe before the position, so the frame that a seek to the position would land on is always protected.
+    // Neither a reader arriving nor a seek moving forward can then make frames unevictable after they were counted.
+    Cursor cursor_of_a_reader_seeking_now;
+    if (move_cursor_to_presentation_time_while_locked(data, cursor_of_a_reader_seeking_now, current_time))
+        include(cursor_of_a_reader_seeking_now.presentation_timestamp.value());
+    return range;
 }
 
 bool SourceBufferDemuxer::run_ends_at_last_appended_frame(TrackData const& data, size_t run_index)
@@ -584,7 +604,7 @@ bool SourceBufferDemuxer::run_ends_at_last_appended_frame(TrackData const& data,
 }
 
 template<typename Callback>
-void SourceBufferDemuxer::for_each_earliest_evictable_group(TrackData const& data, AK::Duration current_time, Callback callback)
+void SourceBufferDemuxer::for_each_earliest_evictable_group(TrackData const& data, AK::Duration protected_start, Callback callback)
 {
     size_t bytes = 0;
     for (size_t run_index = 0; run_index < data.runs.size(); run_index++) {
@@ -602,7 +622,7 @@ void SourceBufferDemuxer::for_each_earliest_evictable_group(TrackData const& dat
             size_t group_bytes = 0;
             Optional<size_t> group_configuration_size;
             for (size_t index = group_start; index < group_end; index++) {
-                if (!is_frame_evictable(data, frames[index], current_time))
+                if (frames[index].presentation_timestamp() >= protected_start)
                     return;
                 group_bytes += buffered_byte_count(frames[index]);
                 if (auto configuration = frames[index].new_codec_configuration(); configuration.has_value())
@@ -629,7 +649,8 @@ size_t SourceBufferDemuxer::evictable_bytes_when_taking_all_earliest_frames(Medi
 {
     MutexLocker locker { m_mutex };
     size_t bytes = 0;
-    for_each_earliest_evictable_group(track_data(track), current_time, [&](AK::Duration, size_t freed_bytes) {
+    auto const& data = track_data(track);
+    for_each_earliest_evictable_group(data, protected_presentation_range_while_locked(data, current_time).start, [&](AK::Duration, size_t freed_bytes) {
         bytes = freed_bytes;
         return IterationDecision::Continue;
     });
@@ -640,7 +661,8 @@ Vector<SourceBufferDemuxer::EarliestEvictableGroup> SourceBufferDemuxer::earlies
 {
     MutexLocker locker { m_mutex };
     Vector<EarliestEvictableGroup> groups;
-    for_each_earliest_evictable_group(track_data(track), current_time, [&](AK::Duration presentation_timestamp, size_t freed_bytes) {
+    auto const& data = track_data(track);
+    for_each_earliest_evictable_group(data, protected_presentation_range_while_locked(data, current_time).start, [&](AK::Duration presentation_timestamp, size_t freed_bytes) {
         groups.append({ presentation_timestamp, freed_bytes });
         if (freed_bytes >= wanted_bytes)
             return IterationDecision::Break;
@@ -678,6 +700,7 @@ Vector<SourceBufferDemuxer::LatestEvictableFrame> SourceBufferDemuxer::latest_ev
     MutexLocker locker { m_mutex };
     auto const& data = track_data(track);
 
+    auto protected_end = protected_presentation_range_while_locked(data, current_time).end;
     Vector<LatestEvictableFrame> evictable_frames;
     size_t bytes = 0;
     for (size_t run_index = data.runs.size(); run_index-- > 0;) {
@@ -686,7 +709,7 @@ Vector<SourceBufferDemuxer::LatestEvictableFrame> SourceBufferDemuxer::latest_ev
         auto const& frames = data.runs[run_index].frames;
         for (size_t frame_index = frames.size(); frame_index-- > 0;) {
             auto const& frame = frames[frame_index];
-            if (!is_frame_evictable(data, frame, current_time))
+            if (frame.presentation_timestamp() <= protected_end)
                 return evictable_frames;
             auto byte_count = buffered_byte_count(frame);
             evictable_frames.append({ frame.presentation_timestamp(), frame.decode_timestamp(), byte_count });
@@ -914,6 +937,8 @@ Media::DecoderErrorOr<Media::CodedFrame> SourceBufferDemuxer::get_next_sample_fo
 {
     MutexLocker locker { m_mutex };
     auto& data = track_data(track);
+    // Eviction protects the frames that a reader's first seek would land on, so a reader must seek before reading.
+    VERIFY(data.cursor.presentation_timestamp.has_value());
 
     auto progress = advance_cursor_to_next_readable_frame_while_locked(data, data.cursor);
     while (progress == ReadProgress::Blocked) {
@@ -937,21 +962,27 @@ Media::DecoderErrorOr<Media::CodedFrame> SourceBufferDemuxer::get_next_sample_fo
     if (data.cursor.continuity == CursorContinuity::Jumped) {
         data.cursor.continuity = CursorContinuity::Continuous;
         auto configuration = codec_configuration_at_position(data, data.cursor.run, data.cursor.frame);
-        auto configuration_is_new = configuration.has_value()
-            && (!data.last_delivered_codec_configuration.has_value()
-                || *configuration != data.last_delivered_codec_configuration->span()
-                || stored_frame.has_alpha() != data.last_delivered_frame_has_alpha);
+        auto configuration_is_new = configuration.has_value() && (!data.last_delivered_codec_configuration.has_value() || *configuration != data.last_delivered_codec_configuration->span());
         if (configuration_is_new)
             data.last_delivered_codec_configuration = MUST(FixedArray<u8>::create(*configuration));
 
         // The first frame of a run always includes a codec configuration, but we only want to emit it if it differs
         // from the config at the end of the last run.
         if (configuration_is_new || stored_frame.new_codec_configuration().has_value()) {
-            auto frame = stored_frame;
+            Optional<FixedArray<u8>> new_codec_configuration;
             if (configuration_is_new)
-                frame.set_new_codec_configuration(MUST(data.last_delivered_codec_configuration->clone()));
-            else
-                frame.clear_new_codec_configuration();
+                new_codec_configuration = MUST(data.last_delivered_codec_configuration->clone());
+            Media::CodedFrame frame {
+                stored_frame.codec_id(),
+                stored_frame.presentation_timestamp(),
+                stored_frame.decode_timestamp(),
+                stored_frame.duration(),
+                stored_frame.flags(),
+                MUST(FixedArray<u8>::create(stored_frame.data())),
+                move(new_codec_configuration),
+            };
+            if (auto alpha_data = stored_frame.alpha_data(); alpha_data.has_value())
+                frame.set_alpha_data(MUST(FixedArray<u8>::create(*alpha_data)));
             data.cursor.presentation_timestamp = frame.presentation_timestamp();
             note_delivered_frame(data, frame);
             data.cursor.frame++;
@@ -990,7 +1021,7 @@ AK::Duration SourceBufferDemuxer::select_fast_seek_target_for_track(Media::Track
     return best_timestamp.value_or(target);
 }
 
-bool SourceBufferDemuxer::move_cursor_to_presentation_time_while_locked(TrackData const& data, Cursor& cursor, AK::Duration timestamp)
+bool SourceBufferDemuxer::move_cursor_to_presentation_time_while_locked(TrackData const& data, Cursor& cursor, AK::Duration timestamp) const
 {
     auto run_index = find_run_to_play_from_while_locked(data, timestamp);
     if (!run_index.has_value())

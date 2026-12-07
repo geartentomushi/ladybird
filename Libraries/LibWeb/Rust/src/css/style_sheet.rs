@@ -220,6 +220,7 @@ impl NativeStyleSheet {
                     NativeRuleType::Style
                     | NativeRuleType::Container
                     | NativeRuleType::Scope
+                    | NativeRuleType::StartingStyle
                     | NativeRuleType::Function
                     | NativeRuleType::LayerBlock => true,
                     _ => false,
@@ -666,7 +667,7 @@ pub unsafe extern "C" fn rust_style_sheets_visit_palette_rules(
     sheets: *const *const NativeStyleSheet,
     count: usize,
     context: *const c_void,
-    visit: unsafe extern "C" fn(*const c_void, &NativeRuleView<'_>, usize),
+    visit: unsafe extern "C" fn(*const c_void, &NativeRuleView<'_>, *const u16, usize, usize),
 ) {
     let sheets = unsafe { ak::slice_from_raw_parts(sheets, count) };
     let sheets = || sheets.iter().map(|&sheet| unsafe { &*sheet });
@@ -676,6 +677,7 @@ pub unsafe extern "C" fn rust_style_sheets_visit_palette_rules(
             if rule.rule_type() != NativeRuleType::FontPaletteValues {
                 return;
             }
+            let name = rule.definition_name().unwrap();
             let rank = if prefix.is_empty() {
                 usize::MAX
             } else {
@@ -689,7 +691,7 @@ pub unsafe extern "C" fn rust_style_sheets_visit_palette_rules(
                 let Some(&rank) = ranks.get(prefix) else { return };
                 rank
             };
-            unsafe { visit(context, &NativeRuleView { rule, containers }, rank) };
+            unsafe { visit(context, &NativeRuleView { rule, containers }, name.units().as_ptr(), name.units().len(), rank) };
         });
     }
 }
@@ -823,6 +825,7 @@ mod tests {
             ("@media all { .target { color: red; } }", false),
             ("@media all { @keyframes motion { from { opacity: 0; } } }", true),
             ("@container (width > 1px) { .target { color: red; } }", true),
+            ("@media all { @starting-style { .target { color: red; } } }", true),
         ] {
             let sheet = sheet(&parse(text));
             let owners = crate::css::rule::RULE_OWNER_ALLOCATIONS.get();
@@ -931,7 +934,6 @@ mod tests {
 
     #[test]
     fn effective_rules_preserve_order_conditions_and_layer_context() {
-        use crate::css::container_conditions::rust_container_conditions_contains_size_feature;
         use crate::css::rule::NativeRuleType as Type;
 
         let sheet = sheet(&parse(
@@ -951,9 +953,7 @@ mod tests {
                 visited.types.push(rule.rule_type() as u16);
                 visited.layers.push(prefix.to_vec());
                 if rule.rule_type() == Type::Container {
-                    assert!(rust_container_conditions_contains_size_feature(
-                        rule.container().unwrap()
-                    ));
+                    assert!(rule.container().unwrap().contains_size_feature());
                 }
             });
             assert_eq!(crate::css::rule::RULE_OWNER_ALLOCATIONS.get(), owners);

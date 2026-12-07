@@ -18,6 +18,7 @@
 #include <LibWeb/Bindings/PrincipalHostDefined.h>
 #include <LibWeb/DOM/Document.h>
 #include <LibWeb/DOMURL/DOMURL.h>
+#include <LibWeb/Fetch/Fetching/ClientContextSnapshots.h>
 #include <LibWeb/Fetch/Infrastructure/FetchController.h>
 #include <LibWeb/Fetch/Infrastructure/FetchRecord.h>
 #include <LibWeb/HTML/BrowsingContext.h>
@@ -25,7 +26,6 @@
 #include <LibWeb/HTML/LocalNavigable.h>
 #include <LibWeb/HTML/Scripting/Agent.h>
 #include <LibWeb/HTML/Scripting/Environments.h>
-#include <LibWeb/HTML/Scripting/ExceptionReporter.h>
 #include <LibWeb/HTML/Scripting/WindowEnvironmentSettingsObject.h>
 #include <LibWeb/HTML/Window.h>
 #include <LibWeb/HTML/WindowOrWorkerGlobalScope.h>
@@ -45,6 +45,22 @@
 #include <LibWebCommon/SecureContexts/AbstractOperations.h>
 
 namespace Web::HTML {
+
+// NB: The Rust bindings implement calling scripts and the entry and incumbent concepts, in
+//     Libraries/LibWeb/Bindings/Rust/src/html/environments.rs.
+extern "C" {
+void web_html_prepare_to_run_script(EnvironmentSettingsObject&);
+void web_html_clean_up_after_running_script(EnvironmentSettingsObject&);
+void web_html_prepare_to_run_a_callback(EnvironmentSettingsObject&);
+void web_html_clean_up_after_running_a_callback(EnvironmentSettingsObject&);
+void* web_html_incumbent_settings_object();
+void* web_html_entry_settings_object();
+void* web_html_current_settings_object();
+
+// NB: What the Rust bindings read of an environment settings object.
+extern size_t const web_html_environment_settings_object_realm_execution_context_offset;
+size_t const web_html_environment_settings_object_realm_execution_context_offset = EnvironmentSettingsObject::realm_execution_context_offset();
+}
 
 GC_DEFINE_ALLOCATOR(Environment);
 
@@ -224,7 +240,7 @@ EventLoop& EnvironmentSettingsObject::responsible_event_loop()
     if (m_responsible_event_loop)
         return *m_responsible_event_loop;
 
-    m_responsible_event_loop = relevant_agent(global_object()).event_loop;
+    m_responsible_event_loop = relevant_agent(*this).event_loop;
     return *m_responsible_event_loop;
 }
 
@@ -233,7 +249,7 @@ RunScriptDecision can_run_script(EnvironmentSettingsObject const& settings)
 {
     // 1. If the global object specified by settings is a Window object whose Document object is not fully active,
     //     then return "do not run".
-    if (auto const* window = window_from_global_object(settings.global_object())) {
+    if (auto const* window = Bindings::window_from_global_object(settings.global_object())) {
         if (!window->associated_document().is_fully_active())
             return RunScriptDecision::DoNotRun;
     }
@@ -246,62 +262,19 @@ RunScriptDecision can_run_script(EnvironmentSettingsObject const& settings)
     return RunScriptDecision::Run;
 }
 
-// https://html.spec.whatwg.org/multipage/webappapis.html#prepare-to-run-script
 void prepare_to_run_script(EnvironmentSettingsObject& settings)
 {
-    // 1. Push settings's realm execution context onto the JavaScript execution context stack; it is now the running JavaScript execution context.
-    settings.realm().vm().push_execution_context(settings.realm_execution_context());
-
-    // FIXME: 2. Add settings to the surrounding agent's event loop's currently running task's script evaluation environment settings object set.
+    web_html_prepare_to_run_script(settings);
 }
 
-// https://html.spec.whatwg.org/multipage/webappapis.html#clean-up-after-running-script
 void clean_up_after_running_script(EnvironmentSettingsObject const& settings)
 {
-    auto& vm = settings.global_object().vm();
-
-    // 1. Assert: settings's realm execution context is the running JavaScript execution context.
-    VERIFY(&settings.realm_execution_context() == &vm.running_execution_context());
-
-    // 2. Remove settings's realm execution context from the JavaScript execution context stack.
-    vm.pop_execution_context();
-
-    // 3. If the JavaScript execution context stack is now empty, perform a microtask checkpoint. (If this runs scripts, these algorithms will be invoked reentrantly.)
-    if (!vm.has_running_execution_context())
-        current_event_loop().perform_a_microtask_checkpoint();
+    web_html_clean_up_after_running_script(const_cast<EnvironmentSettingsObject&>(settings));
 }
 
-static JS::ExecutionContext* top_most_script_having_execution_context(JS::VM& vm)
-{
-    // Here, the topmost script-having execution context is the topmost entry of the JavaScript execution context stack that has a non-null ScriptOrModule component,
-    // or null if there is no such entry in the JavaScript execution context stack.
-    auto execution_context = vm.last_execution_context_matching([&](JS::ExecutionContext* context) {
-        return !context->script_or_module().has<Empty>();
-    });
-
-    if (!execution_context.has_value())
-        return nullptr;
-
-    return execution_context.value();
-}
-
-// https://html.spec.whatwg.org/multipage/webappapis.html#prepare-to-run-a-callback
 void prepare_to_run_callback(EnvironmentSettingsObject& settings)
 {
-    auto& vm = settings.global_object().vm();
-
-    // 1. Push settings onto the backup incumbent settings object stack.
-    // NOTE: The spec doesn't say which event loop's stack to put this on. However, all the examples of the incumbent settings object use iframes and cross browsing context communication to demonstrate the concept.
-    //       This means that it must rely on some global state that can be accessed by all browsing contexts, which is the event loop of their agent.
-    HTML::current_event_loop().push_onto_backup_incumbent_realm_stack(settings);
-
-    // 2. Let context be the topmost script-having execution context.
-    auto* context = top_most_script_having_execution_context(vm);
-
-    // 3. If context is not null, increment context's skip-when-determining-incumbent counter.
-    if (context) {
-        HTML::current_event_loop().increment_skip_when_determining_incumbent_counter(*context);
-    }
+    web_html_prepare_to_run_a_callback(settings);
 }
 
 // https://html.spec.whatwg.org/multipage/urls-and-fetching.html#parse-a-url
@@ -334,39 +307,9 @@ Optional<URL::URL> EnvironmentSettingsObject::encoding_parse_url(Utf16View url)
     return DOMURL::parse(url, base_url, encoding.utf16_view());
 }
 
-// https://html.spec.whatwg.org/multipage/urls-and-fetching.html#encoding-parsing-and-serializing-a-url
-Optional<Utf16String> EnvironmentSettingsObject::encoding_parse_and_serialize_url(Utf16View url)
-{
-    // 1. Let url be the result of encoding-parsing a URL given url, relative to environment.
-    auto parsed_url = encoding_parse_url(url);
-
-    // 2. If url is failure, then return failure.
-    if (!parsed_url.has_value())
-        return {};
-
-    // 3. Return the result of applying the URL serializer to url.
-    return utf16_string_from_url_ascii(parsed_url->serialize());
-}
-
-// https://html.spec.whatwg.org/multipage/webappapis.html#clean-up-after-running-a-callback
 void clean_up_after_running_callback(EnvironmentSettingsObject const& settings)
 {
-    auto& vm = settings.global_object().vm();
-
-    // 1. Let context be the topmost script-having execution context.
-    auto* context = top_most_script_having_execution_context(vm);
-
-    // 2. If context is not null, decrement context's skip-when-determining-incumbent counter.
-    if (context) {
-        HTML::current_event_loop().decrement_skip_when_determining_incumbent_counter(*context);
-    }
-
-    // 3. Assert: the topmost entry of the backup incumbent realm stack is settings.
-    auto& event_loop = HTML::current_event_loop();
-    VERIFY(&event_loop.top_of_backup_incumbent_realm_stack() == &settings);
-
-    // 4. Remove settings from the backup incumbent realm stack.
-    event_loop.pop_backup_incumbent_realm_stack();
+    web_html_clean_up_after_running_a_callback(const_cast<EnvironmentSettingsObject&>(settings));
 }
 
 // https://html.spec.whatwg.org/multipage/webappapis.html#concept-environment-script
@@ -377,7 +320,7 @@ bool is_scripting_enabled(EnvironmentSettingsObject const& settings)
     // NOTE: This is always true in LibWeb :^)
 
     // FIXME: Do the right thing for workers.
-    auto const* window = window_from_global_object(settings.global_object());
+    auto const* window = Bindings::window_from_global_object(settings.global_object());
     if (!window)
         return true;
 
@@ -442,13 +385,6 @@ void add_module_to_resolved_module_set(EnvironmentSettingsObject& settings_objec
     window->append_resolved_module(move(resolution));
 }
 
-// https://html.spec.whatwg.org/multipage/webappapis.html#concept-incumbent-realm
-JS::Realm& incumbent_realm()
-{
-    // Then, the incumbent realm is the realm of the incumbent settings object.
-    return incumbent_settings_object().realm();
-}
-
 GC::Ptr<EnvironmentSettingsObject> environment_settings_object_at(EnvironmentSettingsObjectAddress address)
 {
     return current_event_loop().environment_settings_object_at(address);
@@ -459,40 +395,16 @@ GC::Ptr<EnvironmentSettingsObject> environment_settings_object_with_id(Environme
     return current_event_loop().environment_settings_object_with_id(id);
 }
 
-// https://html.spec.whatwg.org/multipage/webappapis.html#incumbent-settings-object
 EnvironmentSettingsObject& incumbent_settings_object()
 {
-    auto& event_loop = HTML::current_event_loop();
-    auto& vm = event_loop.vm();
-
-    // 1. Let context be the topmost script-having execution context.
-    auto* context = top_most_script_having_execution_context(vm);
-
-    // 2. If context is null, or if context's skip-when-determining-incumbent counter is greater than zero, then:
-    if (!context || event_loop.skip_when_determining_incumbent_counter(*context) > 0) {
-        // 1. Assert: the backup incumbent settings object stack is not empty.
-        // 1. Assert: the backup incumbent realm stack is not empty.
-        // NOTE: If this assertion fails, it's because the incumbent realm was used with no involvement of JavaScript.
-        VERIFY(!event_loop.is_backup_incumbent_realm_stack_empty());
-
-        // 2. Return the topmost entry of the backup incumbent realm stack.
-        return event_loop.top_of_backup_incumbent_realm_stack();
-    }
-
-    // 3. Return context's Realm component's settings object.
-    return principal_realm_settings_object(*context->realm());
-}
-
-// https://html.spec.whatwg.org/multipage/webappapis.html#concept-incumbent-global
-JS::Object& incumbent_global_object()
-{
-    // Similarly, the incumbent global object is the global object of the incumbent settings object.
-    return incumbent_settings_object().global_object();
+    return *static_cast<EnvironmentSettingsObject*>(web_html_incumbent_settings_object());
 }
 
 Window& incumbent_window()
 {
-    auto* window = window_from_global_object(incumbent_global_object());
+    // https://html.spec.whatwg.org/multipage/webappapis.html#concept-incumbent-global
+    // Similarly, the incumbent global object is the global object of the incumbent settings object.
+    auto* window = window_from_global_object(incumbent_settings_object().global_object());
     VERIFY(window);
     return *window;
 }
@@ -511,20 +423,13 @@ EnvironmentSettingsObject& principal_realm_settings_object(JS::Realm& realm)
 // https://html.spec.whatwg.org/multipage/webappapis.html#current-settings-object
 EnvironmentSettingsObject& current_settings_object()
 {
-    // Then, the current settings object is the environment settings object of the current realm.
-    return principal_realm_settings_object(*JS::VM::the().current_realm());
-}
-
-// https://html.spec.whatwg.org/multipage/webappapis.html#current-global-object
-JS::Object& current_global_object()
-{
-    // Similarly, the current global object is the global object of the current realm.
-    return JS::VM::the().current_realm()->global_object();
+    return *static_cast<EnvironmentSettingsObject*>(web_html_current_settings_object());
 }
 
 Window& current_window()
 {
-    auto* window = window_from_global_object(current_global_object());
+    // NB: The global object of the current settings object is the current global object.
+    auto* window = window_from_global_object(current_settings_object().global_object());
     VERIFY(window);
     return *window;
 }
@@ -548,7 +453,7 @@ JS::Realm& relevant_realm(Window const& window)
 
 JS::Realm& relevant_realm(WorkerGlobalScope const& worker_global_scope)
 {
-    return const_cast<WorkerGlobalScope&>(worker_global_scope).realm();
+    return Bindings::main_world_realm(worker_global_scope);
 }
 
 JS::Realm& relevant_realm(WindowOrWorkerGlobalScopeMixin const& global_scope)
@@ -559,7 +464,7 @@ JS::Realm& relevant_realm(WindowOrWorkerGlobalScopeMixin const& global_scope)
 
     auto* worker_global_scope = as_if<WorkerGlobalScope>(&event_target);
     VERIFY(worker_global_scope);
-    return worker_global_scope->realm();
+    return Bindings::main_world_realm(*worker_global_scope);
 }
 
 // https://html.spec.whatwg.org/multipage/webappapis.html#relevant-settings-object
@@ -591,12 +496,6 @@ EnvironmentSettingsObject& relevant_settings_object(DOM::Node const& node)
 }
 
 // https://html.spec.whatwg.org/multipage/webappapis.html#concept-relevant-global
-JS::Object& relevant_global_object(JS::Object const& object)
-{
-    // Similarly, the relevant global object for a platform object o is the global object of the relevant Realm for o.
-    return relevant_realm(object).global_object();
-}
-
 JS::Object& relevant_global_object(DOM::Node const& node)
 {
     return relevant_realm(node).global_object();
@@ -622,30 +521,11 @@ Window* window_from_global_object(JS::Object& object)
     return Bindings::window_from_global_object(object);
 }
 
-Window const* window_from_global_object(JS::Object const& object)
-{
-    return Bindings::window_from_global_object(object);
-}
-
 WindowOrWorkerGlobalScopeMixin* window_or_worker_global_scope_from_global_object(JS::Object& object)
 {
     if (auto* window = window_from_global_object(object))
         return window;
     return Bindings::worker_global_scope_from_global_object(object);
-}
-
-WindowOrWorkerGlobalScopeMixin const* window_or_worker_global_scope_from_global_object(JS::Object const& object)
-{
-    if (auto const* window = window_from_global_object(object))
-        return window;
-    return Bindings::worker_global_scope_from_global_object(object);
-}
-
-Window& relevant_window(JS::Object const& object)
-{
-    auto* window = window_from_global_object(relevant_global_object(object));
-    VERIFY(window);
-    return *window;
 }
 
 Window& relevant_window(DOM::Node const& node)
@@ -655,14 +535,9 @@ Window& relevant_window(DOM::Node const& node)
     return *window;
 }
 
-Window& relevant_window(Window const& window)
-{
-    return const_cast<Window&>(window);
-}
-
 WindowOrWorkerGlobalScopeMixin& relevant_window_or_worker_global_scope(JS::Object const& object)
 {
-    auto* global_scope = window_or_worker_global_scope_from_global_object(relevant_global_object(object));
+    auto* global_scope = window_or_worker_global_scope_from_global_object(relevant_realm(object).global_object());
     VERIFY(global_scope);
     return *global_scope;
 }
@@ -684,41 +559,10 @@ WindowOrWorkerGlobalScopeMixin& relevant_window_or_worker_global_scope(DOM::Even
     return *worker_global_scope;
 }
 
-WindowOrWorkerGlobalScopeMixin& relevant_window_or_worker_global_scope(Window const& window)
-{
-    return const_cast<Window&>(window);
-}
-
-// https://html.spec.whatwg.org/multipage/webappapis.html#concept-entry-realm
-JS::Realm& entry_realm()
-{
-    auto& event_loop = HTML::current_event_loop();
-    auto& vm = event_loop.vm();
-
-    // With this in hand, we define the entry execution context to be the most recently pushed item in the JavaScript execution context stack that is a realm execution context.
-    // The entry realm is the entry execution context's Realm component.
-    auto entry_execution_context = vm.last_execution_context_matching([](JS::ExecutionContext* context) {
-        if (!context->realm())
-            return false;
-        return &principal_realm_settings_object(*context->realm()).realm_execution_context() == context;
-    });
-
-    VERIFY(entry_execution_context.has_value());
-    return *entry_execution_context.value()->realm();
-}
-
 // https://html.spec.whatwg.org/multipage/webappapis.html#entry-settings-object
 EnvironmentSettingsObject& entry_settings_object()
 {
-    // Then, the entry settings object is the environment settings object of the entry realm.
-    return Bindings::principal_host_defined_environment_settings_object(entry_realm());
-}
-
-// https://html.spec.whatwg.org/multipage/webappapis.html#entry-global-object
-JS::Object& entry_global_object()
-{
-    // Similarly, the entry global object is the global object of the entry realm.
-    return entry_realm().global_object();
+    return *static_cast<EnvironmentSettingsObject*>(web_html_entry_settings_object());
 }
 
 // https://html.spec.whatwg.org/multipage/webappapis.html#secure-context
@@ -812,6 +656,7 @@ SerializedEnvironmentSettingsObject EnvironmentSettingsObject::serialize()
         .api_base_url = api_base_url(),
         .origin = origin(),
         .has_cross_site_ancestor = has_cross_site_ancestor(),
+        .is_part_of_the_browser = Fetch::Fetching::is_part_of_the_browser(*this),
         .policy_container = policy_container()->serialize(),
         .cross_origin_isolated_capability = cross_origin_isolated_capability(),
         .prohibits_mixed_security_contexts = MixedContent::does_settings_prohibit_mixed_security_contexts(*this),
@@ -825,7 +670,7 @@ SerializedEnvironmentSettingsObject EnvironmentSettingsObject::serialize()
 GC::Ref<StorageAPI::StorageManager> EnvironmentSettingsObject::storage_manager()
 {
     if (!m_storage_manager)
-        m_storage_manager = StorageAPI::StorageManager::create(realm());
+        m_storage_manager = StorageAPI::StorageManager::create(*this);
     return *m_storage_manager;
 }
 
@@ -849,19 +694,19 @@ GC::Ref<ServiceWorker::ServiceWorkerRegistration> EnvironmentSettingsObject::get
         // 3. Set registrationObject’s installing attribute to null.
         // 4. Set registrationObject’s waiting attribute to null.
         // 5. Set registrationObject’s active attribute to null.
-        auto registration_object = ServiceWorker::ServiceWorkerRegistration::create(registration);
-
         // 6. If registration’s installing worker is not null, then set registrationObject’s installing attribute to the result of getting the service worker object that represents registration’s installing worker in environment.
-        if (registration.installing_worker())
-            registration_object->set_installing(get_service_worker_object(registration.installing_worker()));
-
         // 7. If registration’s waiting worker is not null, then set registrationObject’s waiting attribute to the result of getting the service worker object that represents registration’s waiting worker in environment.
-        if (registration.waiting_worker())
-            registration_object->set_waiting(get_service_worker_object(registration.waiting_worker()));
-
         // 8. If registration’s active worker is not null, then set registrationObject’s active attribute to the result of getting the service worker object that represents registration’s active worker in environment.
-        if (registration.active_worker())
-            registration_object->set_active(get_service_worker_object(registration.active_worker()));
+        // NB: The object is made with its attributes, once the objects of the workers are got.
+        auto get_worker_object = [&](ServiceWorker::ServiceWorkerRecord* worker) -> GC::Ptr<ServiceWorker::ServiceWorker> {
+            if (!worker)
+                return nullptr;
+            return get_service_worker_object(worker);
+        };
+        auto installing = get_worker_object(registration.installing_worker());
+        auto waiting = get_worker_object(registration.waiting_worker());
+        auto active = get_worker_object(registration.active_worker());
+        auto registration_object = ServiceWorker::ServiceWorkerRegistration::create(*this, registration, installing, waiting, active);
 
         // 9. Set objectMap[registration] to registrationObject.
         object_map.set(&registration, registration_object);
@@ -879,10 +724,8 @@ GC::Ref<ServiceWorker::ServiceWorker> EnvironmentSettingsObject::get_service_wor
     // 2. If objectMap[serviceWorker] does not exist, then:
     if (!object_map.contains(service_worker)) {
         // 1. Let serviceWorkerObj be a new ServiceWorker in environment’s Realm, and associate it with serviceWorker.
-        auto service_worker_obj = ServiceWorker::ServiceWorker::create(*this, service_worker);
-
         // 2. Set serviceWorkerObj’s state to serviceWorker’s state.
-        service_worker_obj->set_service_worker_state(service_worker->state);
+        auto service_worker_obj = ServiceWorker::ServiceWorker::create(*this, *service_worker);
 
         // 3. Set objectMap[serviceWorker] to serviceWorkerObj.
         object_map.set(service_worker, service_worker_obj);

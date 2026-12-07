@@ -20,7 +20,6 @@
 #include <LibWeb/HTML/CORSSettingAttribute.h>
 #include <LibWeb/HTML/HTMLElement.h>
 #include <LibWeb/HTML/PreloadEntry.h>
-#include <LibWeb/HTML/SourceSet.h>
 #include <LibWebCommon/MimeSniff/MimeType.h>
 
 namespace Web::HTML {
@@ -30,8 +29,6 @@ class WEB_API HTMLLinkElement final : public HTMLElement {
 
 public:
     virtual ~HTMLLinkElement() override;
-
-    GC::Ref<DOM::DOMTokenList> blocking();
 
     virtual void inserted() override;
     virtual void removed_from(IsSubtreeRoot, Node* old_ancestor, Node& old_root) override;
@@ -43,9 +40,6 @@ public:
     void set_type(Utf16View value) { set_attribute_value(HTML::AttributeNames::type, value); }
     Utf16String href() const { return get_attribute_value(HTML::AttributeNames::href); }
     void set_href(Utf16View value) { set_attribute_value(HTML::AttributeNames::href, value); }
-
-    GC::Ref<DOM::DOMTokenList> rel_list();
-    GC::Ref<DOM::DOMTokenList> sizes();
 
     bool has_loaded_icon() const;
     bool has_icon_keyword() const;
@@ -64,13 +58,9 @@ public:
     void set_parser_document(Badge<XMLDocumentBuilder>, GC::Ref<DOM::Document> document) { m_parser_document = document; }
     void set_was_enabled_when_created_by_parser(Badge<XMLDocumentBuilder>, bool was_enabled_when_created_by_parser) { m_was_enabled_when_created_by_parser = was_enabled_when_created_by_parser; }
 
-    void set_media(Utf16View);
     Utf16String media() const;
 
     RefPtr<CSS::StyleSheetState> sheet() const;
-    CSS::CSSStyleSheet* cssom_sheet() const;
-
-    void set_source_set(SourceSet source_set) { m_source_set = move(source_set); }
 
     enum class AnyFailed : u8 {
         No,
@@ -80,14 +70,13 @@ public:
 
 private:
     // https://html.spec.whatwg.org/multipage/semantics.html#link-processing-options
-    struct LinkProcessingOptions final : public JS::Cell {
-        GC_CELL(LinkProcessingOptions, JS::Cell);
+    struct LinkProcessingOptions final : public GC::Cell {
+        GC_CELL(LinkProcessingOptions, GC::Cell);
         GC_DECLARE_ALLOCATOR(LinkProcessingOptions);
 
         LinkProcessingOptions(
             CORSSettingAttribute crossorigin,
             ReferrerPolicy::ReferrerPolicy referrer_policy,
-            Optional<SourceSet> source_set,
             URL::URL base_url,
             URL::Origin origin,
             GC::Ref<HTML::EnvironmentSettingsObject> environment,
@@ -128,7 +117,9 @@ private:
 
         // source set (default null)
         //     Null or a source set
-        Optional<SourceSet> source_set;
+        // NB: A source set lives only for as long as it takes to select an image source from it, so this holds the URL
+        //     that selecting an image source from it gives, or nothing where the source set is null or empty.
+        Optional<Utf16String> image_source_from_source_set;
 
         // base URL
         //     A URL
@@ -161,7 +152,6 @@ private:
 
     explicit HTMLLinkElement(DOM::RustMadePrefix);
 
-    GC::Ptr<DOM::DOMTokenList> m_blocking;
     virtual void visit_edges(Cell::Visitor&) override;
     virtual void adopted_from(DOM::Document&) override;
 
@@ -232,8 +222,6 @@ private:
     RefPtr<CSS::StyleSheetState> m_style_sheet_kept_while_disabled;
     u64 m_style_sheet_kept_while_disabled_fetch_generation { 0 };
 
-    GC::Ptr<DOM::DOMTokenList> m_rel_list;
-    GC::Ptr<DOM::DOMTokenList> m_sizes;
     unsigned m_relationship { 0 };
     u64 m_current_fetch_generation { 0 };
     bool m_stylesheet_processing_pending { false };
@@ -244,8 +232,6 @@ private:
     bool m_explicitly_enabled { false };
 
     bool m_was_enabled_when_created_by_parser { false };
-
-    SourceSet m_source_set;
 
     GC::Weak<DOM::Document> m_parser_document;
 };

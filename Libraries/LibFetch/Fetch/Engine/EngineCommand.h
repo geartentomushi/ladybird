@@ -9,12 +9,12 @@
 #include <AK/NonnullRefPtr.h>
 #include <AK/Variant.h>
 #include <LibFetch/Fetch/Engine/FetchBodyDeliveryGate.h>
-#include <LibFetch/Fetch/Engine/Ids.h>
-#include <LibFetch/Fetch/Engine/NetworkInterception.h>
 #include <LibFetch/Fetch/Engine/NetworkTransportHandle.h>
 #include <LibFetch/Fetch/Engine/StartFetchInput.h>
 #include <LibFetch/Fetch/Infrastructure/HTTP/Responses.h>
 #include <LibIPC/TransportHandle.h>
+#include <LibWebCommon/Fetch/Engine/Ids.h>
+#include <LibWebCommon/Fetch/Engine/NetworkInterception.h>
 
 namespace Web::Fetch::Engine::Command {
 
@@ -71,13 +71,9 @@ struct ResolveNetworkInterception {
 struct TransportControl {
     struct StopTransport { };
     struct ReleaseNavigationHold { };
-    struct ReleaseNavigationHoldUpTo {
-        u64 byte_count { 0 };
-    };
-    using Operation = Variant<StopTransport, ReleaseNavigationHold, ReleaseNavigationHoldUpTo>;
+    using Operation = Variant<StopTransport, ReleaseNavigationHold>;
 
-    RequestId request_id;
-    TransportEpoch transport_epoch;
+    TransportId transport_id;
     Operation operation;
 };
 

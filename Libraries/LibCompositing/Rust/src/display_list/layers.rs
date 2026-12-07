@@ -510,6 +510,7 @@ pub struct WindowServerCompositing {
     /// composites inside the effects it can composite, so that a frame all of whose layers it shows needs no surface
     /// of its own. One that does not shows no layer of the frame, not even its canvases and videos.
     pub shows_tiles_of_painted_layers: bool,
+    pub shows_extended_range_tiles: bool,
     /// Whether it runs what it shows below a layer through a blur and color matrices, as a backdrop filter does.
     pub filters_what_is_below_layers: bool,
 }
@@ -634,6 +635,26 @@ impl WindowServerPresentationOfMedia {
 
     fn layer_is_shown_by_window_server(&self, layer_index: LayerIndex) -> bool {
         self.presentation_of_layer(layer_index) == LayerPresentation::ShownByWindowServer
+    }
+
+    pub fn gain_map_description_of_painted_layer(&self, stack: &LayerStack, layer_index: LayerIndex) -> String {
+        match self.presentation_of_layer(layer_index) {
+            LayerPresentation::ShownByWindowServer if self.window_server_compositing.shows_extended_range_tiles => {
+                "images with gain maps: can be rastered in extended range".into()
+            }
+            presentation => {
+                let reason = match presentation {
+                    LayerPresentation::ShownByWindowServer => {
+                        "the window server shows only standard-range tiles".into()
+                    }
+                    LayerPresentation::InPrecompositedEffect(_) => "inside a precomposited effect".into(),
+                    LayerPresentation::HeldByFrame => self
+                        .why_frame_holds_painted_layer(stack, layer_index)
+                        .map_or_else(|| "held by the frame".into(), |reason| reason.to_string()),
+                };
+                format!("images with gain maps: drawn as base images: {reason}")
+            }
+        }
     }
 
     /// Whether the compositor precomposites the effect of the composited node of `stack`, which the presentation is of.
@@ -1562,8 +1583,10 @@ impl LayerStack {
     /// inside. Below the topmost layer the frame holds, the window server still shows a canvas or video it can show,
     /// that is inside no composited effect, where no layer above it that the frame holds can show over it.
     ///
-    /// The window server shows every layer above the topmost one the frame must hold, and the base layer too where the
-    /// frame must hold none, so that the frame holds nothing.
+    /// Above the topmost layer the frame must hold, the window server shows every layer but those the frame must hold,
+    /// which show nowhere in the viewport: the frame holds them and draws nothing of them, so that the window server is
+    /// given no layer it cannot show. It shows the base layer too where the frame must hold no layer that can show in
+    /// the viewport, so that the frame draws nothing.
     fn layers_the_window_server_shows(
         &self,
         composite_offsets: &[IntPoint],
@@ -1605,7 +1628,7 @@ impl LayerStack {
         let count_up_to_topmost_layer_frame_must_hold =
             position_of_topmost_layer_frame_must_hold.map_or(0, |position| position + 1);
         for &layer in &layers_above_base_that_may_hold_content[count_up_to_topmost_layer_frame_must_hold..] {
-            shown_by_window_server[layer.0] = true;
+            shown_by_window_server[layer.0] = !frame_must_hold(layer);
         }
         let mut reach_in_viewport_of_held_layers_above = IntRect::default();
         for &layer in layers_above_base_that_may_hold_content[..count_up_to_topmost_layer_frame_must_hold]
@@ -1642,6 +1665,7 @@ impl LayerStack {
     ) -> WindowServerPresentationOfMedia {
         let window_server_compositing = WindowServerCompositing {
             shows_tiles_of_painted_layers: true,
+            shows_extended_range_tiles: true,
             filters_what_is_below_layers: true,
         };
         let world_of_frame = WorldTransformsWorkedOutAsRead::new(
@@ -1796,14 +1820,24 @@ impl LayerStack {
 
     fn name_of_node(&self, node_index: PlacementNodeIndex, node_namer: &dyn VisualContextNodeNamer) -> String {
         let mut name = self.name_of_space(self.nodes[node_index.0].raster_space_index, node_namer);
+        name.push_str(&self.names_of_effects_around_node(node_index, node_namer));
+        name
+    }
+
+    fn names_of_effects_around_node(
+        &self,
+        node_index: PlacementNodeIndex,
+        node_namer: &dyn VisualContextNodeNamer,
+    ) -> String {
+        let mut names = String::new();
         let mut node_on_way_out = Some(node_index);
         while let Some(index) = node_on_way_out {
             if let Some(effect) = self.nodes[index.0].composited_effect {
-                name.push_str(&format!(" inside {}", node_namer.name_of_effect_node(effect)));
+                names.push_str(&format!(" inside {}", node_namer.name_of_effect_node(effect)));
             }
             node_on_way_out = self.nodes[index.0].parent_index;
         }
-        name
+        names
     }
 
     // The layer right below a layer above a cut is the layer of the cut's live content, or the topmost layer of the cut's
@@ -1829,45 +1863,71 @@ impl LayerStack {
         if self.why_list_is_one_layer.is_some() {
             return "[L0] single layer replaying the whole list".into();
         }
-        let index = layer_index.0;
-        let layer = &self.layers[index];
-        let node_name = self.name_of_node(layer.placement_node_index, node_namer);
-        match (&layer.identity, &layer.content) {
-            (
-                LayerIdentity::Painted {
-                    band_ordinal_in_node,
-                    above_barrier,
-                    ..
-                },
-                _,
-            ) => {
-                let kind = if layer_index == self.base_layer {
+        let raster_space = self.name_of_raster_space_of_layer(layer_index, node_namer);
+        let (content, placement_in_space) = self.content_and_placement_in_space_of_layer(layer_index, node_namer);
+        format!(
+            "[L{}] {content} space={raster_space}{placement_in_space}",
+            layer_index.0
+        )
+    }
+
+    /// The name of the layer without its index and the space it is rastered in.
+    pub fn name_of_layer_without_index_and_raster_space(
+        &self,
+        layer_index: LayerIndex,
+        node_namer: &dyn VisualContextNodeNamer,
+    ) -> String {
+        if self.why_list_is_one_layer.is_some() {
+            return "single layer replaying the whole list".into();
+        }
+        let (content, placement_in_space) = self.content_and_placement_in_space_of_layer(layer_index, node_namer);
+        content + &placement_in_space
+    }
+
+    pub fn name_of_raster_space_of_layer(
+        &self,
+        layer_index: LayerIndex,
+        node_namer: &dyn VisualContextNodeNamer,
+    ) -> String {
+        self.name_of_space(self.space_of_layer(layer_index), node_namer)
+    }
+
+    fn content_and_placement_in_space_of_layer(
+        &self,
+        layer_index: LayerIndex,
+        node_namer: &dyn VisualContextNodeNamer,
+    ) -> (String, String) {
+        let layer = &self.layers[layer_index.0];
+        let mut placement_in_space = self.names_of_effects_around_node(layer.placement_node_index, node_namer);
+        match &layer.identity {
+            LayerIdentity::Painted {
+                band_ordinal_in_node,
+                above_barrier,
+                ..
+            } => {
+                let content = if layer_index == self.base_layer {
                     "base"
                 } else {
                     "painted"
                 };
-                let mut name = format!("[L{index}] {kind} space={node_name}");
                 if *band_ordinal_in_node != 0 {
-                    name.push_str(&format!(" band={band_ordinal_in_node}"));
+                    placement_in_space.push_str(&format!(" band={band_ordinal_in_node}"));
                 }
                 if above_barrier.is_some() {
-                    name.push_str(&format!(
+                    placement_in_space.push_str(&format!(
                         " above {}",
                         self.name_of_barrier_below(layer_index, node_namer)
                     ));
                 }
-                name
+                (content.into(), placement_in_space)
             }
-            (LayerIdentity::Media { content, ordinal }, _) => {
+            LayerIdentity::Media { content, ordinal } => {
                 let reach = layer.reach;
-                format!(
-                    "[L{index}] {} #{ordinal} space={node_name} region=[{},{} {}x{}]",
-                    media_name(*content),
-                    reach.x,
-                    reach.y,
-                    reach.width,
-                    reach.height
-                )
+                placement_in_space.push_str(&format!(
+                    " region=[{},{} {}x{}]",
+                    reach.x, reach.y, reach.width, reach.height
+                ));
+                (format!("{} #{ordinal}", media_name(*content)), placement_in_space)
             }
         }
     }

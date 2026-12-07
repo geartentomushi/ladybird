@@ -23,21 +23,6 @@ class WEB_API ServiceWorkerGlobalScope : public HTML::WorkerGlobalScope {
 public:
     virtual ~ServiceWorkerGlobalScope() override;
 
-    void set_oninstall(GC::Ptr<WebIDL::CallbackType>);
-    GC::Ptr<WebIDL::CallbackType> oninstall();
-
-    void set_onactivate(GC::Ptr<WebIDL::CallbackType>);
-    GC::Ptr<WebIDL::CallbackType> onactivate();
-
-    void set_onfetch(GC::Ptr<WebIDL::CallbackType>);
-    GC::Ptr<WebIDL::CallbackType> onfetch();
-
-    void set_onmessage(GC::Ptr<WebIDL::CallbackType>);
-    GC::Ptr<WebIDL::CallbackType> onmessage();
-
-    void set_onmessageerror(GC::Ptr<WebIDL::CallbackType>);
-    GC::Ptr<WebIDL::CallbackType> onmessageerror();
-
     [[nodiscard]] GC::Ref<CookieStore::CookieStore> cookie_store();
 
     GC::Ref<WebIDL::Promise> skip_waiting();

@@ -18,6 +18,7 @@
 #include <LibMediaClient/WebCodecsLimits.h>
 #include <LibMediaCodecs/CodecParameters.h>
 #include <LibMediaCodecs/DecoderCapabilities.h>
+#include <LibMediaCodecs/Limits.h>
 #include <LibThreading/Thread.h>
 #include <LibThreading/ThreadPool.h>
 #include <MediaServer/ConnectionFromClient.h>
@@ -285,7 +286,7 @@ void ConnectionFromClient::decode_audio_data(u64 request_id, Core::AnonymousBuff
     });
 }
 
-void ConnectionFromClient::create_webcodecs_video_decoder(u64 decoder_id, String codec, ByteBuffer description, bool optimize_for_latency)
+void ConnectionFromClient::create_webcodecs_video_decoder(u64 decoder_id, String codec, ByteBuffer description)
 {
     if (!verify_renderer_role())
         return;
@@ -327,8 +328,7 @@ void ConnectionFromClient::create_webcodecs_video_decoder(u64 decoder_id, String
         async_webcodecs_video_decoder_failed(decoder_id, Media::DecoderError::with_description(Media::DecoderErrorCategory::NotImplemented, "The codec string is not supported"sv));
         return;
     }
-    auto latency = optimize_for_latency ? Media::DecoderLatency::Low : Media::DecoderLatency::Default;
-    m_webcodecs_video_decoders.set(decoder_id, WebCodecsVideoDecoder::create(parsed_codec.release_value(), move(description), latency, move(callbacks)));
+    m_webcodecs_video_decoders.set(decoder_id, WebCodecsVideoDecoder::create(parsed_codec.release_value(), move(description), move(callbacks)));
 }
 
 void ConnectionFromClient::destroy_webcodecs_video_decoder(u64 decoder_id)
@@ -427,7 +427,7 @@ PlaybackSession* ConnectionFromClient::find_playback_session(u64 session_id)
     return it->value.ptr();
 }
 
-void ConnectionFromClient::create_playback_session(u64 session_id, Audio::PlaybackGroupId audio_group)
+void ConnectionFromClient::create_playback_session(u64 session_id, Audio::PlaybackGroupId audio_group, Media::PlaybackMode mode)
 {
     if (!verify_renderer_role())
         return;
@@ -435,7 +435,7 @@ void ConnectionFromClient::create_playback_session(u64 session_id, Audio::Playba
         did_misbehave("Duplicate playback session ID");
         return;
     }
-    m_playback_sessions.set(session_id, make<PlaybackSession>(*this, session_id, audio_group));
+    m_playback_sessions.set(session_id, make<PlaybackSession>(*this, session_id, audio_group, mode));
 }
 
 void ConnectionFromClient::destroy_playback_session(u64 session_id)
@@ -484,6 +484,12 @@ void ConnectionFromClient::set_volume(u64 session_id, double volume)
 {
     if (auto* session = find_playback_session(session_id))
         session->manager().set_volume(volume);
+}
+
+void ConnectionFromClient::set_playback_session_reports_debug_info(u64 session_id, bool reports)
+{
+    if (auto* session = find_playback_session(session_id))
+        session->set_reports_debug_info(reports);
 }
 
 void ConnectionFromClient::set_playback_rate(u64 session_id, float rate)
@@ -544,11 +550,6 @@ void ConnectionFromClient::set_video_sink_ticking(u64 session_id, Media::VideoSi
         Media::PlaybackManager::set_video_sink_ticking(handle, ticking);
 }
 
-// What a renderer could plausibly have to play at once, with room to spare.
-static constexpr size_t MAXIMUM_LIVE_SOURCES_PER_SESSION = 64;
-// Ended source IDs live until the session ends. Bound their memory use while allowing hours of track replacement
-// at one track per second.
-static constexpr size_t MAXIMUM_LIVE_SOURCE_IDS_PER_SESSION = 64 * 1024;
 static constexpr u32 MAXIMUM_LIVE_AUDIO_SAMPLE_RATE = 384'000;
 static constexpr size_t MAXIMUM_LIVE_AUDIO_BYTES_PER_MESSAGE = 1 * MiB;
 static constexpr size_t MAXIMUM_LIVE_VIDEO_FRAME_BYTES = 32 * MiB;
@@ -562,42 +563,30 @@ void ConnectionFromClient::add_live_audio_source(u64 session_id, u64 source_id, 
     auto* session = find_playback_session(session_id);
     if (!session)
         return;
-    if (session->has_live_source(source_id) || session->live_source_count() >= MAXIMUM_LIVE_SOURCES_PER_SESSION || session->live_source_id_count() >= MAXIMUM_LIVE_SOURCE_IDS_PER_SESSION) {
-        did_misbehave("Invalid live source ID");
-        return;
-    }
     auto channel_map = channel_count == 1 ? Audio::ChannelMap::mono() : Audio::ChannelMap::stereo();
     session->add_live_audio_source(source_id, Audio::SampleSpecification(sample_rate, channel_map), label);
 }
 
 void ConnectionFromClient::add_live_video_source(u64 session_id, u64 source_id, Utf16String label)
 {
-    auto* session = find_playback_session(session_id);
-    if (!session)
-        return;
-    if (session->has_live_source(source_id) || session->live_source_count() >= MAXIMUM_LIVE_SOURCES_PER_SESSION || session->live_source_id_count() >= MAXIMUM_LIVE_SOURCE_IDS_PER_SESSION) {
-        did_misbehave("Invalid live source ID");
-        return;
-    }
-    session->add_live_video_source(source_id, label);
+    if (auto* session = find_playback_session(session_id))
+        session->add_live_video_source(source_id, label);
 }
 
-void ConnectionFromClient::add_to_live_audio_source(u64 session_id, u64 source_id, ByteBuffer interleaved_samples)
+void ConnectionFromClient::add_to_live_audio_source(u64 session_id, u64 source_id, MonotonicTime captured_at, ByteBuffer interleaved_samples)
 {
     if (interleaved_samples.size() > MAXIMUM_LIVE_AUDIO_BYTES_PER_MESSAGE) {
         did_misbehave("Oversized live audio");
         return;
     }
-    auto* session = find_playback_session(session_id);
-    if (!session)
-        return;
-    if (!session->add_to_live_audio_source(source_id, interleaved_samples.bytes()))
-        did_misbehave("Audio for a live source that takes none");
+    if (auto* session = find_playback_session(session_id))
+        session->add_to_live_audio_source(source_id, captured_at, interleaved_samples.bytes());
 }
 
-void ConnectionFromClient::add_to_live_video_source(u64 session_id, u64 source_id, Media::CodecID codec_id, bool is_key_frame, AK::Duration source_timestamp, ByteBuffer data)
+void ConnectionFromClient::add_to_live_video_source(u64 session_id, u64 source_id, Media::CodecID codec_id, bool is_keyframe, MonotonicTime captured_at, ByteBuffer data)
 {
-    if (!Media::all_codec_ids.contains_slow(codec_id) || Media::track_type_from_codec_id(codec_id) != Media::TrackType::Video) {
+    // Raw video is only made in the media server, for a disabled track.
+    if (!Media::all_codec_ids.contains_slow(codec_id) || Media::track_type_from_codec_id(codec_id) != Media::TrackType::Video || codec_id == Media::CodecID::RawYUV) {
         did_misbehave("Invalid live video codec");
         return;
     }
@@ -605,17 +594,33 @@ void ConnectionFromClient::add_to_live_video_source(u64 session_id, u64 source_i
         did_misbehave("Invalid live video frame size");
         return;
     }
-    auto* session = find_playback_session(session_id);
-    if (!session)
-        return;
-    if (!session->add_to_live_video_source(source_id, codec_id, is_key_frame, source_timestamp, data.bytes()))
-        did_misbehave("Video for a live source that takes none");
+    if (auto* session = find_playback_session(session_id))
+        session->add_to_live_video_source(source_id, codec_id, is_keyframe, captured_at, data.bytes());
 }
 
 void ConnectionFromClient::end_live_source(u64 session_id, u64 source_id)
 {
     if (auto* session = find_playback_session(session_id))
         session->end_live_source(source_id);
+}
+
+void ConnectionFromClient::set_live_source_enabled(u64 session_id, u64 source_id, bool enabled, Optional<Gfx::IntSize> picture_size)
+{
+    if (picture_size.has_value()) {
+        auto size = picture_size.value();
+        if (size.is_empty() || Media::video_frame_exceeds_limits(size.width(), size.height())) {
+            did_misbehave("Invalid live source picture size");
+            return;
+        }
+    }
+    if (auto* session = find_playback_session(session_id))
+        session->set_live_source_enabled(source_id, enabled, picture_size);
+}
+
+void ConnectionFromClient::remove_live_source(u64 session_id, u64 seek_request_id, u64 source_id)
+{
+    if (auto* session = find_playback_session(session_id))
+        session->remove_live_source(seek_request_id, source_id);
 }
 
 void ConnectionFromClient::create_source_buffer(u64 session_id, u64 source_buffer_id)
@@ -628,6 +633,12 @@ void ConnectionFromClient::destroy_source_buffer(u64 session_id, u64 source_buff
 {
     if (auto* session = find_playback_session(session_id))
         session->destroy_source_buffer(source_buffer_id);
+}
+
+void ConnectionFromClient::remove_source_buffer_media_source(u64 session_id, u64 seek_request_id, u64 source_buffer_id)
+{
+    if (auto* session = find_playback_session(session_id))
+        session->remove_source_buffer_media_source(seek_request_id, source_buffer_id);
 }
 
 void ConnectionFromClient::set_source_buffer_content_type(u64 session_id, u64 source_buffer_id, String subtype)

@@ -10,31 +10,35 @@
 #include <LibFetch/Fetch/Infrastructure/FetchParams.h>
 #include <LibGC/Heap.h>
 #include <LibJS/HostClassBuilder.h>
-#include <LibJS/Runtime/VM.h>
 #include <LibWeb/Fetch/Infrastructure/FetchAlgorithms.h>
 #include <LibWeb/Fetch/Infrastructure/FetchController.h>
 #include <LibWeb/Fetch/Infrastructure/Task.h>
 #include <LibWeb/HTML/EventLoop/EventLoop.h>
 #include <LibWeb/HTML/Scripting/Agent.h>
 #include <LibWeb/HTML/Scripting/Environments.h>
-#include <LibWeb/HTML/StructuredSerialize.h>
 #include <LibWeb/Page/Page.h>
 #include <LibWeb/Page/RenderingStats.h>
 #include <LibWeb/ServiceWorker/FetchEventAbortSignal.h>
 #include <LibWeb/ServiceWorker/ServiceWorkerRecord.h>
 #include <LibWeb/WebDriver/BiDi/Network.h>
-#include <LibWeb/WebIDL/DOMException.h>
 
 namespace Web::Fetch::Infrastructure {
 
 extern "C" {
 
 // Called by Bindings/Rust/src/fetch/infrastructure/fetch_controller.rs.
-FetchController* web_fetch_controller_create(JSObject* global_object);
+FetchController* web_fetch_controller_create();
 void web_fetch_controller_terminate(FetchController*);
-void web_fetch_controller_abort(FetchController*, void* realm);
+HTML::IPCSerializationRecord const* web_fetch_controller_serialized_abort_reason(FetchController*);
+void web_fetch_controller_set_state_to_aborted(FetchController*);
+HTML::IPCSerializationRecord* web_fetch_controller_reset_serialized_abort_reason(FetchController*);
+void web_fetch_controller_stop_request(FetchController*);
 bool web_fetch_controller_has_report_timing_steps(FetchController*);
-void web_fetch_controller_report_timing(FetchController*, JSObject* global_object);
+void web_fetch_controller_report_timing(FetchController*, HTML::EnvironmentSettingsObject& global_settings_object);
+
+// Defined in Bindings/Rust/src/fetch/infrastructure/fetch_controller.rs.
+void web_rust_fetch_controller_abort(FetchController&, void* realm, JSValue const* error);
+JSValue web_rust_deserialize_serialized_abort_reason(void const* realm, HTML::IPCSerializationRecord const*);
 }
 
 GC_DEFINE_ALLOCATOR(FetchController);
@@ -53,14 +57,13 @@ GC::Ref<FetchController> FetchController::create(FetchControllerRegistry& regist
     return GC::Heap::the().allocate<FetchController>(registry);
 }
 
-void FetchController::visit_edges(JS::Cell::Visitor& visitor)
+void FetchController::visit_edges(GC::Cell::Visitor& visitor)
 {
     Base::visit_edges(visitor);
     visitor.visit(m_realm);
     visitor.visit(m_report_timing_steps);
     if (m_awaited_end_of_body.has_value())
         visitor.visit(m_awaited_end_of_body->steps);
-    visitor.visit(m_next_manual_redirect_steps);
     visitor.visit(m_algorithms);
     visitor.visit(m_task_destination);
     visitor.visit(m_page);
@@ -71,6 +74,7 @@ void FetchController::finalize()
 {
     // A discarded response can leave an ongoing controller without a stop or end-of-body task.
     end_rendering_pending_operation(this);
+    WebDriver::BiDi::network_fetch_finalized(*this);
     Base::finalize();
     if (m_registry)
         m_registry->remove({}, m_token);
@@ -96,11 +100,6 @@ void FetchController::retarget(TaskDestination task_destination, Engine::BodyInt
     m_control_block->set_body_intent(body_intent);
 }
 
-NonnullRefPtr<NetworkObservation> FetchController::cors_preflight_network_observation(Engine::CorsPreflightId cors_preflight_id)
-{
-    return m_cors_preflight_network_observations.ensure(cors_preflight_id, [] { return NetworkObservation::create(); });
-}
-
 NonnullRefPtr<Request> FetchController::request() const
 {
     VERIFY(m_request);
@@ -119,49 +118,24 @@ GC::Ref<Page> FetchController::page() const
     return *m_page;
 }
 
-void FetchController::set_report_timing_steps(GC::Ref<GC::Function<void(JS::Object&)>> report_timing_steps)
+void FetchController::set_report_timing_steps(GC::Ref<GC::Function<void(HTML::EnvironmentSettingsObject&)>> report_timing_steps)
 {
     m_report_timing_steps = report_timing_steps;
 }
 
-void FetchController::set_next_manual_redirect_steps(GC::Ref<GC::Function<void()>> next_manual_redirect_steps)
+// https://fetch.spec.whatwg.org/#finalize-and-report-timing
+HTML::EnvironmentSettingsObject& FetchController::settings_object() const
 {
-    m_next_manual_redirect_steps = next_manual_redirect_steps;
+    return HTML::principal_realm_settings_object(realm());
 }
 
-// https://fetch.spec.whatwg.org/#finalize-and-report-timing
-void FetchController::report_timing(JS::Object& global) const
+void FetchController::report_timing(HTML::EnvironmentSettingsObject& global_settings_object) const
 {
     // 1. Assert: this’s report timing steps is not null.
     VERIFY(m_report_timing_steps);
 
     // 2. Call this’s report timing steps with global.
-    m_report_timing_steps->function()(global);
-}
-
-// https://fetch.spec.whatwg.org/#fetch-controller-process-the-next-manual-redirect
-void FetchController::process_next_manual_redirect() const
-{
-    // 1. Assert: controller’s next manual redirect steps are not null.
-    VERIFY(m_next_manual_redirect_steps);
-
-    // 2. Call controller’s next manual redirect steps.
-    m_next_manual_redirect_steps->function()();
-}
-
-void FetchController::resolve_redirect(Engine::Command::ResolveRedirect::Resolution resolution)
-{
-    auto continuation_id = exchange(m_redirect_continuation_id, {});
-    if (!continuation_id.has_value())
-        return;
-
-    VERIFY(m_started_fetch.has_value());
-    Engine::Command::ResolveRedirect resolve {
-        .fetch_id = m_started_fetch->fetch_id,
-        .continuation_id = *continuation_id,
-        .resolution = move(resolution),
-    };
-    m_started_fetch->fetch_executor->post(move(resolve));
+    m_report_timing_steps->function()(global_settings_object);
 }
 
 void FetchController::resolve_service_worker_fetch(RefPtr<Fetch::Infrastructure::Response> response)
@@ -232,15 +206,16 @@ void FetchController::did_end_fetch()
         registry->release_fetch(m_started_fetch->fetch_id);
 }
 
-// https://fetch.spec.whatwg.org/#extract-full-timing-info
-NonnullRefPtr<FetchTimingInfo> FetchController::extract_full_timing_info() const
+// https://fetch.spec.whatwg.org/#fetch-controller-abort
+void FetchController::abort(HTML::EnvironmentSettingsObject& settings_object)
 {
-    // 1. Assert: this’s full timing info is not null.
-    auto full_timing_info = m_control_block->full_timing_info();
-    VERIFY(full_timing_info);
+    web_rust_fetch_controller_abort(*this, &settings_object.realm(), nullptr);
+}
 
-    // 2. Return this’s full timing info.
-    return full_timing_info.release_nonnull();
+void FetchController::abort_with_reason(JS::Realm& realm, JS::Value reason)
+{
+    auto error = JS::HostABI::value_to_abi(reason);
+    web_rust_fetch_controller_abort(*this, &realm, &error);
 }
 
 void FetchController::add_service_worker_fetch_abort_signal(NonnullRefPtr<ServiceWorker::FetchEventAbortSignal> signal)
@@ -255,53 +230,22 @@ void FetchController::add_service_worker_fetch_abort_signal(NonnullRefPtr<Servic
 // https://fetch.spec.whatwg.org/#deserialize-a-serialized-abort-reason
 JS::Value deserialize_serialized_abort_reason(JS::Object& global_object, Optional<HTML::IPCSerializationRecord> const& abort_reason)
 {
-    JS::Realm& realm = HTML::relevant_realm(global_object);
-
-    // 1. Let fallbackError be an "AbortError" DOMException.
-    auto fallback_error = WebIDL::AbortError::create(realm, "Fetch was aborted"_utf16);
-    auto fallback_error_value = throw_completion(realm, fallback_error).value();
-
-    // 2. Let deserializedError be fallbackError.
-    JS::Value deserialized_error = fallback_error_value;
-
-    // 3. If abortReason is non-null, then set deserializedError to StructuredDeserialize(abortReason, realm).
-    //    If that threw an exception or returned undefined, then set deserializedError to fallbackError.
-    if (abort_reason.has_value()) {
-        auto deserialized_error_or_exception = HTML::structured_deserialize(realm.vm(), *abort_reason, realm);
-        if (!deserialized_error_or_exception.is_exception() && !deserialized_error_or_exception.value().is_undefined())
-            deserialized_error = deserialized_error_or_exception.value();
-    }
-
-    // 4. Return deserializedError.
-    return deserialized_error;
+    return JS::HostABI::value_from_abi(web_rust_deserialize_serialized_abort_reason(
+        &HTML::relevant_realm(global_object), abort_reason.has_value() ? &*abort_reason : nullptr));
 }
 
 // https://fetch.spec.whatwg.org/#fetch-controller-abort
-void FetchController::abort(JS::Realm& realm, Optional<JS::Value> error)
+void FetchController::set_state_to_aborted()
 {
     // 1. Set controller’s state to "aborted".
     m_control_block->set_state(State::Aborted);
     WebDriver::BiDi::network_fetch_stopped(*this, "Fetch was aborted"sv);
+}
 
-    // 2. Let fallbackError be an "AbortError" DOMException.
-    auto fallback_error = WebIDL::AbortError::create("Fetch was aborted"_utf16);
-    auto fallback_error_value = throw_completion(realm, fallback_error).value();
-
-    // 3. Set error to fallbackError if it is not given.
-    if (!error.has_value())
-        error = fallback_error_value;
-
-    // 4. Let serializedError be StructuredSerialize(error). If that threw an exception, catch it, and let serializedError be StructuredSerialize(fallbackError).
-    // 5. Set controller’s serialized abort reason to serializedError
-    auto structured_serialize = [&realm](JS::Value error, JS::Value fallback_error) {
-        auto serialized_value_or_error = HTML::structured_serialize(realm.vm(), error);
-        return serialized_value_or_error.is_error()
-            ? HTML::structured_serialize(realm.vm(), fallback_error).value()
-            : serialized_value_or_error.value();
-    };
-    m_serialized_abort_reason = structured_serialize(error.value(), fallback_error_value);
-
-    stop_request();
+HTML::IPCSerializationRecord& FetchController::reset_serialized_abort_reason()
+{
+    m_serialized_abort_reason.emplace();
+    return m_serialized_abort_reason.value();
 }
 
 // https://fetch.spec.whatwg.org/#fetch-controller-terminate
@@ -424,16 +368,16 @@ GC::Ref<FetchControllerHolder> FetchControllerHolder::create()
     return GC::Heap::the().allocate<FetchControllerHolder>();
 }
 
-void FetchControllerHolder::visit_edges(JS::Cell::Visitor& visitor)
+void FetchControllerHolder::visit_edges(GC::Cell::Visitor& visitor)
 {
     Base::visit_edges(visitor);
     visitor.visit(m_controller);
 }
 
-FetchController* web_fetch_controller_create(JSObject* global_object)
+FetchController* web_fetch_controller_create()
 {
-    auto& relevant_agent = HTML::relevant_agent(*JS::HostABI::object_from_abi(global_object));
-    return FetchController::create(relevant_agent.fetch_controller_registry).ptr();
+    // NB: The controller is created on the thread of the realm of the caller, whose agent is the surrounding agent.
+    return FetchController::create(HTML::surrounding_agent().fetch_controller_registry).ptr();
 }
 
 void web_fetch_controller_terminate(FetchController* controller)
@@ -441,9 +385,25 @@ void web_fetch_controller_terminate(FetchController* controller)
     controller->terminate();
 }
 
-void web_fetch_controller_abort(FetchController* controller, void* realm)
+void web_fetch_controller_set_state_to_aborted(FetchController* controller)
 {
-    controller->abort(*static_cast<JS::Realm*>(realm), {});
+    controller->set_state_to_aborted();
+}
+
+HTML::IPCSerializationRecord* web_fetch_controller_reset_serialized_abort_reason(FetchController* controller)
+{
+    return &controller->reset_serialized_abort_reason();
+}
+
+void web_fetch_controller_stop_request(FetchController* controller)
+{
+    controller->stop_request();
+}
+
+HTML::IPCSerializationRecord const* web_fetch_controller_serialized_abort_reason(FetchController* controller)
+{
+    auto const& serialized_abort_reason = controller->serialized_abort_reason();
+    return serialized_abort_reason.has_value() ? &serialized_abort_reason.value() : nullptr;
 }
 
 bool web_fetch_controller_has_report_timing_steps(FetchController* controller)
@@ -451,9 +411,9 @@ bool web_fetch_controller_has_report_timing_steps(FetchController* controller)
     return controller->has_report_timing_steps();
 }
 
-void web_fetch_controller_report_timing(FetchController* controller, JSObject* global_object)
+void web_fetch_controller_report_timing(FetchController* controller, HTML::EnvironmentSettingsObject& global_settings_object)
 {
-    controller->report_timing(*JS::HostABI::object_from_abi(global_object));
+    controller->report_timing(global_settings_object);
 }
 
 }

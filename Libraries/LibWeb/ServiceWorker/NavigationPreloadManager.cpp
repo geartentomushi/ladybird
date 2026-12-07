@@ -13,6 +13,7 @@
 #include <LibJS/Runtime/VM.h>
 #include <LibTextCodec/Decoder.h>
 #include <LibTextCodec/Encoder.h>
+#include <LibWeb/HTML/Scripting/Environments.h>
 #include <LibWeb/ServiceWorker/NavigationPreloadManager.h>
 #include <LibWeb/WebIDL/DOMException.h>
 
@@ -36,7 +37,7 @@ bool NavigationPreloadManager::check_active_worker(GC::Ref<WebIDL::Promise> prom
 {
     if (m_registration->navigation_preload_settings().has_active_worker())
         return true;
-    WebIDL::reject_promise(WebIDL::promise_realm(promise), promise, WebIDL::InvalidStateError::create("Navigation preload requires an active service worker"_utf16));
+    WebIDL::reject_promise(promise, WebIDL::InvalidStateError::create("Navigation preload requires an active service worker"_utf16));
     return false;
 }
 
@@ -57,35 +58,35 @@ void NavigationPreloadManager::set_enabled(bool enabled, GC::Ref<WebIDL::Promise
     if (!check_active_worker(promise))
         return;
     m_registration->navigation_preload_settings().set_enabled(enabled);
-    WebIDL::resolve_promise(WebIDL::promise_realm(promise), promise, JS::js_undefined());
+    WebIDL::resolve_promise(promise);
 }
 
 // https://w3c.github.io/ServiceWorker/#navigation-preload-manager-setheadervalue
 void NavigationPreloadManager::set_header_value(String const& value, GC::Ref<WebIDL::Promise> promise)
 {
-    auto& realm = WebIDL::promise_realm(promise);
+    auto& realm = WebIDL::promise_relevant_settings_object(promise).realm();
     auto encoded_value = TextCodec::isomorphic_encode(value.bytes_as_string_view());
     auto header_value = encoded_value.view().trim(HTTP::HTTP_TAB_OR_SPACE);
     if (!HTTP::is_header_value(header_value)) {
-        WebIDL::reject_promise(realm, promise, JS::TypeError::create(realm, "Invalid navigation preload header value"_utf16));
+        WebIDL::reject_promise(promise, JS::TypeError::create(realm, "Invalid navigation preload header value"_utf16));
         return;
     }
     if (!check_active_worker(promise))
         return;
     m_registration->navigation_preload_settings().set_header_value(ByteString { header_value });
-    WebIDL::resolve_promise(realm, promise, JS::js_undefined());
+    WebIDL::resolve_promise(promise);
 }
 
 // https://w3c.github.io/ServiceWorker/#navigation-preload-manager-getstate
 void NavigationPreloadManager::get_state(GC::Ref<WebIDL::Promise> promise)
 {
-    auto& realm = WebIDL::promise_realm(promise);
+    auto& realm = WebIDL::promise_relevant_settings_object(promise).realm();
     auto state = m_registration->navigation_preload_settings().state();
     auto result = JS::Object::create(realm, realm.intrinsics().object_prototype());
     MUST(result->create_data_property_or_throw("enabled"_utf16_fly_string, JS::Value(state.enabled)));
     auto& vm = realm.vm();
     MUST(result->create_data_property_or_throw("headerValue"_utf16_fly_string, JS::PrimitiveString::create(vm, TextCodec::isomorphic_decode_to_utf16(state.header_value))));
-    WebIDL::resolve_promise(realm, promise, result);
+    WebIDL::resolve_promise(promise, result);
 }
 
 }

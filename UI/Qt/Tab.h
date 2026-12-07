@@ -51,6 +51,7 @@ class BrowserWindow;
 enum class ChromeIcon;
 class JavaScriptDialog;
 class MessagePopover;
+class PastePopover;
 
 class HyperlinkLabel final : public QLabel {
 public:
@@ -136,7 +137,7 @@ public:
     // How strongly the tab's loading ring shows: fully while the tab loads, then fading out once it has loaded.
     qreal loading_ring_opacity() const;
     // How far the favicon has shrunk to sit inside the loading ring: it shrinks as the tab starts loading, and grows back
-    // as the ring fades out.
+    // as the ring fades out. The favicon of a tab that isn't loaded sits shrunk inside its dashed ring.
     qreal loading_favicon_shrink() const;
     // A tab in the background whose title changes after it has loaded has news, until it is selected.
     bool needs_attention() const { return m_needs_attention; }
@@ -155,6 +156,9 @@ public:
 
     void enter_report_review(Tab* tab_to_activate_on_close, Optional<QString> title = {});
     bool is_in_report_review() const { return m_report_review_navigation_listener.has_value(); }
+    // Whether the UI lets the tab be discarded, as a tab that reviews a report would lose the report, which only its page
+    // holds, and one with an unfinished edit of its address would lose the edit.
+    bool may_be_discarded() const { return is_loaded() && !m_is_pinned && !is_in_report_review() && !location_edit_with_parked_editing() && m_session_tab_id.has_value(); }
     // Another tab stands in for one that was discarded, and takes its place wherever this tab refers to it.
     void did_replace_tab(Tab const& old_tab, Tab& new_tab);
 
@@ -185,7 +189,7 @@ signals:
     void title_changed(int id, QString const&);
     void favicon_changed(int id, QIcon const&);
     void audio_state_changed(int id);
-    void microphone_in_use_changed();
+    void capture_in_use_changed();
     void loading_changed();
     void performance_stats_changed();
     void loaded();
@@ -211,7 +215,6 @@ private:
     void show_zoom_popover(QAction& zoom_level);
     void show_translation_menu();
 
-    void recreate_location_edit_icons();
     void update_chrome_style();
     void update_tab_title();
     void leave_report_review();
@@ -228,12 +231,12 @@ private:
     void set_screen_wake_lock_state(Web::ScreenWakeLockState);
 
     QPointer<MessagePopover> m_private_session_popover;
+    QPointer<PastePopover> m_paste_popover;
     QPointer<SiteSettingsPopover> m_site_settings_popover;
     // The site the open popover shows, which its changes apply to whatever the tab shows by then.
     Optional<URL::Origin> m_site_settings_popover_origin;
     QTimer* m_content_blocking_update_timer { nullptr };
     QPointer<Popover> m_zoom_popover;
-    QPointer<QAction> m_translate_action;
     QPointer<QMenu> m_translation_menu;
     QPointer<BookmarkPopover> m_bookmark_popover;
     QPointer<Tab> m_tab_to_activate_on_close;
@@ -256,6 +259,9 @@ private:
     bool m_is_loading { false };
     bool m_needs_attention { false };
     bool m_is_waiting_for_response { false };
+    // A tab that was not loaded keeps its favicon shrunk until its first load ends, as the loading ring takes the place
+    // of the dashed ring.
+    bool m_favicon_shrunk_until_loaded { false };
     QElapsedTimer m_load_started_clock;
     QElapsedTimer m_load_finished_clock;
     bool m_has_had_real_size { false };

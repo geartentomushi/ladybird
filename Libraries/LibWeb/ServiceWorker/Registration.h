@@ -38,7 +38,7 @@ public:
     static Registration& set(StorageAPI::StorageKey const&, URL::URL const&, ServiceWorkerUpdateViaCache);
 
     // https://w3c.github.io/ServiceWorker/#scope-match-algorithm
-    static Optional<Registration&> match(StorageAPI::StorageKey const&, URL::URL const&);
+    static WEB_API Optional<Registration&> match(StorageAPI::StorageKey const&, URL::URL const&);
 
     static Vector<Registration*> for_storage_key(StorageAPI::StorageKey const&);
 

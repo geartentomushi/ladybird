@@ -1060,7 +1060,7 @@ ErrorOr<void> Settings::complete_first_run()
 {
     auto was_complete = m_first_run_complete;
     m_first_run_complete = true;
-    auto result = write_json_file(m_settings_path, serialize_json());
+    auto result = write_settings_file(serialize_json());
     if (result.is_error()) {
         m_first_run_complete = was_complete;
         return result.release_error();
@@ -1347,6 +1347,14 @@ TabSettings Settings::parse_tab_settings(JsonValue const& settings)
 
 void Settings::set_tab_settings(TabSettings tab_settings)
 {
+    // A collapsed sidebar leaves the toolbar across the top of the window, so switching to everything in the sidebar
+    // opens the sidebar to show the choice. It can be collapsed again afterwards.
+    auto everything_in_sidebar = [](TabSettings const& settings) {
+        return settings.vertical_tabs_enabled && settings.everything_in_sidebar;
+    };
+    if (everything_in_sidebar(tab_settings) && !everything_in_sidebar(m_tab_settings))
+        tab_settings.vertical_tabs_expanded = true;
+
     m_tab_settings = tab_settings;
     persist_settings();
 
@@ -1776,12 +1784,25 @@ void Settings::persist_settings()
     auto settings = serialize_json();
 
     if (!m_settings_path.is_empty()) {
-        if (auto result = write_json_file(m_settings_path, settings); result.is_error())
+        if (auto result = write_settings_file(settings); result.is_error())
             warnln("Unable to persist Ladybird settings: {}", result.error());
     }
 
     if (on_persist)
         on_persist(settings);
+}
+
+ErrorOr<void> Settings::write_settings_file(JsonValue const& settings)
+{
+    auto result = write_json_file(m_settings_path, settings);
+
+    if (m_last_save_failed != result.is_error()) {
+        m_last_save_failed = result.is_error();
+        for (auto& observer : m_observers)
+            observer.save_failure_changed();
+    }
+
+    return result;
 }
 
 void Settings::add_observer(Badge<SettingsObserver>, SettingsObserver& observer)

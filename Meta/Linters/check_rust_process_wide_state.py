@@ -29,6 +29,7 @@ import sys
 # `file:name` -> why a per-copy instance is harmless: a cache of a pure function, per-thread scratch,
 # or a stub in a test binary.
 ALLOWED = {
+    "Libraries/LibGfx/Rust/src/path.rs:GLYPH_OUTLINE_CACHE": "per-thread memo of a pure function keyed by process-unique FontId and glyph_id; a second copy costs memory, never an answer",
     "Libraries/LibGfx/Rust/src/text_layout.rs:SHAPING_CACHE": "per-thread memo of a pure function; a second copy costs memory, never an answer",
     "Libraries/LibGfx/Rust/src/glyph_ink.rs:INK_EXTENT_DRAW_FUNCS": "immutable HarfBuzz callback table built once; each copy builds the same table, so a second copy costs one more, never an answer",
     "AK/Rust/src/stack.rs:LOWEST_ADDRESS": "per-thread cache of the thread's stack bounds; each copy finds the same bounds, so a second copy costs only another lookup",
@@ -40,6 +41,11 @@ ALLOWED = {
     "Libraries/LibIPC/Rust/src/transport_socket.rs:IO_THREAD": "the IO thread of the socket transports that one copy of the crate makes; a transport stays with the thread of its copy, and registers its socket with that thread's poller under a token only that thread hands out, so a second copy that makes transports, as a test binary that also links LibIPC does, only costs a second thread",
     "Libraries/LibIPC/Rust/src/transport.rs:STARTING": "serializes the start of a shared IO thread, and is per copy of the crate with the thread",
     "Libraries/LibIPC/Rust/src/transport.rs:IS_SHARED_IO_THREAD": "per-thread marker of the shared IO thread of this copy of the crate, which only that copy's code reads",
+    "Libraries/LibIPC/Rust/src/transport.rs:TICKS_PER_NANOSECOND": "immutable cache of the performance counter frequency, which is fixed at boot; each copy reads the same frequency",
+    "Libraries/LibIPC/Rust/src/transport_windows.rs:IO_THREAD": "the IO thread of the Windows transports that one copy of the crate makes; a transport stays with the thread of its copy, whose completion packets carry a token only that thread hands out, and attachments go through LibIPC's one handle broker, so a second copy that makes transports, as a test binary that also links LibIPC does, only costs a second thread",
+    "Libraries/LibIPC/Rust/src/transport_windows/tests.rs:BROKER": "serializes the unit tests that count the attachments parked with the test broker, in the cargo test binary that has no C++ side",
+    "Libraries/LibIPC/Rust/src/handle_broker.rs:PARKED": "the handle broker of a cargo test binary that has no C++ side; everywhere else the crate parks attachments with LibIPC's one broker through its ipc_handle_broker_* exports",
+    "Libraries/LibIPC/Rust/src/windows_descriptor.rs:STARTED": "calls WSAStartup once for this copy of the crate; Winsock counts the startups of a process, so a second copy only counts one more",
     "Libraries/LibJS/Flap/src/low_ir/lowering.rs:LABELS": "per-thread scratch buffer; a second copy costs memory, never an answer",
     "Libraries/LibJS/JIT/Rust/src/asm/x86_64/sse.rs:FEATURES": "immutable CPU/OS feature cache; each copy computes the same supported instructions",
     "Libraries/LibJS/JIT/Rust/src/codegen/tests.rs:CALL_FUNCTION": "the fake Function.prototype.call of JIT unit tests, in the cargo test binary that has no runtime",
@@ -48,6 +54,7 @@ ALLOWED = {
     "Libraries/LibJS/JIT/Rust/src/lib.rs:COUNTING": "per-thread switch of the allocator of JIT unit tests, in the cargo test binary that has no runtime",
     "Libraries/LibRegex/Rust/src/vm.rs:INTERRUPT_FLAG": "per-thread, and only libjs_rust's copy sets it; the copy of LibURL's crate has no VM to interrupt, so it only ever sees null",
     "Libraries/LibRegex/Rust/src/work_zone.rs:SPARE_ZONE": "per-thread allocation pool; a second copy costs memory, never an answer",
+    "Libraries/LibXML/Rust/src/names.rs:SEED": "seed of the name hash of a parse, which only that parse's tables read; each copy parses its own documents, so a second copy only picks another seed",
     "Libraries/LibWeb/HTML/Parser/Rust/src/fragment.rs:SPARE_TAPE": "per-thread allocation pool; a second copy costs memory, never an answer",
     "Libraries/LibWeb/HTML/Parser/Rust/src/fragment.rs:TAG_NAMES": "immutable table of the C++ fly strings of tag names; each copy reads the same strings",
     "Libraries/LibWeb/HTML/Parser/Rust/src/parser/test_host.rs:FAKE_DOM": "the fake DOM of tree builder unit tests, in the cargo test binary that has no C++ side",
@@ -60,19 +67,23 @@ ALLOWED = {
 # is still checked below, for the threads that share it.
 IN_ONE_LIBRARY = {
     "libjs_rust": (
-        {"libweb_bindings_rust"},
-        "a dependency of libweb_bindings_rust alone, whose archive LibWeb's library links; standalone JavaScript "
-        "tools link the crate independently, and no process uses both (Libraries/LibJS/CMakeLists.txt)",
+        {"libtest_rust", "libweb_bindings_rust", "test_js_runtime", "test_wasm", "wasm_utility"},
+        "a dependency of libweb_bindings_rust, whose archive LibWeb's library links, and of the crates of standalone "
+        "programs, each of which links one of its own; no process uses two (Libraries/LibJS/CMakeLists.txt)",
+    ),
+    "libtest_rust": (
+        {"test_js_runtime", "test_wasm"},
+        "a dependency of the crates of the JavaScript test programs, each of which links one of its own",
     ),
     "libweb_rust": (
         {"libweb_bindings_rust"},
         "a dependency of libweb_bindings_rust alone, whose archive LibWeb's library links",
     ),
     "libwasm_engine": (
-        {"libwasm_jit", "libweb_bindings_rust"},
-        "a dev-dependency of libwasm_jit, whose tests run compiled code against it, and a dependency of "
-        "libweb_bindings_rust, whose archive LibWeb's library links; LibWasm's library builds the other copy, with the "
-        "C ABI, for the tools, and no process uses both (Libraries/LibWasm/CMakeLists.txt)",
+        {"libwasm_jit", "libweb_bindings_rust", "test_wasm", "wasm_utility"},
+        "a dev-dependency of libwasm_jit, whose tests run compiled code against it, a dependency of "
+        "libweb_bindings_rust, whose archive LibWeb's library links, and of the crates of standalone programs, each of "
+        "which links one of its own; no process uses two",
     ),
 }
 
@@ -154,6 +165,7 @@ RENDER_STATE_ALLOWED = {
     ),
     f"{RENDER_STATE_CRATE}/src/css/parser/value_parser.rs:INITIAL_VALUES": "per-thread cache of the initial values of longhands, parsed outside any document; every thread parses the same values",
     f"{RENDER_STATE_CRATE}/src/dom/dispatch.rs:HOOKS": "the table of the C++ callbacks of event dispatch, which C++ registers before any event exists and never changes after; only the main thread, which dispatches every event, calls through it",
+    f"{RENDER_STATE_CRATE}/src/html/close_watcher.rs:SCRIPT_OPS": "the table of the operations that the Rust bindings hand over with every internal close watcher they establish, before any close watcher acts as one, and which never changes; only the main thread, which runs every close watcher, calls through it",
     f"{RENDER_STATE_CRATE}/src/html/form_submission.rs:OPS": "the table of the entry list operations of the Rust bindings, which they register before any form exists and never change after; only the main thread, which constructs every entry list, calls through it",
     f"{RENDER_STATE_CRATE}/src/dom/hooks.rs:HOOKS": "the table of the DOM's C++ callbacks, which C++ registers before any node exists and never changes after; only the main thread, which owns the DOM, calls through it",
     f"{RENDER_STATE_CRATE}/src/dom/node_objects.rs:TEXT_TYPE_INFO": "the immutable type info LibGC allocates and dispatches every Text node with",
@@ -167,6 +179,7 @@ RENDER_STATE_ALLOWED = {
     f"{RENDER_STATE_CRATE}/src/dom/element_objects.rs:ELEMENT_TYPE_INFOS": "the type infos LibGC allocates and dispatches the elements whose objects Rust defines with, one for each class, which C++ registers before any node exists and which never change after",
     f"{RENDER_STATE_CRATE}/src/dom/element_objects.rs:ELEMENT_OBJECTS": "the C++ callbacks and vtable pointers of the elements whose objects Rust defines, and their allocators, which C++ registers before any node exists and never changes after; only the main thread, which makes, finalizes and destroys every element, and traces those whose C++ members hold cells, reads them",
     f"{RENDER_STATE_CRATE}/src/dom/node_objects.rs:NODE_OBJECTS": "the C++ callbacks and vtable pointers of the nodes whose objects Rust defines, and their allocators, which C++ registers before any node exists and never changes after; only the main thread, which makes, traces and destroys every node, reads them",
+    f"{RENDER_STATE_CRATE}/src/dom/attributes.rs:PARSED_CLASS_VALUES": "the classes of the class attribute values that elements were given last, which only the main thread, which owns the DOM, reads and writes, as its token proves; the unit tests keep them per thread",
     f"{RENDER_STATE_CRATE}/src/dom/qualified_name.rs:NAMES": "the interned qualified names, which only the main thread, which owns the DOM, makes, reads and frees, as its token proves; the unit tests keep a table per thread",
     f"{RENDER_STATE_CRATE}/src/dom/node_class.rs:CLASS_STEPS": "the steps of each class of nodes, to which C++ adds those of its classes as it registers the DOM hooks, before any node exists, and which never change after; only the main thread, which owns the DOM, reads it",
     f"{RENDER_STATE_CRATE}/src/html/title.rs:TITLE_TEXT_REPLACEMENT": "the title element whose text the text attribute's setter is replacing, which only the main thread, which owns the DOM, reads and writes, as its token proves",

@@ -121,14 +121,13 @@ private:
     Destination m_destination;
 };
 
-inline ByteString describe_transport_control(Web::Fetch::Engine::Command::TransportControl::Operation const& operation, Web::Fetch::Engine::RequestId request_id, Web::Fetch::Engine::TransportEpoch transport_epoch)
+inline ByteString describe_transport_control(Web::Fetch::Engine::Command::TransportControl::Operation const& operation, Web::Fetch::Engine::TransportId transport_id)
 {
     using Web::Fetch::Engine::Command::TransportControl;
     auto description = operation.visit(
         [](TransportControl::StopTransport) { return ByteString { "stop transport"sv }; },
-        [](TransportControl::ReleaseNavigationHold) { return ByteString { "release navigation hold"sv }; },
-        [](TransportControl::ReleaseNavigationHoldUpTo const& release) { return ByteString::formatted("release navigation hold up to {}", release.byte_count); });
-    return ByteString::formatted("{} of request {} of epoch {}", description, request_id.value(), transport_epoch.value());
+        [](TransportControl::ReleaseNavigationHold) { return ByteString { "release navigation hold"sv }; });
+    return ByteString::formatted("{} for transport {}", description, transport_id.value());
 }
 
 // Hands each event of a fetch on to the fetch's event sink, and records the ends of the fetch's bodies and of the fetch,
@@ -250,7 +249,7 @@ private:
             [&](ResolveNetworkInterception const& resolve) { return ByteString::formatted("resolve network interception {}", fetch(resolve.fetch_id)); },
             [&](PreloadResponseResolved const& resolved) { return ByteString::formatted("preload response resolved {}", fetch(resolved.fetch_id)); },
             [&](ServiceWorkerFetchResolved const& resolved) { return ByteString::formatted("service worker fetch resolved {}", fetch(resolved.fetch_id)); },
-            [](TransportControl const& control) { return describe_transport_control(control.operation, control.request_id, control.transport_epoch); },
+            [](TransportControl const& control) { return describe_transport_control(control.operation, control.transport_id); },
             [](NavigationBodyAdopted const&) { return ByteString { "navigation body adopted"sv }; },
             [](AdoptNetworkTransport const&) { return ByteString { "adopt network transport"sv }; });
     }
@@ -375,7 +374,7 @@ struct FetchHarness {
         auto& settings = (from_document ? *from_document : *document).relevant_settings_object();
         request.set_client(settings.address());
         Web::HTML::TemporaryExecutionContext execution_context { settings.realm(), Web::HTML::TemporaryExecutionContext::CallbacksEnabled::Yes };
-        return Web::Fetch::Fetching::fetch(settings.realm(), request, algorithms);
+        return Web::Fetch::Fetching::fetch(settings, request, algorithms);
     }
 
     // Fetches as a navigation does: on a parallel queue, with a transfer lease on each response's body.
@@ -383,7 +382,7 @@ struct FetchHarness {
     {
         Web::HTML::TemporaryExecutionContext execution_context { *realm, Web::HTML::TemporaryExecutionContext::CallbacksEnabled::Yes };
         auto algorithms = Web::Fetch::Infrastructure::FetchAlgorithms::create(move(input));
-        return Web::Fetch::Fetching::fetch(*realm, request, algorithms, Web::Fetch::Fetching::UseParallelQueue::Yes, Web::Fetch::Fetching::CreateResponseBodyTransferLease::Yes);
+        return Web::Fetch::Fetching::fetch(Web::HTML::principal_realm_settings_object(*realm), request, algorithms, Web::Fetch::Fetching::UseParallelQueue::Yes, Web::Fetch::Fetching::CreateResponseBodyTransferLease::Yes);
     }
 
     void with_execution_context(Function<void()> steps) const
@@ -455,6 +454,7 @@ struct RequestServerMessages : RefCounted<RequestServerMessages> {
                 started_ids.append(start.request_id());
                 started_methods.append(start.method());
                 started_headers.append(start.request_headers());
+                started_cache_modes.append(start.cache_mode());
                 messages.append(ByteString::formatted("start {} {} {}", start.request_id(), start.method(), start.url().serialize_path()));
             } else if (message_id == Messages::RequestServer::StopRequest::static_message_id()) {
                 auto const& stop = static_cast<Messages::RequestServer::StopRequest&>(*message);
@@ -483,6 +483,7 @@ struct RequestServerMessages : RefCounted<RequestServerMessages> {
     Vector<u64> started_ids;
     Vector<ByteString> started_methods;
     Vector<Vector<HTTP::Header>> started_headers;
+    Vector<HTTP::CacheMode> started_cache_modes;
 };
 
 // A RequestServer client of the agent's resource loader, whose RequestServer end of the connection the test holds: it
@@ -576,6 +577,13 @@ public:
                 return header.value;
         }
         return {};
+    }
+
+    HTTP::CacheMode request_cache_mode(u64 request_id) const
+    {
+        auto index = m_received->started_ids.find_first_index(request_id);
+        VERIFY(index.has_value());
+        return m_received->started_cache_modes[*index];
     }
 
     // The messages RequestServer has been sent so far.

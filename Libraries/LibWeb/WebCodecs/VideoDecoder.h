@@ -32,7 +32,7 @@ class WEB_API VideoDecoder final : public DOM::EventTarget {
     GC_DECLARE_ALLOCATOR(VideoDecoder);
 
 public:
-    static GC::Ref<VideoDecoder> create_for_constructor(JS::Object& relevant_global_object, VideoDecoderInit const&);
+    static GC::Ref<VideoDecoder> create_for_constructor(HTML::EnvironmentSettingsObject&, VideoDecoderInit const&);
     virtual ~VideoDecoder() override;
 
     CodecState state() const { return m_state; }

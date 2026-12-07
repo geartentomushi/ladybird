@@ -20,6 +20,8 @@ public:
     static GC::Ref<NavigatorUAData> create(JS::Realm&, Fetch::Infrastructure::UserAgentClientHints, bool uses_user_agent_preset);
 
     bool uses_user_agent_preset() const { return m_uses_user_agent_preset; }
+    String const& user_agent() const { return m_user_agent; }
+    void set_user_agent(String user_agent) { m_user_agent = move(user_agent); }
     Vector<Bindings::NavigatorUABrandVersion> brands() const;
     bool mobile() const { return m_hints.mobile; }
     Utf16String platform() const;
@@ -34,6 +36,7 @@ private:
 
     GC::Ref<JS::Realm> m_realm;
     Fetch::Infrastructure::UserAgentClientHints m_hints;
+    String m_user_agent;
     bool m_uses_user_agent_preset;
 };
 

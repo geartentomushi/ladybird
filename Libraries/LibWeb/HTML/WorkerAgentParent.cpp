@@ -16,7 +16,6 @@
 #include <LibWeb/DOM/Document.h>
 #include <LibWeb/DOM/Event.h>
 #include <LibWeb/DOM/EventTarget.h>
-#include <LibWeb/HTML/ErrorEvent.h>
 #include <LibWeb/HTML/EventLoop/EventLoop.h>
 #include <LibWeb/HTML/EventNames.h>
 #include <LibWeb/HTML/MessagePort.h>
@@ -57,26 +56,18 @@ static HashMap<WorkerAgentOwnerToken, GC::Ref<WorkerAgentParent>>& worker_agent_
     return map;
 }
 
-static void report_worker_exception(WindowOrWorkerGlobalScopeMixin& window_or_worker, DOM::Event& error, ErrorInformation error_info)
-{
-    auto& realm = relevant_realm(window_or_worker);
-    auto wrapped_error = Bindings::wrap(Bindings::host_defined_wrapper_world(realm), realm, GC::Ref { error });
-    error_info.error = wrapped_error;
-    report_an_exception(relevant_global_object(window_or_worker), wrapped_error, move(error_info), OmitError::Yes);
-}
-
 GC::Ref<WorkerAgentParent> WorkerAgentParent::create(URL::URL url, WorkerOptions const& options, bool extended_lifetime,
     GC::Ptr<MessagePort> outside_port, GC::Ref<EnvironmentSettingsObject> outside_settings,
-    GC::Ref<DOM::EventTarget> worker_event_target, AgentType agent_type, Optional<ServiceWorkerRegistrationSnapshot> service_worker_registration)
+    GC::Ref<DOM::EventTarget> worker_event_target, AgentType agent_type, Optional<ServiceWorkerRegistrationSnapshot> service_worker_registration, GC::Ptr<ServiceWorker::ServiceWorker> service_worker)
 {
-    auto agent = GC::Heap::the().allocate<WorkerAgentParent>(move(url), options, extended_lifetime, outside_port, outside_settings, worker_event_target, agent_type, move(service_worker_registration));
+    auto agent = GC::Heap::the().allocate<WorkerAgentParent>(move(url), options, extended_lifetime, outside_port, outside_settings, worker_event_target, agent_type, move(service_worker_registration), service_worker);
     agent->start();
     return agent;
 }
 
 WorkerAgentParent::WorkerAgentParent(URL::URL url, WorkerOptions const& options, bool extended_lifetime, GC::Ptr<MessagePort> outside_port,
     GC::Ref<EnvironmentSettingsObject> outside_settings, GC::Ref<DOM::EventTarget> worker_event_target,
-    AgentType agent_type, Optional<ServiceWorkerRegistrationSnapshot> service_worker_registration)
+    AgentType agent_type, Optional<ServiceWorkerRegistrationSnapshot> service_worker_registration, GC::Ptr<ServiceWorker::ServiceWorker> service_worker)
     : m_worker_options(options)
     , m_extended_lifetime(extended_lifetime)
     , m_agent_type(agent_type)
@@ -86,19 +77,20 @@ WorkerAgentParent::WorkerAgentParent(URL::URL url, WorkerOptions const& options,
     , m_outside_port(outside_port)
     , m_outside_settings(outside_settings)
     , m_worker_event_target(worker_event_target)
+    , m_service_worker(service_worker)
 {
+    VERIFY((m_agent_type == AgentType::ServiceWorker) == !!m_service_worker);
 }
 
 void WorkerAgentParent::start()
 {
-    auto& realm = m_outside_settings->realm();
     m_outside_settings->add_owned_worker_agent(*this);
 
-    m_message_port = MessagePort::create(realm);
+    m_message_port = MessagePort::create(*m_outside_settings);
     m_message_port->entangle_with(*m_outside_port);
 
     // NB: A dedicated worker always runs in the process of its owner, and the browser process picks that of a shared one.
-    auto [data_holder, parked_end_token] = MUST(m_message_port->transfer_to_worker(realm,
+    auto [data_holder, parked_end_token] = MUST(m_message_port->transfer_to_worker(*m_outside_settings,
         first_is_one_of(m_agent_type, AgentType::DedicatedWorker, AgentType::ServiceWorker) ? MessagePort::WorkerMayBeInOtherProcess::No : MessagePort::WorkerMayBeInOtherProcess::Yes));
     m_parked_end_token = parked_end_token;
 
@@ -140,7 +132,7 @@ void WorkerAgentParent::start()
     };
 
     worker_agent_parents().set(m_owner_token, *this);
-    auto& page_client = Bindings::principal_host_defined_page(realm).client();
+    auto& page_client = Bindings::principal_host_defined_page(m_outside_settings->realm()).client();
 
     // NB: A service worker runs on a thread of the process that registered it, like a dedicated worker.
     // FIXME: Service workers should be run by the user agent, independently of the client that registered them.
@@ -244,7 +236,7 @@ static GC::Ptr<ServiceWorker::ServiceWorkerContainer> service_worker_container_f
     if (auto* window = window_from_global_object(settings.global_object()))
         return window->navigator()->service_worker();
     if (auto* worker = Bindings::worker_global_scope_from_global_object(settings.global_object()))
-        return worker->navigator()->service_worker();
+        return worker->navigator()->service_worker(settings);
     return nullptr;
 }
 
@@ -263,7 +255,6 @@ Vector<ServiceWorker::ClientSnapshot> WorkerAgentParent::query_service_worker_cl
         double time_origin;
     };
     Vector<Candidate> candidates;
-    auto& source = static_cast<ServiceWorker::ServiceWorker&>(*agent.m_worker_event_target);
     // FIXME: The worker's owner can only see the environments on its own event loop.
     agent.m_outside_settings->responsible_event_loop().for_each_related_environment_settings_object([&](EnvironmentSettingsObject& settings) {
         if (settings.discarded() || !settings.execution_ready || settings.id.is_empty())
@@ -282,7 +273,7 @@ Vector<ServiceWorker::ClientSnapshot> WorkerAgentParent::query_service_worker_cl
         }
         if (type != Bindings::ClientType::All && type != snapshot->type)
             return;
-        if (!include_uncontrolled && settings.active_service_worker() != source.service_worker_record())
+        if (!include_uncontrolled && settings.active_service_worker() != agent.m_service_worker->service_worker_record())
             return;
         auto* window = window_from_global_object(settings.global_object());
         if (window && !window->associated_document().is_fully_active())
@@ -328,7 +319,7 @@ void WorkerAgentParent::claim_service_worker_clients(WorkerAgentOwnerToken owner
     if (!key.has_value())
         return;
     auto registration = ServiceWorker::Registration::get(*key, agent.m_service_worker_registration->scope_url);
-    auto* worker = static_cast<ServiceWorker::ServiceWorker&>(*agent.m_worker_event_target).service_worker_record();
+    auto* worker = agent.m_service_worker->service_worker_record();
     if (!registration.has_value() || !worker || registration->active_worker() != worker)
         return;
 
@@ -355,7 +346,7 @@ void WorkerAgentParent::request_service_worker_skip_waiting(WorkerAgentOwnerToke
     if (parent == worker_agent_parents().end() || parent->value->m_agent_type != AgentType::ServiceWorker)
         return;
     auto& agent = *parent->value;
-    auto* worker = static_cast<ServiceWorker::ServiceWorker&>(*agent.m_worker_event_target).service_worker_record();
+    auto* worker = agent.m_service_worker->service_worker_record();
     if (!worker)
         return;
     worker->skip_waiting = true;
@@ -368,7 +359,7 @@ void WorkerAgentParent::store_service_worker_script_resource(WorkerAgentOwnerTok
     auto parent = worker_agent_parents().find(owner_token);
     if (parent == worker_agent_parents().end() || parent->value->m_agent_type != AgentType::ServiceWorker)
         return;
-    auto* worker = static_cast<ServiceWorker::ServiceWorker&>(*parent->value->m_worker_event_target).service_worker_record();
+    auto* worker = parent->value->m_service_worker->service_worker_record();
     if (worker && worker->registration_snapshot.has_value())
         worker->registration_snapshot->script_resources.append(move(resource));
 }
@@ -380,7 +371,7 @@ Vector<NonnullRefPtr<ServiceWorker::Registration>> WorkerAgentParent::live_servi
         auto const& agent = *entry.value;
         if (agent.m_agent_type != AgentType::ServiceWorker || !agent.m_url.origin().is_same_origin(origin))
             continue;
-        auto* worker = static_cast<ServiceWorker::ServiceWorker&>(*agent.m_worker_event_target).service_worker_record();
+        auto* worker = agent.m_service_worker->service_worker_record();
         if (auto registration = worker ? worker->registration.strong_ref() : nullptr)
             registrations.append(registration.release_nonnull());
     }
@@ -391,14 +382,14 @@ bool WorkerAgentParent::keeps_service_worker_alive_after_owner_discard() const
 {
     if (m_agent_type != AgentType::ServiceWorker)
         return false;
-    auto* worker = static_cast<ServiceWorker::ServiceWorker&>(*m_worker_event_target).service_worker_record();
+    auto* worker = m_service_worker->service_worker_record();
     auto registration = worker ? worker->registration.strong_ref() : nullptr;
     return registration && (worker->pending_message_events > 0 || registration->waiting_worker() == worker || (registration->active_worker() == worker && (worker->has_pending_events() || registration->has_clients(m_outside_settings->responsible_event_loop()))));
 }
 
 void WorkerAgentParent::service_worker_message_queued()
 {
-    auto* worker = static_cast<ServiceWorker::ServiceWorker&>(*m_worker_event_target).service_worker_record();
+    auto* worker = m_service_worker->service_worker_record();
     VERIFY(worker);
     if (++worker->pending_message_events == 1)
         m_registration_with_pending_messages = worker->registration.strong_ref();
@@ -410,7 +401,7 @@ void WorkerAgentParent::service_worker_message_finished(WorkerAgentOwnerToken ow
     if (parent == worker_agent_parents().end())
         return;
     auto& agent = *parent->value;
-    auto* worker = static_cast<ServiceWorker::ServiceWorker&>(*agent.m_worker_event_target).service_worker_record();
+    auto* worker = agent.m_service_worker->service_worker_record();
     if (!worker || --worker->pending_message_events > 0)
         return;
     if (auto registration = move(agent.m_registration_with_pending_messages))
@@ -429,8 +420,7 @@ void WorkerAgentParent::post_message_to_service_worker_client(WorkerAgentOwnerTo
         return;
     auto& agent = *parent->value;
     auto origin = agent.m_url.origin();
-    auto& source = static_cast<ServiceWorker::ServiceWorker&>(*agent.m_worker_event_target);
-    auto* worker = source.service_worker_record();
+    auto* worker = agent.m_service_worker->service_worker_record();
     auto settings = GC::make_root(agent.m_outside_settings->responsible_event_loop().environment_settings_object_with_id(id));
     if (!worker || !settings || settings->discarded() || !settings->execution_ready || !settings->origin().is_same_origin(origin))
         return;
@@ -452,7 +442,7 @@ void WorkerAgentParent::did_finish_service_worker_fetch_event(WorkerAgentOwnerTo
         return;
     auto on_response = parent->value->m_pending_service_worker_fetch_events.take(request_id);
     if (on_response.has_value())
-        on_response.value()->function()(move(response));
+        on_response->on_response->function()(move(response));
 }
 
 // https://w3c.github.io/ServiceWorker/#handle-fetch
@@ -513,21 +503,21 @@ void WorkerAgentParent::handle_fetch_of_dedicated_worker(WorkerAgentOwnerToken o
 void WorkerAgentParent::dispatch_service_worker_fetch_event(NonnullRefPtr<Fetch::Infrastructure::Request> request, String client_id, String resulting_client_id, NonnullRefPtr<ServiceWorker::FetchEventAbortSignal> abort_signal, GC::Ref<GC::Function<void(RefPtr<Fetch::Infrastructure::Response>)>> on_response)
 {
     VERIFY(m_agent_type == AgentType::ServiceWorker);
+    auto is_navigation = request->is_navigation_request();
     if (!m_dedicated_worker_thread_link) {
-        on_response->function()(nullptr);
+        on_response->function()(is_navigation ? RefPtr<Fetch::Infrastructure::Response> { Fetch::Infrastructure::Response::network_error("The service worker is not running"_string) } : nullptr);
         return;
     }
     auto request_id = m_next_service_worker_fetch_event_id++;
-    m_pending_service_worker_fetch_events.set(request_id, on_response);
+    m_pending_service_worker_fetch_events.set(request_id, { on_response, is_navigation });
     m_dedicated_worker_thread_link->dispatch_service_worker_fetch_event(move(request), move(client_id), move(resulting_client_id), move(abort_signal), request_id);
 }
 
-// NB: Fetches the service worker can no longer answer go on to the network.
 void WorkerAgentParent::fall_back_pending_service_worker_fetch_events()
 {
     auto pending_events = move(m_pending_service_worker_fetch_events);
     for (auto& entry : pending_events)
-        entry.value->function()(nullptr);
+        entry.value.on_response->function()(entry.value.is_navigation ? RefPtr<Fetch::Infrastructure::Response> { Fetch::Infrastructure::Response::network_error("The service worker stopped during navigation"_string) } : nullptr);
 }
 
 void WorkerAgentParent::terminate()
@@ -550,7 +540,7 @@ void WorkerAgentParent::terminate_for_site_data_clear()
 {
     auto pending_events = move(m_pending_service_worker_fetch_events);
     for (auto& entry : pending_events)
-        entry.value->function()(Fetch::Infrastructure::Response::network_error("Service worker was unregistered by Clear-Site-Data"_string));
+        entry.value.on_response->function()(Fetch::Infrastructure::Response::network_error("Service worker was unregistered by Clear-Site-Data"_string));
     terminate();
 }
 
@@ -565,7 +555,7 @@ void WorkerAgentParent::forget_agent()
     fall_back_pending_service_worker_fetch_events();
     m_pending_dedicated_worker_fetches.clear();
     if (m_agent_type == AgentType::ServiceWorker) {
-        if (auto* worker = static_cast<ServiceWorker::ServiceWorker&>(*m_worker_event_target).service_worker_record())
+        if (auto* worker = m_service_worker->service_worker_record())
             worker->pending_message_events = 0;
         if (auto registration = move(m_registration_with_pending_messages))
             ServiceWorker::client_stopped_using_registration(m_outside_settings->responsible_event_loop(), *registration);
@@ -576,13 +566,13 @@ void WorkerAgentParent::dispatch_error_event()
 {
     // See: https://html.spec.whatwg.org/multipage/workers.html#worker-processing-model, onComplete handler for fetching script.
     // 1. Queue a global task on the DOM manipulation task source given worker's relevant global object to fire an event named error at worker.
-    auto outside_global_object = GC::Ref { m_outside_settings->global_object() };
+    auto outside_settings = GC::Ref { *m_outside_settings };
     auto event_target = GC::Ref { *m_worker_event_target };
-    queue_global_task(Task::Source::DOMManipulation, *outside_global_object,
-        GC::create_function(GC::Heap::the(), GC::captures(event_target, outside_global_object), [](auto& event_target, auto& outside_global_object) {
+    queue_global_task(Task::Source::DOMManipulation, *outside_settings,
+        GC::create_function(GC::Heap::the(), GC::captures(event_target, outside_settings), [](auto& event_target, auto& outside_settings) {
             event_target->dispatch_event(DOM::Event::create(
                 EventNames::error,
-                HighResolutionTime::current_high_resolution_time(*outside_global_object)));
+                HighResolutionTime::current_high_resolution_time(*outside_settings)));
         }));
 }
 
@@ -590,27 +580,11 @@ void WorkerAgentParent::dispatch_worker_exception(Utf16String message, Utf16Stri
 {
     // https://html.spec.whatwg.org/multipage/webappapis.html#report-an-exception
     // 7.2: If global implements DedicatedWorkerGlobalScope, queue a global task on the DOM manipulation task source with the global's associated Worker's relevant global object to run these steps:
-    queue_global_task(Task::Source::DOMManipulation, m_outside_settings->global_object(), GC::create_function(GC::Heap::the(), GC::captures(*this, move(message), move(filename), lineno, colno), [](WorkerAgentParent& self, Utf16String& message, Utf16String& filename, u32 lineno, u32 colno) {
-        auto& realm = self.m_outside_settings->realm();
-
+    queue_global_task(Task::Source::DOMManipulation, *m_outside_settings, GC::create_function(GC::Heap::the(), GC::captures(*this, move(message), move(filename), lineno, colno), [](WorkerAgentParent& self, Utf16String& message, Utf16String& filename, u32 lineno, u32 colno) {
         // 2. Set notHandled to the result of firing an event named error at workerObject, using ErrorEvent, with the
         //    cancelable attribute initialized to true, and additional attributes initialized according to errorInfo.
-        ErrorInformation error_info {
-            .message = message,
-            .filename = filename,
-            .error = JS::js_null(),
-            .lineno = lineno,
-            .colno = colno,
-        };
-        auto error = create_error_event(realm, EventNames::error, { .cancelable = true }, error_info);
-        bool not_handled = self.m_worker_event_target->dispatch_event(error);
-
         // 3. If notHandled is true, then report exception for workerObject's relevant global object with omitError set to true.
-        if (not_handled) {
-            auto* window_or_worker = window_or_worker_global_scope_from_global_object(self.m_outside_settings->global_object());
-            VERIFY(window_or_worker);
-            report_worker_exception(*window_or_worker, error, move(error_info));
-        }
+        web_html_fire_worker_error_event(self.m_outside_settings.ptr(), self.m_worker_event_target.ptr(), message.raw_identity(), filename.raw_identity(), lineno, colno);
     }));
 }
 
@@ -650,10 +624,11 @@ void WorkerAgentParent::visit_edges(Cell::Visitor& visitor)
     visitor.visit(m_outside_port);
     visitor.visit(m_outside_settings);
     visitor.visit(m_worker_event_target);
+    visitor.visit(m_service_worker);
     for (auto& entry : m_pending_service_worker_lifecycle_steps)
         visitor.visit(entry.value);
     for (auto& entry : m_pending_service_worker_fetch_events)
-        visitor.visit(entry.value);
+        visitor.visit(entry.value.on_response);
 }
 
 void WorkerAgentParent::rtc_transform_init(u64 transform_id, SerializedTransferRecord options_record)

@@ -15,6 +15,7 @@ use crate::css::computed_value_views::ComputedValuesView;
 use crate::css::css_string::CssString;
 use crate::css::style::RetainedState;
 use crate::css::style::tree::StyleNodeID;
+use crate::painting::style_queries;
 use std::sync::Arc;
 
 // "UAs may have implementation-specific limits on the maximum or minimum value of a counter.
@@ -96,15 +97,26 @@ pub(crate) struct Counter {
     originating_element: CounterOwner, // "creator"
     reversed: bool,
     value: Option<CounterValue>,
+    /// Whether style containment made its creator instantiate it, see style_containment_scopes_out(). The siblings
+    /// after the creator inherit such a counter even where their parent's set has a counter of the same name, which
+    /// is out of their reach.
+    scoped: bool,
 }
 
 impl Counter {
-    pub(crate) fn new(name: CssString, originating_element: CounterOwner, reversed: bool, value: CounterValue) -> Self {
+    pub(crate) fn new(
+        name: CssString,
+        originating_element: CounterOwner,
+        reversed: bool,
+        value: CounterValue,
+        scoped: bool,
+    ) -> Self {
         Self {
             name,
             originating_element,
             reversed,
             value: Some(value),
+            scoped,
         }
     }
 
@@ -123,6 +135,21 @@ impl Counter {
     pub(crate) fn value(&self) -> CounterValue {
         self.value.unwrap_or(0)
     }
+
+    pub(crate) fn scoped(&self) -> bool {
+        self.scoped
+    }
+}
+
+/// Whether the siblings after `creator` do not inherit the counter named `name` it created, as their parent's set has a
+/// counter of that name, and style containment did not scope it, see Counter::scoped.
+pub(crate) fn sibling_counter_is_shadowed<'a>(
+    mut parent_counters: impl Iterator<Item = (&'a CssString, CounterOwner)>,
+    name: &CssString,
+    creator: CounterOwner,
+    scoped: bool,
+) -> bool {
+    parent_counters.any(|(parent_name, parent_creator)| parent_name == name && (!scoped || parent_creator == creator))
 }
 
 // https://drafts.csswg.org/css-lists-3/#css-counters-set
@@ -317,6 +344,7 @@ impl CountersSets {
             originating_element: owner,
             reversed: false,
             value: Some(0),
+            scoped: false,
         });
         // NB: The owners after it in a walk inherit the counter from its set as the walk holds it.
         if let Some(walk) = &mut self.tree_order_walk
@@ -372,25 +400,6 @@ fn parent_element(engine: &RetainedState, owner: CounterOwner) -> Option<StyleNo
     engine
         .inheritance_parent(owner.element)
         .filter(|&parent| !engine.is_relation_only(parent))
-}
-
-pub(crate) fn establishes_counter_scope(style: ComputedValuesView<'_>) -> bool {
-    !style.display().is_contents() && crate::painting::style_queries::has_style_containment(style)
-}
-
-// https://drafts.csswg.org/css-contain-2/#containment-style
-// The scoping element itself is outside the scope. Read-only counter uses can still see outer counters.
-pub(crate) fn counter_mutation_scope(engine: &RetainedState, mut owner: CounterOwner) -> Option<StyleNodeID> {
-    while let Some(parent) = parent_element(engine, owner) {
-        if engine
-            .published_style_view(parent, None)
-            .is_some_and(establishes_counter_scope)
-        {
-            return Some(parent);
-        }
-        owner = CounterOwner::element(parent);
-    }
-    None
 }
 
 /// The owners among the children of `parent` in tree order before the flat tree child `child`, or before its
@@ -552,20 +561,55 @@ fn preceding_owner_in_tree_order(
     Some(current)
 }
 
-fn last_counter_to_mutate<'a>(
+pub(crate) fn establishes_counter_scope(style: ComputedValuesView<'_>) -> bool {
+    !style.display().is_contents() && style_queries::has_style_containment(style)
+}
+
+/// The nearest element above `owner` with style containment, which `owner` is in the sub-tree of.
+pub(crate) fn nearest_style_containment_boundary(engine: &RetainedState, owner: CounterOwner) -> Option<StyleNodeID> {
+    let mut current = parent_element(engine, owner);
+    while let Some(element) = current {
+        if engine
+            .published_style_view(element, None)
+            .is_some_and(establishes_counter_scope)
+        {
+            return Some(element);
+        }
+        current = parent_element(engine, CounterOwner::element(element));
+    }
+    None
+}
+
+/// Whether `owner` is in the sub-tree of `element`, and is not `element` itself.
+pub(crate) fn is_in_sub_tree_of(engine: &RetainedState, owner: CounterOwner, element: StyleNodeID) -> bool {
+    let mut current = parent_element(engine, owner);
+    while let Some(ancestor) = current {
+        if ancestor == element {
+            return true;
+        }
+        current = parent_element(engine, CounterOwner::element(ancestor));
+    }
+    false
+}
+
+/// Whether `element` increments or sets a new counter rather than the innermost counter named like it, created by
+/// `creator`: as style containment scopes counter-increment and counter-set to the sub-tree of the element with it, a
+/// counter created outside of the sub-tree of the nearest such element above `element` is out of reach. `boundary`
+/// caches that element.
+/// https://drafts.csswg.org/css-contain-2/#containment-style
+pub(crate) fn style_containment_scopes_out(
     engine: &RetainedState,
-    counters: &'a mut [Counter],
-    name: &CssString,
-    owner: CounterOwner,
-) -> Option<&'a mut Counter> {
-    counters
-        .iter_mut()
-        .rev()
-        .find(|counter| counter.name == *name)
-        .filter(|counter| {
-            counter.originating_element == owner
-                || counter_mutation_scope(engine, counter.originating_element) == counter_mutation_scope(engine, owner)
-        })
+    element: CounterOwner,
+    creator: CounterOwner,
+    boundary: &mut Option<Option<StyleNodeID>>,
+) -> bool {
+    boundary
+        .get_or_insert_with(|| nearest_style_containment_boundary(engine, element))
+        .is_some_and(|boundary| !is_in_sub_tree_of(engine, creator, boundary))
+}
+
+fn last_counter_with_name<'a>(counters: &'a mut [Counter], name: &CssString) -> Option<&'a mut Counter> {
+    counters.iter_mut().rev().find(|counter| counter.name == *name)
 }
 
 // https://drafts.csswg.org/css-lists-3/#instantiate-counter
@@ -605,6 +649,7 @@ fn instantiate_a_counter<'a>(
         originating_element: element,
         reversed,
         value,
+        scoped: false,
     });
     counters.last_mut().expect("the counter just appended")
 }
@@ -617,7 +662,7 @@ fn set_a_counter(
     element: CounterOwner,
     value: CounterValue,
 ) {
-    if let Some(existing_counter) = last_counter_to_mutate(engine, counters, name, element) {
+    if let Some(existing_counter) = last_counter_with_name(counters, name) {
         existing_counter.value = Some(value);
         return;
     }
@@ -637,7 +682,7 @@ fn increment_a_counter(
     element: CounterOwner,
     amount: CounterValue,
 ) {
-    if let Some(existing_counter) = last_counter_to_mutate(engine, counters, name, element) {
+    if let Some(existing_counter) = last_counter_with_name(counters, name) {
         let value = existing_counter.value.expect("an incremented counter has a value");
         existing_counter.value = Some(value.saturating_add(amount));
         return;
@@ -729,9 +774,12 @@ fn walk_reversed_counter_sibling_run(
         if apply_reversed_counter_contribution(state, style) == ReversedScopeWalkDecision::Stop {
             return ReversedScopeWalkDecision::Stop;
         }
-        if !establishes_counter_scope(style)
-            && walk_reversed_counter_sibling_run(engine, state, engine.first_element_child(current))
-                == ReversedScopeWalkDecision::Stop
+        // NB: Style containment scopes the increments and sets of the descendants of an element to new counters.
+        if establishes_counter_scope(style) {
+            continue;
+        }
+        if walk_reversed_counter_sibling_run(engine, state, engine.first_element_child(current))
+            == ReversedScopeWalkDecision::Stop
         {
             return ReversedScopeWalkDecision::Stop;
         }
@@ -768,6 +816,8 @@ pub(crate) fn reversed_counter_start_value(
     //        contribution is taken into account.
     if decision == ReversedScopeWalkDecision::Continue && originating_element.generated_for == 0 {
         let element = originating_element.element;
+        // NB: Style containment scopes the increments and sets of the descendants of an element to new counters, even
+        //     where the element itself created the counter.
         if !establishes_counter_scope(style) {
             decision = walk_reversed_counter_sibling_run(engine, &mut state, engine.first_element_child(element));
         }
@@ -812,11 +862,7 @@ fn inherited_sets_in_tree<'a>(
 // NB: The tree is the flat element tree, pseudo-elements included, as in the rest of the algorithm. An element or
 //     pseudo-element that generates no box, and is not a `display: contents` element, is passed over. The caller
 //     returns for the root of its document tree (step 1), and finds the sets steps 2 to 4 read.
-fn inherit_counters(
-    engine: &RetainedState,
-    owner: CounterOwner,
-    inherited: InheritedSets<impl FnOnce() -> Option<CountersSet>>,
-) -> Option<CountersSet> {
+fn inherit_counters(inherited: InheritedSets<impl FnOnce() -> Option<CountersSet>>) -> Option<CountersSet> {
     // 1. If element is the root of its document tree, the element has an initially-empty CSS counters set.
     //    Return.
 
@@ -828,15 +874,14 @@ fn inherit_counters(
     //    or an empty CSS counters set otherwise.
     //    For each counter of sibling counters, if element counters does not already contain a counter with
     //    the same name, append a copy of counter to element counters.
+    // NB: A counter style containment scoped is inherited anyway, see Counter::scoped.
     if let Some(sibling_counters) = inherited.sibling {
         let element_counters = element_counters.get_or_insert_with(Default::default);
         for counter in sibling_counters.iter() {
-            if !element_counters.iter().any(|existing| {
-                existing.name == counter.name
-                    && (existing.originating_element == counter.originating_element
-                        || counter_mutation_scope(engine, existing.originating_element)
-                            == counter_mutation_scope(engine, owner))
-            }) {
+            let existing = element_counters
+                .iter()
+                .map(|existing| (&existing.name, existing.originating_element));
+            if !sibling_counter_is_shadowed(existing, &counter.name, counter.originating_element, counter.scoped) {
                 Arc::make_mut(element_counters).push(counter.clone());
             }
         }
@@ -897,11 +942,11 @@ fn inherit_counters_of(
         };
         walk.truncate(position + 1);
         let parent_set = inherited.parent.clone();
-        return (inherit_counters(engine, element, inherited), parent_set);
+        return (inherit_counters(inherited), parent_set);
     }
     let inherited = inherited_sets_in_tree(arena, engine, sets, element, parent);
     let parent_set = inherited.parent.clone();
-    let counters = inherit_counters(engine, element, inherited);
+    let counters = inherit_counters(inherited);
     if let Some(walk) = &mut sets.tree_order_walk {
         walk.clear();
         walk.push((parent_owner, parent_set.clone()));
@@ -925,7 +970,7 @@ pub(crate) fn retained_inherited_counters(
     let inherited = inherited_sets_in_tree(arena, engine, sets, owner, parent);
     let parent_set = inherited.parent.clone();
     let parent_count = parent_set.as_ref().map_or(0, |set| set.len());
-    let counters = inherit_counters(engine, owner, inherited).map_or_else(Vec::new, |set| (*set).clone());
+    let counters = inherit_counters(inherited).map_or_else(Vec::new, |set| (*set).clone());
     (counters, parent_count, parent_set)
 }
 
@@ -998,11 +1043,32 @@ fn resolve_counters_into(arena: &LayoutNodeArena, sets: &mut CountersSets, eleme
                 );
             }
 
+            // https://drafts.csswg.org/css-contain-2/#containment-style
+            // Giving an element style containment has the following effects:
+            // 1. The 'counter-increment' and 'counter-set' properties must be scoped to the element’s sub-tree and create a
+            //    new counter.
+            let mut containment_boundary = None;
+            let mut scope_to_style_containment = |counters: &mut Vec<Counter>, name: &CssString| {
+                let Some(innermost_counter) = counters.iter().rev().find(|counter| counter.name == *name) else {
+                    return;
+                };
+                if style_containment_scopes_out(
+                    engine,
+                    element,
+                    innermost_counter.originating_element,
+                    &mut containment_boundary,
+                ) {
+                    instantiate_a_counter(engine, counters, name.clone(), element, false, Some(0)).scoped = true;
+                }
+            };
+
             // 3. Counter values are incremented (counter-increment).
             for counter in style.counter_increment() {
+                let counters = Arc::make_mut(counters.get_or_insert_with(Default::default));
+                scope_to_style_containment(counters, counter.name());
                 increment_a_counter(
                     engine,
-                    Arc::make_mut(counters.get_or_insert_with(Default::default)),
+                    counters,
                     counter.name(),
                     element,
                     counter.integer().expect("an increment has a value"),
@@ -1012,7 +1078,11 @@ fn resolve_counters_into(arena: &LayoutNodeArena, sets: &mut CountersSets, eleme
             if style_has_implicit_list_item_increment(style) {
                 let list_item_counter_name = sets.list_item_counter_name();
                 let counters = Arc::make_mut(counters.get_or_insert_with(Default::default));
-                let reversed = last_counter_to_mutate(engine, counters, &list_item_counter_name, element)
+                scope_to_style_containment(counters, &list_item_counter_name);
+                let reversed = counters
+                    .iter()
+                    .rev()
+                    .find(|counter| counter.name == list_item_counter_name)
                     .is_some_and(|counter| counter.reversed);
                 increment_a_counter(
                     engine,
@@ -1025,9 +1095,11 @@ fn resolve_counters_into(arena: &LayoutNodeArena, sets: &mut CountersSets, eleme
 
             // 4. Counter values are explicitly set (counter-set).
             for counter in style.counter_set() {
+                let counters = Arc::make_mut(counters.get_or_insert_with(Default::default));
+                scope_to_style_containment(counters, counter.name());
                 set_a_counter(
                     engine,
-                    Arc::make_mut(counters.get_or_insert_with(Default::default)),
+                    counters,
                     counter.name(),
                     element,
                     counter.integer().expect("a counter-set has a value"),

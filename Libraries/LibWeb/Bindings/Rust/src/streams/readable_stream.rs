@@ -26,7 +26,6 @@ use crate::bindings::structured_data::{TransferDataReader, TransferDataWriter, T
 use crate::bindings::{CallContext, Exception, MustNotThrow, WebIdlResult};
 use crate::dom::abort_signal::AnyAbortSignal;
 use crate::streams::algorithms::{CancelAlgorithm, PullAlgorithm, SizeAlgorithm, StartAlgorithm};
-use crate::streams::cpp::{CppPromiseAlgorithm, CppPromiseAlgorithmWithArgument};
 use crate::streams::cross_realm_transform::{
     create_entangled_ports, deserialize_message_port, serialize_message_port, set_up_cross_realm_transform_readable,
     set_up_cross_realm_transform_writable,
@@ -623,8 +622,8 @@ impl ReadableStream {
     pub(crate) fn set_up_with_byte_reading_support(
         stream: Ref<Self>,
         cx: &CallContext,
-        pull_algorithm: Option<CppPromiseAlgorithm>,
-        cancel_algorithm: Option<CppPromiseAlgorithmWithArgument>,
+        pull_algorithm_wrapper: PullAlgorithm,
+        cancel_algorithm_wrapper: CancelAlgorithm,
         high_water_mark: f64,
     ) {
         stream.set_realm(cx.realm());
@@ -633,10 +632,9 @@ impl ReadableStream {
         let start_algorithm = StartAlgorithm::ReturnsUndefined;
 
         // 2. Let pullAlgorithmWrapper be an algorithm that runs these steps:
-        let pull_algorithm_wrapper = PullAlgorithm::WithByteReadingSupport(pull_algorithm);
-
         // 3. Let cancelAlgorithmWrapper be an algorithm that runs these steps:
-        let cancel_algorithm_wrapper = CancelAlgorithm::Wrapper(cancel_algorithm);
+        // NB: The caller gives pullAlgorithmWrapper and cancelAlgorithmWrapper, which for the algorithms of C++ are
+        //     PullAlgorithm::WithByteReadingSupport and CancelAlgorithm::ReturnsResolvedUndefined.
 
         // 4. Perform ! InitializeReadableStream(stream).
         // 5. Let controller be a new ReadableByteStreamController.

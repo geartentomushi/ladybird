@@ -24,9 +24,9 @@ size_t WebCodecsVideoDecoder::live_count()
     return s_live_count.load();
 }
 
-NonnullRefPtr<WebCodecsVideoDecoder> WebCodecsVideoDecoder::create(Media::ParsedCodec codec, ByteBuffer description, Media::DecoderLatency latency, Callbacks callbacks)
+NonnullRefPtr<WebCodecsVideoDecoder> WebCodecsVideoDecoder::create(Media::ParsedCodec codec, ByteBuffer description, Callbacks callbacks)
 {
-    auto decoder = adopt_ref(*new WebCodecsVideoDecoder(Core::EventLoop::current(), codec, move(description), latency, move(callbacks)));
+    auto decoder = adopt_ref(*new WebCodecsVideoDecoder(Core::EventLoop::current(), codec, move(description), move(callbacks)));
     // NB: The detached thread keeps itself, and so this decoder, alive until it exits.
     s_live_count++;
     auto thread = Threading::Thread::construct("WebCodecsDecode"sv, [decoder] { return decoder->run(); });
@@ -35,11 +35,10 @@ NonnullRefPtr<WebCodecsVideoDecoder> WebCodecsVideoDecoder::create(Media::Parsed
     return decoder;
 }
 
-WebCodecsVideoDecoder::WebCodecsVideoDecoder(Core::EventLoop& main_thread_event_loop, Media::ParsedCodec codec, ByteBuffer description, Media::DecoderLatency latency, Callbacks callbacks)
+WebCodecsVideoDecoder::WebCodecsVideoDecoder(Core::EventLoop& main_thread_event_loop, Media::ParsedCodec codec, ByteBuffer description, Callbacks callbacks)
     : m_main_thread_event_loop(main_thread_event_loop)
     , m_codec(codec)
     , m_description(move(description))
-    , m_latency(latency)
     , m_callbacks(move(callbacks))
 {
 }
@@ -146,10 +145,8 @@ intptr_t WebCodecsVideoDecoder::run()
 Media::DecoderErrorOr<void> WebCodecsVideoDecoder::create_decoder()
 {
     // Each frame is read back into memory to be shared with the page.
-    auto selection = Media::select_video_decoder(m_codec, {}, false, true);
-    if (!selection.has_value())
-        return Media::DecoderError::with_description(Media::DecoderErrorCategory::NotImplemented, "Could not find a decoder for the codec"sv);
-    m_decoder = TRY(Media::create_video_decoder(selection, m_codec.codec_id(), m_description.bytes(), m_latency));
+    auto created = TRY(Media::create_video_decoder(m_codec, m_description.bytes(), {}, {}, true));
+    m_decoder = move(created.decoder);
     m_decoder->set_storage_freed_callback([self = NonnullRefPtr(*this)] {
         MutexLocker locker { self->m_mutex };
         self->m_storage_freed = true;

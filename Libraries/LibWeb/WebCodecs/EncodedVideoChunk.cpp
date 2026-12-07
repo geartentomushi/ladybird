@@ -7,6 +7,8 @@
 #include <AK/HashTable.h>
 #include <LibGC/Heap.h>
 #include <LibJS/Runtime/ArrayBuffer.h>
+#include <LibJS/Runtime/DataView.h>
+#include <LibJS/Runtime/TypedArray.h>
 #include <LibJS/Runtime/VM.h>
 #include <LibWeb/WebCodecs/EncodedVideoChunk.h>
 #include <LibWeb/WebIDL/AbstractOperations.h>
@@ -52,8 +54,7 @@ WebIDL::ExceptionOr<GC::Ref<EncodedVideoChunk>> EncodedVideoChunk::construct_imp
     //    6. Otherwise:
     //       1. Assign a copy of init.data to [[internal data]].
     // NB: The data is always copied.
-    WebIDL::BufferSource data { init.data };
-    auto internal_data_or_error = WebIDL::get_buffer_source_copy(data);
+    auto internal_data_or_error = init.data.visit([](auto const& buffer) { return WebIDL::get_buffer_source_copy(buffer.ptr()); });
     if (internal_data_or_error.is_error())
         return WebIDL::SimpleException { WebIDL::SimpleExceptionType::RangeError, "Unable to allocate the chunk data"_utf16 };
     auto chunk = GC::Heap::the().allocate<EncodedVideoChunk>(init.type, init.timestamp, init.duration, internal_data_or_error.release_value());
@@ -61,7 +62,7 @@ WebIDL::ExceptionOr<GC::Ref<EncodedVideoChunk>> EncodedVideoChunk::construct_imp
     // 4. For each transferable in init.transfer:
     for (auto const& transferable : init.transfer) {
         // 1. Perform DetachArrayBuffer on transferable
-        TRY(JS::detach_array_buffer(transferable->vm(), *transferable));
+        MUST(JS::detach_array_buffer(transferable->vm(), *transferable));
     }
 
     // 5. Return chunk.
@@ -80,11 +81,29 @@ EncodedVideoChunk::EncodedVideoChunk(EncodedVideoChunkType type, i64 timestamp, 
 EncodedVideoChunk::~EncodedVideoChunk() = default;
 
 // https://w3c.github.io/webcodecs/#dom-encodedvideochunk-copyto
-WebIDL::ExceptionOr<void> EncodedVideoChunk::copy_to(WebIDL::BufferSourceVariant const& destination)
+WebIDL::ExceptionOr<void> EncodedVideoChunk::copy_to(GC::Ref<JS::Object> destination)
 {
-    WebIDL::BufferSource destination_buffer { destination };
-    auto array_buffer = destination_buffer.viewed_array_buffer();
-    auto destination_byte_length = array_buffer && !array_buffer->is_detached() && !destination_buffer.is_out_of_bounds() ? destination_buffer.byte_length() : 0;
+    JS::ArrayBuffer* array_buffer = nullptr;
+    size_t offset = 0;
+    size_t destination_byte_length = 0;
+    if (auto* buffer = as_if<JS::ArrayBuffer>(*destination); buffer && !buffer->is_detached()) {
+        array_buffer = buffer;
+        destination_byte_length = buffer->byte_length();
+    } else if (auto* view = as_if<JS::DataView>(*destination)) {
+        auto witness = JS::make_data_view_with_buffer_witness_record(*view, JS::ArrayBuffer::Order::SeqCst);
+        if (!JS::is_view_out_of_bounds(witness)) {
+            array_buffer = view->viewed_array_buffer();
+            offset = view->byte_offset();
+            destination_byte_length = JS::get_view_byte_length(witness);
+        }
+    } else if (auto* typed_array = as_if<JS::TypedArrayBase>(*destination)) {
+        auto witness = JS::make_typed_array_with_buffer_witness_record(*typed_array, JS::ArrayBuffer::Order::SeqCst);
+        if (!JS::is_typed_array_out_of_bounds(witness)) {
+            array_buffer = typed_array->viewed_array_buffer();
+            offset = typed_array->byte_offset();
+            destination_byte_length = JS::typed_array_byte_length(witness);
+        }
+    }
 
     // 1. If [[byte length]] is greater than the [[byte length]] of destination, throw a TypeError.
     if (m_byte_length > destination_byte_length)
@@ -92,7 +111,7 @@ WebIDL::ExceptionOr<void> EncodedVideoChunk::copy_to(WebIDL::BufferSourceVariant
 
     // 2. Copy the [[internal data]] into destination.
     if (m_byte_length > 0)
-        array_buffer->overwrite(destination_buffer.byte_offset(), m_internal_data.data(), m_byte_length);
+        array_buffer->overwrite(offset, m_internal_data.data(), m_byte_length);
     return {};
 }
 

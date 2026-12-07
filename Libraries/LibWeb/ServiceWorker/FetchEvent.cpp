@@ -11,11 +11,11 @@
 #include <LibGC/Heap.h>
 #include <LibGC/Root.h>
 #include <LibJS/Runtime/Realm.h>
-#include <LibJS/Runtime/TypedArray.h>
 #include <LibWeb/Bindings/Wrappable.h>
 #include <LibWeb/Fetch/Infrastructure/HTTP/Bodies.h>
 #include <LibWeb/Fetch/Request.h>
 #include <LibWeb/Fetch/Response.h>
+#include <LibWeb/HTML/Scripting/Environments.h>
 #include <LibWeb/HTML/Scripting/TemporaryExecutionContext.h>
 #include <LibWeb/HighResolutionTime/TimeOrigin.h>
 #include <LibWeb/ServiceWorker/FetchEvent.h>
@@ -87,8 +87,8 @@ public:
     void cancel()
     {
         m_stopped = true;
-        HTML::TemporaryExecutionContext context { m_reader->closed_promise_realm(), HTML::TemporaryExecutionContext::CallbacksEnabled::Yes };
-        WebIDL::mark_promise_as_handled(m_reader->cancel(JS::js_undefined()));
+        HTML::TemporaryExecutionContext context { m_reader->closed_promise_settings_object().realm(), HTML::TemporaryExecutionContext::CallbacksEnabled::Yes };
+        WebIDL::mark_promise_as_handled(m_reader->cancel());
         finish();
     }
 
@@ -149,16 +149,15 @@ private:
 
         if (m_credit == 0)
             return;
-        HTML::TemporaryExecutionContext context { m_reader->closed_promise_realm(), HTML::TemporaryExecutionContext::CallbacksEnabled::Yes };
+        HTML::TemporaryExecutionContext context { m_reader->closed_promise_settings_object().realm(), HTML::TemporaryExecutionContext::CallbacksEnabled::Yes };
         m_reading = true;
         m_reader->read_a_chunk(*this);
     }
 
-    virtual void on_chunk(JS::Value chunk) override
+    virtual void on_chunk(Optional<ByteBuffer> bytes) override
     {
         m_reading = false;
-        auto array = chunk.as_if<JS::Uint8Array>();
-        if (!array) {
+        if (!bytes.has_value()) {
             m_stopped = true;
             fail("Service worker response body chunk is not a Uint8Array"sv);
             Core::deferred_invoke([token = m_token] {
@@ -168,9 +167,7 @@ private:
             return;
         }
 
-        auto record = JS::make_typed_array_with_buffer_witness_record(*array, JS::ArrayBuffer::Order::SeqCst);
-        if (!JS::is_typed_array_out_of_bounds(record))
-            m_chunk = Core::ImmutableBytes::adopt(MUST(array->viewed_array_buffer()->copy_to_byte_buffer(array->byte_offset(), JS::typed_array_byte_length(record))));
+        m_chunk = Core::ImmutableBytes::adopt(bytes.release_value());
         schedule_pump();
     }
 
@@ -183,7 +180,7 @@ private:
         }
     }
 
-    virtual void on_error(JS::Value) override
+    virtual void on_error(Streams::StreamError) override
     {
         if (!m_stopped) {
             fail("Service worker response body stream failed"sv);
@@ -233,7 +230,7 @@ GC_DEFINE_ALLOCATOR(FetchEvent);
 
 GC::Ref<FetchEvent> FetchEvent::create(JS::Realm& realm, Utf16FlyString const& event_name, Init const& init)
 {
-    return GC::Heap::the().allocate<FetchEvent>(realm, event_name, ExtendableEventInit {}, init, HighResolutionTime::current_high_resolution_time(realm.global_object()));
+    return GC::Heap::the().allocate<FetchEvent>(realm, event_name, ExtendableEventInit {}, init, HighResolutionTime::current_high_resolution_time(HTML::principal_realm_settings_object(realm)));
 }
 
 // https://w3c.github.io/ServiceWorker/#dom-fetchevent-fetchevent
@@ -245,14 +242,14 @@ WebIDL::ExceptionOr<GC::Ref<FetchEvent>> FetchEvent::construct_impl(JS::Realm& r
         .resulting_client_id = event_init.resulting_client_id.to_utf8(),
         .replaces_client_id = event_init.replaces_client_id.to_utf8(),
     };
-    return GC::Heap::the().allocate<FetchEvent>(realm, event_name, event_init, init, HighResolutionTime::current_high_resolution_time(realm.global_object()));
+    return GC::Heap::the().allocate<FetchEvent>(realm, event_name, event_init, init, HighResolutionTime::current_high_resolution_time(HTML::principal_realm_settings_object(realm)));
 }
 
 FetchEvent::FetchEvent(JS::Realm& realm, Utf16FlyString const& event_name, ExtendableEventInit const& event_init, Init const& init, HighResolutionTime::DOMHighResTimeStamp time_stamp)
     : ExtendableEvent(event_name, event_init, time_stamp)
     , m_realm(realm)
     , m_request(init.request)
-    , m_preload_response(init.preload_response ? GC::Ref { *init.preload_response } : WebIDL::create_resolved_promise(realm, JS::js_undefined()))
+    , m_preload_response(init.preload_response ? GC::Ref { *init.preload_response } : WebIDL::create_resolved_promise_for(HTML::principal_realm_settings_object(realm)))
     , m_client_id(init.client_id)
     , m_resulting_client_id(init.resulting_client_id)
     , m_replaces_client_id(init.replaces_client_id)
@@ -378,7 +375,7 @@ void FetchEvent::wait_for_response(OnResponse on_response)
     if (!m_respond_with_entered) {
         finish_preload();
         HTML::TemporaryExecutionContext context { *m_realm, HTML::TemporaryExecutionContext::CallbacksEnabled::Yes };
-        WebIDL::reject_promise(*m_realm, m_handled, WebIDL::NetworkError::create("The service worker did not respond"_utf16));
+        WebIDL::reject_promise(m_handled, WebIDL::NetworkError::create("The service worker did not respond"_utf16));
 
         // If eventCanceled is true, return a network error.
         if (cancelled()) {
@@ -402,14 +399,14 @@ void FetchEvent::respond(OnResponse on_response)
     HTML::TemporaryExecutionContext context { *m_realm, HTML::TemporaryExecutionContext::CallbacksEnabled::Yes };
     // If respondWithEntered is true and e's respond-with error flag is set, return a network error.
     if (m_respond_with_error || !m_potential_response) {
-        WebIDL::reject_promise(*m_realm, m_handled, WebIDL::NetworkError::create("The service worker's response failed"_utf16));
+        WebIDL::reject_promise(m_handled, WebIDL::NetworkError::create("The service worker's response failed"_utf16));
         on_response->function()(Fetch::Infrastructure::Response::network_error("The service worker's response failed"_string));
         return;
     }
 
     // Return response, resolving eventHandled once it is used.
     // NB: The response is reference counted without atomics, so this thread lets go of it as it hands it over.
-    WebIDL::resolve_promise(*m_realm, m_handled, JS::js_undefined());
+    WebIDL::resolve_promise(m_handled);
     on_response->function()(exchange(m_potential_response, nullptr));
 }
 

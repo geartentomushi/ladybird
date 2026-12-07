@@ -6,6 +6,7 @@
 
 #include <LibGC/Heap.h>
 #include <LibJS/Runtime/Realm.h>
+#include <LibWeb/HTML/Scripting/Environments.h>
 #include <LibWeb/HTML/Scripting/TemporaryExecutionContext.h>
 #include <LibWeb/ServiceWorker/ExtendableEvent.h>
 #include <LibWeb/WebIDL/DOMException.h>
@@ -100,7 +101,7 @@ void ExtendableEvent::wait_for_extend_lifetime_promises(JS::Realm& realm, GC::Re
         return;
     }
 
-    auto success_steps = GC::create_function(GC::Heap::the(), GC::captures(*this, realm, on_complete, promise_count), [](ExtendableEvent& self, JS::Realm& realm, GC::Ref<GC::Function<void(bool)>>& on_complete, size_t promise_count, Vector<JS::Value> const&) {
+    auto success_steps = GC::create_function(GC::Heap::the(), GC::captures(*this, realm, on_complete, promise_count), [](ExtendableEvent& self, JS::Realm& realm, GC::Ref<GC::Function<void(bool)>>& on_complete, size_t promise_count) {
         // NB: waitUntil() may have been called again while the earlier promises were pending.
         if (self.m_extend_lifetime_promises.size() != promise_count) {
             self.wait_for_extend_lifetime_promises(realm, on_complete);
@@ -108,11 +109,11 @@ void ExtendableEvent::wait_for_extend_lifetime_promises(JS::Realm& realm, GC::Re
         }
         on_complete->function()(true);
     });
-    auto failure_steps = GC::create_function(GC::Heap::the(), GC::captures(on_complete), [](auto& on_complete, JS::Value) {
+    auto failure_steps = GC::create_function(GC::Heap::the(), GC::captures(on_complete), [](auto& on_complete) {
         on_complete->function()(false);
     });
     HTML::TemporaryExecutionContext const execution_context { realm, HTML::TemporaryExecutionContext::CallbacksEnabled::Yes };
-    WebIDL::wait_for_all(realm, m_extend_lifetime_promises, success_steps, failure_steps);
+    WebIDL::wait_for_all(HTML::principal_realm_settings_object(realm), m_extend_lifetime_promises, success_steps, failure_steps);
 }
 
 }

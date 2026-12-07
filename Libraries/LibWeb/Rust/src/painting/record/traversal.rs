@@ -98,7 +98,7 @@ fn a_reused_chunk_supplies_its_pattern_tile_to_the_next_tape() {
         &[],
         ContextRef::default(),
     );
-    let declaration = RecordedChunk::with_pattern_tiles(builder.take_chunk(), false, Default::default());
+    let declaration = RecordedChunk::with_pattern_tiles(builder.take_chunk(), false, Default::default(), Box::default());
     builder.append(
         &FillPath {
             path_bounding_rect: rect,
@@ -123,6 +123,7 @@ fn a_reused_chunk_supplies_its_pattern_tile_to_the_next_tape() {
         builder.take_chunk(),
         false,
         [(tile_id, Arc::clone(&declaration))].into_iter().collect(),
+        Box::default(),
     );
     let mut previous = vec![draw];
     append_pattern_tiles(&mut previous);
@@ -213,6 +214,7 @@ fn record_display_list_impl<O: Observer>(
         ink_bounds_audit: super::ink_bounds::InkBoundsAudit::new(),
         source_recording,
         run_draws_vector_image_placeholders: false,
+        run_image_draws: Vec::new(),
         run_pattern_tiles: Default::default(),
         pattern_tiles_by_records: Default::default(),
         live_producer: false,
@@ -369,6 +371,8 @@ fn record_display_list_impl<O: Observer>(
         accumulated_scales,
         capture_log: recorder.observer.finish(),
         vector_image_ids_by_request: Vec::new(),
+        // The publication gathers these from the chunks, which include those reused from the recording before.
+        image_draw_scales: Arc::default(),
         resources: Default::default(),
         display_list_id: 0,
         surface_clear_color: None,

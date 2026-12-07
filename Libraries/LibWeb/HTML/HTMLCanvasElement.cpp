@@ -10,6 +10,7 @@
 #include <LibGC/Heap.h>
 #include <LibGfx/Bitmap.h>
 #include <LibGfx/SharedImage.h>
+#include <LibJS/HostClassBuilder.h>
 #include <LibWeb/Bindings/CanvasRenderingContext2DSettings.h>
 #include <LibWeb/Bindings/ImageBitmapRenderingContextSettings.h>
 #include <LibWeb/Bindings/WebGLRenderingContextBase.h>
@@ -28,7 +29,6 @@
 #include <LibWeb/HTML/Numbers.h>
 #include <LibWeb/HTML/OffscreenCanvas.h>
 #include <LibWeb/HTML/Scripting/Environments.h>
-#include <LibWeb/HTML/Scripting/ExceptionReporter.h>
 #include <LibWeb/HTML/Window.h>
 #include <LibWeb/Infra/SerializedURL.h>
 #include <LibWeb/Layout/Box.h>
@@ -42,7 +42,6 @@
 #include <LibWeb/WebGL/WebGLRenderingContext.h>
 #include <LibWeb/WebIDL/AbstractOperations.h>
 #include <LibWeb/WebIDL/DOMException.h>
-#include <LibWeb/WebIDL/ExceptionOrUtils.h>
 
 namespace Web::HTML {
 
@@ -177,11 +176,11 @@ WebIDL::ExceptionOr<GC::Ref<MediaCapture::MediaStream>> HTMLCanvasElement::captu
 {
     // If frameRequestRate is negative, then the User Agent MUST throw a NotSupportedError.
     if (frame_request_rate.has_value() && (*frame_request_rate < 0 || isnan(*frame_request_rate)))
-        return WebIDL::NotSupportedError::create(HTML::relevant_realm(*this), "The frame rate can't be negative"_utf16);
+        return WebIDL::NotSupportedError::create("The frame rate can't be negative"_utf16);
 
     // If the origin-clean flag of the canvas is false, then the User Agent MUST throw a SecurityError.
     if (!is_origin_clean())
-        return WebIDL::SecurityError::create(HTML::relevant_realm(*this), "Canvas is not origin-clean"_utf16);
+        return WebIDL::SecurityError::create("Canvas is not origin-clean"_utf16);
 
     // The resulting media stream has a single video CanvasCaptureMediaStreamTrack that matches the dimensions of
     // the canvas element.
@@ -373,18 +372,12 @@ JS::ThrowCompletionOr<void> HTMLCanvasElement::throw_if_control_transferred_to_o
         return {};
 
     auto& realm = HTML::relevant_realm(*this);
-    return throw_completion(realm, WebIDL::InvalidStateError::create(realm, "Canvas has transferred control to an OffscreenCanvas"_utf16));
+    return throw_completion(realm, WebIDL::InvalidStateError::create("Canvas has transferred control to an OffscreenCanvas"_utf16));
 }
 
 template<typename ContextType>
-JS::ThrowCompletionOr<HTMLCanvasElement::HasOrCreatedContext> HTMLCanvasElement::create_webgl_context(JS::Value options)
+HTMLCanvasElement::HasOrCreatedContext HTMLCanvasElement::create_webgl_context(WebGL::ContextAttributes const& context_attributes)
 {
-    if (!m_context.has<Empty>())
-        return m_context.has<GC::Ref<ContextType>>() ? HasOrCreatedContext::Yes : HasOrCreatedContext::No;
-
-    auto context_attributes = TRY(WebGL::convert_to_context_attributes(vm(), options));
-    TRY(throw_if_control_transferred_to_offscreen());
-    // AD-HOC: Converting the options can run script that creates a context.
     if (!m_context.has<Empty>())
         return m_context.has<GC::Ref<ContextType>>() ? HasOrCreatedContext::Yes : HasOrCreatedContext::No;
 
@@ -397,44 +390,73 @@ JS::ThrowCompletionOr<HTMLCanvasElement::HasOrCreatedContext> HTMLCanvasElement:
     return HasOrCreatedContext::Yes;
 }
 
-// https://html.spec.whatwg.org/multipage/canvas.html#dom-canvas-getcontext
-JS::ThrowCompletionOr<HTMLCanvasElement::RenderingContext> HTMLCanvasElement::get_context(Utf16View type, JS::Value options)
+// https://html.spec.whatwg.org/multipage/canvas.html#convert-rendering-context-options
+JS::ThrowCompletionOr<RenderingContextSettings> convert_rendering_context_options(JS::VM& vm, Utf16View context_id, JS::Value options)
 {
+    // 1. If options is not an object, then set options to null.
     if (!options.is_object())
         options = JS::js_null();
 
+    // 2. Set options to the result of converting options to a JavaScript value.
+    // NB: options is already a JavaScript value.
+
+    // 3. If contextId is "2d", then return the result of converting options to the dictionary type
+    //    CanvasRenderingContext2DSettings.
+    if (context_id == u"2d"sv)
+        return RenderingContextSettings { TRY(Bindings::convert_to_idl_value_for_canvas_rendering_context2d_settings(vm, options)) };
+
+    // 4. If contextId is "bitmaprenderer", then return the result of converting options to the dictionary type
+    //    ImageBitmapRenderingContextSettings.
+    if (context_id == u"bitmaprenderer"sv)
+        return RenderingContextSettings { TRY(Bindings::convert_to_idl_value_for_image_bitmap_rendering_context_settings(vm, options)) };
+
+    // 5. If contextId is "webgl" or "webgl2", then return the result of converting options to the dictionary type
+    //    WebGLContextAttributes.
+    if (context_id.is_one_of(u"webgl"sv, u"webgl2"sv))
+        return RenderingContextSettings { TRY(WebGL::convert_to_context_attributes(options)) };
+
+    // 6. Return null.
+    return Empty {};
+}
+
+// https://html.spec.whatwg.org/multipage/canvas.html#dom-canvas-getcontext
+JS::ThrowCompletionOr<HTMLCanvasElement::RenderingContext> HTMLCanvasElement::get_context(Utf16View type, JS::Value options)
+{
+    // NOTE: The WebGL spec says "experimental-webgl" is also acceptable and must be equivalent to "webgl". Other engines accept this, so we do too.
+    if (type == u"experimental-webgl"sv)
+        type = u"webgl"sv;
+
+    // 1. Let settings be the result of converting rendering context options given contextId and options.
+    auto settings = TRY(convert_rendering_context_options(vm(), type, options));
+
+    // 2. Run the steps in the cell of the following table whose column header matches this's context mode and whose
+    //    row header matches contextId:
+    // NB: See the spec for the full table.
     TRY(throw_if_control_transferred_to_offscreen());
 
-    // AD-HOC: Converting the options can run script that transfers control of this canvas to an OffscreenCanvas, so
-    //         we check for a placeholder canvas again after each conversion.
     if (type == u"2d"sv) {
-        auto context_attributes = TRY(Bindings::convert_to_idl_value_for_canvas_rendering_context2d_settings(vm(), options));
-        TRY(throw_if_control_transferred_to_offscreen());
-        if (create_2d_context(context_attributes) == HasOrCreatedContext::Yes)
+        if (create_2d_context(settings.get<CanvasRenderingContext2DSettings>()) == HasOrCreatedContext::Yes)
             return m_context.get<GC::Ref<HTML::CanvasRenderingContext2D>>();
 
         return Empty {};
     }
 
-    // NOTE: The WebGL spec says "experimental-webgl" is also acceptable and must be equivalent to "webgl". Other engines accept this, so we do too.
-    if (type.is_one_of(u"webgl"sv, u"experimental-webgl"sv)) {
-        if (TRY(create_webgl_context<WebGL::WebGLRenderingContext>(options)) == HasOrCreatedContext::Yes)
+    if (type == u"webgl"sv) {
+        if (create_webgl_context<WebGL::WebGLRenderingContext>(settings.get<WebGL::ContextAttributes>()) == HasOrCreatedContext::Yes)
             return m_context.get<GC::Ref<WebGL::WebGLRenderingContext>>();
 
         return Empty {};
     }
 
     if (type == u"webgl2"sv) {
-        if (TRY(create_webgl_context<WebGL::WebGL2RenderingContext>(options)) == HasOrCreatedContext::Yes)
+        if (create_webgl_context<WebGL::WebGL2RenderingContext>(settings.get<WebGL::ContextAttributes>()) == HasOrCreatedContext::Yes)
             return m_context.get<GC::Ref<WebGL::WebGL2RenderingContext>>();
 
         return Empty {};
     }
 
     if (type == u"bitmaprenderer"sv) {
-        auto settings = TRY(Bindings::convert_to_idl_value_for_image_bitmap_rendering_context_settings(vm(), options));
-        TRY(throw_if_control_transferred_to_offscreen());
-        if (create_bitmap_renderer_context(settings.alpha) == HasOrCreatedContext::Yes)
+        if (create_bitmap_renderer_context(settings.get<Bindings::ImageBitmapRenderingContextSettings>().alpha) == HasOrCreatedContext::Yes)
             return m_context.get<GC::Ref<ImageBitmapRenderingContext>>();
 
         return Empty {};
@@ -459,13 +481,13 @@ WebIDL::ExceptionOr<Utf16String> HTMLCanvasElement::to_data_url(Utf16View type, 
 {
     // 1. If this canvas element's bitmap's origin-clean flag is set to false, then throw a "SecurityError" DOMException.
     if (!is_origin_clean())
-        return WebIDL::SecurityError::create(HTML::relevant_realm(*this), "Canvas is not origin-clean"_utf16);
+        return WebIDL::SecurityError::create("Canvas is not origin-clean"_utf16);
 
     // 2. If this canvas element's bitmap has no pixels (i.e. either its horizontal dimension or its vertical dimension is zero),
     //    then return the string "data:,". (This is the shortest data: URL; it represents the empty string in a text/plain resource.)
     auto bitmap = get_frame_for_serialization(type);
     if (!is_origin_clean())
-        return WebIDL::SecurityError::create(HTML::relevant_realm(*this), "Canvas is not origin-clean"_utf16);
+        return WebIDL::SecurityError::create("Canvas is not origin-clean"_utf16);
     if (!bitmap.has_value())
         return "data:,"_utf16;
 
@@ -493,14 +515,14 @@ WebIDL::ExceptionOr<void> HTMLCanvasElement::to_blob(GC::Ref<WebIDL::CallbackTyp
 {
     // 1. If this canvas element's bitmap's origin-clean flag is set to false, then throw a "SecurityError" DOMException.
     if (!is_origin_clean())
-        return WebIDL::SecurityError::create(HTML::relevant_realm(*this), "Canvas is not origin-clean"_utf16);
+        return WebIDL::SecurityError::create("Canvas is not origin-clean"_utf16);
 
     // 2. Let result be null.
     // 3. If this canvas element's bitmap has pixels (i.e., neither its horizontal dimension nor its vertical dimension is zero),
     //    then set result to a copy of this canvas element's bitmap.
     auto bitmap_result = get_frame_for_serialization(type);
     if (!is_origin_clean())
-        return WebIDL::SecurityError::create(HTML::relevant_realm(*this), "Canvas is not origin-clean"_utf16);
+        return WebIDL::SecurityError::create("Canvas is not origin-clean"_utf16);
 
     // 4. Run these steps in parallel:
     auto type_string = Utf16String::from_utf16(type);
@@ -514,21 +536,14 @@ WebIDL::ExceptionOr<void> HTMLCanvasElement::to_blob(GC::Ref<WebIDL::CallbackTyp
         }
 
         // 2. Queue an element task on the canvas blob serialization task source given the canvas element to run these steps:
-        self.queue_an_element_task(Task::Source::CanvasBlobSerializationTask, GC::create_function(self.heap(), GC::captures(self, callback, move(file_result)), [](auto& self, auto& callback, auto& file_result) {
-            auto& realm = HTML::relevant_realm(self);
-            auto maybe_error = WebIDL::throw_dom_exception_if_needed(self.vm(), realm, [&]() -> WebIDL::ExceptionOr<void> {
-                // 1. If result is non-null, then set result to a new Blob object, created in the relevant realm of this canvas element, representing result. [FILEAPI]
-                GC::Ptr<FileAPI::Blob> blob_result;
-                if (file_result.has_value())
-                    blob_result = FileAPI::Blob::create(file_result->buffer, Utf16String::from_utf16(serialized_bitmap_mime_type_to_utf16_view(file_result->mime_type)));
+        self.queue_an_element_task(Task::Source::CanvasBlobSerializationTask, GC::create_function(self.heap(), GC::captures(callback, move(file_result)), [](auto& callback, auto& file_result) {
+            // 1. If result is non-null, then set result to a new Blob object, created in the relevant realm of this canvas element, representing result. [FILEAPI]
+            GC::Ptr<FileAPI::Blob> blob_result;
+            if (file_result.has_value())
+                blob_result = FileAPI::Blob::create(file_result->buffer, Utf16String::from_utf16(serialized_bitmap_mime_type_to_utf16_view(file_result->mime_type)));
 
-                // 2. Invoke callback with « result » and "report".
-                auto callback_argument = blob_result ? JS::Value { Bindings::wrap(Bindings::host_defined_wrapper_world(realm), realm, GC::Ref { *blob_result }) } : JS::js_null();
-                TRY(WebIDL::invoke_callback(*callback, {}, WebIDL::ExceptionBehavior::Report, { { callback_argument } }));
-                return {};
-            });
-            if (maybe_error.is_throw_completion())
-                report_exception(maybe_error.throw_completion(), HTML::relevant_realm(self));
+            // 2. Invoke callback with « result » and "report".
+            WebIDL::web_webidl_invoke_callback_with_rust_interface_object_and_report(*callback, to_underlying(FileAPI::Blob::s_interface_name), blob_result.ptr());
         }));
     }));
     return {};

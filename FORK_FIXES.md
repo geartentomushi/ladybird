@@ -25,11 +25,6 @@ Status tags:
 - **Why it existed**: `TexImageSource` only accepted images, canvases, and `<video>` elements, not `VideoFrame`.
 - **Fix**: Added `VideoFrame` to WebGL's `TexImageSource` upload path.
 
-### [PR #31](https://github.com/geartentomushi/ladybird/pull/31) — Honor `VideoDecoder`'s `optimizeForLatency` *(Superseded by upstream `DecoderLatency`)*
-- **Issue**: Low-latency WebCodecs streams buffered extra frames before producing output.
-- **Why it existed**: FFmpeg defaults to frame-level multithreading, which holds back frames until later frames arrive.
-- **Fix**: Originally added a fork-only `VideoDecoderOptions` struct to enable slice threading and `AV_CODEC_FLAG_LOW_DELAY`. Upstream subsequently added `Media::DecoderLatency::{Default, Low}` with the exact same behavior, so during the upstream sync we dropped `VideoDecoderOptions` and wired `WebCodecsVideoDecoder` directly to upstream's `DecoderLatency`.
-
 ### [PR #33](https://github.com/geartentomushi/ladybird/pull/33) — Limit WebCodecs decoders and queued chunk backlog *(Active)*
 - **Issue**: A buggy or abusive page could open unbounded `VideoDecoder` threads or queue unbounded encoded chunks in `MediaServer`, exhausting memory.
 - **Why it existed**: `MediaServer` accepted every `create_webcodecs_video_decoder` and `decode` IPC without per-client or process-wide caps.
@@ -38,22 +33,11 @@ Status tags:
 ### [PR #38](https://github.com/geartentomushi/ladybird/pull/38) — Use CPU-readable decoders for WebCodecs *(Active)*
 - **Issue**: On Linux, WebCodecs failed to read back decoded frames when a hardware/Vulkan decoder produced GPU-only dma-buf surfaces.
 - **Why it existed**: `VideoDecoderRegistry` selected the highest-priority decoder regardless of whether its output frames could be read back into CPU memory for `VideoFrame` sharing.
-- **Fix**: Added `outputs_frames_that_read_back` to `VideoDecoderRegistration` and `requires_frames_that_read_back` to decoder selection so WebCodecs skips GPU-only decoders.
+- **Fix**: Require readback in WebCodecs capability queries and decoder creation. Skip unreadable registrations and the delegated Linux hardware decoder set while still letting normal media playback use it.
 
-### [PR #15](https://github.com/geartentomushi/ladybird/pull/15) — Decode and composite VP9 WebM alpha *(Active)*
-- **Issue**: Transparent VP9 WebM videos rendered with an opaque background instead of transparency.
-- **Why it existed**: Ladybird ignored Matroska `BlockAdditional` alpha data and did not decode or composite the separate VP9 alpha plane.
-- **Fix**: Demuxed VP9 alpha side-data, decoded the alpha plane alongside color frames with a bounded pending-alpha byte budget, and composited alpha when rendering video frames.
-
-### [PR #7](https://github.com/geartentomushi/ladybird/pull/7) — Accept empty MP4 track handler names *(Fixed upstream)*
-- **Issue**: Certain MP4 files with a zero-length `hdlr` box name failed to demux or crashed playback.
-- **Why it existed**: `ISOBMFF::Streamer::read_null_terminated_string` did not handle a `maximum_size` of `0` cleanly.
-- **Fix**: Upstream landed the same fix in commit `442282c466`. During the upstream sync we dropped our duplicate check in `Streamer.cpp` and kept our unit/crash tests.
-
-### [PR #5](https://github.com/geartentomushi/ladybird/pull/5) — Open `application/ogg` resources as media documents *(Fixed upstream)*
-- **Issue**: Navigating directly to an `application/ogg` URL hit a `VERIFY` assertion and crashed `WebContent`.
-- **Why it existed**: `DocumentLoading.cpp` did not treat `application/ogg` as a media document MIME type.
-- **Fix**: Upstream landed the same fix in commit `116071d1bf`. During the upstream sync we took upstream's `DocumentLoading.cpp` and kept our crash test.
+### [PR #15](https://github.com/geartentomushi/ladybird/pull/15) — Preserve VP9 WebM alpha when seeking Media Source frames *(Active)*
+- **Issue**: Seeking can lose alpha data when Media Source reconstructs a coded frame to adjust codec configuration.
+- **Fix**: Preserve alpha data in the reconstructed frame. Upstream `ff0bad317ff`, `d3b1c993a23`, and `861d7d40908` replace the fork's general VP9 alpha demuxing, decoding, and compositing.
 
 ---
 
@@ -174,11 +158,6 @@ Status tags:
 - **Why it existed**: List boxes rebuilt their option rows in a later task, so a synchronous layout read could run before the options were assigned to the control's internal slot.
 - **Fix**: Batch pending row updates until style preparation, so layout sees the current options even when a script forces it before the next task.
 
-### [PR #251](https://github.com/geartentomushi/ladybird/pull/251) — Early upstream pick: rebuild select shadow trees *(Active)*
-- **Issue**: Changing a `<select>` from a sized list box to a multiple list box could crash WebContent.
-- **Why it existed**: The list box's manually assigned options remained attached to the old shadow tree after the tree was discarded, so rebuilding the list box later tried to resolve a slot whose shadow root no longer had a host.
-- **Fix**: Upstream commit [`581d3691feb`](https://github.com/LadybirdBrowser/ladybird/commit/581d3691feb2667e9cc411216424e8b3edf08945) clears the old slot assignment and replaces the children of the existing shadow root instead of discarding it. The fork picked this upstream fix early; drop this entry once the upstream sync includes the commit.
-
 ## Layout & Rendering
 
 ### [PR #242](https://github.com/geartentomushi/ladybird/pull/242) — Match author-styled dropdowns to `appearance: menulist-button` *(Active)*
@@ -246,7 +225,7 @@ Status tags:
 - **Why it existed**: The paint parser rejected both keywords, and marker recording carried no context paint.
 - **Fix**: Resolve the keywords per marker placement or `<use>` instance. Markers use the referencing shape's resolved colors, while `<use>` instances resolve `currentColor` in the instance tree. Gradients and patterns use the context element's coordinate system.
 
-### Share SVG pattern tiles in the display list *(Active)*
+### [PR #276](https://github.com/geartentomushi/ladybird/pull/276) — Share SVG pattern tiles in the display list *(Active)*
 - **Issue**: A page drawing many shapes with one SVG pattern could use far more memory than the pattern itself needed.
 - **Why it existed**: Display-list fill and stroke commands each copied the entire recorded pattern tile, even when they all drew the same tile.
 - **Fix**: Store each shared tile once in the display list and keep it available to reused chunks and embedded SVG images. Fill and stroke commands reference it by ID.
@@ -473,7 +452,7 @@ Status tags:
 - **Fix**: In fragmented column flexboxes, continue the block children independently of the flex item box, so overflowing contents can resume alongside the next items in the flex line. Reuse the detached overflow handoff so a following block can start after the flexbox even when item contents continue into later columns.
 - **Fallbacks**: Keep the flexbox intact when its positioned descendants cannot use the column handoff, including in right-to-left columns and column groups adjacent to a spanner. A baseline-aligned flexbox that fits in the current column uses ordinary flex layout, even if its item contents overflow.
 
-### Move size-contained column flex items across columns intact *(Active; PR pending)*
+### [PR #281](https://github.com/geartentomushi/ladybird/pull/281) — Move size-contained column flex items across columns intact *(Active)*
 - **Issue**: A size-contained item prevented its single-line column flexbox from continuing across columns (WPT `single-line-column-flex-fragmentation-026`).
 - **Fix**: Break before the item when it does not fit. Lay it out intact in the next column, even if it is taller than that column, then resume the remaining items.
 
@@ -482,12 +461,12 @@ Status tags:
 - **Why it existed**: Ladybird rounded the font's x-height to a layout pixel increment before multiplying it by the CSS length, which magnified small rounding errors.
 - **Fix**: Keep the font's x-height unrounded when resolving `ex` and `rex` lengths.
 
-### Use the `::first-line` font for shaping and text-box trimming *(Active; PR pending)*
+### [PR #282](https://github.com/geartentomushi/ladybird/pull/282) — Use the `::first-line` font for shaping and text-box trimming *(Active)*
 - **Issue**: First-line font size and family computed correctly but did not affect glyphs, wrapping, or the root inline box's trim metrics.
 - **Fix**: Shape and measure the first formatted line with its pseudo font. Resume with the ordinary font at the accepted break's text node and UTF-16 offset. Use the same first-line font for the root strut and the [upstream Ladybird PR #16986](https://github.com/LadybirdBrowser/ladybird/pull/16986) trim metrics. First-line background painting is separate.
 - **Scope**: This handles lines made from direct text and forced breaks, including beside previously placed floats. Mixed inline content, floats in the inline content, fragmentation, line clamping, and optimized wrapping keep ordinary font layout.
 
-### Paint foreground color on `::first-line` text *(Active; PR pending)*
+### [PR #277](https://github.com/geartentomushi/ladybird/pull/277) — Paint foreground color on `::first-line` text *(Active)*
 - **Issue**: `::first-line { color: … }` computed correctly but text on the first formatted line still painted in the ordinary text color.
 - **Why it existed**: The paint recorder used only the text fragment's ordinary style.
 - **Fix**: Apply the [first-line pseudo-element](https://drafts.csswg.org/css-pseudo-4/#first-line-styling)'s foreground color to inheriting first-line text. This fixes the forced-break and soft-wrap text trim reftests without changing trim geometry or font metrics.
@@ -783,11 +762,6 @@ Status tags:
 - **Issue**: A preserved space could overflow a line under `white-space: break-spaces` even when emergency wrapping was enabled.
 - **Why it existed**: The emergency wrap path only considered non-whitespace text.
 - **Fix**: Allow the line to break before an overflowing preserved space or tab, and count the break for min-content sizing when the wrap mode requires it.
-
-### [PR #153](https://github.com/geartentomushi/ladybird/pull/153) — Parse and report CSS text box trimming values *(Active)*
-- **Issue**: Ladybird ignored `text-box`, `text-box-trim`, and `text-box-edge` declarations and reported no values for them in computed style.
-- **Why it existed**: The CSS engine did not register these properties or understand their values.
-- **Fix**: Port sideshowbarker's parsing, inheritance, and computed-style support from [upstream Ladybird PR #16986](https://github.com/LadybirdBrowser/ladybird/pull/16986). Visual trimming is not part of this change.
 
 ### [PR #71](https://github.com/geartentomushi/ladybird/pull/71) — Paint CSS image masks on SVG graphics *(Active)*
 - **Issue**: A shape or group inside an SVG ignored ordinary CSS image and gradient masks.
@@ -1207,7 +1181,7 @@ Status tags:
 - **Issue**: Sites could not use a response header to reset stored data, and service workers could continue controlling pages after a site requested a reset.
 - **Why it existed**: Ladybird did not process `Clear-Site-Data` on network responses.
 - **Fix**: Clear the requested origin's HTTP cache and storage, unregister its service workers immediately, and clear cookies for the response site's registered domain in the request's cookie partition.
-- **Limitations**: `executionContexts` is not implemented. Ladybird has no client-hints, prefetch, or prerender cache to clear. In-memory caches and IndexedDB are cleared on WebContent main agents; worker-agent storage and caches are not yet cleared. The response proceeds after five seconds if an affected renderer has not acknowledged clearing.
+- **Limitations**: `executionContexts` is not implemented. Ladybird has no client-hints, prefetch, or prerender cache to clear. IndexedDB clearing runs in the Hub; in-memory caches and CacheStorage in worker agents are not yet cleared. The response proceeds after five seconds if an affected renderer has not acknowledged clearing.
 
 ### Skip speculative fetches for lazy images *(Active)*
 - **Issue**: Berkeley's homepage fetched an offscreen 43 MiB image before it was needed, delaying other resources.
@@ -1239,24 +1213,9 @@ Status tags:
 - **Why it existed**: The iframe marks itself as delaying the parent's `load` event when a navigation starts. Three timings of the reload left that mark set: a reload that cancels the navigation never cleared it; a navigation that starts while the reload is applied was dropped without clearing it; and a reload that started before a newer navigation still reloaded the old document, which could cancel the newer navigation's response so it never finished.
 - **Fix**: The mark is cleared once a reload or traversal that cancelled the navigation has finished; a navigation that starts while a reload is applied now waits for the reload and then loads (matching Chrome, Firefox and Safari on the WPT test); and a reload no longer reloads an iframe that a newer navigation is loading.
 
-### [PR #1](https://github.com/geartentomushi/ladybird/pull/1) — Reject unsupported `CredentialsContainer` requests with `NotSupportedError` *(Superseded by upstream WebAuthn)*
-- **Issue**: Sites calling `navigator.credentials.get()` hung or threw an unexpected error on login pages.
-- **Why it existed**: `CredentialsContainer` had no WebAuthn implementation yet.
-- **Fix**: Originally returned `NotSupportedError` so login pages could fall back cleanly. Upstream subsequently landed full WebAuthn/passkey support (`4d0c8c1134`), so during the upstream sync we dropped our stub and adopted upstream's full implementation.
-
 ---
 
 ## Testing, Tooling & Linters
-
-### [PR #267](https://github.com/geartentomushi/ladybird/pull/267) — Stop waiting for the initial load in the gamepad test *(Active)*
-- **Issue**: The gamepad exposure test sometimes timed out before loading its iframe.
-- **Why it existed**: A prelaunched WebContent process could finish loading `about:blank` before the test view started listening for load completion.
-- **Fix**: Backport [upstream PR #17016](https://github.com/LadybirdBrowser/ladybird/pull/17016) so the fixture loads the iframe page immediately and waits for that load instead.
-
-### [PR #255](https://github.com/geartentomushi/ladybird/pull/255) — Finish the redirect before stopping its fetch *(Active)*
-- **Issue**: The HSTS redirect test sometimes failed with an unexpected stop request.
-- **Why it existed**: The test could stop the original request before the client handled its completion.
-- **Fix**: Backport [upstream PR #16854](https://github.com/LadybirdBrowser/ladybird/pull/16854) so the client handles the redirect's completion before the test stops the fetch.
 
 ### PR: TBD — Keep visible WebDriver targets in place when typing *(Active)*
 - **Issue**: WebDriver moved the page when typing into a field that was already visible.

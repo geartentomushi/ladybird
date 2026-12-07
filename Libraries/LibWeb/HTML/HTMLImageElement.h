@@ -15,13 +15,13 @@
 #include <LibGfx/Forward.h>
 #include <LibWeb/CSS/ElementBoxKind.h>
 #include <LibWeb/DOM/DocumentLoadEventDelayer.h>
+#include <LibWeb/DOM/RustFFI.h>
 #include <LibWeb/DOM/ViewportClient.h>
 #include <LibWeb/HTML/CORSSettingAttribute.h>
 #include <LibWeb/HTML/DecodedImageData.h>
 #include <LibWeb/HTML/HTMLElement.h>
 #include <LibWeb/HTML/LazyLoadingElement.h>
 #include <LibWeb/HTML/SharedResourceRequest.h>
-#include <LibWeb/HTML/SourceSet.h>
 #include <LibWeb/Layout/ImageProvider.h>
 
 namespace Web::HTML {
@@ -30,15 +30,32 @@ class HTMLImageElement final
     : public HTMLElement
     , public LazyLoadingElement<HTMLImageElement>
     , public Layout::ImageProvider
-    , public DOM::ViewportClient
-    , public DecodedImageData::Client {
+    , public DOM::ViewportClient {
     WEB_WRAPPABLE(HTMLImageElement, HTMLElement);
     LAZY_LOADING_ELEMENT(HTMLImageElement);
 
 public:
+    static double rust_image_step(DOM::Node*, DOM::RustFFI::ImageStep, size_t string, DOM::Node* other);
+    static size_t rust_image_request_step(DOM::Node*, DOM::RustFFI::ImageRequestStep, void* request, size_t string, double number, DOM::Node* document);
+    static void rust_queue_image_continuation(DOM::Node*, DOM::RustFFI::ImageContinuation, DOM::RustFFI::ImageContinuationState const*);
+
     virtual ~HTMLImageElement() override;
 
     virtual void attribute_changed(Utf16FlyString const& name, Optional<Utf16String> const& old_value, Optional<Utf16String> const& value, Optional<Utf16FlyString> const& namespace_) override;
+    // NB: The local names that attribute_changed() acts on beyond those of HTMLElement. libweb_rust leaves out the call
+    //     for a name that neither it nor a base class acts on, see GC::CellConstructionHook in DOM/Node.h, so a name
+    //     the override starts to act on must be added here.
+    static constexpr auto own_attribute_change_step_names = to_array<StringView>({
+        "alt"sv,
+        "crossorigin"sv,
+        "decoding"sv,
+        "loading"sv,
+        "referrerpolicy"sv,
+        "sizes"sv,
+        "src"sv,
+        "srcset"sv,
+        "usemap"sv,
+    });
 
     Optional<Utf16String> alternative_text() const override
     {
@@ -69,7 +86,6 @@ public:
     Utf16String current_src() const;
 
     // https://html.spec.whatwg.org/multipage/embedded-content.html#dom-img-decode
-    GC::Ref<WebIDL::Promise> decode() const;
     void decode(GC::Ref<WebIDL::Promise>) const;
 
     GC::Ptr<HTMLMapElement> associated_map_element();
@@ -81,22 +97,11 @@ public:
 
     virtual Optional<ARIA::Role> default_role() const override;
 
-    // https://html.spec.whatwg.org/multipage/images.html#img-environment-changes
-    void react_to_changes_in_the_environment();
-
     // https://html.spec.whatwg.org/multipage/images.html#update-the-image-data
     void update_the_image_data(bool restart_the_animations = false, bool maybe_omit_events = false);
 
-    // https://html.spec.whatwg.org/multipage/images.html#use-srcset-or-picture
-    [[nodiscard]] bool uses_srcset_or_picture() const;
-
     // https://html.spec.whatwg.org/multipage/rendering.html#restart-the-animation
     void restart_the_animation();
-
-    // https://html.spec.whatwg.org/multipage/images.html#select-an-image-source
-    [[nodiscard]] Optional<ImageSourceAndPixelDensity> select_an_image_source();
-
-    void set_source_set(SourceSet);
 
     // NB: The next update of the image data presents this resource instead of fetching the image.
     void set_resource_from_navigation_response(GC::Ref<SharedResourceRequest>);
@@ -143,8 +148,6 @@ private:
 
     explicit HTMLImageElement(DOM::RustMadePrefix);
 
-    void update_the_image_data_impl(bool restart_the_animations, bool maybe_omit_events, u64 update_the_image_data_count);
-
     virtual void initialize_element() override;
     virtual void finalize() override;
 
@@ -152,6 +155,8 @@ private:
     virtual void inserted() override;
     virtual void moved_from(IsSubtreeRoot, GC::Ptr<DOM::Node> old_ancestor) override;
     virtual void removed_from(IsSubtreeRoot, DOM::Node* old_ancestor, DOM::Node& old_root) override;
+    virtual bool needs_preparation_for_style_computation() const override;
+    virtual void prepare_for_style_computation() override;
 
     // https://html.spec.whatwg.org/multipage/embedded-content.html#the-img-element:dimension-attributes
     virtual bool supports_dimension_attributes() const override { return true; }
@@ -160,14 +165,17 @@ private:
 
     virtual void did_set_viewport_rect(CSSPixelRect const&) override;
 
-    void handle_failed_fetch();
     enum class LazyLoadOutcome {
         Resumed,
         Superseded,
     };
     void settle_decodes_waiting_for_lazy_load(LazyLoadOutcome);
     void retire_lazy_load_continuation();
-    void add_callbacks_to_image_request(GC::Ref<ImageRequest>, GC::Ref<DOM::Document> originating_document, bool maybe_omit_events, Utf16View url_string, Utf16View previous_url, SharedResourceRequest::DelaysLoadEvent);
+    bool use_available_image(DOM::RustFFI::ImageRequestStep, Utf16String const& url_string, float pixel_density);
+    GC::Ref<GC::Function<void()>> continuation(DOM::RustFFI::ImageContinuation, DOM::RustFFI::ImageContinuationState const&);
+    void await_the_fetch(DOM::RustFFI::ImageContinuationState const&);
+    NonnullRefPtr<Fetch::Infrastructure::Request> create_image_fetch_request(DOM::RustFFI::ImageContinuation, DOM::RustFFI::ImageContinuationState const&);
+    CORSSettingAttribute cors_setting() const { return static_cast<CORSSettingAttribute>(m_image_core.cors_setting); }
     void stop_delaying_the_load_event_for_aborted_requests();
     void update_image_document_zoom();
 
@@ -177,22 +185,18 @@ private:
     void set_needs_layout_update_or_repaint_after_image_data_change();
     void record_box_kind();
 
-    virtual void decoded_image_data_did_update() override;
-    virtual bool decoded_image_data_may_be_rendered() const override { return has_layout_box(); }
+    // ^Layout::ImageProvider
+    virtual DOM::Element const* element_showing_image() const override { return this; }
 
     Optional<DOM::DocumentLoadEventDelayer> m_load_event_delayer;
 
     GC::Ptr<DOM::DocumentObserver> m_document_observer;
 
-    CORSSettingAttribute m_cors_setting { CORSSettingAttribute::NoCORS };
+    DOM::RustFFI::ImageCore m_image_core {};
 
     // https://html.spec.whatwg.org/multipage/images.html#last-auto-sizes-width
     // NB: Parsing a sizes attribute records this through a const img, so it is mutable.
     mutable Optional<CSSPixels> m_last_auto_sizes_width;
-
-    // https://html.spec.whatwg.org/multipage/images.html#last-selected-source
-    // Each img element has a last selected source, which must initially be null.
-    Optional<Utf16String> m_last_selected_source;
 
     // https://html.spec.whatwg.org/multipage/images.html#current-request
     GC::Ptr<SharedResourceRequest> m_resource_from_navigation_response;
@@ -205,8 +209,6 @@ private:
     // The box kind last published for the image, which its box was built with unless it is marked to be built again.
     CSS::ElementBoxKind m_recorded_box_kind { CSS::ElementBoxKind::Image };
 
-    SourceSet m_source_set;
-
     CSSPixelSize m_last_seen_viewport_size;
     Optional<double> m_image_document_zoom_level;
 
@@ -216,18 +218,11 @@ private:
     // Each img element has a dimension attribute source, which must initially be the img element itself.
     GC::Ptr<DOM::Element const> m_dimension_attribute_source;
 
-    u64 m_update_the_image_data_count { 0 };
-
-    bool m_has_resumed_lazy_loading { false };
-    bool m_is_retiring_lazy_load_continuation { false };
-
     // NB: decode() calls on a deferred lazy image, which wait until its lazy load resumption steps run.
     Vector<GC::Ref<GC::Function<void(LazyLoadOutcome)>>> m_decodes_waiting_for_lazy_load;
 
     GC::Ptr<HTMLMapElement> m_cached_associated_map_element;
     Optional<u64> m_cached_associated_map_element_dom_tree_version;
 };
-
-void update_the_source_set(DOM::Element&);
 
 }

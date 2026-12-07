@@ -6,6 +6,7 @@
 
 #include <LibGC/Heap.h>
 #include <LibJS/Runtime/Realm.h>
+#include <LibWeb/HTML/Scripting/Environments.h>
 #include <LibWeb/HighResolutionTime/TimeOrigin.h>
 #include <LibWeb/ServiceWorker/ExtendableMessageEvent.h>
 
@@ -15,7 +16,7 @@ GC_DEFINE_ALLOCATOR(ExtendableMessageEvent);
 
 GC::Ref<ExtendableMessageEvent> ExtendableMessageEvent::create(JS::Realm& realm, Utf16FlyString const& event_name, Init const& init)
 {
-    return GC::Heap::the().allocate<ExtendableMessageEvent>(event_name, init, HighResolutionTime::current_high_resolution_time(realm.global_object()));
+    return GC::Heap::the().allocate<ExtendableMessageEvent>(event_name, init, HighResolutionTime::current_high_resolution_time(HTML::principal_realm_settings_object(realm)));
 }
 
 ExtendableMessageEvent::ExtendableMessageEvent(Utf16FlyString const& event_name, Init const& init, HighResolutionTime::DOMHighResTimeStamp time_stamp)

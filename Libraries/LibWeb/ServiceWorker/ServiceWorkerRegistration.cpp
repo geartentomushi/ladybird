@@ -1,62 +1,85 @@
 /*
  * Copyright (c) 2024, Tim Ledbetter <tim.ledbetter@ladybird.org>
+ * Copyright (c) 2026-present, the Ladybird developers.
  *
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
-#include <LibGC/Heap.h>
-#include <LibJS/Runtime/VM.h>
+#include <LibWeb/DOM/Event.h>
+#include <LibWeb/DOM/EventTarget.h>
 #include <LibWeb/HTML/Scripting/Environments.h>
 #include <LibWeb/ServiceWorker/Job.h>
 #include <LibWeb/ServiceWorker/NavigationPreloadManager.h>
+#include <LibWeb/ServiceWorker/Registration.h>
 #include <LibWeb/ServiceWorker/ServiceWorker.h>
 #include <LibWeb/ServiceWorker/ServiceWorkerRegistration.h>
+#include <LibWeb/WebIDL/Promise.h>
 
 namespace Web::ServiceWorker {
 
-GC_DEFINE_ALLOCATOR(ServiceWorkerRegistration);
+extern "C" {
+// Declared in Bindings/Rust/src/service_worker/service_worker_registration.rs.
+ServiceWorkerRegistration* web_rust_service_worker_registration_create(void* realm, Registration const*, ServiceWorker* installing, ServiceWorker* waiting, ServiceWorker* active);
+void web_rust_service_worker_registration_set_worker(ServiceWorkerRegistration*, u8 slot, ServiceWorker*);
+DOM::EventTarget* web_rust_service_worker_registration_event_target(ServiceWorkerRegistration*);
 
-ServiceWorkerRegistration::ServiceWorkerRegistration(Registration const& registration)
-    : DOM::EventTarget()
-    , m_registration(registration)
-{
+void web_service_worker_registration_unref(Registration const*);
+FlatPtr web_service_worker_registration_scope_url(Registration const*);
+Bindings::ServiceWorkerUpdateViaCache web_service_worker_registration_update_via_cache(Registration const*);
+NavigationPreloadManager* web_service_worker_registration_create_navigation_preload(Registration const*);
+void web_service_worker_registration_schedule_unregister(Registration const*, WebIDL::Promise*);
 }
 
-void ServiceWorkerRegistration::visit_edges(Cell::Visitor& visitor)
+GC::Ref<ServiceWorkerRegistration> ServiceWorkerRegistration::create(HTML::EnvironmentSettingsObject& environment, Registration const& registration, GC::Ptr<ServiceWorker> installing, GC::Ptr<ServiceWorker> waiting, GC::Ptr<ServiceWorker> active)
 {
-    Base::visit_edges(visitor);
-    visitor.visit(m_installing);
-    visitor.visit(m_waiting);
-    visitor.visit(m_active);
-    visitor.visit(m_navigation_preload);
+    registration.ref();
+    return *web_rust_service_worker_registration_create(&environment.realm(), &registration, installing.ptr(), waiting.ptr(), active.ptr());
 }
 
-GC::Ref<ServiceWorkerRegistration> ServiceWorkerRegistration::create(Registration const& registration)
+void web_service_worker_registration_unref(Registration const* registration)
 {
-    return GC::Heap::the().allocate<ServiceWorkerRegistration>(registration);
+    registration->unref();
 }
 
-GC::Ref<NavigationPreloadManager> ServiceWorkerRegistration::navigation_preload()
+FlatPtr web_service_worker_registration_scope_url(Registration const* registration)
 {
-    if (!m_navigation_preload)
-        m_navigation_preload = NavigationPreloadManager::create(*m_registration);
-    return *m_navigation_preload;
+    return Utf16String::from_ascii_without_validation(registration->scope_url().serialize().bytes()).into_raw();
 }
 
-// https://w3c.github.io/ServiceWorker/#navigator-service-worker-unregister
-void ServiceWorkerRegistration::unregister(JS::Realm& realm, GC::Ref<WebIDL::Promise> promise)
+Bindings::ServiceWorkerUpdateViaCache web_service_worker_registration_update_via_cache(Registration const* registration)
 {
-    // 1. Let registration be the service worker registration.
-    // 2. Let promise be a new promise.
-    // 3. Let job be the result of running Create Job with unregister, registration's storage key, registration's
-    //    scope url, null, promise, and this's relevant settings object.
+    return registration->update_via_cache();
+}
+
+NavigationPreloadManager* web_service_worker_registration_create_navigation_preload(Registration const* registration)
+{
+    return NavigationPreloadManager::create(*registration).ptr();
+}
+
+void web_service_worker_registration_schedule_unregister(Registration const* registration, WebIDL::Promise* promise)
+{
     auto& settings = HTML::relevant_settings_object(promise->promise());
-    auto job = Job::create(Job::Type::Unregister, m_registration->storage_key(), m_registration->scope_url(), {}, promise, settings);
+    schedule_job(Job::create(Job::Type::Unregister, registration->storage_key(), registration->scope_url(), {}, promise, settings));
+}
 
-    // 4. Invoke Schedule Job with job.
-    schedule_job(realm.vm(), job);
+void ServiceWorkerRegistration::set_installing(GC::Ptr<ServiceWorker> worker)
+{
+    web_rust_service_worker_registration_set_worker(this, 0, worker.ptr());
+}
 
-    // 5. Return promise.
+void ServiceWorkerRegistration::set_waiting(GC::Ptr<ServiceWorker> worker)
+{
+    web_rust_service_worker_registration_set_worker(this, 1, worker.ptr());
+}
+
+void ServiceWorkerRegistration::set_active(GC::Ptr<ServiceWorker> worker)
+{
+    web_rust_service_worker_registration_set_worker(this, 2, worker.ptr());
+}
+
+bool ServiceWorkerRegistration::dispatch_event(GC::Ref<DOM::Event> event)
+{
+    return web_rust_service_worker_registration_event_target(this)->dispatch_event(event);
 }
 
 }

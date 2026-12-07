@@ -1,5 +1,5 @@
 // https://drafts.csswg.org/css-view-transitions-2/#viewtransitiontypeset
-[Exposed=Window]
+[Exposed=Window, ImplementedIn=Rust]
 interface ViewTransitionTypeSet {
     setlike<DOMString>;
 };

@@ -36,6 +36,7 @@ set(SOURCES
     DownloadStore.cpp
     ExternalURLHandler.cpp
     FaviconStore.cpp
+    FetchController.cpp
     FileDownloader.cpp
     FileSystemStore.cpp
     FontService.cpp
@@ -52,6 +53,8 @@ set(SOURCES
     LingeringIndicator.cpp
     MediaSessionCoordinator.cpp
     NavigationLoader.cpp
+    NavigationParamsCreation.cpp
+    NavigationRequest.cpp
     Omnibox.cpp
     OmniboxEngagement.cpp
     NotificationAttribution.cpp
@@ -60,6 +63,7 @@ set(SOURCES
     NowPlayingInfo.cpp
     PageBackingStores.cpp
     PageTranslation.cpp
+    PartitionedRequestServerClient.cpp
     PictureInPictureManager.cpp
     PictureInPictureWindow.cpp
     PermissionManager.cpp
@@ -85,6 +89,8 @@ set(SOURCES
     SessionHistoryTraversalQueue.cpp
     Settings.cpp
     SiteCompatibility.cpp
+    IndexedDBRegistry.cpp
+    IndexedDBStore.cpp
     StorageAreaRegistry.cpp
     StorageJar.cpp
     SystemDescription.cpp
@@ -104,6 +110,7 @@ set(SOURCES
     WebContentTestClient.cpp
     WebDriverBiDi.cpp
     WebDriverBiDiNetwork.cpp
+    WebDriverBiDiNetworkEvents.cpp
     WebDriverBrowserConnection.cpp
     WebUI.cpp
     WebUI/AboutUI.cpp
@@ -135,14 +142,17 @@ endif()
 
 if (NOT WIN32)
     list(APPEND SOURCES TerminalInputParser.cpp TerminalWebView.cpp)
+else()
+    list(APPEND SOURCES CrashReportWindows.cpp HelperOutputRelay.cpp)
 endif()
 
 if (LINUX OR CMAKE_SYSTEM_NAME STREQUAL "FreeBSD")
-    # Web notifications reach the desktop's notification daemon over the session bus. On Linux, the passkeys of the
-    # browser reach the keyring of the user over it too, and a passkey ceremony with a phone reaches the Bluetooth
-    # daemon over the system bus.
+    # Web notifications reach the desktop's notification daemon over the session bus, and a sandboxed browser's
+    # positions and external URLs go through the desktop portals on it. On Linux, the passkeys of the browser reach the
+    # keyring of the user over it too, and a passkey ceremony with a phone reaches the Bluetooth daemon over the system
+    # bus.
     pkg_check_modules(DBUS REQUIRED IMPORTED_TARGET dbus-1)
-    list(APPEND SOURCES DBusEventLoopConnection.cpp NotificationBackendFreedesktop.cpp)
+    list(APPEND SOURCES DBusEventLoopConnection.cpp DesktopPortal.cpp GeolocationProviderPortal.cpp NotificationBackendFreedesktop.cpp)
 endif()
 
 set(GENERATED_SOURCES ${CURRENT_LIB_GENERATED})
@@ -199,7 +209,7 @@ if (LADYBIRD_ENABLE_UPDATE_CHECK)
     target_compile_definitions(LibWebView PUBLIC LADYBIRD_HAS_UPDATE_CHECK)
 endif()
 
-target_link_libraries(LibWebView PUBLIC LibCompositing LibPlatformFeatures LibSandbox LibWebCommon)
+target_link_libraries(LibWebView PUBLIC LibCompositing LibFetch LibPlatformFeatures LibSandbox LibWebCommon)
 target_link_libraries(LibWebView PRIVATE LibCamera LibCore LibCrypto LibDatabase LibDevTools LibFileSystem LibGfx LibHTTP LibImageDecoderClient LibIPC LibRequests LibMedia LibMediaClient LibUnicode LibURL LibTextCodec LibThreading LibWakeLock)
 
 import_rust_crate(MANIFEST_PATH Rust/Cargo.toml CRATE_NAME libwebview_rust FEATURES allocator FFI_HEADER RustFFI.h)

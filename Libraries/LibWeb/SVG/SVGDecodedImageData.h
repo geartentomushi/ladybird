@@ -46,6 +46,7 @@ public:
     // css × raster_scale resolution, and answers the document's host, which keeps it, or none where the image has
     // nothing to show.
     Layout::RustFFI::DocumentHost const* render_at_scale(Painting::VectorImageKey const&) const;
+    void classify_for_force_dark(Painting::VectorImageKey const&) const;
 
     // FIXME: Support SVG animations. :^)
     DOM::Document const& svg_document() const { return *m_document; }
@@ -91,6 +92,13 @@ private:
         }
     };
     mutable HashMap<RasterFrameKey, Gfx::DecodedImageFrame, RasterFrameKeyTraits> m_cached_rendered_frames;
+    struct ForceDarkVerdict {
+        CSSPixelSize css_size;
+        float raster_scale { 1 };
+        CSS::PreferredColorScheme color_scheme;
+        bool should_invert { false };
+    };
+    mutable Vector<ForceDarkVerdict> m_force_dark_verdicts;
 
     mutable CSS::PreferredColorScheme m_color_scheme { CSS::PreferredColorScheme::Auto };
     mutable size_t m_shape_rasterization_count { 0 };
@@ -149,9 +157,9 @@ public:
 
     virtual bool is_headless() const override { return m_host_page->client().is_headless(); }
     virtual NonnullRefPtr<Media::AudioOutputFactory> create_audio_output_factory() override;
-    virtual NonnullOwnPtr<MediaClient::RemotePlaybackManager> create_media_playback_manager() override;
+    virtual NonnullOwnPtr<MediaClient::RemotePlaybackManager> create_media_playback_manager(Media::PlaybackMode) override;
     virtual void rebind_media_playback_manager(MediaClient::RemotePlaybackManager&) override;
-    virtual NonnullRefPtr<Core::Promise<NonnullRefPtr<Audio::RecordStream>>> create_audio_record_stream(StringView device_id, Function<void(ReadonlyBytes, Audio::SampleSpecification const&)>) override;
+    virtual NonnullRefPtr<Core::Promise<NonnullRefPtr<Audio::RecordStream>>> create_audio_record_stream(StringView device_id, Function<void(ReadonlyBytes, Audio::SampleSpecification const&, MonotonicTime captured_at)>) override;
 
     void register_svg_image_data(SVGDecodedImageData&);
     HTML::Window& window() const;

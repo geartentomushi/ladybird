@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
+#include <LibCore/Process.h>
 #include <LibSandbox/Sandbox.h>
 #include <stdlib.h>
 #include <string.h>
@@ -18,9 +19,11 @@
 #    include <fcntl.h>
 #    include <link.h>
 #    include <linux/landlock.h>
+#    include <linux/magic.h>
 #    include <sys/prctl.h>
 #    include <sys/stat.h>
 #    include <sys/syscall.h>
+#    include <sys/vfs.h>
 #    include <unistd.h>
 #endif
 
@@ -49,6 +52,21 @@ int sandbox_init_with_parameters(char const* profile, u64 flags, char const* con
 #endif
 
 namespace Sandbox {
+
+#if !defined(AK_OS_WINDOWS)
+// NB: This system has a process confine itself, so there is nothing to start a helper in.
+ErrorOr<RefPtr<Core::ProcessLaunchSandbox>> prepare_launch(Policy const&)
+{
+    return RefPtr<Core::ProcessLaunchSandbox> {};
+}
+#endif
+
+#if !defined(AK_OS_LINUX) && !defined(AK_OS_MACOS) && !defined(AK_OS_WINDOWS)
+ErrorOr<void> enter(Policy const&)
+{
+    return {};
+}
+#endif
 
 ErrorOr<void> install_no_new_privileges()
 {
@@ -881,6 +899,8 @@ static ErrorOr<void> restrict_filesystem_with_landlock(ReadonlySpan<PathRule> pa
         close(static_cast<int>(ruleset_fd));
     };
 
+    bool needs_file_broker = false;
+
     for (auto const& landlock_path : paths) {
         auto path_fd = open(landlock_path.path.characters(), O_PATH | O_CLOEXEC);
         if (path_fd < 0)
@@ -889,6 +909,11 @@ static ErrorOr<void> restrict_filesystem_with_landlock(ReadonlySpan<PathRule> pa
         ArmedScopeGuard close_path_fd = [&] {
             close(path_fd);
         };
+
+        if (!needs_file_broker) {
+            struct statfs filesystem;
+            needs_file_broker = fstatfs(path_fd, &filesystem) == 0 && filesystem.f_type == ECRYPTFS_SUPER_MAGIC;
+        }
 
         landlock_path_beneath_attr path_beneath {};
         switch (landlock_path.access) {
@@ -935,6 +960,11 @@ static ErrorOr<void> restrict_filesystem_with_landlock(ReadonlySpan<PathRule> pa
         if (syscall(__NR_landlock_add_rule, ruleset_fd, LANDLOCK_RULE_PATH_BENEATH, &path_beneath, 0) < 0)
             return Error::from_syscall("landlock_add_rule"sv, errno);
     }
+
+    // eCryptfs opens its backing directories with the caller's credentials. The broker must start before
+    // Landlock is enforced so it can perform those opens using the helper's existing path rules.
+    if (needs_file_broker)
+        TRY(start_file_broker(paths));
 
     if (syscall(__NR_landlock_restrict_self, ruleset_fd, 0) < 0)
         return Error::from_syscall("landlock_restrict_self"sv, errno);

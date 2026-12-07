@@ -1,104 +1,80 @@
 /*
  * Copyright (c) 2024, Andrew Kaster <andrew@ladybird.org>
+ * Copyright (c) 2026-present, the Ladybird developers.
  *
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
-#include <LibGC/Heap.h>
-#include <LibWeb/Bindings/MessagePort.h>
-#include <LibWeb/HTML/EventNames.h>
+#include <AK/OwnPtr.h>
+#include <LibWeb/DOM/Event.h>
+#include <LibWeb/DOM/EventTarget.h>
+#include <LibWeb/HTML/DedicatedWorkerThreadLink.h>
 #include <LibWeb/HTML/Scripting/Environments.h>
-#include <LibWeb/HTML/StructuredSerialize.h>
 #include <LibWeb/HTML/WorkerAgentParent.h>
 #include <LibWeb/ServiceWorker/Client.h>
 #include <LibWeb/ServiceWorker/ServiceWorker.h>
-#include <LibWeb/WebIDL/DOMException.h>
+#include <LibWeb/ServiceWorker/ServiceWorkerRecord.h>
+#include <LibWebCommon/HTML/SerializationRecords.h>
 
 namespace Web::ServiceWorker {
 
-GC_DEFINE_ALLOCATOR(ServiceWorker);
+extern "C" {
+// Declared in Bindings/Rust/src/service_worker/service_worker.rs.
+ServiceWorker* web_rust_service_worker_create(void* realm, HTML::EnvironmentSettingsObject*, ServiceWorkerRecord*, Bindings::ServiceWorkerState);
+void web_rust_service_worker_set_state(ServiceWorker*, Bindings::ServiceWorkerState);
+DOM::EventTarget* web_rust_service_worker_event_target(ServiceWorker*);
+ServiceWorkerRecord* web_rust_service_worker_record(ServiceWorker*);
 
-ServiceWorker::ServiceWorker(HTML::EnvironmentSettingsObject& settings, ServiceWorkerRecord* service_worker_record)
-    : DOM::EventTarget()
-    , m_relevant_settings_object(settings)
-    , m_service_worker_record(service_worker_record)
-{
+FlatPtr web_service_worker_record_script_url(ServiceWorkerRecord*);
+void web_service_worker_record_unref(ServiceWorkerRecord*);
+void web_service_worker_post_message(ServiceWorkerRecord*, HTML::EnvironmentSettingsObject*, HTML::SerializedTransferRecord*);
 }
 
-ServiceWorker::~ServiceWorker() = default;
-
-GC::Ref<ServiceWorker> ServiceWorker::create(HTML::EnvironmentSettingsObject& settings, ServiceWorkerRecord* service_worker_record)
+GC::Ref<ServiceWorker> ServiceWorker::create(HTML::EnvironmentSettingsObject& environment, ServiceWorkerRecord& service_worker)
 {
-    return GC::Heap::the().allocate<ServiceWorker>(settings, service_worker_record);
+    service_worker.ref();
+    return *web_rust_service_worker_create(&environment.realm(), &environment, &service_worker, service_worker.state);
 }
 
-void ServiceWorker::visit_edges(Cell::Visitor& visitor)
+void ServiceWorker::set_service_worker_state(Bindings::ServiceWorkerState state)
 {
-    Base::visit_edges(visitor);
-    visitor.visit(m_relevant_settings_object);
+    web_rust_service_worker_set_state(this, state);
 }
 
-// https://w3c.github.io/ServiceWorker/#dom-serviceworker-postmessage-message-transfer
-WebIDL::ExceptionOr<void> ServiceWorker::post_message(JS::Realm& realm, JS::Value message, GC::RootVector<GC::Ref<JS::Object>> const& transfer)
+bool ServiceWorker::dispatch_event(GC::Ref<DOM::Event> event)
 {
-    // 1. Let serviceWorker be the service worker represented by this.
-    // 2. Let incumbentSettings be the incumbent settings object.
-    // 3. Let incumbentGlobal be incumbentSettings's global object.
-    // 4. Let serializeWithTransferResult be StructuredSerializeWithTransfer(message, options["transfer"]).
-    //    Rethrow any exceptions.
-    // 5. If the result of running the Should Skip Event algorithm with "message" and serviceWorker is true, then return.
-    // 6. Run these substeps in parallel:
-    //     1. If the result of running the Run Service Worker algorithm with serviceWorker is failure, then return.
-    //     2. Queue a task on the DOM manipulation task source to run the following steps:
-    //         ...
-    //         7. Dispatch e at destination.
-    auto serialized = TRY(HTML::structured_serialize_with_transfer(realm, message, transfer.span()));
-    if (m_state != ServiceWorkerState::Redundant && m_service_worker_record) {
-        if (m_service_worker_record->state == ServiceWorkerState::Activated)
-            m_service_worker_record->run_if_needed(*m_relevant_settings_object);
-        if (m_service_worker_record->state == ServiceWorkerState::Activated
-            && (!m_service_worker_record->agent || !m_service_worker_record->agent->dedicated_worker_thread_link()))
-            return {};
-        if (auto& agent = m_service_worker_record->agent; agent && agent->dedicated_worker_thread_link()) {
-            // The spec uses the incumbent settings object, but Chrome and Firefox use the receiver's
-            // relevant settings object (WPT: service-workers/service-worker/navigate-window.https.html).
-            auto& source = *m_relevant_settings_object;
-            agent->service_worker_message_queued();
-            agent->dedicated_worker_thread_link()->post_message_to_service_worker(ClientSnapshot::from_environment(source), source.origin(), move(serialized));
-        }
+    return event_target().dispatch_event(event);
+}
+
+DOM::EventTarget& ServiceWorker::event_target()
+{
+    return *web_rust_service_worker_event_target(this);
+}
+
+ServiceWorkerRecord* ServiceWorker::service_worker_record()
+{
+    return web_rust_service_worker_record(this);
+}
+
+void web_service_worker_record_unref(ServiceWorkerRecord* worker)
+{
+    worker->unref();
+}
+
+void web_service_worker_post_message(ServiceWorkerRecord* worker, HTML::EnvironmentSettingsObject* source, HTML::SerializedTransferRecord* record)
+{
+    auto owned_record = adopt_own(*record);
+    if (worker->state == ServiceWorkerState::Activated)
+        worker->run_if_needed(*source);
+    if (auto& agent = worker->agent; agent && agent->dedicated_worker_thread_link()) {
+        agent->service_worker_message_queued();
+        agent->dedicated_worker_thread_link()->post_message_to_service_worker(ClientSnapshot::from_environment(*source), source->origin(), move(*owned_record));
     }
-    return {};
 }
 
-// https://w3c.github.io/ServiceWorker/#dom-serviceworker-postmessage-options
-WebIDL::ExceptionOr<void> ServiceWorker::post_message(JS::Realm& realm, JS::Value message, Bindings::StructuredSerializeOptions const& options)
+FlatPtr web_service_worker_record_script_url(ServiceWorkerRecord* service_worker)
 {
-    // The postMessage(message, transfer) method steps are to run postMessage(message, options) with message and
-    // options whose transfer is transfer.
-    return post_message(realm, message, options.transfer);
+    return Utf16String::from_ascii_without_validation(service_worker->script_url.serialize().bytes()).into_raw();
 }
-
-// https://w3c.github.io/ServiceWorker/#dom-serviceworker-scripturl
-Utf16String ServiceWorker::script_url() const
-{
-    if (!m_service_worker_record)
-        return {};
-
-    auto serialized_url = m_service_worker_record->script_url.serialize();
-    return Utf16String::from_ascii_without_validation(serialized_url.bytes());
-}
-
-#undef __ENUMERATE
-#define __ENUMERATE(attribute_name, event_name)                           \
-    void ServiceWorker::set_##attribute_name(WebIDL::CallbackType* value) \
-    {                                                                     \
-        set_event_handler_attribute(event_name, value);                   \
-    }                                                                     \
-    WebIDL::CallbackType* ServiceWorker::attribute_name()                 \
-    {                                                                     \
-        return event_handler_attribute(event_name);                       \
-    }
-ENUMERATE_SERVICE_WORKER_EVENT_HANDLERS(__ENUMERATE)
-#undef __ENUMERATE
 
 }

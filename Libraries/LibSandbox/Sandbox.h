@@ -7,66 +7,37 @@
 #pragma once
 
 #include <AK/ByteString.h>
-#include <AK/EnumBits.h>
 #include <AK/Error.h>
 #include <AK/Optional.h>
 #include <AK/Platform.h>
+#include <AK/RefPtr.h>
 #include <AK/Span.h>
 #include <AK/StringView.h>
 #include <AK/Vector.h>
+#include <LibSandbox/Policy.h>
+
+namespace Core {
+
+class ProcessLaunchSandbox;
+
+}
 
 namespace Sandbox {
 
-#if defined(AK_OS_LINUX)
-struct PathRule {
-    enum class Access {
-        ReadOnly,
-        ReadAndExecute,
-        ReadWrite,
-    };
+// A policy is enforced at two points. The process that starts a helper prepares the launch before the helper exists,
+// which returns what to start the helper in on a system that confines a process from outside, and nothing on the
+// others. The helper then enters its sandbox once it has opened what it needs, which is where the other systems
+// confine it.
+[[nodiscard]] ErrorOr<RefPtr<Core::ProcessLaunchSandbox>> prepare_launch(Policy const&);
 
-    ByteString path;
-    Access access { Access::ReadOnly };
-    bool is_directory { false };
-};
+#if !defined(AK_OS_LINUX) && !defined(AK_OS_MACOS)
+// On Linux and macOS, a helper enters through the apply_sandbox() of its own, which adds what only that system and
+// that helper need.
+[[nodiscard]] ErrorOr<void> enter(Policy const&);
 #endif
 
 #if defined(AK_OS_MACOS)
-struct SeatbeltPath {
-    enum class Access {
-        ReadOnly,
-        ReadAndExecute,
-        ReadWrite,
-    };
-
-    ByteString path;
-    Access access { Access::ReadOnly };
-    bool is_directory { false };
-};
-
-enum class NetworkAccess {
-    Denied,
-    Allowed,
-    // Only UDP datagrams, sent to any host and received on sockets the helper binds itself, as ICE and mDNS need.
-    Datagrams,
-};
-
-// System services that a helper may use, in addition to its own Browser endpoint.
-enum class SystemService : u8 {
-    None = 0,
-    Fonts = 1 << 0,
-    Audio = 1 << 1,
-    VideoDecoding = 1 << 2,
-    GPU = 1 << 3,
-    IOSurface = 1 << 4,
-    // Mapping MAP_JIT memory, for the code that JIT compilers generate.
-    JIT = 1 << 5,
-    // Enumerating displays and following their refresh, which CoreGraphics and CoreVideo do through the window server.
-    Display = 1 << 6,
-    // Decoding audio with the platform's codecs, in addition to playing it.
-    AudioDecoding = 1 << 7,
-};
-AK_ENUM_BITWISE_OPERATORS(SystemService);
+using SeatbeltPath = PathRule;
 
 struct SeatbeltProfile {
     ReadonlySpan<SeatbeltPath> paths {};

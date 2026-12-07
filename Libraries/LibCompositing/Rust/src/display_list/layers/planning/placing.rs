@@ -39,7 +39,9 @@ use super::list_placement::{
     PlacedRunGroup, WhyAnimationHasNoLayer, WhyEffectIsComposited, WhyMediaHasNoLayer,
 };
 use super::raster_spaces_for_placing::{RasterSpaceGeometryForPlacing, RasterSpacesForPlacing};
-use crate::display_list::animated_transform_spaces::{effect_reads_below_it, spatial_nodes_under_transform_animations};
+use crate::display_list::animated_transform_spaces::{
+    SweepsOfTransformAnimations, effect_reads_below_it, spatial_nodes_under_transform_animations,
+};
 use crate::display_list::builder::{
     bounding_rect_computed_from_payload, for_each_command, has_inline_clip_in_its_own_space, record_can_paint_within,
 };
@@ -58,7 +60,6 @@ use crate::display_list::layers::{
 use crate::display_list::placement::{
     ANTIALIASING_MARGIN_IN_DEVICE_PIXELS, CompositeClip, FiltersAndClipsOfList, RasterSpace, RasterSpaceAnchorKind,
     RasterSpaceIndex, RunGroupIndex, RunGroups, ValuesFoldedDownSpatialChains, compositor_scroll_record_of,
-    enclosing_int_rect_within_extent_limit, is_finite_rect,
 };
 use crate::display_list::reach::Reach;
 use crate::display_list::replay::{OwnSpaceClipExtent, own_space_clip_extent};
@@ -118,16 +119,38 @@ pub(super) fn place_list(
     };
     let placing = ListBeingPlaced::new(inputs, spaces, geometries, nesting_of_live_effects, filters_and_clips)
         .with_effects_holding_content_of_several_spaces();
-    let (runs, mut animations_without_layers) = placing.place_run_groups();
-    let (media, media_without_layers) = placing.place_media(&runs, most_canvas_video_and_nested_context_layers);
-    let backdrop_reads = placing.backdrop_reads(&runs);
-    let placed = PlacedBeforeEffects {
-        runs,
-        media,
-        backdrop_reads,
+    // The tiles of a space whose anchor the compositor animates draw the effects inside it that read what is below
+    // them, which is only known to hold once the effects around them are placed. A space where it does not hold gets
+    // no content, and the list is placed again without it.
+    let mut animated_spaces_holding_readers_their_tiles_cannot_draw = Vec::new();
+    let (placed, media_without_layers, animations_without_layers, why_composited_regardless_of_layer_content) = loop {
+        let (runs, mut animations_without_layers) =
+            placing.place_run_groups(&animated_spaces_holding_readers_their_tiles_cannot_draw);
+        let (media, media_without_layers) = placing.place_media(&runs, most_canvas_video_and_nested_context_layers);
+        let backdrop_reads = placing.backdrop_reads(&runs);
+        let placed = PlacedBeforeEffects {
+            runs,
+            media,
+            backdrop_reads,
+        };
+        let why_composited_regardless_of_layer_content =
+            placing.effects_composited_regardless_of_layer_content(&placed, &mut animations_without_layers);
+        let more_animated_spaces_holding_readers_their_tiles_cannot_draw = placing
+            .animated_spaces_holding_readers_their_tiles_cannot_draw(
+                &placed,
+                &why_composited_regardless_of_layer_content,
+            );
+        if more_animated_spaces_holding_readers_their_tiles_cannot_draw.is_empty() {
+            break (
+                placed,
+                media_without_layers,
+                animations_without_layers,
+                why_composited_regardless_of_layer_content,
+            );
+        }
+        animated_spaces_holding_readers_their_tiles_cannot_draw
+            .extend(more_animated_spaces_holding_readers_their_tiles_cannot_draw);
     };
-    let why_composited_regardless_of_layer_content =
-        placing.effects_composited_regardless_of_layer_content(&placed, &mut animations_without_layers);
     let reach_of_animated_content = placing.reach_of_animated_content(&placed);
     let (placed_effects, innermost_placed_effect_at_or_around_by_effect_index) =
         placing.place_effects(&placed, &why_composited_regardless_of_layer_content);
@@ -180,8 +203,6 @@ struct EffectFacts {
     backdrop_reader: Option<BackdropReader>,
     holds_run_sorted_by_depth: bool,
     holds_records_blending_with_what_is_below_them: bool,
-    /// Includes the effect itself. Only effects that hold at least one run are considered.
-    holds_effect_reading_what_is_below_it: bool,
 }
 
 // What placing a list reads: its inputs, and what is worked out of them alone before anything is placed.
@@ -193,6 +214,7 @@ struct ListBeingPlaced<'a> {
     geometries: &'a [RasterSpaceGeometryForPlacing<'a>],
     nesting_of_live_effects: &'a NestingOfLiveEffects<'a>,
     filters_and_clips: FiltersAndClipsOfList<'a>,
+    sweeps_of_transform_animations: SweepsOfTransformAnimations,
     some_space_is_animated: bool,
     effect_facts: Vec<EffectFacts>,
     effects_in_paint_order_with_outer_before_inner: Vec<EffectNodeIndex>,
@@ -208,6 +230,7 @@ struct RunGroupsPlaced {
     run_moves_within_space_by_run_index: Vec<bool>,
     swept_reach_in_parent_space_by_space_index: Vec<Option<IntRect>>,
     reach_by_effect_index_once_worked_out: std::cell::OnceCell<Vec<IntRect>>,
+    reach_within_clips_fixed_in_space_once_worked_out_by_group_index: Vec<std::cell::OnceCell<IntRect>>,
     /// Empty where no effect holds content of several spaces.
     node_by_effect_holding_content_of_several_spaces: Vec<Option<NodeOfEffectHoldingContentOfSeveralSpaces>>,
 }
@@ -286,7 +309,6 @@ fn effect_facts_and_effects_in_paint_order(
             backdrop_reader,
             holds_run_sorted_by_depth: false,
             holds_records_blending_with_what_is_below_them: false,
-            holds_effect_reading_what_is_below_it: false,
         })
         .collect();
     tree.visit_effect_nodes_parents_first(|index| {
@@ -324,13 +346,6 @@ fn effect_facts_and_effects_in_paint_order(
             &mut facts.holds_records_blending_with_what_is_below_them
         });
     }
-    for &effect in &effects_in_paint_order_with_outer_before_inner {
-        if effect_facts[effect.0 as usize].backdrop_reader.is_some() || effect_reads_below_it(tree, effect) {
-            mark_effect_chain(tree, &mut effect_facts, effect, |facts| {
-                &mut facts.holds_effect_reading_what_is_below_it
-            });
-        }
-    }
     (effect_facts, effects_in_paint_order_with_outer_before_inner)
 }
 
@@ -359,6 +374,7 @@ impl<'a> ListBeingPlaced<'a> {
             geometries,
             nesting_of_live_effects,
             filters_and_clips,
+            sweeps_of_transform_animations: SweepsOfTransformAnimations::of(tree),
             some_space_is_animated,
             effect_facts,
             effects_in_paint_order_with_outer_before_inner,
@@ -373,6 +389,68 @@ impl<'a> ListBeingPlaced<'a> {
             context,
             space,
             &self.effect_holds_content_of_several_spaces_by_effect_index,
+        )
+    }
+
+    /// Where content of `context` drawn within `drawn_within` can show in the raster coordinates of `space`. Content
+    /// that moves within the space can show wherever the transform animations that move it take it, or where
+    /// something else moves it or a filter spreads it, wherever the clips fixed in the space let it show.
+    fn reach_of_content_in_space(
+        &self,
+        space: RasterSpaceIndex,
+        drawn_within: FloatRect,
+        context: ContextRef,
+        moves_within_space: bool,
+    ) -> Reach<IntRect> {
+        let geometry = &self.geometries[space.0];
+        if !moves_within_space {
+            return geometry
+                .raster
+                .reach_of_content(&self.filters_and_clips, drawn_within, context);
+        }
+        let reach_within_clips_fixed_in_space =
+            geometry.reach_of_content_within_clips_fixed_in_space(&self.filters_and_clips, context);
+        let a_filter_spreads_content = !self
+            .filters_and_clips
+            .filters
+            .nearest_spreading_effect_at_or_above(context.effect)
+            .is_none();
+        if a_filter_spreads_content {
+            return reach_within_clips_fixed_in_space;
+        }
+        let Some(swept_reach) = self.swept_reach_in_space(space, context.spatial, drawn_within) else {
+            return reach_within_clips_fixed_in_space;
+        };
+        let part_swept = reach_within_clips_fixed_in_space.part_of(swept_reach);
+        if part_swept.is_empty() {
+            Reach::Nothing
+        } else {
+            Reach::Within(part_swept)
+        }
+    }
+
+    /// Where content within `content_rect` of `node` can show in the raster coordinates of `space` wherever the
+    /// transform animations that move it within the space take it, with what antialiasing draws around it. None
+    /// where something other than transform animations moves it within the space, or they take it without bound.
+    fn swept_reach_in_space(
+        &self,
+        space: RasterSpaceIndex,
+        node: SpatialNodeIndex,
+        content_rect: FloatRect,
+    ) -> Option<IntRect> {
+        let (node_fixed_in_space, swept_bounds) = self.sweeps_of_transform_animations.swept_bounds_at_nearest_node(
+            self.tree,
+            node,
+            content_rect,
+            |node| !self.tables.spatial_moves_within_space(node, space),
+        )?;
+        let draw_matrix = self.geometries[space.0].raster.world.draw_matrix(node_fixed_in_space);
+        let margin = ANTIALIASING_MARGIN_IN_DEVICE_PIXELS;
+        Some(
+            swept_bounds
+                .mapped_through(draw_matrix)?
+                .enclosing_int_rect_within_extent_limit()
+                .inflated_edges(margin, margin, margin, margin),
         )
     }
 

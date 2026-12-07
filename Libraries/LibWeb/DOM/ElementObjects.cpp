@@ -97,7 +97,7 @@ struct RustElementObjectHooks {
         return vtable_pointer;
     }
 
-    // The vtable pointers that libweb_rust writes into the elements of the class T, which C++ writes itself into an
+    // The vtable pointer that libweb_rust writes into the elements of the class T, which C++ writes itself into an
     // element with a payload as it constructs it.
     template<typename T>
     static RustFFI::ElementClassVtables vtables_of()
@@ -112,22 +112,15 @@ struct RustElementObjectHooks {
     static RustFFI::ElementClassVtables vtables_of_probe()
     {
         auto const& element = probe<T>();
-        RustFFI::ElementClassVtables vtables {
+        // NB: The Animations::Animatable base of an element holds only its animations, which ElementPrefix keeps in an
+        //     opaque slot.
+        static_assert(sizeof(Animations::Animatable) == sizeof(void*));
+        void const* animatable = static_cast<Animations::Animatable const*>(&element);
+        VERIFY(animatable == reinterpret_cast<u8 const*>(&element) + offsetof(RustFFI::ElementPrefix, animations));
+        return {
             .vtable = vtable_pointer_of(element, element, 0),
-            .slottable_mixin = vtable_pointer_of<SlottableMixin>(element, element, offsetof(RustFFI::ElementPrefix, slottable_mixin_vtable)),
-            .aria_mixin = vtable_pointer_of<ARIA::ARIAMixin>(element, element, offsetof(RustFFI::ElementPrefix, aria_mixin_vtable)),
-            .animatable = vtable_pointer_of<Animations::Animatable>(element, element, offsetof(RustFFI::ElementPrefix, animatable_vtable)),
-            .global_event_handlers = nullptr,
-            .form_associated_element = nullptr,
             .probe = &element,
         };
-        if constexpr (IsBaseOf<HTML::HTMLElement, T>) {
-            vtables.global_event_handlers = vtable_pointer_of<HTML::GlobalEventHandlers>(element, element, offsetof(RustFFI::HTMLElementPrefix, global_event_handlers_vtable));
-            vtables.form_associated_element = vtable_pointer_of<HTML::FormAssociatedElement>(element, element, offsetof(RustFFI::HTMLElementPrefix, form_associated_element_vtable));
-        } else if constexpr (IsBaseOf<MathML::MathMLElement, T>) {
-            vtables.global_event_handlers = vtable_pointer_of<HTML::GlobalEventHandlers>(element, element, offsetof(RustFFI::MathMLElementPrefix, global_event_handlers_vtable));
-        }
-        return vtables;
     }
 
     static RustFFI::ElementObjectHooks make()

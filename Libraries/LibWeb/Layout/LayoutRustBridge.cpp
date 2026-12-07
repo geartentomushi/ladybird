@@ -230,6 +230,13 @@ static RustFFI::FfiSvgStyleReferences svg_style_reference_atoms(DOM::Element& el
         references.clip_path = svg_style_reference_fragment_atom(element, css_box_clip_path_url(element)).value();
         return references;
     }
+    // NB: A <clipPath> is clipped by the clipping path its own clip-path references.
+    //     https://drafts.fxtf.org/css-masking/#ClipPathElement
+    if (is<SVG::SVGClipPathElement>(element)) {
+        RustFFI::FfiSvgStyleReferences references {};
+        references.clip_path = svg_style_reference_fragment_atom(element, clip_path_url(element.style_record_groups())).value();
+        return references;
+    }
     if (!is<SVG::SVGGraphicsElement>(element))
         return {};
     auto urls = svg_style_reference_urls(element, element.style_record_groups());
@@ -261,7 +268,7 @@ static RustFFI::FfiSvgStyleReferences svg_style_reference_atoms(DOM::Element& el
 
 bool element_publishes_svg_style_references(DOM::Element const& element)
 {
-    return is<SVG::SVGGraphicsElement>(element) || !is<SVG::SVGElement>(element);
+    return is<SVG::SVGGraphicsElement>(element) || is<SVG::SVGClipPathElement>(element) || !is<SVG::SVGElement>(element);
 }
 
 bool clip_path_is_url(CSS::InstalledStyle const& style)

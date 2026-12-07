@@ -28,12 +28,12 @@ pub enum AnimatedNode {
 pub enum WhyAnimationHasNoLayer {
     InsideAnEffectTheCompositorCannotComposite(WhyCompositorCannotCompositeEffect),
     ItsFilterSpreadsWhatItFilters,
+    ItReadsWhatIsBelowIt,
     ItHoldsAnEffectThatReadsWhatIsBelowIt,
     ItHoldsRecordsThatBlendWithWhatIsBelowThem,
     ALaterEffectReadsItAsBackdrop,
     SortedByDepthInA3DSortingContext,
     NothingBoundsWhereItMoves,
-    ItCanShowOverAnEarlierCanvasOrVideo,
     MoreAnimationsThanLayersFor,
 }
 
@@ -44,6 +44,7 @@ impl std::fmt::Display for WhyAnimationHasNoLayer {
                 return write!(formatter, "inside a {why}");
             }
             WhyAnimationHasNoLayer::ItsFilterSpreadsWhatItFilters => "its filter spreads what it filters",
+            WhyAnimationHasNoLayer::ItReadsWhatIsBelowIt => "it reads what is below it",
             WhyAnimationHasNoLayer::ItHoldsAnEffectThatReadsWhatIsBelowIt => {
                 "it holds an effect that reads what is below it"
             }
@@ -53,9 +54,6 @@ impl std::fmt::Display for WhyAnimationHasNoLayer {
             WhyAnimationHasNoLayer::ALaterEffectReadsItAsBackdrop => "a later effect reads it as backdrop",
             WhyAnimationHasNoLayer::SortedByDepthInA3DSortingContext => "sorted by depth in a 3D sorting context",
             WhyAnimationHasNoLayer::NothingBoundsWhereItMoves => "nothing bounds where it moves",
-            WhyAnimationHasNoLayer::ItCanShowOverAnEarlierCanvasOrVideo => {
-                "it can show over an earlier canvas or video"
-            }
             WhyAnimationHasNoLayer::MoreAnimationsThanLayersFor => "past the most animations that get layers",
         })
     }

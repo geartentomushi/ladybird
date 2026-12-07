@@ -139,8 +139,10 @@ CorsPreflightId FetchEngineRecord::start_cors_preflight()
 void FetchEngineRecord::add_network_transport(NetworkTransportHandle& handle, FetchBodyDeliveryGate& delivery_gate)
 {
     ASSERT(is_on_owner_thread());
-    if (auto* records = m_records.ptr())
+    if (auto* records = m_records.ptr()) {
+        handle.set_control_executor(records->executor());
         records->add_network_transport(handle, delivery_gate);
+    }
 }
 
 void FetchEngineRecord::deliver_body(FetchByteChannel& channel)
@@ -419,6 +421,15 @@ FetchEngineRecords::FetchEngineRecords(NonnullOwnPtr<Agent> agent)
 
 FetchEngineRecords::~FetchEngineRecords()
 {
+    // A request waiting for its transfer keeps its own transport alive, so the transports that outlive the engine stop.
+    Vector<NonnullRefPtr<NetworkTransportHandle>> live_transports;
+    for (auto& [transport_id, transport] : m_network_transports) {
+        if (auto handle = transport.handle.strong_ref())
+            live_transports.append(handle.release_nonnull());
+    }
+    for (auto& handle : live_transports)
+        handle->stop();
+
     // NB: A continuation that waits for the agent can hold the last reference to its own record, so the records drop
     //     those continuations, which never run.
     Vector<NonnullRefPtr<FetchEngineRecord>> waiting_records;
@@ -609,36 +620,28 @@ void FetchEngineRecords::resolve_service_worker_wait(FetchId fetch_id, RefPtr<In
 void FetchEngineRecords::add_network_transport(NetworkTransportHandle& handle, FetchBodyDeliveryGate& delivery_gate)
 {
     ASSERT(is_on_owner_thread());
-    if (m_network_transport_count >= m_network_transport_count_to_sweep_at)
+    if (m_network_transports.size() >= m_network_transport_count_to_sweep_at)
         forget_network_transports_that_are_gone();
 
-    auto& client_transports = m_network_transports.ensure(handle.transport_epoch());
-    client_transports.highest_request_id = max(client_transports.highest_request_id, handle.request_id());
-    auto result = client_transports.transports.set(handle.request_id(), { handle, delivery_gate });
-    if (result == HashSetResult::InsertedNewEntry)
-        ++m_network_transport_count;
+    m_highest_registered_transport_id = max(m_highest_registered_transport_id, handle.id());
+    m_network_transports.set(handle.id(), { handle, delivery_gate });
 }
 
 void FetchEngineRecords::forget_network_transports_that_are_gone()
 {
-    m_network_transport_count = 0;
-    for (auto& [transport_epoch, client_transports] : m_network_transports) {
-        client_transports.transports.remove_all_matching([](auto&, auto& transport) { return !transport.handle; });
-        m_network_transport_count += client_transports.transports.size();
-    }
-    m_network_transport_count_to_sweep_at = max(smallest_network_transport_count_to_sweep_at, 2 * m_network_transport_count);
+    m_network_transports.remove_all_matching([](auto&, auto& transport) { return !transport.handle; });
+    m_network_transport_count_to_sweep_at = max(smallest_network_transport_count_to_sweep_at, 2 * m_network_transports.size());
 }
 
 void FetchEngineRecords::control_network_transport(Command::TransportControl const& control)
 {
     ASSERT(is_on_owner_thread());
-    auto client_transports = m_network_transports.get(control.transport_epoch);
-    if (!client_transports.has_value() || control.request_id > client_transports->highest_request_id) {
+    if (!control.transport_id.value() || control.transport_id > m_highest_registered_transport_id) {
         m_agent->misbehaved("The agent controlled a network transport the engine never had"sv);
         return;
     }
 
-    auto transport = client_transports->transports.get(control.request_id);
+    auto transport = m_network_transports.get(control.transport_id);
     if (!transport.has_value())
         return;
     auto handle = transport->handle.strong_ref();
@@ -648,8 +651,7 @@ void FetchEngineRecords::control_network_transport(Command::TransportControl con
 
     control.operation.visit(
         [&](Command::TransportControl::StopTransport) { handle->stop(); },
-        [&](Command::TransportControl::ReleaseNavigationHold) { delivery_gate->release_hold(); },
-        [&](Command::TransportControl::ReleaseNavigationHoldUpTo const& release) { delivery_gate->release_hold_up_to(release.byte_count); });
+        [&](Command::TransportControl::ReleaseNavigationHold) { delivery_gate->release_hold(); });
 }
 
 void FetchEngineRecords::remove(Badge<FetchEngineRecord>, FetchId fetch_id)

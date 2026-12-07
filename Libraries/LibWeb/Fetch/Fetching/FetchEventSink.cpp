@@ -19,7 +19,6 @@
 #include <LibWeb/Page/Page.h>
 #include <LibWeb/ServiceWorker/HandleFetch.h>
 #include <LibWeb/WebDriver/BiDi/Network.h>
-#include <LibWeb/WebIDL/DOMException.h>
 
 namespace Web::Fetch::Fetching {
 
@@ -90,18 +89,17 @@ static void read_request_body_stream(GC::Ref<Infrastructure::FetchController> co
         return;
 
     auto const& task_destination = controller->task_destination();
-    auto& realm = HTML::relevant_realm(*task_destination.get<GC::Ref<JS::Object>>());
+    auto& settings_object = *task_destination.get<GC::Ref<HTML::EnvironmentSettingsObject>>();
 
     // 3. Let processBodyError given e be these steps:
-    auto process_body_error = GC::create_function(GC::Heap::the(), GC::captures(realm, controller), [](auto& realm, auto& controller, JS::Value error) {
+    auto process_body_error = GC::create_function(GC::Heap::the(), GC::captures(settings_object, controller), [](auto& settings_object, auto& controller, Streams::StreamError error) {
         // 1. If fetchParams is canceled, then abort these steps.
         if (controller->control_block().is_canceled())
             return;
 
         // 2. If e is an "AbortError" DOMException, then abort fetchParams’s controller.
-        auto const* exception = error.is_object() ? Bindings::dom_exception_from_object(error.as_object()) : nullptr;
-        if (exception && exception->name() == "AbortError"_utf16_fly_string)
-            controller->abort(realm, {});
+        if (error == Streams::StreamError::AbortError)
+            controller->abort(settings_object);
         // 3. Otherwise, terminate fetchParams’s controller.
         else
             controller->terminate();
@@ -116,7 +114,7 @@ static void read_request_body_stream(GC::Ref<Infrastructure::FetchController> co
     auto process_end_of_body_steps = GC::create_function(GC::Heap::the(), GC::captures(controller), [](auto& controller) {
         process_end_of_body(controller);
     });
-    HTML::TemporaryExecutionContext const execution_context { realm, HTML::TemporaryExecutionContext::CallbacksEnabled::Yes };
+    HTML::TemporaryExecutionContext const execution_context { settings_object, HTML::TemporaryExecutionContext::CallbacksEnabled::Yes };
     request_body_reader->body->incrementally_read_loop(request_body_reader->reader, task_destination, process_body_chunk_steps, process_end_of_body_steps, process_body_error);
 }
 
@@ -129,11 +127,11 @@ static void drain_request_body_stream(GC::Ref<Infrastructure::FetchController> c
         return;
 
     auto const& task_destination = controller->task_destination();
-    auto& realm = HTML::relevant_realm(*task_destination.get<GC::Ref<JS::Object>>());
+    auto& settings_object = *task_destination.get<GC::Ref<HTML::EnvironmentSettingsObject>>();
     auto ignore_chunk = GC::create_function(GC::Heap::the(), [](ByteBuffer) { });
     auto ignore_end_of_body = GC::create_function(GC::Heap::the(), [] { });
-    auto ignore_error = GC::create_function(GC::Heap::the(), [](JS::Value) { });
-    HTML::TemporaryExecutionContext const execution_context { realm, HTML::TemporaryExecutionContext::CallbacksEnabled::Yes };
+    auto ignore_error = GC::create_function(GC::Heap::the(), [](Streams::StreamError) { });
+    HTML::TemporaryExecutionContext const execution_context { settings_object, HTML::TemporaryExecutionContext::CallbacksEnabled::Yes };
     request_body_reader->body->incrementally_read_loop(request_body_reader->reader, task_destination, ignore_chunk, ignore_end_of_body, ignore_error);
 }
 
@@ -190,7 +188,7 @@ void FetchEventSink::handle_event(Engine::EngineEvent event)
             ServiceWorker::handle_fetch(controller, move(handle_fetch.request));
         },
         [&](Engine::Event::ViolationReport const& report) {
-            ContentSecurityPolicy::report_a_violation_of_a_request(controller->realm(), report.violation);
+            ContentSecurityPolicy::report_a_violation_of_a_request(controller->settings_object(), report.violation);
         },
         [&](Engine::Event::RequestTransmissionEnded const& ended) {
             controller->control_block().settle_network_phases(ended.network_phases);

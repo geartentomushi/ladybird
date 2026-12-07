@@ -58,7 +58,10 @@ struct ExtractExceptionOrValueType<ExceptionOr<void>> {
 
 }
 
-ALWAYS_INLINE JS::Completion exception_to_throw_completion(JS::VM& vm, JS::Realm& realm, auto&& exception)
+// Takes the pending JavaScript exception out of the Rust bindings, as a throw completion.
+WEB_API JS::Completion take_pending_javascript_exception();
+
+ALWAYS_INLINE JS::Completion exception_to_throw_completion(JS::Realm& realm, auto&& exception)
 {
     return exception.visit(
         [&](SimpleException const& exception) {
@@ -66,7 +69,7 @@ ALWAYS_INLINE JS::Completion exception_to_throw_completion(JS::VM& vm, JS::Realm
             switch (exception.type) {
 #define E(x)                     \
     case SimpleExceptionType::x: \
-        return vm.template throw_completion<JS::x>(message);
+        return realm.vm().template throw_completion<JS::x>(message);
 
                 ENUMERATE_SIMPLE_WEBIDL_EXCEPTION_TYPES(E)
 
@@ -78,8 +81,8 @@ ALWAYS_INLINE JS::Completion exception_to_throw_completion(JS::VM& vm, JS::Realm
         [&](GC::Ref<DOMException> const& exception) {
             return throw_completion(realm, exception);
         },
-        [&](JS::Completion const& completion) {
-            return completion;
+        [&](PendingJavaScriptException const&) {
+            return take_pending_javascript_exception();
         });
 }
 
@@ -91,13 +94,13 @@ using ExtractExceptionOrValueType = typename Detail::ExtractExceptionOrValueType
 // ExceptionOr<T>: JS::ThrowCompletionOr<T>
 // T: JS::ThrowCompletionOr<T>
 template<typename F, typename T = decltype(declval<F>()()), typename Ret = Conditional<!IsExceptionOr<T> && !IsVoid<T> && !IsThrowCompletionOr<T>, T, ExtractExceptionOrValueType<T>>>
-JS::ThrowCompletionOr<Ret> throw_dom_exception_if_needed(JS::VM& vm, JS::Realm& realm, F&& fn)
+JS::ThrowCompletionOr<Ret> throw_dom_exception_if_needed(JS::Realm& realm, F&& fn)
 {
     if constexpr (IsExceptionOr<T>) {
         auto&& result = fn();
 
         if (result.is_exception())
-            return WebIDL::exception_to_throw_completion(vm, realm, result.exception());
+            return WebIDL::exception_to_throw_completion(realm, result.exception());
 
         if constexpr (requires(T v) { v.value(); })
             return result.value();

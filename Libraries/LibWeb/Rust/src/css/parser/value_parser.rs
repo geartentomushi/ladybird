@@ -2102,6 +2102,7 @@ fn parse_text_box_shorthand(values: &[ComponentValue]) -> ParseOutcome {
     )))
 }
 
+
 fn parse_text_emphasis_style_property(values: &[ComponentValue]) -> ParseOutcome {
     let mut tokens = values.iter().filter(|value| !value.is_whitespace());
     if let Some(string) = tokens.next().and_then(ComponentValue::string) {
@@ -7168,11 +7169,6 @@ pub(crate) fn parse_entire_css_primitive_from_source(
         .iter()
         .all(ComponentValue::is_whitespace)
         .then(|| StyleValueArc::new(parsed))
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn rust_is_valid_animation_name_custom_ident(source: FfiUtf16View) -> bool {
-    source.units().is_some_and(is_valid_animation_name)
 }
 
 pub(crate) fn is_valid_animation_name(source: TokenizerInput<'_>) -> bool {

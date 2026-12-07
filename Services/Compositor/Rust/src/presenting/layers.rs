@@ -112,7 +112,17 @@ impl LiveContentVersions for LiveContentVersionsOfFrame<'_> {
     }
 
     fn image_frame_pixel_generation(&self, image_frame: ImageFrameResourceId) -> Option<u64> {
-        self.live_content.image_frames.get(&image_frame.0).copied()
+        self.live_content
+            .image_frames
+            .get(&image_frame.0)
+            .map(|frame| frame.pixel_generation)
+    }
+
+    fn image_frame_has_gain_map(&self, image_frame: ImageFrameResourceId) -> bool {
+        self.live_content
+            .image_frames
+            .get(&image_frame.0)
+            .is_some_and(|frame| frame.gain_map_headroom > 1.0)
     }
 
     fn nested_context_frame_generation(&self, nested_context: CompositorContextId) -> Option<u64> {
@@ -262,6 +272,8 @@ struct CachedRasterSpaceGeometry {
 #[derive(Clone)]
 struct NameOfLayerForOverlay {
     name: Rc<str>,
+    name_without_index_and_raster_space: Rc<str>,
+    raster_space: Rc<str>,
     nodes_named: Rc<[NamedVisualContextNode]>,
 }
 
@@ -477,8 +489,8 @@ impl PaintedLayers {
             .any(|compositing| !compositing.is_held_by_frame())
     }
 
-    /// Whether the window server shows every layer of the frame, so that the frame holds none and needs no store. It
-    /// shows the base layer only where it shows every layer above it.
+    /// Whether the window server shows every layer of the frame that can show in the viewport, so that the frame draws
+    /// none and needs no store. It shows the base layer only where it shows every such layer above it.
     pub fn window_server_shows_every_layer(&self) -> bool {
         self.compositing_of_layers
             .first()
@@ -1245,6 +1257,15 @@ impl ContextPresenting {
                 ..compositing_of_layer(stack, layer_index, &composite_offsets, &spaces_to_frame)
             })
             .collect();
+        let headroom_gain_maps_of_context_reach = live_content
+            .image_frames
+            .values()
+            .map(|frame| frame.gain_map_headroom)
+            .fold(1.0f32, f32::max);
+        let headroom_of_display_for_gain_maps = env
+            .window_server_may_show_high_dynamic_range
+            .then(|| self.quantized_high_dynamic_range_headroom())
+            .flatten();
         let live_content_versions = LiveContentVersionsOfFrame {
             live_content,
             nested_contexts: env.nested_contexts,
@@ -1358,10 +1379,22 @@ impl ContextPresenting {
                     frame_shows_too_many_tiles = true;
                     break;
                 }
+                let extended_range_headroom = if tile.draws_image_with_gain_map
+                    && presentation_by_layer[tile.layer_index.0] == LayerPresentation::ShownByWindowServer
+                    && window_server_compositing.shows_extended_range_tiles
+                {
+                    headroom_of_display_for_gain_maps
+                        .map(|headroom_of_display| headroom_of_display.min(headroom_gain_maps_of_context_reach))
+                } else {
+                    None
+                };
+                let content_hash = extended_range_headroom.map_or(tile.content_hash, |headroom| {
+                    tile.content_hash_with_gain_map_headroom(headroom)
+                });
                 let coverage = self
                     .layers
                     .tiles
-                    .current_coverage(tile.content_hash, part_of_cell_needed)
+                    .current_coverage(content_hash, part_of_cell_needed)
                     .unwrap_or_else(|| {
                         tile_keying.coverage_of_tile(
                             &band_tile_keys.tile_keys,
@@ -1372,7 +1405,9 @@ impl ContextPresenting {
                     });
                 shown_tiles_by_layer[tile.layer_index.0].push(TileShownInFrame {
                     coord: tile.coord,
-                    content_hash: tile.content_hash,
+                    content_hash,
+                    extended_range_headroom,
+                    headroom_gain_maps_of_context_reach,
                     part_of_cell_needed,
                     cuts: tile.cuts.clone(),
                     raster_margin_in_device_pixels: tile.raster_margin_in_device_pixels,
@@ -1517,6 +1552,8 @@ impl ContextPresenting {
         let mut names_of_layers = stack_of_frames.names_of_layers_for_overlay.borrow_mut();
         let name_not_shown = NameOfLayerForOverlay {
             name: Rc::from(""),
+            name_without_index_and_raster_space: Rc::from(""),
+            raster_space: Rc::from(""),
             nodes_named: Rc::default(),
         };
         let why_context_shows_no_media = self.why_window_server_shows_no_media_of_this_context(env);
@@ -1586,14 +1623,24 @@ impl ContextPresenting {
                         },
                     },
                 };
-                let NameOfLayerForOverlay { name, nodes_named } = if name_is_shown_by_layer[position] {
+                let NameOfLayerForOverlay {
+                    name,
+                    name_without_index_and_raster_space,
+                    raster_space,
+                    nodes_named,
+                } = if name_is_shown_by_layer[position] {
                     names_of_layers
                         .entry(layer_index)
                         .or_insert_with(|| {
                             let node_namer = NodeNamesFromIndicesNotingNodes::default();
                             let name = Rc::from(stack.name_of_layer(layer_index, &node_namer));
+                            let name_without_index_and_raster_space =
+                                Rc::from(stack.name_of_layer_without_index_and_raster_space(layer_index, &node_namer));
+                            let raster_space = Rc::from(stack.name_of_raster_space_of_layer(layer_index, &node_namer));
                             NameOfLayerForOverlay {
                                 name,
+                                name_without_index_and_raster_space,
+                                raster_space,
                                 nodes_named: Rc::from(node_namer.nodes_named.into_inner()),
                             }
                         })
@@ -1612,7 +1659,10 @@ impl ContextPresenting {
                 };
                 ModelLayer {
                     identity: compositing.identity,
+                    layer_index,
                     name,
+                    name_without_index_and_raster_space,
+                    raster_space,
                     nodes_named,
                     hidden: hidden_by_layer[position],
                     space_to_frame,
@@ -1836,7 +1886,7 @@ impl ContextPresenting {
             };
             // Replays the records within `record_spans`, or the whole list, into a target whose origin is that of the
             // layer's space.
-            let replay = |target: &Rc<PaintingSurface>, record_spans: Option<&[ListSpan]>| {
+            let replay = |target: &Rc<PaintingSurface>, record_spans: Option<&[ListSpan]>, gain_map_headroom| {
                 let geometry = &band_tile_keys().geometry;
                 let selection = ReplaySelection {
                     record_spans,
@@ -1844,6 +1894,7 @@ impl ContextPresenting {
                         .then_some(&geometry.clips_left_to_composite[..]),
                     composited_effect: stack.innermost_composited_effect_at_or_around_band(layer.band_index),
                     allows_lcd_text,
+                    gain_map_headroom,
                     frame_edge_backdrop_blurs_mirror_at: frame_rect_in_layer_space.map(IntRect::to_float),
                     raster_root: stack.spaces[raster_space_index.0].raster_root(),
                     effect_geometry_shared_among_replays: Some(&effect_geometry_by_raster_space[raster_space_index.0]),
@@ -1865,23 +1916,24 @@ impl ContextPresenting {
                         self.layers
                             .tiles
                             .paint_own_surface(env, like, compositing.identity, painting, |target| {
-                                replay(target, Some(std::slice::from_ref(&record_span)));
+                                replay(target, Some(std::slice::from_ref(&record_span)), None);
                             });
                     layer_update.work_counts.tiles_rastered += u64::from(painted);
                 }
                 continue;
             }
-            let replay_tiles = |target: &Rc<PaintingSurface>, tiles_replayed: &[&TileShownInFrame]| {
-                let tile_keys = &band_tile_keys().tile_keys;
-                let record_spans = (!tiles_replay_the_whole_list).then(|| {
-                    tile_keys.record_spans_of_tiles(
-                        tiles_replayed
-                            .iter()
-                            .map(|tile| tile_keys.tile(tile.coord, layer_index).expect("a shown tile is keyed")),
-                    )
-                });
-                replay(target, record_spans.as_deref());
-            };
+            let replay_tiles =
+                |target: &Rc<PaintingSurface>, tiles_replayed: &[&TileShownInFrame], gain_map_headroom| {
+                    let tile_keys = &band_tile_keys().tile_keys;
+                    let record_spans = (!tiles_replay_the_whole_list).then(|| {
+                        tile_keys.record_spans_of_tiles(
+                            tiles_replayed
+                                .iter()
+                                .map(|tile| tile_keys.tile(tile.coord, layer_index).expect("a shown tile is keyed")),
+                        )
+                    });
+                    replay(target, record_spans.as_deref(), gain_map_headroom);
+                };
             let rastered = self.layers.tiles.raster_layer(
                 env,
                 like,

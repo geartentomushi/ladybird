@@ -80,6 +80,8 @@ struct Binding {
     in_parameters: bool,
     /// Whether this has the name of a parameter of a function with a scope for its parameters.
     is_parameter: bool,
+    /// Whether this is a parameter of a simple parameter list, which has its value before any code can read it.
+    has_value_from_start: bool,
 }
 
 /// What is known of a name in the function being generated.
@@ -703,6 +705,7 @@ impl Generator<'_> {
                 is_catch_parameter: false,
                 in_parameters: false,
                 is_parameter: false,
+                has_value_from_start: false,
             });
             if let Location::Local(index) = location {
                 let empty = generator.context.constants.add_empty();
@@ -903,6 +906,7 @@ impl Generator<'_> {
             is_catch_parameter: false,
             in_parameters: false,
             is_parameter: parameter.is_some_and(|parameter| parameter.is_parameter),
+            has_value_from_start: false,
         })
     }
 
@@ -949,6 +953,7 @@ impl Generator<'_> {
             is_catch_parameter: false,
             in_parameters: false,
             is_parameter: false,
+            has_value_from_start: false,
         });
     }
 
@@ -1058,6 +1063,7 @@ impl Generator<'_> {
                 is_catch_parameter: false,
                 in_parameters: false,
                 is_parameter: false,
+                has_value_from_start: true,
             });
         }
         if reads_arguments_from_frame {
@@ -1187,6 +1193,7 @@ impl Generator<'_> {
             is_catch_parameter: false,
             in_parameters: false,
             is_parameter: false,
+            has_value_from_start: true,
         });
     }
 
@@ -1243,6 +1250,7 @@ impl Generator<'_> {
             is_catch_parameter: false,
             in_parameters: true,
             is_parameter: true,
+            has_value_from_start: false,
         });
     }
 
@@ -1270,6 +1278,7 @@ impl Generator<'_> {
             is_catch_parameter: false,
             in_parameters,
             is_parameter: false,
+            has_value_from_start: false,
         });
     }
 
@@ -1329,6 +1338,7 @@ impl Generator<'_> {
             is_catch_parameter: false,
             in_parameters,
             is_parameter: false,
+            has_value_from_start: false,
         });
     }
 
@@ -1438,6 +1448,7 @@ impl Generator<'_> {
                     local_index: 0,
                     is_global: false,
                     declaration_kind: Some(kind),
+                    has_value_from_start: false,
                 };
             }
         }
@@ -1487,6 +1498,7 @@ impl Generator<'_> {
             is_catch_parameter: false,
             in_parameters: false,
             is_parameter: false,
+            has_value_from_start: false,
         });
         self.identifier_of_binding(index)
     }
@@ -1556,6 +1568,7 @@ impl Generator<'_> {
             local_index,
             is_global: binding.is_global,
             declaration_kind: binding.kind,
+            has_value_from_start: binding.has_value_from_start,
         }
     }
 
@@ -1595,6 +1608,7 @@ impl Generator<'_> {
             is_catch_parameter: false,
             in_parameters: false,
             is_parameter: false,
+            has_value_from_start: false,
         })
     }
 
@@ -1627,6 +1641,7 @@ impl Generator<'_> {
             is_catch_parameter: false,
             in_parameters: false,
             is_parameter: false,
+            has_value_from_start: false,
         })
     }
 
@@ -1760,6 +1775,10 @@ impl Generator<'_> {
             let mut resolution = Resolution::default();
             if let Some(kind) = binding.kind {
                 resolution.set_declaration_kind(kind);
+            } else if binding.has_value_from_start {
+                // NB: A parameter of a simple parameter list has its value before any code can read it, which is all
+                //     that a `var` of the name tells the functions nested in the code.
+                resolution.set_declaration_kind(DeclarationKind::Var);
             }
             scope
                 .scope_resolutions
@@ -1887,6 +1906,7 @@ impl Generator<'_> {
                     is_catch_parameter: false,
                     in_parameters: false,
                     is_parameter: false,
+                    has_value_from_start: false,
                 })
             }
         };
@@ -1909,15 +1929,17 @@ impl Generator<'_> {
     }
 
     /// A function declaration of a block comes up, which got evaluated when the block started. In code that is not strict
-    /// a `var` of the function gets the value from here on, unless a lexical binding is in the way.
-    pub(super) fn function_declaration_in_block(&mut self, name: Name) {
+    /// a `var` of a plain function gets the value from here on, unless a lexical binding is in the way.
+    pub(super) fn function_declaration_in_block(&mut self, name: Name, kind: FunctionKind) {
         let scope = &mut self.context.scope;
         let block = scope.current_block;
         let inner = scope
             .binding_of(name)
             .filter(|&binding| scope.binding(binding).block == block)
             .expect("the block binds its functions");
-        if self.strict {
+        // B.3.2 Block-Level Function Declarations Web Legacy Compatibility Semantics, https://tc39.es/ecma262/#sec-block-level-function-declarations-web-legacy-compatibility-semantics
+        // NB: Only a FunctionDeclaration gets a var binding, not a generator or async function declaration.
+        if self.strict || kind != FunctionKind::Normal {
             return;
         }
         // NB: Only the parameter of a `catch` is no reason for a function not to hoist out of a block.
@@ -2027,6 +2049,7 @@ impl Generator<'_> {
                 is_catch_parameter: false,
                 in_parameters: false,
                 is_parameter: false,
+                has_value_from_start: false,
             });
         }
         let environment = ScopeEnvironment { register, parent, held };

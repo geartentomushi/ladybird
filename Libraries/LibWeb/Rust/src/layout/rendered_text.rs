@@ -110,8 +110,8 @@ pub(super) fn transform_uses_locale(transform: u8) -> bool {
     )
 }
 
-/// Enrolls the text under `root` whose casing, loose line breaking or emphasis depends on its language, and answers whether there was
-/// any. This only enrolls text; source views are requested after DOM language invalidation completes.
+/// Enrolls the text under `root` whose casing, small capitals, loose line breaking or emphasis depends on its language, and answers
+/// whether there was any. This only enrolls text; source views are requested after DOM language invalidation completes.
 pub(crate) fn enroll_text_after_language_change(arena: &mut LayoutNodeArena, root: NodeSlotId) -> bool {
     let depends_on_language = |arena: &LayoutNodeArena, node: NodeSlotId| {
         if !super::node_facts::kind_is_text(arena.data(node).kind.get()) {
@@ -123,6 +123,11 @@ pub(crate) fn enroll_text_after_language_change(arena: &mut LayoutNodeArena, roo
                 transform_uses_locale(values.inherited_text().text_transform)
                     || values.line_break() == crate::css::css_enums::line_break::LOOSE
                     || super::text_emphasis::uses_auto_position(values)
+                    || values
+                        .font()
+                        .frozen_font_list
+                        .list()
+                        .is_some_and(|list| list.asks_for_small_capitals())
             })
     };
     let mut enrolled = Vec::new();
@@ -160,6 +165,7 @@ pub(crate) struct TextChunkCacheKey {
     pub(crate) word_break: u8,
     pub(crate) line_break: u8,
     pub(crate) line_break_language: super::text_chunker::LineBreakLanguage,
+    pub(crate) case_language: libgfx_rust::font::CaseLanguage,
     pub(crate) breaks_after_soft_hyphen: bool,
     pub(crate) font_variant_emoji: u8,
     /// A frozen cascade only moves when a load fills one of its faces in. The chunks made against it hold it.
@@ -711,6 +717,7 @@ mod tests {
             word_break: 0,
             line_break: crate::css::css_enums::line_break::LOOSE,
             line_break_language: LineBreakLanguage::Japanese,
+            case_language: libgfx_rust::font::CaseLanguage::Default,
             breaks_after_soft_hyphen: true,
             font_variant_emoji: 0,
             frozen_font_list: crate::css::style::pointer_key::PointerLookup::new(&frozen_font_list, ()),
@@ -771,6 +778,7 @@ mod tests {
             word_break: 0,
             line_break: crate::css::css_enums::line_break::AUTO,
             line_break_language: crate::layout::text_chunker::LineBreakLanguage::Other,
+            case_language: libgfx_rust::font::CaseLanguage::Default,
             breaks_after_soft_hyphen: true,
             font_variant_emoji: 0,
             frozen_font_list: crate::css::style::pointer_key::PointerLookup::new(&frozen_font_list, ()),

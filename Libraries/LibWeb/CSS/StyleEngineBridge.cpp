@@ -94,9 +94,15 @@ void StyleEngine::list_arrival(DOM::Node& node)
     if (m_arrivals_unlisted)
         return;
     if (m_listed_arrivals.size() == max_listed_arrivals) {
-        m_arrivals_unlisted = true;
-        m_listed_arrivals.clear();
-        return;
+        m_listed_arrivals.remove_all_matching([](auto const& weak_node) {
+            auto pointer = weak_node.ptr();
+            return !pointer || !pointer->is_connected() || !pointer->style_arrival_pending();
+        });
+        if (m_listed_arrivals.size() == max_listed_arrivals) {
+            m_arrivals_unlisted = true;
+            m_listed_arrivals.clear();
+            return;
+        }
     }
     m_listed_arrivals.append(GC::Weak<DOM::Node> { node });
 }
@@ -267,6 +273,22 @@ StyleEngineFFI::FfiRecordDemandAnswer StyleEngine::answer_record_demand(Layout::
     return StyleEngineFFI::style_engine_answer_record_demand(m_render_document->host(), &read, node.value(), to_underlying(demand));
 }
 
+// Whether a style scope of the document holds a @starting-style rule, without which every element's starting style is
+// its after-change style.
+// OPTIMIZATION: Only a change to the document's style sheets or shadow roots moves the answer.
+bool StyleEngine::has_starting_style_rules()
+{
+    auto& document = m_style_computer->document();
+    if (m_starting_style_rules_checked_generation != document.style_sheet_set_generation()) {
+        m_starting_style_rules_checked_generation = document.style_sheet_set_generation();
+        m_document_has_starting_style_rules = document.style_scope().rule_cache().has_starting_style_rules();
+        document.for_each_shadow_root([&](DOM::ShadowRoot& shadow_root) {
+            m_document_has_starting_style_rules = m_document_has_starting_style_rules || shadow_root.style_scope().rule_cache().has_starting_style_rules();
+        });
+    }
+    return m_document_has_starting_style_rules;
+}
+
 StyleAtomID StyleEngine::intern_atom(Utf16FlyString const& name)
 {
     return StyleAtomID { StyleEngineFFI::document_host_intern_atom(host(), name.raw_identity()) };
@@ -370,12 +392,34 @@ void StyleEngine::note_pending_arrivals(size_t count)
     flush_deferred_geometry_transaction_before_non_replayable_input(*this, m_style_computer);
     request_frame_for_first_recorded_input(*this, m_style_computer);
     m_pending_arrival_count += count;
+    publish_arrival_state();
+}
+
+void StyleEngine::forget_pending_arrivals()
+{
+    m_pending_arrival_count = 0;
+    publish_arrival_state();
+}
+
+void StyleEngine::set_may_have_waiting_children(bool value)
+{
+    m_may_have_waiting_children = value;
+    publish_arrival_state();
 }
 
 void StyleEngine::note_waiting_arrivals_may_arrive()
 {
     request_frame_for_first_recorded_input(*this, m_style_computer);
     ++m_pending_arrival_count;
+    publish_arrival_state();
+}
+
+// NB: libweb_rust reads from the document whether a connecting node that waits to arrive with its parent element needs
+//     an arrival of its own recorded, see Node::inserted().
+void StyleEngine::publish_arrival_state() const
+{
+    if (m_style_computer)
+        m_style_computer->document().set_style_engine_notes_arrivals_without_waiting_children(has_pending_arrivals() && !m_may_have_waiting_children);
 }
 
 void StyleEngine::note_waiting_arrivals_if_keys_moved(Layout::BegunRead const& read)
@@ -556,6 +600,41 @@ bool StyleEngine::has_recorded_input() const
     return m_pending_arrival_count > 0 || StyleEngineFFI::style_engine_has_staged_input(host());
 }
 
+bool StyleEngine::pending_arrivals_cannot_affect_chain(Layout::BegunRead const& read, ReadonlySpan<u32> chain_style_nodes) const
+{
+    if (m_arrivals_unlisted || m_may_have_waiting_children
+        || !m_nodes_with_pending_initial_features.is_empty()
+        || !m_nodes_awaiting_preparation_for_style_computation.is_empty())
+        return false;
+    auto chain_contains = [&](DOM::Node const& node) {
+        auto id = node.style_node_id();
+        return id != 0 && chain_style_nodes.contains_slow(id.value());
+    };
+    // NB: An arrival can change whether its parent is :empty, which a sibling combinator reads from the parent's
+    //     following siblings and their subtrees.
+    Vector<u32, 8> parents_whose_emptiness_may_move_the_chain;
+    for (auto const& weak_node : m_listed_arrivals) {
+        auto node = weak_node.ptr();
+        if (!node || !node->is_connected() || !node->style_arrival_pending())
+            continue;
+        if (is<DOM::ShadowRoot>(node->root()))
+            return false;
+        auto const* parent = node->parent_or_shadow_host();
+        if (!parent)
+            return false;
+        if (chain_contains(*node) || chain_contains(*parent))
+            return false;
+        auto const* grandparent = parent->parent_element().ptr();
+        if (!grandparent || !chain_contains(*grandparent))
+            continue;
+        if (parent->style_node_id() == 0)
+            return false;
+        parents_whose_emptiness_may_move_the_chain.append(parent->style_node_id().value());
+    }
+    return parents_whose_emptiness_may_move_the_chain.is_empty()
+        || !StyleEngineFFI::style_engine_any_element_read_emptiness(host(), &read, parents_whose_emptiness_may_move_the_chain.data(), parents_whose_emptiness_may_move_the_chain.size());
+}
+
 void StyleEngine::submit_recorded_input()
 {
     if (m_style_computer)
@@ -645,9 +724,11 @@ Vector<CollectedStyleSheetResourceContext> collect_style_sheet_resource_contexts
 // What a style update's document computation inputs lend the engine for the call that takes them, which copies
 // what it keeps.
 struct StyleEngine::LentComputationInputs {
+    ~LentComputationInputs() { StyleEngineFFI::style_engine_lent_custom_functions_release(custom_functions); }
+
     StyleEngineFFI::FfiDocumentStyleComputationInputs inputs {};
     String document_base_url;
-    Vector<StyleEngineFFI::FfiCustomFunctionEntry> custom_functions;
+    StyleEngineFFI::LentCustomFunctions* custom_functions { nullptr };
 };
 
 void StyleEngine::gather_computation_inputs(LentComputationInputs& lent)
@@ -690,32 +771,18 @@ void StyleEngine::gather_computation_inputs(LentComputationInputs& lent)
     //               visits them only after one, and a document with many shadow trees pays nothing per update.
     if (m_function_rules_checked_generation != document.style_sheet_set_generation()) {
         m_function_rules_checked_generation = document.style_sheet_set_generation();
-        auto has_function_rules = [](StyleScope const& scope) { return !scope.rule_cache().function_rules.is_empty(); };
+        auto has_function_rules = [](StyleScope const& scope) { return scope.rule_cache().has_functions(); };
         m_document_has_function_rules = has_function_rules(document.style_scope());
         document.for_each_shadow_root([&](DOM::ShadowRoot& shadow_root) {
             m_document_has_function_rules = m_document_has_function_rules || has_function_rules(shadow_root.style_scope());
         });
     }
     if (m_document_has_function_rules) {
-        auto& style_engine = m_style_computer->style_engine();
+        lent.custom_functions = StyleEngineFFI::style_engine_lent_custom_functions_create();
         auto publish_scope = [&](StyleScope const& scope) {
-            StyleEngineFFI::FfiCustomFunctionEntry entry {
-                .function = nullptr,
-                .scope = bit_cast<FlatPtr>(&scope),
-                .parent_scope = bit_cast<FlatPtr>(scope.parent_style_scope()),
-                .tree_scope = scope.style_engine_tree_scope().value(),
-                .layer = 0,
-                .origin = 0,
-            };
-            auto const& rules = scope.rule_cache().function_rules;
-            if (rules.is_empty())
-                lent.custom_functions.append(entry);
-            for (auto const& rule : rules) {
-                entry.function = rule.rule.handle();
-                entry.layer = rule.qualified_layer_name.is_empty() ? 0 : style_engine.intern_atom(rule.qualified_layer_name).value();
-                entry.origin = cascade_origin_precedence(rule.cascade_origin);
-                lent.custom_functions.append(entry);
-            }
+            StyleEngineFFI::style_engine_lent_custom_functions_add_scope(
+                lent.custom_functions, host(), scope.rule_cache().handle(), bit_cast<FlatPtr>(&scope),
+                bit_cast<FlatPtr>(scope.parent_style_scope()), scope.style_engine_tree_scope().value());
         };
         publish_scope(document.style_scope());
         document.for_each_shadow_root([&](DOM::ShadowRoot& shadow_root) { publish_scope(shadow_root.style_scope()); });
@@ -759,8 +826,9 @@ void StyleEngine::gather_computation_inputs(LentComputationInputs& lent)
         .media_feature_values = reinterpret_cast<StyleEngineFFI::FfiHostHandle>(media_environment.values),
         .media_feature_value_count = media_environment.value_count,
         .media_length_resolution_context = reinterpret_cast<StyleEngineFFI::FfiHostHandle>(media_environment.length_resolution_context),
-        .custom_functions = reinterpret_cast<StyleEngineFFI::FfiHostHandle>(lent.custom_functions.data()),
-        .custom_function_count = lent.custom_functions.size(),
+        .custom_functions = lent.custom_functions ? reinterpret_cast<StyleEngineFFI::FfiHostHandle>(StyleEngineFFI::style_engine_lent_custom_functions_entries(lent.custom_functions)) : StyleEngineFFI::FfiHostHandle {},
+        .custom_function_count = lent.custom_functions ? StyleEngineFFI::style_engine_lent_custom_functions_count(lent.custom_functions) : 0,
+        .has_starting_style_rules = has_starting_style_rules(),
     };
     if (auto supported = m_style_computer->document().supported_color_schemes(); supported.has_value()) {
         lent.inputs.has_document_supported_schemes = true;

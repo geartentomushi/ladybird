@@ -6,10 +6,8 @@
 
 #pragma once
 
-#include <AK/AtomicRefCounted.h>
 #include <AK/FixedArray.h>
 #include <AK/Optional.h>
-#include <AK/RefPtr.h>
 #include <AK/Time.h>
 #include <LibMediaCodecs/CodecID.h>
 #include <LibMediaCodecs/FrameFlags.h>
@@ -17,15 +15,6 @@
 namespace Media {
 
 class CodedFrame final {
-    struct AlphaData : AtomicRefCounted<AlphaData> {
-        explicit AlphaData(FixedArray<u8> bytes)
-            : bytes(move(bytes))
-        {
-        }
-
-        FixedArray<u8> bytes;
-    };
-
 public:
     CodedFrame(CodecID codec_id, AK::Duration presentation_timestamp, AK::Duration decode_timestamp, AK::Duration duration, FrameFlags flags, FixedArray<u8>&& data, Optional<FixedArray<u8>> new_codec_configuration = {})
         : m_codec_id(codec_id)
@@ -45,11 +34,21 @@ public:
         m_leading_discard = other.m_leading_discard;
         m_trailing_discard = other.m_trailing_discard;
         m_maximum_scene_luminance = other.m_maximum_scene_luminance;
-        m_has_alpha = other.m_has_alpha;
-        m_alpha_data = other.m_alpha_data;
+        if (!other.m_alpha_data.is_empty())
+            m_alpha_data = MUST(other.m_alpha_data.clone());
     }
 
     CodedFrame(CodedFrame&&) = default;
+
+    // The copy has no alpha data.
+    CodedFrame with_data(FixedArray<u8> data, Optional<FixedArray<u8>> new_codec_configuration) const
+    {
+        CodedFrame frame { m_codec_id, m_presentation_timestamp, m_decode_timestamp, m_duration, m_flags, move(data), move(new_codec_configuration) };
+        frame.m_leading_discard = m_leading_discard;
+        frame.m_trailing_discard = m_trailing_discard;
+        frame.m_maximum_scene_luminance = m_maximum_scene_luminance;
+        return frame;
+    }
 
     CodedFrame& operator=(CodedFrame const& other)
     {
@@ -83,19 +82,16 @@ public:
         return {};
     }
     void set_maximum_scene_luminance(Optional<float> luminance) { m_maximum_scene_luminance = luminance.value_or(0); }
+    // The alpha of the frame's picture, coded as a separate frame that the container carries beside this one.
+    Optional<ReadonlyBytes> alpha_data() const LIFETIME_BOUND
+    {
+        if (m_alpha_data.is_empty())
+            return {};
+        return m_alpha_data.span();
+    }
+    void set_alpha_data(FixedArray<u8> alpha_data) { m_alpha_data = move(alpha_data); }
     bool is_keyframe() const { return has_flag(m_flags, FrameFlags::Keyframe); }
     ReadonlyBytes data() const LIFETIME_BOUND { return m_data.span(); }
-    bool has_alpha() const { return m_has_alpha; }
-    void set_has_alpha(bool has_alpha) { m_has_alpha = has_alpha; }
-    ReadonlyBytes alpha_data() const LIFETIME_BOUND { return m_alpha_data ? m_alpha_data->bytes.span() : ReadonlyBytes {}; }
-    ErrorOr<void> set_alpha_data(FixedArray<u8> data)
-    {
-        if (!data.is_empty())
-            m_alpha_data = TRY(try_make_ref_counted<AlphaData>(move(data)));
-        else
-            m_alpha_data.clear();
-        return {};
-    }
     Optional<ReadonlyBytes> new_codec_configuration() const LIFETIME_BOUND
     {
         if (!m_has_new_codec_configuration)
@@ -109,12 +105,6 @@ public:
         m_has_new_codec_configuration = true;
     }
 
-    void clear_new_codec_configuration()
-    {
-        m_new_codec_configuration = {};
-        m_has_new_codec_configuration = false;
-    }
-
 private:
     Optional<FixedArray<u8>> new_codec_configuration_storage() const
     {
@@ -126,7 +116,6 @@ private:
     CodecID m_codec_id;
     FrameFlags m_flags;
     bool m_has_new_codec_configuration { false };
-    bool m_has_alpha { false };
     // Stored here to fit in padding.
     float m_maximum_scene_luminance { 0 };
     AK::Duration m_presentation_timestamp;
@@ -135,8 +124,8 @@ private:
     AK::Duration m_leading_discard;
     AK::Duration m_trailing_discard;
     FixedArray<u8> m_data;
-    RefPtr<AlphaData> m_alpha_data;
     FixedArray<u8> m_new_codec_configuration;
+    FixedArray<u8> m_alpha_data;
 };
 
 }

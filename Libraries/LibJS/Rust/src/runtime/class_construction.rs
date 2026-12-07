@@ -174,6 +174,14 @@ pub fn construct_class(
         running_execution_context(vm).private_environment(),
     );
 
+    if let Some(source_code) = &blueprint.source_code {
+        class_constructor.set_source_text_range(
+            source_code,
+            blueprint.source_text_offset,
+            blueprint.source_text_length,
+        );
+    }
+
     class_constructor.set_inferred_name(vm, class_name, None);
     class_constructor.set_home_object_of_class_constructor(prototype);
     class_constructor.define_direct_property(
@@ -223,7 +231,6 @@ pub fn construct_class(
                     vm.lexical_environment(),
                     running_execution_context(vm).private_environment(),
                     home_object,
-                    realm.function_prototype(),
                 );
 
                 let method_value = Value::from_object(method_function);
@@ -357,7 +364,6 @@ pub fn construct_class(
                             vm.lexical_environment(),
                             running_execution_context(vm).private_environment(),
                             home_object,
-                            realm.function_prototype(),
                         );
                         if has_computed_name {
                             let ClassElementName::PropertyKey(key) = &element_name else {
@@ -397,7 +403,6 @@ pub fn construct_class(
                     vm.lexical_environment(),
                     running_execution_context(vm).private_environment(),
                     home_object,
-                    realm.function_prototype(),
                 );
                 static_elements.push(StaticElement::Block(body_function));
             }
@@ -445,14 +450,6 @@ pub fn construct_class(
                 )?;
             }
         }
-    }
-
-    if let Some(source_code) = &blueprint.source_code {
-        class_constructor.set_source_text_range(
-            source_code,
-            blueprint.source_text_offset,
-            blueprint.source_text_length,
-        );
     }
 
     Ok(class_constructor)

@@ -6,6 +6,7 @@
  */
 
 #include <AK/Utf16StringBuilder.h>
+#include <LibGC/RootHashTable.h>
 #include <LibGC/RootVector.h>
 #include <LibWeb/ARIA/Roles.h>
 #include <LibWeb/CSS/CSSStyleProperties.h>
@@ -17,14 +18,14 @@
 #include <LibWeb/CSS/StyleValues/DisplayStyleValue.h>
 #include <LibWeb/CSS/Zoom.h>
 #include <LibWeb/DOM/Document.h>
-#include <LibWeb/DOM/DocumentFragment.h>
 #include <LibWeb/DOM/EditingHostManager.h>
-#include <LibWeb/DOM/ElementFactory.h>
 #include <LibWeb/DOM/ElementRareData.h>
+#include <LibWeb/DOM/Event.h>
 #include <LibWeb/DOM/LiveNodeList.h>
 #include <LibWeb/DOM/Position.h>
 #include <LibWeb/DOM/Range.h>
 #include <LibWeb/DOM/ShadowRoot.h>
+#include <LibWeb/DOM/SubtreeInsertionScope.h>
 #include <LibWeb/HTML/BrowsingContext.h>
 #include <LibWeb/HTML/CustomElements/CustomElementDefinition.h>
 #include <LibWeb/HTML/CustomElements/CustomElementRegistry.h>
@@ -34,6 +35,7 @@
 #include <LibWeb/HTML/HTMLBRElement.h>
 #include <LibWeb/HTML/HTMLBaseElement.h>
 #include <LibWeb/HTML/HTMLBodyElement.h>
+#include <LibWeb/HTML/HTMLDetailsElement.h>
 #include <LibWeb/HTML/HTMLDialogElement.h>
 #include <LibWeb/HTML/HTMLElement.h>
 #include <LibWeb/HTML/HTMLFrameSetElement.h>
@@ -64,7 +66,7 @@
 #include <LibWeb/Painting/PaintFacts.h>
 #include <LibWeb/Selection/Selection.h>
 #include <LibWeb/UIEvents/EventNames.h>
-#include <LibWeb/UIEvents/PointerEvent.h>
+#include <LibWeb/UIEvents/MouseEvent.h>
 #include <LibWeb/WebIDL/DOMException.h>
 #include <LibWeb/WebIDL/ExceptionOr.h>
 #include <LibWebCommon/Infra/CharacterTypes.h>
@@ -131,11 +133,12 @@ FormAssociatedElement::RareData& HTMLElement::ensure_form_associated_rare_data()
     return ensure_html_element_rare_data();
 }
 
-static Optional<Utf16View> optional_utf16_view(Optional<Utf16String> const& string)
+// https://w3c.github.io/webdriver/#dfn-clear-algorithm
+// NB: libweb_rust runs the clear algorithm of a class that has one in Rust, or else the reset algorithm, which the
+//     class defines in either language, see Rust/src/html/form_controls.rs.
+void HTMLElement::clear_algorithm()
 {
-    if (!string.has_value())
-        return {};
-    return string->utf16_view();
+    DOM::RustFFI::rust_html_run_clear_algorithm(this);
 }
 
 HTMLElement::HTMLElement(DOM::VtableProbe probe)
@@ -148,14 +151,8 @@ HTMLElement::HTMLElement(DOM::RustMadePrefix prefix)
 {
     // NB: libweb_rust reads an HTML element as the HTMLElementPrefix it starts with.
     static_assert(sizeof(HTMLElement) == sizeof(DOM::RustFFI::HTMLElementPrefix));
-    static_assert(offsetof(HTMLElement, m_content_editable_state) == offsetof(DOM::RustFFI::HTMLElementPrefix, content_editable_state));
-    static_assert(offsetof(HTMLElement, m_click_in_progress) == offsetof(DOM::RustFFI::HTMLElementPrefix, click_in_progress));
-    static_assert(offsetof(HTMLElement, m_popover_visibility_state) == offsetof(DOM::RustFFI::HTMLElementPrefix, popover_visibility_state));
-    static_assert(offsetof(HTMLElement, m_popover_showing_or_hiding) == offsetof(DOM::RustFFI::HTMLElementPrefix, popover_showing_or_hiding));
-
-    // NB: The fields libweb_rust reads start after all of the base class, where every C++ ABI places them, and not in
-    //     its tail padding, where only the Itanium ABI could.
-    static_assert(offsetof(HTMLElement, m_content_editable_state) >= sizeof(DOM::Element));
+    // NB: An HTML element keeps its state in DOM::Element::m_html_element_state, and has no fields of its own.
+    static_assert(sizeof(HTMLElement) == sizeof(DOM::Element));
 }
 
 HTMLElement::~HTMLElement() = default;
@@ -163,47 +160,6 @@ HTMLElement::~HTMLElement() = default;
 // `:popover-open` is a fact about the element, and the style engine is told what an element now
 // holds rather than asking. The top layer marks the element for its own reasons; that says nothing
 // about which selectors reach it.
-// https://html.spec.whatwg.org/multipage/dom.html#dom-translate
-bool HTMLElement::translate() const
-{
-    // The translate IDL attribute must, on getting, return true if the element's translation mode is
-    // translate-enabled, and false otherwise
-    return translation_mode() == TranslationMode::TranslateEnabled;
-}
-
-// https://html.spec.whatwg.org/multipage/dom.html#dom-translate
-void HTMLElement::set_translate(bool new_value)
-{
-    // On setting, it must set the content attribute's value to "yes" if the new value is true, and set the content
-    // attribute's value to "no" otherwise.
-    if (new_value)
-        set_attribute_value(HTML::AttributeNames::translate, "yes"_utf16);
-    else
-        set_attribute_value(HTML::AttributeNames::translate, "no"_utf16);
-}
-
-// https://html.spec.whatwg.org/multipage/dom.html#dom-dir
-Utf16FlyString HTMLElement::dir() const
-{
-    // FIXME: This should probably be `Reflect` in the IDL.
-    // The dir IDL attribute on an element must reflect the dir content attribute of that element, limited to only known values.
-    auto dir = attribute(HTML::AttributeNames::dir);
-
-    if (dir.has_value() && dir->equals_ignoring_ascii_case(u"ltr"sv))
-        return "ltr"_utf16_fly_string;
-    if (dir.has_value() && dir->equals_ignoring_ascii_case(u"rtl"sv))
-        return "rtl"_utf16_fly_string;
-    if (dir.has_value() && dir->equals_ignoring_ascii_case(u"auto"sv))
-        return "auto"_utf16_fly_string;
-
-    return {};
-}
-
-void HTMLElement::set_dir(Utf16View dir)
-{
-    set_attribute_value(HTML::AttributeNames::dir, dir);
-}
-
 bool HTMLElement::is_focusable() const
 {
     // https://html.spec.whatwg.org/multipage/interaction.html#the-tabindex-attribute:the-button-element
@@ -249,506 +205,49 @@ bool HTMLElement::is_focusable() const
         && meets_focusable_area_rendering_requirements();
 }
 
-// https://html.spec.whatwg.org/multipage/interaction.html#dom-iscontenteditable
-bool HTMLElement::is_content_editable() const
-{
-    // The isContentEditable IDL attribute, on getting, must return true if the element is either an editing host or
-    // editable, and false otherwise.
-    return is_editable_or_editing_host();
-}
-
-Utf16FlyString HTMLElement::content_editable() const
-{
-    switch (m_content_editable_state) {
-    case ContentEditableState::True:
-        return "true"_utf16_fly_string;
-    case ContentEditableState::False:
-        return "false"_utf16_fly_string;
-    case ContentEditableState::PlaintextOnly:
-        return "plaintext-only"_utf16_fly_string;
-    case ContentEditableState::Inherit:
-        return "inherit"_utf16_fly_string;
-    }
-    VERIFY_NOT_REACHED();
-}
-
-// https://html.spec.whatwg.org/multipage/interaction.html#contenteditable
-WebIDL::ExceptionOr<void> HTMLElement::set_content_editable(Utf16FlyString const& content_editable)
-{
-    if (content_editable.equals_ignoring_ascii_case(u"inherit"sv)) {
-        remove_attribute(HTML::AttributeNames::contenteditable);
-        return {};
-    }
-    if (content_editable.equals_ignoring_ascii_case(u"true"sv)) {
-        set_attribute_value(HTML::AttributeNames::contenteditable, "true"_utf16);
-        return {};
-    }
-    if (content_editable.equals_ignoring_ascii_case(u"plaintext-only"sv)) {
-        set_attribute_value(HTML::AttributeNames::contenteditable, "plaintext-only"_utf16);
-        return {};
-    }
-    if (content_editable.equals_ignoring_ascii_case(u"false"sv)) {
-        set_attribute_value(HTML::AttributeNames::contenteditable, "false"_utf16);
-        return {};
-    }
-    return WebIDL::SyntaxError::create("Invalid contentEditable value, must be 'true', 'false', 'plaintext-only' or 'inherit'"_utf16);
-}
-
 // https://html.spec.whatwg.org/multipage/dom.html#set-the-inner-text-steps
+// NB: libweb_rust runs the steps, see Rust/src/html/inner_text.rs.
 void HTMLElement::set_inner_text(Utf16View const& text)
 {
-    // 1. Let fragment be the rendered text fragment for value given element's node document.
-    auto fragment = rendered_text_fragment(text);
-
-    // 2. Replace all with fragment within element.
-    replace_all(fragment);
-}
-
-// https://html.spec.whatwg.org/multipage/dom.html#merge-with-the-next-text-node
-static void merge_with_the_next_text_node(DOM::Text& node)
-{
-    // 1. Let next be node's next sibling.
-    auto next = node.next_sibling();
-
-    // 2. If next is not a Text node, then return.
-    auto* text = as_if<DOM::Text>(next);
-    if (!text)
-        return;
-
-    // 3. Replace data with node, node's data's length, 0, and next's data.
-    MUST(node.replace_data(node.length_in_utf16_code_units(), 0, text->data()));
-
-    // 4. Remove next.
-    next->remove();
-}
-
-// https://html.spec.whatwg.org/multipage/dom.html#the-innertext-idl-attribute:dom-outertext-2
-WebIDL::ExceptionOr<void> HTMLElement::set_outer_text(Utf16View const& value)
-{
-    // 1. If this's parent is null, then throw a "NoModificationAllowedError" DOMException.
-    if (!parent())
-        return WebIDL::NoModificationAllowedError::create("setOuterText: parent is null"_utf16);
-
-    // 2. Let next be this's next sibling.
-    auto* next = next_sibling();
-
-    // 3. Let previous be this's previous sibling.
-    auto* previous = previous_sibling();
-
-    // 4. Let fragment be the rendered text fragment for the given value given this's node document.
-    auto fragment = rendered_text_fragment(value);
-
-    // 5. If fragment has no children, then append a new Text node whose data is the empty string and node document is this's node document to fragment.
-    if (!fragment->has_children())
-        MUST(fragment->append_child(document().create_text_node({})));
-
-    // 6. Replace this with fragment within this's parent.
-    TRY(parent()->replace_child(fragment, *this));
-
-    // 7. If next is non-null and next's previous sibling is a Text node, then merge with the next text node given next's previous sibling.
-    if (next && is<DOM::Text>(next->previous_sibling()))
-        merge_with_the_next_text_node(static_cast<DOM::Text&>(*next->previous_sibling()));
-
-    // 8. If previous is a Text node, then merge with the next text node given previous.
-    if (auto* previous_text = as_if<DOM::Text>(previous))
-        merge_with_the_next_text_node(*previous_text);
-
-    return {};
-}
-
-// https://html.spec.whatwg.org/multipage/dom.html#rendered-text-fragment
-GC::Ref<DOM::DocumentFragment> HTMLElement::rendered_text_fragment(Utf16View const& input)
-{
-    // 1. Let fragment be a new DocumentFragment whose node document is document.
-    auto fragment = DOM::DocumentFragment::create(document());
-
-    // 2. Let position be a position variable for input, initially pointing at the start of input.
-    size_t position = 0;
-
-    // 3. Let text be the empty string.
-    // 4. While position is not past the end of input:
-    while (position < input.length_in_code_units()) {
-        auto start = position;
-
-        // 1. Collect a sequence of code points that are not U+000A LF or U+000D CR from input given position, and set
-        //    text to the result.
-        while (position < input.length_in_code_units() && !first_is_one_of(input.code_unit_at(position), u'\n', u'\r'))
-            ++position;
-
-        auto text = input.substring_view(start, position - start);
-
-        // 2. If text is not the empty string, then append a new Text node whose data is text and node document is
-        //    document to fragment.
-        if (!text.is_empty()) {
-            MUST(fragment->append_child(document().create_text_node(Utf16String::from_utf16(text))));
-        }
-
-        // 3. While position is not past the end of input, and the code point at position is either U+000A LF or U+000D CR:
-        while (position < input.length_in_code_units() && first_is_one_of(input.code_unit_at(position), u'\n', u'\r')) {
-            // 1. If the code point at position is U+000D CR and the next code point is U+000A LF, then advance position
-            //    to the next code point in input.
-            if (input.code_unit_at(position) == '\r') {
-                if (position + 1 < input.length_in_code_units() && input.code_unit_at(position + 1) == '\n')
-                    ++position;
-            }
-
-            // 2. Advance position to the next code point in input.
-            ++position;
-
-            // 3. Append the result of creating an element given document, "br", and the HTML namespace to fragment.
-            auto br_element = MUST(DOM::create_element(document(), HTML::TagNames::br, Namespace::HTML));
-            MUST(fragment->append_child(br_element));
-        }
-    }
-
-    // 5. Return fragment.
-    return fragment;
-}
-
-struct RequiredLineBreakCount {
-    int count { 0 };
-};
-
-// NB: The text of a CSS text box produced by a Text node, before the CSS 'white-space' processing rules have been
-//     applied to it. These rules collapse whitespace across the boundaries of inline boxes, so they are applied once
-//     the text of a whole inline formatting context has been collected.
-struct UnprocessedText {
-    Utf16String text;
-    CSS::WhiteSpaceCollapse white_space_collapse;
-};
-
-// NB: These mark the start and the end of the items of a box that establishes an independent formatting context
-//     without being block-level, such as an inline-block. The text of such a box has the CSS 'white-space'
-//     processing rules applied as its own block, and to the text around it, the box is content that whitespace does
-//     not collapse across.
-struct AtomicInlineStart { };
-struct AtomicInlineEnd { };
-
-using RenderedTextItem = Variant<Utf16String, RequiredLineBreakCount, UnprocessedText, AtomicInlineStart, AtomicInlineEnd>;
-
-enum class StartsAndEndsLine : u8 {
-    No,
-    Yes,
-};
-
-// https://drafts.csswg.org/css-text/#white-space-processing
-// NB: This applies the rules to the unprocessed text in items, as modified by the rendered text collection steps:
-//     collapsible spaces at the end of lines are always collapsed, but they are only removed if the line is the last
-//     line of the block, or it ends with a br element. Only forced line breaks and the start and end of blocks end
-//     lines here, so collapsible spaces at soft wrap opportunities are never removed.
-static void apply_white_space_processing_rules(Vector<RenderedTextItem>& items, StartsAndEndsLine starts_and_ends_line)
-{
-    enum class Kind : u8 {
-        Other,
-        CollapsibleSpace,
-        CollapsibleSegmentBreak,
-        PreservedSegmentBreak,
-        Removed,
-    };
-
-    struct Character {
-        size_t item_index { 0 };
-        char16_t code_unit { 0 };
-        Kind kind { Kind::Other };
-    };
-
-    // NB: An entry of the inline formatting context that is not a character of unprocessed text.
-    enum class Boundary : u8 {
-        LineBreak,
-        AtomicInline,
-    };
-
-    Vector<Variant<Character, Boundary>> entries;
-    if (starts_and_ends_line == StartsAndEndsLine::Yes)
-        entries.append(Boundary::LineBreak);
-
-    for (size_t index = 0; index < items.size(); ++index) {
-        auto const& item = items[index];
-        if (auto const* run = item.get_pointer<UnprocessedText>()) {
-            auto mode = run->white_space_collapse;
-            auto spaces_are_collapsible = first_is_one_of(mode, CSS::WhiteSpaceCollapse::Collapse, CSS::WhiteSpaceCollapse::PreserveBreaks);
-            auto segment_breaks_are_collapsible = mode == CSS::WhiteSpaceCollapse::Collapse;
-            auto text = run->text.utf16_view();
-            for (size_t offset = 0; offset < text.length_in_code_units(); ++offset) {
-                auto code_unit = text.code_unit_at(offset);
-                Character character { index, code_unit, Kind::Other };
-                // NB: Carriage returns are treated identically to spaces in all respects.
-                if (code_unit == ' ' || code_unit == '\t' || code_unit == '\r') {
-                    if (spaces_are_collapsible)
-                        character.kind = Kind::CollapsibleSpace;
-                } else if (code_unit == '\n') {
-                    if (segment_breaks_are_collapsible)
-                        character.kind = Kind::CollapsibleSegmentBreak;
-                    else if (mode == CSS::WhiteSpaceCollapse::PreserveSpaces)
-                        character.code_unit = ' ';
-                    else
-                        character.kind = Kind::PreservedSegmentBreak;
-                }
-
-                if (character.kind == Kind::PreservedSegmentBreak) {
-                    entries.append(Boundary::LineBreak);
-                    entries.append(character);
-                    entries.append(Boundary::LineBreak);
-                } else {
-                    entries.append(character);
-                }
-            }
-        } else if (auto const* string = item.get_pointer<Utf16String>()) {
-            if (*string == u"\n"sv)
-                entries.append(Boundary::LineBreak);
-        } else if (item.has<RequiredLineBreakCount>()) {
-            entries.append(Boundary::LineBreak);
-        } else if (item.has<AtomicInlineStart>()) {
-            // NB: The items of the box have already been processed, so skip over them.
-            size_t depth = 1;
-            while (depth > 0 && ++index < items.size()) {
-                if (items[index].has<AtomicInlineStart>())
-                    ++depth;
-                else if (items[index].has<AtomicInlineEnd>())
-                    --depth;
-            }
-            entries.append(Boundary::AtomicInline);
-        }
-    }
-
-    if (starts_and_ends_line == StartsAndEndsLine::Yes)
-        entries.append(Boundary::LineBreak);
-
-    // Phase I: Collapsing and Transformation
-    // 1. Any sequence of collapsible spaces and tabs immediately preceding or following a segment break is removed.
-    for (size_t index = 0; index < entries.size(); ++index) {
-        auto const* segment_break = entries[index].get_pointer<Character>();
-        if (!segment_break || !first_is_one_of(segment_break->kind, Kind::CollapsibleSegmentBreak, Kind::PreservedSegmentBreak))
-            continue;
-        // NB: Returns whether the walk away from the segment break continues past the entry at other_index.
-        auto remove_collapsible_space = [&](size_t other_index) {
-            auto& entry = entries[other_index];
-            if (auto const* boundary = entry.get_pointer<Boundary>())
-                return *boundary == Boundary::LineBreak;
-            auto& character = entry.get<Character>();
-            if (character.kind == Kind::CollapsibleSpace)
-                character.kind = Kind::Removed;
-            return character.kind == Kind::Removed;
-        };
-        for (size_t other_index = index; other_index > 0 && remove_collapsible_space(other_index - 1); --other_index) { }
-        for (size_t other_index = index + 1; other_index < entries.size() && remove_collapsible_space(other_index); ++other_index) { }
-    }
-
-    // 2. Collapsible segment breaks are transformed for rendering according to the segment break transformation
-    //    rules.
-    // 3. Every collapsible tab is converted to a collapsible space (U+0020).
-    // NB: Any collapsible segment break that is not removed is converted to a space. A collapsible segment break that
-    //     follows another one becomes a space that the next step collapses.
-    for (auto& entry : entries) {
-        if (auto* character = entry.get_pointer<Character>()) {
-            if (character->kind == Kind::CollapsibleSegmentBreak)
-                character->kind = Kind::CollapsibleSpace;
-            if (character->kind == Kind::CollapsibleSpace)
-                character->code_unit = ' ';
-        }
-    }
-
-    // 4. Any collapsible space immediately following another collapsible space, even one outside the boundary of the
-    //    inline containing that space, provided both spaces are within the same inline formatting context, is
-    //    collapsed to have zero advance width.
-    bool previous_is_collapsible_space = false;
-    for (auto& entry : entries) {
-        if (auto* character = entry.get_pointer<Character>()) {
-            if (character->kind == Kind::Removed)
-                continue;
-            if (character->kind == Kind::CollapsibleSpace) {
-                if (previous_is_collapsible_space)
-                    character->kind = Kind::Removed;
-                previous_is_collapsible_space = true;
-                continue;
-            }
-        }
-        previous_is_collapsible_space = false;
-    }
-
-    // Phase II: Trimming and Positioning
-    // 1. A sequence of collapsible spaces at the beginning of a line is removed.
-    // 3. A sequence of collapsible spaces at the end of a line is removed.
-    auto remove_collapsible_spaces_at_line_edge = [&](Vector<size_t> const& indices) {
-        bool at_line_edge = false;
-        for (auto index : indices) {
-            auto& entry = entries[index];
-            if (auto* boundary = entry.get_pointer<Boundary>()) {
-                at_line_edge = *boundary == Boundary::LineBreak;
-                continue;
-            }
-            auto& character = entry.get<Character>();
-            if (character.kind == Kind::Removed)
-                continue;
-            if (character.kind == Kind::CollapsibleSpace && at_line_edge) {
-                character.kind = Kind::Removed;
-                continue;
-            }
-            at_line_edge = false;
-        }
-    };
-    Vector<size_t> indices;
-    indices.ensure_capacity(entries.size());
-    for (size_t index = 0; index < entries.size(); ++index)
-        indices.append(index);
-    remove_collapsible_spaces_at_line_edge(indices);
-    indices.reverse();
-    remove_collapsible_spaces_at_line_edge(indices);
-
-    // NB: Replace the unprocessed text with the characters that remain.
-    Vector<Vector<char16_t>> remaining_code_units;
-    remaining_code_units.resize(items.size());
-    for (auto const& entry : entries) {
-        if (auto const* character = entry.get_pointer<Character>(); character && character->kind != Kind::Removed)
-            remaining_code_units[character->item_index].append(character->code_unit);
-    }
-    for (size_t index = 0; index < items.size(); ++index) {
-        if (items[index].has<UnprocessedText>()) {
-            auto const& code_units = remaining_code_units[index];
-            items[index] = code_units.is_empty() ? Utf16String {} : Utf16String::from_utf16(Utf16View { code_units.data(), code_units.size() });
-        }
-    }
+    if (text.has_latin1_storage())
+        DOM::RustFFI::rust_html_set_the_inner_text_steps(this, text.latin1_span().data(), nullptr, text.length_in_code_units());
+    else
+        DOM::RustFFI::rust_html_set_the_inner_text_steps(this, nullptr, reinterpret_cast<u16 const*>(text.utf16_span().data()), text.length_in_code_units());
 }
 
 // https://html.spec.whatwg.org/multipage/dom.html#rendered-text-collection-steps
-static void collect_select_rendered_text(DOM::Node const& node, Vector<RenderedTextItem>& items, bool inside_optgroup = false)
+// NB: libweb_rust runs the steps, and reads what they need from the layout node of each node here.
+void HTMLElement::rust_rendered_text_box(void const* read, DOM::Node* node, DOM::RustFFI::RenderedTextBox* rendered_box)
 {
-    // A select's light-DOM children have no layout nodes: Its shadow tree renders the control's labels instead.
-    // Collect the option text separately, retaining the required line breaks for empty options and groups.
-    node.for_each_child([&](auto const& child) {
-        if (auto const* option = as_if<HTMLOptionElement>(child)) {
-            items.append(RequiredLineBreakCount { 1 });
-            // AD-HOC: The spec calls for normal block boxes in options. Use their normalized text here, since the
-            //         control renders labels rather than those boxes, and the label attribute isn't part of innerText.
-            items.append(HTML::option_text(*option));
-            items.append(RequiredLineBreakCount { 1 });
-        } else if (is<HTMLOptGroupElement>(child)) {
-            if (!inside_optgroup) {
-                items.append(RequiredLineBreakCount { 1 });
-                collect_select_rendered_text(child, items, true);
-                items.append(RequiredLineBreakCount { 1 });
-            }
-        } else {
-            collect_select_rendered_text(child, items, inside_optgroup);
-        }
-        return IterationDecision::Continue;
-    });
-}
-
-// https://html.spec.whatwg.org/multipage/dom.html#rendered-text-collection-steps
-static Vector<RenderedTextItem> rendered_text_collection_steps(Layout::BegunRead const& read, DOM::Node const& node)
-{
-    auto* layout_node = node.layout_node(read);
-    if (auto const* select = as_if<HTMLSelectElement>(node); select && layout_node) {
-        Vector<RenderedTextItem> items;
-        auto const& style_node = as<Layout::NodeWithStyle>(*layout_node);
-        if (style_node.visibility() == CSS::Visibility::Visible && style_node.content_visibility() != CSS::ContentVisibility::Hidden) {
-            if (layout_node->is_atomic_inline())
-                items.append(AtomicInlineStart {});
-            collect_select_rendered_text(*select, items);
-            if (layout_node->is_atomic_inline())
-                items.append(AtomicInlineEnd {});
-        }
-        return items;
-    }
-
-    // 1. Let items be the result of running the rendered text collection steps with each child node of node in tree
-    //    order, and then concatenating the results to a single list.
-    Vector<RenderedTextItem> items;
-    node.for_each_child([&](auto const& child) {
-        auto child_items = rendered_text_collection_steps(read, child);
-        items.extend(move(child_items));
-        return IterationDecision::Continue;
-    });
-
-    // NOTE: Steps are re-ordered here a bit.
-
-    // 3. If node is not being rendered, then return items.
-    //    For the purpose of this step, the following elements must act as described
-    //    if the computed value of the 'display' property is not 'none':
-    //    - select elements have an associated non-replaced inline CSS box whose child boxes include only those of
-    //      optgroup and option element descendant nodes;
-    //    - optgroup elements have an associated non-replaced block-level CSS box whose child boxes include only those
-    //      of option element descendant nodes; and
-    //    - option elements have an associated non-replaced block-level CSS box whose child boxes are as normal for
-    //      non-replaced block-level CSS boxes.
+    auto const* layout_node = node->layout_node(*static_cast<Layout::BegunRead const*>(read));
     if (!layout_node)
-        return items;
+        return;
+    rendered_box->flags = DOM::RustFFI::RENDERED_TEXT_BOX_HAS_LAYOUT_NODE;
     if (!layout_node->has_style_or_parent_with_style())
-        return items;
+        return;
+    rendered_box->flags |= DOM::RustFFI::RENDERED_TEXT_BOX_HAS_STYLE;
 
     auto const* layout_node_with_style = as_if<Layout::NodeWithStyle>(*layout_node);
     auto const& style_node = layout_node_with_style ? *layout_node_with_style : *layout_node->parent();
-
-    // 2. If node's computed value of 'visibility' is not 'visible', then return items.
-    if (style_node.visibility() != CSS::Visibility::Visible)
-        return items;
-
-    // AD-HOC: If node's computed value of 'content-visibility' is 'hidden', then return items.
-    if (style_node.content_visibility() == CSS::ContentVisibility::Hidden)
-        return items;
-
-    if (auto const* option = as_if<HTMLOptionElement>(node)) {
-        items.clear();
-        items.append(RequiredLineBreakCount { 1 });
-        items.append(HTML::option_text(*option));
-        items.append(RequiredLineBreakCount { 1 });
-        return items;
-    }
-
-    // 4. If node is a Text node, then for each CSS text box produced by node, in content order, compute the text of the
-    //    box after application of the CSS 'white-space' processing rules and 'text-transform' rules, set items to the
-    //    list of the resulting strings, and return items. The CSS 'white-space' processing rules are slightly modified:
-    //    collapsible spaces at the end of lines are always collapsed, but they are only removed if the line is the last
-    //    line of the block, or it ends with a br element. Soft hyphens should be preserved. [CSSTEXT]
-    // NB: The 'white-space' processing rules are applied by apply_white_space_processing_rules() once the text of the
-    //     whole inline formatting context has been collected.
+    auto set_flag = [&](u16 flag, bool value) {
+        if (value)
+            rendered_box->flags |= flag;
+    };
+    set_flag(DOM::RustFFI::RENDERED_TEXT_BOX_VISIBLE, style_node.visibility() == CSS::Visibility::Visible);
+    set_flag(DOM::RustFFI::RENDERED_TEXT_BOX_CONTENT_VISIBILITY_HIDDEN, style_node.content_visibility() == CSS::ContentVisibility::Hidden);
+    set_flag(DOM::RustFFI::RENDERED_TEXT_BOX_ATOMIC_INLINE, layout_node->is_atomic_inline());
     if (auto const* layout_text_node = as_if<Layout::TextNode>(layout_node)) {
-        items.append(UnprocessedText {
-            layout_text_node->rendered_text_for_dom(),
-            CSS::white_space_collapse_from_inherited_bits(style_node.inherited_set_values().bits),
-        });
-        return items;
+        rendered_box->flags |= DOM::RustFFI::RENDERED_TEXT_BOX_TEXT;
+        if (style_node.visibility() == CSS::Visibility::Visible && style_node.content_visibility() != CSS::ContentVisibility::Hidden) {
+            rendered_box->text = layout_text_node->rendered_text_for_dom().into_raw();
+            rendered_box->white_space_collapse = to_underlying(CSS::white_space_collapse_from_inherited_bits(style_node.inherited_set_values().bits));
+        }
+        return;
     }
-
-    // 5. If node is a br element, then append a string containing a single U+000A LF code point to items.
-    if (is<HTML::HTMLBRElement>(node)) {
-        items.append("\n"_utf16);
-        return items;
-    }
-
     auto display = style_node.display();
-
-    // NB: A box that establishes an independent formatting context without being block-level has its text processed
-    //     as its own block. To the text around it, the box is content that whitespace does not collapse across.
-    if (layout_node->is_atomic_inline() || display.is_table_cell()) {
-        apply_white_space_processing_rules(items, StartsAndEndsLine::Yes);
-        items.prepend(AtomicInlineStart {});
-        items.append(AtomicInlineEnd {});
-    }
-
-    // 6. If node's computed value of 'display' is 'table-cell', and node's CSS box is not the last 'table-cell' box of its enclosing 'table-row' box, then append a string containing a single U+0009 TAB code point to items.
-    if (display.is_table_cell() && node.next_sibling())
-        items.append("\t"_utf16);
-
-    // 7. If node's computed value of 'display' is 'table-row', and node's CSS box is not the last 'table-row' box of the nearest ancestor 'table' box, then append a string containing a single U+000A LF code point to items.
-    if (display.is_table_row() && node.next_sibling())
-        items.append("\n"_utf16);
-
-    // 8. If node is a p element, then append 2 (a required line break count) at the beginning and end of items.
-    if (is<HTML::HTMLParagraphElement>(node)) {
-        items.prepend(RequiredLineBreakCount { 2 });
-        items.append(RequiredLineBreakCount { 2 });
-    }
-
-    // 9. If node's used value of 'display' is block-level or 'table-caption', then append 1 (a required line break count) at the beginning and end of items. [CSSDISPLAY]
-    if (display.is_block_outside() || display.is_table_caption()) {
-        items.prepend(RequiredLineBreakCount { 1 });
-        items.append(RequiredLineBreakCount { 1 });
-    }
-
-    // 10. Return items.
-    return items;
+    set_flag(DOM::RustFFI::RENDERED_TEXT_BOX_TABLE_CELL, display.is_table_cell());
+    set_flag(DOM::RustFFI::RENDERED_TEXT_BOX_TABLE_ROW, display.is_table_row());
+    set_flag(DOM::RustFFI::RENDERED_TEXT_BOX_BLOCK_LEVEL_OR_TABLE_CAPTION, display.is_block_outside() || display.is_table_caption());
 }
 
 // https://html.spec.whatwg.org/multipage/dom.html#get-the-text-steps
@@ -760,86 +259,17 @@ Utf16String HTMLElement::get_the_text_steps()
     if (!has_layout_box())
         return descendant_text_content();
 
-    if (layout_node(read)->content_visibility() == CSS::ContentVisibility::Hidden)
+    auto const* layout_node = this->layout_node(read);
+    if (layout_node->content_visibility() == CSS::ContentVisibility::Hidden)
         return {};
 
-    if (auto const* option = as_if<HTMLOptionElement>(*this))
-        return HTML::option_text(*option);
-
-    // 2. Let results be a new empty list.
-    Vector<RenderedTextItem> results;
-
-    if (is<HTMLSelectElement>(*this)) {
-        collect_select_rendered_text(*this, results);
-    } else {
-        // 3. For each child node node of element:
-        for_each_child([&](Node const& node) {
-            // 1. Let current be the list resulting in running the rendered text collection steps with node.
-            //    Each item in results will either be a string or a positive integer (a required line break count).
-            auto current = rendered_text_collection_steps(read, node);
-
-            // 2. For each item item in current, append item to results.
-            results.extend(move(current));
-            return IterationDecision::Continue;
-        });
-    }
-
-    // NB: Apply the CSS 'white-space' processing rules to the text that remains unprocessed. The start and the end of
-    //     the element only start and end lines if the element is not inline-level.
-    auto const* layout_node = this->layout_node(read);
-    auto element_is_inline = layout_node && layout_node->is_inline_node();
-    apply_white_space_processing_rules(results, element_is_inline ? StartsAndEndsLine::No : StartsAndEndsLine::Yes);
-    results.remove_all_matching([](auto const& item) {
-        return item.template has<AtomicInlineStart>() || item.template has<AtomicInlineEnd>();
-    });
-
-    // 4. Remove any items from results that are the empty string.
-    results.remove_all_matching([](auto const& item) {
-        auto const* string = item.template get_pointer<Utf16String>();
-        return string && string->is_empty();
-    });
-
-    // 5. Remove any runs of consecutive required line break count items at the start or end of results.
-    while (!results.is_empty() && results.first().has<RequiredLineBreakCount>())
-        results.take_first();
-    while (!results.is_empty() && results.last().has<RequiredLineBreakCount>())
-        results.take_last();
-
-    // 6. Replace each remaining run of consecutive required line break count items with a string consisting of as many
-    //    U+000A LF code points as the maximum of the values in the required line break count items.
-    Utf16StringBuilder builder;
-    for (size_t i = 0; i < results.size(); ++i) {
-        if (auto const* string = results[i].get_pointer<Utf16String>()) {
-            builder.append(*string);
-            continue;
-        }
-
-        int max_line_breaks = results[i].get<RequiredLineBreakCount>().count;
-        size_t j = i + 1;
-        while (j < results.size() && results[j].has<RequiredLineBreakCount>()) {
-            max_line_breaks = max(max_line_breaks, results[j].get<RequiredLineBreakCount>().count);
-            ++j;
-        }
-
-        // Skip over the run of required line break counts.
-        i = j - 1;
-
-        builder.append_repeated_ascii('\n', max_line_breaks);
-    }
-
-    // 7. Return the concatenation of the string items in results.
-    return builder.to_string();
+    // NB: libweb_rust runs the remaining steps, see Rust/src/html/inner_text.rs.
+    Layout::BegunRead const* begun_read = read;
+    return Utf16String::adopt_raw(DOM::RustFFI::rust_html_get_the_text_steps(this, begun_read, layout_node->is_inline_node()));
 }
 
 // https://html.spec.whatwg.org/multipage/dom.html#dom-innertext
 Utf16String HTMLElement::inner_text()
-{
-    // The innerText and outerText getter steps are to return the result of running get the text steps with this.
-    return get_the_text_steps();
-}
-
-// https://html.spec.whatwg.org/multipage/dom.html#dom-outertext
-Utf16String HTMLElement::outer_text()
 {
     // The innerText and outerText getter steps are to return the result of running get the text steps with this.
     return get_the_text_steps();
@@ -904,96 +334,46 @@ GC::Ptr<DOM::Element> HTMLElement::scroll_parent() const
 }
 
 // https://drafts.csswg.org/cssom-view-1/#dom-htmlelement-offsetparent
+// NB: libweb_rust runs the steps, see Rust/src/html/offset_parent.rs.
 GC::Ptr<DOM::Element> HTMLElement::offset_parent() const
 {
     // NOTE: We have to ensure that the layout is up-to-date before querying the layout tree.
     Layout::ForcedReadScope read { document() };
     const_cast<DOM::Document&>(document()).update_layout_if_needed_for_node(*this, DOM::UpdateLayoutReason::HTMLElementOffsetParent);
-
-    // 1. If any of the following holds true return null and terminate this algorithm:
-    //    - The element does not have an associated box.
-    //    - The element is the root element.
-    //    - The element is the HTML body element.
-    //    - The element’s computed value of the position property is fixed and no ancestor establishes a fixed position containing block.
     Optional<DOM::ScopedForcedContentVisibilityLayout> forced_layout;
-    if (!layout_node(read)) {
+    if (!layout_node(read))
         forced_layout.emplace(*this, DOM::UpdateLayoutReason::HTMLElementOffsetParent);
-        if (!layout_node(read))
-            return nullptr;
+    Layout::BegunRead const* begun_read = read;
+    return static_cast<DOM::Element*>(const_cast<DOM::Node*>(DOM::RustFFI::rust_html_offset_parent(this, begun_read)));
+}
+
+bool HTMLElement::rust_offset_parent_step(void const* read, DOM::Node* node, DOM::RustFFI::OffsetParentStep step)
+{
+    auto const& element = as<DOM::Element>(*node);
+    auto const* layout_node = element.layout_node(*static_cast<Layout::BegunRead const*>(read));
+    switch (step) {
+    case DOM::RustFFI::OffsetParentStep::HasLayoutNode:
+        return layout_node;
+    case DOM::RustFFI::OffsetParentStep::LayoutNodeIsFixedPosition:
+        return layout_node && layout_node->is_fixed_position();
+    case DOM::RustFFI::OffsetParentStep::NoAncestorEstablishesAFixedPositionContainingBlock:
+        return !any_ancestor_establishes_a_fixed_position_containing_block(*layout_node);
+    case DOM::RustFFI::OffsetParentStep::StylePositionIsFixed: {
+        auto reset_bits = element.style_reset_bits();
+        VERIFY(reset_bits.has_value());
+        return CSS::position_from_reset_bits(*reset_bits) == CSS::Positioning::Fixed;
     }
-    if (is_document_element())
-        return nullptr;
-    if (is_html_body_element())
-        return nullptr;
-    bool const no_ancestor_establishes_a_fixed_position_containing_block = !any_ancestor_establishes_a_fixed_position_containing_block(*layout_node(read));
-    if (layout_node(read)->is_fixed_position() && no_ancestor_establishes_a_fixed_position_containing_block)
-        return nullptr;
-
-    // NB: The spec does not define "the element is in a fixed position containing block".  Other engines treat it as
-    //     holding only when the element itself is fixed-positioned. We also set it to true for the remainder of the
-    //     walk once a fixed-positioned ancestor is crossed.
-    auto element_is_in_a_fixed_position_containing_block = layout_node(read)->is_fixed_position();
-
-    // 2. Let ancestor be the parent of the element in the flat tree and repeat these substeps:
-    auto ancestor = first_flat_tree_ancestor_of_type<DOM::Element>();
-    while (true) {
-        // 1. If ancestor is closed-shadow-hidden from the element, its computed value of the position property is
-        //    fixed, and no ancestor establishes a fixed position containing block, terminate this algorithm and return
-        //    null.
-        bool ancestor_is_closed_shadow_hidden = ancestor->is_closed_shadow_hidden_from(*this);
-        auto ancestor_reset_bits = ancestor->style_reset_bits();
-        VERIFY(ancestor_reset_bits.has_value());
-        bool ancestor_is_fixed_position = CSS::position_from_reset_bits(*ancestor_reset_bits) == CSS::Positioning::Fixed;
-        auto const* ancestor_layout_node = ancestor->layout_node(read);
-        if (ancestor_is_closed_shadow_hidden
-            && ancestor_is_fixed_position
-            && no_ancestor_establishes_a_fixed_position_containing_block)
-            return nullptr;
-
-        // 2. If ancestor is not closed-shadow-hidden from the element and satisfies at least one of the following,
-        //    terminate this algorithm and return ancestor.
-        if (!ancestor_is_closed_shadow_hidden) {
-            // NB: An ancestor in the flat tree may not have a layout node (e.g., it has display: none).
-            //     Such ancestors can't be positioned or establish containing blocks, so we skip those checks.
-            // - The element is in a fixed position containing block, and ancestor is a containing block for
-            //   fixed-positioned descendants.
-            if (element_is_in_a_fixed_position_containing_block) {
-                if (ancestor_layout_node && ancestor_layout_node->establishes_a_fixed_positioning_containing_block())
-                    return const_cast<Element*>(ancestor);
-            }
-            // - The element is not in a fixed position containing block, and:
-            else {
-                // - ancestor is a containing block of absolutely-positioned descendants (regardless of whether there
-                //   are any absolutely-positioned descendants).
-                // NB: is_positioned() covers positioned inline ancestors, which
-                //     establishes_an_absolute_positioning_containing_block() excludes because they do not generate a
-                //     box.
-                if (ancestor_layout_node && (ancestor_layout_node->is_positioned() || ancestor_layout_node->establishes_an_absolute_positioning_containing_block()))
-                    return const_cast<Element*>(ancestor);
-                // - It is the body element.
-                if (ancestor->is_html_body_element())
-                    return const_cast<Element*>(ancestor);
-                // - The computed value of the position property of the element is static and the ancestor is one of
-                //   the following HTML elements: td, th, or table.
-                auto style = computed_style();
-                VERIFY(style);
-                if (style->position() == CSS::Positioning::Static && ancestor->local_name().is_one_of(HTML::TagNames::td, HTML::TagNames::th, HTML::TagNames::table))
-                    return const_cast<Element*>(ancestor);
-            }
-            // - FIXME: The element has a different effective zoom than ancestor.
-        }
-
-        if (ancestor_layout_node && ancestor_layout_node->is_fixed_position())
-            element_is_in_a_fixed_position_containing_block = true;
-
-        // 3. If there is no more parent of ancestor in the flat tree, terminate this algorithm and return null.
-        auto parent_of_ancestor = ancestor->first_flat_tree_ancestor_of_type<DOM::Element>();
-        if (!parent_of_ancestor)
-            return nullptr;
-
-        // 4. Let ancestor be the parent of ancestor in the flat tree.
-        ancestor = parent_of_ancestor;
+    case DOM::RustFFI::OffsetParentStep::StylePositionIsStatic: {
+        auto style = element.computed_style();
+        VERIFY(style);
+        return style->position() == CSS::Positioning::Static;
     }
+    case DOM::RustFFI::OffsetParentStep::EstablishesAFixedPositioningContainingBlock:
+        return layout_node && layout_node->establishes_a_fixed_positioning_containing_block();
+    case DOM::RustFFI::OffsetParentStep::IsPositionedOrEstablishesAnAbsolutePositioningContainingBlock:
+        return layout_node && (layout_node->is_positioned() || layout_node->establishes_an_absolute_positioning_containing_block());
+    }
+    VERIFY_NOT_REACHED();
 }
 
 // NB: Sticky positioning moves a box by an offset that depends on the scroll position and is resolved after layout, so
@@ -1120,11 +500,12 @@ int HTMLElement::offset_width() const
 {
     // NOTE: Ensure that layout is up-to-date before looking at metrics.
     Layout::ForcedReadScope read { document() };
-    const_cast<DOM::Document&>(document()).update_layout_if_needed_for_node(*this, DOM::UpdateLayoutReason::HTMLElementOffsetWidth);
+    auto const* layout_node = const_cast<DOM::Document&>(document()).box_whose_committed_size_answers_read(*this, DOM::UpdateLayoutReason::HTMLElementOffsetWidth, read);
+    if (!layout_node)
+        layout_node = principal_layout_node(read);
 
     // 1. If the element does not have any associated box return zero and terminate this algorithm.
     Optional<DOM::ScopedForcedContentVisibilityLayout> forced_layout;
-    auto const* layout_node = principal_layout_node(read);
     if (!layout_node || !Painting::has_committed_box(*layout_node)) {
         forced_layout.emplace(*this, DOM::UpdateLayoutReason::HTMLElementOffsetWidth);
         layout_node = principal_layout_node(read);
@@ -1145,11 +526,12 @@ int HTMLElement::offset_height() const
 {
     // NOTE: Ensure that layout is up-to-date before looking at metrics.
     Layout::ForcedReadScope read { document() };
-    const_cast<DOM::Document&>(document()).update_layout_if_needed_for_node(*this, DOM::UpdateLayoutReason::HTMLElementOffsetHeight);
+    auto const* layout_node = const_cast<DOM::Document&>(document()).box_whose_committed_size_answers_read(*this, DOM::UpdateLayoutReason::HTMLElementOffsetHeight, read);
+    if (!layout_node)
+        layout_node = principal_layout_node(read);
 
     // 1. If the element does not have any associated box return zero and terminate this algorithm.
     Optional<DOM::ScopedForcedContentVisibilityLayout> forced_layout;
-    auto const* layout_node = principal_layout_node(read);
     if (!layout_node || !Painting::has_committed_box(*layout_node)) {
         forced_layout.emplace(*this, DOM::UpdateLayoutReason::HTMLElementOffsetHeight);
         layout_node = principal_layout_node(read);
@@ -1173,10 +555,12 @@ void HTMLElement::attribute_changed(Utf16FlyString const& name, Optional<Utf16St
 
         void visit_edges(GC::Cell::Visitor& visitor) { visitor.visit(element); }
     };
-    GC::RootVector<PreviousReadWriteState> previous_read_write_states;
+    // OPTIMIZATION: Only a change of contenteditable needs the states, so no other change pays for the rooted vector.
+    Optional<GC::RootVector<PreviousReadWriteState>> previous_read_write_states;
     if (name == HTML::AttributeNames::contenteditable && old_value != value) {
+        previous_read_write_states.emplace();
         for_each_in_inclusive_subtree_of_type<DOM::Element>([&](DOM::Element& element) {
-            previous_read_write_states.append({ element, SelectorMatching::element_matches_state(element, CSS::PseudoClass::ReadWrite) });
+            previous_read_write_states->append({ element, SelectorMatching::element_matches_state(element, CSS::PseudoClass::ReadWrite) });
             return TraversalDecision::Continue;
         });
     }
@@ -1185,32 +569,19 @@ void HTMLElement::attribute_changed(Utf16FlyString const& name, Optional<Utf16St
     HTMLOrSVGOrMathMLElement::attribute_changed(name, old_value, value, namespace_);
 
     if (name == HTML::AttributeNames::contenteditable) {
-        if (!value.has_value()) {
-            // No value maps to the "inherit" state.
-            m_content_editable_state = ContentEditableState::Inherit;
-        } else if (value->is_empty() || value->equals_ignoring_ascii_case(u"true"sv)) {
-            // "true", an empty string or a missing value map to the "true" state.
-            m_content_editable_state = ContentEditableState::True;
-        } else if (value->equals_ignoring_ascii_case(u"false"sv)) {
-            // "false" maps to the "false" state.
-            m_content_editable_state = ContentEditableState::False;
-        } else if (value->equals_ignoring_ascii_case(u"plaintext-only"sv)) {
-            // "plaintext-only" maps to the "plaintext-only" state.
-            m_content_editable_state = ContentEditableState::PlaintextOnly;
-        } else {
-            // Having an invalid value maps to the "inherit" state.
-            m_content_editable_state = ContentEditableState::Inherit;
-        }
-        set_element_core_flag(DOM::RustFFI::ELEMENT_HAS_CONTENT_EDITABLE_STATE, m_content_editable_state != ContentEditableState::Inherit);
+        auto state = DOM::RustFFI::rust_html_content_editable_state(value.has_value() ? value->raw_identity() : 0);
+        m_html_element_state = (m_html_element_state & ~DOM::RustFFI::HTML_ELEMENT_STATE_CONTENT_EDITABLE_MASK) | state;
+        set_element_core_flag(DOM::RustFFI::ELEMENT_HAS_CONTENT_EDITABLE_STATE, content_editable_state() != ContentEditableState::Inherit);
         recompute_editable_subtree_flags_and_repaint();
-        for (auto const& state : previous_read_write_states)
-            CSS::Invalidation::invalidate_style_after_read_write_state_change(*state.element, state.value);
+        if (previous_read_write_states.has_value()) {
+            for (auto const& state : *previous_read_write_states)
+                CSS::Invalidation::invalidate_style_after_read_write_state_change(*state.element, state.value);
+        }
     } else if (name == HTML::AttributeNames::inert) {
         // https://html.spec.whatwg.org/multipage/interaction.html#the-inert-attribute
         // The inert attribute is a boolean attribute that indicates, by its presence, that the element and all its flat tree descendants which don't otherwise escape inertness
         // (such as modal dialogs) are to be made inert by the user agent.
-        auto is_inert = value.has_value();
-        set_subtree_inertness(is_inert);
+        update_inertness(*this, blocking_modal_dialog(document()));
     }
 
     // 1. If namespace is not null, or localName is not the name of an event handler content attribute on element, then return.
@@ -1241,7 +612,7 @@ void HTMLElement::attribute_changed(Utf16FlyString const& name, Optional<Utf16St
         //    and oldValue and value are in different states,
         //    then run the hide popover algorithm given element, true, true, false, true, and null.
         // NB: libweb_rust compares the states and hides the popover, see Rust/src/html/popover.rs.
-        if (m_popover_visibility_state == PopoverVisibilityState::Showing)
+        if (popover_visibility_state() == PopoverVisibilityState::Showing)
             DOM::RustFFI::rust_html_popover_attribute_changed(this, old_value.has_value() ? old_value->raw_identity() : 0, value.has_value() ? value->raw_identity() : 0);
     }();
 
@@ -1262,11 +633,89 @@ static bool nearest_html_element_is_inert(DOM::Node const* node)
     for (; node; node = node->parent_or_shadow_host_node()) {
         if (auto const* html_element = as_if<HTMLElement>(*node))
             return html_element->is_inert();
+        // NB: A node connected to a document blocked by a modal dialog is inert, whether or not an HTML element is above
+        //     it, as in a document whose document element is an svg element.
+        if (auto const* document = as_if<DOM::Document>(*node))
+            return HTMLElement::blocking_modal_dialog(*document);
     }
     return false;
 }
 
-void HTMLElement::set_subtree_inertness(bool is_inert)
+// https://html.spec.whatwg.org/multipage/interactive-elements.html#blocked-by-a-modal-dialog
+// NB: A document is blocked by the topmost modal dialog in its top layer.
+HTMLElement const* HTMLElement::blocking_modal_dialog(DOM::Document const& document)
+{
+    auto elements = document.top_layer_elements();
+    for (size_t i = elements.size(); i > 0; --i) {
+        if (auto const* dialog = as_if<HTMLDialogElement>(elements[i - 1].ptr()); dialog && dialog_is_modal(*dialog))
+            return dialog;
+    }
+    return nullptr;
+}
+
+// https://html.spec.whatwg.org/multipage/interaction.html#inert-subtrees
+static bool should_be_inert(HTMLElement const& element, HTMLElement const* blocking_modal_dialog)
+{
+    // The inert attribute makes its element and the element's flat tree descendants that don't otherwise escape
+    // inertness inert. While a document is blocked by a modal dialog, every node connected to it is inert, except the
+    // dialog and its flat tree descendants, which escape inertness.
+    if (element.has_attribute(HTML::AttributeNames::inert))
+        return true;
+    if (&element == blocking_modal_dialog)
+        return false;
+    // NB: Inertness passes down the flat tree, so an element a slot in the dialog shows escapes inertness with it.
+    // OPTIMIZATION: The nearest HTML element above has its inertness worked out already, as update_inertness() visits
+    //               shadow trees, and so slots, before the children of their hosts, and ancestors first.
+    for (auto const* node = element.flat_tree_parent(); node; node = node->flat_tree_parent()) {
+        if (auto const* html_element = as_if<HTMLElement>(*node))
+            return html_element->is_inert();
+    }
+    return blocking_modal_dialog && element.is_connected();
+}
+
+void HTMLElement::update_inertness_after_modal_blocking_change(HTMLElement& dialog)
+{
+    // NB: The top layer is up to date with the dialog's is modal flag, so the non-HTML nodes whose inertness the walk
+    //     publishes read the same blocking dialog from it. The document element may be no HTML element, as in an SVG
+    //     document, so the walk starts at the document.
+    auto& document = dialog.document();
+    update_inertness(document, blocking_modal_dialog(document));
+}
+
+void HTMLElement::update_inertness_after_assigned_slot_change(DOM::Node& slottable, DOM::Node* old_slot, DOM::Node* new_slot)
+{
+    // NB: Inertness passes down the flat tree, so a slottable takes the inertness of the slot it is assigned to, or of
+    //     its host where it has none. The children of a slot are its fallback content, which is in the flat tree below
+    //     the slot only while no slottable is assigned to it, so their inertness follows its assignment too.
+    auto const* blocking_dialog = blocking_modal_dialog(slottable.document());
+    update_inertness_where_stale(slottable, blocking_dialog);
+    for (auto* slot : { old_slot, new_slot }) {
+        if (!slot)
+            continue;
+        for (auto* child = slot->first_child(); child; child = child->next_sibling())
+            update_inertness_where_stale(*child, blocking_dialog);
+    }
+}
+
+// Updates the inertness of node, a node whose flat tree parent may have changed or changed its inertness, and of its
+// flat tree descendants.
+void HTMLElement::update_inertness_where_stale(DOM::Node& node, HTMLElement const* blocking_modal_dialog)
+{
+    // NB: Text takes the inertness of its flat tree parent when asked, but the paint facts it published keep it.
+    if (is<DOM::Text>(node)) {
+        node.publish_dom_paint_facts();
+        return;
+    }
+    if (!is<DOM::Element>(node))
+        return;
+    // OPTIMIZATION: An HTML element whose inertness stays as it is keeps that of its flat tree descendants as it is too.
+    if (auto* html_element = as_if<HTMLElement>(node); html_element && html_element->is_inert() == should_be_inert(*html_element, blocking_modal_dialog))
+        return;
+    update_inertness(node, blocking_modal_dialog);
+}
+
+// Updates the inertness of the HTML elements among the shadow-including inclusive descendants of root.
+void HTMLElement::update_inertness(DOM::Node& root, HTMLElement const* blocking_modal_dialog)
 {
     // NB: An inert element behaves as if it were not editable, which :read-write and :read-only tell.
     struct PreviousReadWriteState {
@@ -1276,38 +725,48 @@ void HTMLElement::set_subtree_inertness(bool is_inert)
         void visit_edges(GC::Cell::Visitor& visitor) { visitor.visit(element); }
     };
     GC::RootVector<PreviousReadWriteState> previous_read_write_states;
-    for_each_shadow_including_inclusive_descendant([&](DOM::Node& node) {
+    root.for_each_shadow_including_inclusive_descendant([&](DOM::Node& node) {
         if (auto* element = as_if<DOM::Element>(node))
             previous_read_write_states.append({ *element, SelectorMatching::element_matches_state(*element, CSS::PseudoClass::ReadWrite) });
         return TraversalDecision::Continue;
     });
 
-    auto repaint_if_inertness_reaches_painted_output = [](DOM::Node& node) {
-        node.publish_dom_paint_facts();
-    };
-    auto update_inertness = [&](HTMLElement& element) {
-        if (element.is_inert() == is_inert)
-            return;
-        element.set_inert(is_inert);
-        repaint_if_inertness_reaches_painted_output(element);
-    };
-
-    update_inertness(*this);
-    for_each_shadow_including_descendant([&](DOM::Node& node) {
-        auto* html_element = as_if<HTMLElement>(node);
-        if (!html_element) {
-            repaint_if_inertness_reaches_painted_output(node);
+    // NB: The nodes assigned to a slot in the walk are in the flat tree below it, but outside the walk where the walk
+    //     starts in the shadow tree, so they are updated once the slot is. The walk visits them itself where it visits
+    //     the slot's host.
+    GC::RootHashTable<HTMLSlotElement const*> walked_slots;
+    GC::RootHashTable<DOM::ShadowRoot const*> seen_shadow_roots;
+    GC::RootVector<GC::Ref<DOM::Element>> hosts_outside_walk;
+    root.for_each_shadow_including_inclusive_descendant([&](DOM::Node& node) {
+        auto* element = as_if<HTMLElement>(node);
+        if (!element) {
+            node.publish_dom_paint_facts();
             return TraversalDecision::Continue;
         }
-        if (html_element->has_attribute(HTML::AttributeNames::inert))
-            return TraversalDecision::SkipChildrenAndContinue;
-        // FIXME: Exclude elements that should escape inertness.
-        update_inertness(*html_element);
+        if (auto* slot = as_if<HTMLSlotElement>(*element)) {
+            walked_slots.set(slot);
+            if (auto* shadow_root = as_if<DOM::ShadowRoot>(slot->root()); shadow_root && shadow_root->host()
+                && seen_shadow_roots.set(shadow_root) == HashSetResult::InsertedNewEntry
+                && !root.is_shadow_including_inclusive_ancestor_of(*shadow_root->host())) {
+                hosts_outside_walk.append(*shadow_root->host());
+            }
+        }
+        auto is_inert = should_be_inert(*element, blocking_modal_dialog);
+        if (element->is_inert() != is_inert) {
+            element->set_inert(is_inert);
+            element->publish_dom_paint_facts();
+        }
         return TraversalDecision::Continue;
     });
+    for (auto const& host : hosts_outside_walk) {
+        for (auto* child = host->first_child(); child; child = child->next_sibling()) {
+            if (auto slot = DOM::assigned_slot_for_node(*child); slot && walked_slots.contains(slot.ptr()))
+                update_inertness_where_stale(*child, blocking_modal_dialog);
+        }
+    }
     for (auto const& state : previous_read_write_states)
         CSS::Invalidation::invalidate_style_after_read_write_state_change(*state.element, state.value);
-    document().page().keyboard_scroll_editability_changed(document());
+    root.document().page().keyboard_scroll_editability_changed(root.document());
 }
 
 WebIDL::ExceptionOr<void> HTMLElement::cloned(Web::DOM::Node& copy, bool clone_children) const
@@ -1319,15 +778,31 @@ WebIDL::ExceptionOr<void> HTMLElement::cloned(Web::DOM::Node& copy, bool clone_c
 
 void HTMLElement::inserted()
 {
+    // NB: libweb_rust leaves out the call for some elements where these steps have nothing to do for them, as
+    //     connecting_element_insertion_steps_do_nothing() in Rust/src/dom/steps.rs works out, which a change to these
+    //     steps must keep in step.
     Base::inserted();
     HTMLOrSVGOrMathMLElement::inserted();
 
-    if (nearest_html_element_is_inert(parent_or_shadow_host_node()) && !has_attribute(HTML::AttributeNames::inert))
-        set_subtree_inertness(true);
+    // OPTIMIZATION: The inserted descendants of an element that this update reached already have the inertness they
+    //               should, so they skip the walk over their own subtrees.
+    if (!has_attribute(HTML::AttributeNames::inert)) {
+        auto const* blocking_modal_dialog = HTMLElement::blocking_modal_dialog(document());
+        if (is_inert() != should_be_inert(*this, blocking_modal_dialog))
+            update_inertness(*this, blocking_modal_dialog);
+    }
 
     if (is_form_associated_element()) {
         // NB: libweb_rust runs the insertion steps of a form-associated element, see Rust/src/html/form_owner.rs.
-        DOM::RustFFI::rust_html_form_associated_element_was_inserted(this);
+        //     While the insertion steps of a subtree run, the nearest form element at or above its parent is worked
+        //     out once, for every control in the subtree.
+        DOM::Node* subtree_insertion_parent = nullptr;
+        DOM::Element* nearest_inclusive_form_ancestor_of_parent = nullptr;
+        if (auto* subtree_insertion_scope = document().subtree_insertion_scope()) {
+            subtree_insertion_parent = &subtree_insertion_scope->parent();
+            nearest_inclusive_form_ancestor_of_parent = subtree_insertion_scope->nearest_inclusive_form_ancestor_of_parent();
+        }
+        DOM::RustFFI::rust_html_form_associated_element_was_inserted(this, subtree_insertion_parent, nearest_inclusive_form_ancestor_of_parent);
 
         // The control brought its constraints into a form and whatever fieldsets are above it, and
         // `:invalid` on either of those is a statement about the controls under it.
@@ -1340,7 +815,6 @@ bool HTMLElement::fire_a_synthetic_pointer_event(Utf16FlyString const& type, DOM
 {
     // 1. Let event be the result of creating an event using PointerEvent.
     // 2. Initialize event's type attribute to e.
-    auto event_name = FlyString { type.to_utf16_string().to_utf8() };
     // NB: Synthetic pointer events are not generated by a pointing device. Pointer Events requires their pointerId to
     //     be -1 and their pointerType to be the empty string.
     //     https://w3c.github.io/pointerevents/#click-auxclick-and-contextmenu
@@ -1352,7 +826,7 @@ bool HTMLElement::fire_a_synthetic_pointer_event(Utf16FlyString const& type, DOM
     options.meta_key = modifiers & UIEvents::Mod_Super;
     if (auto browsing_context = target.document().browsing_context())
         options.view = browsing_context->window_proxy();
-    auto event = UIEvents::PointerEvent::create(event_name, move(options), 0, 0, 0, 0, HighResolutionTime::current_high_resolution_time(HTML::relevant_global_object(target)));
+    auto event = UIEvents::create_pointer_event(type, options, 0, 0, 0, 0, HighResolutionTime::current_high_resolution_time(HTML::relevant_settings_object(target)));
 
     // 3. Initialize event's bubbles and cancelable attributes to true.
     event->set_bubbles(true);
@@ -1399,79 +873,9 @@ GC::Ptr<DOM::NodeList> HTMLElement::labels()
     return labels;
 }
 
-// https://html.spec.whatwg.org/multipage/interaction.html#dom-hidden
-Variant<bool, double, Utf16String, Empty> HTMLElement::hidden() const
-{
-    // 1. If the hidden attribute is in the hidden until found state, then return "until-found".
-    auto const& hidden = get_attribute(HTML::AttributeNames::hidden);
-    if (hidden.has_value() && hidden->equals_ignoring_ascii_case(u"until-found"sv))
-        return "until-found"_utf16;
-    // 2. If the hidden attribute is set, then return true.
-    if (hidden.has_value())
-        return true;
-    // 3. Return false.
-    return false;
-}
-
-void HTMLElement::set_hidden(Variant<bool, double, Utf16String, Empty> const& given_value)
-{
-    // 1. If the given value is a string that is an ASCII case-insensitive match for "until-found", then set the hidden attribute to "until-found".
-    if (given_value.has<Utf16String>()) {
-        auto const& string = given_value.get<Utf16String>();
-        if (string.equals_ignoring_ascii_case(u"until-found"sv)) {
-            set_attribute_value(HTML::AttributeNames::hidden, "until-found"_utf16);
-            return;
-        }
-        // 3. Otherwise, if the given value is the empty string, then remove the hidden attribute.
-        if (string.is_empty()) {
-            remove_attribute(HTML::AttributeNames::hidden);
-            return;
-        }
-    }
-    // 2. Otherwise, if the given value is false, then remove the hidden attribute.
-    else if (given_value.has<bool>()) {
-        if (!given_value.get<bool>()) {
-            remove_attribute(HTML::AttributeNames::hidden);
-            return;
-        }
-    }
-    // 5. Otherwise, if the given value is 0, then remove the hidden attribute.
-    // 6. Otherwise, if the given value is NaN, then remove the hidden attribute.
-    else if (given_value.has<double>()) {
-        auto const& double_value = given_value.get<double>();
-        if (double_value == 0 || isnan(double_value)) {
-            remove_attribute(HTML::AttributeNames::hidden);
-            return;
-        }
-    }
-    // 4. Otherwise, if the given value is null, then remove the hidden attribute.
-    else if (given_value.has<Empty>()) {
-        remove_attribute(HTML::AttributeNames::hidden);
-        return;
-    }
-    // 7. Otherwise, set the hidden attribute to the empty string.
-    set_attribute_value(HTML::AttributeNames::hidden, ""_utf16);
-}
-
-// https://html.spec.whatwg.org/multipage/interaction.html#dom-click
 void HTMLElement::click()
 {
-    // 1. If this element is a form control that is disabled, then return.
-    if (is_disabled_form_control())
-        return;
-
-    // 2. If this element's click in progress flag is set, then return.
-    if (m_click_in_progress)
-        return;
-
-    // 3. Set this element's click in progress flag.
-    m_click_in_progress = true;
-
-    // 4. Fire a synthetic pointer event named click at this element, with the not trusted flag set.
-    fire_a_synthetic_pointer_event(HTML::EventNames::click, *this, NotTrusted::Yes);
-
-    // 5. Unset this element's click in progress flag.
-    m_click_in_progress = false;
+    DOM::RustFFI::rust_html_element_click(this);
 }
 
 // https://html.spec.whatwg.org/multipage/custom-elements.html#form-associated-custom-element
@@ -1603,340 +1007,56 @@ Optional<GC::RootVector<GC::Ref<DOM::Element>>> HTMLElement::default_aria_state_
     return {};
 }
 
-// The default ARIA role of every element of the class `class_id`, for a class whose elements all have the same one.
-static Optional<ARIA::Role> default_role_of_class(DOM::NodeClassId class_id)
+#define __ENUMERATE_ARIA_ROLE(name, attribute) \
+    static_assert(to_underlying(DOM::RustFFI::AriaRole::name) == to_underlying(ARIA::Role::name));
+ENUMERATE_ARIA_ROLES
+#undef __ENUMERATE_ARIA_ROLE
+
+static u8 raw_aria_role(Optional<ARIA::Role> role)
 {
-    using enum DOM::NodeClassId;
-    switch (class_id) {
-    // https://www.w3.org/TR/html-aria/#el-body
-    case HTMLBodyElement:
-        return ARIA::Role::generic;
-    // https://www.w3.org/TR/html-aria/#el-button
-    case HTMLButtonElement:
-        return ARIA::Role::button;
-    // https://www.w3.org/TR/html-aria/#el-data
-    case HTMLDataElement:
-        return ARIA::Role::generic;
-    case HTMLDataListElement:
-        return ARIA::Role::listbox;
-    // https://www.w3.org/TR/html-aria/#el-details
-    case HTMLDetailsElement:
-        return ARIA::Role::group;
-    // https://www.w3.org/TR/html-aria/#el-dialog
-    case HTMLDialogElement:
-        return ARIA::Role::dialog;
-    // https://www.w3.org/TR/html-aria/#el-div
-    case HTMLDivElement:
-        return ARIA::Role::generic;
-    case HTMLFieldSetElement:
-        return ARIA::Role::group;
-    // https://www.w3.org/TR/html-aria/#el-form
-    case HTMLFormElement:
-        return ARIA::Role::form;
-    // https://www.w3.org/TR/html-aria/#el-h1-h6
-    case HTMLHeadingElement:
-        return ARIA::Role::heading;
-    // https://www.w3.org/TR/html-aria/#el-hr
-    case HTMLHRElement:
-        return ARIA::Role::separator;
-    // https://www.w3.org/TR/html-aria/#el-html
-    case HTMLHtmlElement:
-        return ARIA::Role::document;
-    // https://www.w3.org/TR/html-aria/#el-menu
-    case HTMLMenuElement:
-        return ARIA::Role::list;
-    // https://www.w3.org/TR/html-aria/#el-meter
-    case HTMLMeterElement:
-        return ARIA::Role::meter;
-    // https://www.w3.org/TR/html-aria/#el-ol
-    case HTMLOListElement:
-        return ARIA::Role::list;
-    // https://www.w3.org/TR/html-aria/#el-optgroup
-    case HTMLOptGroupElement:
-        return ARIA::Role::group;
-    // https://www.w3.org/TR/html-aria/#el-option
-    // TODO: Only an option element that is in a list of options or that represents a suggestion in a datalist should
-    //       return option.
-    case HTMLOptionElement:
-        return ARIA::Role::option;
-    // https://www.w3.org/TR/html-aria/#el-output
-    case HTMLOutputElement:
-        return ARIA::Role::status;
-    // https://www.w3.org/TR/html-aria/#el-p
-    case HTMLParagraphElement:
-        return ARIA::Role::paragraph;
-    // https://www.w3.org/TR/html-aria/#el-pre
-    case HTMLPreElement:
-        return ARIA::Role::generic;
-    // https://www.w3.org/TR/html-aria/#el-progress
-    case HTMLProgressElement:
-        return ARIA::Role::progressbar;
-    // https://www.w3.org/TR/html-aria/#el-selectedcontent
-    case HTMLSelectedContentElement:
-        return ARIA::Role::generic;
-    // https://www.w3.org/TR/html-aria/#el-span
-    case HTMLSpanElement:
-        return ARIA::Role::generic;
-    // https://www.w3.org/TR/html-aria/#el-details
-    case HTMLSummaryElement:
-        return ARIA::Role::button;
-    // https://www.w3.org/TR/html-aria/#el-caption
-    case HTMLTableCaptionElement:
-        return ARIA::Role::caption;
-    // https://www.w3.org/TR/html-aria/#el-table
-    case HTMLTableElement:
-        return ARIA::Role::table;
-    // https://www.w3.org/TR/html-aria/#el-tr
-    case HTMLTableRowElement:
-        return ARIA::Role::row;
-    // https://www.w3.org/TR/html-aria/#el-tbody
-    // https://www.w3.org/TR/html-aria/#el-tfoot
-    // https://www.w3.org/TR/html-aria/#el-thead
-    case HTMLTableSectionElement:
-        return ARIA::Role::rowgroup;
-    // https://www.w3.org/TR/html-aria/#el-textarea
-    case HTMLTextAreaElement:
-        return ARIA::Role::textbox;
-    // https://www.w3.org/TR/html-aria/#el-time
-    case HTMLTimeElement:
-        return ARIA::Role::time;
-    // https://www.w3.org/TR/html-aria/#el-ul
-    case HTMLUListElement:
-        return ARIA::Role::list;
-    default:
-        return {};
-    }
+    return role.has_value() ? to_underlying(*role) : DOM::RustFFI::ARIA_ROLE_NONE;
 }
 
+// NB: libweb_rust works out the default ARIA role, see Rust/src/html/aria_role.rs.
 Optional<ARIA::Role> HTMLElement::default_role() const
 {
-    // NB: A class whose elements' default role hangs on nothing but their class has no default_role() of its own. Being
-    //     a customized built-in element changes none of those roles.
-    if (auto role = default_role_of_class(node_class_id()); role.has_value())
-        return role;
-
-    if (is_html_anchor_element() || is_html_area_element()) {
-        // https://www.w3.org/TR/html-aria/#el-a-no-href
-        // https://www.w3.org/TR/html-aria/#el-area-no-href
-        if (!hyperlink_href().is_empty())
-            return ARIA::Role::link;
-        // https://www.w3.org/TR/html-aria/#el-a
-        // https://www.w3.org/TR/html-aria/#el-area
-        return ARIA::Role::generic;
-    }
-
-    // https://www.w3.org/TR/html-aria/#el-li
-    if (is_html_li_element()) {
-        for (auto ancestor = parent_element(); ancestor; ancestor = ancestor->parent_element()) {
-            if (ancestor->role_or_default() == ARIA::Role::list)
-                return ARIA::Role::listitem;
-        }
-        // https://w3c.github.io/core-aam/#roleMappingComputedRole
-        // When an element has a role but is not contained in the required context (for example, an orphaned listitem
-        // without the required accessible parent of role list), User Agents MUST ignore the role token, and return the
-        // computedrole as if the ignored role token had not been included.
-        return ARIA::Role::none;
-    }
-
-    if (node_class_id() == DOM::NodeClassId::HTMLTableCellElement) {
-        // A cell that isn't in a table (one a script inserted into some other element, e.g.) has none of the roles below.
-        auto const* table_element = first_ancestor_of_type<HTMLTableElement>();
-        if (!table_element)
-            return {};
-
-        if (local_name() == TagNames::th) {
-            // https://w3c.github.io/html-aam/#el-th-columnheader
-            // th (is a column header or column group header): columnheader role
-            // https://w3c.github.io/html-aam/#el-th-rowheader
-            // th (is a row header or row group header): rowheader role
-            // Which of those a th is, the HTML table model derives from its scope attribute: A header cell "is said to be a
-            // column header if any of the following are true: the cell's scope attribute is in the Column state; or the
-            // cell's scope attribute is in the Auto state, and there are no data cells in any of the cells covering slots
-            // with y-coordinates y .. y+height-1", and likewise "a row header if any of the following are true: the cell's
-            // scope attribute is in the Row state; or the cell's scope attribute is in the Auto state, the cell is not a
-            // column header, and there are no data cells in any of the cells covering slots with x-coordinates x ..
-            // x+width-1". The colgroup and rowgroup keywords make it a column group header or a row group header. Blink
-            // (AXNodeObject::DetermineTableCellRole), WebKit (AccessibilityNodeObject::isColumnHeader) and Gecko
-            // (HTMLTableHeaderCellAccessible::NativeRole) all map the four keywords this way before any heuristic.
-            // https://html.spec.whatwg.org/multipage/tables.html#column-header
-            auto scope = get_attribute_value(HTML::AttributeNames::scope);
-            if (scope.utf16_view().is_one_of_ignoring_ascii_case("col"sv, "colgroup"sv))
-                return ARIA::Role::columnheader;
-            if (scope.utf16_view().is_one_of_ignoring_ascii_case("row"sv, "rowgroup"sv))
-                return ARIA::Role::rowheader;
-            for (auto ancestor = parent_element(); ancestor; ancestor = ancestor->parent_element()) {
-                // AD-HOC: The ancestor checks here aren’t explicitly defined in the spec, but implicitly follow from what
-                // the spec does state, and from the physical placement/layout of elements. Also, the el-th and el-th-in-row
-                // tests at https://wpt.fyi/results/html-aam/table-roles.html require doing these ancestor checks — and
-                // implementing them causes the behavior to match that of other engines.
-                if (ancestor->local_name() == TagNames::thead)
-                    return ARIA::Role::columnheader;
-                if (ancestor->local_name() == TagNames::tbody)
-                    return ARIA::Role::rowheader;
-            }
-        }
-        // https://w3c.github.io/html-aam/#el-td
-        // https://w3c.github.io/html-aam/#el-th/
-        // (ancestor table element has table role)
-        if (table_element->role_or_default() == ARIA::Role::table)
-            return ARIA::Role::cell;
-        // https://w3c.github.io/html-aam/#el-td-gridcell
-        // https://w3c.github.io/html-aam/#el-th-gridcell
-        // (ancestor table element has grid or treegrid role)
-        if (first_is_one_of(table_element->role_or_default(), ARIA::Role::grid, ARIA::Role::gridcell))
-            return ARIA::Role::gridcell;
+    auto role = DOM::RustFFI::AriaRole::alert;
+    if (!DOM::RustFFI::rust_html_element_default_role(this, &role))
         return {};
-    }
+    return static_cast<ARIA::Role>(role);
+}
 
-    // https://html.spec.whatwg.org/multipage/dom.html#wai-aria
-    // In addition to the rules there, for a custom element element, the default ARIA role semantics are determined as
-    // follows:
-    if (is_custom()) {
-        // 1. Let map be element's internal content attribute map.
-        // 2. If map["role"] exists, then return it.
-        if (auto role = internal_content_attribute(ARIA::AttributeNames::role); role.has_value())
-            return role_from_role_value(role, RoleSource::DefaultSemantics);
-
-        // 3. Return no role.
-        // AD-HOC: A customized built-in element keeps the default role of the element it extends, so we fall
-        //         through to the rules below, which give no role to an autonomous custom element.
+u8 HTMLElement::rust_aria_step(DOM::Node* node, DOM::RustFFI::AriaStep step)
+{
+    auto const& element = as<DOM::Element>(*node);
+    switch (step) {
+    case DOM::RustFFI::AriaStep::RoleOrDefault:
+        return raw_aria_role(element.role_or_default());
+    case DOM::RustFFI::AriaStep::AccessibleNameIsEmpty:
+        return element.accessible_name(element.document()).value().is_empty();
+    case DOM::RustFFI::AriaStep::IsCustom:
+        return element.is_custom();
+    case DOM::RustFFI::AriaStep::DefaultSemanticsRole: {
+        auto const& html_element = as<HTMLElement>(element);
+        auto role = html_element.internal_content_attribute(ARIA::AttributeNames::role);
+        if (!role.has_value())
+            return DOM::RustFFI::ARIA_ROLE_NOT_IN_MAP;
+        return raw_aria_role(html_element.role_from_role_value(role, RoleSource::DefaultSemantics));
     }
-
-    // https://www.w3.org/TR/html-aria/#el-address
-    if (local_name() == TagNames::address)
-        return ARIA::Role::group;
-    // https://www.w3.org/TR/html-aria/#el-article
-    if (local_name() == TagNames::article)
-        return ARIA::Role::article;
-    // https://www.w3.org/TR/html-aria/#el-aside
-    if (local_name() == TagNames::aside) {
-        // https://w3c.github.io/html-aam/#el-aside
-        for (auto ancestor = parent_element(); ancestor; ancestor = ancestor->parent_element()) {
-            if (ancestor->local_name().is_one_of(TagNames::article, TagNames::aside, TagNames::nav, TagNames::section)
-                && accessible_name(document()).value().is_empty())
-                return ARIA::Role::generic;
-        }
-        // https://w3c.github.io/html-aam/#el-aside-ancestorbodymain
-        return ARIA::Role::complementary;
+    case DOM::RustFFI::AriaStep::HyperlinkHrefIsEmpty:
+        return element.hyperlink_href().is_empty();
+    case DOM::RustFFI::AriaStep::RoleFromRoleAttribute:
+        return raw_aria_role(element.role_from_role_attribute_value());
+    case DOM::RustFFI::AriaStep::DefaultRole:
+        return raw_aria_role(element.default_role());
+    case DOM::RustFFI::AriaStep::AccessibleNameWithoutRoleIsEmpty:
+        return element.accessible_name(element.document(), DOM::ShouldComputeRole::No).value().is_empty();
+    case DOM::RustFFI::AriaStep::IsFocusable:
+        return element.is_focusable();
+    case DOM::RustFFI::AriaStep::HasGlobalAriaAttribute:
+        return element.has_global_aria_attribute();
     }
-    // https://www.w3.org/TR/html-aria/#el-b
-    if (local_name() == TagNames::b)
-        return ARIA::Role::generic;
-    // https://www.w3.org/TR/html-aria/#el-bdi
-    if (local_name() == TagNames::bdi)
-        return ARIA::Role::generic;
-    // https://www.w3.org/TR/html-aria/#el-bdo
-    if (local_name() == TagNames::bdo)
-        return ARIA::Role::generic;
-    // https://www.w3.org/TR/html-aria/#el-blockquote
-    if (local_name() == TagNames::blockquote)
-        return ARIA::Role::blockquote;
-    // https://www.w3.org/TR/html-aria/#el-code
-    if (local_name() == TagNames::code)
-        return ARIA::Role::code;
-    // https://w3c.github.io/html-aam/#el-dd
-    if (local_name() == TagNames::dd)
-        return ARIA::Role::definition;
-    // https://www.w3.org/TR/html-aria/#el-del
-    if (local_name() == TagNames::del)
-        return ARIA::Role::deletion;
-    // https://wpt.fyi/results/html-aam/dir-role.tentative.html
-    if (local_name() == TagNames::dir)
-        return ARIA::Role::list;
-    // https://w3c.github.io/html-aam/#el-dt
-    if (local_name() == TagNames::dt)
-        return ARIA::Role::term;
-    // https://www.w3.org/TR/html-aria/#el-dfn
-    if (local_name() == TagNames::dfn)
-        return ARIA::Role::term;
-    // https://www.w3.org/TR/html-aria/#el-em
-    if (local_name() == TagNames::em)
-        return ARIA::Role::emphasis;
-    // https://www.w3.org/TR/html-aria/#el-figure
-    if (local_name() == TagNames::figure)
-        return ARIA::Role::figure;
-    // https://www.w3.org/TR/html-aria/#el-footer
-    // https://www.w3.org/TR/html-aria/#el-header
-    if (local_name() == TagNames::footer || local_name() == TagNames::header) {
-        // If not a descendant of an article, aside, main, nav or section element, or an element with role=article,
-        // complementary, main, navigation or region then (footer) role=contentinfo (header) role=banner. Otherwise,
-        // role=generic.
-        for (auto ancestor = parent_element(); ancestor; ancestor = ancestor->parent_element()) {
-            if (ancestor->local_name().is_one_of(TagNames::article, TagNames::aside, TagNames::main, TagNames::nav, TagNames::section)) {
-                if (local_name() == TagNames::footer)
-                    return ARIA::Role::sectionfooter;
-                return ARIA::Role::sectionheader;
-            }
-            if (first_is_one_of(ancestor->role_or_default(), ARIA::Role::article, ARIA::Role::complementary, ARIA::Role::main, ARIA::Role::navigation, ARIA::Role::region)) {
-                if (local_name() == TagNames::footer)
-                    return ARIA::Role::sectionfooter;
-                return ARIA::Role::sectionheader;
-            }
-        }
-        // then (footer) role=contentinfo.
-        if (local_name() == TagNames::footer)
-            return ARIA::Role::contentinfo;
-        // (header) role=banner
-        return ARIA::Role::banner;
-    }
-    // https://www.w3.org/TR/html-aria/#el-hgroup
-    if (local_name() == TagNames::hgroup)
-        return ARIA::Role::group;
-    // https://www.w3.org/TR/html-aria/#el-i
-    if (local_name() == TagNames::i)
-        return ARIA::Role::generic;
-    // https://www.w3.org/TR/html-aria/#el-ins
-    if (local_name() == TagNames::ins)
-        return ARIA::Role::insertion;
-    // https://www.w3.org/TR/html-aria/#el-main
-    if (local_name() == TagNames::main)
-        return ARIA::Role::main;
-    // https://www.w3.org/TR/html-aria/#el-mark
-    if (local_name() == TagNames::mark)
-        return ARIA::Role::mark;
-    // https://www.w3.org/TR/html-aria/#el-nav
-    if (local_name() == TagNames::nav)
-        return ARIA::Role::navigation;
-    // https://www.w3.org/TR/html-aria/#el-q
-    if (local_name() == TagNames::q)
-        return ARIA::Role::generic;
-    // https://www.w3.org/TR/html-aria/#el-s
-    if (local_name() == TagNames::s)
-        return ARIA::Role::deletion;
-    // https://www.w3.org/TR/html-aria/#el-samp
-    if (local_name() == TagNames::samp)
-        return ARIA::Role::generic;
-    // https://www.w3.org/TR/html-aria/#el-search
-    if (local_name() == TagNames::search)
-        return ARIA::Role::search;
-    // https://www.w3.org/TR/html-aria/#el-section
-    if (local_name() == TagNames::section) {
-        // role=region if the section element has an accessible name
-        if (!accessible_name(document()).value().is_empty())
-            return ARIA::Role::region;
-        // Otherwise, role=generic
-        return ARIA::Role::generic;
-    }
-    // https://www.w3.org/TR/html-aria/#el-small
-    if (local_name() == TagNames::small)
-        return ARIA::Role::generic;
-    // https://www.w3.org/TR/html-aria/#el-strong
-    if (local_name() == TagNames::strong)
-        return ARIA::Role::strong;
-    // https://www.w3.org/TR/html-aria/#el-sub
-    if (local_name() == TagNames::sub)
-        return ARIA::Role::subscript;
-    // https://www.w3.org/TR/html-aria/#el-summary
-    if (local_name() == TagNames::summary)
-        return ARIA::Role::button;
-    // https://www.w3.org/TR/html-aria/#el-sup
-    if (local_name() == TagNames::sup)
-        return ARIA::Role::superscript;
-    // https://www.w3.org/TR/html-aria/#el-u
-    if (local_name() == TagNames::u)
-        return ARIA::Role::generic;
-
-    return {};
+    VERIFY_NOT_REACHED();
 }
 
 // https://html.spec.whatwg.org/multipage/custom-elements.html#dom-attachinternals
@@ -1983,7 +1103,7 @@ void HTMLElement::did_receive_focus()
         return;
     }
 
-    if (!first_is_one_of(m_content_editable_state, ContentEditableState::True, ContentEditableState::PlaintextOnly))
+    if (!first_is_one_of(content_editable_state(), ContentEditableState::True, ContentEditableState::PlaintextOnly))
         return;
 
     auto editing_host = document().editing_host_manager();
@@ -2031,7 +1151,7 @@ void HTMLElement::did_lose_focus()
         return;
     }
 
-    if (!first_is_one_of(m_content_editable_state, ContentEditableState::True, ContentEditableState::PlaintextOnly))
+    if (!first_is_one_of(content_editable_state(), ContentEditableState::True, ContentEditableState::PlaintextOnly))
         return;
 
     document().editing_host_manager()->set_active_contenteditable_element(nullptr);
@@ -2070,8 +1190,11 @@ void HTMLElement::removed_from(IsSubtreeRoot is_subtree_root, Node* old_ancestor
         DOM::RustFFI::rust_html_popover_removing_steps(this);
 
     // AD-HOC: Update inertness
-    if (nearest_html_element_is_inert(old_ancestor) && !has_attribute(HTML::AttributeNames::inert))
-        set_subtree_inertness(false);
+    // NB: The topmost inert element of the removed subtree that has no inert attribute took its inertness from where it
+    //     was, or from a modal dialog, which no longer blocks it. The removing steps of the document element find no
+    //     HTML element above it either.
+    if (is_inert() && !has_attribute(HTML::AttributeNames::inert) && !nearest_html_element_is_inert(parent_or_shadow_host_node()))
+        update_inertness(*this, blocking_modal_dialog(document()));
 }
 
 // https://html.spec.whatwg.org/multipage/infrastructure.html#dom-trees:concept-node-move-ext
@@ -2091,427 +1214,38 @@ void HTMLElement::moved_from(IsSubtreeRoot is_subtree_root, GC::Ptr<DOM::Node> o
         DOM::RustFFI::rust_html_form_associated_element_was_moved(this);
 
     // AD-HOC: Update inertness
+    // NB: The element's inertness follows the flat tree, where a slot can place it inside a modal dialog its DOM
+    //     ancestors are outside of, so it is compared with what it should be rather than with its DOM parent's.
     if (!has_attribute(HTML::AttributeNames::inert)) {
-        bool parent_is_inert = nearest_html_element_is_inert(parent_or_shadow_host_node());
-        if (is_inert() != parent_is_inert)
-            set_subtree_inertness(parent_is_inert);
+        auto const* blocking_modal_dialog = HTMLElement::blocking_modal_dialog(document());
+        if (is_inert() != should_be_inert(*this, blocking_modal_dialog))
+            update_inertness(*this, blocking_modal_dialog);
     }
 }
 
-// https://html.spec.whatwg.org/multipage/interaction.html#dom-accesskeylabel
-Utf16String HTMLElement::access_key_label() const
-{
-    // The accessKeyLabel IDL attribute must return a string that represents the element's assigned access key, if any.
-    // If the element does not have one, then the IDL attribute must return the empty string.
-
-    // An element's assigned access key is a key combination derived from the element's accesskey content attribute.
-    // https://html.spec.whatwg.org/multipage/interaction.html#assigned-access-key
-
-    // 1. If the element has no accesskey attribute, then skip to the fallback step below.
-    auto access_key = get_attribute(HTML::AttributeNames::accesskey);
-    if (!access_key.has_value() || access_key->is_empty())
-        return {};
-
-    // 2. Otherwise, split the attribute's value on ASCII whitespace, and let keys be the resulting tokens.
-    // 3. For each value in keys in turn, in the order the tokens appeared in the attribute's value, run the following substeps:
-    //    3.1. If the value is not a string exactly one code point in length, then skip the remainder of these steps for this value.
-    // NB: We mimic Chromium here and treat the attribute value as a single key rather than splitting on whitespace.
-    //     The spec says to split on whitespace and try each token, but no browser besides IE/Edge implemented that.
-    //     If there is more than one code point, no access key is assigned. https://github.com/whatwg/html/issues/3769
-    if (access_key->length_in_code_points() > 1)
-        return {};
-
-    // FIXME: 3.2. If the value does not correspond to a key on the system's keyboard, then skip the remainder of these steps for this value.
-    // FIXME: 3.3. If the user agent can find a mix of zero or more modifier keys that, combined with the key that corresponds to
-    //             the value given in the attribute, can be used as the access key, then the user agent may assign that combination
-    //             of keys as the element's assigned access key and return.
-    return access_key.release_value();
-
-    // 4. Fallback: Optionally, the user agent may assign a key combination of its choosing as the element's assigned access key
-    //    and then return.
-    // 5. If this step is reached, the element has no assigned access key.
-}
-
-// https://html.spec.whatwg.org/multipage/dnd.html#dom-draggable
 bool HTMLElement::draggable() const
 {
-    auto attribute = this->attribute(HTML::AttributeNames::draggable);
-
-    // If an element's draggable content attribute has the state True, the draggable IDL attribute must return true.
-    if (attribute.has_value() && attribute->equals_ignoring_ascii_case(u"true"sv)) {
-        return true;
-    }
-
-    // If an element's draggable content attribute has the state False, the draggable IDL attribute must return false.
-    if (attribute.has_value() && attribute->equals_ignoring_ascii_case(u"false"sv)) {
-        return false;
-    }
-
-    // Otherwise, the element's draggable content attribute has the state Auto.
-
-    // If the element is an img element, the draggable IDL attribute must return true.
-    if (is<HTML::HTMLImageElement>(*this)) {
-        return true;
-    }
-
-    // If the element is an object element that represents an image, the draggable IDL attribute must return true.
-    if (is<HTML::HTMLObjectElement>(*this)) {
-        if (auto type_attribute = this->attribute(HTML::AttributeNames::type); type_attribute.has_value() && type_attribute->equals_ignoring_ascii_case(u"image"sv))
-            return true;
-    }
-
-    // If the element is an a element with an href content attribute, the draggable IDL attribute must return true.
-    if (is<HTML::HTMLAnchorElement>(*this) && has_attribute(HTML::AttributeNames::href)) {
-        return true;
-    }
-
-    // Otherwise, the draggable IDL attribute must return false.
-    return false;
+    return DOM::RustFFI::rust_html_draggable(this);
 }
 
-void HTMLElement::set_draggable(bool draggable)
-{
-    set_attribute_value(HTML::AttributeNames::draggable, draggable ? "true"_utf16 : "false"_utf16);
-}
-
-// https://html.spec.whatwg.org/multipage/interaction.html#dom-spellcheck
 bool HTMLElement::spellcheck() const
 {
-    // The spellcheck attribute is an enumerated attribute with the following keywords and states:
-    // Keyword            | State | Brief description
-    // true               | True  | Spelling and grammar will be checked.
-    // (the empty string) |       |
-    // false              | False | and grammar will not be checked.
-
-    // The attribute's missing value default and invalid value default are both the Default state. The default state
-    // indicates that the element is to act according to a default behavior, possibly based on the parent element's
-    // own spellcheck state, as defined below.
-
-    // For each element, user agents must establish a default behavior, either through defaults or through preferences
-    // expressed by the user. There are three possible default behaviors for each element:
-
-    // true-by-default
-    //     The element will be checked for spelling and grammar if its contents are editable and spellchecking is not
-    //     explicitly disabled through the spellcheck attribute.
-    // false-by-default
-    //     The element will never be checked for spelling and grammar unless spellchecking is explicitly enabled
-    //     through the spellcheck attribute.
-    // inherit-by-default
-    //     The element's default behavior is the same as its parent element's. Elements that have no parent element
-    //     cannot have this as their default behavior.
-
-    // NOTE: We use "true-by-default" for elements which are editable, editing hosts, or form associated text control
-    //       elements "false-by-default" for root elements, and "inherit-by-default" for other elements.
-
-    auto maybe_spellcheck_attribute = attribute(HTML::AttributeNames::spellcheck);
-
-    // The spellcheck IDL attribute, on getting, must return true if the element's spellcheck content attribute is in the True state,
-    if (maybe_spellcheck_attribute.has_value() && (maybe_spellcheck_attribute.value().equals_ignoring_ascii_case(u"true"sv) || maybe_spellcheck_attribute.value().is_empty()))
-        return true;
-
-    if (!maybe_spellcheck_attribute.has_value() || !maybe_spellcheck_attribute.value().equals_ignoring_ascii_case(u"false"sv)) {
-        // or if the element's spellcheck content attribute is in the Default state and the element's default behavior is true-by-default,
-        if (is_editable_or_editing_host() || is<FormAssociatedTextControlElement>(this))
-            return true;
-
-        // or if the element's spellcheck content attribute is in the Default state and the element's default behavior is inherit-by-default
-        if (auto* parent_html_element = first_ancestor_of_type<HTMLElement>()) {
-            // and the element's parent element's spellcheck IDL attribute would return true;
-            if (parent_html_element->spellcheck())
-                return true;
-        }
-    }
-
-    // if none of those conditions applies, then the attribute must instead return false.
-    return false;
+    return DOM::RustFFI::rust_html_spellcheck(this);
 }
 
-// https://html.spec.whatwg.org/multipage/interaction.html#dom-spellcheck
-void HTMLElement::set_spellcheck(bool spellcheck)
+bool HTMLElement::writing_suggestions_are_false() const
 {
-    // On setting, if the new value is true, then the element's spellcheck content attribute must be set to "true", otherwise it must be set to "false".
-    if (spellcheck)
-        set_attribute_value(HTML::AttributeNames::spellcheck, "true"_utf16);
-    else
-        set_attribute_value(HTML::AttributeNames::spellcheck, "false"_utf16);
+    return DOM::RustFFI::rust_html_writing_suggestions_are_false(this);
 }
 
-// https://html.spec.whatwg.org/multipage/interaction.html#dom-writingsuggestions
-Utf16FlyString HTMLElement::writing_suggestions() const
-{
-    // The writingsuggestions content attribute is an enumerated attribute with the following keywords and states:
-    // Keyword            | State | Brief description
-    // true               | True  | Writing suggestions should be offered on this element.
-    // (the empty string) |       |
-    // false              | False | Writing suggestions should not be offered on this element.
-
-    // The attribute's missing value default is the Default state. The default state indicates that the element is to
-    // act according to a default behavior, possibly based on the parent element's own writingsuggestions state, as
-    // defined below.
-
-    // The attribute's invalid value default is the True state.
-
-    // 1. If element's writingsuggestions content attribute is in the False state, return "false".
-    auto maybe_writing_suggestions_attribute = attribute(HTML::AttributeNames::writingsuggestions);
-
-    if (maybe_writing_suggestions_attribute.has_value() && maybe_writing_suggestions_attribute.value().equals_ignoring_ascii_case(u"false"sv))
-        return "false"_utf16_fly_string;
-
-    // 2. If element's writingsuggestions content attribute is in the Default state, element has a parent element, and the computed writing suggestions value of element's parent element is "false", then return "false".
-    if (!maybe_writing_suggestions_attribute.has_value() && first_ancestor_of_type<HTMLElement>() && first_ancestor_of_type<HTMLElement>()->writing_suggestions() == u"false"sv) {
-        return "false"_utf16_fly_string;
-    }
-
-    // 3. Return "true".
-    return "true"_utf16_fly_string;
-}
-
-// https://html.spec.whatwg.org/multipage/interaction.html#dom-writingsuggestions
-void HTMLElement::set_writing_suggestions(Utf16View given_value)
-{
-    // 1. Set this's writingsuggestions content attribute to the given value.
-    set_attribute_value(HTML::AttributeNames::writingsuggestions, given_value);
-}
-
-// https://html.spec.whatwg.org/multipage/interaction.html#own-autocapitalization-hint
-HTMLElement::AutocapitalizationHint HTMLElement::own_autocapitalization_hint() const
-{
-    // The autocapitalization processing model is based on selecting among five autocapitalization hints, defined as follows:
-    //
-    // Default
-    //     The user agent and input method should make their own determination of whether or not to enable autocapitalization.
-    // none
-    //     No autocapitalization should be applied (all letters should default to lowercase).
-    // Sentences
-    //     The first letter of each sentence should default to a capital letter; all other letters should default to lowercase.
-    // Words
-    //     The first letter of each word should default to a capital letter; all other letters should default to lowercase.
-    // Characters
-    //     All letters should default to uppercase.
-
-    // The autocapitalize attribute is an enumerated attribute whose states are the possible autocapitalization hints.
-    // The autocapitalization hint specified by the attribute's state combines with other considerations to form the
-    // used autocapitalization hint, which informs the behavior of the user agent. The keywords for this attribute and
-    // their state mappings are as follows:
-
-    // Keyword    | State
-    // off        | None
-    // none       |
-    // on         | Sentences
-    // sentences  |
-    // words      | Words
-    // characters | Characters
-
-    // The attribute's missing value default is the Default state, and its invalid value default is the Sentences state.
-
-    // To compute the own autocapitalization hint of an element element, run the following steps:
-    // 1. If the autocapitalize content attribute is present on element, and its value is not the empty string, return the
-    //    state of the attribute.
-    auto maybe_autocapitalize_attribute = attribute(HTML::AttributeNames::autocapitalize);
-
-    if (maybe_autocapitalize_attribute.has_value() && !maybe_autocapitalize_attribute.value().is_empty()) {
-        if (maybe_autocapitalize_attribute->equals_ignoring_ascii_case(u"off"sv)
-            || maybe_autocapitalize_attribute->equals_ignoring_ascii_case(u"none"sv))
-            return AutocapitalizationHint::None;
-
-        if (maybe_autocapitalize_attribute->equals_ignoring_ascii_case(u"words"sv))
-            return AutocapitalizationHint::Words;
-
-        if (maybe_autocapitalize_attribute->equals_ignoring_ascii_case(u"characters"sv))
-            return AutocapitalizationHint::Characters;
-
-        return AutocapitalizationHint::Sentences;
-    }
-
-    // 2. If element is an autocapitalize-and-autocorrect inheriting element and has a non-null form owner, return the
-    //    own autocapitalization hint of element's form owner.
-    auto const* form_associated_element = as_if<FormAssociatedElement>(this);
-    if (form_associated_element && form_associated_element->is_autocapitalize_and_autocorrect_inheriting() && form_associated_element->form())
-        return form_associated_element->form()->own_autocapitalization_hint();
-
-    // 3. Return Default.
-    return AutocapitalizationHint::Default;
-}
-
-// https://html.spec.whatwg.org/multipage/interaction.html#attr-autocapitalize
-Utf16FlyString HTMLElement::autocapitalize() const
-{
-    // The autocapitalize getter steps are to:
-    // 1. Let state be the own autocapitalization hint of this.
-    auto state = own_autocapitalization_hint();
-
-    // 2. If state is Default, then return the empty string.
-    // 3. If state is None, then return "none".
-    // 4. If state is Sentences, then return "sentences".
-    // 5. Return the keyword value corresponding to state.
-    switch (state) {
-    case AutocapitalizationHint::Default:
-        return {};
-    case AutocapitalizationHint::None:
-        return "none"_utf16_fly_string;
-    case AutocapitalizationHint::Sentences:
-        return "sentences"_utf16_fly_string;
-    case AutocapitalizationHint::Words:
-        return "words"_utf16_fly_string;
-    case AutocapitalizationHint::Characters:
-        return "characters"_utf16_fly_string;
-    }
-
-    VERIFY_NOT_REACHED();
-}
-
-void HTMLElement::set_autocapitalize(Utf16View given_value)
-{
-    // The autocapitalize setter steps are to set the autocapitalize content attribute to the given value.
-    set_attribute_value(HTML::AttributeNames::autocapitalize, given_value);
-}
-
-// https://html.spec.whatwg.org/multipage/interaction.html#used-autocorrection-state
 HTMLElement::AutocorrectionState HTMLElement::used_autocorrection_state() const
 {
-    // The autocorrect attribute is an enumerated attribute with the following keywords and states:
-    // Keyword            | State | Brief description
-    // on                 | On    | The user agent is permitted to automatically correct spelling errors while the user
-    // (the empty string) |       | types. Whether spelling is automatically corrected while typing left is for the user
-    //                    |       | agent to decide, and may depend on the element as well as the user's preferences.
-    // off                | Off   | The user agent is not allowed to automatically correct spelling while the user types.
-
-    // The attribute's invalid value default and missing value default are both the On state.
-
-    auto autocorrect_attribute_state = [](Optional<Utf16View> attribute) {
-        if (attribute.has_value() && attribute->equals_ignoring_ascii_case(u"off"sv))
-            return AutocorrectionState::Off;
-
-        return AutocorrectionState::On;
-    };
-
-    // To compute the used autocorrection state of an element element, run these steps:
-    // 1. If element is an input element whose type attribute is in one of the URL, E-mail, or Password states, then
-    //    return Off.
-    if (auto const* input_element = as_if<HTMLInputElement>(this)) {
-        if (first_is_one_of(input_element->type_state(), HTMLInputElement::TypeAttributeState::URL, HTMLInputElement::TypeAttributeState::Email, HTMLInputElement::TypeAttributeState::Password))
-            return AutocorrectionState::Off;
-    }
-
-    // 2. If the autocorrect content attribute is present on element, then return the state of the attribute.
-    auto maybe_autocorrect_attribute = attribute(HTML::AttributeNames::autocorrect);
-
-    if (maybe_autocorrect_attribute.has_value())
-        return autocorrect_attribute_state(optional_utf16_view(maybe_autocorrect_attribute));
-
-    // 3. If element is an autocapitalize-and-autocorrect inheriting element and has a non-null form owner, then return
-    //    the state of element's form owner's autocorrect attribute.
-    if (auto const* form_associated_element = as_if<FormAssociatedElement>(this)) {
-        if (form_associated_element->is_autocapitalize_and_autocorrect_inheriting() && form_associated_element->form())
-            return autocorrect_attribute_state(optional_utf16_view(form_associated_element->form()->attribute(HTML::AttributeNames::autocorrect)));
-    }
-
-    // 4. Return On.
-    return AutocorrectionState::On;
+    return DOM::RustFFI::rust_html_used_autocorrection_state(this);
 }
 
-// https://html.spec.whatwg.org/multipage/interaction.html#dom-autocorrect
-bool HTMLElement::autocorrect() const
-{
-    // The autocorrect getter steps are: return true if the element's used autocorrection state is On and false if the
-    // element's used autocorrection state is Off.
-    return used_autocorrection_state() == AutocorrectionState::On;
-}
-
-// https://html.spec.whatwg.org/multipage/interaction.html#dom-autocorrect
-void HTMLElement::set_autocorrect(bool given_value)
-{
-    // The setter steps are: if the given value is true, then the element's autocorrect attribute must be set to "on";
-    // otherwise it must be set to "off".
-    if (given_value)
-        set_attribute_value(HTML::AttributeNames::autocorrect, "on"_utf16);
-    else
-        set_attribute_value(HTML::AttributeNames::autocorrect, "off"_utf16);
-}
-
-// https://html.spec.whatwg.org/multipage/sections.html#get-an-element's-computed-heading-level
 WebIDL::UnsignedLong HTMLElement::computed_heading_level() const
 {
-    // 1. Let level be 0.
-    auto level = 0u;
-
-    // 2. If element's local name is h1, then set level to 1.
-    if (local_name() == TagNames::h1)
-        level = 1;
-    // 3. If element's local name is h2, then set level to 2.
-    else if (local_name() == TagNames::h2)
-        level = 2;
-    // 4. If element's local name is h3, then set level to 3.
-    else if (local_name() == TagNames::h3)
-        level = 3;
-    // 5. If element's local name is h4, then set level to 4.
-    else if (local_name() == TagNames::h4)
-        level = 4;
-    // 6. If element's local name is h5, then set level to 5.
-    else if (local_name() == TagNames::h5)
-        level = 5;
-    // 7. If element's local name is h6, then set level to 6.
-    else if (local_name() == TagNames::h6)
-        level = 6;
-
-    // 8. Assert: level is not 0.
-    VERIFY(level != 0);
-
-    // 9. Increment level by the result of getting an element's computed heading offset given element.
-    level += computed_heading_offset();
-
-    // 10. If level is greater than 9, then return 9.
-    if (level > 9)
-        return 9;
-
-    // 11. Return level.
-    return level;
-}
-
-WebIDL::UnsignedLong HTMLElement::computed_heading_offset() const
-{
-    // 1. Let offset be 0.
-    auto offset = 0u;
-
-    // 2. Let inclusiveAncestor be element.
-    DOM::Node const* inclusive_ancestor = this;
-
-    // 3. While inclusiveAncestor is not null:
-    while (inclusive_ancestor) {
-        // 1. Let nextOffset be 0.
-        auto next_offset = 0u;
-
-        // 2. If inclusiveAncestor is an HTML element and has a headingoffset attribute, then parse its value using the
-        //    rules for parsing non-negative integers.
-        //    If the result of parsing the value is not an error, then set nextOffset to that value.
-        auto const* inclusive_ancestor_html_element = as_if<HTMLElement>(*inclusive_ancestor);
-        if (inclusive_ancestor_html_element) {
-            if (auto attribute = inclusive_ancestor_html_element->get_attribute(AttributeNames::headingoffset); attribute.has_value()) {
-                if (auto heading_offset = parse_non_negative_integer(attribute.value()); heading_offset.has_value())
-                    next_offset = *heading_offset;
-            }
-        }
-
-        // 3. Increment offset by nextOffset.
-        offset += next_offset;
-
-        // 4. If inclusiveAncestor is an HTML element and has a headingreset attribute, then return offset.
-        if (inclusive_ancestor_html_element && inclusive_ancestor_html_element->has_attribute(AttributeNames::headingreset))
-            return offset;
-
-        // 5. If inclusiveAncestor's parent is a shadow root, then set inclusiveAncestor to that shadow root's host
-        //    and continue.
-        if (auto const* shadow_root = as_if<DOM::ShadowRoot>(inclusive_ancestor->parent())) {
-            inclusive_ancestor = shadow_root->host();
-            continue;
-        }
-
-        // 6. Set inclusiveAncestor to inclusiveAncestor's parent element.
-        inclusive_ancestor = inclusive_ancestor->parent_element().ptr();
-    }
-
-    // 4. Return offset.
-    return offset;
+    return DOM::RustFFI::rust_html_computed_heading_level(this);
 }
 
 // A user-agent shadow tree's inner elements share their default declarations, parsed once, but each
@@ -2551,6 +1285,19 @@ void HTMLElement::computed_properties_changed()
         return;
     if (auto* slider_track = DOM::RustFFI::rust_html_slider_track(this))
         update_slider_track_style(static_cast<DOM::Element&>(*slider_track));
+}
+
+// NB: A details element gets the default summary of its internal shadow tree as it is prepared for style computation,
+//     if it needs it then, see Rust/src/html/details.rs.
+bool HTMLElement::needs_preparation_for_style_computation() const
+{
+    return is<HTMLDetailsElement>(*this);
+}
+
+void HTMLElement::prepare_for_style_computation()
+{
+    if (is<HTMLDetailsElement>(*this))
+        DOM::RustFFI::rust_html_details_create_default_summary_if_needed(this);
 }
 
 void HTMLElement::update_slider_track_style(DOM::Element& slider_track) const

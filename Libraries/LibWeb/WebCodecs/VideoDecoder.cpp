@@ -10,11 +10,11 @@
 #include <LibCore/EventLoop.h>
 #include <LibGC/Heap.h>
 #include <LibGC/RootVector.h>
+#include <LibJS/HostClassBuilder.h>
 #include <LibJS/Runtime/ArrayBuffer.h>
 #include <LibMediaClient/Client.h>
 #include <LibMediaClient/WebCodecsLimits.h>
 #include <LibWeb/Bindings/Wrappable.h>
-#include <LibWeb/Bindings/WrapperWorld.h>
 #include <LibWeb/DOM/Event.h>
 #include <LibWeb/HTML/EventLoop/EventLoop.h>
 #include <LibWeb/HTML/Scripting/Environments.h>
@@ -26,7 +26,6 @@
 #include <LibWeb/WebCodecs/VideoDecoder.h>
 #include <LibWeb/WebCodecs/VideoFrame.h>
 #include <LibWeb/WebIDL/AbstractOperations.h>
-#include <LibWeb/WebIDL/Buffers.h>
 #include <LibWeb/WebIDL/CallbackType.h>
 #include <LibWeb/WebIDL/DOMException.h>
 #include <LibWeb/WebIDL/Promise.h>
@@ -34,11 +33,14 @@
 
 namespace Web::WebCodecs {
 
+extern "C" void web_webidl_invoke_callback_with_value_and_report(WebIDL::CallbackType&, JSValue);
+
 GC_DEFINE_ALLOCATOR(VideoDecoder);
 
 // https://w3c.github.io/webcodecs/#dom-videodecoder-videodecoder
-GC::Ref<VideoDecoder> VideoDecoder::create_for_constructor(JS::Object& relevant_global_object, VideoDecoderInit const& init)
+GC::Ref<VideoDecoder> VideoDecoder::create_for_constructor(HTML::EnvironmentSettingsObject& settings, VideoDecoderInit const& init)
 {
+    auto& relevant_global_object = settings.realm().global_object();
     auto* global_scope = HTML::window_or_worker_global_scope_from_global_object(relevant_global_object);
     VERIFY(global_scope);
 
@@ -107,7 +109,8 @@ void VideoDecoder::set_ondequeue(GC::Ptr<WebIDL::CallbackType> event_handler)
 // https://w3c.github.io/webcodecs/#dom-videodecoder-ondequeue
 GC::Ptr<WebIDL::CallbackType> VideoDecoder::ondequeue()
 {
-    return event_handler_attribute(EventNames::dequeue);
+    DOM::UncompiledEventHandler uncompiled_handler;
+    return event_handler_attribute(EventNames::dequeue, uncompiled_handler);
 }
 
 // https://w3c.github.io/webcodecs/#valid-videodecoderconfig
@@ -135,8 +138,13 @@ static bool is_valid_video_decoder_config(VideoDecoderConfig const& config)
 
     // 6. If description is [detached], return false.
     if (config.description.has_value()) {
-        WebIDL::BufferSource description { *config.description };
-        if (auto buffer = description.viewed_array_buffer(); buffer && buffer->is_detached())
+        auto const* array_buffer = config.description->visit([](auto const& buffer) -> JS::ArrayBuffer const* {
+            if constexpr (IsSame<RemoveCVReference<decltype(*buffer)>, JS::ArrayBuffer>)
+                return buffer.ptr();
+            else
+                return buffer->viewed_array_buffer();
+        });
+        if (array_buffer->is_detached())
             return false;
     }
 
@@ -178,8 +186,7 @@ static ErrorOr<ByteBuffer> copy_of_description(VideoDecoderConfig const& config)
 {
     if (!config.description.has_value())
         return ByteBuffer {};
-    WebIDL::BufferSource description { *config.description };
-    return WebIDL::get_buffer_source_copy(description);
+    return config.description->visit([](auto const& buffer) { return WebIDL::get_buffer_source_copy(buffer.ptr()); });
 }
 
 template<typename... Values, typename Callable>
@@ -279,7 +286,7 @@ WebIDL::ExceptionOr<void> VideoDecoder::configure(VideoDecoderConfig const& conf
         if (auto self = weak_this.ptr())
             self->codec_chunk_dequeued(codec_generation);
     };
-    m_codec_id = m_media_client->create_webcodecs_video_decoder(codec, description.value().bytes(), config.optimize_for_latency.value_or(false), move(callbacks));
+    m_codec_id = m_media_client->create_webcodecs_video_decoder(codec, description.value().bytes(), move(callbacks));
     return {};
 }
 
@@ -504,9 +511,9 @@ WebIDL::ExceptionOr<GC::Ref<WebIDL::Promise>> VideoDecoder::is_config_supported(
     //          2. Set supported to supported.
     //       2. Resolve p with decoderSupport.
     auto resolve = [promise = GC::make_root(promise), cloned_config](bool supported) {
-        auto& realm = WebIDL::promise_realm(*promise);
+        auto& realm = WebIDL::promise_relevant_settings_object(*promise).realm();
         HTML::queue_global_task(HTML::Task::Source::Codec, realm.global_object(), GC::create_function(GC::Heap::the(), GC::captures(promise, cloned_config, supported), [](auto& promise, auto& cloned_config, auto& supported) {
-            auto& realm = WebIDL::promise_realm(*promise);
+            auto& realm = WebIDL::promise_relevant_settings_object(*promise).realm();
             HTML::TemporaryExecutionContext context(realm, HTML::TemporaryExecutionContext::CallbacksEnabled::Yes);
             auto decoder_support = JS::Object::create(realm, realm.intrinsics().object_prototype());
             MUST(decoder_support->create_data_property_or_throw("config"_utf16_fly_string, cloned_config.ptr()));
@@ -547,7 +554,7 @@ void VideoDecoder::schedule_dequeue_event()
     // 3. Queue a task to run the following steps:
     queue_a_codec_task(GC::captures(*this), [](VideoDecoder& self) {
         // 1. Fire a simple event named dequeue at this.
-        self.dispatch_event(DOM::Event::create(EventNames::dequeue, HighResolutionTime::current_high_resolution_time(self.relevant_global_object())));
+        self.dispatch_event(DOM::Event::create(EventNames::dequeue, HighResolutionTime::current_high_resolution_time(HTML::relevant_settings_object(self.relevant_global_object()))));
 
         // 2. Assign false to [[dequeue event scheduled]].
         self.m_dequeue_event_scheduled = false;
@@ -628,10 +635,8 @@ void VideoDecoder::close_video_decoder(GC::Ref<WebIDL::DOMException> exception)
     // 4. If exception is not an AbortError DOMException, invoke the [[error callback]] with exception.
     if (exception->name() == "AbortError"sv)
         return;
-    auto& callback_realm = m_error_callback->callback_context->realm();
-    auto& wrapper_world = Bindings::host_defined_wrapper_world(callback_realm);
-    JS::Value wrapped_exception = Bindings::wrap(wrapper_world, callback_realm, exception);
-    (void)WebIDL::invoke_callback(*m_error_callback, JS::js_undefined(), WebIDL::ExceptionBehavior::Report, ReadonlySpan<JS::Value> { &wrapped_exception, 1 });
+    auto& wrapped_exception = Bindings::wrap(m_error_callback->associated_realm(), *exception);
+    web_webidl_invoke_callback_with_value_and_report(*m_error_callback, JS::HostABI::value_to_abi(&wrapped_exception));
 }
 
 // https://w3c.github.io/webcodecs/#videodecoder-output-videoframes
@@ -655,10 +660,8 @@ void VideoDecoder::output_frame(u64 codec_generation, i64 timestamp, Optional<u6
         // NB: The frame was created before queueing this task.
 
         //    5. Invoke [[output callback]] with frame.
-        auto& callback_realm = self.m_output_callback->callback_context->realm();
-        auto& wrapper_world = Bindings::host_defined_wrapper_world(callback_realm);
-        JS::Value wrapped_frame = Bindings::wrap(wrapper_world, callback_realm, GC::Ref { frame });
-        (void)WebIDL::invoke_callback(*self.m_output_callback, JS::js_undefined(), WebIDL::ExceptionBehavior::Report, ReadonlySpan<JS::Value> { &wrapped_frame, 1 });
+        auto& wrapped_frame = Bindings::wrap(self.m_output_callback->associated_realm(), frame);
+        web_webidl_invoke_callback_with_value_and_report(*self.m_output_callback, JS::HostABI::value_to_abi(&wrapped_frame));
     });
 }
 
@@ -686,7 +689,7 @@ void VideoDecoder::codec_flushed(u64 codec_generation, u64 flush_id)
         self.update_pending_flush_keep_alive();
 
         // 3. Resolve promise.
-        auto& realm = WebIDL::promise_realm(*promise);
+        auto& realm = WebIDL::promise_relevant_settings_object(*promise).realm();
         HTML::TemporaryExecutionContext context(realm, HTML::TemporaryExecutionContext::CallbacksEnabled::Yes);
         WebIDL::resolve_promise(*promise);
     });

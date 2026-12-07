@@ -12,6 +12,7 @@
 #include <LibWeb/Bindings/Worker.h>
 #include <LibWeb/Forward.h>
 #include <LibWeb/HTML/DedicatedWorkerThreadLink.h>
+#include <LibWebCommon/Bindings/Request.h>
 #include <LibWebCommon/HTML/WorkerAgentTypes.h>
 
 namespace Web::ServiceWorker {
@@ -22,18 +23,23 @@ class Registration;
 
 namespace Web::HTML {
 
-using WorkerOptions = Bindings::WorkerOptions;
+// https://html.spec.whatwg.org/multipage/workers.html#workeroptions
+struct WorkerOptions {
+    Utf16String name;
+    Bindings::WorkerType type { Bindings::WorkerType::Classic };
+    Bindings::RequestCredentials credentials { Bindings::RequestCredentials::SameOrigin };
+};
 
 // FIXME: Figure out a better naming convention for this type of parent/child process pattern.
-class WorkerAgentParent : public JS::Cell {
-    GC_CELL(WorkerAgentParent, JS::Cell);
+class WorkerAgentParent : public GC::Cell {
+    GC_CELL(WorkerAgentParent, GC::Cell);
     GC_DECLARE_ALLOCATOR(WorkerAgentParent);
 
 public:
     static GC::Ref<WorkerAgentParent> create(URL::URL, WorkerOptions const&, bool extended_lifetime,
         GC::Ptr<MessagePort> outside_port, GC::Ref<EnvironmentSettingsObject> outside_settings,
         GC::Ref<DOM::EventTarget> worker_event_target, AgentType,
-        Optional<ServiceWorkerRegistrationSnapshot> service_worker_registration = {});
+        Optional<ServiceWorkerRegistrationSnapshot> service_worker_registration = {}, GC::Ptr<ServiceWorker::ServiceWorker> service_worker = nullptr);
 
     static WEB_API void did_fail_loading_worker_script(WorkerAgentOwnerToken);
     static WEB_API void did_report_worker_exception(WorkerAgentOwnerToken, Utf16String message, Utf16String filename, u32 lineno, u32 colno);
@@ -63,7 +69,7 @@ public:
 
     // Fails the step if the service worker's script fails to load or run, or the worker goes away.
     void run_service_worker_lifecycle_step(ServiceWorkerLifecycleStep, GC::Ref<GC::Function<void(bool succeeded)>> on_complete);
-    void dispatch_service_worker_fetch_event(NonnullRefPtr<Fetch::Infrastructure::Request>, String client_id, String resulting_client_id, NonnullRefPtr<ServiceWorker::FetchEventAbortSignal>, GC::Ref<GC::Function<void(RefPtr<Fetch::Infrastructure::Response>)>> on_response);
+    WEB_API void dispatch_service_worker_fetch_event(NonnullRefPtr<Fetch::Infrastructure::Request>, String client_id, String resulting_client_id, NonnullRefPtr<ServiceWorker::FetchEventAbortSignal>, GC::Ref<GC::Function<void(RefPtr<Fetch::Infrastructure::Response>)>> on_response);
     bool keeps_service_worker_alive_after_owner_discard() const;
     bool owner_discarded() const;
 
@@ -85,7 +91,7 @@ public:
 private:
     WorkerAgentParent(URL::URL, WorkerOptions const&, bool extended_lifetime, GC::Ptr<MessagePort> outside_port,
         GC::Ref<EnvironmentSettingsObject> outside_settings, GC::Ref<DOM::EventTarget> worker_event_target,
-        AgentType, Optional<ServiceWorkerRegistrationSnapshot> service_worker_registration);
+        AgentType, Optional<ServiceWorkerRegistrationSnapshot> service_worker_registration, GC::Ptr<ServiceWorker::ServiceWorker>);
 
     void start();
     void forget_agent();
@@ -112,13 +118,18 @@ private:
     GC::Ptr<MessagePort> m_outside_port;
     GC::Ref<EnvironmentSettingsObject> m_outside_settings;
     GC::Ref<DOM::EventTarget> m_worker_event_target;
+    GC::Ptr<ServiceWorker::ServiceWorker> m_service_worker;
     RefPtr<ServiceWorker::Registration> m_registration_with_pending_messages;
 
     HashMap<u64, TransformFrameWrittenCallback> m_transform_frame_callbacks;
 
     HashMap<u64, GC::Ref<GC::Function<void(bool succeeded)>>> m_pending_service_worker_lifecycle_steps;
     u64 m_next_service_worker_lifecycle_step_id { 1 };
-    HashMap<u64, GC::Ref<GC::Function<void(RefPtr<Fetch::Infrastructure::Response>)>>> m_pending_service_worker_fetch_events;
+    struct PendingServiceWorkerFetchEvent {
+        GC::Ref<GC::Function<void(RefPtr<Fetch::Infrastructure::Response>)>> on_response;
+        bool is_navigation;
+    };
+    HashMap<u64, PendingServiceWorkerFetchEvent> m_pending_service_worker_fetch_events;
     u64 m_next_service_worker_fetch_event_id { 1 };
     RefPtr<ServiceWorker::ServiceWorkerRecord> m_dedicated_worker_service_worker;
     HashMap<u64, DedicatedWorkerFetchReply> m_pending_dedicated_worker_fetches;

@@ -1,0 +1,44 @@
+<!doctype html>
+<script src="../include.js"></script>
+<script>
+    promiseTest(async () => {
+        const server = httpTestServer();
+        const id = uniqueID();
+        const clearURL = await server.createEcho("GET", `/clear-site-data-indexed-db-${id}`, {
+            status: 200,
+            headers: { "Clear-Site-Data": '"storage"', "Cache-Control": "no-store" },
+            body: "response",
+        });
+        const pageURL = await server.createEcho("GET", `/clear-site-data-indexed-db-page-${id}`, {
+            status: 200,
+            headers: { "Content-Type": "text/html" },
+            body: `<script>
+                (async () => {
+                    const name = ${JSON.stringify(id)};
+                    const database = await new Promise((resolve, reject) => {
+                        const request = indexedDB.open(name, 1);
+                        request.onsuccess = () => resolve(request.result);
+                        request.onerror = () => reject(request.error);
+                    });
+                    const closed = new Promise(resolve => database.onclose = resolve);
+                    await fetch(${JSON.stringify(new URL(clearURL).pathname)});
+                    await closed;
+                    const databases = await indexedDB.databases();
+                    opener.postMessage("Cleared database: " + !databases.some(database => database.name === name), "*");
+                })().catch(error => opener.postMessage(String(error), "*"));
+            <\/script>`,
+        });
+        const page = new URL(pageURL);
+        page.hostname = uniqueLocalhostHostname("clear-site-data-indexed-db");
+        const result = new Promise(resolve => window.addEventListener("message", event => {
+            if (event.source === popup)
+                resolve(event.data);
+        }));
+        const popup = window.open(page);
+        try {
+            println(await result);
+        } finally {
+            popup.close();
+        }
+    });
+</script>

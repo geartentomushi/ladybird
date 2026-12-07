@@ -22,7 +22,7 @@ namespace {
 
 class CountingImageCodecPlugin final : public Web::Platform::ImageCodecPlugin {
 public:
-    virtual NonnullRefPtr<Core::Promise<Web::Platform::DecodedImage>> decode_image(ReadonlyBytes, Function<ErrorOr<void>(Web::Platform::DecodedImage&)> on_resolved, Function<void(Error&)> on_rejected, bool) override
+    virtual NonnullRefPtr<Core::Promise<Web::Platform::DecodedImage>> decode_image(ReadonlyBytes, Optional<Gfx::IntSize>, Function<ErrorOr<void>(Web::Platform::DecodedImage&)> on_resolved, Function<void(Error&)> on_rejected, bool) override
     {
         ++decode_count;
         auto promise = Core::Promise<Web::Platform::DecodedImage>::construct();
@@ -35,7 +35,7 @@ public:
         return promise;
     }
 
-    virtual ErrorOr<Web::Platform::DecodedFirstFrame> decode_first_frame_synchronously(ReadonlyBytes, bool) override { VERIFY_NOT_REACHED(); }
+    virtual ErrorOr<Web::Platform::DecodedFirstFrame> decode_first_frame_synchronously(ReadonlyBytes, Optional<Gfx::IntSize>, bool) override { VERIFY_NOT_REACHED(); }
     virtual void stop_animation_decode(i64) override { VERIFY_NOT_REACHED(); }
     virtual void connect_frame_client(IPC::TransportHandle) override { VERIFY_NOT_REACHED(); }
     virtual u64 client_generation() const override { VERIFY_NOT_REACHED(); }
@@ -64,7 +64,7 @@ TEST_CASE(each_favicon_is_decoded_once)
     size_t expected_decode_count = 0;
 
     for (auto const& source : { "data:image/png,first"_utf16, "data:image/png,second"_utf16 }) {
-        auto element = MUST(document->create_element("link"_utf16, Web::Bindings::ElementCreationOptions {}));
+        auto element = MUST(document->create_element("link"_utf16, Web::DOM::Document::ElementCreationOptions {}));
         auto& link = static_cast<Web::HTML::HTMLLinkElement&>(*element);
         link.set_rel("icon"_utf16);
         link.set_href(source);

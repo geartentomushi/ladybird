@@ -93,6 +93,7 @@ mod publication;
 mod random_bases;
 pub mod reaction_application;
 mod resource_contexts;
+pub(crate) mod rule_cache;
 pub(crate) mod rule_writes;
 mod style_invalidation;
 pub(crate) use style_invalidation::SampleBounds;
@@ -455,6 +456,11 @@ impl RetainedState {
     /// The groups of default values every computation starting from nothing starts from.
     pub(crate) fn default_groups(&self) -> &crate::css::computed_values::DefaultGroups {
         &self.process_style.default_groups
+    }
+
+    /// Whether a style scope of the document holds a `@starting-style` rule, as of the last style update.
+    pub(crate) fn has_starting_style_rules(&self) -> bool {
+        self.document_style_computation_inputs.has_starting_style_rules
     }
 }
 

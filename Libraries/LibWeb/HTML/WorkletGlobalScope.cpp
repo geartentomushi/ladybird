@@ -12,9 +12,7 @@ namespace Web::Bindings {
 
 JS::Realm& main_world_realm(HTML::WorkletGlobalScope const& worklet_global_scope)
 {
-    auto wrapper = worklet_global_scope.cached_main_world_wrapper();
-    VERIFY(wrapper);
-    return wrapper->shape().realm();
+    return *web_bindings_main_world_wrapper_realm(&worklet_global_scope);
 }
 
 }
@@ -28,11 +26,6 @@ WorkletGlobalScope::WorkletGlobalScope()
 }
 
 WorkletGlobalScope::~WorkletGlobalScope() = default;
-
-JS::Realm& WorkletGlobalScope::realm() const
-{
-    return Bindings::main_world_realm(*this);
-}
 
 EnvironmentSettingsObject& WorkletGlobalScope::settings_object() const
 {
@@ -48,7 +41,6 @@ void WorkletGlobalScope::set_settings_object(Badge<WorkletEnvironmentSettingsObj
 void WorkletGlobalScope::visit_edges(Cell::Visitor& visitor)
 {
     Base::visit_edges(visitor);
-    UniversalGlobalScopeMixin::visit_edges(visitor);
     visitor.visit(m_settings_object);
     for (auto& timeout : m_timers)
         visitor.visit(timeout.value.completion_step);

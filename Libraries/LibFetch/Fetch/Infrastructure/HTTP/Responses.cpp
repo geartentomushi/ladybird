@@ -102,29 +102,11 @@ void Response::release_request_transfer_lease() const
         m_network_transport->handle->release_transfer_lease();
 }
 
-void Response::resume_body_delivery(Engine::FetchExecutor& executor) const
+void Response::resume_body_delivery() const
 {
     release_request_transfer_lease();
     if (m_network_transport.has_value())
-        m_network_transport->handle->post_release_navigation_hold(executor);
-}
-
-void Response::release_navigation_hold_up_to(Engine::FetchExecutor& executor, size_t byte_count) const
-{
-    if (m_network_transport.has_value())
-        m_network_transport->handle->post_release_navigation_hold_up_to(executor, byte_count);
-}
-
-Vector<Core::ImmutableBytes> Response::release_body_for_transfer() const
-{
-    VERIFY(m_network_transport.has_value());
-    m_network_transport->body_delivery_gate->release_transport();
-    auto prefix = m_network_transport->body_channel->transfer_out();
-
-    // A file-backed body reaches the next process whole, with the bytes this one already received.
-    if (m_network_transport->handle->has_file_backed_response_body())
-        return {};
-    return prefix;
+        m_network_transport->handle->post_release_navigation_hold();
 }
 
 // https://fetch.spec.whatwg.org/#concept-response-url

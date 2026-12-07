@@ -63,13 +63,13 @@ use crate::html::form_controls::is_disabled_form_control;
 use crate::html::form_controls::is_submit_button;
 use crate::html::form_owner::form_owner;
 use crate::html::form_owner::is_form_associated_custom_element;
-use crate::html::microsyntaxes::is_ascii_whitespace;
 use crate::html::option;
 use crate::html::option::first_ancestor_of_class;
 use crate::html::presentational_hints::attribute;
 use crate::html::presentational_hints::equals_ignoring_case;
 use crate::html::select::for_each_option;
 use crate::stage::MainThread;
+use libwebcommon_rust::infra::character_types::is_ascii_whitespace;
 
 /// How the Rust bindings serialize an entry list, see EntryListOps::serialize.
 #[repr(u8)]
@@ -422,8 +422,8 @@ fn append_entries_of_field(
     ) {
         // 1. If the field element has a value attribute specified, then let value be the value of that attribute;
         //    otherwise, let value be the string "on".
-        // NB: An empty value attribute gives "on" as well, as it always has here.
-        let value = non_empty_attribute(main_thread, field, "value").unwrap_or_else(|| Utf16String::from_ascii(b"on"));
+        let value = attribute(as_element(main_thread, field), "value")
+            .map_or_else(|| Utf16String::from_ascii(b"on"), StringField::to_utf16_string);
 
         // 2. Create an entry with name and value, and append it to entry list.
         entry_list.append_string(&name, &value);

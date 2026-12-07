@@ -379,6 +379,10 @@ static RefPtr<CSS::StyleValue const> parse_presentation_attribute_uncached(DOM::
 // mode, and a parsed value is immutable, so the copies share one.
 RefPtr<CSS::StyleValue const> SVGElement::parse_presentation_attribute(CSS::PropertyID property_id, Utf16View value) const
 {
+    // OPTIMIZATION: Avoid hashing, copying, and thrashing the shared cache for large unique values (e.g. chart paths).
+    if (value.length_in_code_units() > 256)
+        return parse_presentation_attribute_uncached(document(), property_id, value);
+
     if (property_id != CSS::PropertyID::D && property_id != CSS::PropertyID::Transform && value.contains(u'('))
         return parse_presentation_attribute_uncached(document(), property_id, value);
 
@@ -415,6 +419,8 @@ void SVGElement::update_presentation_attribute_style(Utf16FlyString const& name,
         });
         if (style_value) {
             if (existing_index.has_value()) {
+                if (*(*m_presentation_attribute_style)[*existing_index].value == *style_value)
+                    continue;
                 (*m_presentation_attribute_style)[*existing_index].value = style_value.release_nonnull();
             } else {
                 m_presentation_attribute_style->append({ .property_id = *property_id, .value = style_value.release_nonnull() });
@@ -427,8 +433,10 @@ void SVGElement::update_presentation_attribute_style(Utf16FlyString const& name,
         changed = true;
     }
 
-    if (changed)
-        publish_presentation_attribute_style();
+    if (changed && is_connected()) {
+        document().flush_deferred_style_change_event();
+        document().mark_svg_presentation_attribute_style_dirty(*this);
+    }
 }
 
 void SVGElement::publish_presentation_attribute_style()
@@ -507,8 +515,9 @@ void SVGElement::attribute_changed(Utf16FlyString const& local_name, Optional<Ut
         update_presentation_attribute_style(local_name, value, namespace_);
         invalidate_element_instances(ElementInstancesToInvalidate::All);
         update_use_elements_that_reference_this();
+        if (is_connected())
+            note_svg_paint_resource_description_may_have_changed();
     }
-    note_svg_paint_resource_description_may_have_changed();
 }
 
 void SVGElement::note_svg_paint_resource_description_may_have_changed()
@@ -752,7 +761,7 @@ GC::Ref<SVGAnimatedString> SVGElement::class_name()
 {
     // The className IDL attribute reflects the ‘class’ attribute.
     if (!m_class_name_animated_string)
-        m_class_name_animated_string = SVGAnimatedString::create(*this, DOM::QualifiedName { AttributeNames::class_, OptionalNone {}, OptionalNone {} });
+        m_class_name_animated_string = SVGAnimatedString::create(*this, AttributeNames::class_);
 
     return *m_class_name_animated_string;
 }
@@ -854,12 +863,7 @@ GC::Ref<SVGAnimatedLength> SVGElement::svg_animated_length_for_attribute(Utf16Fl
     if (auto cached = m_reflected_attribute_cache.get(attribute_name); cached.has_value())
         return as<SVGAnimatedLength>(*cached.value());
 
-    auto base_length = SVGLength::create_reflected_attribute(document().relevant_settings_object().realm(), *this, attribute_name, directionality, SVGLength::ReflectedAttributeType::BaseValue, default_value, SVGLength::ReadOnly::No);
-    // AD-HOC: The spec says this should reflect the base value of the attribute but other browsers reflect the SMIL
-    //         animated value instead.
-    auto anim_length = SVGLength::create_reflected_attribute(document().relevant_settings_object().realm(), *this, attribute_name, directionality, SVGLength::ReflectedAttributeType::AnimatedValue, default_value, SVGLength::ReadOnly::Yes);
-
-    auto animated_length = SVGAnimatedLength::create(base_length, anim_length);
+    auto animated_length = SVGAnimatedLength::create(*this, attribute_name, directionality, default_value);
     m_reflected_attribute_cache.set(attribute_name, animated_length);
     return animated_length;
 }

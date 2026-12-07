@@ -66,9 +66,16 @@ const HIGH_HALF_SEED: u64 = 0x1319_8a2e_0370_7344;
 // how far as not known, which keeps the rects that rastering inflates by it within the limits of an `IntRect`.
 const LARGEST_RASTER_MARGIN_IN_DEVICE_PIXELS: i32 = 4 * LARGEST_FILTER_READ_REACH_IN_DEVICE_PIXELS as i32;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct FrameStateHash {
+    hash: ContentHash,
+    draws_image_with_gain_map: bool,
+}
+
 struct ContentHasher {
     low: FoldHasher<'static>,
     high: FoldHasher<'static>,
+    draws_image_with_gain_map: bool,
 }
 
 impl ContentHasher {
@@ -76,6 +83,7 @@ impl ContentHasher {
         Self {
             low: FixedState::with_seed(LOW_HALF_SEED).build_hasher(),
             high: FixedState::with_seed(HIGH_HALF_SEED).build_hasher(),
+            draws_image_with_gain_map: false,
         }
     }
 
@@ -151,6 +159,18 @@ impl ContentHasher {
         }
     }
 
+    fn write_frame_state(&mut self, frame_state: FrameStateHash) {
+        self.write_content_hash(frame_state.hash);
+        self.draws_image_with_gain_map |= frame_state.draws_image_with_gain_map;
+    }
+
+    fn finish_frame_state(&self) -> FrameStateHash {
+        FrameStateHash {
+            hash: self.finish(),
+            draws_image_with_gain_map: self.draws_image_with_gain_map,
+        }
+    }
+
     fn finish(&self) -> ContentHash {
         (u128::from(self.high.finish()) << 64) | u128::from(self.low.finish())
     }
@@ -160,6 +180,9 @@ pub trait LiveContentVersions {
     fn canvas_content_generation(&self, canvas: CanvasId) -> u64;
     fn video_frame_id(&self, video_sink: VideoSinkHandle) -> Option<u64>;
     fn image_frame_pixel_generation(&self, image_frame: ImageFrameResourceId) -> Option<u64>;
+    fn image_frame_has_gain_map(&self, _image_frame: ImageFrameResourceId) -> bool {
+        false
+    }
     fn nested_context_frame_generation(&self, nested_context: CompositorContextId) -> Option<u64>;
 }
 
@@ -202,8 +225,8 @@ pub struct TileKeyingOfList<'a> {
     filters_inside_composited_effects: OnceCell<FiltersOfEffects>,
     replays_every_record_into_every_tile: bool,
     tree_sorts_planes_by_depth: bool,
-    frame_state_hash: ContentHash,
-    pattern_states: HashMap<u64, ContentHash>,
+    frame_state_hash: FrameStateHash,
+    pattern_states: HashMap<u64, FrameStateHash>,
     innermost_composited_effect_by_effect_index: Vec<EffectNodeIndex>,
     /// Per effect, the nearest effect at or around it that the compositor composites or that is not a plain group,
     /// once the coverage of a tile asks.
@@ -233,12 +256,12 @@ impl<'a> TileKeyingOfList<'a> {
             nearest_effects_at_or_above_where(tree, |effect, _| is_composited_by_effect_index[effect.0 as usize]);
         let pattern_states = frame_state_hashes_of_pattern_tiles(display_list, tree, &frame_state);
         let mut frame_state_hash = ContentHasher::new();
-        frame_state_hash.write_content_hash(frame_state_hash_of(display_list, stack, &frame_state));
+        frame_state_hash.write_frame_state(frame_state_hash_of(display_list, stack, &frame_state));
         let mut ordered_pattern_states: Vec<_> = pattern_states.iter().collect();
         ordered_pattern_states.sort_unstable_by_key(|&(id, _)| id);
         for (&id, &hash) in ordered_pattern_states {
             frame_state_hash.write_u64(id);
-            frame_state_hash.write_content_hash(hash);
+            frame_state_hash.write_frame_state(hash);
         }
         Self {
             display_list,
@@ -250,7 +273,7 @@ impl<'a> TileKeyingOfList<'a> {
             filters_inside_composited_effects: OnceCell::new(),
             replays_every_record_into_every_tile: stack.one_layer_list_cannot_tell_which_records_show_in_tile(),
             tree_sorts_planes_by_depth: layering_obstacles.sorts_planes_by_depth,
-            frame_state_hash: frame_state_hash.finish(),
+            frame_state_hash: frame_state_hash.finish_frame_state(),
             pattern_states,
             innermost_composited_effect_by_effect_index,
             nearest_composited_or_not_plain_effect_by_effect_index: OnceCell::new(),
@@ -332,6 +355,7 @@ fn write_live_content_shown_by_frame(
     hasher: &mut ContentHasher,
     frame_state: &FrameStateReadByReplay<'_>,
     content: LiveContent,
+    command_type: DisplayListCommandType,
     payload: &[u8],
 ) {
     let live_content = frame_state.live_content;
@@ -340,11 +364,16 @@ fn write_live_content_shown_by_frame(
         LiveContent::VideoFrame(video_sink) => {
             hasher.write_u64(live_content.video_frame_id(video_sink).unwrap_or(u64::MAX));
         }
-        LiveContent::ImageFrame(image_frame) => hasher.write_u64(
-            live_content
-                .image_frame_pixel_generation(image_frame)
-                .unwrap_or(u64::MAX),
-        ),
+        LiveContent::ImageFrame(image_frame) => {
+            hasher.write_u64(
+                live_content
+                    .image_frame_pixel_generation(image_frame)
+                    .unwrap_or(u64::MAX),
+            );
+            hasher.draws_image_with_gain_map |= command_type == DisplayListCommandType::DrawScaledDecodedImageFrame
+                && live_content.image_frame_has_gain_map(image_frame);
+        }
+
         LiveContent::CompositedContext(nested_context) => hasher.write_u64(
             live_content
                 .nested_context_frame_generation(nested_context)
@@ -408,7 +437,7 @@ fn frame_state_hashes_of_pattern_tiles(
     list: &DisplayListStorage,
     tree: &VisualContextTree,
     frame_state: &FrameStateReadByReplay<'_>,
-) -> HashMap<u64, ContentHash> {
+) -> HashMap<u64, FrameStateHash> {
     let mut states = HashMap::new();
     let mut dependencies = HashMap::new();
     let mut users = HashMap::<_, Vec<_>>::new();
@@ -427,7 +456,7 @@ fn frame_state_hashes_of_pattern_tiles(
                 }
             }
             if let Some(content) = live_content_of(kind, payload) {
-                write_live_content_shown_by_frame(&mut hasher, frame_state, content, payload);
+                write_live_content_shown_by_frame(&mut hasher, frame_state, content, kind, payload);
             }
             let effect = background_color_animation_effect_of(kind, payload);
             if !effect.is_none() {
@@ -440,19 +469,19 @@ fn frame_state_hashes_of_pattern_tiles(
         if remaining == 0 {
             ready.push(id);
         }
-        dependencies.insert(id, (remaining, references, hasher.finish()));
+        dependencies.insert(id, (remaining, references, hasher.finish_frame_state()));
     }
     while let Some(id) = ready.pop() {
         let (_, references, own_hash) = &dependencies[&id];
         let mut hasher = ContentHasher::new();
-        hasher.write_content_hash(*own_hash);
+        hasher.write_frame_state(*own_hash);
         for referenced in references {
             hasher.write_bool(referenced.is_some());
             if let Some(referenced) = referenced {
-                hasher.write_content_hash(states[referenced]);
+                hasher.write_frame_state(states[referenced]);
             }
         }
-        states.insert(id, hasher.finish());
+        states.insert(id, hasher.finish_frame_state());
         for user in users.get(&id).into_iter().flatten() {
             let remaining = &mut dependencies.get_mut(user).expect("a pattern user is indexed").0;
             *remaining -= 1;
@@ -471,7 +500,7 @@ fn frame_state_hash_of(
     display_list: &DisplayListStorage,
     stack: &LayerStack,
     frame_state: &FrameStateReadByReplay<'_>,
-) -> ContentHash {
+) -> FrameStateHash {
     let mut positions_of_layers_of_their_own: Vec<ListPosition> = stack
         .layers
         .iter()
@@ -496,11 +525,11 @@ fn frame_state_hash_of(
             [record_start..record_start + HEADER_SIZE + header.payload_size as usize];
         for_each_command_including_nested(record_bytes, &mut |command_type, _, payload| {
             if let Some(content) = live_content_of(command_type, payload) {
-                write_live_content_shown_by_frame(&mut hasher, frame_state, content, payload);
+                write_live_content_shown_by_frame(&mut hasher, frame_state, content, command_type, payload);
             }
         });
     }
-    hasher.finish()
+    hasher.finish_frame_state()
 }
 
 struct BackdropReadInLayer {
@@ -762,6 +791,7 @@ pub struct KeyedTile {
     pub layer_index: LayerIndex,
     pub coord: TileCoord,
     pub content_hash: ContentHash,
+    pub draws_image_with_gain_map: bool,
     pub raster_margin_in_device_pixels: Option<i32>,
     /// Which barriers cut the tile: tiles of a layer that are cut alike hold every replay item that reaches them alike,
     /// so one replay can raster them together.
@@ -769,6 +799,15 @@ pub struct KeyedTile {
     /// The part of the tile's cell that what it holds can reach.
     pub content_bounds: IntRect,
     replay_items_in_paint_order: Vec<TileReplayItem>,
+}
+
+impl KeyedTile {
+    pub fn content_hash_with_gain_map_headroom(&self, headroom: f32) -> ContentHash {
+        let mut hasher = ContentHasher::new();
+        hasher.write_content_hash(self.content_hash);
+        hasher.write_f32(headroom);
+        hasher.finish()
+    }
 }
 
 /// A chunk that the spans of a band hold runs of. The spans hold whole runs.
@@ -943,7 +982,7 @@ pub struct BandTileKeys {
 /// where any of these differs from the frame before.
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct ValuesOfFrameThatTilesOfBandRead {
-    frame_state_hash: Option<ContentHash>,
+    frame_state_hash: Option<FrameStateHash>,
     tree_copy_number: u64,
     raster_settings_hash_of_layers_of_band: ContentHash,
     frame_edge_backdrop_blurs_mirror_at: Option<IntRect>,
@@ -1659,7 +1698,7 @@ impl<'a> TileKeyingOfRasterSpace<'a> {
                     // Invalid references and cycles must not be mistaken for a valid tile.
                     hasher.write_bool(list.pattern_states.contains_key(&id));
                     if let Some(&hash) = list.pattern_states.get(&id) {
-                        hasher.write_content_hash(hash);
+                        hasher.write_frame_state(hash);
                     } else {
                         hasher.write_u64(id);
                     }
@@ -1680,7 +1719,7 @@ impl<'a> TileKeyingOfRasterSpace<'a> {
                     LiveContent::Caret => 5,
                     LiveContent::ScrollBar { .. } => 6,
                 });
-                write_live_content_shown_by_frame(hasher, frame_state, content, payload);
+                write_live_content_shown_by_frame(hasher, frame_state, content, command_type, payload);
                 match content {
                     LiveContent::CompositedContext(_) => {
                         let command = read_command::<DrawCompositedContext>(payload);
@@ -1729,7 +1768,7 @@ impl<'a> TileKeyingOfRasterSpace<'a> {
         &self,
         chunk: &ListChunk,
         record_indices: std::ops::Range<RecordIndexInChunk>,
-    ) -> Option<ContentHash> {
+    ) -> Option<FrameStateHash> {
         let table = chunk.record_table();
         let records = table.records_in(record_indices);
         if records.iter().all(|record| record.frame_state_read_flags == 0) {
@@ -1739,7 +1778,7 @@ impl<'a> TileKeyingOfRasterSpace<'a> {
         for record in records.iter().filter(|record| record.frame_state_read_flags != 0) {
             self.write_frame_state_read_by_record(&mut hasher, chunk, record);
         }
-        Some(hasher.finish())
+        Some(hasher.finish_frame_state())
     }
 
     fn content_hash_of_records(
@@ -1750,7 +1789,7 @@ impl<'a> TileKeyingOfRasterSpace<'a> {
         let mut hasher = ContentHasher::new();
         hasher.write_content_hash(self.content_hash_of_records_without_frame_state(chunk, record_indices.clone()));
         if let Some(frame_state_hash) = self.frame_state_hash_of_records(chunk, record_indices) {
-            hasher.write_content_hash(frame_state_hash);
+            hasher.write_frame_state(frame_state_hash);
         }
         hasher.finish()
     }
@@ -1787,7 +1826,7 @@ impl<'a> TileKeyingOfRasterSpace<'a> {
         bound_band: &BandBoundToListAndGeometry,
         item: TileReplayItem,
         near_area: Option<&mut ContentHashesNearArea>,
-    ) -> ContentHash {
+    ) -> FrameStateHash {
         let display_list = self.list.display_list;
         let chunk = display_list.chunk(item.chunk_index());
         let (content_hash_without_frame_state, record_indices) = match item {
@@ -1820,12 +1859,15 @@ impl<'a> TileKeyingOfRasterSpace<'a> {
             }
         };
         match self.frame_state_hash_of_records(chunk, record_indices) {
-            None => content_hash_without_frame_state,
+            None => FrameStateHash {
+                hash: content_hash_without_frame_state,
+                draws_image_with_gain_map: false,
+            },
             Some(frame_state_hash) => {
                 let mut hasher = ContentHasher::new();
                 hasher.write_content_hash(content_hash_without_frame_state);
-                hasher.write_content_hash(frame_state_hash);
-                hasher.finish()
+                hasher.write_frame_state(frame_state_hash);
+                hasher.finish_frame_state()
             }
         }
     }
@@ -2276,6 +2318,7 @@ impl<'a> TileKeyingOfRasterSpace<'a> {
                             layer_index,
                             coord,
                             content_hash: 0,
+                            draws_image_with_gain_map: false,
                             raster_margin_in_device_pixels,
                             cuts: cuts.clone(),
                             content_bounds,
@@ -2331,7 +2374,7 @@ impl<'a> TileKeyingOfRasterSpace<'a> {
                 None => hasher.write_u32(0),
             }
             for &item in &tile.replay_items_in_paint_order {
-                hasher.write_content_hash(self.content_hash_of_replay_item(bound_band, item, near_area.as_mut()));
+                hasher.write_frame_state(self.content_hash_of_replay_item(bound_band, item, near_area.as_mut()));
                 // Depth-sorted planes replay in an order their sorting context decides.
                 if self.list.tree_sorts_planes_by_depth
                     && let Some(root) = self.root_of_context_sorting_item_by_depth(bound_band, item)
@@ -2341,6 +2384,9 @@ impl<'a> TileKeyingOfRasterSpace<'a> {
                 }
             }
             tile.content_hash = hasher.finish();
+            tile.draws_image_with_gain_map = hasher.draws_image_with_gain_map
+                || (self.list.replays_every_record_into_every_tile
+                    && self.list.frame_state_hash.draws_image_with_gain_map);
         }
         tiles.len()
     }
@@ -2603,11 +2649,10 @@ mod tests {
             .collect()
     }
 
-    fn sliding_box_tree_and_list(
-        overshooting_easing: bool,
+    fn animated_box_tree_and_list(
+        animated_operation: crate::host::FfiVisualAnimationTransformOperationKind,
+        value_at_end: f32,
     ) -> (VisualContextTree, Arc<DisplayListStorage>, SpatialNodeIndex) {
-        use crate::host::FfiVisualAnimationTransformOperationKind;
-        use crate::visual_animation::VisualAnimation;
         let (mut tree, root) = tree_with_root_isolation_effect(1.0);
         let moving_node = tree.append_spatial(
             SpatialData::Transform(TransformData {
@@ -2616,25 +2661,12 @@ mod tests {
             }),
             VISUAL_VIEWPORT_NODE_INDEX,
         );
-        let easing = if overshooting_easing {
-            crate::easing::Easing::CubicBezier {
-                x1: 0.3,
-                y1: 1.6,
-                x2: 0.6,
-                y2: 1.0,
-            }
-        } else {
-            crate::easing::Easing::default()
-        };
-        tree.set_visual_animations(vec![VisualAnimation {
-            easing,
-            ..transform_animation_of(
-                moving_node,
-                FfiVisualAnimationTransformOperationKind::TranslateX,
-                0.0,
-                400.0,
-            )
-        }]);
+        tree.set_visual_animations(vec![transform_animation_of(
+            moving_node,
+            animated_operation,
+            0.0,
+            value_at_end,
+        )]);
         let moving = ContextRef {
             spatial: moving_node,
             ..root
@@ -2648,10 +2680,11 @@ mod tests {
         (tree, display_list, moving_node)
     }
 
-    // An easing that overshoots leaves nothing to bound where the box goes, so it stays in the tiles of the viewport.
+    // A skew through a right angle leaves nothing to bound where the box goes, so it stays in the tiles of the viewport.
     #[test]
     fn an_animation_sample_places_again_only_the_chunks_under_the_node_it_moves() {
-        let (tree, display_list, _) = sliding_box_tree_and_list(true);
+        let (tree, display_list, _) =
+            animated_box_tree_and_list(crate::host::FfiVisualAnimationTransformOperationKind::SkewX, 2.0);
         let at_start = tree.with_visual_animation_samples(0);
         let halfway = tree.with_visual_animation_samples(500_000_000);
         let stack = stack_of(&display_list, &at_start);
@@ -2671,7 +2704,8 @@ mod tests {
 
     #[test]
     fn an_animation_sample_leaves_the_tiles_of_the_space_of_the_node_it_moves_alike() {
-        let (tree, display_list, moving_node) = sliding_box_tree_and_list(false);
+        let (tree, display_list, moving_node) =
+            animated_box_tree_and_list(crate::host::FfiVisualAnimationTransformOperationKind::TranslateX, 400.0);
         let at_start = tree.with_visual_animation_samples(0);
         let halfway = tree.with_visual_animation_samples(500_000_000);
         let stack = stack_of(&display_list, &at_start);
@@ -3149,7 +3183,8 @@ mod tests {
     #[test]
     fn a_kept_tile_with_no_raster_margin_known_reads_the_sampled_opacity_of_an_effect_without_a_layer_again() {
         let (mut tree, root) = tree_with_root_isolation_effect(1.0);
-        let faded = tree.append_effect_node_under(root, effects(1.0, CompositingAndBlendingOperator::Normal));
+        // An effect that blends with what is below it gets no layer for its animated opacity.
+        let faded = tree.append_effect_node_under(root, effects(1.0, CompositingAndBlendingOperator::Overlay));
         tree.set_visual_animations(vec![opacity_animation_of(faded.effect, 1.0, 0.2)]);
         let region_of_glass = IntRect::new(590, 540, 40, 40);
         let blur_radius_past_largest_raster_margin = LARGEST_RASTER_MARGIN_IN_DEVICE_PIXELS as f32;
@@ -3516,7 +3551,8 @@ mod tests {
     // A box that the compositor scales up from nothing shows at a tiny part of its raster scale at first.
     #[test]
     fn a_band_shown_at_a_tiny_part_of_its_raster_scale_keys_only_the_cells_its_content_reaches() {
-        let (tree, display_list, _) = sliding_box_tree_and_list(false);
+        let (tree, display_list, _) =
+            animated_box_tree_and_list(crate::host::FfiVisualAnimationTransformOperationKind::TranslateX, 400.0);
         let at_start = tree.with_visual_animation_samples(0);
         let stack = stack_of(&display_list, &at_start);
         let animated_space = RasterSpaceIndex(1);

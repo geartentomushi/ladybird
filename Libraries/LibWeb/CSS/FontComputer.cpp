@@ -32,6 +32,7 @@
 #include <LibWeb/DOM/Document.h>
 #include <LibWeb/DOM/ShadowRoot.h>
 #include <LibWeb/Fetch/Response.h>
+#include <LibWeb/HTML/Scripting/Environments.h>
 #include <LibWeb/HTML/Window.h>
 #include <LibWeb/HTML/WorkerGlobalScope.h>
 #include <LibWeb/Layout/LayoutRustBridge.h>
@@ -613,7 +614,7 @@ static Vector<FontFaceSnapshot::NamedPalette> collect_font_palettes(DOM::Documen
     scope.for_each_active_css_style_sheet([&](StyleSheetState const& sheet) {
         sheets.append(sheet.native_sheet().handle());
     });
-    Function<void(RustRuleView const&, size_t)> collect = [&](RustRuleView const& rule, size_t layer_rank) {
+    Function<void(RustRuleView const&, Utf16View, size_t)> collect = [&](RustRuleView const& rule, Utf16View name, size_t layer_rank) {
         if (auto cached = rule_cache.get(rule.identity()); cached.has_value()) {
             if (auto const& data = *cached)
                 palettes.append({ *data, layer_rank });
@@ -656,7 +657,7 @@ static Vector<FontFaceSnapshot::NamedPalette> collect_font_palettes(DOM::Documen
             }
         }
         auto data = make_ref_counted<FontFaceSnapshot::PaletteRuleData>();
-        data->name = Utf16FlyString { rule.name() };
+        data->name = Utf16FlyString::from_utf16(name);
         data->families = move(families);
         data->values = move(values);
         data->has_calculated_indices = has_calculated_indices;
@@ -664,8 +665,8 @@ static Vector<FontFaceSnapshot::NamedPalette> collect_font_palettes(DOM::Documen
         palettes.append({ move(data), layer_rank });
     };
     Parser::ValueParserFFI::rust_style_sheets_visit_palette_rules(sheets.data(), sheets.size(), &collect,
-        [](void const* context, Parser::ValueParserFFI::NativeRuleView const* rule, size_t layer_rank) {
-            (*static_cast<Function<void(RustRuleView const&, size_t)> const*>(context))(RustRuleView { *rule }, layer_rank);
+        [](void const* context, Parser::ValueParserFFI::NativeRuleView const* rule, u16 const* name, size_t name_length, size_t layer_rank) {
+            (*static_cast<Function<void(RustRuleView const&, Utf16View, size_t)> const*>(context))(RustRuleView { *rule }, Utf16View { reinterpret_cast<char16_t const*>(name), name_length }, layer_rank);
         });
     return palettes;
 }
@@ -985,7 +986,7 @@ void FontComputer::load_fonts_from_sheet(StyleSheetState& sheet)
             // https://drafts.csswg.org/css-font-loading/#font-face-css-connection
             // A CSS @font-face rule automatically defines a corresponding FontFace object, which is automatically
             // placed in the document's font source when the rule is parsed. This FontFace object is CSS-connected.
-            auto font_face = FontFaceState::create_css_connected(HTML::relevant_realm(document()), rule.identity(), sheet);
+            auto font_face = FontFaceState::create_css_connected(document().relevant_settings_object(), rule.identity(), sheet);
             document().fonts()->add_css_connected_font(font_face);
         }
     });
@@ -1010,8 +1011,9 @@ void FontComputer::unload_fonts_from_sheet(StyleSheetState& sheet)
     });
 }
 
-Optional<FontComputer&> font_computer_for_font_source(JS::Object& global)
+Optional<FontComputer&> font_computer_for_font_source(HTML::EnvironmentSettingsObject& settings_object)
 {
+    auto& global = settings_object.global_object();
     if (auto* window = HTML::window_from_global_object(global))
         return window->associated_document().font_computer();
     if (auto* worker_global_scope = Bindings::worker_global_scope_from_global_object(global))

@@ -228,7 +228,6 @@ impl EcmascriptFunctionObject {
         parent_environment: Option<Gc<Environment>>,
         private_environment: Option<Gc<PrivateEnvironment>>,
         home_object: Gc<Object>,
-        prototype: Gc<Object>,
     ) -> Gc<EcmascriptFunctionObject> {
         Self::create(
             vm,
@@ -237,7 +236,7 @@ impl EcmascriptFunctionObject {
             parent_environment,
             private_environment,
             Some(home_object),
-            prototype,
+            prototype_for_function_kind(realm, shared_data.kind()),
         )
     }
 
@@ -1173,6 +1172,7 @@ impl EcmascriptFunctionObject {
         self.class_data_to_add_to().borrow_mut(vm).private_methods.push(method);
     }
 
+    #[inline]
     pub fn shared_data(&self) -> Gc<SharedFunctionInstanceData> {
         // SAFETY: An ECMAScript function object gets its shared data when it is created, and keeps it.
         unsafe { self.fields().shared_data.get_unchecked() }
@@ -1217,6 +1217,7 @@ impl EcmascriptFunctionObject {
         self.with_rare_data()?.private_environment.get()
     }
 
+    #[inline]
     pub fn script_or_module(&self) -> ScriptOrModule {
         self.shared_data().script_or_module.get()
     }

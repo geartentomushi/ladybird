@@ -43,16 +43,21 @@ Endpoints:
       "ignore_range": true. Then it sends the entire body, as a server that doesn't support ranges does.
     - GET <any path> with an "Upgrade: websocket" header: Performs a WebSocket handshake and then echoes
       every text/binary frame back to the client verbatim. With a "send-binary=<size>" query parameter, the
-      server first sends a binary frame of that many bytes: a 1, zeros, and then a 2.
+      server first sends a binary frame of that many bytes: a 1, zeros, and then a 2. It selects the first subprotocol
+      that the handshake's Sec-WebSocket-Protocol header offers, if any.
     - GET /reflect-websocket-cookie with an "Upgrade: websocket" header: As above, but first sends the
       handshake's Cookie header (or an empty string) as a text frame.
     - GET /reflect-websocket-accept-language does the same for the handshake's Accept-Language header.
+    - GET /websocket-set-cookie with an "Upgrade: websocket" header: As /reflect-websocket-cookie, but the answer to the
+      handshake also sets a cookie for that path.
     - GET /websocket-close-without-response with an "Upgrade: websocket" header: Closes the connection without
       responding to the handshake.
     - GET /recorded-request-count/<echo path>: Responds with the number of requests the server has seen at <echo path>,
       with any query ignored.
     - Plain HTTP echo requests with wait_for_unblock or chunk_unblock_tokens and track_disconnect=1 report a closed connection before unblocking
       via GET /disconnected/<unblock token> (200 if disconnected, 404 otherwise).
+    - GET /recorded-request-body/<echo path>: Responds with the body of the most recent request at <echo path>, or
+      404 until the server has read one. Bodies over 64 KiB are not recorded.
     - GET /downloads/<name>: Reports the browser's download of <name> into the --downloads-directory: 404 while
       there is none, 202 while it is in progress, and the downloaded file once it has finished. A <name> longer
       than 188 bytes in UTF-8 gets a 400.
@@ -99,6 +104,11 @@ echo_store: Dict[str, Echo] = {}
 # Headers from the most recent request at each echo path, queryable via GET /recorded-request-headers<echo-path>.
 recorded_request_headers: Dict[str, Dict[str, list]] = {}
 
+# Body of the most recent request at each echo path, queryable via GET /recorded-request-body<echo-path>.
+# Larger bodies are not recorded, as the server would hold on to them for as long as it runs.
+recorded_request_bodies: Dict[str, bytes] = {}
+MAX_RECORDED_REQUEST_BODY_SIZE = 64 * 1024
+
 # Number of requests seen at each echo path, query excluded, queryable via GET /recorded-request-count<echo-path>.
 recorded_request_counts: Dict[str, int] = {}
 recorded_request_counts_lock = threading.Lock()
@@ -113,13 +123,16 @@ stalled_tls_connection_count = 0
 WEBSOCKET_ACCEPT_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 
 
-def websocket_handshake_response(key):
+def websocket_handshake_response(key, subprotocol=None, extra_headers=""):
     accept = base64.b64encode(hashlib.sha1((key + WEBSOCKET_ACCEPT_GUID).encode("utf-8")).digest()).decode("ascii")
+    subprotocol_header = f"Sec-WebSocket-Protocol: {subprotocol}\r\n" if subprotocol else ""
     return (
         "HTTP/1.1 101 Switching Protocols\r\n"
         "Upgrade: websocket\r\n"
         "Connection: Upgrade\r\n"
         f"Sec-WebSocket-Accept: {accept}\r\n"
+        f"{subprotocol_header}"
+        f"{extra_headers}"
         "\r\n"
     ).encode("ascii")
 
@@ -451,6 +464,8 @@ class TestHTTPRequestHandler(http.server.SimpleHTTPRequestHandler):
             self._serve_recorded_request_headers()
         elif request_path.startswith("/recorded-request-count/"):
             self._serve_recorded_request_count()
+        elif request_path.startswith("/recorded-request-body/"):
+            self._serve_recorded_request_body()
         elif request_path.startswith("/downloads/"):
             self._serve_download()
         elif request_path.endswith(".py"):
@@ -634,6 +649,18 @@ class TestHTTPRequestHandler(http.server.SimpleHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(json.dumps(headers).encode("utf-8"))
 
+    def _serve_recorded_request_body(self):
+        echo_path = self.path[len("/recorded-request-body") :]
+        body = recorded_request_bodies.get(echo_path)
+        if body is None:
+            self.send_error(404, f"No recorded request at {echo_path}")
+            return
+        self.send_response(200)
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Content-Type", "application/octet-stream")
+        self.end_headers()
+        self.wfile.write(body)
+
     def _serve_recorded_request_count(self):
         echo_path = self.path.partition("?")[0][len("/recorded-request-count") :]
         self.send_response(200)
@@ -699,6 +726,13 @@ class TestHTTPRequestHandler(http.server.SimpleHTTPRequestHandler):
                     break
                 request_body += data
                 remaining -= len(data)
+        if len(request_body) <= MAX_RECORDED_REQUEST_BODY_SIZE:
+            recorded_request_body = bytes(request_body)
+            recorded_request_bodies[self.path] = recorded_request_body
+            recorded_request_bodies[parsed_url.path] = recorded_request_body
+        else:
+            recorded_request_bodies.pop(self.path, None)
+            recorded_request_bodies.pop(parsed_url.path, None)
 
         is_revalidation_request = "If-Modified-Since" in self.headers
         send_not_modified = is_revalidation_request and "X-Ladybird-Respond-With-Not-Modified" in self.headers
@@ -837,9 +871,17 @@ class TestHTTPRequestHandler(http.server.SimpleHTTPRequestHandler):
 
         # We now own the raw socket; stop the HTTP handler from parsing another request on it.
         self.close_connection = True
-        self.connection.sendall(websocket_handshake_response(key))
+        offered_subprotocols = [
+            p.strip() for p in self.headers.get("Sec-WebSocket-Protocol", "").split(",") if p.strip()
+        ]
+        extra_headers = ""
+        if self.path == "/websocket-set-cookie":
+            extra_headers = "Set-Cookie: websocketsetcookie=stored; Path=/websocket-set-cookie\r\n"
+        self.connection.sendall(
+            websocket_handshake_response(key, offered_subprotocols[0] if offered_subprotocols else None, extra_headers)
+        )
 
-        if self.path == "/reflect-websocket-cookie":
+        if self.path in ("/reflect-websocket-cookie", "/websocket-set-cookie"):
             self._send_websocket_frame(self.headers.get("Cookie", "").encode("utf-8"))
         elif self.path == "/reflect-websocket-accept-language":
             self._send_websocket_frame(self.headers.get("Accept-Language", "").encode("utf-8"))
@@ -1215,6 +1257,9 @@ def _setup_tls_test_servers(http_port, ca_cert_output):
     return wpt_ssl_context
 
 
+SHUTDOWN_POLL_INTERVAL = 0.05
+
+
 def start_mirror_server(server, server_class, address, ssl_context=None):
     mirror = server_class(address, TestHTTPRequestHandler)
     mirror.daemon_threads = True
@@ -1226,7 +1271,7 @@ def start_mirror_server(server, server_class, address, ssl_context=None):
     mirror.wpt = server.wpt
     mirror.wpt_file_handler = server.wpt_file_handler
     mirror.static_file_handler = server.static_file_handler
-    threading.Thread(target=mirror.serve_forever, daemon=True).start()
+    threading.Thread(target=mirror.serve_forever, kwargs={"poll_interval": SHUTDOWN_POLL_INTERVAL}, daemon=True).start()
     return mirror
 
 
@@ -1298,16 +1343,17 @@ def start_server(port, static_directory, ca_cert_output=None, exit_when_stdin_cl
         threading.Thread(target=shut_down_when_stdin_closes, daemon=True).start()
 
     try:
-        httpd.serve_forever()
+        httpd.serve_forever(poll_interval=SHUTDOWN_POLL_INTERVAL)
     except KeyboardInterrupt:
         pass
     finally:
         httpd.wpt.close()
-        for server in ipv6_servers:
-            server.server_close()
-        alternate_httpd.server_close()
+        mirrors = [*ipv6_servers, alternate_httpd]
         if https_httpd:
-            https_httpd.server_close()
+            mirrors.append(https_httpd)
+        for server in mirrors:
+            server.shutdown()
+            server.server_close()
         httpd.server_close()
 
 
