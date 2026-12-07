@@ -1080,7 +1080,7 @@ struct StyleNodeTables {
     /// One entry per addressable character covered by a text positioning element's attribute lists.
     svg_text_positions: CowMap<StyleNodeID, std::sync::Arc<[super::svg_formatting_context::FfiSvgTextPosition]>>,
     svg_text_rotations: SvgTextRotationLists,
-    svg_text_paths: CowMap<StyleNodeID, Arc<libgfx_rust::path::Path>>,
+    svg_text_paths: SvgTextAttributeCache<Option<libgfx_rust::path::Path>>,
     /// The elements carrying each anchor name, in tree order. The DOM's registry republishes a
     /// name's list whenever it changes.
     anchor_name_elements: CowMap<ScopedAnchorName, Vec<StyleNodeID>>,
@@ -1111,17 +1111,17 @@ struct StyleNodeTables {
 }
 
 #[derive(Clone, Default)]
-struct SvgTextRotationLists {
+struct SvgTextAttributeCache<T> {
     by_node: CowMap<StyleNodeID, usize>,
-    by_source: CowMap<usize, (usize, Arc<SvgTextRotations>)>,
+    by_source: CowMap<usize, (usize, Arc<SvgTextAttribute<T>>)>,
 }
 
-struct SvgTextRotations {
+struct SvgTextAttribute<T> {
     source: ak::Utf16String,
-    parsed: OnceLock<Vec<f32>>,
+    parsed: OnceLock<T>,
 }
 
-impl SvgTextRotationLists {
+impl<T> SvgTextAttributeCache<T> {
     fn set(&mut self, node: StyleNodeID, source: ak::Utf16String) {
         if source.is_empty() {
             self.remove(node);
@@ -1141,7 +1141,7 @@ impl SvgTextRotationLists {
                 identity,
                 (
                     1,
-                    Arc::new(SvgTextRotations {
+                    Arc::new(SvgTextAttribute {
                         source,
                         parsed: OnceLock::new(),
                     }),
@@ -1161,14 +1161,23 @@ impl SvgTextRotationLists {
         }
     }
 
-    fn get(&self, node: StyleNodeID) -> Option<&[f32]> {
+    fn entry(&self, node: StyleNodeID) -> Option<&SvgTextAttribute<T>> {
         let identity = self.by_node.get(&node)?;
-        let (_, rotations) = self.by_source.get(identity).unwrap();
-        Some(
-            rotations
-                .parsed
-                .get_or_init(|| crate::svg::parse_text_rotations(&rotations.source)),
-        )
+        self.by_source.get(identity).map(|(_, entry)| entry.as_ref())
+    }
+
+    fn get_or_parse(&self, node: StyleNodeID, parse: impl FnOnce(&ak::Utf16String) -> T) -> Option<&T> {
+        let entry = self.entry(node)?;
+        Some(entry.parsed.get_or_init(|| parse(&entry.source)))
+    }
+}
+
+type SvgTextRotationLists = SvgTextAttributeCache<Vec<f32>>;
+
+impl SvgTextRotationLists {
+    fn get(&self, node: StyleNodeID) -> Option<&[f32]> {
+        self.get_or_parse(node, crate::svg::parse_text_rotations)
+            .map(Vec::as_slice)
     }
 }
 
@@ -2850,7 +2859,7 @@ impl LayoutNodeArena {
         svg_points.remove(&style_node);
         svg_text_positions.remove(&style_node);
         svg_text_rotations.remove(style_node);
-        svg_text_paths.remove(&style_node);
+        svg_text_paths.remove(style_node);
         math_attribute_facts.remove(&style_node);
         implicit_anchor_elements.retain(|element, anchor| *element != style_node && *anchor != style_node);
         let removed_implicit_anchor = implicit_anchor_candidates.remove(&style_node);
@@ -4016,8 +4025,12 @@ impl LayoutNodeArena {
     pub(crate) fn svg_text_path(&self, id: NodeSlotId) -> Option<&libgfx_rust::path::Path> {
         self.style_node_tables
             .svg_text_paths
-            .get(&self.node_style_node(id)?)
-            .map(Arc::as_ref)
+            .get_or_parse(self.node_style_node(id)?, |source| {
+                crate::svg::parse_svg_path_data(source.as_units())
+                    .filter(|path| !path.is_empty())
+                    .map(|path| path.to_gfx_path())
+            })?
+            .as_ref()
     }
 
     /// The element an SVG reference resolves to, named by the atom its URL fragment interned to.
@@ -4086,12 +4099,7 @@ impl LayoutNodeArena {
         self.style_node_tables
             .svg_text_rotations
             .set(style_node, text_rotations);
-        let paths = &mut self.style_node_tables.svg_text_paths;
-        if let Some(path) = crate::svg::parse_svg_path_data(text_path_data.as_units()).filter(|path| !path.is_empty()) {
-            paths.insert(style_node, Arc::new(path.to_gfx_path()));
-        } else {
-            paths.remove(&style_node);
-        }
+        self.style_node_tables.svg_text_paths.set(style_node, text_path_data);
     }
 
     /// Replace only the resource names the element's style carries.
@@ -7950,6 +7958,32 @@ mod tests {
         assert_eq!(rotations.get(second), Some(&[12.0, 34.0, 56.0, 78.0][..]));
         rotations.remove(second);
         assert!(!rotations.by_source.contains_key(&identity));
+    }
+
+    #[test]
+    fn svg_text_path_cache_parses_shared_attributes_only_when_needed() {
+        let units: Vec<_> = "M0 0H20".encode_utf16().collect();
+        let source = ak::Utf16String::from_utf16(&units);
+        let first = super::StyleNodeID::element(1);
+        let second = super::StyleNodeID::element(2);
+        let mut paths = super::SvgTextAttributeCache::default();
+        paths.set(first, source.clone());
+        paths.set(second, source);
+        assert!(paths.entry(first).unwrap().parsed.get().is_none());
+        assert_eq!(
+            paths
+                .get_or_parse(first, |source| crate::svg::gfx_path_from_path_data(source.as_units()))
+                .unwrap()
+                .length(),
+            20.0
+        );
+        assert_eq!(
+            paths
+                .get_or_parse(second, |_| panic!("shared path was already parsed"))
+                .unwrap()
+                .length(),
+            20.0
+        );
     }
 
     fn test_construction_facts() -> NodeConstructionFacts {
