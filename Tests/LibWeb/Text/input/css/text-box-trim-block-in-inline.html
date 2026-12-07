@@ -22,6 +22,18 @@
 <div class="child">A</div></span></div>
 <script src="../include.js"></script>
 <script>
+    const overlapping = document.createElement("div");
+    overlapping.id = "overlapping";
+    overlapping.className = "target";
+    let inline = overlapping;
+    for (let i = 0; i < 4; ++i) {
+        const nested = inline.appendChild(document.createElement("span"));
+        inline.insertAdjacentHTML("beforeend", '<div class="child">A</div>');
+        inline = nested;
+    }
+    inline.innerHTML = '<span></span>'.repeat(16) + '<div class="child">B</div>';
+    document.body.append(overlapping);
+
     asyncTest(async done => {
         await document.fonts.ready;
         for (const target of document.querySelectorAll(".target")) {

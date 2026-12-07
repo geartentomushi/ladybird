@@ -609,12 +609,11 @@ mod tests {
         let mut arena = LayoutNodeArena::new();
         let node = arena.allocate_for_test().slot;
         scratch.apply_memo_invalidations(&mut arena);
-        scratch
-            .text_box_trim_memo
-            .get_mut()
-            .unwrap()
-            .insert((node, true), false);
         let memo = scratch.text_box_trim_memo.get_mut().unwrap();
+        let entry = memo.entry(node).or_default();
+        entry[inline_formatting_context::TextBoxTrimQuery::Start as usize] = Some(false);
+        entry[inline_formatting_context::TextBoxTrimQuery::HoldsLine as usize] = Some(true);
+        assert_eq!(memo.len(), 1);
         let memo_bytes = crate::heap_size::map_bytes(memo);
         assert!(memo_bytes > 0);
 

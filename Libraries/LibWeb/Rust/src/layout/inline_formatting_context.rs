@@ -1997,7 +1997,14 @@ pub(crate) struct TextBoxTrimSides {
     pub(crate) end: bool,
 }
 
-pub(super) type TextBoxTrimMemo = crate::fast_hash::FastMap<(Node, bool), bool>;
+#[derive(Clone, Copy)]
+pub(super) enum TextBoxTrimQuery {
+    Start,
+    End,
+    HoldsLine,
+}
+
+pub(super) type TextBoxTrimMemo = crate::fast_hash::FastMap<Node, [Option<bool>; 3]>;
 
 impl TextBoxTrimSides {
     fn of_style(style: StyleValues<'_>) -> Self {
@@ -2034,7 +2041,7 @@ fn text_box_trim_reaches_lines_of(
     pass: &LayoutPass<'_>,
     block_container: Node,
     at_start: bool,
-    memo: Option<&mut TextBoxTrimMemo>,
+    mut memo: Option<&mut TextBoxTrimMemo>,
 ) -> bool {
     use crate::css::css_enums::text_box_trim;
 
@@ -2043,11 +2050,16 @@ fn text_box_trim_reaches_lines_of(
     } else {
         text_box_trim::TRIM_END
     };
+    let query = if at_start {
+        TextBoxTrimQuery::Start
+    } else {
+        TextBoxTrimQuery::End
+    } as usize;
     let mut node = block_container;
     let mut visited = smallvec::SmallVec::<[Node; 8]>::new();
     let reaches = 'ancestors: loop {
         if let Some(memo) = memo.as_deref() {
-            if let Some(&reaches) = memo.get(&(node, at_start)) {
+            if let Some(reaches) = memo.get(&node).and_then(|entry| entry[query]) {
                 break reaches;
             }
             visited.push(node);
@@ -2106,7 +2118,7 @@ fn text_box_trim_reaches_lines_of(
         let mut sibling = toward_edge(node);
         while !sibling.is_invalid() {
             let blocks_trim = if is_inline || parent_is_inline {
-                inline_flow_sibling_holds_line(pass, sibling)
+                inline_flow_sibling_holds_line(pass, sibling, memo.as_deref_mut())
             } else {
                 let facts = NodeFacts::new(pass, sibling);
                 !facts.is_text_node() && !facts.is_list_item_marker_box() && facts.is_in_flow()
@@ -2119,7 +2131,9 @@ fn text_box_trim_reaches_lines_of(
         node = parent;
     };
     if let Some(memo) = memo {
-        memo.extend(visited.into_iter().map(|node| ((node, at_start), reaches)));
+        for node in visited {
+            memo.entry(node).or_default()[query] = Some(reaches);
+        }
     }
     reaches
 }
@@ -2141,7 +2155,7 @@ fn inline_edge_holds_line(facts: &NodeFacts<'_>, style: StyleValues<'_>, at_star
         || padding.to_px(zero) != zero
 }
 
-fn inline_flow_sibling_holds_line(pass: &LayoutPass<'_>, node: Node) -> bool {
+fn inline_flow_sibling_holds_line(pass: &LayoutPass<'_>, node: Node, mut memo: Option<&mut TextBoxTrimMemo>) -> bool {
     use crate::css::css_enums::white_space_collapse;
 
     let facts = NodeFacts::new(pass, node);
@@ -2159,12 +2173,28 @@ fn inline_flow_sibling_holds_line(pass: &LayoutPass<'_>, node: Node) -> bool {
     if !facts.is_fragmented_inline() {
         return facts.is_box() || facts.is_break_node();
     }
+    let query = TextBoxTrimQuery::HoldsLine as usize;
+    if let Some(holds_line) = memo
+        .as_deref()
+        .and_then(|memo| memo.get(&node))
+        .and_then(|entry| entry[query])
+    {
+        return holds_line;
+    }
     let style = StyleValues::for_node(pass, node);
-    inline_edge_holds_line(&facts, style, true)
-        || inline_edge_holds_line(&facts, style, false)
-        || pass
-            .children(node)
-            .any(|child| inline_flow_sibling_holds_line(pass, child))
+    if inline_edge_holds_line(&facts, style, true) || inline_edge_holds_line(&facts, style, false) {
+        return true;
+    }
+    if pass.first_child(node).is_invalid() {
+        return false;
+    }
+    let holds_line = pass
+        .children(node)
+        .any(|child| inline_flow_sibling_holds_line(pass, child, memo.as_deref_mut()));
+    if let Some(memo) = memo {
+        memo.entry(node).or_default()[query] = Some(holds_line);
+    }
+    holds_line
 }
 
 /// What an inline formatting context resolved of an inline box on entering it.
