@@ -1,4 +1,5 @@
 <!DOCTYPE html>
+<meta charset="utf-8">
 <script src="../include.js"></script>
 <style>
     @font-face {
@@ -7,8 +8,9 @@
     }
     text { font: 20px Ahem; }
 </style>
-<svg width="120" height="100">
+<svg width="120" height="180">
     <text><textPath id="short" path="M20 60H60">ABC</textPath></text>
+    <text style="text-transform: uppercase"><textPath id="expanded" path="M20 130H100" startOffset="-15">ß</textPath></text>
 </svg>
 <script>
     asyncTest(async done => {
@@ -16,6 +18,9 @@
         const text = document.getElementById("short");
         println(text.getCharNumAtPosition({ x: 55, y: 54 }));
         println(text.getCharNumAtPosition({ x: 65, y: 54 }));
+        const expanded = document.getElementById("expanded");
+        println(expanded.getCharNumAtPosition({ x: 32, y: 124 }));
+        println(expanded.getCharNumAtPosition({ x: 15, y: 124 }));
         done();
     });
 </script>

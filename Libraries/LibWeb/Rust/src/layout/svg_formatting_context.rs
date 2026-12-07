@@ -135,7 +135,8 @@ fn svg_text_cell_for_source_span(
     start: usize,
     end: usize,
 ) -> FfiSvgTextCharacterCell {
-    if let Some((&first, others)) = cells[start..end].split_first() {
+    let span = &cells[start..end];
+    if let Some((&first, others)) = span.split_first() {
         let mut bounds = FloatRect::new(first.x, first.y, first.width, first.height);
         for other in others {
             bounds = united_even_if_empty(
@@ -143,7 +144,7 @@ fn svg_text_cell_for_source_span(
                 FloatRect::new(other.x, other.y, other.width, other.height),
             );
         }
-        return FfiSvgTextCharacterCell {
+        let mut merged = FfiSvgTextCharacterCell {
             x: bounds.x,
             y: bounds.y,
             width: bounds.width,
@@ -155,6 +156,28 @@ fn svg_text_cell_for_source_span(
             },
             ..first
         };
+        if first.has_path_position && span.iter().any(|cell| cell.is_hidden_on_path) {
+            let mut visible = span.iter().filter(|cell| !cell.is_hidden_on_path);
+            if let Some(first_visible) = visible.next() {
+                let visible_bounds = visible.fold(first_visible.rect(), |bounds, cell| {
+                    united_even_if_empty(Some(bounds), cell.rect())
+                });
+                let (sin, cos) = math::sincos(f64::from(first_visible.path_rotation).to_radians());
+                let shift = visible_bounds.x() - first_visible.x;
+                merged = FfiSvgTextCharacterCell {
+                    x: visible_bounds.x(),
+                    y: visible_bounds.y(),
+                    width: visible_bounds.width(),
+                    height: visible_bounds.height(),
+                    advance: merged.advance,
+                    starts_typographic_character: merged.starts_typographic_character,
+                    path_position_x: first_visible.path_position_x + cos as f32 * shift,
+                    path_position_y: first_visible.path_position_y + sin as f32 * shift,
+                    ..*first_visible
+                };
+            }
+        }
+        return merged;
     }
     // A source character removed by casing has an empty cell at its position between the surrounding glyphs.
     let mut cell = cells.get(start).copied().unwrap_or_else(|| {
