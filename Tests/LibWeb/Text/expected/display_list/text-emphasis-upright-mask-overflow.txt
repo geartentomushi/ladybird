@@ -1,0 +1,1 @@
+No-clip mask covers the actual base and emphasis shadow overflow: true

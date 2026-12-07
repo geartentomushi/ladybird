@@ -316,15 +316,19 @@ pub(crate) fn is_ruby(style: ComputedValuesView<'_>) -> bool {
 }
 
 pub(crate) fn has_markable_grapheme(text: &[u16]) -> bool {
+    markable_graphemes(text).next().is_some()
+}
+
+pub(crate) fn markable_graphemes(text: &[u16]) -> impl Iterator<Item = std::ops::Range<usize>> + '_ {
     let segmenter = GraphemeSegmenter::new(text);
     let mut start = 0;
-    while let Some(end) = segmenter.next_boundary(start, false) {
-        if can_mark(&text[start..end]) {
-            return true;
-        }
+    std::iter::from_fn(move || {
+        let end = segmenter.next_boundary(start, false)?;
+        let range = start..end;
         start = end;
-    }
-    false
+        Some(range)
+    })
+    .filter(move |range| can_mark(&text[range.clone()]))
 }
 
 pub(crate) fn can_mark(cluster: &[u16]) -> bool {

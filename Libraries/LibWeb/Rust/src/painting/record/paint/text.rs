@@ -1484,9 +1484,18 @@ pub(crate) fn text_emphasis_ink(
     let text = rendered
         .text
         .get(fragment.start..fragment.start + fragment.length_in_code_units)?;
-    if !text_emphasis::has_markable_grapheme(text) {
-        return None;
-    }
+    let mut graphemes = text_emphasis::markable_graphemes(text);
+    let first_grapheme = graphemes.next()?;
+    let upright_center_extents = if run.is_upright {
+        let geometry = run.upright_emphasis_geometry();
+        let mut centers = std::iter::once(first_grapheme)
+            .chain(graphemes)
+            .filter_map(|range| geometry.center_for_range(range.start, range.end));
+        let first = centers.next()?;
+        Some(centers.fold((first, first), |(min, max), center| (min.min(center), max.max(center))))
+    } else {
+        None
+    };
     let font = mark.font(style);
     let shape = mark.shape(&font);
     let base_extent = text_emphasis::base_font_extent(style, &run.font, &run.glyphs, mark.under, run.is_upright);
@@ -1500,13 +1509,17 @@ pub(crate) fn text_emphasis_ink(
         upright_base_ascent(run),
     );
     let bounds = libgfx_rust::text_layout::glyph_run_bounding_box(&font, shape.glyphs(), 1.0);
-    let first = placement.bounds_at(bounds, 0.0);
-    let length = if mark.upright || placement.orientation != GlyphRunOrientation::Horizontal {
-        rect.height
-    } else {
-        rect.width
-    };
-    let bounds = first.united(placement.bounds_at(bounds, length.to_float()));
+    let (first, last) = upright_center_extents.unwrap_or_else(|| {
+        let length = if mark.upright || placement.orientation != GlyphRunOrientation::Horizontal {
+            rect.height
+        } else {
+            rect.width
+        };
+        (0.0, length.to_float())
+    });
+    let bounds = placement
+        .bounds_at(bounds, first)
+        .united(placement.bounds_at(bounds, last));
     let pixel = CssPixels::from_integer;
     let margin = pixel(1);
     Some(
