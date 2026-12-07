@@ -176,11 +176,6 @@ Status tags:
 
 ## Layout & Rendering
 
-### [PR #270](https://github.com/geartentomushi/ladybird/pull/270) — Continue row flex items at the multicolumn limit *(Active)*
-- **Issue**: Row flex content could repeat or move to the wrong column when a multicolumn container reached 1,000 columns.
-- **Why it existed**: The last column has no height limit, so row flex layout started again instead of using its continuation.
-- **Fix**: Resume from the last break and lay out only the remaining flex content in the final column.
-
 ### [PR #252](https://github.com/geartentomushi/ladybird/pull/252) — Paint collapsed table borders on the correct axes in vertical writing modes *(Active)*
 - **Issue**: In vertical tables, collapsed borders could run along the wrong cell edges or outside the table.
 - **Why it existed**: Layout resolved the borders in the table's writing mode, but painting treated the resulting grid as horizontal.
@@ -386,6 +381,11 @@ Status tags:
 - **Issue**: Row-direction flex containers (`flex-direction: row` / `row-reverse`) inside multicolumn layouts overflowed a single column instead of continuing their flex lines and parallel item streams into the next columns.
 - **Why it existed**: Multicolumn layout could only resume empty flex containers and simple single-line column flex containers; row flex containers had no continuation token or per-item stream resumption.
 - **Fix**: Added `BlockResume::InRowFlex` and row item-stream fragmentation in `FlexFormattingContext` and `BlockFormattingContext` to slice row flex lines and parallel items across fragmentainers, preserving item break tokens, aspect-ratio-expanded cross sizes, end decorations, and propagated `break-before` breaks. This takes `css/css-break/flexbox/` from 58 to 90 passing WPTs (+32, 0 regressions; 22/27 of F1; the remaining 5 F1 tests need out-of-flow absolute descendants inside fragmented flex items, tracked separately).
+
+### [PR #270](https://github.com/geartentomushi/ladybird/pull/270) — Continue row flex items at the multicolumn limit *(Active)*
+- **Issue**: Row flex content could repeat or move to the wrong column when a multicolumn container reached 1,000 columns.
+- **Why it existed**: The last column has no height limit, so row flex layout started again instead of using its continuation.
+- **Fix**: Resume from the last break and lay out only the remaining flex content in the final column.
 
 ### [PR #204](https://github.com/geartentomushi/ladybird/pull/204) — Continue `position: absolute` descendants of fragmented row flex boxes across columns *(Active)*
 - **Issue**: Absolutely positioned elements inside a relatively positioned row flex container or fragmented row flex item did not continue into subsequent columns in multicolumn layouts, leaving overflowing strips instead of flowing across columns.
