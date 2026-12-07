@@ -404,7 +404,12 @@ impl LayoutNodeArena {
                     {
                         break None;
                     }
-                    if let Some(index) = rows.committed_side_data(current).lines().iter().position(is_formatted_line) {
+                    if let Some(index) = rows
+                        .committed_side_data(current)
+                        .lines()
+                        .iter()
+                        .position(is_formatted_line)
+                    {
                         break Some((current, index, 0usize));
                     }
                     if node_facts::has_flag(row, NodeFlag::ChildrenAreInline) {
@@ -436,8 +441,8 @@ impl LayoutNodeArena {
                 let mut path = Vec::new();
                 let mut inherits_through_contents = FastMap::default();
                 let mut contents_path = Vec::new();
-                let owner_element = std::iter::successors(rows.node(block), |row| rows.node(row.parent))
-                    .find_map(|row| row.style_node);
+                let owner_element =
+                    std::iter::successors(rows.node(block), |row| rows.node(row.parent)).find_map(|row| row.style_node);
                 for index in line.first_fragment..line.first_fragment + line.fragment_count {
                     let fragment = &side.fragments()[index as usize];
                     if fragment.glyph_run.is_none()
