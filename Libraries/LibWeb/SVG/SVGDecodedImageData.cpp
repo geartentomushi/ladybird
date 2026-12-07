@@ -326,7 +326,8 @@ Layout::RustFFI::DocumentHost const* SVGDecodedImageData::render(Painting::Vecto
     navigable.set_viewport_size(key.css_size);
     Layout::ForcedReadScope read { *m_document };
     m_document->update_layout(DOM::UpdateLayoutReason::SVGDecodedImageDataRender);
-    if (!m_document->record_display_list(read, {}, Painting::PaintCommandCacheMode::ReadWrite))
+    auto const paint_config = renders_mask ? key.paint_config : HTML::PaintConfig {};
+    if (!m_document->record_display_list(read, paint_config, Painting::PaintCommandCacheMode::ReadWrite))
         return nullptr;
 
     VERIFY(m_document->has_committed_viewport_box());

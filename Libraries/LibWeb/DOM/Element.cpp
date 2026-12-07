@@ -1022,8 +1022,12 @@ void Element::append_presentational_hints(Vector<CSS::PresentationalHint>& hints
     if (auto const* svg_element = as_if<SVG::SVGElement>(*this)) {
         auto const& presentation_style = svg_element->presentation_attribute_style();
         hints.ensure_capacity(hints.size() + presentation_style.size());
-        for (auto const& property : presentation_style)
+        auto is_nested_svg = svg_element->is_svg_svg_element() && !CSS::svg_element_has_css_layout_box(*svg_element);
+        for (auto const& property : presentation_style) {
+            if (!SVG::SVGElement::applies_presentation_attribute_property(property.property_id, is_nested_svg))
+                continue;
             hints.unchecked_append({ property.property_id, CSS::RustStyleValueHandle::retained(property.value->rust_style_value_data()) });
+        }
         return;
     }
 
@@ -1120,9 +1124,11 @@ void Element::run_attribute_change_steps(Utf16FlyString const& local_name, Optio
                         SVG::AttributeNames::x2,
                         SVG::AttributeNames::y2,
                         SVG::AttributeNames::points,
+                        SVG::AttributeNames::path,
                         SVG::AttributeNames::pathLength,
                         SVG::AttributeNames::dx,
                         SVG::AttributeNames::dy,
+                        SVG::AttributeNames::rotate,
                         SVG::AttributeNames::textLength,
                         SVG::AttributeNames::lengthAdjust,
                         SVG::AttributeNames::href,
@@ -1132,6 +1138,14 @@ void Element::run_attribute_change_steps(Utf16FlyString const& local_name, Optio
                     return is<SVG::SVGTextPositioningElement>(*svg_element) || is<SVG::SVGMaskElement>(*svg_element);
                 if (local_name.is_one_of(SVG::AttributeNames::width, SVG::AttributeNames::height))
                     return is<SVG::SVGSVGElement>(*svg_element) || is<SVG::SVGMaskElement>(*svg_element) || is<SVG::SVGPatternElement>(*svg_element);
+                if (svg_element->is_svg_marker_element())
+                    return local_name.is_one_of(
+                        SVG::AttributeNames::markerWidth,
+                        SVG::AttributeNames::markerHeight,
+                        SVG::AttributeNames::markerUnits,
+                        SVG::AttributeNames::refX,
+                        SVG::AttributeNames::refY,
+                        SVG::AttributeNames::orient);
                 return false;
             };
             if (affects_svg_attribute_facts())

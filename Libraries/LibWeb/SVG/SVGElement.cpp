@@ -263,21 +263,22 @@ void SVGElement::apply_presentational_hints(Vector<CSS::StyleProperty>& properti
     Base::apply_presentational_hints(properties);
     auto is_nested_svg = is_svg_svg_element() && !CSS::svg_element_has_css_layout_box(*this);
     for (auto const& property : presentation_attribute_style()) {
-        switch (property.property_id) {
-        case CSS::PropertyID::Width:
-        case CSS::PropertyID::Height:
-            if (is_nested_svg)
-                continue;
-            break;
-        case CSS::PropertyID::LibwebSvgViewportWidth:
-        case CSS::PropertyID::LibwebSvgViewportHeight:
-            if (!is_nested_svg)
-                continue;
-            break;
-        default:
-            break;
-        }
-        properties.append(property);
+        if (applies_presentation_attribute_property(property.property_id, is_nested_svg))
+            properties.append(property);
+    }
+}
+
+bool SVGElement::applies_presentation_attribute_property(CSS::PropertyID property_id, bool is_nested_svg)
+{
+    switch (property_id) {
+    case CSS::PropertyID::Width:
+    case CSS::PropertyID::Height:
+        return !is_nested_svg;
+    case CSS::PropertyID::LibwebSvgViewportWidth:
+    case CSS::PropertyID::LibwebSvgViewportHeight:
+        return is_nested_svg;
+    default:
+        return true;
     }
 }
 

@@ -692,7 +692,12 @@ impl<O: Observer> PaintRecorder<'_, O> {
                         &transformed_rect_path(viewport_to_recorded_space, rect),
                         libgfx_rust::WindingRule::Nonzero,
                     )]);
-                viewport_to_recorded_space.map_rect(rect)
+                let viewport_in_recorded_space = viewport_to_recorded_space.map_rect(rect);
+                self.recorder
+                    .enclosing_group_transform()
+                    .map_or(viewport_in_recorded_space, |to_outer_space| {
+                        to_outer_space.map_rect(viewport_in_recorded_space)
+                    })
             });
         let consumer_clip = viewport_clip
             .or_else(|| self.svg_resource_walk.map(|walk| walk.consumer_clip_rect))

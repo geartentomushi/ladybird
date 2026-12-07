@@ -63,6 +63,7 @@ public:
     virtual void apply_presentational_hints(Vector<CSS::StyleProperty>&) const final override;
     virtual bool publishes_presentational_hints_on_arrival() const final override { return true; }
     Vector<CSS::StyleProperty> const& presentation_attribute_style() const;
+    static bool applies_presentation_attribute_property(CSS::PropertyID, bool is_nested_svg);
     void publish_presentation_attribute_style();
 
     virtual SVGFitToViewBox const* fit_to_view_box() const { return nullptr; }
