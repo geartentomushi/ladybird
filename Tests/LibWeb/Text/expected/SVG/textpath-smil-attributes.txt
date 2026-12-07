@@ -1,5 +1,6 @@
 Path after the clock runs without a seek: 260
-Static offsets with a trailing decimal point: 70, 200
+Trailing decimal offset (position, base, animated): 70, 50, 50
+Trailing decimal offset (position, base, animated): 200, 50, 50
 Before path animation: 100
 Length offset position and animated value: 80, 60
 To-animation uses the running lower-priority offset: 135

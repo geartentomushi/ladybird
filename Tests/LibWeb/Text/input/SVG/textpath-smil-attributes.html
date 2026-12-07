@@ -24,7 +24,9 @@ promiseTest(async () => {
     println(`Path after the clock runs without a seek: ${point(livePath, "y")}`);
     stage.pauseAnimations();
 
-    println(`Static offsets with a trailing decimal point: ${point(trailingDotNumber, "x")}, ${point(trailingDotPercentage, "x")}`);
+    for (const textPath of [trailingDotNumber, trailingDotPercentage]) {
+        println(`Trailing decimal offset (position, base, animated): ${point(textPath, "x")}, ${textPath.startOffset.baseVal.valueInSpecifiedUnits}, ${textPath.startOffset.animVal.valueInSpecifiedUnits}`);
+    }
     stage.setCurrentTime(0);
     println(`Before path animation: ${point(animated, "y")}`);
     stage.setCurrentTime(5);

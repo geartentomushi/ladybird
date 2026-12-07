@@ -22,7 +22,6 @@ public:
     // them to layout.
     Optional<Utf16String> href_attribute_value() const;
     Optional<SVGLengthValue> const& base_start_offset() const { return m_start_offset; }
-    Optional<SVGLengthValue> const& animated_start_offset() const { return m_animated_start_offset; }
     Optional<SVGLengthValue> const& parsed_start_offset() const { return m_animated_start_offset.has_value() ? m_animated_start_offset : m_start_offset; }
     Utf16String effective_path_data() const;
     void refresh_animated_attributes();

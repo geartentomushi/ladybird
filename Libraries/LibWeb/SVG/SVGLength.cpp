@@ -332,9 +332,12 @@ SVGLength::InternalValue SVGLength::internal_value() const
             // NB: All attribute reflecting lengths should have an associated element
             VERIFY(m_element);
 
-            if (source.type == ReflectedAttributeType::AnimatedValue && source.name == AttributeNames::startOffset) {
-                if (auto const* text_path = as_if<SVGTextPathElement>(m_element.ptr()); text_path && text_path->animated_start_offset().has_value())
-                    return *text_path->animated_start_offset();
+            if (source.name == AttributeNames::startOffset) {
+                if (auto const* text_path = as_if<SVGTextPathElement>(m_element.ptr())) {
+                    auto const& offset = source.type == ReflectedAttributeType::AnimatedValue ? text_path->parsed_start_offset() : text_path->base_start_offset();
+                    if (offset.has_value())
+                        return *offset;
+                }
             }
             // FIXME: Respect source.type for other SMIL animated lengths.
             // FIXME: Respect attribute namespaces
