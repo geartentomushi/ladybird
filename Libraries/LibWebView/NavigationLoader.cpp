@@ -485,6 +485,9 @@ void NavigationLoader::did_decide_response_handling(Web::HTML::NavigationRespons
             populate_document(move(error_page), IsNavigationFailure::No);
         },
         [&](Web::HTML::NavigationResponseLoadsADocument& document_type) {
+            auto& params = m_result->navigation_params.get<NavigationParams>();
+            if (params.response_body.has<Empty>())
+                params.response_body = ByteBuffer {};
             populate_document(move(document_type), IsNavigationFailure::No);
         },
         [](Empty) {
