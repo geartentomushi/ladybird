@@ -4,4 +4,8 @@ vertical-rl over: true
 vertical-rl under: true
 vertical-lr over: true
 vertical-lr under: true
+vertical-rl upright over: true
+vertical-rl upright under: true
+vertical-lr upright over: true
+vertical-lr upright under: true
 Removing emphasis removes the mark: true

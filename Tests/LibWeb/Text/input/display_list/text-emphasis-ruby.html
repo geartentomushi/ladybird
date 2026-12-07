@@ -21,8 +21,15 @@
         const reading = sample.querySelector("rt");
         const marks = () => internals.dumpDisplayList().split("\n")
             .filter(line => line.includes("DrawGlyphRun") && line.includes("color=rgb(255, 0, 0)"));
-        for (const mode of ["horizontal-tb", "vertical-rl", "vertical-lr"]) {
+        for (const [mode, orientation] of [
+            ["horizontal-tb", "mixed"],
+            ["vertical-rl", "mixed"],
+            ["vertical-lr", "mixed"],
+            ["vertical-rl", "upright"],
+            ["vertical-lr", "upright"],
+        ]) {
             sample.style.writingMode = mode;
+            sample.style.textOrientation = orientation;
             for (const under of [false, true]) {
                 ruby.style.rubyPosition = under ? "under" : "over";
                 sample.style.textEmphasisPosition = under ? "under left" : "over right";
@@ -33,7 +40,8 @@
                 const outside = mode === "horizontal-tb"
                     ? (under ? y >= rect.bottom - 1 : y + height <= rect.top + 1)
                     : (under ? x + width <= rect.left + 1 : x >= rect.right - 1);
-                println(`${mode} ${ruby.style.rubyPosition}: ${mark.length === 1 && outside}`);
+                const label = orientation === "upright" ? `${mode} upright` : mode;
+                println(`${label} ${ruby.style.rubyPosition}: ${mark.length === 1 && outside}`);
             }
         }
         sample.style.textEmphasis = "none";
