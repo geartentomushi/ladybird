@@ -467,6 +467,11 @@ Status tags:
 - **Why it existed**: Ladybird rounded the font's x-height to a layout pixel increment before multiplying it by the CSS length, which magnified small rounding errors.
 - **Fix**: Keep the font's x-height unrounded when resolving `ex` and `rex` lengths.
 
+### Paint foreground color on `::first-line` text *(Active; PR pending)*
+- **Issue**: `::first-line { color: … }` computed correctly but text on the first formatted line still painted in the ordinary text color.
+- **Why it existed**: The paint recorder used only the text fragment's ordinary style.
+- **Fix**: Apply the [first-line pseudo-element](https://drafts.csswg.org/css-pseudo-4/#first-line-styling)'s foreground color to inheriting first-line text. This fixes the forced-break and soft-wrap text trim reftests without changing trim geometry or font metrics.
+
 ### Trim text at the outer edges of block-in-inline content *(Active; PR pending)*
 - **Issue**: A block nested inside a split inline could keep its leading even when it held its ancestor's first or last formatted line.
 - **Why it existed**: The edge search stopped at the inline ancestor rather than looking for line content or block siblings before or after the split.

@@ -606,6 +606,7 @@ fn resolve_animation_declarations(
     writing_mode: u8,
     direction: u8,
     important_property_bitmap: &[u8],
+    property_filter: impl Fn(u16) -> bool,
 ) -> ResolvedAnimationDeclarations {
     let mut candidates = Vec::new();
     for declaration in declarations {
@@ -636,6 +637,9 @@ fn resolve_animation_declarations(
             &mut |longhand_id, data, _| {
                 let physical_property_id =
                     crate::css::style_compute::map_logical_alias_to_physical(longhand_id, writing_mode, direction);
+                if !property_filter(physical_property_id) {
+                    return;
+                }
                 candidates.push(AnimationPropertyConflictCandidate {
                     keyframe_index: declaration.keyframe_index,
                     physical_property_id,
@@ -9737,6 +9741,7 @@ pub(crate) fn resolve_published_animation_declarations(
         .zip(easings)
         .map(|((key, composite), easing)| AnimationKeyframePlan { key, easing, composite })
         .collect();
+    let first_line = crate::css::selector::PseudoElementType::FirstLine as u8;
     let mut resolved = resolve_animation_declarations(
         &declarations,
         &effects,
@@ -9744,6 +9749,10 @@ pub(crate) fn resolve_published_animation_declarations(
         writing_mode,
         direction,
         important_property_bitmap,
+        |property| {
+            pseudo != Some(first_line)
+                || crate::css::property_metadata::pseudo_element_supports_property(first_line, property)
+        },
     );
     resolved.uses_tree_counting_function |= style_query_references
         .into_inner()
@@ -10365,7 +10374,7 @@ mod tests {
             result_of_transition: false,
         }];
 
-        let resolved = resolve_animation_declarations(&declarations, &effects, keyframes, 0, 0, &[]);
+        let resolved = resolve_animation_declarations(&declarations, &effects, keyframes, 0, 0, &[], |_| true);
         assert_eq!(resolved.value_plans.len(), 1);
         let plan = &resolved.value_plans[0];
         assert_eq!(plan.property_id, property_id::OPACITY);
@@ -10392,7 +10401,7 @@ mod tests {
             use_initial: false,
             is_transition: false,
         };
-        let resolved = resolve_animation_declarations(&[declaration], &[], Vec::new(), 0, 0, &[]);
+        let resolved = resolve_animation_declarations(&[declaration], &[], Vec::new(), 0, 0, &[], |_| true);
         assert!(!resolved.properties.is_empty());
         let mut found_synthesized = false;
         for property in &resolved.properties {

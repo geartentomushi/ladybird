@@ -405,10 +405,11 @@ public:
     // record it holds, which damages `invalidation`.
     void apply_style_main_effects(Layout::BegunRead const& read, CSS::MainEffects, CSS::LayoutTreeRebuildRoot, CSS::RequiredInvalidationAfterStyleChange const& invalidation, CSS::InstalledStyle const& old_style);
     // The pseudo-elements the style engine computes beside their element.
-    static constexpr Array<CSS::PseudoElement, 9> computed_pseudo_elements {
+    static constexpr Array<CSS::PseudoElement, 10> computed_pseudo_elements {
         CSS::PseudoElement::Before,
         CSS::PseudoElement::After,
         CSS::PseudoElement::FirstLetter,
+        CSS::PseudoElement::FirstLine,
         CSS::PseudoElement::Selection,
         CSS::PseudoElement::SearchText,
         CSS::PseudoElement::SearchTextCurrent,

@@ -1453,6 +1453,10 @@ void Element::swap_in_style_record(Layout::BegunRead const& read, Optional<CSS::
 {
     if (pseudo_element.has_value()) {
         VERIFY(is_synthetic_pseudo_element(*pseudo_element));
+        if (*pseudo_element == CSS::PseudoElement::FirstLine) {
+            if (auto* layout_node = unsafe_layout_node(read))
+                Painting::set_needs_repaint_in_subtree(*layout_node);
+        }
         // NB: The compositor animations of a pseudo-element keep the values they took from its style for as long as
         //     the generation of its element stays the same.
         ++m_animation_style_generation;

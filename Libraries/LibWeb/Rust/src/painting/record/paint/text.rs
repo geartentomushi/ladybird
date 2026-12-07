@@ -366,7 +366,10 @@ fn compute_render_spans<O: Observer>(
             continue;
         }
         let inherited_text = parent_style.inherited_text();
-        let text_color = inherited_text.webkit_text_fill_color;
+        let text_color = arena
+            .frame()
+            .first_line_color(block, fragment_index)
+            .unwrap_or(inherited_text.webkit_text_fill_color);
         let base_shadows = || -> Vec<ShadowLayer> {
             inherited_text
                 .text_shadow

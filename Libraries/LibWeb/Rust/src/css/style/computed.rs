@@ -424,6 +424,14 @@ impl<'a> StyleRecordView<'a> {
         ViewLonghands::of_record(self.record)
     }
 
+    pub(super) fn inherits_text_color(&self) -> bool {
+        let color = crate::css::property_metadata::property_id::COLOR;
+        self.longhands().is_inherited(color)
+            && !self
+                .animated_overlay
+                .is_some_and(|overlay| overlay.get(color).is_some())
+    }
+
     /// The base record, held, for reading its longhands beyond the view.
     pub(super) fn retained_record(&self) -> std::sync::Arc<super::pipeline::Record> {
         self.record.clone()
@@ -1700,6 +1708,13 @@ impl ComputedGroupSets {
                 ))
             })
         })
+    }
+
+    pub(super) fn nodes_with_pseudo_style(&self, kind: u8) -> impl Iterator<Item = StyleNodeID> + '_ {
+        self.pseudo_rows_by_node
+            .iter()
+            .filter(move |(_, rows)| rows.iter().any(|row| row.kind == kind && row.published))
+            .map(|(&node, _)| node)
     }
     /// The pseudo-element kinds this node holds published computed styles for.
     pub fn assigned_pseudo_kinds(&self, node: StyleNodeID) -> impl Iterator<Item = u8> + '_ {

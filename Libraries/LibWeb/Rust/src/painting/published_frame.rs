@@ -14,14 +14,18 @@
 
 use crate::cow_column::ColumnSnapshot;
 use crate::css::css_pixels::CssPixelPoint;
-use crate::css::style::{HoverFrameLease, StyleRecordLease};
+use crate::css::style::tree::StyleNodeID;
+use crate::css::style::{HoverFrameLease, RetainedState, StyleRecordLease};
+use crate::fast_hash::FastMap;
 use crate::layout::LayoutNodeArena;
 use crate::layout::PublishedTextSlot;
 use crate::layout::SLOTS_PER_CHUNK;
 use crate::layout::fragment_tree::FragmentLink;
-use crate::layout::node_data::{NodeSlotId, PaintNode};
+use crate::layout::node_data::{NodeFlag, NodeKind, NodeSlotId, PaintNode};
+use crate::layout::node_facts;
 use crate::layout::tree_shape::PUBLISHED_ROWS_PER_CHUNK;
 use crate::painting::layer_image_paint_facts::LayerImagePaintFactsTable;
+use crate::painting::paint_read::PaintRow;
 use crate::painting::paint_state::{CustomHighlightPseudoStyles, PaintState, SelectionPseudoStyles};
 use crate::painting::paintable_data::{CommittedSideData, PaintableData};
 use crate::painting::paintable_rows::{CommittedFragmentLinkSlot, PAINTABLE_SLOTS_PER_CHUNK};
@@ -275,8 +279,11 @@ pub(crate) struct PublishedFrame {
     paint_generation: PaintGeneration,
     everything_changed_at: PaintGeneration,
     paint_state: PublishedPaintState,
+    first_line_colors: Arc<FirstLineColors>,
     _style_records: FrameStyleRecords,
 }
+
+type FirstLineColors = FastMap<NodeSlotId, FastMap<u32, u32>>;
 
 enum FrameStyleRecords {
     Every(#[expect(dead_code, reason = "held for the payloads it keeps")] StyleRecordLease),
@@ -291,6 +298,7 @@ pub(crate) struct HeldFrame {
     paint_generation: PaintGeneration,
     everything_changed_at: PaintGeneration,
     paint_state: PublishedPaintState,
+    first_line_colors: Arc<FirstLineColors>,
     style_records: Arc<HoverFrameLease>,
     viewport: NodeSlotId,
 }
@@ -309,6 +317,7 @@ impl HeldFrame {
             paint_generation: self.paint_generation,
             everything_changed_at: self.everything_changed_at,
             paint_state: paint_state_where_scrolled(&self.rows, &self.paint_state, scrolled),
+            first_line_colors: Arc::clone(&self.first_line_colors),
             _style_records: FrameStyleRecords::NamedByItsRows(Arc::clone(&self.style_records)),
         }
     }
@@ -356,17 +365,188 @@ impl LayoutNodeArena {
     pub(crate) fn freeze_frame(&mut self) -> PublishedFrame {
         self.settle_ink_overflow();
         let rows = self.publish_rows();
+        let first_line_colors = self.first_line_colors(&rows);
         PublishedFrame {
             rows,
             paint_generation: self.take_paint_generation(),
             everything_changed_at: self.everything_changed_at(),
             paint_state: PublishedPaintState::new(self.paint_state()),
+            first_line_colors: Arc::new(first_line_colors),
             _style_records: FrameStyleRecords::Every(self.with_style_store(|engine| engine.lease_style_records())),
         }
     }
+
+    fn first_line_colors(&self, rows: &PublishedRows) -> FirstLineColors {
+        self.with_style_store(|engine| {
+            let mut colors = FirstLineColors::default();
+            let mut line_owners = FastMap::default();
+            let mut origins = FastMap::default();
+            let mut path_to_owner = Vec::new();
+            for (element, color) in engine.first_line_colors() {
+                let block = self.bound_row(element);
+                let mut current = block;
+                let mut owner = loop {
+                    if let Some(&owner) = line_owners.get(&current) {
+                        break owner;
+                    }
+                    let Some(row) = rows.node(current) else {
+                        break None;
+                    };
+                    let Some(style) = row.style() else {
+                        break None;
+                    };
+                    let display = style.display();
+                    if !(display.is_flow_root_inside()
+                        || display.is_flow_inside() && !display.is_inline_outside()
+                        || display.is_table_cell()
+                        || display.is_table_caption())
+                        || !rows.paintable_row_is_populated(current)
+                    {
+                        break None;
+                    }
+                    if let Some(index) = rows
+                        .committed_side_data(current)
+                        .lines()
+                        .iter()
+                        .position(is_formatted_line)
+                    {
+                        break Some((current, index, 0usize));
+                    }
+                    if node_facts::has_flag(row, NodeFlag::ChildrenAreInline) {
+                        break None;
+                    }
+                    let Some(child) = first_in_flow_child(rows, row) else {
+                        break None;
+                    };
+                    path_to_owner.push(current);
+                    current = child;
+                };
+                line_owners.insert(current, owner);
+                for ancestor in path_to_owner.drain(..).rev() {
+                    owner = owner.map(|(owner, index, distance)| (owner, index, distance + 1));
+                    line_owners.insert(ancestor, owner);
+                }
+                if let Some((owner, index, distance)) = owner {
+                    let origin = origins.entry(owner).or_insert((index, distance, color));
+                    if distance < origin.1 {
+                        *origin = (index, distance, color);
+                    }
+                }
+            }
+            for (block, (line_index, _, color)) in origins {
+                let side = rows.committed_side_data(block);
+                let line = &side.lines()[line_index];
+                let mut inherits = FastMap::default();
+                inherits.insert(block, true);
+                let mut path = Vec::new();
+                let mut inherits_through_contents = FastMap::default();
+                let mut contents_path = Vec::new();
+                let owner_element =
+                    std::iter::successors(rows.node(block), |row| rows.node(row.parent)).find_map(|row| row.style_node);
+                for index in line.first_fragment..line.first_fragment + line.fragment_count {
+                    let fragment = &side.fragments()[index as usize];
+                    if fragment.glyph_run.is_none()
+                        || !rows
+                            .node(fragment.style_source)
+                            .and_then(PaintRow::style)
+                            .is_some_and(|style| style.inherited_text().webkit_text_fill_color_is_current_color)
+                    {
+                        continue;
+                    }
+                    let mut source = fragment.style_source;
+                    let inherited = loop {
+                        if let Some(&inherits_color) = inherits.get(&source) {
+                            break inherits_color;
+                        }
+                        let Some(row) = rows.node(source) else {
+                            break false;
+                        };
+                        if !engine.style_inherits_color(row.style_record) {
+                            inherits.insert(source, false);
+                            break false;
+                        }
+                        path.push(source);
+                        source = row.parent;
+                    };
+                    for source in path.drain(..) {
+                        inherits.insert(source, inherited);
+                    }
+                    if inherited
+                        && rows
+                            .node(fragment.layout_node)
+                            .and_then(|row| row.style_node)
+                            .filter(|node| node.text_index().is_some())
+                            .is_none_or(|text| {
+                                inherits_color_through_contents(
+                                    engine,
+                                    text,
+                                    owner_element,
+                                    &mut inherits_through_contents,
+                                    &mut contents_path,
+                                )
+                            })
+                    {
+                        colors.entry(block).or_default().insert(index, color);
+                    }
+                }
+            }
+            colors
+        })
+    }
+}
+
+fn is_formatted_line(line: &crate::layout::inline_content::LineRecord) -> bool {
+    line.fragment_count != 0 || line.has_forced_break
+}
+
+fn inherits_color_through_contents(
+    engine: &RetainedState,
+    text: StyleNodeID,
+    owner: Option<StyleNodeID>,
+    cached: &mut FastMap<StyleNodeID, bool>,
+    path: &mut Vec<StyleNodeID>,
+) -> bool {
+    let mut ancestor = engine.inheritance_parent(text);
+    let mut inherits = true;
+    while let Some(node) = ancestor.filter(|&node| Some(node) != owner) {
+        if let Some(&cached) = cached.get(&node) {
+            inherits = cached;
+            break;
+        }
+        path.push(node);
+        if engine.element_published_style_record(node).is_some_and(|record| {
+            engine
+                .style_record_view(record)
+                .is_some_and(|view| view.computed_values().display().is_contents())
+                && !engine.style_inherits_color(record)
+        }) {
+            inherits = false;
+            break;
+        }
+        ancestor = engine.inheritance_parent(node);
+    }
+    for node in path.drain(..) {
+        cached.insert(node, inherits);
+    }
+    inherits
+}
+
+fn first_in_flow_child(rows: &PublishedRows, parent: &PaintNode) -> Option<NodeSlotId> {
+    let mut child = parent.first_child;
+    while let Some(row) = rows.node(child) {
+        if row.kind != NodeKind::ListItemMarkerBox && !node_facts::node_is_out_of_flow(row, row.style()) {
+            return Some(child);
+        }
+        child = row.next_sibling;
+    }
+    None
 }
 
 impl PublishedFrame {
+    pub(crate) fn first_line_color(&self, block: NodeSlotId, fragment_index: u32) -> Option<u32> {
+        self.first_line_colors.get(&block)?.get(&fragment_index).copied()
+    }
+
     /// Moves the frame's scroll containers to where `scrolled` says the compositor scrolled them to, by the identity of
     /// their nodes, and leaves the others where the frame had them.
     pub(crate) fn scroll_to_where_scrolled(&mut self, scrolled: &[(i64, CssPixelPoint)]) {
@@ -388,6 +568,7 @@ impl PublishedFrame {
             paint_state: self
                 .paint_state
                 .with_scroll_own_offsets(Arc::clone(&self.paint_state.scroll_own_offsets)),
+            first_line_colors: Arc::clone(&self.first_line_colors),
             style_records,
             viewport,
         }

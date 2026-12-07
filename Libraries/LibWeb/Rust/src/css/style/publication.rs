@@ -467,6 +467,21 @@ impl RetainedState {
         self.published_pseudo_record(node, pseudo_kind::FIRST_LETTER).is_some()
     }
 
+    pub(crate) fn first_line_colors(&self) -> impl Iterator<Item = (StyleNodeID, u32)> + '_ {
+        self.computed_group_sets
+            .nodes_with_pseudo_style(pseudo_kind::FIRST_LINE)
+            .filter_map(|node| {
+                let record = self.published_pseudo_record(node, pseudo_kind::FIRST_LINE)?;
+                let view = self.style_record_view(record.raw())?;
+                (!view.inherits_text_color()).then(|| (node, view.computed_values().current_color()))
+            })
+    }
+
+    pub(crate) fn style_inherits_color(&self, record: u64) -> bool {
+        self.style_record_view(record)
+            .is_some_and(|view| view.inherits_text_color())
+    }
+
     /// Whether publishing sampled custom properties requires another style computation.
     /// The sample has already resolved the target's custom declarations that read animated values,
     /// which `moved` holds with the animated ones.
