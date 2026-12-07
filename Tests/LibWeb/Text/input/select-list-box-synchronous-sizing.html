@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<script src="include.js"></script>
+<select id="listbox" multiple><option>List box option</option></select>
+<script>
+    const listbox = document.getElementById("listbox");
+    const widthDuringParsing = getComputedStyle(listbox).width;
+    const optionWidthDuringParsing = listbox.options[0].getBoundingClientRect().width;
+
+    test(() => {
+        const widthAfterParsing = getComputedStyle(listbox).width;
+        println(`The option has a box during parsing: ${optionWidthDuringParsing > 0}`);
+        println(`Width is unchanged after parsing: ${widthDuringParsing === widthAfterParsing}`);
+
+        const option = new Option("A considerably longer option");
+        listbox.add(option);
+        const widthAfterInsertion = getComputedStyle(listbox).width;
+        println(`Adding an option immediately widens the list box: ${parseFloat(widthAfterInsertion) > parseFloat(widthAfterParsing)}`);
+
+        option.remove();
+        println(`Removing the option immediately restores the width: ${getComputedStyle(listbox).width === widthAfterParsing}`);
+    });
+</script>

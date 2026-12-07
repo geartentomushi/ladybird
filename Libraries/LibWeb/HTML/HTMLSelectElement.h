@@ -87,6 +87,9 @@ private:
 
     virtual void computed_properties_changed() override;
 
+    virtual bool needs_preparation_for_style_computation() const override { return m_list_box_needs_update; }
+    virtual void prepare_for_style_computation() override;
+
     virtual void children_changed(ChildrenChangedMetadata const&) override;
 
     void show_the_picker_if_applicable();
@@ -123,7 +126,7 @@ private:
     Vector<GC::Ref<HTMLOptionElement>> m_list_box_options;
     Optional<size_t> m_list_box_anchor_index;
     Optional<size_t> m_list_box_focus_index;
-    bool m_list_box_update_queued { false };
+    bool m_list_box_needs_update { false };
 };
 
 // https://html.spec.whatwg.org/multipage/form-elements.html#dom-select-item

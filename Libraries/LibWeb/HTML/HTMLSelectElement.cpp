@@ -13,6 +13,7 @@
 #include <LibWeb/CSS/Invalidation/ElementStateInvalidator.h>
 #include <LibWeb/CSS/Invalidation/FormControlInvalidator.h>
 #include <LibWeb/CSS/PropertyID.h>
+#include <LibWeb/CSS/StyleComputer.h>
 #include <LibWeb/CSS/StyleValues/DisplayStyleValue.h>
 #include <LibWeb/DOM/Document.h>
 #include <LibWeb/DOM/ElementFactory.h>
@@ -684,21 +685,25 @@ void HTMLSelectElement::create_list_box_shadow_tree(DOM::ShadowRoot& shadow_root
 
 void HTMLSelectElement::list_box_options_did_change()
 {
-    // NB: The rows are built again once for any number of changes made to the options before the next task, so that
-    //     inserting the options of a long list one by one does not build its rows over and over.
-    if (!m_list_box_element || m_list_box_update_queued)
+    if (!m_list_box_element || m_list_box_needs_update)
         return;
-    m_list_box_update_queued = true;
-    queue_an_element_task(HTML::Task::Source::DOMManipulation, GC::create_function(GC::Heap::the(), GC::captures(*this), [](auto& self) {
-        self.m_list_box_update_queued = false;
-        if (self.m_list_box_element)
-            self.update_list_box();
-    }));
+    m_list_box_needs_update = true;
+    if (!is_connected() || style_node_id() == 0)
+        return;
+    document().style_computer().style_engine().note_element_awaiting_preparation_for_style_computation(*this);
+    set_needs_layout_tree_update(true, DOM::SetNeedsLayoutTreeUpdateReason::HTMLSelectElementListBoxUpdate);
+}
+
+void HTMLSelectElement::prepare_for_style_computation()
+{
+    if (exchange(m_list_box_needs_update, false) && m_list_box_element)
+        update_list_box();
 }
 
 void HTMLSelectElement::update_list_box()
 {
     VERIFY(m_list_box_element);
+    m_list_box_needs_update = false;
 
     auto rows = max(display_size(), 1u);
     m_list_box_element->set_attribute_value(HTML::AttributeNames::style, Utf16String::formatted("block-size: {}em; overflow-x: hidden; overflow-y: auto;", rows * list_box_row_height_in_em));
@@ -757,8 +762,7 @@ void HTMLSelectElement::handle_list_box_mousedown(UIEvents::MouseEvent& event)
         node = node->parent();
     if (!node || node == this || !m_list_box_element)
         return;
-    if (m_list_box_update_queued)
-        update_list_box();
+    prepare_for_style_computation();
 
     auto index = m_list_box_options.find_first_index_if([&](auto const& option) { return option.ptr() == node; });
     if (!index.has_value() || option_is_disabled(*m_list_box_options[*index]))
@@ -823,6 +827,7 @@ void HTMLSelectElement::choose_list_box_row(size_t index, bool extend)
 
 bool HTMLSelectElement::handle_list_box_key(UIEvents::KeyCode key, u32 modifiers)
 {
+    prepare_for_style_computation();
     if (m_list_box_options.is_empty() || !is_mutable())
         return false;
     if (modifiers != UIEvents::Mod_None && modifiers != UIEvents::Mod_Shift)
