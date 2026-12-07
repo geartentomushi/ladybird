@@ -9,6 +9,9 @@
     .updated::first-line { color: purple; }
     .explicit { color: black; }
     .contents { display: contents; }
+    table { border-spacing: 0; }
+    caption { text-align: start; }
+    td { padding: 0; }
 </style>
 <div class="static"><span>AA<span class="explicit">AA</span></span><br>BBBB</div>
 <div class="static">AAAA BBBB</div>
@@ -16,6 +19,7 @@
 <div class="static"><div></div><div>AAAA<br>BBBB</div></div>
 <div class="static"><div class="updated">AAAA<br>BBBB</div></div>
 <div class="static">AA<span class="contents explicit"><span>AA</span></span><br>BBBB</div>
+<table><caption class="static">AAAA<br>BBBB</caption><tr><td class="static">AAAA<br>BBBB</td></tr></table>
 <div id="dynamic">AAAA<br>BBBB</div>
 <script>
     requestAnimationFrame(() => requestAnimationFrame(() => {

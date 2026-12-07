@@ -396,7 +396,10 @@ impl LayoutNodeArena {
                         break None;
                     };
                     let display = style.display();
-                    if !(display.is_flow_root_inside() || display.is_flow_inside() && !display.is_inline_outside())
+                    if !(display.is_flow_root_inside()
+                        || display.is_flow_inside() && !display.is_inline_outside()
+                        || display.is_table_cell()
+                        || display.is_table_caption())
                         || !rows.paintable_row_is_populated(current)
                     {
                         break None;
