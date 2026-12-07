@@ -20,7 +20,23 @@ pub enum NestedRecordsRole {
 pub fn holds_nested_records(command_type: DisplayListCommandType, payload: &[u8]) -> bool {
     let mut holds_nested_records = false;
     for_each_nested_record_span(command_type, payload, |_, _| holds_nested_records = true);
-    holds_nested_records
+    holds_nested_records || referenced_pattern_tile(command_type, payload).is_some()
+}
+
+pub fn referenced_pattern_tile(command_type: DisplayListCommandType, payload: &[u8]) -> Option<u64> {
+    let (kind, style) = match command_type {
+        DisplayListCommandType::FillPath => {
+            let command = read_command::<FillPath>(payload);
+            (command.paint_kind, command.paint_style)
+        }
+        DisplayListCommandType::StrokePath => {
+            let command = read_command::<StrokePath>(payload);
+            (command.paint_kind, command.paint_style)
+        }
+        _ => return None,
+    };
+    (kind == PathPaintKind::PaintStyle && style.paint_style_type == DisplayListPaintStyleType::Pattern)
+        .then_some(style.pattern_tile_id)
 }
 
 pub fn for_each_nested_record_span(
@@ -28,12 +44,6 @@ pub fn for_each_nested_record_span(
     payload: &[u8],
     mut visit: impl FnMut(NestedRecordsRole, DisplayListDataSpan),
 ) {
-    let mut visit_pattern_tile = |paint_kind: PathPaintKind, paint_style: DisplayListPaintStyle| {
-        if paint_kind == PathPaintKind::PaintStyle && paint_style.paint_style_type == DisplayListPaintStyleType::Pattern
-        {
-            visit(NestedRecordsRole::PatternTile, paint_style.pattern_tile);
-        }
-    };
     match command_type {
         DisplayListCommandType::DrawIsolatedGroup => {
             let command = read_command::<DrawIsolatedGroup>(payload);
@@ -60,13 +70,11 @@ pub fn for_each_nested_record_span(
                 read_command::<PaintVectorImage>(payload).records,
             );
         }
-        DisplayListCommandType::FillPath => {
-            let command = read_command::<FillPath>(payload);
-            visit_pattern_tile(command.paint_kind, command.paint_style);
-        }
-        DisplayListCommandType::StrokePath => {
-            let command = read_command::<StrokePath>(payload);
-            visit_pattern_tile(command.paint_kind, command.paint_style);
+        DisplayListCommandType::DeclarePatternTile => {
+            visit(
+                NestedRecordsRole::PatternTile,
+                read_command::<DeclarePatternTile>(payload).records,
+            );
         }
         _ => {}
     }

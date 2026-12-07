@@ -12,10 +12,10 @@ use crate::painting::display_list::builder::{
 };
 use crate::painting::display_list::chunks::{Chunk, DisplayListChunk};
 use crate::painting::display_list::commands::{
-    DeclareMaskContent, DisplayListCommandHeader, DisplayListCommandRun, DisplayListCommandType, DisplayListDataSpan,
-    DisplayListGradientColorStops, DisplayListGradientPaintStyle, DisplayListInlineClip, DisplayListPaintStyle,
-    DrawIsolatedGroup, DrawRepeatedTile, EffectNodeIndex, FillPath, FillRect, FillRectWithRoundedCorners,
-    INLINE_CLIP_ENTRY_SIZE, ImageFrameResourceId, PaintVectorImage, StrokePath,
+    DeclareMaskContent, DeclarePatternTile, DisplayListCommandHeader, DisplayListCommandRun, DisplayListCommandType,
+    DisplayListDataSpan, DisplayListGradientColorStops, DisplayListGradientPaintStyle, DisplayListInlineClip,
+    DisplayListPaintStyle, DrawIsolatedGroup, DrawRepeatedTile, EffectNodeIndex, FillPath, FillRect,
+    FillRectWithRoundedCorners, INLINE_CLIP_ENTRY_SIZE, ImageFrameResourceId, PaintVectorImage, StrokePath,
 };
 use crate::painting::display_list::ffi_bytes::FfiBytes;
 use crate::painting::display_list::ids::allocate_display_list_id;
@@ -175,14 +175,13 @@ fn offset_after_growth(offset: u32, growths: &[PayloadGrowth]) -> u32 {
 
 // The offsets, in the payload of a command that can hold nested records, of every span its command struct holds.
 fn span_field_offsets_of(command_type: DisplayListCommandType) -> SmallVec<[usize; 6]> {
-    fn paint_style_span_field_offsets(paint_style: usize) -> [usize; 3] {
+    fn paint_style_span_field_offsets(paint_style: usize) -> [usize; 2] {
         let color_stops = paint_style
             + offset_of!(DisplayListPaintStyle, gradient)
             + offset_of!(DisplayListGradientPaintStyle, color_stops);
         [
             color_stops + offset_of!(DisplayListGradientColorStops, colors),
             color_stops + offset_of!(DisplayListGradientColorStops, positions),
-            paint_style + offset_of!(DisplayListPaintStyle, pattern_tile),
         ]
     }
     let mut offsets = SmallVec::new();
@@ -194,6 +193,7 @@ fn span_field_offsets_of(command_type: DisplayListCommandType) -> SmallVec<[usiz
         ]),
         DisplayListCommandType::DrawRepeatedTile => offsets.push(offset_of!(DrawRepeatedTile, tile)),
         DisplayListCommandType::DeclareMaskContent => offsets.push(offset_of!(DeclareMaskContent, content)),
+        DisplayListCommandType::DeclarePatternTile => offsets.push(offset_of!(DeclarePatternTile, records)),
         DisplayListCommandType::PaintVectorImage => offsets.push(offset_of!(PaintVectorImage, records)),
         DisplayListCommandType::FillPath => {
             offsets.push(offset_of!(FillPath, path_data));

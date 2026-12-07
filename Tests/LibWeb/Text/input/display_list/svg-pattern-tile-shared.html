@@ -1,0 +1,24 @@
+<!doctype html>
+<script src="../include.js"></script>
+<svg width="200" height="80">
+    <defs>
+        <pattern id="tile" width="10" height="10" patternUnits="userSpaceOnUse">
+            <rect width="5" height="5" fill="green"/>
+        </pattern>
+    </defs>
+    <rect id="first" width="40" height="40" fill="url(#tile)"/>
+    <rect x="50" width="40" height="40" fill="none" stroke="url(#tile)" stroke-width="4"/>
+    <rect x="100" width="40" height="40" fill="url(#tile)"/>
+</svg>
+<script>
+    test(() => {
+        function dumpCounts() {
+            const tape = internals.dumpDisplayList({ chunks: true });
+            println(`Tiles: ${[...tape.matchAll(/PatternTile:/g)].length}`);
+            println(`Pattern draws: ${[...tape.matchAll(/paint_style_type=Pattern/g)].length}`);
+        }
+        dumpCounts();
+        document.getElementById("first").remove();
+        dumpCounts();
+    });
+</script>

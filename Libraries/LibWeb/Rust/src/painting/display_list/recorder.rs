@@ -153,7 +153,7 @@ pub enum PaintStyle {
         end_radius: f32,
     },
     Pattern {
-        tile_records: std::sync::Arc<Vec<u8>>,
+        tile_id: u64,
         tile_rect: FloatRect,
         content_scale: FloatSize,
         pattern_transform: OptionalAffineTransform,
@@ -205,13 +205,13 @@ impl PaintStyle {
                 style.radial_gradient_end_radius = *end_radius;
             }
             PaintStyle::Pattern {
-                tile_records,
+                tile_id,
                 tile_rect,
                 content_scale,
                 pattern_transform,
             } => {
                 style.paint_style_type = DisplayListPaintStyleType::Pattern;
-                style.pattern_tile = payload.append_data(tile_records, super::builder::COMMAND_ALIGNMENT);
+                style.pattern_tile_id = *tile_id;
                 style.pattern_tile_rect = *tile_rect;
                 style.pattern_content_scale = *content_scale;
                 style.pattern_transform = *pattern_transform;

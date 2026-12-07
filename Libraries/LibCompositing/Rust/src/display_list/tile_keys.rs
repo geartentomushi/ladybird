@@ -52,8 +52,8 @@ mod coverage;
 pub(crate) use chunk_placement::ChunkRecord;
 pub use chunk_placement::{ChunkPlacedInRasterSpace, PlacedRecordRangeIndex, RecordIndexInChunk, RecordTable};
 use chunk_placement::{
-    FRAME_STATE_LIVE_CONTENT, FRAME_STATE_SAMPLED_BACKGROUND_COLOR, FRAME_STATE_SPACES_OF_INLINE_CLIPS,
-    PlacedRecordRange, background_color_animation_effect_of,
+    FRAME_STATE_LIVE_CONTENT, FRAME_STATE_PATTERN_TILE, FRAME_STATE_SAMPLED_BACKGROUND_COLOR,
+    FRAME_STATE_SPACES_OF_INLINE_CLIPS, PlacedRecordRange, background_color_animation_effect_of,
 };
 pub use coverage::TileCoverage;
 
@@ -202,6 +202,7 @@ pub struct TileKeyingOfList<'a> {
     replays_every_record_into_every_tile: bool,
     tree_sorts_planes_by_depth: bool,
     frame_state_hash: ContentHash,
+    pattern_state: ContentHash,
     innermost_composited_effect_by_effect_index: Vec<EffectNodeIndex>,
     /// Per effect, the nearest effect at or around it that the compositor composites or that is not a plain group,
     /// once the coverage of a tile asks.
@@ -229,6 +230,10 @@ impl<'a> TileKeyingOfList<'a> {
         }
         let innermost_composited_effect_by_effect_index =
             nearest_effects_at_or_above_where(tree, |effect, _| is_composited_by_effect_index[effect.0 as usize]);
+        let pattern_state = frame_state_hash_of_pattern_tiles(display_list, tree, &frame_state);
+        let mut frame_state_hash = ContentHasher::new();
+        frame_state_hash.write_content_hash(frame_state_hash_of(display_list, stack, &frame_state));
+        frame_state_hash.write_content_hash(pattern_state);
         Self {
             display_list,
             effect_clips: display_list.effect_clip_plan(tree),
@@ -239,7 +244,8 @@ impl<'a> TileKeyingOfList<'a> {
             filters_inside_composited_effects: OnceCell::new(),
             replays_every_record_into_every_tile: stack.one_layer_list_cannot_tell_which_records_show_in_tile(),
             tree_sorts_planes_by_depth: layering_obstacles.sorts_planes_by_depth,
-            frame_state_hash: frame_state_hash_of(display_list, stack, &frame_state),
+            frame_state_hash: frame_state_hash.finish(),
+            pattern_state,
             innermost_composited_effect_by_effect_index,
             nearest_composited_or_not_plain_effect_by_effect_index: OnceCell::new(),
             nearest_composited_or_alpha_lowering_effect_by_effect_index: OnceCell::new(),
@@ -359,6 +365,32 @@ fn write_scrollbar_shown_by_frame(hasher: &mut ContentHasher, scrollbar: &Scroll
     hasher.write_float_rect(scrollbar.thumb_rect);
     hasher.write_f32(scrollbar.expansion);
     hasher.write_f32(scrollbar.opacity);
+}
+
+fn frame_state_hash_of_pattern_tiles(
+    list: &DisplayListStorage,
+    tree: &VisualContextTree,
+    frame_state: &FrameStateReadByReplay<'_>,
+) -> ContentHash {
+    let mut hasher = ContentHasher::new();
+    let mut ids: Vec<_> = list.pattern_tile_ids().collect();
+    ids.sort_unstable();
+    for id in ids {
+        let records = list.records_of_pattern_tile(id).expect("a tile id names a declaration");
+        hasher.write_u64(id);
+        for_each_command_including_nested(records, &mut |kind, _, payload| {
+            if let Some(content) = live_content_of(kind, payload) {
+                write_live_content_shown_by_frame(&mut hasher, frame_state, content, payload);
+            }
+            let effect = background_color_animation_effect_of(kind, payload);
+            if !effect.is_none() {
+                let sampled = tree.sampled_background_color(effect);
+                hasher.write_u32(sampled.map_or(u32::MAX, |color| color.0));
+                hasher.write_bool(sampled.is_some());
+            }
+        });
+    }
+    hasher.finish()
 }
 
 // The hash of what the frame shows of the live content that the records of bands draw, which the tiles of a band that
@@ -1549,6 +1581,9 @@ impl<'a> TileKeyingOfRasterSpace<'a> {
                     None => hasher.write_u64(u64::MAX),
                 }
             }
+        }
+        if record.frame_state_read_flags & FRAME_STATE_PATTERN_TILE != 0 {
+            hasher.write_content_hash(list.pattern_state);
         }
         if record.frame_state_read_flags & (FRAME_STATE_LIVE_CONTENT | FRAME_STATE_SAMPLED_BACKGROUND_COLOR) == 0 {
             return;

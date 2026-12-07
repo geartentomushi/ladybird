@@ -102,8 +102,7 @@ impl<T: Copy> StampedRows<T> {
 pub(crate) struct RecordingScratch {
     base_paint_facts: StampedRows<BasePaintFacts>,
     hit_test_facts: StampedRows<HitTestFacts>,
-    /// The records of each pattern tile, and whether they draw a placeholder for an SVG image.
-    pub(super) pattern_tile_records: HashMap<PatternTileKey, (Arc<Vec<u8>>, bool)>,
+    pub(super) pattern_tile_records: HashMap<PatternTileKey, (u64, Arc<super::order_tree::RecordedChunk>)>,
     pub(super) selection_style_cache: HashMap<u32, Arc<SelectionStyleAnswer>>,
     pub(super) search_text_style_cache: HashMap<u32, Option<Arc<SelectionStyleAnswer>>>,
     pub(super) search_text_current_style_cache: HashMap<u32, Option<Arc<SelectionStyleAnswer>>>,

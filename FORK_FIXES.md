@@ -226,6 +226,11 @@ Status tags:
 - **Why it existed**: The paint parser rejected both keywords, and marker recording carried no context paint.
 - **Fix**: Resolve the keywords per marker placement or `<use>` instance. Markers use the referencing shape's resolved colors, while `<use>` instances resolve `currentColor` in the instance tree. Gradients and patterns use the context element's coordinate system.
 
+### Share SVG pattern tiles in the display list *(Active)*
+- **Issue**: A page drawing many shapes with one SVG pattern could use far more memory than the pattern itself needed.
+- **Why it existed**: Display-list fill and stroke commands each copied the entire recorded pattern tile, even when they all drew the same tile.
+- **Fix**: Store each shared tile once in the display list and keep it available to reused chunks and embedded SVG images. Fill and stroke commands reference it by ID.
+
 ### [PR #221](https://github.com/geartentomushi/ladybird/pull/221) — Report SVG text character rotation *(Active)*
 - **Issue**: Scripts could not call `getRotationOfChar()` on SVG text.
 - **Why it existed**: SVG text layout did not publish rotation with the character cells used by the DOM text APIs.

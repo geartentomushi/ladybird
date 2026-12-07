@@ -16,7 +16,8 @@ use crate::display_list::commands::{
     FillRoundedRectRing,
 };
 use crate::display_list::nested_records::{
-    NestedRecordsRole, for_each_command_including_nested, for_each_nested_record_span, span_bytes,
+    NestedRecordsRole, for_each_command_including_nested, for_each_nested_record_span, referenced_pattern_tile,
+    span_bytes,
 };
 use crate::display_list::reach::Reach;
 use crate::display_list::storage::{ChunkIndexInList, ListChunk, RunIndexInChunk};
@@ -31,6 +32,7 @@ use std::sync::Arc;
 pub(super) const FRAME_STATE_LIVE_CONTENT: u8 = 1 << 0;
 pub(super) const FRAME_STATE_SPACES_OF_INLINE_CLIPS: u8 = 1 << 1;
 pub(super) const FRAME_STATE_SAMPLED_BACKGROUND_COLOR: u8 = 1 << 2;
+pub(super) const FRAME_STATE_PATTERN_TILE: u8 = 1 << 3;
 
 /// A top-level record of a chunk, with what placing it and hashing tile content read of it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -48,7 +50,7 @@ pub(crate) struct ChunkRecord {
 
 impl ChunkRecord {
     pub(super) fn reads_frame_state_hashed_for_the_list(&self) -> bool {
-        self.frame_state_read_flags & FRAME_STATE_LIVE_CONTENT != 0
+        self.frame_state_read_flags & (FRAME_STATE_LIVE_CONTENT | FRAME_STATE_PATTERN_TILE) != 0
     }
 }
 
@@ -74,6 +76,9 @@ fn frame_state_read_flags_of_record(
         flags |= FRAME_STATE_SPACES_OF_INLINE_CLIPS;
     }
     for_each_command_including_nested(record_bytes, &mut |command_type, _, payload| {
+        if referenced_pattern_tile(command_type, payload).is_some() {
+            flags |= FRAME_STATE_PATTERN_TILE;
+        }
         if live_content_of(command_type, payload).is_some() {
             flags |= FRAME_STATE_LIVE_CONTENT;
         }

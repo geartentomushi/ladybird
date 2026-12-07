@@ -17,6 +17,7 @@ pub enum ResourceKind {
     ImageFrame,
     VideoSink,
     VectorImage,
+    PatternTile,
     Canvas,
     CompositorContext,
 }

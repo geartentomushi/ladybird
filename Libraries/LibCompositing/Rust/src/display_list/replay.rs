@@ -190,8 +190,22 @@ impl ReplayFrame<'_> {
 pub struct RecordsContext<'c, 't> {
     /// The tree the records were recorded against.
     pub tree: &'t VisualContextTree,
+    display_list: Option<&'t DisplayListStorage>,
+    pattern_depth: u8,
     pub frame: &'c ReplayFrame<'c>,
     pub to_root_matrix_of_inline_clip_space: &'c dyn Fn(SpatialNodeIndex) -> Option<FloatMatrix4x4>,
+}
+
+impl<'c, 't> RecordsContext<'c, 't> {
+    pub fn for_overlay(tree: &'t VisualContextTree, frame: &'c ReplayFrame<'c>) -> Self {
+        Self {
+            tree,
+            display_list: None,
+            pattern_depth: 0,
+            frame,
+            to_root_matrix_of_inline_clip_space: &|_| None,
+        }
+    }
 }
 
 /// How far the inline clips of a command that apply in spaces of their own let it draw.
@@ -354,13 +368,21 @@ fn raster_scale_of_repeated_tile(
 fn rasterize_tile_if_pattern<'t, Painter: ReplayPainter + ?Sized>(
     paint_kind: PathPaintKind,
     paint_style: &crate::display_list::commands::DisplayListPaintStyle,
-    payload: &'t [u8],
     context: &RecordsContext<'_, 't>,
     painter: &mut Painter,
-) {
+) -> bool {
     if paint_kind != PathPaintKind::PaintStyle || paint_style.paint_style_type != DisplayListPaintStyleType::Pattern {
-        return;
+        return true;
     }
+    if context.pattern_depth >= 32 {
+        return false;
+    }
+    let Some(records) = context
+        .display_list
+        .and_then(|list| list.records_of_pattern_tile(paint_style.pattern_tile_id))
+    else {
+        return false;
+    };
     let tile_rect = paint_style.pattern_tile_rect;
     let content_scale = paint_style.pattern_content_scale;
     let tile_size = IntSize {
@@ -368,7 +390,7 @@ fn rasterize_tile_if_pattern<'t, Painter: ReplayPainter + ?Sized>(
         height: (tile_rect.height * content_scale.height).ceil() as i32,
     };
     if tile_size.is_empty() {
-        return;
+        return false;
     }
     // NB: The paint style maps the pattern's raster by its tile size.
     let tile = TileRaster {
@@ -380,9 +402,11 @@ fn rasterize_tile_if_pattern<'t, Painter: ReplayPainter + ?Sized>(
     if painter.begin_tile_raster(&tile) {
         let tile_frame = context.frame.without_scroll_offsets();
         replay_records(
-            span_bytes(payload, paint_style.pattern_tile),
+            records,
             &RecordsContext {
                 tree: context.tree,
+                display_list: context.display_list,
+                pattern_depth: context.pattern_depth + 1,
                 frame: &tile_frame,
                 to_root_matrix_of_inline_clip_space: &|_| None,
             },
@@ -390,6 +414,7 @@ fn rasterize_tile_if_pattern<'t, Painter: ReplayPainter + ?Sized>(
         );
         painter.end_tile_raster();
     }
+    true
 }
 
 fn play_record_resolving_frame_state<'t, Painter: ReplayPainter + ?Sized>(
@@ -527,6 +552,8 @@ fn play_record_resolving_frame_state<'t, Painter: ReplayPainter + ?Sized>(
             });
             let nested_records_context = RecordsContext {
                 tree: context.tree,
+                display_list: context.display_list,
+                pattern_depth: context.pattern_depth,
                 frame: context.frame,
                 to_root_matrix_of_inline_clip_space: &|_| None,
             };
@@ -562,6 +589,8 @@ fn play_record_resolving_frame_state<'t, Painter: ReplayPainter + ?Sized>(
                     tile_records,
                     &RecordsContext {
                         tree: context.tree,
+                        display_list: context.display_list,
+                        pattern_depth: context.pattern_depth,
                         frame: &tile_frame,
                         to_root_matrix_of_inline_clip_space: &|_| None,
                     },
@@ -573,13 +602,15 @@ fn play_record_resolving_frame_state<'t, Painter: ReplayPainter + ?Sized>(
         }
         DisplayListCommandType::FillPath => {
             let command = read_command::<FillPath>(payload);
-            rasterize_tile_if_pattern(command.paint_kind, &command.paint_style, payload, context, painter);
-            painter.play_command(header.command_type, payload, payload);
+            if rasterize_tile_if_pattern(command.paint_kind, &command.paint_style, context, painter) {
+                painter.play_command(header.command_type, payload, payload);
+            }
         }
         DisplayListCommandType::StrokePath => {
             let command = read_command::<StrokePath>(payload);
-            rasterize_tile_if_pattern(command.paint_kind, &command.paint_style, payload, context, painter);
-            painter.play_command(header.command_type, payload, payload);
+            if rasterize_tile_if_pattern(command.paint_kind, &command.paint_style, context, painter) {
+                painter.play_command(header.command_type, payload, payload);
+            }
         }
         DisplayListCommandType::PaintVectorImage => {
             let command = read_command::<PaintVectorImage>(payload);
@@ -602,6 +633,8 @@ fn play_record_resolving_frame_state<'t, Painter: ReplayPainter + ?Sized>(
                 span_bytes(payload, command.records),
                 &RecordsContext {
                     tree: context.tree,
+                    display_list: context.display_list,
+                    pattern_depth: context.pattern_depth,
                     frame: &vector_image_frame,
                     to_root_matrix_of_inline_clip_space: &|_| None,
                 },
@@ -626,7 +659,10 @@ pub fn replay_records<'t, Painter: ReplayPainter + ?Sized>(
     for_each_command(records, |header, _, payload| {
         // NB: A mask composites the content it declares where the mask is, whatever the declaration is recorded under.
         if header.command_type.is_compositor_metadata()
-            || header.command_type == DisplayListCommandType::DeclareMaskContent
+            || matches!(
+                header.command_type,
+                DisplayListCommandType::DeclareMaskContent | DisplayListCommandType::DeclarePatternTile
+            )
         {
             return;
         }
@@ -1312,6 +1348,8 @@ impl<Painter: ReplayPainter + ?Sized> ReplayDriver<'_, Painter> {
                             if let Some(content) = self.display_list.records_of_mask_content(effect) {
                                 let records_context = RecordsContext {
                                     tree,
+                                    display_list: Some(self.display_list),
+                                    pattern_depth: 0,
                                     frame: self.frame,
                                     to_root_matrix_of_inline_clip_space: &|_| None,
                                 };
@@ -1491,6 +1529,8 @@ impl<Painter: ReplayPainter + ?Sized> ReplayDriver<'_, Painter> {
         let to_root_matrix_of_inline_clip_space = |space: SpatialNodeIndex| world.draw_matrix_if_known(space);
         let records_context = RecordsContext {
             tree: self.tree,
+            display_list: Some(display_list),
+            pattern_depth: 0,
             frame: self.frame,
             to_root_matrix_of_inline_clip_space: &to_root_matrix_of_inline_clip_space,
         };
@@ -2226,6 +2266,8 @@ mod tests {
             records,
             &RecordsContext {
                 tree: &tree,
+                display_list: None,
+                pattern_depth: 0,
                 frame: &frame,
                 to_root_matrix_of_inline_clip_space,
             },

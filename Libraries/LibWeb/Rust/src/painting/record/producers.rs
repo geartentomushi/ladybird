@@ -313,10 +313,11 @@ impl<O: Observer> AssemblyHost for PaintRecorder<'_, O> {
         let chunk = self.recorder.take_chunk();
         let record_notes = self.recorder.take_record_notes();
         let draws_vector_image_placeholders = std::mem::take(&mut self.run_draws_vector_image_placeholders);
+        let pattern_tiles = std::mem::take(&mut self.run_pattern_tiles);
         if chunk.records.is_empty() {
             return None;
         }
-        let chunk = RecordedChunk::new(chunk, draws_vector_image_placeholders);
+        let chunk = RecordedChunk::with_pattern_tiles(chunk, draws_vector_image_placeholders, pattern_tiles);
         if let Some(record_notes) = record_notes {
             self.record_notes_of_chunks.push((Arc::clone(&chunk), record_notes));
         }

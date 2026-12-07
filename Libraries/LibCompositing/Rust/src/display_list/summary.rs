@@ -195,6 +195,7 @@ fn note_referenced_ids(command_type: DisplayListCommandType, payload: &[u8], ids
         | T::BackdropFilterRegion
         | T::DrawRect
         | T::DeclareMaskContent
+        | T::DeclarePatternTile
         | T::CompositorWheelHitTestTarget
         | T::CompositorWheelHitTestTargetWithCornerRadii
         | T::CompositorMainThreadWheelEventRegion
@@ -416,6 +417,7 @@ pub(crate) fn command_blend(
         | T::DrawRect
         | T::PaintVectorImage
         | T::DeclareMaskContent
+        | T::DeclarePatternTile
         | T::CompositorWheelHitTestTarget
         | T::CompositorWheelHitTestTargetWithCornerRadii
         | T::CompositorMainThreadWheelEventRegion

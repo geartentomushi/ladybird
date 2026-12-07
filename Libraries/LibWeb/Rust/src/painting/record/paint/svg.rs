@@ -525,7 +525,7 @@ fn pattern_paint_style<O: Observer>(
         (tile_rect.height * content_scale.height).ceil(),
     );
     Some(PaintStyle::Pattern {
-        tile_records: recorder.pattern_tile_records(pattern_box, tile_content_transform, tile_surface_rect),
+        tile_id: recorder.pattern_tile_id(pattern_box, tile_content_transform, tile_surface_rect),
         tile_rect,
         content_scale,
         pattern_transform,

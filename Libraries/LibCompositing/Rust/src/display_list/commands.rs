@@ -46,6 +46,7 @@ pub enum DisplayListCommandType {
     PaintVectorImage,
     DrawIsolatedGroup,
     DeclareMaskContent,
+    DeclarePatternTile,
     CompositorWheelHitTestTarget,
     CompositorWheelHitTestTargetWithCornerRadii,
     CompositorMainThreadWheelEventRegion,
@@ -424,7 +425,7 @@ pub struct DisplayListPaintStyle {
     pub radial_gradient_start_radius: f32,
     pub radial_gradient_end_center: FloatPoint,
     pub radial_gradient_end_radius: f32,
-    pub pattern_tile: DisplayListDataSpan,
+    pub pattern_tile_id: u64,
     pub pattern_tile_rect: FloatRect,
     pub pattern_content_scale: FloatSize,
     pub pattern_transform: OptionalAffineTransform,
@@ -438,7 +439,7 @@ display_list_record_fields!(DisplayListPaintStyle {
     radial_gradient_start_radius,
     radial_gradient_end_center,
     radial_gradient_end_radius,
-    pattern_tile,
+    pattern_tile_id,
     pattern_tile_rect,
     pattern_content_scale = FloatSize {
         width: 1.0,
@@ -458,7 +459,7 @@ impl Default for DisplayListPaintStyle {
             radial_gradient_start_radius: 0.0,
             radial_gradient_end_center: FloatPoint::default(),
             radial_gradient_end_radius: 0.0,
-            pattern_tile: DisplayListDataSpan::default(),
+            pattern_tile_id: 0,
             pattern_tile_rect: FloatRect::default(),
             pattern_content_scale: FloatSize {
                 width: 1.0,
@@ -529,6 +530,7 @@ pub fn visit_command_struct<V: CommandStructVisitor>(command_type: DisplayListCo
         T::PaintVectorImage => visitor.visit::<PaintVectorImage>(),
         T::DrawIsolatedGroup => visitor.visit::<DrawIsolatedGroup>(),
         T::DeclareMaskContent => visitor.visit::<DeclareMaskContent>(),
+        T::DeclarePatternTile => visitor.visit::<DeclarePatternTile>(),
         T::CompositorWheelHitTestTarget => visitor.visit::<CompositorWheelHitTestTarget>(),
         T::CompositorWheelHitTestTargetWithCornerRadii => {
             visitor.visit::<CompositorWheelHitTestTargetWithCornerRadii>()
@@ -1420,6 +1422,21 @@ impl DisplayListCommand for DeclareMaskContent {
     const COMMAND_TYPE: DisplayListCommandType = DisplayListCommandType::DeclareMaskContent;
     fn bounding_rect(&self) -> Option<IntRect> {
         Some(self.rect)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[repr(C)]
+pub struct DeclarePatternTile {
+    pub tile_id: u64,
+    pub records: DisplayListDataSpan,
+}
+display_list_record_fields!(DeclarePatternTile { tile_id, records });
+
+impl DisplayListCommand for DeclarePatternTile {
+    const COMMAND_TYPE: DisplayListCommandType = DisplayListCommandType::DeclarePatternTile;
+    fn bounding_rect(&self) -> Option<IntRect> {
+        Some(IntRect::default())
     }
 }
 
