@@ -516,15 +516,15 @@ Status tags:
 - **Why it existed**: The root-line trimming from [upstream Ladybird PR #16986](https://github.com/LadybirdBrowser/ladybird/pull/16986) covered only horizontal writing.
 - **Fix**: Apply the CSS Inline 3 trimming rules in the block's writing mode. In `vertical-lr`, trim the first line at its line-under edge and the last line at its line-over edge.
 
-### [PR #184](https://github.com/geartentomushi/ladybird/pull/184) — Trim text across nested horizontal blocks *(Active)*
-- **Issue**: Text inside nested blocks kept extra space at the outer edges, including when a parent mixed text and block children.
-- **Why it existed**: Ladybird only trimmed lines belonging directly to the box that requested trimming.
-- **Fix**: Port the nested edge checks from [upstream Ladybird PR #16986](https://github.com/LadybirdBrowser/ladybird/pull/16986). Trim the first and last lines through eligible child blocks and anonymous wrappers, stopping at intervening padding, borders, or formatting contexts that do not propagate trimming.
+### [PR #184](https://github.com/geartentomushi/ladybird/pull/184) — Invalidate cached layout when nested text trimming changes *(Active)*
+- **Issue**: A change in inherited trim eligibility can leave nested lines at their old size.
+- **Why it existed**: A block layout memo could match even after the set of sides to trim had changed.
+- **Fix**: Include trim eligibility in the layout cache and in-flow reuse checks. Upstream supplies the underlying horizontal and nested block trim algorithm.
 
-### [PR #166](https://github.com/geartentomushi/ladybird/pull/166) — Trim the first and last lines of horizontal blocks *(Active)*
-- **Issue**: Horizontal blocks kept extra space above the first line and below the last line even when authors requested text box trimming.
-- **Why it existed**: Ladybird understood the CSS properties but did not use them when sizing lines.
-- **Fix**: Port sideshowbarker's line trimming and font metrics from [upstream Ladybird PR #16986](https://github.com/LadybirdBrowser/ladybird/pull/16986). Trim the block's first and last formatted lines to the requested font edges without changing the spacing between lines.
+### [PR #166](https://github.com/geartentomushi/ladybird/pull/166) — Preserve horizontal text trimming around float clearance *(Active)*
+- **Issue**: The presence of a float can change whether a trimmed line contributes clearance.
+- **Why it existed**: The basic upstream horizontal block trim implementation does not cover floats among trimmed lines.
+- **Fix**: Preserve the line-builder handling and float dependencies for trimmed lines with clearance.
 
 ### [PR #148](https://github.com/geartentomushi/ladybird/pull/148) — Scale SVG viewports under CSS zoom *(Active)*
 - **Issue**: SVG shapes stayed too small under CSS zoom, including in two CSS masking tests.
@@ -1098,10 +1098,10 @@ Status tags:
 - **Why it existed**: The style-query evaluator did not receive the container's attributes, and changes to those attributes did not invalidate queries that read them.
 - **Fix**: Supply the queried container's attributes during substitution and re-evaluate dependent styles when its attributes change.
 
-### [PR #75](https://github.com/geartentomushi/ladybird/pull/75) — Scope CSS counter updates inside style containment *(Active)*
-- **Issue**: Counter increments and assignments inside a size query container or an explicit style container could change numbering outside it.
-- **Why it existed**: Counter resolution reused the innermost matching counter without checking whether it was created in the same containment scope.
-- **Fix**: Start a local counter when a scoped update would otherwise change an outer counter; keep outer values visible to read-only counter uses.
+### [PR #75](https://github.com/geartentomushi/ladybird/pull/75) — Refresh CSS counter readers when style containment changes *(Active)*
+- **Issue**: Toggling style containment can leave counter readers stale, including readers outside a nested scope. A `display: contents` element should not create a counter scope.
+- **Why it existed**: Upstream scopes counter increments and assignments, but its invalidation can miss affected readers when the boundary changes.
+- **Fix**: Invalidate counter readers through the enclosing scope when containment changes and exclude `display: contents` from counter scope creation.
 
 ### [PR #68](https://github.com/geartentomushi/ladybird/pull/68) — Compare unitless zero correctly in container style queries *(Active)*
 - **Issue**: A style query could match when it compared a plain zero with a zero angle, time, or other incompatible unit.

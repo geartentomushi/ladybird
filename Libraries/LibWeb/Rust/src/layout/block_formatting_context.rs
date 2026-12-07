@@ -5173,16 +5173,7 @@ impl<'pass> BlockFormattingContext<'pass> {
             clear
         };
         let cleared_sides = FloatSides::cleared_by(clear);
-        let deferred_float_sides = if self.run.fragmentainer.is_some() {
-            self.deferred_float_sides.get()
-        } else {
-            0
-        };
-        let has_float_to_clear = (cleared_sides.left
-            && (self.lowest_left_margin_edge.get().is_some() || deferred_float_sides & 1 != 0))
-            || (cleared_sides.right
-                && (self.lowest_right_margin_edge.get().is_some() || deferred_float_sides & 2 != 0));
-        if !has_float_to_clear {
+        if !cleared_sides.left && !cleared_sides.right {
             return None;
         }
         let without_clearance = match block_level_box {
@@ -7419,7 +7410,7 @@ impl<'pass> BlockFormattingContext<'pass> {
         block_container: Node,
     ) -> Option<impl Fn(&in_flow_block_cache::FlowMemo) -> bool> {
         let key = self.in_flow_block_key_of(block_container, self.margin_state().ignores_quirky_margins())?;
-        let validity = fc_run_cache::run_root_validity(&self.run.pass, child);
+        let validity = fc_run_cache::layout_run_root_validity(&self.run.pass, child);
         Some(move |memo: &in_flow_block_cache::FlowMemo| memo.stands_for(validity, &key))
     }
 
@@ -7837,7 +7828,7 @@ impl<'pass> BlockFormattingContext<'pass> {
         }
         Some(MemoToKeep {
             key: self.in_flow_block_key_of(block_container, self.margin_state().ignores_quirky_margins())?,
-            validity: fc_run_cache::run_root_validity(&self.run.pass, node),
+            validity: fc_run_cache::layout_run_root_validity(&self.run.pass, node),
             notes_before_child: self.notes_so_far(),
             float_reads_before_child: self.float_reads.take(),
             float_count_before_child: self.floating_box_count(),
@@ -8482,7 +8473,7 @@ impl<'pass> BlockFormattingContext<'pass> {
             {
                 return ChildAheadPlan::ReusesStoredLayout;
             }
-            let validity = fc_run_cache::run_root_validity(pass, child);
+            let validity = fc_run_cache::layout_run_root_validity(pass, child);
             return ChildAheadPlan::Job(ChildJobAhead::InFlow(Box::new(InFlowChildJob {
                 child,
                 run_root: self.run.box_,
