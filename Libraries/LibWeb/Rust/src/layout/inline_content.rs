@@ -335,8 +335,8 @@ impl GlyphRunRecord {
         }
     }
 
-    pub(crate) fn upright_emphasis_geometry(&self, letter_spacing: f32) -> ClusterGeometry {
-        ClusterGeometry::with_upright_advance(self, Some(self.font.facts().pixel_size + letter_spacing))
+    pub(crate) fn upright_emphasis_geometry(&self) -> ClusterGeometry {
+        ClusterGeometry::with_upright_advance(self, Some(self.font.facts().pixel_size))
     }
 }
 

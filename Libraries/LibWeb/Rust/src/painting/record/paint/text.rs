@@ -1767,9 +1767,7 @@ fn emphasis_glyphs<O: Observer>(
     if run.is_upright {
         let geometry = recorder
             .upright_emphasis_geometry
-            .get_or_build(block, span.fragment_index, || {
-                run.upright_emphasis_geometry(style.letter_spacing().to_float())
-            });
+            .get_or_build(block, span.fragment_index, || run.upright_emphasis_geometry());
         place_marks(geometry);
     } else {
         run.with_cluster_geometry(place_marks);

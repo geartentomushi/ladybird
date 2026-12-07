@@ -3,6 +3,8 @@ Sideways marks grow the line: true
 Wide fallback ink increases mark clearance: true
 Primary upright ink clears its emphasis mark: true
 Upright marks align with their base glyphs: true
+positiveSpacing: spacing moves glyph origins but not mark centers: true
+negativeSpacing: spacing moves glyph origins but not mark centers: true
 lrRight: marks on expected side and centered across the marked span: true
 lrLeft: marks on expected side and centered across the marked span: true
 rlRight: marks on expected side and centered across the marked span: true
