@@ -26,3 +26,10 @@
     </clipPath>
 </svg>
 <div style="width: 400px; height: 80px; background: green; clip-path: url(#css-visibility)"></div>
+<svg width="400" height="100" font-size="36">
+    <clipPath id="transformed">
+        <text x="10" y="40" transform="matrix(2 0 0 2 110 0)">A</text>
+        <text x="100" y="40" transform="matrix(2 0 0 2 110 0)">B</text>
+    </clipPath>
+    <rect width="400" height="100" fill="green" clip-path="url(#transformed)" />
+</svg>
