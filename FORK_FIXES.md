@@ -246,6 +246,11 @@ Status tags:
 - **Why it existed**: Its independent block formatting context laid out all inner columns in a single run.
 - **Fix**: Lay out the inner columns that fit in one outer fragmentainer and keep the next inner column's break token in the outer break token.
 
+### Continue positioned descendants in nested columns *(Active; PR pending)*
+- **Issue**: An independently positioned descendant in a nested multicol could keep its positioned ancestor from splitting across the outer columns.
+- **Why it existed**: The ancestor's column continuation could not route a descendant positioned against a different containing block in the nested multicol.
+- **Fix**: Let eligible independent descendants fragment in their own column sequence, carrying pending placement and continuation state to the next outer slice with their containing block. Anchor-dependent chains keep the existing fallback.
+
 ### [PR #209](https://github.com/geartentomushi/ladybird/pull/209) — Size animated nested SVG viewports from XML attributes *(Active)*
 - **Issue**: A nested SVG could grow to the outer SVG's width when CSS animated its width to `inherit`.
 - **Why it existed**: Nested viewports used the same computed CSS sizing properties as outer SVG boxes, so CSS could override the XML dimensions.

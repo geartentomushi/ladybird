@@ -272,6 +272,7 @@ pub(crate) struct MulticolBreak {
     pub(super) incoming: Option<Rc<BlockBreakToken>>,
     pub(super) columns_used_in_row: usize,
     pub(super) flow_root_overflow: Vec<FlowRootOverflow>,
+    pub(super) column_abspos: Vec<super::abspos_engine::ColumnAbsposContinuation>,
 }
 
 #[derive(Clone, Debug)]
