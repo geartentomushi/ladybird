@@ -1776,14 +1776,15 @@ impl<'text> TextChunker<'text> {
 pub(crate) fn text_chunks(
     pass: &LayoutPass<'_>,
     node: Node,
+    parent_style: StyleValues<'_>,
     should_wrap_lines: bool,
     should_respect_linebreaks: bool,
     bidi_levels: Option<&[u8]>,
 ) -> std::sync::Arc<super::rendered_text::CachedTextChunks> {
-    let parent_style = StyleValues::for_node(pass, pass.parent(node));
     let frozen_font_list = parent_style.frozen_font_list();
     let counted_frozen_font_list = &parent_style.font().frozen_font_list;
     let key = super::rendered_text::TextChunkCacheKey {
+        first_line: parent_style.uses_first_line_font(),
         should_wrap_lines,
         should_respect_linebreaks,
         white_space_collapse: parent_style.white_space_collapse(),

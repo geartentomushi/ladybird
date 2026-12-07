@@ -477,6 +477,13 @@ impl RetainedState {
             })
     }
 
+    pub(crate) fn first_line_style(
+        &self,
+        node: StyleNodeID,
+    ) -> Option<crate::css::computed_value_views::ComputedValuesView<'_>> {
+        self.pseudo_published_style_view(node, pseudo_kind::FIRST_LINE)
+    }
+
     pub(crate) fn style_inherits_color(&self, record: u64) -> bool {
         self.style_record_view(record)
             .is_some_and(|view| view.inherits_text_color())

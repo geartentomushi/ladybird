@@ -1,0 +1,17 @@
+<!doctype html>
+<link rel="stylesheet" href="../../../Ref/input/wpt-import/fonts/ahem.css">
+<style>
+    div { font: 20px/1 Ahem; width: 180px; }
+    .large::first-line { font-size: 40px; }
+</style>
+<div id="target">AAAA <span></span>BBBB CCCC</div>
+<script src="../include.js"></script>
+<script>
+    asyncTest(async done => {
+        await document.fonts.load("20px Ahem");
+        const ordinaryHeight = target.offsetHeight;
+        target.classList.add("large");
+        println(`Empty inline keeps ordinary layout: ${target.offsetHeight === ordinaryHeight}`);
+        done();
+    });
+</script>

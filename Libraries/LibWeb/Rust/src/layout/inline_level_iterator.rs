@@ -1266,6 +1266,7 @@ pub(crate) enum AtomicInlineSizing {
 struct InlineContentPreparer<'pass> {
     pass: LayoutPass<'pass>,
     block_container: Node,
+    first_line_style: Option<ComputedValuesView<'pass>>,
     buffers: InlineContentPreparationBuffers,
     current_node: Node,
     next_node: Node,
@@ -1332,7 +1333,7 @@ impl PreparedInlineContent {
     }
 
     pub(super) fn prepare(pass: LayoutPass<'_>, block_container: Node, inline_basis: CssPixels) -> Self {
-        InlineContentPreparer::prepare(pass, block_container, inline_basis)
+        InlineContentPreparer::prepare(pass, block_container, inline_basis, None)
     }
 
     pub(crate) fn resolve_items_for_run(
@@ -1381,10 +1382,16 @@ impl PreparedInlineContent {
 }
 
 impl<'pass> InlineContentPreparer<'pass> {
-    fn prepare(pass: LayoutPass<'pass>, block_container: Node, inline_basis: CssPixels) -> PreparedInlineContent {
+    fn prepare(
+        pass: LayoutPass<'pass>,
+        block_container: Node,
+        inline_basis: CssPixels,
+        first_line_style: Option<ComputedValuesView<'pass>>,
+    ) -> PreparedInlineContent {
         let mut preparer = Self {
             pass,
             block_container,
+            first_line_style,
             buffers: pass.take_inline_content_preparation_buffers(),
             next_node: pass.first_child(block_container),
             current_node: NodeSlotId::INVALID,
@@ -1443,7 +1450,11 @@ impl<'pass> InlineContentPreparer<'pass> {
     }
 
     fn style(&self, node: Node) -> StyleValues<'pass> {
-        StyleValues::for_node(&self.pass, node)
+        let style = StyleValues::for_node(&self.pass, node);
+        match self.first_line_style {
+            Some(font) if node == self.block_container => style.with_font(font),
+            _ => style,
+        }
     }
 
     /// https://drafts.csswg.org/css-text-3/#white-space-phase-1
@@ -1717,6 +1728,7 @@ impl<'pass> InlineContentPreparer<'pass> {
         let chunks = text_chunker::text_chunks(
             &self.pass,
             text_node,
+            style,
             should_wrap_lines,
             should_respect_linebreaks,
             self.bidi.levels_for_node(text_node).as_deref(),
@@ -2979,6 +2991,17 @@ pub(crate) struct InlineLevelIterator {
 }
 
 impl InlineLevelIterator {
+    pub(super) fn for_first_line<'context>(
+        context: &mut inline_formatting_context::InlineFormattingContext<'context>,
+        style: ComputedValuesView<'context>,
+        atomic_sizing: AtomicInlineSizing,
+    ) -> Self {
+        let inline_basis = context.input.containing_block_constraints.inline_basis();
+        let prepared =
+            InlineContentPreparer::prepare(context.pass, context.containing_block, inline_basis, Some(style));
+        std::sync::Arc::new(prepared).resolve_items_for_run(context, atomic_sizing)
+    }
+
     pub(crate) fn new(context: &mut inline_formatting_context::InlineFormattingContext<'_>) -> Self {
         Self::reuse_or_generate(context, AtomicInlineSizing::Layout)
     }
@@ -3126,6 +3149,29 @@ impl InlineLevelIterator {
 
     pub(crate) fn items(&self) -> &[Item] {
         self.items.as_slice()
+    }
+
+    pub(super) fn item_source(&self, item: &Item) -> (ItemType, Node, usize) {
+        if item.type_ == ItemType::ForcedBreak {
+            let position = self.forced_break_position(item);
+            return (item.type_, position.node, position.rendered_offset as usize);
+        }
+        (item.type_, item.node, item.offset_in_node)
+    }
+
+    pub(super) fn position_for_source(&self, type_: ItemType, node: Node, offset: usize) -> Option<(usize, usize)> {
+        self.items().iter().enumerate().find_map(|(index, item)| {
+            let (item_type, item_node, start) = self.item_source(item);
+            if item_type != type_ || item_node != node {
+                return None;
+            }
+            let matches = if type_ == ItemType::Text {
+                start == offset || (start < offset && offset < start + item.length_in_node)
+            } else {
+                start == offset
+            };
+            matches.then_some((index, offset))
+        })
     }
 
     pub(crate) fn contains_only_unbreakable_text(

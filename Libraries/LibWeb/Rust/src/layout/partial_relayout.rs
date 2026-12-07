@@ -695,10 +695,12 @@ impl LayoutNodeArena {
     pub(crate) fn relayout_users_of_font_lists(&mut self, font_lists: &[u64]) {
         let mut users = Vec::new();
         let mut node = self.bound_viewport_row();
+        let uses_filled_font = |style: crate::css::computed_value_views::ComputedValuesView<'_>| {
+            font_lists.contains(&(style.font().frozen_font_list.as_raw() as u64))
+        };
         while !node.is_invalid() {
-            if self
-                .node_style_if_live(node)
-                .is_some_and(|style| font_lists.contains(&(style.font().frozen_font_list.as_raw() as u64)))
+            if self.node_style_if_live(node).is_some_and(uses_filled_font)
+                || self.first_line_style(node).is_some_and(uses_filled_font)
             {
                 users.push(node);
             }

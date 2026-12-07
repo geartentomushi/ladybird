@@ -1,0 +1,10 @@
+Initial first word: 80px
+First word: 160x40px at y=0
+Later words use ordinary font on the same line: true
+Wrapped block height: 100px
+Restyled first word: 80px
+First line uses the new family: true
+Forced second line uses the original family: true
+Trimmed block uses new family metrics: true
+Float keeps ordinary layout: true
+Atomic inline keeps ordinary layout: true

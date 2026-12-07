@@ -4233,6 +4233,16 @@ impl LayoutNodeArena {
         query(unsafe { self.style_engine().get() })
     }
 
+    pub(super) fn first_line_style(&self, node: NodeSlotId) -> Option<ComputedValuesView<'_>> {
+        if !self.has_style_engine() {
+            return None;
+        }
+        let element = self.dom_node_style_node(node)?;
+        // SAFETY: The engine outlives the arena's live nodes, and a mutable borrow needs the arena exclusively.
+        let engine = unsafe { self.style_engine().get() };
+        engine.first_line_style(element)
+    }
+
     /// The first child the style mirror's DOM child sequence holds for `style_node`, text nodes
     /// included. Only an element, a shadow root and the document own a sequence; a text node owns
     /// none. Nodes that can never have a box (a comment, a doctype, a processing instruction) hold

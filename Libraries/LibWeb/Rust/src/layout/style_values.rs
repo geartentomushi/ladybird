@@ -291,6 +291,7 @@ impl PaddingValue<'_> {
 #[derive(Clone, Copy)]
 pub(crate) struct StyleValues<'a> {
     style: ComputedValuesView<'a>,
+    font_override: Option<ComputedValuesView<'a>>,
     resolved_anchor_insets: Option<&'a formatting_context::ResolvedAnchorInsets>,
     anchor_resolved_values: Option<&'a AnchorResolvedValues>,
     vertical_align_override: Option<u8>,
@@ -312,6 +313,7 @@ impl<'a> StyleValues<'a> {
     pub(crate) fn new(payloads: ComputedValuesView<'a>) -> Self {
         Self {
             style: payloads,
+            font_override: None,
             resolved_anchor_insets: None,
             anchor_resolved_values: None,
             vertical_align_override: None,
@@ -319,6 +321,59 @@ impl<'a> StyleValues<'a> {
             scrollbar_gutters: geometry::Sides::default(),
             frame: geometry::Frame::PHYSICAL,
         }
+    }
+
+    pub(super) fn with_font(mut self, override_style: ComputedValuesView<'a>) -> Self {
+        self.font_override = Some(override_style);
+        self
+    }
+
+    pub(super) fn uses_first_line_font(self) -> bool {
+        self.font_override.is_some()
+    }
+
+    fn font_style(self) -> ComputedValuesView<'a> {
+        self.font_override.unwrap_or(self.style)
+    }
+
+    pub(crate) fn font(self) -> &'a crate::css::computed_values::FontValues {
+        self.font_style().font()
+    }
+
+    pub(crate) fn line_height(self) -> CssPixels {
+        self.font_style().line_height()
+    }
+
+    pub(crate) fn line_height_is_normal(self) -> bool {
+        self.font_style().line_height_is_normal()
+    }
+
+    pub(crate) fn first_available_font(self) -> libgfx_rust::font::FontHandle {
+        self.font_style().first_available_font()
+    }
+
+    pub(crate) fn font_ascent(self) -> f32 {
+        self.font_style().font_ascent()
+    }
+
+    pub(crate) fn font_descent(self) -> f32 {
+        self.font_style().font_descent()
+    }
+
+    pub(crate) fn font_x_height(self) -> f32 {
+        self.font_style().font_x_height()
+    }
+
+    pub(crate) fn font_variant_emoji(self) -> u8 {
+        self.font_style().font_variant_emoji()
+    }
+
+    pub(crate) fn frozen_font_list(self) -> &'a libgfx_rust::font::FrozenFontList {
+        self.font_style().frozen_font_list()
+    }
+
+    pub(crate) fn frozen_font_list_ref(self) -> std::sync::Arc<libgfx_rust::font::FrozenFontList> {
+        self.font_style().frozen_font_list_ref()
     }
 
     #[inline]
