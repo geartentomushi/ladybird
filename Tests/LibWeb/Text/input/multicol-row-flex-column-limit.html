@@ -29,7 +29,10 @@
             const describe = node => [...node.getClientRects()].map(({ x, y, width, height }) =>
                 `${x - origin.x},${y - origin.y} ${width}x${height}`).join(" | ");
             const flex = columns.querySelector(".flex");
-            println(`${flex.classList.contains("wrapped") ? "Wrapped lines" : "Split item"}: ${describe(flex)}`);
+            const wrapped = flex.classList.contains("wrapped");
+            println(`${wrapped ? "Wrapped lines" : "Split item"}: ${describe(flex)}`);
+            if (!wrapped)
+                println(`Item: ${describe(flex.querySelector(".item"))}`);
             for (const child of flex.querySelectorAll(".wrapped > .item, .item > div"))
                 println(describe(child));
         }
