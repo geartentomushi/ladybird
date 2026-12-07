@@ -5,10 +5,14 @@
         <pattern id="tile" width="10" height="10" patternUnits="userSpaceOnUse">
             <rect width="5" height="5" fill="green"/>
         </pattern>
+        <pattern id="unused-tile" width="12" height="12" patternUnits="userSpaceOnUse">
+            <circle cx="6" cy="6" r="4" fill="blue"/>
+        </pattern>
     </defs>
     <rect id="first" width="40" height="40" fill="url(#tile)"/>
     <rect x="50" width="40" height="40" fill="none" stroke="url(#tile)" stroke-width="4"/>
     <rect x="100" width="40" height="40" fill="url(#tile)"/>
+    <rect x="150" width="40" height="40" fill="green" stroke="url(#unused-tile)" stroke-width="0"/>
 </svg>
 <script>
     test(() => {
