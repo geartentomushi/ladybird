@@ -4940,6 +4940,7 @@ impl<'pass> FlexFormattingContext<'pass> {
         let mut has_item_contents = false;
         let mut tallest_padding = zero;
         let mut tallest_monolithic_item = zero;
+        let mut item_stream_block_end = zero;
         for line_index in 0..self.flex_lines.len() {
             let mut items_block_end = zero;
             for (position, index) in self.flex_lines[line_index].items.iter().enumerate() {
@@ -4973,6 +4974,7 @@ impl<'pass> FlexFormattingContext<'pass> {
             if items_block_end > block_size {
                 return false;
             }
+            item_stream_block_end = item_stream_block_end.max(items_block_end);
         }
         // A padding deferral in one flex line must not shorten another line's fragment.
         if (self.flex_lines.len() > 1 || has_item_contents) && tallest_padding > zero {
@@ -4988,7 +4990,7 @@ impl<'pass> FlexFormattingContext<'pass> {
                     sizing.available_space_for_block_size_resolution(run.box_, input.available_space, constraints);
                 sizing.clamp_block_size_to_min_max(
                     sizing_context::SizedBox::new(run.box_, &container_cells),
-                    block_size + unused_fragment_space,
+                    block_size.max(item_stream_block_end + unused_fragment_space),
                     available_space,
                     constraints,
                 )

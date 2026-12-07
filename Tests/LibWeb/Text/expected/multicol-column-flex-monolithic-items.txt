@@ -14,6 +14,9 @@ leading-sibling: 100,20 50x10
 capped-flex: 0,0 50x100 | 50,0 50x100
 capped-tall: 50,0 50x150
 capped-sibling: 100,0 50x10
+minimum-flex: 0,0 50x100 | 50,0 50x80
+minimum-item: 50,0 50x80
+minimum-sibling: 50,80 50x10
 fixed-flex: 0,0 50x100 | 50,0 50x100
 fixed-tall: 50,0 50x150
 fixed-sibling: 100,0 50x10
