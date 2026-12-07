@@ -388,10 +388,10 @@ fn raster_scale_of_repeated_tile(
     scale
 }
 
-fn rasterize_tile_if_pattern<'t, Painter: ReplayPainter + ?Sized>(
+fn rasterize_tile_if_pattern<Painter: ReplayPainter + ?Sized>(
     paint_kind: PathPaintKind,
     paint_style: &crate::display_list::commands::DisplayListPaintStyle,
-    context: &RecordsContext<'_, 't>,
+    context: &RecordsContext<'_, '_>,
     painter: &mut Painter,
 ) -> bool {
     if paint_kind != PathPaintKind::PaintStyle || paint_style.paint_style_type != DisplayListPaintStyleType::Pattern {
