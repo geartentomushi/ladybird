@@ -15,7 +15,7 @@
 use crate::cow_column::ColumnSnapshot;
 use crate::css::css_pixels::CssPixelPoint;
 use crate::css::style::tree::StyleNodeID;
-use crate::css::style::{HoverFrameLease, StyleEngine, StyleRecordLease};
+use crate::css::style::{HoverFrameLease, RetainedState, StyleRecordLease};
 use crate::fast_hash::FastMap;
 use crate::layout::LayoutNodeArena;
 use crate::layout::PublishedTextSlot;
@@ -500,7 +500,7 @@ fn is_formatted_line(line: &crate::layout::inline_content::LineRecord) -> bool {
 }
 
 fn inherits_color_through_contents(
-    engine: &StyleEngine,
+    engine: &RetainedState,
     text: StyleNodeID,
     owner: Option<StyleNodeID>,
     cached: &mut FastMap<StyleNodeID, bool>,
