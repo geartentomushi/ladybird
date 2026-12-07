@@ -633,6 +633,7 @@ pub(super) struct ColumnAbsposContinuation {
 }
 
 pub(super) struct ColumnAbsposSlice<'a> {
+    pub(super) row_block_offset: CssPixels,
     pub(super) columns_before_slice: usize,
     pub(super) next_inner_column: Option<&'a fragmentation::BlockBreakToken>,
     pub(super) continuations: &'a mut Vec<ColumnAbsposContinuation>,
@@ -836,6 +837,7 @@ pub(super) fn layout_column_abspos(
                     } else {
                         0
                     },
+                row_block_offset: slice.row_block_offset,
             },
             &mut column_abspos,
             continuation,
@@ -854,6 +856,7 @@ struct ColumnPlacement {
     containing_block_content_size: FfiCssPixelSize,
     next_slice_after_column: Option<usize>,
     column_limit: usize,
+    row_block_offset: CssPixels,
 }
 
 impl ColumnPlacement {
@@ -867,7 +870,7 @@ impl ColumnPlacement {
     fn containing_block_origin(&self) -> FfiCssPixelPoint {
         FfiCssPixelPoint {
             x: self.containing_block_offset.x + self.geometry.pitch() * self.containing_block_column,
-            y: self.containing_block_offset.y,
+            y: self.containing_block_offset.y + self.row_block_offset,
         }
     }
 
@@ -1136,6 +1139,7 @@ impl<'pass> AbsposEngine<'pass> {
             let mut attempts = 0;
             let fragment = loop {
                 let space = fragmentation::FragmentainerSpace {
+                    stop_before_spanner: None,
                     block_size: (!is_last_allowed_column).then_some(capacity),
                     has_content_before_root: false,
                     is_multicol_child: false,

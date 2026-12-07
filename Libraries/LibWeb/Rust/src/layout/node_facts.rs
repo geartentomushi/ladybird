@@ -1461,6 +1461,37 @@ impl<'pass> NodeFacts<'pass> {
         has_flag(self.data(), NodeFlag::ChildrenAreInline)
     }
 
+    pub(super) fn may_contain_descendant_column_spanner(&self) -> bool {
+        self.is_flow_layout_participant()
+            && !self.is_floating()
+            && self.display().is_block_outside()
+            && self.display().is_flow_inside()
+            && !has_flag(self.data(), NodeFlag::EstablishesFixedPositionContainingBlock)
+            && !self.creates_block_formatting_context()
+    }
+
+    pub(super) fn is_descendant_column_spanner(&self) -> bool {
+        if self.style().column_span() != crate::css::css_enums::column_span::ALL
+            || !self.is_flow_layout_participant()
+            || self.is_floating()
+            || !self.display().is_block_outside()
+        {
+            return false;
+        }
+        let mut ancestor = self.pass.parent(self.node);
+        while !ancestor.is_invalid() {
+            let facts = Self::new(&self.pass, ancestor);
+            if facts.lays_out_in_columns() {
+                return ancestor != self.pass.parent(self.node);
+            }
+            if !facts.may_contain_descendant_column_spanner() {
+                break;
+            }
+            ancestor = self.pass.parent(ancestor);
+        }
+        false
+    }
+
     pub(crate) fn is_anonymous(&self) -> bool {
         has_flag(self.data(), NodeFlag::Anonymous)
     }

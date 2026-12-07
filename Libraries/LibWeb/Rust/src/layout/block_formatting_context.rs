@@ -36,6 +36,12 @@ enum ColumnExtent {
     AllRemainingContent,
 }
 
+struct ColumnBreakContext<'a> {
+    incoming: Option<std::rc::Rc<fragmentation::BlockBreakToken>>,
+    flow_root_overflow: &'a [fragmentation::FlowRootOverflow],
+    stop_before_spanner: Option<Node>,
+}
+
 #[derive(Clone, Copy)]
 enum ColumnLayoutUse {
     ContentMeasurement { supports_abspos: bool },
@@ -1643,6 +1649,7 @@ pub(crate) struct BlockFormattingContext<'pass> {
     automatic_line_clamp_block_size_exceeded: Cell<bool>,
     laying_out_invisible_line_clamp_content: Cell<bool>,
     break_mode: Cell<BreakMode>,
+    active_descendant_spanner: Cell<Option<Node>>,
     column_inline_items: OnceCell<std::rc::Rc<inline_level_iterator::InlineItemCache>>,
     column_box_layouts: OnceCell<std::rc::Rc<fragmentation::ColumnBoxLayouts>>,
     column_multicol_measurements: OnceCell<std::rc::Rc<formatting_context::MulticolMeasurements>>,
@@ -1865,6 +1872,7 @@ impl<'pass> BlockFormattingContext<'pass> {
             automatic_line_clamp_block_size_exceeded: Cell::new(false),
             laying_out_invisible_line_clamp_content: Cell::new(false),
             break_mode: Cell::new(BreakMode::AllBreaks),
+            active_descendant_spanner: Cell::new(None),
             column_inline_items: OnceCell::new(),
             column_box_layouts: OnceCell::new(),
             column_multicol_measurements: OnceCell::new(),
@@ -5310,7 +5318,9 @@ impl<'pass> BlockFormattingContext<'pass> {
             block_container_inline_size,
             input.containing_block_constraints,
         );
-        assert_eq!(self.containing_block(node), block_container.node);
+        assert!(
+            self.containing_block(node) == block_container.node || self.active_descendant_spanner.get() == Some(node)
+        );
         let continuation = self
             .run
             .fragmentainer
@@ -5332,11 +5342,14 @@ impl<'pass> BlockFormattingContext<'pass> {
             let cells = self.metrics_of(sized_child);
             (cells.padding_top, cells.border_top)
         });
+        let clones_spanner_decoration = self.clones_descendant_spanner_decoration(node);
         if continuation.is_some() {
             self.update_cells_of(sized_child, |cells| {
                 cells.margin_top = CssPixels::default();
-                cells.border_top = CssPixels::default();
-                cells.padding_top = CssPixels::default();
+                if !clones_spanner_decoration {
+                    cells.border_top = CssPixels::default();
+                    cells.padding_top = CssPixels::default();
+                }
             });
             fragment_facts.breaks.continues_from_previous = true;
         }
@@ -5503,6 +5516,7 @@ impl<'pass> BlockFormattingContext<'pass> {
         }
 
         let continuation_inner_size_excess = if continuation.is_some()
+            && !clones_spanner_decoration
             && (if block_size_is_definite_from_aspect_ratio && style.height().is_auto() {
                 style.box_sizing_for_aspect_ratio()
             } else {
@@ -5635,9 +5649,13 @@ impl<'pass> BlockFormattingContext<'pass> {
             });
             let resuming_multicol =
                 continuation.is_some_and(|token| matches!(token.resume, fragmentation::BlockResume::InMulticol(_)));
+            let breaks_spanner = self.active_descendant_spanner.get() == Some(node)
+                && formatting_context::formatting_context_type_created_by_box(self.facts(node))
+                    == Some(formatting_context::FormattingContextType::Block);
             let block_start = containing_block_rect_in_root_now.y + placement.content_block_offset;
             if (!avoids_floats
                 || resuming_multicol
+                || breaks_spanner
                 || (multicol
                     && self.floats.borrow().iter().all(|float| {
                         float.margin_box_rect_in_root_coordinate_space.bottom()
@@ -5650,10 +5668,19 @@ impl<'pass> BlockFormattingContext<'pass> {
                 && (self.column_flex_can_break_inside(node)
                     || self.row_flex_can_break_inside(node)
                     || self.column_flow_root_can_break_inside(node)
-                    || multicol)
+                    || multicol
+                    || breaks_spanner)
             {
-                let available = fragmentainer.block_size.map(|size| size - block_start);
                 let cells = self.metrics_of(sized_child);
+                let clones_spanner_decoration = breaks_spanner && self.clones_descendant_spanner_decoration(node);
+                let available = fragmentainer.block_size.map(|size| {
+                    let reserved_block_end = if clones_spanner_decoration {
+                        cells.border_box_bottom(false)
+                    } else {
+                        CssPixels::default()
+                    };
+                    size - block_start - reserved_block_end
+                });
                 let multicol_fits_without_splitting = if multicol
                     && continuation.is_none()
                     && let Some((capacity, remaining)) = fragmentainer.block_size.zip(available)
@@ -5710,9 +5737,13 @@ impl<'pass> BlockFormattingContext<'pass> {
                         cells.padding_top = padding_top;
                         cells.border_top = border_top;
                     }
-                    let flow_root = self.column_flow_root_can_break_inside(node);
+                    let flow_root = breaks_spanner || self.column_flow_root_can_break_inside(node);
                     let kind = if multicol {
                         formatting_context::FragmentedChild::Multicol
+                    } else if breaks_spanner {
+                        formatting_context::FragmentedChild::Spanner {
+                            clones_decoration: clones_spanner_decoration,
+                        }
                     } else if flow_root {
                         formatting_context::FragmentedChild::FlowRoot {
                             may_detach_overflow: block_container.node == self.run.box_,
@@ -6260,13 +6291,21 @@ impl<'pass> BlockFormattingContext<'pass> {
             });
             if let Some(mut token) = broken_token {
                 let used = self.cells_laid_out_here(sized_child);
+                let span_boundary = children
+                    .filter(|children| {
+                        children.has_in_flow_content_edge() && fragmentainer.outcome_mut().stopped_before_spanner
+                    })
+                    .map(ChildrenSummary::block_end_of_content);
+                if let Some(block_end) = span_boundary {
+                    used.set_content_block_size(block_end);
+                }
                 if let (Some(block_size), Some(content_block_start_in_root)) =
                     (fragmentainer.block_size, content_block_start_in_root)
                 {
                     let content_block_size = used.content_block_size();
                     let remaining_block_size = (block_size - content_block_start_in_root).max(CssPixels::default());
                     fragmentainer.note_space_shortage(content_block_start_in_root + content_block_size);
-                    used.set_content_block_size(if used.has_definite_block_size() {
+                    used.set_content_block_size(if used.has_definite_block_size() || span_boundary.is_some() {
                         content_block_size.min(remaining_block_size)
                     } else {
                         remaining_block_size
@@ -6312,6 +6351,7 @@ impl<'pass> BlockFormattingContext<'pass> {
             fragment_facts.breaks.decoration_frame = self.run.pass.frame;
             fragment_facts.breaks.continues_in_next = flow_root_box_ended || independent_child_break.is_some();
             fragment_facts.breaks.only_contents_continue = flow_root_box_ended;
+            fragment_facts.breaks.clones_decoration = self.clones_descendant_spanner_decoration(node);
             broken_token_of_box = independent_child_break;
         } else if (independent_child_break.is_some()
             || continuation.as_ref().is_some_and(|token| {
@@ -6420,7 +6460,7 @@ impl<'pass> BlockFormattingContext<'pass> {
         let lines_laid_out_in_this_flow = summary_of_children_laid_out_in_this_flow
             .as_mut()
             .and_then(|summary| summary.lines.take());
-        let child_to_place = child_handed_back_by_its_run
+        let mut child_to_place = child_handed_back_by_its_run
             .unwrap_or_else(|| {
                 formatting_context::PlacedChild::laid_out_here(
                     self.metrics_of(sized_child),
@@ -6430,6 +6470,9 @@ impl<'pass> BlockFormattingContext<'pass> {
             })
             .with_in_flow_box_insets(insets)
             .with_fragment_facts(fragment_facts);
+        if self.active_descendant_spanner.get() == Some(node) {
+            child_to_place.spanner_containing_block = Some(block_container.node);
+        }
         UnplacedBlockLevelBox {
             child_to_place,
             pending_position,
@@ -7903,6 +7946,18 @@ impl<'pass> BlockFormattingContext<'pass> {
         block_container: Node,
         child: Node,
     ) -> FragmentationStep {
+        if fragmentainer.stop_before_spanner == Some(child) {
+            fragmentainer.outcome_mut().stopped_before_spanner = true;
+            state.container_stop_token = self.stop_fragmentainer(
+                fragmentainer,
+                block_container,
+                fragmentation::BlockResume::BeforeChild {
+                    child,
+                    after_forced_break: true,
+                },
+            );
+            return FragmentationStep::Stop;
+        }
         match &state.resume {
             Some(fragmentation::BlockResume::BeforeChild {
                 child: resume_child, ..
@@ -8707,6 +8762,8 @@ impl<'pass> BlockFormattingContext<'pass> {
         let mut columns_before_slice = 0;
         let mut continuing_flow_root_overflow = Vec::new();
         let mut continuing_column_abspos = Vec::new();
+        let mut pending_spanner = None;
+        let mut follows_descendant_spanner = false;
         let outer = self
             .run
             .fragmentainer
@@ -8721,11 +8778,14 @@ impl<'pass> BlockFormattingContext<'pass> {
                 columns_before_slice = resume.columns_used_in_row;
                 continuing_flow_root_overflow.clone_from(&resume.flow_root_overflow);
                 continuing_column_abspos.clone_from(&resume.column_abspos);
+                pending_spanner.clone_from(&resume.spanner);
+                follows_descendant_spanner = resume.follows_descendant_spanner;
                 token.consumed_block_size
             });
         let in_flow_has_ended =
             outer.is_some_and(|fragmentainer| fragmentainer.incoming.is_some() && incoming.is_none());
         let outer_capacity = outer.and_then(|fragmentainer| fragmentainer.block_size);
+        let include_descendant_spanners = outer.is_some() || self.has_multicol_ancestor(root);
         let mut next_outer_column = None;
         let mut follows_spanner = false;
         let block_size_limit = self.column_block_size_limit(input, definite_block_size);
@@ -8733,12 +8793,32 @@ impl<'pass> BlockFormattingContext<'pass> {
             .zip(block_size_limit)
             .is_some_and(|(capacity, size)| (size - consumed_in_outer).max(CssPixels::default()) <= capacity);
         loop {
-            let next_spanner = self.next_column_spanner(incoming.as_deref());
-            let supports_abspos = !is_right_to_left && next_spanner.is_none() && !follows_spanner;
+            if let Some(spanner) = pending_spanner.take() {
+                pending_spanner = self.lay_out_descendant_spanner(
+                    spanner,
+                    spanner_input.clone(),
+                    &mut row_block_offset,
+                    outer_capacity,
+                    &mut baselines,
+                );
+                if pending_spanner.is_some() {
+                    break;
+                }
+            }
+            let remaining_outer_space =
+                outer_capacity.map(|capacity| (capacity - row_block_offset).max(CssPixels::default()));
+            if follows_descendant_spanner && remaining_outer_space == Some(CssPixels::default()) {
+                next_outer_column = incoming.take().map(|token| (token, columns_before_slice));
+                break;
+            }
+            let next_spanner = self.next_column_spanner(incoming.as_deref(), include_descendant_spanners);
+            let descendant_spanner = next_spanner.filter(|&spanner| self.run.pass.parent(spanner) != root);
+            let supports_abspos =
+                !is_right_to_left && (next_spanner.is_none() || descendant_spanner.is_some()) && !follows_spanner;
             let remaining_in_slice =
                 |size: CssPixels| (size - consumed_in_outer - row_block_offset).max(CssPixels::default());
             let remaining_definite_block_size = definite_block_size.map(remaining_in_slice);
-            let remaining_block_size_limit = match (block_size_limit.map(remaining_in_slice), outer_capacity) {
+            let remaining_block_size_limit = match (block_size_limit.map(remaining_in_slice), remaining_outer_space) {
                 (Some(limit), Some(capacity)) => Some(limit.min(capacity)),
                 (limit, capacity) => limit.or(capacity),
             };
@@ -8751,6 +8831,7 @@ impl<'pass> BlockFormattingContext<'pass> {
                     incoming.clone(),
                     remaining_block_size_limit,
                     supports_abspos,
+                    descendant_spanner,
                 )
             } else {
                 self.column_block_size(
@@ -8766,6 +8847,7 @@ impl<'pass> BlockFormattingContext<'pass> {
             let supports_abspos = supports_abspos && column_block_size > CssPixels::default();
             let mut column_abspos = Vec::new();
             let mut flow_root_overflow = std::mem::take(&mut continuing_flow_root_overflow);
+            let mut after_descendant_spanner = None;
             loop {
                 if in_flow_has_ended {
                     break;
@@ -8788,9 +8870,12 @@ impl<'pass> BlockFormattingContext<'pass> {
                     } else {
                         ColumnExtent::BlockSize(column_block_size)
                     },
-                    incoming.take(),
                     column_index,
-                    &flow_root_overflow,
+                    ColumnBreakContext {
+                        incoming: incoming.take(),
+                        flow_root_overflow: &flow_root_overflow,
+                        stop_before_spanner: descendant_spanner,
+                    },
                 );
                 if let (Some(fragments), Some(contents)) = (self.run.fragments, contents) {
                     fragments.adopt_fragmentainer_contents(contents, origin, root_line_count);
@@ -8828,6 +8913,13 @@ impl<'pass> BlockFormattingContext<'pass> {
                 let Some(outgoing) = outcome.outgoing else {
                     break;
                 };
+                if outcome.stopped_before_spanner && flow_root_overflow.is_empty() {
+                    after_descendant_spanner = Some(self.resume_after_descendant_spanner(
+                        outgoing,
+                        descendant_spanner.expect("a descendant spanner stopped this row"),
+                    ));
+                    break;
+                }
                 if outer_capacity.is_some() && !ends_in_outer_column && column_index + 1 >= geometry.count {
                     next_outer_column = Some((outgoing, columns_used_in_row));
                     continuing_flow_root_overflow = flow_root_overflow;
@@ -8847,6 +8939,7 @@ impl<'pass> BlockFormattingContext<'pass> {
                         columns_before_slice,
                         next_inner_column: next_outer_column.as_ref().map(|(token, _)| token.as_ref()),
                         continuations: &mut continuing_column_abspos,
+                        row_block_offset,
                     },
                 ));
             }
@@ -8859,7 +8952,7 @@ impl<'pass> BlockFormattingContext<'pass> {
             };
             let row_extent = if next_spanner.is_none() {
                 remaining_definite_block_size
-                    .map(|size| outer_capacity.map_or(size, |capacity| size.min(capacity)))
+                    .map(|size| remaining_outer_space.map_or(size, |capacity| size.min(capacity)))
                     .unwrap_or(row_block_size)
             } else {
                 row_block_size
@@ -8871,6 +8964,20 @@ impl<'pass> BlockFormattingContext<'pass> {
             });
             row_block_offset += if outer.is_some() { row_extent } else { row_block_size };
 
+            if let Some(spanner) = descendant_spanner {
+                let Some(after_spanner) = after_descendant_spanner else {
+                    break;
+                };
+                incoming = Some(after_spanner);
+                columns_before_slice = 0;
+                follows_descendant_spanner = true;
+                pending_spanner = Some(fragmentation::ColumnSpannerBreak {
+                    node: spanner,
+                    incoming: None,
+                    truncate_start_margin: false,
+                });
+                continue;
+            }
             let Some(spanner) = next_spanner else {
                 break;
             };
@@ -8911,11 +9018,14 @@ impl<'pass> BlockFormattingContext<'pass> {
             }));
         }
         if let Some(outer) = outer
-            && (next_outer_column.is_some()
+            && (pending_spanner.is_some()
+                || next_outer_column.is_some()
                 || outer_capacity.is_some() && definite_block_size.is_some() && !ends_in_outer_column)
         {
-            let (incoming, columns_used_in_row) =
-                next_outer_column.map_or((None, 0), |(token, count)| (Some(token), count));
+            let (incoming, columns_used_in_row) = next_outer_column.map_or_else(
+                || (pending_spanner.as_ref().and(incoming), 0),
+                |(token, count)| (Some(token), count),
+            );
             outer.outcome_mut().outgoing = Some(std::rc::Rc::new(fragmentation::BlockBreakToken {
                 node: root,
                 consumed_block_size: consumed_in_outer + row_block_offset,
@@ -8924,6 +9034,8 @@ impl<'pass> BlockFormattingContext<'pass> {
                     columns_used_in_row,
                     flow_root_overflow: continuing_flow_root_overflow,
                     column_abspos: continuing_column_abspos,
+                    spanner: pending_spanner,
+                    follows_descendant_spanner,
                 })),
                 deferred_floats: Vec::new(),
             }));
@@ -8948,6 +9060,25 @@ impl<'pass> BlockFormattingContext<'pass> {
         is_column_spanner(&self.run.pass, node)
     }
 
+    fn clones_descendant_spanner_decoration(&self, node: Node) -> bool {
+        self.active_descendant_spanner.get() == Some(node)
+            && self
+                .facts(node)
+                .computed_values_view_if_styled()
+                .is_some_and(|style| style.misc_layout().box_decoration_break == box_decoration_break::CLONE)
+    }
+
+    fn has_multicol_ancestor(&self, node: Node) -> bool {
+        let mut ancestor = self.run.pass.parent(node);
+        while !ancestor.is_invalid() {
+            if self.facts(ancestor).lays_out_in_columns() {
+                return true;
+            }
+            ancestor = self.run.pass.parent(ancestor);
+        }
+        false
+    }
+
     fn sibling_boxes_from(&self, first: Node) -> impl Iterator<Item = Node> + '_ {
         self.run
             .pass
@@ -8955,15 +9086,153 @@ impl<'pass> BlockFormattingContext<'pass> {
             .filter(|&sibling| self.facts(sibling).is_box())
     }
 
-    fn next_column_spanner(&self, incoming: Option<&fragmentation::BlockBreakToken>) -> Option<Node> {
-        if self.facts(self.run.box_).children_are_inline() {
+    fn next_column_spanner(
+        &self,
+        incoming: Option<&fragmentation::BlockBreakToken>,
+        include_descendants: bool,
+    ) -> Option<Node> {
+        self.next_column_spanner_in(self.run.box_, incoming, include_descendants)
+    }
+
+    fn next_column_spanner_in(
+        &self,
+        container: Node,
+        incoming: Option<&fragmentation::BlockBreakToken>,
+        include_descendants: bool,
+    ) -> Option<Node> {
+        if self.facts(container).children_are_inline() {
             return None;
         }
-        let first = incoming
-            .and_then(|token| token.resume.resume_child())
-            .unwrap_or_else(|| self.run.pass.first_child(self.run.box_));
-        self.sibling_boxes_from(first)
-            .find(|&child| self.is_column_spanner(child))
+        let first = match incoming {
+            Some(token) => token.resume.resume_child()?,
+            None => self.run.pass.first_child(container),
+        };
+        self.sibling_boxes_from(first).find_map(|child| {
+            if self.is_column_spanner(child) {
+                return Some(child);
+            }
+            let child_token = incoming.and_then(|token| match &token.resume {
+                fragmentation::BlockResume::InsideChild(token) if token.node == child => Some(token.as_ref()),
+                _ => None,
+            });
+            if include_descendants && self.facts(child).may_contain_descendant_column_spanner() {
+                return self.next_column_spanner_in(child, child_token, true);
+            }
+            None
+        })
+    }
+
+    fn resume_after_descendant_spanner(
+        &self,
+        mut token: std::rc::Rc<fragmentation::BlockBreakToken>,
+        spanner: Node,
+    ) -> std::rc::Rc<fragmentation::BlockBreakToken> {
+        let token_mut = std::rc::Rc::make_mut(&mut token);
+        token_mut.resume = match &token_mut.resume {
+            fragmentation::BlockResume::InsideChild(child) => {
+                fragmentation::BlockResume::InsideChild(self.resume_after_descendant_spanner(child.clone(), spanner))
+            }
+            fragmentation::BlockResume::BeforeChild { child, .. } => {
+                debug_assert_eq!(*child, spanner);
+                self.sibling_boxes_from(self.next_sibling(spanner)).next().map_or(
+                    fragmentation::BlockResume::AfterChildren,
+                    |child| fragmentation::BlockResume::BeforeChild {
+                        child,
+                        after_forced_break: true,
+                    },
+                )
+            }
+            _ => unreachable!("a column stopped before its spanner"),
+        };
+        token
+    }
+
+    fn lay_out_descendant_spanner(
+        &self,
+        spanner: fragmentation::ColumnSpannerBreak,
+        input: LayoutInput,
+        row_block_offset: &mut CssPixels,
+        outer_capacity: Option<CssPixels>,
+        baselines: &mut DerivedBaselines,
+    ) -> Option<fragmentation::ColumnSpannerBreak> {
+        if outer_capacity.is_some_and(|capacity| *row_block_offset >= capacity) {
+            return Some(fragmentation::ColumnSpannerBreak {
+                truncate_start_margin: true,
+                ..spanner
+            });
+        }
+        if let Some(capacity) = outer_capacity
+            && *row_block_offset > CssPixels::default()
+            && spanner.incoming.is_none()
+        {
+            let style = self.style(spanner.node);
+            let clones_decoration = style.misc_layout().box_decoration_break == box_decoration_break::CLONE;
+            let remaining = capacity - *row_block_offset;
+            let needs_room_for_decoration = clones_decoration && {
+                let basis = input
+                    .containing_block_constraints
+                    .percentage_basis_inline_size
+                    .unwrap_or_default();
+                let decoration = style.margin_top().to_px(basis)
+                    + style.border_top_width()
+                    + style.padding_top().to_px(basis)
+                    + style.padding_bottom().to_px(basis)
+                    + style.border_bottom_width();
+                decoration < capacity
+                    && (decoration > remaining
+                        || decoration == remaining
+                            && formatting_context::column_box_needs_content_block_space(
+                                &self.run,
+                                spanner.node,
+                                input.clone(),
+                            ))
+            };
+            let avoids_break = fragmentation::avoids_column_break_inside(style.break_inside()) && {
+                let measured =
+                    formatting_context::measure_column_containing_block(&self.run, spanner.node, input.clone());
+                let block_size =
+                    measured.margin_top + measured.border_box_block_size(measured.uses_collapsing_borders_model());
+                block_size <= capacity && block_size > remaining
+            };
+            if needs_room_for_decoration || avoids_break {
+                *row_block_offset = capacity;
+                return Some(fragmentation::ColumnSpannerBreak {
+                    truncate_start_margin: true,
+                    ..spanner
+                });
+            }
+        }
+        self.margin_state_mut().reset();
+        self.block_offset_of_current_block_container
+            .set(Some(*row_block_offset));
+        self.active_descendant_spanner.set(Some(spanner.node));
+        self.pending_continuation_token.replace(spanner.incoming);
+        let previous_discard = self
+            .discard_block_start_margin_of_next_child
+            .replace(spanner.truncate_start_margin);
+        let outcome = self.layout_block_level_box(
+            &self.run,
+            spanner.node,
+            self.root_block_container(),
+            input,
+            FfiCssPixelPoint::default(),
+            None,
+        );
+        self.discard_block_start_margin_of_next_child.set(previous_discard);
+        self.active_descendant_spanner.set(None);
+        let outcome = outcome?;
+        baselines.note_column_baselines(outcome.baselines_in_containing_block);
+        if let Some(block_end) = outcome.margin_box_block_end {
+            let block_end = outer_capacity.map_or(block_end, |capacity| {
+                block_end.min(capacity.max(outcome.border_box_block_end()))
+            });
+            *row_block_offset = (*row_block_offset).max(block_end);
+        }
+        outcome.broken_inside.map(|broken| fragmentation::ColumnSpannerBreak {
+            node: spanner.node,
+            incoming: Some(broken.token),
+            truncate_start_margin: false,
+        })
     }
 
     fn column_block_size_limit(&self, input: LayoutInput, definite_block_size: Option<CssPixels>) -> Option<CssPixels> {
@@ -9016,11 +9285,18 @@ impl<'pass> BlockFormattingContext<'pass> {
         // auto: Fills columns sequentially.
         if style.column_fill() == column_fill::AUTO {
             return maximum_block_size.unwrap_or_else(|| {
-                let (runs, _) = self.measure_runs_between_forced_breaks(column_input, incoming, supports_abspos);
+                let (runs, _) = self.measure_runs_between_forced_breaks(column_input, incoming, supports_abspos, None);
                 runs.into_iter().max().unwrap_or_default()
             });
         }
-        self.balanced_column_block_size(column_input, geometry, incoming, maximum_block_size, supports_abspos)
+        self.balanced_column_block_size(
+            column_input,
+            geometry,
+            incoming,
+            maximum_block_size,
+            supports_abspos,
+            None,
+        )
     }
 
     fn balanced_column_block_size(
@@ -9030,11 +9306,16 @@ impl<'pass> BlockFormattingContext<'pass> {
         row_incoming: Option<std::rc::Rc<fragmentation::BlockBreakToken>>,
         maximum_block_size: Option<CssPixels>,
         supports_abspos: bool,
+        descendant_spanner: Option<Node>,
     ) -> CssPixels {
         let clamp = |block_size: CssPixels| maximum_block_size.map_or(block_size, |maximum| block_size.min(maximum));
 
-        let (runs, tallest_unbreakable_block_size) =
-            self.measure_runs_between_forced_breaks(column_input.clone(), row_incoming.clone(), supports_abspos);
+        let (runs, tallest_unbreakable_block_size) = self.measure_runs_between_forced_breaks(
+            column_input.clone(),
+            row_incoming.clone(),
+            supports_abspos,
+            descendant_spanner,
+        );
 
         let mut implicit_breaks = vec![0usize; runs.len()];
         for _ in runs.len()..geometry.count {
@@ -9067,9 +9348,12 @@ impl<'pass> BlockFormattingContext<'pass> {
                     ColumnLayoutUse::BalancingProbe { supports_abspos },
                     column_input.clone(),
                     ColumnExtent::BlockSize(block_size),
-                    incoming,
                     column_count,
-                    &flow_root_overflow,
+                    ColumnBreakContext {
+                        incoming,
+                        flow_root_overflow: &flow_root_overflow,
+                        stop_before_spanner: descendant_spanner,
+                    },
                 );
                 column_count += 1;
                 violates_break_avoidance |= outcome.violates_break_avoidance;
@@ -9078,7 +9362,8 @@ impl<'pass> BlockFormattingContext<'pass> {
                     minimal_space_shortage =
                         Some(minimal_space_shortage.map_or(shortage, |minimal| minimal.min(shortage)));
                 }
-                let finished = outcome.outgoing.is_none();
+                let finished = outcome.outgoing.is_none()
+                    || outcome.stopped_before_spanner && outcome.flow_root_overflow.is_empty();
                 incoming = outcome.outgoing;
                 flow_root_overflow = outcome.flow_root_overflow;
                 if finished || column_count > geometry.count {
@@ -9105,6 +9390,7 @@ impl<'pass> BlockFormattingContext<'pass> {
         column_input: LayoutInput,
         row_incoming: Option<std::rc::Rc<fragmentation::BlockBreakToken>>,
         supports_abspos: bool,
+        descendant_spanner: Option<Node>,
     ) -> (Vec<CssPixels>, CssPixels) {
         let mut runs = Vec::new();
         let mut tallest_unbreakable_block_size = CssPixels::default();
@@ -9118,14 +9404,18 @@ impl<'pass> BlockFormattingContext<'pass> {
                 ColumnLayoutUse::ContentMeasurement { supports_abspos },
                 column_input.clone(),
                 ColumnExtent::UntilForcedBreak,
-                incoming,
                 runs.len(),
-                &[],
+                ColumnBreakContext {
+                    incoming,
+                    flow_root_overflow: &[],
+                    stop_before_spanner: descendant_spanner,
+                },
             );
             tallest_unbreakable_block_size = tallest_unbreakable_block_size.max(outcome.tallest_unbreakable_block_size);
             runs.push(consumed_block_size);
             incoming = outcome.outgoing;
-            if incoming.is_none() || runs.len() >= fragmentation::MAXIMUM_COLUMN_COUNT {
+            if incoming.is_none() || outcome.stopped_before_spanner || runs.len() >= fragmentation::MAXIMUM_COLUMN_COUNT
+            {
                 break;
             }
         }
@@ -9137,10 +9427,14 @@ impl<'pass> BlockFormattingContext<'pass> {
         column_layout_use: ColumnLayoutUse,
         input: LayoutInput,
         extent: ColumnExtent,
-        incoming: Option<std::rc::Rc<fragmentation::BlockBreakToken>>,
         column_index: usize,
-        flow_root_overflow: &[fragmentation::FlowRootOverflow],
+        breaks: ColumnBreakContext<'_>,
     ) -> ColumnLayout {
+        let ColumnBreakContext {
+            incoming,
+            flow_root_overflow,
+            stop_before_spanner,
+        } = breaks;
         let (block_size, honors_forced_breaks) = match extent {
             ColumnExtent::BlockSize(block_size) => (Some(block_size), true),
             ColumnExtent::UntilForcedBreak => (None, true),
@@ -9183,6 +9477,7 @@ impl<'pass> BlockFormattingContext<'pass> {
         loop {
             let fragmentainer = fragmentation::FragmentainerSpace {
                 block_size,
+                stop_before_spanner,
                 has_content_before_root: false,
                 is_multicol_child: false,
                 multicol_measurements: Some(multicol_measurements.clone()),

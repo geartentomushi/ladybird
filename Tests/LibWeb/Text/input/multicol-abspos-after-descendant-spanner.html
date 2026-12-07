@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<script src="include.js"></script>
+<style>
+    .columns { columns: 2; gap: 0; column-fill: auto; }
+    #outer { width: 200px; height: 100px; }
+    .inner { width: 100px; }
+    .containing-block { position: relative; }
+    .positioned { position: absolute; }
+    #spanner { column-span: all; height: 20px; }
+    .following { height: 240px; }
+    #abs { width: 30px; height: 240px; }
+</style>
+<div id="outer" class="columns">
+    <div class="containing-block">
+        <div class="positioned">
+            <div class="inner columns">
+                <div class="containing-block">
+                    <div style="height: 100px"></div>
+                    <div id="spanner"></div>
+                    <div class="containing-block following">
+                        <div id="abs" class="positioned"></div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+<script>
+    test(() => {
+        const { x, y } = document.getElementById("outer").getBoundingClientRect();
+        for (const id of ["spanner", "abs"]) {
+            println(id);
+            for (const rect of document.getElementById(id).getClientRects())
+                println(`${rect.x - x},${rect.y - y} ${rect.width}x${rect.height}`);
+        }
+    });
+</script>

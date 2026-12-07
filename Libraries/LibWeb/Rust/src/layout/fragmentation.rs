@@ -273,6 +273,15 @@ pub(crate) struct MulticolBreak {
     pub(super) columns_used_in_row: usize,
     pub(super) flow_root_overflow: Vec<FlowRootOverflow>,
     pub(super) column_abspos: Vec<super::abspos_engine::ColumnAbsposContinuation>,
+    pub(super) spanner: Option<ColumnSpannerBreak>,
+    pub(super) follows_descendant_spanner: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct ColumnSpannerBreak {
+    pub(super) node: Node,
+    pub(super) incoming: Option<Rc<BlockBreakToken>>,
+    pub(super) truncate_start_margin: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -313,6 +322,7 @@ impl ColumnBoxLayouts {
 
 #[derive(Clone, Debug, Default)]
 pub(crate) struct FragmentainerOutcome {
+    pub(super) stopped_before_spanner: bool,
     pub(crate) outgoing: Option<Rc<BlockBreakToken>>,
     pub(super) has_breakable_column_flex_items: bool,
     pub(super) has_breakable_row_flex_items: bool,
@@ -346,6 +356,7 @@ pub(super) struct FlowRootOverflow {
 /// breaks, and the memos the columns of a multi-column box share.
 pub(crate) struct FragmentainerSpace {
     pub(crate) block_size: Option<CssPixels>,
+    pub(super) stop_before_spanner: Option<Node>,
     pub(super) has_content_before_root: bool,
     pub(super) is_multicol_child: bool,
     pub(super) multicol_measurements: Option<Rc<formatting_context::MulticolMeasurements>>,
@@ -381,6 +392,7 @@ impl FragmentainerSpace {
     pub(super) fn for_child(&self, block_size: Option<CssPixels>, incoming: Option<Rc<BlockBreakToken>>) -> Self {
         Self {
             block_size,
+            stop_before_spanner: None,
             has_content_before_root: false,
             is_multicol_child: false,
             multicol_measurements: self.multicol_measurements.clone(),

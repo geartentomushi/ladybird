@@ -1,0 +1,7 @@
+inner
+0,0 100x100
+100,0 100x100
+spanner
+0,90 100x8
+following
+100,0 50x20

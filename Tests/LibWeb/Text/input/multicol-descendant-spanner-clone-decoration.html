@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<script src="include.js"></script>
+<style>
+    .columns { columns: 2; gap: 0; column-fill: auto; }
+    .outer { width: 200px; height: 100px; }
+    .inner { width: 100px; }
+    .spanner {
+        column-span: all;
+        box-decoration-break: clone;
+        padding-block: 4px;
+        border-block: 2px solid;
+    }
+    #no-room .spanner, #truncate-margin .spanner { padding-block: 12px; }
+    #truncate-margin .spanner { margin-block-start: 45px; }
+    #exact-fit .spanner, #exact-fit-with-content .spanner { padding-block: 8px; height: 0; }
+    .content { height: 40px; }
+</style>
+<div id="split" class="outer columns">
+    <div class="inner columns">
+        <div style="height: 360px">
+            <div style="height: 160px"></div>
+            <div class="spanner"><div class="content"></div></div>
+        </div>
+    </div>
+</div>
+<div id="no-room" class="outer columns">
+    <div class="inner columns">
+        <div style="height: 360px">
+            <div style="height: 188px"></div>
+            <div class="spanner"><div class="content"></div></div>
+        </div>
+    </div>
+</div>
+<div id="exact-fit" class="outer columns">
+    <div class="inner columns">
+        <div style="height: 360px">
+            <div style="height: 160px"></div>
+            <div class="spanner"></div>
+        </div>
+    </div>
+</div>
+<div id="exact-fit-with-content" class="outer columns">
+    <div class="inner columns">
+        <div style="height: 360px">
+            <div style="height: 160px"></div>
+            <div class="spanner"><div class="content"></div></div>
+        </div>
+    </div>
+</div>
+<div id="truncate-margin" class="outer columns">
+    <div class="inner columns">
+        <div style="height: 360px">
+            <div style="height: 188px"></div>
+            <div class="spanner"><div class="content"></div></div>
+        </div>
+    </div>
+</div>
+<script>
+    test(() => {
+        for (const outer of document.querySelectorAll(".outer")) {
+            const { x, y } = outer.getBoundingClientRect();
+            println(outer.id);
+            for (const box of outer.querySelectorAll(".spanner, .content")) {
+                println(box.className);
+                for (const rect of box.getClientRects())
+                    println(`${rect.x - x},${rect.y - y} ${rect.width}x${rect.height}`);
+            }
+        }
+    });
+</script>
