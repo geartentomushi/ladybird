@@ -5518,6 +5518,7 @@ impl<'pass> BlockFormattingContext<'pass> {
             && (formatting_context::formatting_context_type_created_by_box(facts).is_none()
                 || self.row_flex_can_break_inside(node)
                 || self.column_flex_can_break_inside(node)
+                || self.nested_multicol_can_break_inside(node)
                 || self.column_flow_root_can_break_inside(node)))
         .then(|| Box::new(input.clone()));
         let mut unplaced = self.lay_out_unplaced_block_level_box(
@@ -5576,6 +5577,7 @@ impl<'pass> BlockFormattingContext<'pass> {
         Option<fragmentation::FragmentainerOutcome>,
     ) {
         let node = sized_child.node;
+        let multicol = self.nested_multicol_can_break_inside(node);
         let available_space = input.available_space;
         let is_table_formatting_context = formatting_context::formatting_context_type_created_by_box(self.facts(node))
             == Some(formatting_context::FormattingContextType::Table);
@@ -5584,7 +5586,7 @@ impl<'pass> BlockFormattingContext<'pass> {
             && matches!(available_space.inline_size, AvailableSize::Definite(_))
             && self.box_should_avoid_floats_because_it_establishes_fc(node);
         let laid_out = loop {
-            let inside_layout_input = LayoutInput {
+            let mut inside_layout_input = LayoutInput {
                 available_space,
                 containing_block_constraints: input.containing_block_constraints,
                 sizing: RootSizingDirectives {
@@ -5620,7 +5622,6 @@ impl<'pass> BlockFormattingContext<'pass> {
                 let metrics = self.metrics_of(sized_child);
                 (metrics.border_box_left(false), metrics.border_box_top(false))
             });
-            let multicol = self.nested_multicol_can_break_inside(node);
             let resuming_multicol =
                 continuation.is_some_and(|token| matches!(token.resume, fragmentation::BlockResume::InMulticol(_)));
             let block_start = containing_block_rect_in_root_now.y + placement.content_block_offset;
@@ -5753,6 +5754,9 @@ impl<'pass> BlockFormattingContext<'pass> {
                     break (layout, pre_run_table_border_box, Some(outcome));
                 }
             }
+            inside_layout_input.sizing.defer_own_column_abspos = multicol
+                && Self::establishes_column_abspos_containing_block(self.facts(node))
+                && run.fragmentainer.is_some_and(|space| space.column_abspos.is_some());
             let layout = self.layout_inside(run, sized_child, block_container, inside_layout_input, true);
             assert!(
                 layout.result().is_some(),

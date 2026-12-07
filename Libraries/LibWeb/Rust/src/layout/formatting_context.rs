@@ -896,9 +896,11 @@ pub(crate) fn place_child(
         .column_containing_block_input
         .as_deref()
         .filter(|_| {
-            facts_decided_by_parent.fragment_facts.breaks.box_is_broken()
-                && formatting_context_type_created_by_box(NodeFacts::new(pass, node))
-                    == Some(FormattingContextType::Block)
+            facts_decided_by_parent.fragment_facts.breaks.box_is_broken() && {
+                let facts = NodeFacts::new(pass, node);
+                !facts.lays_out_in_columns()
+                    && formatting_context_type_created_by_box(facts) == Some(FormattingContextType::Block)
+            }
         })
         .cloned();
     if let Some(column_abspos) = column_abspos
@@ -3624,11 +3626,12 @@ fn lay_out_run_root_and_contents<'pass>(
             body_run,
             root_in_own_frame_left_by_run,
             own_frame,
-            matches!(
-                &input.participation,
-                ParticipationInParentFormattingContext::AbsolutelyPositioned(inputs)
-                    if inputs.placed_in_columns && inputs.frame.is_physical()
-            ),
+            input.sizing.defer_own_column_abspos
+                || matches!(
+                    &input.participation,
+                    ParticipationInParentFormattingContext::AbsolutelyPositioned(inputs)
+                        if inputs.placed_in_columns && inputs.frame.is_physical()
+                ),
         );
     // NB: The root's descendants are laid out in the frame the root establishes. A fragmentainer has no fragment of its
     //     own, so the run hands what it laid out there to the run of the box the fragmentainer belongs to. Any other

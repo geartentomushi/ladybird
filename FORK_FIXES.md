@@ -251,6 +251,11 @@ Status tags:
 - **Why it existed**: The browser sampled the position within one repeat, without adding the offsets from completed repeats or honoring the total repeat duration.
 - **Fix**: Add the path endpoint once per completed repeat, leave the angle unchanged by accumulation, and stop repeating at the specified duration.
 
+### Split absolute descendants owned by a nested multicol container *(Active; PR pending)*
+- **Issue**: An absolutely positioned box whose containing block was an inner multicol container could overflow one outer column instead of splitting across outer columns.
+- **Why it existed**: The inner multicol was not registered as a containing block with the outer columns' absolute positioning pass.
+- **Fix**: Register eligible nested multicol containing blocks with the outer columns, and let that pass size and fragment the boxes owned by the inner multicol.
+
 ### Resume in-flow nested multicol containers in outer columns *(Active; PR pending)*
 - **Issue**: A nested multicol container could overflow one outer column rather than continuing in the next.
 - **Why it existed**: Its independent block formatting context laid out all inner columns in a single run.
