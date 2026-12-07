@@ -4450,11 +4450,11 @@ impl<'pass> FlexFormattingContext<'pass> {
         node: Node,
         input: LayoutInput,
         cells: used_values::RootInputCells,
-        available: CssPixels,
+        available: Option<CssPixels>,
         incoming: Option<std::rc::Rc<fragmentation::BlockBreakToken>>,
         percentage_basis_is_definite: bool,
     ) -> (formatting_context::ChildLayout, fragmentation::FragmentainerOutcome) {
-        let mut item_space = fragmentainer.for_child(Some(available), incoming);
+        let mut item_space = fragmentainer.for_child(available, incoming);
         item_space.allows_early_break_requests = true;
         let (laid_out, outcome) = formatting_context::layout_fragmented_child(
             run,
@@ -4576,7 +4576,8 @@ impl<'pass> FlexFormattingContext<'pass> {
             self.resolve_baseline_aligned_items();
         }
 
-        let Some(available) = fragmentainer.block_size else {
+        let available = fragmentainer.block_size;
+        if available.is_none() && incoming_pending.is_none() {
             if self.flex_lines.len() > 1
                 || self
                     .flex_items
@@ -4595,7 +4596,7 @@ impl<'pass> FlexFormattingContext<'pass> {
                 fragmentainer.outcome_mut().has_breakable_row_flex_items = true;
             }
             return false;
-        };
+        }
 
         let block_start_line = if self.used_flex_wrap() == flex_wrap::WRAP_REVERSE {
             self.flex_lines.last()
@@ -4603,6 +4604,7 @@ impl<'pass> FlexFormattingContext<'pass> {
             self.flex_lines.first()
         };
         if incoming_pending.is_none()
+            && let Some(available) = available
             && let Some(first_line) = block_start_line
         {
             let first_line_has_unbreakable_overflow = first_line.items.iter().any(|item_index| {
@@ -4627,11 +4629,14 @@ impl<'pass> FlexFormattingContext<'pass> {
 
         let remaining_container = (block_size - container_consumed).max(zero);
         let end_decoration = container_cells.border_box_bottom(false);
-        let breaks_before_end_decoration = remaining_container > zero
-            && remaining_container <= available
-            && remaining_container + end_decoration > available;
-        let container_fragment_end = (container_consumed + available).min(block_size);
-        let items_fragment_end = items_consumed + available;
+        let breaks_before_end_decoration = available.is_some_and(|available| {
+            remaining_container > zero
+                && remaining_container <= available
+                && remaining_container + end_decoration > available
+        });
+        let container_fragment_end =
+            available.map_or(block_size, |available| (container_consumed + available).min(block_size));
+        let items_fragment_end = available.map(|available| items_consumed + available);
 
         let pending_items = incoming_pending.unwrap_or_else(|| {
             (0..item_count)
@@ -4668,13 +4673,14 @@ impl<'pass> FlexFormattingContext<'pass> {
             let mut offset = self.item_content_offset(index);
 
             if !entry.has_started {
-                if item_border_start > items_fragment_end
-                    || (item_border_start == items_fragment_end
-                        && (container_fragment_end < block_size
-                            || total_content > zero
-                            || item_top_decoration > zero
-                            || item_end_decoration > zero))
-                {
+                if items_fragment_end.is_some_and(|end| {
+                    item_border_start > end
+                        || (item_border_start == end
+                            && (container_fragment_end < block_size
+                                || total_content > zero
+                                || item_top_decoration > zero
+                                || item_end_decoration > zero))
+                }) {
                     next_pending.push(entry);
                     continue;
                 }
@@ -4684,10 +4690,10 @@ impl<'pass> FlexFormattingContext<'pass> {
                     item_content_start - items_consumed
                 };
                 offset.y = content_y;
-                let room = available - content_y;
+                let room = available.map(|available| available - content_y);
                 if !self.row_flex_item_can_break_inside(node) {
                     let item_border_end = content_y + total_content + item_end_decoration;
-                    if item_border_end > available {
+                    if available.is_some_and(|available| item_border_end > available) {
                         fragmentainer.note_space_shortage(item_border_end);
                         if item_border_start > items_consumed {
                             next_pending.push(entry);
@@ -4716,16 +4722,17 @@ impl<'pass> FlexFormattingContext<'pass> {
                     node,
                     input,
                     cells,
-                    room.max(zero),
+                    room.map(|room| room.max(zero)),
                     None,
                     percentage_basis_is_definite,
                 );
                 let (arrival, mut placed_item) = self.take_in_item_layout(run, index, laid_out);
                 placed_item.column_containing_block_cells = item_column_cb_cells;
-                let box_continues = total_content > room || (total_content == room && item_end_decoration > zero);
+                let fragment_content = room
+                    .filter(|&room| total_content > room || (total_content == room && item_end_decoration > zero))
+                    .map(|room| room.max(zero));
                 let child_continues = item_outcome.outgoing.is_some();
-                if box_continues {
-                    let frag_content = room.max(zero);
+                if let Some(frag_content) = fragment_content {
                     placed_item.geometry.cells.set_content_block_size(frag_content);
                     placed_item.geometry.cells.padding_bottom = zero;
                     placed_item.geometry.cells.border_bottom = zero;
@@ -4763,7 +4770,7 @@ impl<'pass> FlexFormattingContext<'pass> {
                     placed_item.with_fragment_facts(run_state::FragmentFactsDecidedByParent {
                         breaks: fragment_tree::BreakFacts {
                             continues_from_previous: false,
-                            continues_in_next: box_continues || child_continues,
+                            continues_in_next: fragment_content.is_some() || child_continues,
                             decoration_frame: run.pass.frame,
                             ..Default::default()
                         },
@@ -4775,7 +4782,6 @@ impl<'pass> FlexFormattingContext<'pass> {
                 );
             } else {
                 offset.y = zero;
-                let room = available;
                 let remaining_box = (total_content - entry.consumed_block_size).max(zero);
                 let box_already_finished = entry.box_ended;
                 cells.margin_top = zero;
@@ -4787,7 +4793,7 @@ impl<'pass> FlexFormattingContext<'pass> {
                     node,
                     input,
                     cells,
-                    room.max(zero),
+                    available.map(|available| available.max(zero)),
                     entry.child_token.clone(),
                     percentage_basis_is_definite,
                 );
@@ -4796,11 +4802,14 @@ impl<'pass> FlexFormattingContext<'pass> {
                 placed_item.geometry.cells.padding_top = zero;
                 placed_item.geometry.cells.border_top = zero;
                 placed_item.geometry.cells.margin_top = zero;
-                let box_continues = !box_already_finished
-                    && (remaining_box > room || (remaining_box == room && item_end_decoration > zero));
+                let fragment_content = available
+                    .filter(|&room| {
+                        !box_already_finished
+                            && (remaining_box > room || (remaining_box == room && item_end_decoration > zero))
+                    })
+                    .map(|room| room.max(zero));
                 let child_continues = item_outcome.outgoing.is_some();
-                if box_continues {
-                    let frag_content = room.max(zero);
+                if let Some(frag_content) = fragment_content {
                     placed_item.geometry.cells.set_content_block_size(frag_content);
                     placed_item.geometry.cells.padding_bottom = zero;
                     placed_item.geometry.cells.border_bottom = zero;
@@ -4844,7 +4853,7 @@ impl<'pass> FlexFormattingContext<'pass> {
                     placed_item.with_fragment_facts(run_state::FragmentFactsDecidedByParent {
                         breaks: fragment_tree::BreakFacts {
                             continues_from_previous: true,
-                            continues_in_next: box_continues || child_continues,
+                            continues_in_next: fragment_content.is_some() || child_continues,
                             decoration_frame: run.pass.frame,
                             ..Default::default()
                         },
@@ -4863,6 +4872,7 @@ impl<'pass> FlexFormattingContext<'pass> {
             container_fragment_end < block_size || breaks_before_end_decoration
         };
         if container_box_continues || !next_pending.is_empty() {
+            let items_fragment_end = items_fragment_end.unwrap_or(items_consumed);
             if container_box_continues {
                 fragmentainer.note_space_shortage(if breaks_before_end_decoration {
                     remaining_container + end_decoration
