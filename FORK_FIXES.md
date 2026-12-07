@@ -226,6 +226,11 @@ Status tags:
 - **Why it existed**: The marker properties reached computed style ([PR #230](https://github.com/geartentomushi/ladybird/pull/230)), but layout built no boxes for referenced markers and painting never placed them at the shape's vertices.
 - **Fix**: Cherry-picked the placement and painting commits of upstream's unmerged [LadybirdBrowser/ladybird#16396](https://github.com/LadybirdBrowser/ladybird/pull/16396) (and the upstream fix it relies on for resource-content percentages), keeping their authorship: markers are laid out as SVG resources, sized from `markerWidth`/`markerHeight`/`markerUnits`, fitted with `viewBox`, positioned by `refX`/`refY`, rotated by `orient` (angles, `auto`, `auto-start-reverse` along lines, Béziers and arcs), clipped to their viewport and repainted when the marker or its target changes. Adapted to the fork's local mask layers and recorder.
 
+### [PR #274](https://github.com/geartentomushi/ladybird/pull/274) — Keep SVG markers visible with classic scrollbars *(Active)*
+- **Issue**: SVG markers with `overflow="scroll"` could nearly disappear when classic scrollbars were enabled, as in WPT `marker-005`.
+- **Why it existed**: Layout reserved scrollbar space inside the marker, shrinking the viewport used to clip its contents.
+- **Fix**: Do not reserve scrollbar space for an SVG marker. Its contents still clip to the full marker viewport.
+
 ### Paint SVG markers with the referencing shape's fill and stroke *(Active)*
 - **Issue**: Marker contents using `context-fill` or `context-stroke` did not pick up the referencing shape's paint.
 - **Why it existed**: The paint parser rejected both keywords, and marker recording carried no context paint.

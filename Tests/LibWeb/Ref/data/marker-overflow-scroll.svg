@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="80" height="80">
+    <marker id="marker" markerUnits="userSpaceOnUse" markerWidth="8" markerHeight="8" overflow="scroll">
+        <rect width="16" height="16" fill="green" />
+    </marker>
+    <path d="M 10 20 H 20" marker-end="url(#marker)" />
+</svg>
