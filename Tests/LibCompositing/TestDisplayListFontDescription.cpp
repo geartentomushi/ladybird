@@ -40,7 +40,7 @@ TEST_CASE(font_palette_overrides_survive_ipc)
 TEST_CASE(font_metric_overrides_survive_ipc)
 {
     DisplayListFontDescription description {};
-    description.metric_overrides = { 8.0f, 0.0f, {} };
+    description.metric_overrides = { .ascent = 8.0f, .descent = 0.0f, .line_gap = 3.0f };
     auto decoded = MUST(decode_font_description([&](auto& encoder) { return encoder.encode(description); }));
     EXPECT(decoded.metric_overrides == description.metric_overrides);
 }
