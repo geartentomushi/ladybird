@@ -7,10 +7,7 @@
 #include <AK/Atomic.h>
 #include <AK/Diagnostics.h>
 #include <AK/HashMap.h>
-#include <AK/Mutex.h>
-#include <AK/NeverDestroyed.h>
 #include <AK/QuickSort.h>
-#include <LibCore/EventLoop.h>
 #include <LibFetch/Fetch/Infrastructure/HTTP/Responses.h>
 #include <LibGC/Heap.h>
 #include <LibWeb/Bindings/PrincipalHostDefined.h>
@@ -46,38 +43,6 @@
 namespace Web::HTML {
 
 GC_DEFINE_ALLOCATOR(WorkerAgentParent);
-
-struct NavigationWorkerOwners {
-    Mutex mutex;
-    HashMap<WorkerAgentOwnerToken, NonnullRefPtr<Core::WeakEventLoopReference>> loops;
-};
-
-static NavigationWorkerOwners& navigation_worker_owners()
-{
-    static NeverDestroyed<NavigationWorkerOwners> owners;
-    return *owners;
-}
-
-struct NavigationFetchReply {
-    AK_ALLOC_WITH_KMALLOC;
-
-    NonnullRefPtr<Core::WeakEventLoopReference> caller;
-    WorkerAgentParent::DedicatedWorkerFetchReply reply;
-    bool dispatched { false };
-
-    ~NavigationFetchReply()
-    {
-        if (reply)
-            complete(dispatched ? RefPtr<Fetch::Infrastructure::Response> { Fetch::Infrastructure::Response::network_error("The service worker owner stopped during navigation"_string) } : nullptr);
-    }
-
-    void complete(RefPtr<Fetch::Infrastructure::Response> response)
-    {
-        caller->deferred_invoke([reply = move(reply), dispatched = dispatched, response = move(response)] mutable {
-            reply(dispatched, move(response));
-        });
-    }
-};
 
 static HashMap<WorkerAgentOwnerToken, GC::Ref<WorkerAgentParent>>& worker_agent_parents()
 {
@@ -270,59 +235,31 @@ void WorkerAgentParent::run_service_worker_lifecycle_step(ServiceWorkerLifecycle
 
 void WorkerAgentParent::set_navigation_service_worker_active(bool active)
 {
-    auto& owners = navigation_worker_owners();
-    {
-        MutexLocker locker(owners.mutex);
-        if (active)
-            owners.loops.set(m_owner_token, Core::EventLoop::current_weak());
-        else
-            owners.loops.remove(m_owner_token);
-    }
-    Bindings::principal_host_defined_page(m_outside_settings->realm()).client().set_navigation_service_worker_active(m_owner_token, active);
+    if (auto* window = window_from_global_object(m_outside_settings->global_object()))
+        window->page().client().set_navigation_service_worker_active(m_owner_token, active);
 }
 
 void WorkerAgentParent::handle_navigation_fetch(WorkerAgentOwnerToken token, URL::URL scope, NonnullRefPtr<Fetch::Infrastructure::Request> request, String resulting_client_id, NonnullRefPtr<ServiceWorker::FetchEventAbortSignal> abort_signal, DedicatedWorkerFetchReply reply)
 {
-    RefPtr<Core::WeakEventLoopReference> owner_loop;
-    {
-        auto& owners = navigation_worker_owners();
-        MutexLocker locker(owners.mutex);
-        if (auto entry = owners.loops.get(token); entry.has_value())
-            owner_loop = *entry;
-    }
-    if (!owner_loop) {
-        reply(false, nullptr);
-        return;
-    }
-    auto loop = owner_loop->take();
-    if (!loop) {
+    auto entry = worker_agent_parents().find(token);
+    auto const origin = request->current_url().origin();
+    auto key = StorageAPI::obtain_a_storage_key(origin);
+    auto registration = key.has_value() ? ServiceWorker::Registration::get(*key, scope) : Optional<ServiceWorker::Registration&> {};
+    auto* worker = registration.has_value() ? registration->active_worker() : nullptr;
+    if (entry == worker_agent_parents().end() || !worker || worker->agent != entry->value.ptr()
+        || worker->state != ServiceWorker::ServiceWorkerState::Activated || !worker->script_url.origin().is_same_origin(origin)
+        || !entry->value->m_dedicated_worker_thread_link) {
         reply(false, nullptr);
         return;
     }
 
-    auto pending_reply = adopt_own(*new NavigationFetchReply { Core::EventLoop::current_weak(), move(reply) });
-    loop->deferred_invoke([pending_reply = move(pending_reply), token, scope = move(scope), request = move(request), resulting_client_id = move(resulting_client_id), abort_signal = move(abort_signal)] mutable {
-        auto entry = worker_agent_parents().find(token);
-        auto const origin = request->current_url().origin();
-        auto key = StorageAPI::obtain_a_storage_key(origin);
-        auto registration = key.has_value() ? ServiceWorker::Registration::get(*key, scope) : Optional<ServiceWorker::Registration&> {};
-        auto* worker = registration.has_value() ? registration->active_worker() : nullptr;
-        if (entry == worker_agent_parents().end() || !worker || worker->agent != entry->value.ptr()
-            || worker->state != ServiceWorker::ServiceWorkerState::Activated || !worker->script_url.origin().is_same_origin(origin)
-            || !entry->value->m_dedicated_worker_thread_link) {
-            return;
-        }
-        auto& parent = *entry->value;
-        auto fetch_id = parent.m_next_dedicated_worker_fetch_id++;
-        pending_reply->dispatched = true;
-        parent.m_pending_dedicated_worker_fetches.set(fetch_id, [pending_reply = move(pending_reply)](bool, RefPtr<Fetch::Infrastructure::Response> response) {
-            pending_reply->complete(move(response));
-        });
-        parent.dispatch_service_worker_fetch_event(move(request), {}, move(resulting_client_id), move(abort_signal), GC::create_function(GC::Heap::the(), GC::captures(parent, fetch_id), [](WorkerAgentParent& parent, u64& fetch_id, RefPtr<Fetch::Infrastructure::Response> response) {
-            if (auto reply = parent.m_pending_dedicated_worker_fetches.take(fetch_id); reply.has_value())
-                reply.value()(true, move(response));
-        }));
-    });
+    auto& parent = *entry->value;
+    auto fetch_id = parent.m_next_dedicated_worker_fetch_id++;
+    parent.m_pending_dedicated_worker_fetches.set(fetch_id, move(reply));
+    parent.dispatch_service_worker_fetch_event(move(request), {}, move(resulting_client_id), move(abort_signal), GC::create_function(GC::Heap::the(), GC::captures(parent, fetch_id), [](WorkerAgentParent& parent, u64& fetch_id, RefPtr<Fetch::Infrastructure::Response> response) {
+        if (auto reply = parent.m_pending_dedicated_worker_fetches.take(fetch_id); reply.has_value())
+            reply.value()(true, move(response));
+    }));
 }
 
 static GC::Ptr<ServiceWorker::ServiceWorkerContainer> service_worker_container_for_client(EnvironmentSettingsObject& settings)

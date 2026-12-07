@@ -66,8 +66,6 @@ public:
     void keep_script_blob_url_until_script_loads(BlobURLHandle handle) { m_script_blob_url = move(handle); }
 
     virtual void did_close_worker() override;
-    virtual void set_navigation_service_worker_active(Web::HTML::WorkerAgentOwnerToken, bool) override;
-    virtual void set_navigation_service_worker_registration(URL::URL, bool) override;
     virtual void did_close_shared_worker() override;
     virtual void did_finish_loading_worker_script(bool worker_is_secure_context) override;
     virtual void did_fail_loading_worker_script() override;

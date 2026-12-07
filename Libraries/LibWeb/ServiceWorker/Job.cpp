@@ -13,7 +13,6 @@
 #include <LibJS/Runtime/Object.h>
 #include <LibTextCodec/Decoder.h>
 #include <LibURL/URL.h>
-#include <LibWeb/Bindings/PrincipalHostDefined.h>
 #include <LibWeb/DOM/Event.h>
 #include <LibWeb/DOMURL/DOMURL.h>
 #include <LibWeb/Fetch/Fetching/Fetching.h>
@@ -165,8 +164,10 @@ static void register_(GC::Ref<Job> job)
     else {
         // 1. Invoke Set Registration algorithm with job’s storage key, job’s scope url, and job’s update via cache mode.
         auto& registration = Registration::set(job->storage_key, job->scope_url, job->update_via_cache);
-        if (job->client)
-            registration.track_for_navigation(Bindings::principal_host_defined_page(job->client->realm()));
+        if (job->client) {
+            if (auto* window = HTML::window_from_global_object(job->client->global_object()))
+                registration.track_for_navigation(window->page());
+        }
     }
 
     // Invoke Update algorithm passing job as the argument.

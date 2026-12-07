@@ -79,18 +79,6 @@ void WebWorkerClient::did_close_worker()
     WorkerAgentManager::the().worker_did_close(m_agent_id);
 }
 
-void WebWorkerClient::set_navigation_service_worker_active(Web::HTML::WorkerAgentOwnerToken owner_token, bool active)
-{
-    if (auto host = m_host.strong_ref())
-        WorkerAgentManager::the().set_navigation_service_worker_active(*host, owner_token, active);
-}
-
-void WebWorkerClient::set_navigation_service_worker_registration(URL::URL scope, bool present)
-{
-    if (auto host = m_host.strong_ref())
-        WorkerAgentManager::the().set_navigation_service_worker_registration(*host, move(scope), present);
-}
-
 void WebWorkerClient::did_close_shared_worker()
 {
     WorkerAgentManager::the().shared_worker_did_close(m_agent_id);

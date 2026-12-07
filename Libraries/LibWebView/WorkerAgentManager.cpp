@@ -193,6 +193,7 @@ void WorkerAgentManager::register_dedicated_worker(WebContentClient& owner_clien
         .request_server_site_bindings = owner_client.request_server_site_bindings(),
         .may_read_local_files = owner_client.may_read_local_files(),
         .has_cross_site_ancestor = page_environment_has_cross_site_ancestor(owner_client, page_id, *outside_settings),
+        .is_window_thread = true,
     };
     register_dedicated_worker(owner, *outside_settings, move(request), move(worker_transport));
 }
@@ -234,7 +235,7 @@ void WorkerAgentManager::register_dedicated_worker(DedicatedWorkerOwner const& o
     auto client = client_or_error.release_value();
     auto owner_token = request.owner_token;
     bool initially_active = false;
-    if (request.agent_type == Web::HTML::AgentType::ServiceWorker && request.service_worker_registration.has_value()) {
+    if (owner.is_window_thread && request.agent_type == Web::HTML::AgentType::ServiceWorker && request.service_worker_registration.has_value()) {
         auto const& registration = *request.service_worker_registration;
         auto scope_origin = registration.scope_url.origin();
         if (scope_origin.is_same_origin(outside_settings.origin()) && scope_origin.is_same_origin(request.url.origin())) {

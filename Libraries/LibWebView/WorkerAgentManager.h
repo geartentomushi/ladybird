@@ -123,6 +123,7 @@ private:
         RequestServerSiteBindings const& request_server_site_bindings;
         bool may_read_local_files { false };
         bool has_cross_site_ancestor { false };
+        bool is_window_thread { false };
     };
     void register_dedicated_worker(DedicatedWorkerOwner const&, CanonicalEnvironmentSettingsObject const& outside_settings, Web::HTML::WorkerAgentStartRequest, IPC::TransportHandle worker_transport);
 

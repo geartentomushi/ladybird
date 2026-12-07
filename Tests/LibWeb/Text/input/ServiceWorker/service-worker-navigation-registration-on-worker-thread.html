@@ -37,18 +37,23 @@
             body: `<!doctype html><body><script>
                 const worker = new Worker(${JSON.stringify(workerURL)});
                 worker.onerror = event => parent.postMessage(event.message || "Worker failed", "*");
-                worker.onmessage = event => {
+                worker.onmessage = async event => {
                     if (event.data !== "activated") {
                         parent.postMessage(event.data, "*");
                         return;
                     }
                     const frame = document.createElement("iframe");
-                    frame.src = ${JSON.stringify(pageURL)};
-                    frame.onload = () => {
-                        parent.postMessage([event.data, frame.contentDocument?.title], "*");
-                        worker.terminate();
+                    const navigate = url => {
+                        const loaded = new Promise(resolve => frame.onload = resolve);
+                        frame.src = url;
+                        if (!frame.isConnected)
+                            document.body.appendChild(frame);
+                        return loaded.then(() => frame.contentDocument?.title);
                     };
-                    document.body.appendChild(frame);
+                    const beforeTermination = await navigate(${JSON.stringify(pageURL)});
+                    worker.terminate();
+                    const afterTermination = await navigate(${JSON.stringify(pageURL)} + "?after-termination");
+                    parent.postMessage([event.data, beforeTermination, afterTermination], "*");
                 };
             <\/script>`,
         });
