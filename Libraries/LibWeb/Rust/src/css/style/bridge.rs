@@ -1068,17 +1068,13 @@ impl super::projection_writes::ProjectionWrites<'_> {
     #[cfg(test)]
     pub(crate) fn record_test_element_arrival(&mut self, test_arrival: &TestElementArrival, atoms: &mut &[u32]) {
         let arrival = &test_arrival.arrival;
-        let Some(node) = StyleNodeID::from_raw(arrival.node) else {
-            debug_assert!(false, "an element arrival named an invalid style node");
-            return;
-        };
+        let node = StyleNodeID::from_raw(arrival.node).expect("an element arrival named an invalid style node");
         let count = arrival.custom_state_count as usize
             + test_arrival.class_count as usize
             + 2 * test_arrival.attribute_count as usize;
-        let Some((arrival_atoms, rest)) = atoms.split_at_checked(count) else {
-            debug_assert!(false, "an element arrival named atoms outside the shared atom column");
-            return;
-        };
+        let (arrival_atoms, rest) = atoms
+            .split_at_checked(count)
+            .expect("an element arrival named atoms outside the shared atom column");
         *atoms = rest;
         let (custom_states, rest) = arrival_atoms.split_at(arrival.custom_state_count as usize);
         let (classes, attributes) = rest.split_at(test_arrival.class_count as usize);
