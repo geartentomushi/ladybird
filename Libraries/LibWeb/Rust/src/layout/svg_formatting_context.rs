@@ -163,12 +163,12 @@ fn svg_text_cell_for_source_span(
                     united_even_if_empty(Some(bounds), cell.rect())
                 });
                 let (sin, cos) = math::sincos(f64::from(first_visible.path_rotation).to_radians());
-                let shift = visible_bounds.x() - first_visible.x;
+                let shift = visible_bounds.x - first_visible.x;
                 merged = FfiSvgTextCharacterCell {
-                    x: visible_bounds.x(),
-                    y: visible_bounds.y(),
-                    width: visible_bounds.width(),
-                    height: visible_bounds.height(),
+                    x: visible_bounds.x,
+                    y: visible_bounds.y,
+                    width: visible_bounds.width,
+                    height: visible_bounds.height,
                     advance: merged.advance,
                     starts_typographic_character: merged.starts_typographic_character,
                     path_position_x: first_visible.path_position_x + cos as f32 * shift,
