@@ -51,6 +51,7 @@ public:
     virtual void page_did_remove_blob_url_entries(Web::HTML::EnvironmentSettingsObject const&, Vector<Utf16String> const& urls) override;
     virtual Optional<Web::FileAPI::SerializedBlobURLEntry> page_did_request_blob_url_entry(Utf16String const& url, Optional<URL::BlobURLEntry::Token> token) override;
     virtual RefPtr<Web::HTML::DedicatedWorkerThreadLink> start_dedicated_worker(Web::HTML::WorkerAgentStartRequest&&) override;
+    virtual void set_navigation_service_worker_active(Web::HTML::WorkerAgentOwnerToken, bool) override;
     virtual bool can_hand_fetches_to_owners_service_worker() const override;
     virtual bool is_controlled_by_owners_service_worker() const override { return m_is_controlled_by_owners_service_worker; }
     virtual void hand_fetch_to_owners_service_worker(NonnullRefPtr<Web::Fetch::Infrastructure::Request>, String client_id, bool is_worker_script_fetch, NonnullRefPtr<Web::ServiceWorker::FetchEventAbortSignal> const&, GC::Ref<GC::Function<void(RefPtr<Web::Fetch::Infrastructure::Response>)>> on_response) override;

@@ -380,8 +380,10 @@ void fire_update_found(HTML::EventLoop& event_loop, Registration& registration)
 // https://w3c.github.io/ServiceWorker/#terminate-service-worker
 static void terminate_service_worker(ServiceWorkerRecord& worker)
 {
-    if (auto agent = exchange(worker.agent, {}))
+    if (auto agent = exchange(worker.agent, {})) {
+        agent->set_navigation_service_worker_active(false);
         agent->terminate();
+    }
 }
 
 static void try_clear_registration(HTML::EventLoop&, Registration&);
@@ -449,6 +451,8 @@ static void activate(GC::Ref<UpdateAlgorithmState> state)
         if (auto* active_worker = registration.active_worker(); active_worker && active_worker->state == ServiceWorkerState::Activating) {
             active_worker->activation_event_pending = false;
             update_worker_state(state->event_loop(), *active_worker, ServiceWorkerState::Activated);
+            if (Registration::is_current(registration) && active_worker->agent)
+                active_worker->agent->set_navigation_service_worker_active(true);
         }
 
         // NB: An unregister job that ran during activation left clearing the registration to the end of the activate event.

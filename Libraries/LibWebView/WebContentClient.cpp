@@ -291,31 +291,12 @@ void WebContentClient::die()
     did_lose_process();
 }
 
-u64 WebContentClient::probe_navigation_service_worker_registration(URL::URL url, Function<void(Optional<bool>)> steps)
+void WebContentClient::set_navigation_service_worker_active(Web::HTML::WorkerAgentOwnerToken owner_token, bool active)
 {
-    url.set_username(""sv);
-    url.set_password(""sv);
-    url.set_query({});
-    url.set_fragment({});
-    auto id = m_next_navigation_service_worker_fetch_id++;
-    m_navigation_service_worker_probes.set(id, move(steps));
-    async_probe_navigation_service_worker_registration(id, url);
-    return id;
+    WorkerAgentManager::the().set_navigation_service_worker_active(*this, owner_token, active);
 }
 
-void WebContentClient::cancel_navigation_service_worker_registration_probe(u64 id)
-{
-    if (auto steps = m_navigation_service_worker_probes.get(id); steps.has_value())
-        *steps = {};
-}
-
-void WebContentClient::did_probe_navigation_service_worker_registration(u64 id, bool owns_registration)
-{
-    if (auto steps = m_navigation_service_worker_probes.take(id); steps.has_value() && *steps)
-        (*steps)(owns_registration);
-}
-
-u64 WebContentClient::handle_navigation_service_worker_fetch(Web::Fetch::Infrastructure::Request const& request, Web::HTML::EnvironmentId const& resulting_client_id, Function<void(bool, u8, Optional<Web::HTML::NavigationResponseDescriptor>)> steps)
+u64 WebContentClient::handle_navigation_service_worker_fetch(URL::URL const& scope, Web::Fetch::Infrastructure::Request const& request, Web::HTML::EnvironmentId const& resulting_client_id, Function<void(bool, u8, Optional<Web::HTML::NavigationResponseDescriptor>)> steps)
 {
     Optional<ByteBuffer> body;
     if (auto const* bytes = request.body().get_pointer<ByteBuffer>())
@@ -326,7 +307,7 @@ u64 WebContentClient::handle_navigation_service_worker_fetch(Web::Fetch::Infrast
     auto request_id = m_next_navigation_service_worker_fetch_id++;
     m_navigation_service_worker_fetches.set(request_id, move(steps));
     auto const& environment = request.reserved_client_snapshot()->environment;
-    async_handle_navigation_service_worker_fetch(request_id, request.url_list_including_earlier_hops(), request.method(), body,
+    async_handle_navigation_service_worker_fetch(request_id, scope, request.url_list_including_earlier_hops(), request.method(), body,
         request.header_list()->headers(), *request.destination(), request.referrer(), request.referrer_policy(),
         request.origin().get<URL::Origin>(), environment.creation_url, environment.top_level_creation_url, environment.top_level_origin, resulting_client_id, request.reload_navigation());
     return request_id;
@@ -760,6 +741,7 @@ void WebContentClient::did_lose_process()
 {
     // Removing pages can release the last reference to this client.
     RefPtr self = this;
+    WorkerAgentManager::the().forget_navigation_service_workers(*this);
     forget_webdriver_bidi_observed_fetches();
     // A close request the client made before the loss; one its lost pages' release makes now is not one.
     auto requested_close = m_requested_close;
@@ -767,11 +749,6 @@ void WebContentClient::did_lose_process()
     auto navigation_service_worker_fetches = move(m_navigation_service_worker_fetches);
     for (auto& [_, steps] : navigation_service_worker_fetches)
         steps(true, to_underlying(Web::Fetch::Infrastructure::Response::Type::Error), {});
-    auto navigation_service_worker_probes = move(m_navigation_service_worker_probes);
-    for (auto& [_, steps] : navigation_service_worker_probes) {
-        if (steps)
-            steps({});
-    }
 
     auto pending_site_storage_clears = move(m_pending_site_storage_clears);
     for (auto& [_, pending] : pending_site_storage_clears) {

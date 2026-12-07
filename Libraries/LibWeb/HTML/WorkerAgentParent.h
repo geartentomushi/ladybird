@@ -69,6 +69,7 @@ public:
 
     // Fails the step if the service worker's script fails to load or run, or the worker goes away.
     void run_service_worker_lifecycle_step(ServiceWorkerLifecycleStep, GC::Ref<GC::Function<void(bool succeeded)>> on_complete);
+    void set_navigation_service_worker_active(bool);
     WEB_API void dispatch_service_worker_fetch_event(NonnullRefPtr<Fetch::Infrastructure::Request>, String client_id, String resulting_client_id, NonnullRefPtr<ServiceWorker::FetchEventAbortSignal>, GC::Ref<GC::Function<void(RefPtr<Fetch::Infrastructure::Response>)>> on_response);
     bool keeps_service_worker_alive_after_owner_discard() const;
     bool owner_discarded() const;

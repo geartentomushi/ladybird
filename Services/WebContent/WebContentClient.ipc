@@ -107,7 +107,7 @@ endpoint WebContentClient routed by Web::PageId page_id
     did_stop_navigation(Web::PageId page_id, Web::HTML::CrossProcessId navigable_id, Utf16String navigation_id) =|
     did_take_text_directive_user_activation(Web::PageId page_id, u64 request_id, bool text_directive_user_activation) =|
     [NotRouted] did_handle_navigation_service_worker_fetch(u64 request_id, bool owns_registration, u8 response_type, Optional<Web::HTML::NavigationResponseDescriptor> response) =|
-    [NotRouted] did_probe_navigation_service_worker_registration(u64 request_id, bool owns_registration) =|
+    [NotRouted] set_navigation_service_worker_active(Web::HTML::WorkerAgentOwnerToken owner_token, bool active) =|
     did_create_child_frame(Web::PageId page_id, Web::HTML::CrossProcessId parent_frame_id, Web::HTML::CrossProcessId container_document_id, Web::HTML::CrossProcessId frame_id, Web::HTML::HostedNavigableState hosted_state, Web::HTML::PendingSessionHistoryEntryDescriptor initial_history_entry, URL::Origin origin, Web::HTML::EnvironmentId environment_id, Web::HTML::CrossProcessId document_id, Web::HTML::CrossProcessId operation_id) =|
     did_change_hosted_navigable_state(Web::PageId page_id, Web::HTML::CrossProcessId navigable_id, Web::HTML::HostedNavigableState state) =|
     did_set_opener_browsing_context(Web::PageId page_id, Web::HTML::CrossProcessId navigable_id, Optional<Web::HTML::CrossProcessId> opener_navigable_id) =|

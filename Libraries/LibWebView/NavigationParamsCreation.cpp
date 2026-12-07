@@ -31,6 +31,7 @@
 #include <LibWebView/ViewImplementation.h>
 #include <LibWebView/WebContentClient.h>
 #include <LibWebView/WebContentPage.h>
+#include <LibWebView/WorkerAgentManager.h>
 
 namespace WebView {
 
@@ -404,61 +405,21 @@ void NavigationParamsCreation::handle_service_worker_fetch(NonnullRefPtr<Web::Fe
         return;
     }
 
-    auto origin = url.origin();
-    auto site = URL::Site::serialize_for_partitioning(origin);
-    Vector<NonnullRefPtr<WebContentClient>> candidates;
-    WebContentClient::for_each_client([&](WebContentClient& client) {
-        if (!client.is_open() || &client.session() != m_session.ptr() || !site.has_value() || client.site_of_hosted_documents() != site
-            || !client.hosts_a_document_of_origin(origin))
-            return IterationDecision::Continue;
-        candidates.append(client);
-        return IterationDecision::Continue;
-    });
-    try_service_worker_fetch(move(candidates), move(request), move(complete));
-}
-
-void NavigationParamsCreation::try_service_worker_fetch(Vector<NonnullRefPtr<WebContentClient>> candidates, NonnullRefPtr<Web::Fetch::Infrastructure::Request> request, Function<void(RefPtr<Web::Fetch::Infrastructure::Response>)> complete)
-{
-    using namespace Web::Fetch::Infrastructure;
-    if (candidates.is_empty()) {
+    auto registration = WorkerAgentManager::the().navigation_service_worker_for(*m_session, url);
+    if (!registration.has_value()) {
         complete(nullptr);
         return;
     }
-    auto endpoint = candidates.take_last();
-    auto origin = request->current_url().origin();
-    if (!endpoint->is_open() || !endpoint->hosts_a_document_of_origin(origin)) {
-        try_service_worker_fetch(move(candidates), move(request), move(complete));
-        return;
-    }
-    auto weak_client = endpoint->make_weak_ptr<WebContentClient>();
-    auto probe_id = endpoint->probe_navigation_service_worker_registration(request->current_url(),
-        [weak_this = make_weak_ptr(), weak_client, origin = move(origin), request, candidates = move(candidates), complete = move(complete)](Optional<bool> owns_registration) mutable {
-            auto self = weak_this.strong_ref();
-            if (!self || self->m_cancelled)
-                return;
-            self->m_abort_service_worker_fetch = {};
-            auto client = weak_client.strong_ref();
-            if (!owns_registration.value_or(false) || !client || !client->is_open()
-                || client->site_of_hosted_documents() != URL::Site::serialize_for_partitioning(origin)
-                || !client->hosts_a_document_of_origin(origin)) {
-                self->try_service_worker_fetch(move(candidates), move(request), move(complete));
-                return;
-            }
-            self->dispatch_service_worker_fetch(*client, move(request), move(complete));
-        });
-    m_abort_service_worker_fetch = [weak_client, probe_id] {
-        if (auto client = weak_client.strong_ref())
-            client->cancel_navigation_service_worker_registration_probe(probe_id);
-    };
+    dispatch_service_worker_fetch(registration->host, registration->scope, move(request), move(complete));
 }
 
-void NavigationParamsCreation::dispatch_service_worker_fetch(WebContentClient& endpoint, NonnullRefPtr<Web::Fetch::Infrastructure::Request> request, Function<void(RefPtr<Web::Fetch::Infrastructure::Response>)> complete)
+void NavigationParamsCreation::dispatch_service_worker_fetch(WebContentClient& endpoint, URL::URL const& scope, NonnullRefPtr<Web::Fetch::Infrastructure::Request> request, Function<void(RefPtr<Web::Fetch::Infrastructure::Response>)> complete)
 {
     using namespace Web::Fetch::Infrastructure;
     auto origin = request->current_url().origin();
     auto site = URL::Site::serialize_for_partitioning(origin);
     auto weak_client = endpoint.make_weak_ptr<WebContentClient>();
-    auto request_id = endpoint.handle_navigation_service_worker_fetch(request, *m_reserved_client_id,
+    auto request_id = endpoint.handle_navigation_service_worker_fetch(scope, request, *m_reserved_client_id,
         [weak_this = make_weak_ptr(), origin = move(origin), site = move(site), weak_client, request, complete = move(complete)](bool owns_registration, u8 type, Optional<Web::HTML::NavigationResponseDescriptor> result) mutable {
             auto self = weak_this.strong_ref();
             if (!self || self->m_cancelled)

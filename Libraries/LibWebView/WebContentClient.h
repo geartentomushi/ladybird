@@ -128,9 +128,7 @@ public:
     void discard_page_of_undisplayed_top_level_traversable(Web::PageId);
     void close_page_of_closed_tab(Web::PageId page_id);
 
-    u64 probe_navigation_service_worker_registration(URL::URL, Function<void(Optional<bool>)>);
-    void cancel_navigation_service_worker_registration_probe(u64);
-    u64 handle_navigation_service_worker_fetch(Web::Fetch::Infrastructure::Request const&, Web::HTML::EnvironmentId const&, Function<void(bool, u8, Optional<Web::HTML::NavigationResponseDescriptor>)>);
+    u64 handle_navigation_service_worker_fetch(URL::URL const& scope, Web::Fetch::Infrastructure::Request const&, Web::HTML::EnvironmentId const&, Function<void(bool, u8, Optional<Web::HTML::NavigationResponseDescriptor>)>);
     void abort_navigation_service_worker_fetch(u64 request_id);
 
     void set_compositor_connection_id(Badge<Application>, i32);
@@ -283,7 +281,7 @@ private:
     virtual void clear_storage_area(Web::StorageAPI::StorageAreaId, String url) override;
     virtual void did_clear_site_data(u64 request_id) override;
     virtual void did_handle_navigation_service_worker_fetch(u64 request_id, bool owns_registration, u8 response_type, Optional<Web::HTML::NavigationResponseDescriptor>) override;
-    virtual void did_probe_navigation_service_worker_registration(u64 request_id, bool owns_registration) override;
+    virtual void set_navigation_service_worker_active(Web::HTML::WorkerAgentOwnerToken, bool) override;
 
     struct PendingSiteStorageClear {
         Function<void()> on_complete;
@@ -294,7 +292,6 @@ private:
 
     HashMap<u64, Function<void(bool, u8, Optional<Web::HTML::NavigationResponseDescriptor>)>> m_navigation_service_worker_fetches;
     u64 m_next_navigation_service_worker_fetch_id { 0 };
-    HashMap<u64, Function<void(Optional<bool>)>> m_navigation_service_worker_probes;
     virtual Messages::WebContentClient::ConnectToIndexedDbResponse connect_to_indexed_db(Web::PageId page_id, Web::HTML::EnvironmentId environment_id) override;
     virtual void indexed_db_request(u64 client_id, ByteBuffer request) override;
     virtual void disconnect_from_indexed_db(u64 client_id) override;

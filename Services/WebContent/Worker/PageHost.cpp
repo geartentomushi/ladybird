@@ -186,6 +186,11 @@ bool PageHost::can_hand_fetches_to_owners_service_worker() const
     return m_client.dedicated_worker_thread_link();
 }
 
+void PageHost::set_navigation_service_worker_active(Web::HTML::WorkerAgentOwnerToken owner_token, bool active)
+{
+    m_client.async_set_navigation_service_worker_active(owner_token, active);
+}
+
 void PageHost::hand_fetch_to_owners_service_worker(NonnullRefPtr<Web::Fetch::Infrastructure::Request> request, String client_id, bool is_worker_script_fetch, NonnullRefPtr<Web::ServiceWorker::FetchEventAbortSignal> const& abort_signal, GC::Ref<GC::Function<void(RefPtr<Web::Fetch::Infrastructure::Response>)>> on_response)
 {
     auto* link = m_client.dedicated_worker_thread_link();

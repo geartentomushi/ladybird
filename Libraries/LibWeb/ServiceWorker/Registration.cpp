@@ -11,6 +11,7 @@
 #include <LibWeb/DOMURL/DOMURL.h>
 #include <LibWeb/HTML/EventLoop/EventLoop.h>
 #include <LibWeb/HTML/Scripting/Environments.h>
+#include <LibWeb/HTML/WorkerAgentParent.h>
 #include <LibWeb/ServiceWorker/Registration.h>
 
 namespace Web::ServiceWorker {
@@ -163,7 +164,11 @@ Vector<Registration*> Registration::for_storage_key(StorageAPI::StorageKey const
 
 void Registration::remove(StorageAPI::StorageKey const& key, URL::URL const& scope)
 {
-    (void)registration_map().remove({ key, scope.serialize(URL::ExcludeFragment::Yes).to_byte_string() });
+    auto registration = registration_map().take({ key, scope.serialize(URL::ExcludeFragment::Yes).to_byte_string() });
+    if (registration.has_value()) {
+        if (auto* worker = (*registration)->active_worker(); worker && worker->agent)
+            worker->agent->set_navigation_service_worker_active(false);
+    }
 }
 
 // https://w3c.github.io/ServiceWorker/#get-newest-worker

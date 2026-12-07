@@ -231,6 +231,11 @@ void WorkerAgentParent::run_service_worker_lifecycle_step(ServiceWorkerLifecycle
     m_dedicated_worker_thread_link->run_service_worker_lifecycle_step(step, request_id);
 }
 
+void WorkerAgentParent::set_navigation_service_worker_active(bool active)
+{
+    Bindings::principal_host_defined_page(m_outside_settings->realm()).client().set_navigation_service_worker_active(m_owner_token, active);
+}
+
 static GC::Ptr<ServiceWorker::ServiceWorkerContainer> service_worker_container_for_client(EnvironmentSettingsObject& settings)
 {
     if (auto* window = window_from_global_object(settings.global_object()))

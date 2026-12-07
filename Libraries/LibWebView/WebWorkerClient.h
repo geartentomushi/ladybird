@@ -34,6 +34,7 @@ class WEBVIEW_API WebWorkerClient final
     , public WebWorkerClientEndpoint
     , public IndexedDBClientOwner {
     C_OBJECT_ABSTRACT(WebWorkerClient);
+    friend class WorkerAgentManager;
 
 public:
     WebWorkerClient(NonnullOwnPtr<IPC::Transport>, BrowsingSession&, Web::HTML::WorkerAgentId agent_id);
@@ -65,6 +66,7 @@ public:
     void keep_script_blob_url_until_script_loads(BlobURLHandle handle) { m_script_blob_url = move(handle); }
 
     virtual void did_close_worker() override;
+    virtual void set_navigation_service_worker_active(Web::HTML::WorkerAgentOwnerToken, bool) override;
     virtual void did_close_shared_worker() override;
     virtual void did_finish_loading_worker_script(bool worker_is_secure_context) override;
     virtual void did_fail_loading_worker_script() override;
@@ -100,6 +102,8 @@ private:
     WeakPtr<WebContentClient> m_host;
     Optional<u64> m_image_decoder_client_generation;
     Web::HTML::WorkerAgentId m_agent_id { 0 };
+    Optional<URL::URL> m_navigation_service_worker_scope;
+    Web::HTML::WorkerAgentOwnerToken m_navigation_service_worker_owner_token { 0 };
     Vector<URL::Origin> m_permission_origins;
 
     OwnPtr<CanonicalWorkerEnvironmentSettingsObject> m_inside_settings;

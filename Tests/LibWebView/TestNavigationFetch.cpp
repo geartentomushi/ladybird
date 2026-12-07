@@ -37,6 +37,7 @@
 #include <LibWebView/NavigationParamsCreation.h>
 #include <LibWebView/NavigationRequest.h>
 #include <LibWebView/WebContentClient.h>
+#include <LibWebView/WorkerAgentManager.h>
 
 namespace {
 
@@ -353,7 +354,7 @@ NonnullRefPtr<Request> canonical_navigation_request(WebView::CanonicalNavigable 
     return request;
 }
 
-TEST_CASE(closing_a_page_does_not_settle_a_pending_service_worker_navigation_probe)
+TEST_CASE(closing_a_page_does_not_settle_a_pending_service_worker_navigation_fetch)
 {
     Test::HeadlessTestEnvironment environment { "TestNavigationServiceWorkerProbe"sv };
     auto app = TRY_OR_FAIL(environment.create_application<TestApplication>());
@@ -364,13 +365,20 @@ TEST_CASE(closing_a_page_does_not_settle_a_pending_service_worker_navigation_pro
     RefPtr client = &page.client();
 
     auto url = URL::Parser::basic_parse("https://example.test/"sv).release_value();
+    auto request = Request::create();
+    request->set_url(url);
+    request->set_origin(url.origin());
+    request->set_destination(Request::Destination::Document);
+    auto reserved_client = WebView::create_a_navigation_reserved_client(view->traversable(), url);
+    request->set_reserved_client_snapshot(reserved_client.context);
     struct ProbeResult : RefCounted<ProbeResult> {
         bool completed { false };
     };
     auto result = make_ref_counted<ProbeResult>();
-    client->probe_navigation_service_worker_registration(url, [result](Optional<bool> owns_registration) {
-        EXPECT(owns_registration.has_value());
-        EXPECT(!owns_registration.value_or(true));
+    client->handle_navigation_service_worker_fetch(url, request, reserved_client.id, [result](bool owns_registration, u8 response_type, auto response) {
+        EXPECT(!owns_registration);
+        EXPECT_EQ(response_type, 0u);
+        EXPECT(!response.has_value());
         result->completed = true;
     });
 
@@ -383,6 +391,78 @@ TEST_CASE(closing_a_page_does_not_settle_a_pending_service_worker_navigation_pro
     deadline->start();
     spin_until([&] { return result->completed || timed_out; });
     EXPECT(result->completed);
+}
+
+TEST_CASE(navigation_service_worker_scopes_require_a_current_origin_and_a_live_worker)
+{
+    Test::HeadlessTestEnvironment environment { "TestNavigationServiceWorkerScopes"sv };
+    auto app = TRY_OR_FAIL(environment.create_application<TestApplication>());
+    auto theme_path = LexicalPath::join(WebView::s_ladybird_resource_root, "themes"sv, "Default.ini"sv);
+    auto theme = TRY_OR_FAIL(Gfx::load_system_theme(theme_path.string()));
+    auto view = WebView::HeadlessWebView::create(theme, { 800, 600 });
+    auto& page = view->page();
+    auto& client = page.client();
+    auto& manager = WebView::WorkerAgentManager::the();
+    auto base_scope = URL::Parser::basic_parse("https://example.test/page"sv).release_value();
+    auto query_scope = URL::Parser::basic_parse("https://example.test/page?mode=worker"sv).release_value();
+    auto query_url = URL::Parser::basic_parse("https://example.test/page?mode=worker&source=test#anchor"sv).release_value();
+    auto origin = base_scope.origin();
+    WebView::CanonicalWorkerEnvironmentSettingsObject outside_settings { origin, origin, false, Web::HTML::EnvironmentId::generate() };
+    auto& document = view->traversable().active_document();
+
+    auto start_worker = [&](URL::URL const& scope, Web::HTML::WorkerAgentOwnerToken token) {
+        auto transport = MUST(IPC::Transport::create_paired());
+        Web::HTML::WorkerAgentStartRequest request {
+            .url = URL::Parser::basic_parse("https://example.test/worker.js"sv).release_value(),
+            .agent_type = Web::HTML::AgentType::ServiceWorker,
+            .name = {},
+            .outside_port = Web::HTML::TransferDataEncoder {},
+            .outside_settings = settings_claiming_an_origin(document, origin),
+            .owner_token = token,
+            .service_worker_registration = Web::HTML::ServiceWorkerRegistrationSnapshot { .scope_url = scope, .script_resources = {} },
+        };
+        manager.register_dedicated_worker(client, page.id(), outside_settings, move(request), move(transport.remote_handle));
+        manager.set_navigation_service_worker_active(client, token, true);
+        return move(transport.local);
+    };
+    auto find_worker = [&](URL::URL const& url) {
+        return manager.navigation_service_worker_for(client.session(), url);
+    };
+
+    document.set_origin_for_testing(origin);
+    client.note_hosted_document(document);
+    EXPECT(client.hosts_a_document_of_origin(origin));
+    auto base_worker = start_worker(base_scope, 1);
+    auto query_worker = start_worker(query_scope, 2);
+    auto matched = find_worker(query_url);
+    VERIFY(matched.has_value());
+    EXPECT_EQ(matched->scope, query_scope);
+    EXPECT_EQ(&matched->host, &client);
+
+    query_worker->close();
+    bool timed_out = false;
+    auto deadline = Core::Timer::create_single_shot(AK::Duration::from_seconds(5), [&] { timed_out = true; });
+    deadline->start();
+    spin_until([&] {
+        auto current = find_worker(query_url);
+        return timed_out || (current.has_value() && current->scope == base_scope);
+    });
+    EXPECT(!timed_out);
+    manager.set_navigation_service_worker_active(client, 1, false);
+    EXPECT(!find_worker(query_url).has_value());
+
+    document.set_origin_for_testing(origin_of("https://unrelated.test/"sv));
+    EXPECT(client.has_hosted_document_of_origin(origin));
+    EXPECT(!client.hosts_a_document_of_origin(origin));
+    auto stale_worker = start_worker(query_scope, 3);
+    EXPECT(!find_worker(query_url).has_value());
+
+    document.set_origin_for_testing(origin);
+    page.close();
+    EXPECT(client.is_open());
+    EXPECT(!client.hosts_a_document_of_origin(origin));
+    auto pageless_worker = start_worker(query_scope, 4);
+    EXPECT(!find_worker(query_url).has_value());
 }
 
 Vector<Optional<NavigationRequestSites>> sites_of_a_redirected_fetch(NonnullRefPtr<Request> request, StringView redirect_url)
