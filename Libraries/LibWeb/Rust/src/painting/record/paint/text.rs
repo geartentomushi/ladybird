@@ -11,6 +11,8 @@ use crate::css::color_resolution::{ColorResolutionInput, to_color};
 use crate::css::css_pixels::{CssPixelRect, CssPixels};
 use crate::css::property_metadata::property_id;
 use crate::css::svg_paint::svg_paint_color;
+use crate::fast_hash::FastMap;
+use crate::layout::inline_content::ClusterGeometry;
 use crate::layout::node_data::{NodeFlag, NodeSlotId};
 use crate::layout::text_chunker::GraphemeSegmenter;
 use crate::layout::text_emphasis;
@@ -1679,6 +1681,20 @@ impl EmphasisGlyphs {
     }
 }
 
+#[derive(Default)]
+pub(crate) struct UprightEmphasisGeometryCache(FastMap<(NodeSlotId, u32), ClusterGeometry>);
+
+impl UprightEmphasisGeometryCache {
+    fn get_or_build(
+        &mut self,
+        block: NodeSlotId,
+        fragment_index: u32,
+        build: impl FnOnce() -> ClusterGeometry,
+    ) -> &ClusterGeometry {
+        self.0.entry((block, fragment_index)).or_insert_with(build)
+    }
+}
+
 fn emphasis_glyphs<O: Observer>(
     recorder: &mut PaintRecorder<'_, O>,
     block: NodeSlotId,
@@ -1751,8 +1767,9 @@ fn emphasis_glyphs<O: Observer>(
     if run.is_upright {
         let geometry = recorder
             .upright_emphasis_geometry
-            .entry((block, span.fragment_index))
-            .or_insert_with(|| run.upright_emphasis_geometry(style.letter_spacing().to_float()));
+            .get_or_build(block, span.fragment_index, || {
+                run.upright_emphasis_geometry(style.letter_spacing().to_float())
+            });
         place_marks(geometry);
     } else {
         run.with_cluster_geometry(place_marks);
@@ -1823,6 +1840,24 @@ pub(crate) fn paint_cursor<O: Observer>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn upright_emphasis_geometry_is_built_once_per_fragment() {
+        let mut cache = UprightEmphasisGeometryCache::default();
+        let block = NodeSlotId::new(0, 1);
+        let builds = std::cell::Cell::new(0);
+        let build = || {
+            builds.set(builds.get() + 1);
+            ClusterGeometry::default()
+        };
+        for _ in 0..3 * 128 {
+            cache.get_or_build(block, 0, build);
+        }
+        assert_eq!(builds.get(), 1);
+        cache.get_or_build(block, 1, build);
+        cache.get_or_build(NodeSlotId::new(1, 1), 0, build);
+        assert_eq!(builds.get(), 3);
+    }
 
     #[test]
     fn cached_grapheme_boundaries_preserve_context_at_span_edges() {
