@@ -341,17 +341,13 @@ impl GlyphRunRecord {
         ClusterGeometry::with_advances(self, Some(self.font.facts().pixel_size), |_: u32| 0.0)
     }
 
-    pub(crate) fn with_non_upright_emphasis_geometry<R>(
+    pub(crate) fn non_upright_emphasis_geometry(
         &self,
         text: &[u16],
         letter_spacing: f32,
         word_spacing: f32,
-        callback: impl FnOnce(&ClusterGeometry) -> R,
-    ) -> R {
-        if letter_spacing == 0.0 && word_spacing == 0.0 {
-            return self.with_cluster_geometry(callback);
-        }
-        let geometry = ClusterGeometry::with_advances(self, None, |cluster_start| {
+    ) -> ClusterGeometry {
+        ClusterGeometry::with_advances(self, None, |cluster_start| {
             let index = cluster_start as usize;
             if index >= text.len() {
                 return 0.0;
@@ -364,8 +360,7 @@ impl GlyphRunRecord {
                 spacing += word_spacing;
             }
             spacing
-        });
-        callback(&geometry)
+        })
     }
 }
 
@@ -386,6 +381,7 @@ struct ClusterExtent {
     left: f32,
     right: f32,
     is_rtl: bool,
+    had_positive_spacing: bool,
 }
 
 impl ClusterExtent {
@@ -416,7 +412,7 @@ impl ClusterGeometry {
             .iter()
             .take_while(|cluster| cluster.start() < end)
         {
-            if cluster.right <= cluster.left {
+            if cluster.right < cluster.left || (cluster.right == cluster.left && !cluster.had_positive_spacing) {
                 continue;
             }
             let a = cluster.x_at(start.max(cluster.start()));
@@ -424,7 +420,7 @@ impl ClusterGeometry {
             left = left.min(a.min(b));
             right = right.max(a.max(b));
         }
-        (left < right).then(|| (left + right) / 2.0)
+        (left <= right).then(|| (left + right) / 2.0)
     }
 
     /// The bytes the geometry holds on the heap.
@@ -447,11 +443,11 @@ impl ClusterGeometry {
         while let Some(placed) = glyphs.next() {
             let length = placed.glyph.length_in_code_units();
             // NB: Upright glyphs are placed across the line, so their advances give their inline positions.
-            let (left, right) = if let Some(advance) = upright_advance {
+            let (left, right, had_positive_spacing) = if let Some(advance) = upright_advance {
                 if length == 0 || !placed.glyph.should_paint() {
                     continue;
                 }
-                (placed.y, placed.y + advance)
+                (placed.y, placed.y + advance, false)
             } else {
                 let left = if run.is_upright { pen } else { placed.x };
                 let spacing = if placed.glyph.should_paint()
@@ -462,7 +458,7 @@ impl ClusterGeometry {
                 } else {
                     0.0
                 };
-                (left, left + (placed.glyph.advance - spacing))
+                (left, left + (placed.glyph.advance - spacing), spacing > 0.0)
             };
             pen += placed.glyph.advance;
             if length > 0 {
@@ -473,11 +469,13 @@ impl ClusterGeometry {
                     left,
                     right,
                     is_rtl: placed.is_rtl,
+                    had_positive_spacing,
                 });
             } else if let Some(cluster) = clusters.last_mut() {
                 // Another glyph of the cluster before it in glyph order.
                 cluster.left = cluster.left.min(left);
                 cluster.right = cluster.right.max(right);
+                cluster.had_positive_spacing |= had_positive_spacing;
             }
         }
         clusters.sort_by_key(|cluster| cluster.start);

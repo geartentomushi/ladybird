@@ -1,0 +1,16 @@
+<!DOCTYPE html>
+<html class="reftest-wait">
+<title>Emphasis marks over zero-advance clusters with letter spacing</title>
+<link rel="match" href="../../expected/css/text-emphasis-zero-advance-ref.html">
+<style>
+    @font-face {
+        font-family: Lato;
+        src: url("../../input/wpt-import/fonts/Lato-Medium.ttf");
+    }
+    body { margin: 40px; font: 64px/1.7 Lato; }
+    span { color: transparent; text-emphasis: dot green; letter-spacing: 32px; }
+</style>
+<span>&#x0301;</span>
+<script>
+    document.fonts.ready.then(() => document.documentElement.classList.remove("reftest-wait"));
+</script>

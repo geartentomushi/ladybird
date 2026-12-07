@@ -1507,7 +1507,11 @@ pub(crate) fn text_emphasis_ink(
     let actual_center_extents = if run.is_upright {
         Some(center_extents(&run.upright_emphasis_geometry())?)
     } else if letter_spacing != 0.0 || word_spacing != 0.0 {
-        Some(run.with_non_upright_emphasis_geometry(text, letter_spacing, word_spacing, center_extents)?)
+        Some(center_extents(&run.non_upright_emphasis_geometry(
+            text,
+            letter_spacing,
+            word_spacing,
+        ))?)
     } else {
         None
     };
@@ -1717,9 +1721,9 @@ impl EmphasisGlyphs {
 }
 
 #[derive(Default)]
-pub(crate) struct UprightEmphasisGeometryCache(FastMap<(NodeSlotId, u32), ClusterGeometry>);
+pub(crate) struct EmphasisGeometryCache(FastMap<(NodeSlotId, u32), ClusterGeometry>);
 
-impl UprightEmphasisGeometryCache {
+impl EmphasisGeometryCache {
     fn get_or_build(
         &mut self,
         block: NodeSlotId,
@@ -1799,21 +1803,23 @@ fn emphasis_glyphs<O: Observer>(
             start = next;
         }
     };
+    let letter_spacing = style.letter_spacing().to_double() as f32;
+    let word_spacing = style.word_spacing().to_double() as f32;
     if run.is_upright {
         let geometry = recorder
-            .upright_emphasis_geometry
+            .emphasis_geometry
             .get_or_build(block, span.fragment_index, || run.upright_emphasis_geometry());
         place_marks(geometry);
-    } else {
+    } else if letter_spacing != 0.0 || word_spacing != 0.0 {
         let text = rendered
             .text
             .get(fragment.start..fragment.start + fragment.length_in_code_units)?;
-        run.with_non_upright_emphasis_geometry(
-            text,
-            style.letter_spacing().to_double() as f32,
-            style.word_spacing().to_double() as f32,
-            place_marks,
-        );
+        let geometry = recorder.emphasis_geometry.get_or_build(block, span.fragment_index, || {
+            run.non_upright_emphasis_geometry(text, letter_spacing, word_spacing)
+        });
+        place_marks(geometry);
+    } else {
+        run.with_cluster_geometry(place_marks);
     }
     (!mark_glyphs.is_empty()).then_some(EmphasisGlyphs {
         baseline: placement.baseline,
@@ -1883,8 +1889,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn upright_emphasis_geometry_is_built_once_per_fragment() {
-        let mut cache = UprightEmphasisGeometryCache::default();
+    fn emphasis_geometry_is_built_once_per_fragment() {
+        let mut cache = EmphasisGeometryCache::default();
         let block = NodeSlotId::new(0, 1);
         let builds = std::cell::Cell::new(0);
         let build = || {
