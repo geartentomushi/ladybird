@@ -69,6 +69,8 @@
                 }
                 if (url.pathname.endsWith("/page.html"))
                     event.respondWith(page("intercepted navigation", event));
+                if (url.pathname.endsWith("/empty.html"))
+                    event.respondWith(new Response(null, { headers: { "Content-Type": "text/html" } }));
                 if (url.pathname.endsWith("/redirect.html"))
                     event.respondWith(Response.redirect(new URL("target.html", url).href, 302));
                 if (url.pathname.endsWith("/fetched.html"))
@@ -150,6 +152,7 @@
         // NB: The iframe first leaves its initial about:blank document, whose window a same-origin load would reuse.
         println(await navigate(outOfScopeURL));
         println(await navigate(new URL("page.html", scope).href));
+        println(await load(new URL("empty.html", scope).href));
         println(await navigate(networkPageURL));
         println(await navigate(fetchedURL));
         println(await navigate(new URL("other-file.html", scope).href));
