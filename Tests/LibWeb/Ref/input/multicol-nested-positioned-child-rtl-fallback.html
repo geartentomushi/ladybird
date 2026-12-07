@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<link rel="match" href="../expected/multicol-nested-positioned-child-rtl-fallback.html">
+<style>
+    body { margin: 0; }
+    .outer { width: 200px; height: 100px; columns: 2; column-gap: 0; column-fill: auto; }
+    .inner { width: 100px; columns: 2; column-gap: 0; column-fill: auto; direction: rtl; }
+    .containing-block { position: relative; }
+    .positioned { position: absolute; }
+</style>
+<div class="outer">
+    <div class="containing-block">
+        <div class="positioned" style="background: blue">
+            <div class="inner">
+                <div class="containing-block" style="height: 400px; direction: ltr">
+                    <div class="positioned" style="height: 400px; width: 50px; background: green"></div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>

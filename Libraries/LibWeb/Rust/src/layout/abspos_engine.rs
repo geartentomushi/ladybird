@@ -189,7 +189,7 @@ struct ColumnAbsposAncestors {
     fixed: Node,
     chain: Node,
     column_depth: usize,
-    in_flow_columns: bool,
+    routes_nested_column_abspos: bool,
     depth: usize,
     has_inline_containing_block: bool,
 }
@@ -398,7 +398,7 @@ pub(super) fn column_abspos_eligibility(pass: &LayoutPass<'_>) -> ColumnAbsposEl
             if chain != node {
                 eligibility.chains_with_descendants.insert(chain);
             } else if !fixed && !ancestors.absolute_chain.is_invalid() {
-                if ancestors.in_flow_columns
+                if ancestors.routes_nested_column_abspos
                     && ancestors.relative_depth > ancestors.column_depth
                     && ancestors.column_depth > chain_column_depths[&ancestors.absolute_chain]
                 {
@@ -468,7 +468,9 @@ pub(super) fn column_abspos_eligibility(pass: &LayoutPass<'_>) -> ColumnAbsposEl
             let facts = NodeFacts::new(pass, node);
             if facts.lays_out_in_columns() {
                 ancestors.column_depth = ancestors.depth;
-                ancestors.in_flow_columns = !facts.is_absolutely_positioned() && !facts.is_floating();
+                ancestors.routes_nested_column_abspos = !facts.is_absolutely_positioned()
+                    && !facts.is_floating()
+                    && StyleValues::for_node(pass, node).direction() != direction::RTL;
             }
             ancestors.depth += 1;
             stack.push((child, ancestors));
