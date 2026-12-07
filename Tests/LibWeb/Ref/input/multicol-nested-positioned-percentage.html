@@ -1,0 +1,13 @@
+<!DOCTYPE html>
+<link rel="help" href="https://www.w3.org/TR/css-position-3/#abspos-breaking">
+<link rel="match" href="../expected/multicol-nested-positioned-percentage-ref.html">
+<style>
+    body { margin: 0; }
+    .outer { columns: 2; column-fill: auto; gap: 0; width: 100px; height: 100px; }
+    .inner { position: relative; columns: 2; gap: 0; background: yellow; }
+    .in-flow { height: 300px; }
+    .bottom, .top { position: absolute; width: 20px; height: 60%; }
+    .bottom { bottom: 0; left: 0; background: green; }
+    .top { top: 0; left: 20px; background: blue; }
+</style>
+<div class="outer"><div class="inner"><div class="in-flow"></div><div class="bottom"></div><div class="top"></div></div></div>

@@ -1,0 +1,10 @@
+<!DOCTYPE html>
+<link rel="match" href="../expected/multicol-nested-positioned-balanced-ref.html">
+<style>
+    body { margin: 0; }
+    .outer { columns: 2; gap: 0; width: 100px; }
+    .inner { position: relative; columns: 2; gap: 0; height: 50px; }
+    .abs { position: absolute; background: green; width: 50px; height: 100px; }
+    .filler { height: 50px; break-inside: avoid; }
+</style>
+<div class="outer"><div><div class="inner"><div class="abs"></div></div></div><div class="filler"></div></div>

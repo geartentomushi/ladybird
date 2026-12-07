@@ -417,6 +417,7 @@ fn sizing_directives_match_ignoring_unobserved(
         ruby_justification_inline_size,
         ruby_annotation_column_widths,
         root_is_measured_for_its_content_block_size,
+        defer_own_column_abspos,
     } = a;
     *forced_content_block_size == b.forced_content_block_size
         && *forced_min_border_box_block_size == b.forced_min_border_box_block_size
@@ -432,6 +433,7 @@ fn sizing_directives_match_ignoring_unobserved(
         && *ruby_justification_inline_size == b.ruby_justification_inline_size
         && *ruby_annotation_column_widths == b.ruby_annotation_column_widths
         && *root_is_measured_for_its_content_block_size == b.root_is_measured_for_its_content_block_size
+        && *defer_own_column_abspos == b.defer_own_column_abspos
 }
 
 /// What must still be true for a stored entry to be replayed: the slot

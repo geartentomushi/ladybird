@@ -1,0 +1,13 @@
+<!DOCTYPE html>
+<style>
+    body { margin: 0; }
+    .column { position: absolute; top: 0; width: 50px; background: yellow; }
+    .first { left: 0; height: 100px; }
+    .second { left: 50px; height: 50px; }
+    .bottom, .top { position: absolute; width: 20px; }
+    .bottom { bottom: 0; left: 0; height: 40px; background: green; }
+    .second .bottom { height: 50px; }
+    .top { top: 0; left: 20px; height: 90px; background: blue; }
+</style>
+<div class="column first"><div class="bottom"></div><div class="top"></div></div>
+<div class="column second"><div class="bottom"></div></div>
