@@ -1203,6 +1203,14 @@ impl RetainedState {
         if old_style_record == new_style_record {
             return 0;
         }
+        if pseudo_kind == super::publication::pseudo_kind::FIRST_LINE {
+            return StyleInvalidation {
+                level: INVALIDATION_REPAINT,
+                any_computed_value_changed: true,
+                ..StyleInvalidation::default()
+            }
+            .pack();
+        }
         // NB: Highlight pseudo-elements do not generate boxes or affect layout.
         if super::publication::pseudo_kind::is_highlight(pseudo_kind) {
             return StyleInvalidation {

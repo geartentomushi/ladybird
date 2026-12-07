@@ -1701,6 +1701,13 @@ impl ComputedGroupSets {
             })
         })
     }
+
+    pub(super) fn nodes_with_pseudo_style(&self, kind: u8) -> impl Iterator<Item = StyleNodeID> + '_ {
+        self.pseudo_rows_by_node
+            .iter()
+            .filter(move |(_, rows)| rows.iter().any(|row| row.kind == kind && row.published))
+            .map(|(&node, _)| node)
+    }
     /// The pseudo-element kinds this node holds published computed styles for.
     pub fn assigned_pseudo_kinds(&self, node: StyleNodeID) -> impl Iterator<Item = u8> + '_ {
         self.pseudo_rows(node)

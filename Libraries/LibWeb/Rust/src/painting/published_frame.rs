@@ -15,6 +15,7 @@
 use crate::cow_column::ColumnSnapshot;
 use crate::css::css_pixels::CssPixelPoint;
 use crate::css::style::{HoverFrameLease, StyleRecordLease};
+use crate::fast_hash::FastMap;
 use crate::layout::LayoutNodeArena;
 use crate::layout::PublishedTextSlot;
 use crate::layout::SLOTS_PER_CHUNK;
@@ -22,6 +23,7 @@ use crate::layout::fragment_tree::FragmentLink;
 use crate::layout::node_data::{NodeSlotId, PaintNode};
 use crate::layout::tree_shape::PUBLISHED_ROWS_PER_CHUNK;
 use crate::painting::layer_image_paint_facts::LayerImagePaintFactsTable;
+use crate::painting::paint_read::PaintRow;
 use crate::painting::paint_state::{CustomHighlightPseudoStyles, PaintState, SelectionPseudoStyles};
 use crate::painting::paintable_data::{CommittedSideData, PaintableData};
 use crate::painting::paintable_rows::{CommittedFragmentLinkSlot, PAINTABLE_SLOTS_PER_CHUNK};
@@ -275,8 +277,11 @@ pub(crate) struct PublishedFrame {
     paint_generation: PaintGeneration,
     everything_changed_at: PaintGeneration,
     paint_state: PublishedPaintState,
+    first_line_colors: Arc<FirstLineColors>,
     _style_records: FrameStyleRecords,
 }
+
+type FirstLineColors = FastMap<NodeSlotId, FastMap<u32, u32>>;
 
 enum FrameStyleRecords {
     Every(#[expect(dead_code, reason = "held for the payloads it keeps")] StyleRecordLease),
@@ -291,6 +296,7 @@ pub(crate) struct HeldFrame {
     paint_generation: PaintGeneration,
     everything_changed_at: PaintGeneration,
     paint_state: PublishedPaintState,
+    first_line_colors: Arc<FirstLineColors>,
     style_records: Arc<HoverFrameLease>,
     viewport: NodeSlotId,
 }
@@ -309,6 +315,7 @@ impl HeldFrame {
             paint_generation: self.paint_generation,
             everything_changed_at: self.everything_changed_at,
             paint_state: paint_state_where_scrolled(&self.rows, &self.paint_state, scrolled),
+            first_line_colors: Arc::clone(&self.first_line_colors),
             _style_records: FrameStyleRecords::NamedByItsRows(Arc::clone(&self.style_records)),
         }
     }
@@ -356,17 +363,88 @@ impl LayoutNodeArena {
     pub(crate) fn freeze_frame(&mut self) -> PublishedFrame {
         self.settle_ink_overflow();
         let rows = self.publish_rows();
+        let first_line_colors = self.first_line_colors(&rows);
         PublishedFrame {
             rows,
             paint_generation: self.take_paint_generation(),
             everything_changed_at: self.everything_changed_at(),
             paint_state: PublishedPaintState::new(self.paint_state()),
+            first_line_colors: Arc::new(first_line_colors),
             _style_records: FrameStyleRecords::Every(self.with_style_store(|engine| engine.lease_style_records())),
         }
+    }
+
+    fn first_line_colors(&self, rows: &PublishedRows) -> FirstLineColors {
+        self.with_style_store(|engine| {
+            let mut colors = FirstLineColors::default();
+            for (element, color) in engine.first_line_colors() {
+                let block = self.bound_row(element);
+                let Some(row) = rows.node(block) else {
+                    continue;
+                };
+                let Some(style) = row.style() else {
+                    continue;
+                };
+                let display = style.display();
+                if !(display.is_flow_root_inside() || display.is_flow_inside() && !display.is_inline_outside())
+                    || !rows.paintable_row_is_populated(block)
+                {
+                    continue;
+                }
+                let side = rows.committed_side_data(block);
+                let Some(line) = side
+                    .lines()
+                    .iter()
+                    .find(|line| line.fragment_count != 0 || line.has_forced_break)
+                else {
+                    continue;
+                };
+                let mut inherits = FastMap::default();
+                inherits.insert(block, true);
+                let mut path = Vec::new();
+                for index in line.first_fragment..line.first_fragment + line.fragment_count {
+                    let fragment = &side.fragments()[index as usize];
+                    if fragment.glyph_run.is_none()
+                        || !rows
+                            .node(fragment.style_source)
+                            .and_then(PaintRow::style)
+                            .is_some_and(|style| style.inherited_text().webkit_text_fill_color_is_current_color)
+                    {
+                        continue;
+                    }
+                    let mut source = fragment.style_source;
+                    let inherited = loop {
+                        if let Some(&inherits_color) = inherits.get(&source) {
+                            break inherits_color;
+                        }
+                        let Some(row) = rows.node(source) else {
+                            break false;
+                        };
+                        if !engine.style_inherits_color(row.style_record) {
+                            inherits.insert(source, false);
+                            break false;
+                        }
+                        path.push(source);
+                        source = row.parent;
+                    };
+                    for source in path.drain(..) {
+                        inherits.insert(source, inherited);
+                    }
+                    if inherited {
+                        colors.entry(block).or_default().insert(index, color);
+                    }
+                }
+            }
+            colors
+        })
     }
 }
 
 impl PublishedFrame {
+    pub(crate) fn first_line_color(&self, block: NodeSlotId, fragment_index: u32) -> Option<u32> {
+        self.first_line_colors.get(&block)?.get(&fragment_index).copied()
+    }
+
     /// Moves the frame's scroll containers to where `scrolled` says the compositor scrolled them to, by the identity of
     /// their nodes, and leaves the others where the frame had them.
     pub(crate) fn scroll_to_where_scrolled(&mut self, scrolled: &[(i64, CssPixelPoint)]) {
@@ -388,6 +466,7 @@ impl PublishedFrame {
             paint_state: self
                 .paint_state
                 .with_scroll_own_offsets(Arc::clone(&self.paint_state.scroll_own_offsets)),
+            first_line_colors: Arc::clone(&self.first_line_colors),
             style_records,
             viewport,
         }
