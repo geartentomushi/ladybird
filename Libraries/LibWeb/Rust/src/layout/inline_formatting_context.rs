@@ -4826,6 +4826,7 @@ impl<'context> InlineFormattingContext<'context> {
             .flatten()
             .filter(|pseudo| {
                 pseudo.font() != self.style(self.containing_block).font()
+                    && iterator.entered_inline_boxes().is_empty()
                     && iterator.items().iter().all(|item| {
                         use inline_level_iterator::ItemType;
                         match item.type_ {

@@ -1,0 +1,1 @@
+Empty inline keeps ordinary layout: true
