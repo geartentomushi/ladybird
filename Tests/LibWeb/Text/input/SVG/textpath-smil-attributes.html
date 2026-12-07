@@ -15,6 +15,8 @@
     <text><textPath id="trailingDotPercentage" href="#fallback" startOffset="50.%">Text</textPath></text>
     <text><textPath id="livePath" href="#fallback">Text<animate
         attributeName="path" dur="1s" fill="freeze" from="M 20 220 L 380 220" to="M 20 260 L 380 260"/></textPath></text>
+    <text><textPath id="repeatingPath" href="#fallback">Text<animate
+        attributeName="path" dur="1s" repeatCount="indefinite" from="M 20 220 L 380 220" to="M 20 260 L 380 260"/></textPath></text>
     <text><textPath id="tiedOffset" href="#fallback">Text<animate
         attributeName="startOffset" dur="10s" from="0" to="100"/><animate
         attributeName="startOffset" dur="10s" to="180"/></textPath></text>
@@ -24,15 +26,17 @@
 </svg>
 <script>
 promiseTest(async () => {
-    while (stage.getCurrentTime() < 0.1)
-        await new Promise(resolve => requestAnimationFrame(resolve));
+    const nextFrame = () => new Promise(resolve => requestAnimationFrame(resolve));
+    let phase = stage.getCurrentTime() % 1;
+    while (phase < 0.1 || phase > 0.9) {
+        await nextFrame();
+        phase = stage.getCurrentTime() % 1;
+    }
     const point = (element, coordinate) => Math.round(element.getStartPositionOfChar(0)[coordinate]);
-    const time = stage.getCurrentTime();
-    const liveY = point(livePath, "y");
-    const expectedLiveY = 220 + Math.min(time, 1) * 40;
-    println(`Running path matches the clock: ${Math.abs(liveY - expectedLiveY) <= 1}`);
+    const liveY = point(repeatingPath, "y");
+    println(`Running path matches an intermediate clock sample: ${Math.abs(liveY - (220 + phase * 40)) <= 1}`);
     while (stage.getCurrentTime() < 1.05)
-        await new Promise(resolve => requestAnimationFrame(resolve));
+        await nextFrame();
     println(`Path after the clock runs without a seek: ${point(livePath, "y")}`);
     stage.pauseAnimations();
 
