@@ -3951,6 +3951,10 @@ static CSSPixelPoint determine_the_scroll_into_view_position(Layout::BegunRead c
         VERIFY_NOT_REACHED();
     };
 
+    auto const* margin_element = target.visit(
+        [](Element const* element) { return element; },
+        [](Range const*) -> Element const* { return nullptr; },
+        [](CaretScrollIntoViewTarget caret) -> Element const* { return caret.host; });
     RustFFI::ScrollIntoViewGeometry geometry {
         .target_bounding_border_box = to_ffi(target_bounding_border_box),
         .scrolling_box_rect = to_ffi(scrolling_box_rect),
@@ -3958,14 +3962,14 @@ static CSSPixelPoint determine_the_scroll_into_view_position(Layout::BegunRead c
         .current_scroll_x = current_scroll_position.x().raw_value(),
         .current_scroll_y = current_scroll_position.y().raw_value(),
         .scroll_margin = {},
-        .has_scroll_margin = target.has<Element*>(),
+        .has_scroll_margin = margin_element != nullptr,
         .block_axis_is_horizontal = writing_mode != CSS::WritingMode::HorizontalTb,
         .block_axis_is_reversed = writing_mode == CSS::WritingMode::VerticalRl || writing_mode == CSS::WritingMode::SidewaysRl,
         .inline_axis_is_reversed = (direction == CSS::Direction::Rtl) != (writing_mode == CSS::WritingMode::SidewaysLr),
         .scroll_only_if_needed = scroll_mode == ScrollIntoViewMode::IfNeeded,
     };
-    if (target.has<Element*>()) {
-        auto scroll_margin = target.get<Element*>()->computed_style()->scroll_margin();
+    if (margin_element) {
+        auto scroll_margin = margin_element->computed_style()->scroll_margin();
         geometry.scroll_margin[0] = scroll_margin.top().to_px_or_zero(CSSPixels { 0 }).raw_value();
         geometry.scroll_margin[1] = scroll_margin.right().to_px_or_zero(CSSPixels { 0 }).raw_value();
         geometry.scroll_margin[2] = scroll_margin.bottom().to_px_or_zero(CSSPixels { 0 }).raw_value();

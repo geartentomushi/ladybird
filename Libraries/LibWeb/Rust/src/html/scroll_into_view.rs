@@ -127,17 +127,17 @@ fn alignment_delta(
                 // Do nothing.
                 0
             }
-            // If element edge A is outside scrolling box edge A and element height is less than scrolling box height
+            // If element edge A is outside scrolling box edge A and element height is at most scrolling box height
             // If element edge B is outside scrolling box edge B and element height is greater than scrolling box height
-            else if (element_edge_start <= scrolling_box_edge_start && element_size < scrolling_box_size)
+            else if (element_edge_start <= scrolling_box_edge_start && element_size <= scrolling_box_size)
                 || (element_edge_end >= scrolling_box_edge_end && element_size > scrolling_box_size)
             {
                 // Align element edge A with scrolling box edge A.
                 element_edge_start.saturating_sub(scrolling_box_edge_start)
             }
             // If element edge A is outside scrolling box edge A and element height is greater than scrolling box height
-            // If element edge B is outside scrolling box edge B and element height is less than scrolling box height
-            else if (element_edge_end >= scrolling_box_edge_end && element_size < scrolling_box_size)
+            // If element edge B is outside scrolling box edge B and element height is at most scrolling box height
+            else if (element_edge_end >= scrolling_box_edge_end && element_size <= scrolling_box_size)
                 || (element_edge_start <= scrolling_box_edge_start && element_size > scrolling_box_size)
             {
                 // Align element edge B with scrolling box edge B.
