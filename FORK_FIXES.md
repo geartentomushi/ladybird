@@ -6,6 +6,11 @@ Status tags:
 - **Active** — additive to upstream and kept in the fork.
 - **Fixed upstream / Superseded** — upstream later landed its own fix or full implementation; our fork-only code was dropped during sync (regression tests kept where useful).
 
+### Fork sync follow-up — Give rendering threads more stack for deep layout *(Active)*
+- **Issue**: Deep trees can exhaust the 64 MiB rendering-stage stack after the upstream layout merge.
+- **Why it existed**: Block layout recurses once per nesting level; the Render thread reaches its stack guard during the existing 8,000-level tests.
+- **Fix**: Reserve a 128 MiB stack for rendering-stage threads. The stack is reserved rather than committed, so this increases address-space headroom without preallocating the memory.
+
 ---
 
 ## WebCodecs & Video Playback
