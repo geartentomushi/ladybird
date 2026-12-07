@@ -30,10 +30,15 @@
 <script>
     test(() => {
         const { x: left, y: top } = document.getElementById("outer").getBoundingClientRect();
-        for (const id of ["block", "child"]) {
-            const rects = [...document.getElementById(id).getClientRects()].map(({ x, y, width, height }) =>
+        function printRects(label, box) {
+            const rects = [...box.getClientRects()].map(({ x, y, width, height }) =>
                 `${x - left},${y - top} ${width}x${height}`);
-            println(`${id}: ${rects.join(" | ")}`);
+            println(`${label}: ${rects.join(" | ")}`);
         }
+        const child = document.getElementById("child");
+        printRects("block", document.getElementById("block"));
+        printRects("child", child);
+        child.style.top = "50px";
+        printRects("split child", child);
     });
 </script>
