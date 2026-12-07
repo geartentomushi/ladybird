@@ -11,10 +11,12 @@
 #include <LibWeb/CSS/StyleValues/CalculatedStyleValue.h>
 #include <LibWeb/CSS/StyleValues/ComputationContext.h>
 #include <LibWeb/DOM/Document.h>
+#include <LibWeb/SVG/AttributeNames.h>
 #include <LibWeb/SVG/SVGElement.h>
 #include <LibWeb/SVG/SVGForeignObjectElement.h>
 #include <LibWeb/SVG/SVGLength.h>
 #include <LibWeb/SVG/SVGLengthList.h>
+#include <LibWeb/SVG/SVGTextPathElement.h>
 
 namespace Web::SVG {
 
@@ -330,7 +332,13 @@ SVGLength::InternalValue SVGLength::internal_value() const
             // NB: All attribute reflecting lengths should have an associated element
             VERIFY(m_element);
 
-            // FIXME: Respect source.type once we support SMIL animation.
+            if (source.type == ReflectedAttributeType::AnimatedValue && source.name == AttributeNames::startOffset) {
+                if (auto const* text_path = as_if<SVGTextPathElement>(m_element.ptr()); text_path && text_path->animated_start_offset().has_value()) {
+                    auto offset = *text_path->animated_start_offset();
+                    return offset.is_percentage() ? SVGLengthValue::percentage(offset.value() * 100.) : SVGLengthValue::number(offset.value());
+                }
+            }
+            // FIXME: Respect source.type for other SMIL animated lengths.
             // FIXME: Respect attribute namespaces
             auto maybe_attribute_value = m_element->attribute(source.name);
             if (!maybe_attribute_value.has_value())

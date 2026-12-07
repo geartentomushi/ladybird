@@ -33,12 +33,12 @@ void append_path_vertices(void* context, Layout::RustFFI::FfiPathVertex const* v
 
 Path parse_path_data(Utf16View input)
 {
-    auto* path = RustFFI::rust_parse_svg_path_data(ffi_svg_input(input));
+    auto* path = RustFFI::rust_parse_svg_path_data(ffi_svg_input(input), true);
     return path ? Path { path } : Path {};
 }
 
 Path::Path()
-    : m_rust_path(RustFFI::rust_parse_svg_path_data({}))
+    : m_rust_path(RustFFI::rust_parse_svg_path_data({}, true))
 {
     VERIFY(m_rust_path);
 }
@@ -95,6 +95,20 @@ String Path::serialize() const
     };
     RustFFI::rust_svg_path_serialize(m_rust_path, &builder, append);
     return builder.to_string_without_validation();
+}
+
+Optional<Path> Path::parse_animation_value(Utf16View input)
+{
+    if (auto* path = RustFFI::rust_parse_svg_path_data(ffi_svg_input(input), false))
+        return Path { path };
+    return {};
+}
+
+Optional<Path> Path::interpolate(Path const& to, float progress) const
+{
+    if (auto* path = RustFFI::rust_svg_path_interpolate(m_rust_path, to.m_rust_path, progress))
+        return Path { path };
+    return {};
 }
 
 bool Path::operator==(Path const& other) const

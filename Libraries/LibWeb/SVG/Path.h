@@ -9,6 +9,7 @@
 
 #pragma once
 
+#include <AK/Optional.h>
 #include <AK/String.h>
 #include <AK/Utf16View.h>
 #include <AK/Vector.h>
@@ -45,6 +46,9 @@ public:
 
     Path& operator=(Path const&);
     Path& operator=(Path&&);
+
+    static Optional<Path> parse_animation_value(Utf16View);
+    Optional<Path> interpolate(Path const& to, float progress) const;
 
     // The vertices of polylines through the path, as close to its curves as its length is measured.
     Vector<PathVertex> vertices() const;

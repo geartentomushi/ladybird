@@ -8,6 +8,7 @@
 #include <LibWeb/SVG/AttributeNames.h>
 #include <LibWeb/SVG/AttributeParsing.h>
 #include <LibWeb/SVG/SVGAnimateElement.h>
+#include <LibWeb/SVG/SVGTextPathElement.h>
 
 namespace Web::SVG {
 
@@ -127,58 +128,68 @@ static Optional<Vector<CSS::EasingFunction>> parse_key_splines(Utf16View attribu
     return key_splines;
 }
 
-// https://svgwg.org/specs/animations/#AnimateElement
-Vector<SVGKeyframe> SVGAnimateElement::keyframes(SVGElement const& target, CSS::PropertyID property_id) const
+template<typename Value, typename Parse, typename HasValue>
+static Vector<Value> animation_values(SVGAnimateElement const& element, Parse parse, HasValue has_value)
 {
     // NB: A missing value stands for the underlying value of the attribute or property, which the keyframe effect
     //     takes as its missing start keyframe.
-    Vector<RefPtr<CSS::StyleValue const>> values;
+    Vector<Value> values;
 
     // If a list of ‘values’ is specified, any ‘from’, ‘to’ and ‘by’ attribute values are ignored.
-    if (auto values_attribute = get_attribute(AttributeNames::values); values_attribute.has_value()) {
+    if (auto values_attribute = element.get_attribute(AttributeNames::values); values_attribute.has_value()) {
         // Parse each value in values using the rules for parsing the attribute identified by the ‘href’, and
         // ‘attributeName’ attributes.
         // NB: If any values are not legal, the document fragment is in error, so the animation does not apply.
         for (auto item : split_semicolon_separated_list(*values_attribute)) {
-            auto value = target.parse_presentation_attribute(property_id, item);
-            if (!value)
+            auto value = parse(item);
+            if (!has_value(value))
                 return {};
             values.append(move(value));
         }
     } else {
         // FIXME: Support by animations.
-        auto to = get_attribute(AttributeNames::to);
-        auto to_value = to.has_value() ? target.parse_presentation_attribute(property_id, to->utf16_view()) : nullptr;
-        if (!to_value)
+        auto to = element.get_attribute(AttributeNames::to);
+        auto to_value = to.has_value() ? parse(to->utf16_view()) : Value {};
+        if (!has_value(to_value))
             return {};
 
         // NB: Without a from value, this is a to animation, which animates from the underlying value.
-        RefPtr<CSS::StyleValue const> from_value;
-        if (auto from = get_attribute(AttributeNames::from); from.has_value()) {
-            from_value = target.parse_presentation_attribute(property_id, from->utf16_view());
-            if (!from_value)
+        Value from_value;
+        if (auto from = element.get_attribute(AttributeNames::from); from.has_value()) {
+            from_value = parse(from->utf16_view());
+            if (!has_value(from_value))
                 return {};
         }
         values = { move(from_value), move(to_value) };
     }
-    if (values.is_empty())
+    return values;
+}
+
+struct KeyframeTiming {
+    double offset;
+    Optional<CSS::EasingFunction> easing;
+};
+
+static Vector<KeyframeTiming> keyframe_timings(SVGAnimateElement const& element, size_t value_count, double duration)
+{
+    if (value_count == 0)
         return {};
 
     // NB: A single value holds for the entire duration, as with a set element.
-    if (values.size() == 1)
-        return { keyframe(0, property_id, *values.first()), keyframe(1, property_id, *values.first()) };
+    if (value_count == 1)
+        return { { 0, {} }, { 1, {} } };
 
-    auto calc_mode = ::Web::SVG::calc_mode(*this);
+    auto mode = calc_mode(element);
 
     // If the interpolation mode is 'paced', the ‘keyTimes’ attribute is ignored.
     // If the simple duration is indefinite, any ‘keyTimes’ specification will be ignored.
     // FIXME: Pace paced animations evenly rather than interpolating them linearly.
     Optional<Vector<double>> key_times;
-    if (auto key_times_attribute = get_attribute(AttributeNames::keyTimes);
-        key_times_attribute.has_value() && calc_mode != CalcMode::Paced && !isinf(simple_duration())) {
+    if (auto key_times_attribute = element.get_attribute(AttributeNames::keyTimes);
+        key_times_attribute.has_value() && mode != CalcMode::Paced && !isinf(duration)) {
         // If there are any errors in the ‘keyTimes’ specification (bad values, too many or too few values), the
         // document fragment is in error (see error processing).
-        key_times = parse_key_times(*key_times_attribute, values.size(), calc_mode);
+        key_times = parse_key_times(*key_times_attribute, value_count, mode);
         if (!key_times.has_value())
             return {};
     }
@@ -188,14 +199,14 @@ Vector<SVGKeyframe> SVGAnimateElement::keyframes(SVGElement const& target, CSS::
     //     Bézier spline. The points of the spline are defined in the ‘keyTimes’ attribute, and the control points for
     //     each interval are defined in the ‘keySplines’ attribute.
     Optional<Vector<CSS::EasingFunction>> key_splines;
-    if (calc_mode == CalcMode::Spline) {
+    if (mode == CalcMode::Spline) {
         // If there are any errors in the ‘keySplines’ specification (bad values, too many or too few values), the
         // document fragment is in error (see error processing).
         // NB: A missing keySplines attribute is an error too, since there must be one set of control points for each
         //     interval.
-        auto key_splines_attribute = get_attribute(AttributeNames::keySplines);
+        auto key_splines_attribute = element.get_attribute(AttributeNames::keySplines);
         if (key_splines_attribute.has_value())
-            key_splines = parse_key_splines(*key_splines_attribute, values.size() - 1);
+            key_splines = parse_key_splines(*key_splines_attribute, value_count - 1);
         if (!key_splines.has_value())
             return {};
     }
@@ -209,28 +220,70 @@ Vector<SVGKeyframe> SVGAnimateElement::keyframes(SVGElement const& target, CSS::
     auto offset_of_value = [&](size_t index) -> double {
         if (key_times.has_value())
             return (*key_times)[index];
-        if (calc_mode == CalcMode::Discrete)
-            return static_cast<double>(index) / static_cast<double>(values.size());
-        return static_cast<double>(index) / static_cast<double>(values.size() - 1);
+        if (mode == CalcMode::Discrete)
+            return static_cast<double>(index) / static_cast<double>(value_count);
+        return static_cast<double>(index) / static_cast<double>(value_count - 1);
     };
 
-    Vector<SVGKeyframe> keyframes;
-    keyframes.ensure_capacity(values.size() + 1);
-    for (size_t i = 0; i < values.size(); ++i) {
-        if (!values[i])
-            continue;
-        auto value_keyframe = keyframe(offset_of_value(i), property_id, *values[i]);
-        if (calc_mode == CalcMode::Discrete)
-            value_keyframe.easing = CSS::EasingFunction::parse("step-end"_utf16).release_value();
+    Vector<KeyframeTiming> timings;
+    timings.ensure_capacity(value_count + 1);
+    for (size_t i = 0; i < value_count; ++i) {
+        auto timing = KeyframeTiming { offset_of_value(i), CSS::EasingFunction::linear() };
+        if (mode == CalcMode::Discrete)
+            timing.easing = CSS::EasingFunction::parse("step-end"_utf16).release_value();
         else if (key_splines.has_value() && i < key_splines->size())
-            value_keyframe.easing = (*key_splines)[i];
-        else
-            value_keyframe.easing = CSS::EasingFunction::linear();
+            timing.easing = (*key_splines)[i];
+        timings.unchecked_append(move(timing));
+    }
+    if (mode == CalcMode::Discrete && timings.last().offset != 1)
+        timings.unchecked_append({ 1, {} });
+    return timings;
+}
+
+// https://svgwg.org/specs/animations/#AnimateElement
+Vector<SVGKeyframe> SVGAnimateElement::keyframes(SVGElement const& target, CSS::PropertyID property_id) const
+{
+    auto values = animation_values<RefPtr<CSS::StyleValue const>>(*this, [&](Utf16View value) { return target.parse_presentation_attribute(property_id, value); }, [](auto const& value) { return !!value; });
+    auto timings = keyframe_timings(*this, values.size(), simple_duration());
+    Vector<SVGKeyframe> keyframes;
+    keyframes.ensure_capacity(timings.size());
+    for (size_t i = 0; i < timings.size(); ++i) {
+        auto const& value = values[min(i, values.size() - 1)];
+        if (!value)
+            continue;
+        auto value_keyframe = keyframe(timings[i].offset, property_id, *value);
+        value_keyframe.easing = move(timings[i].easing);
         keyframes.unchecked_append(move(value_keyframe));
     }
-    if (calc_mode == CalcMode::Discrete && keyframes.last().offset != 1)
-        keyframes.unchecked_append(keyframe(1, property_id, *values.last()));
     return keyframes;
+}
+
+Optional<SVGTextPathAttributeAnimation> SVGAnimateElement::text_path_attribute_keyframes(SVGElement const& target) const
+{
+    if (!is<SVGTextPathElement>(target))
+        return {};
+    auto name = get_attribute(AttributeNames::attributeName);
+    if (!name.has_value() || (*name != "path"sv && *name != "startOffset"sv))
+        return {};
+
+    bool is_path = *name == "path"sv;
+    auto values = animation_values<Optional<SVGTextPathAttributeValue>>(*this, [&](Utf16View value) -> Optional<SVGTextPathAttributeValue> {
+        if (is_path) {
+            if (auto path = Path::parse_animation_value(value); path.has_value())
+                return SVGTextPathAttributeValue { path.release_value() };
+        } else if (auto offset = parse_number_percentage(value); offset.has_value()) {
+            return SVGTextPathAttributeValue { offset.release_value() };
+        }
+        return {}; }, [](auto const& value) { return value.has_value(); });
+    auto timings = keyframe_timings(*this, values.size(), simple_duration());
+    if (timings.is_empty())
+        return {};
+
+    SVGTextPathAttributeAnimation animation { is_path ? AttributeNames::path : AttributeNames::startOffset, {} };
+    animation.keyframes.ensure_capacity(timings.size());
+    for (size_t i = 0; i < timings.size(); ++i)
+        animation.keyframes.unchecked_append({ timings[i].offset, move(timings[i].easing), values[min(i, values.size() - 1)] });
+    return animation;
 }
 
 }

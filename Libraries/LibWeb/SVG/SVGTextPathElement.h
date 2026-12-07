@@ -22,7 +22,11 @@ public:
     // The `href`/`xlink:href` this element names a shape with, and the parsed `startOffset`, as the element publishes
     // them to layout.
     Optional<Utf16String> href_attribute_value() const;
-    Optional<NumberPercentage> const& parsed_start_offset() const { return m_start_offset; }
+    Optional<NumberPercentage> const& base_start_offset() const { return m_start_offset; }
+    Optional<NumberPercentage> const& animated_start_offset() const { return m_animated_start_offset; }
+    Optional<NumberPercentage> const& parsed_start_offset() const { return m_animated_start_offset.has_value() ? m_animated_start_offset : m_start_offset; }
+    Utf16String effective_path_data() const;
+    void refresh_animated_attributes();
 
     // https://w3c.github.io/svgwg/svg2-draft/text.html#__svg__SVGTextPathElement__startOffset
     REFLECT_ANIMATED_LENGTH_ATTRIBUTE_WITH_GETTER(startOffset, start_offset, Horizontal, SVGLengthValue::number(0));
@@ -45,6 +49,8 @@ protected:
 
 private:
     Optional<NumberPercentage> m_start_offset;
+    Optional<NumberPercentage> m_animated_start_offset;
+    Optional<Utf16String> m_animated_path;
 };
 
 }

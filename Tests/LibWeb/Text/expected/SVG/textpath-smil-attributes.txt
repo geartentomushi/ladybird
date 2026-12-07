@@ -1,0 +1,9 @@
+Before path animation: 100
+Halfway through path animation: 150
+Between startOffset keyframes: 100
+startOffset base and animated values: 0, 80
+Unchanged path attribute: M 20 100 L 380 100
+Frozen path: 200
+Restored startOffset: 20
+To-animation uses the new base path: 160
+Restored base path: 120

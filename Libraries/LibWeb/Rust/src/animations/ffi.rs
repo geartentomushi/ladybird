@@ -34,7 +34,7 @@ use super::timeline::{
     ViewTimelineInsetEdge, ViewTimelineState,
 };
 use super::timeline_host::{create_timeline, default_document_timeline};
-use super::timing::{AnimationPlayState, OptionalTimeValue, SpecifiedEffectTiming, TimeValue};
+use super::timing::{AnimationPlayState, OptionalNumber, OptionalTimeValue, SpecifiedEffectTiming, TimeValue};
 use super::transitions::{self, LaneAdoption, ProvisionalTransitionTiming, TransitionOrigin};
 use crate::css::animation::FfiCompositeOperation;
 use crate::css::ffi_support::{ArcRef, RcRef};
@@ -761,6 +761,27 @@ pub extern "C" fn animations_smil_animation_synchronize(
     run_procedure(animation, perform, |procedures| {
         procedures.synchronize_with_smil_time_container(zero_time, is_paused.then_some(paused_time));
     });
+}
+
+/// Samples the shared SMIL timing for an XML attribute effect at its SVG time container's current time.
+#[unsafe(no_mangle)]
+pub extern "C" fn animations_smil_attribute_progress(animation: &AnimationCell, time: f64) -> OptionalNumber {
+    let effect = animation.borrow().effect().cloned();
+    let Some(effect) = effect else {
+        return None.into();
+    };
+    let fill_mode = effect.borrow().timing().fill_mode;
+    resolve_effect_timing(&effect, Some(TimeValue::milliseconds(time)), fill_mode, None, true)
+        .transformed_progress
+        .into()
+}
+
+#[unsafe(no_mangle)]
+/// # Safety
+/// Any control points in `easing` must remain live for the call.
+pub unsafe extern "C" fn animations_smil_attribute_ease(easing: &FfiEasingDescriptor, progress: f64) -> f64 {
+    // SAFETY: The host's descriptor and any linear control points are borrowed for this call.
+    unsafe { Easing::from_descriptor(easing) }.evaluate_at(progress, false)
 }
 
 /// What the render clock's plan makes of `animation`: its play is pending and a tick holds its element still, a tick

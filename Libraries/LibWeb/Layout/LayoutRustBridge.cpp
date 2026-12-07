@@ -601,8 +601,8 @@ void publish_svg_attribute_facts(DOM::Element& element)
     Vector<RustFFI::FfiSvgTextPosition> text_positions;
     Utf16String text_rotations;
     Utf16String text_path_data;
-    if (is<SVG::SVGTextPathElement>(element))
-        text_path_data = element.get_attribute_ns({}, SVG::AttributeNames::path).value_or({});
+    if (auto const* text_path = as_if<SVG::SVGTextPathElement>(element))
+        text_path_data = text_path->effective_path_data();
     if (auto const* text_element = as_if<SVG::SVGTextPositioningElement>(element)) {
         auto positioning = text_element->parsed_text_positioning();
         text_rotations = text_element->get_attribute_value(SVG::AttributeNames::rotate);

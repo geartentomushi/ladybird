@@ -8,6 +8,7 @@
 #include <LibWeb/DOM/Document.h>
 #include <LibWeb/HTML/Scripting/TemporaryExecutionContext.h>
 #include <LibWeb/SVG/SMILTimeContainer.h>
+#include <LibWeb/SVG/SVGAnimationElement.h>
 
 namespace Web::SVG {
 
@@ -141,6 +142,8 @@ void SMILTimeContainer::synchronize_animations()
 {
     for (auto& animation : m_animations)
         synchronize_animation(animation);
+    for (auto const& animation : m_animations)
+        static_cast<SVGAnimationElement*>(Animations::RustFFI::animations_smil_animation_element(&animation.record()))->apply_attribute_animation();
 }
 
 void SMILTimeContainer::synchronize_animation(Animations::AnimationRef const& animation)
