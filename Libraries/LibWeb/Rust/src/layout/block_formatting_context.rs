@@ -3654,22 +3654,16 @@ impl<'pass> BlockFormattingContext<'pass> {
         }
     }
 
-    fn ensure_band_boundary(bands: &mut SmallVec<[FloatBand; 4]>, block_start: CssPixels) {
-        assert!(!bands.is_empty());
-        for index in 0..bands.len() {
-            if bands[index].block_start == block_start {
-                return;
-            }
-            if bands[index].block_start > block_start {
+    fn ensure_band_boundary(bands: &mut SmallVec<[FloatBand; 4]>, block_start: CssPixels) -> usize {
+        match bands.binary_search_by_key(&block_start, |band| band.block_start) {
+            Ok(index) => index,
+            Err(index) => {
                 let mut band = bands[index - 1];
                 band.block_start = block_start;
                 bands.insert(index, band);
-                return;
+                index
             }
         }
-        let mut band = *bands.last().unwrap();
-        band.block_start = block_start;
-        bands.push(band);
     }
 
     fn add_float_to_bands(&self, float_index: usize, floating_box: &FloatingBox) {
@@ -3797,15 +3791,9 @@ impl<'pass> BlockFormattingContext<'pass> {
         block_end: CssPixels,
         intrusion: CssPixels,
     ) {
-        Self::ensure_band_boundary(bands, block_start);
-        Self::ensure_band_boundary(bands, block_end);
-        for band in bands {
-            if band.block_start < block_start {
-                continue;
-            }
-            if band.block_start >= block_end {
-                break;
-            }
+        let start = Self::ensure_band_boundary(bands, block_start);
+        let end = Self::ensure_band_boundary(bands, block_end);
+        for band in &mut bands[start..end] {
             if side == FloatSide::Left {
                 band.left_intrusion = band.left_intrusion.max(Some(intrusion));
             } else {
@@ -11375,4 +11363,32 @@ pub(crate) fn take_table_inline_layout_kept_for(
         return None;
     }
     Some(layout)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn float_intrusions_update_only_the_bands_they_overlap() {
+        let px = CssPixels::from_integer;
+        let mut bands = smallvec::smallvec![FloatBand::above_every_float()];
+        BlockFormattingContext::add_intrusion_to_bands(&mut bands, FloatSide::Left, px(10), px(30), px(15));
+        BlockFormattingContext::add_intrusion_to_bands(&mut bands, FloatSide::Left, px(15), px(25), px(5));
+        BlockFormattingContext::add_intrusion_to_bands(&mut bands, FloatSide::Right, px(20), px(30), px(10));
+        let intervals: Vec<_> = bands[1..]
+            .iter()
+            .map(|band| (band.block_start, band.left_intrusion, band.right_intrusion))
+            .collect();
+        assert_eq!(
+            intervals,
+            [
+                (px(10), Some(px(15)), None),
+                (px(15), Some(px(15)), None),
+                (px(20), Some(px(15)), Some(px(10))),
+                (px(25), Some(px(15)), Some(px(10))),
+                (px(30), None, None),
+            ]
+        );
+    }
 }
