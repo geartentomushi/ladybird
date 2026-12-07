@@ -181,6 +181,11 @@ Status tags:
 
 ## Layout & Rendering
 
+### [PR #242](https://github.com/geartentomushi/ladybird/pull/242) — Match author-styled dropdowns to `appearance: menulist-button` *(Active)*
+- **Issue**: Drop-down selects with `appearance: menulist-button` could still show a rounded native frame, unlike drop-down selects styled with an author background or border.
+- **Why it existed**: Painting treated `menulist-button` like `auto` even though HTML defines it to use the drop-down's non-native appearance.
+- **Fix**: Paint these drop-downs with their CSS borders and backgrounds, preserving their chevrons and leaving list boxes and other controls unchanged.
+
 ### [PR #252](https://github.com/geartentomushi/ladybird/pull/252) — Paint collapsed table borders on the correct axes in vertical writing modes *(Active)*
 - **Issue**: In vertical tables, collapsed borders could run along the wrong cell edges or outside the table.
 - **Why it existed**: Layout resolved the borders in the table's writing mode, but painting treated the resulting grid as horizontal.

@@ -21,6 +21,7 @@
 #include <LibWeb/HTML/HTMLElement.h>
 #include <LibWeb/HTML/HTMLHtmlElement.h>
 #include <LibWeb/HTML/HTMLInputElement.h>
+#include <LibWeb/HTML/HTMLSelectElement.h>
 #include <LibWeb/HTML/LocalNavigable.h>
 #include <LibWeb/HTML/NavigableContainer.h>
 #include <LibWeb/Layout/Node.h>
@@ -59,8 +60,11 @@ u8 Node::dom_paint_facts_of(DOM::Node const* node)
         facts |= static_cast<u8>(RustFFI::DomPaintFact::InsideBlockingWheelEventHandler);
     if (auto const* navigable_container = as_if<HTML::NavigableContainer>(*node); navigable_container && navigable_container->content_navigable())
         facts |= static_cast<u8>(RustFFI::DomPaintFact::NestedNavigableContainer);
-    if (auto const* html_element = as_if<HTML::HTMLElement>(*node); html_element && html_element->is_devolvable_widget())
+    if (auto const* html_element = as_if<HTML::HTMLElement>(*node); html_element && html_element->is_devolvable_widget()) {
         facts |= static_cast<u8>(RustFFI::DomPaintFact::DevolvableWidget);
+        if (auto const* select_element = as_if<HTML::HTMLSelectElement>(*html_element); select_element && !select_element->renders_as_list_box())
+            facts |= static_cast<u8>(RustFFI::DomPaintFact::SelectDropDown);
+    }
     return facts;
 }
 

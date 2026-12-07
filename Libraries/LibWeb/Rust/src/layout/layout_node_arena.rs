@@ -5374,13 +5374,18 @@ impl LayoutNodeArena {
         let mut cursor = Some(id);
         while let Some(row) = cursor {
             cursor = self.next_row_sharing_dom_node_with(id, row);
-            if self.data(row).dom_paint_facts.get() == facts {
+            let changed = self.data(row).dom_paint_facts.get() ^ facts;
+            if changed == 0 {
                 continue;
             }
             self.write_shape(row).set_dom_paint_facts(facts);
             any_changed = true;
             use crate::painting::record::change_ticks::RowPaintChange;
-            self.note_paint_change_for_repaint(row, RowPaintChange::HIT_TESTING | RowPaintChange::SCROLL_METADATA);
+            let mut paint_change = RowPaintChange::HIT_TESTING | RowPaintChange::SCROLL_METADATA;
+            if changed & DomPaintFact::SelectDropDown as u8 != 0 {
+                paint_change |= RowPaintChange::DRAWING;
+            }
+            self.note_paint_change_for_repaint(row, paint_change);
         }
         any_changed
     }

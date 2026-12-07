@@ -356,6 +356,7 @@ void HTMLSelectElement::select_step(DOM::RustFFI::SelectStep step)
         m_list_box_anchor_index = {};
         m_list_box_focus_index = {};
         populate_shadow_tree();
+        publish_dom_paint_facts();
     } else if (step == DOM::RustFFI::SelectStep::SizeAttributeChanged && m_list_box_element) {
         update_list_box();
     }

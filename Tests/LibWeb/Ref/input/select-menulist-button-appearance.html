@@ -1,0 +1,20 @@
+<!doctype html>
+<html class="reftest-wait">
+<title>Dropdown selects with menulist-button use the devolved frame</title>
+<link rel="match" href="../expected/select-menulist-button-appearance-ref.html">
+<style>
+    select, button {
+        appearance: menulist-button;
+    }
+</style>
+<div><select><option>Dropdown</option></select></div>
+<div><select id="dropdown" multiple><option>Changed dropdown</option></select></div>
+<div><select id="listbox"><option selected>Changed list box</option></select></div>
+<div><button>Button</button></div>
+<script>
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+        document.querySelector("#dropdown").multiple = false;
+        document.querySelector("#listbox").multiple = true;
+        document.documentElement.classList.remove("reftest-wait");
+    }));
+</script>
