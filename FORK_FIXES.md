@@ -729,6 +729,11 @@ Status tags:
 - **Why it existed**: The renderer applied the clip path's transformed bounds as an extra clip, cutting into the edge pixels the path had already antialiased.
 - **Fix**: Bound clip mask layers in whole device pixels, so the clip path alone sets edge coverage in inline SVG and SVG images.
 
+### Include offset SVG text spans in clip path bounds *(Active; PR pending)*
+- **Issue**: An offset `<tspan>` inside a clip path's `<text>` could disappear from the clipping silhouette.
+- **Why it existed**: The clip bounds used only the parent text box's own glyph outlines, excluding descendant text boxes.
+- **Fix**: Accumulate the transformed path bounds of visible descendant text boxes along with the parent text's bounds.
+
 ### [PR #14](https://github.com/geartentomushi/ladybird/pull/14) — Align flex items by their last baselines *(Active)*
 - **Issue**: Flex containers using `align-items: last baseline` or `align-self: last baseline` misaligned items.
 - **Why it existed**: Flexbox formatting context only computed first baselines, ignoring `last baseline`.

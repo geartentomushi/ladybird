@@ -1,0 +1,11 @@
+<!DOCTYPE html>
+<link rel="match" href="../../expected/svg/clip-path-offset-tspan-ref.html" />
+<svg width="400" height="180" font-size="48">
+    <defs>
+        <clipPath id="clip">
+            <text x="16" y="60">A<tspan x="310">B</tspan></text>
+            <text y="140"><tspan><tspan x="200">C</tspan></tspan></text>
+        </clipPath>
+    </defs>
+    <rect width="400" height="180" fill="green" clip-path="url(#clip)" />
+</svg>

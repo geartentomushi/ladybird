@@ -124,6 +124,11 @@ struct ClipPathBoundingBox {
 }
 
 impl ClipPathBoundingBox {
+    fn add_rect(&mut self, rect: CssPixelRect) {
+        self.add_point(rect.x, rect.y);
+        self.add_point(rect.right(), rect.bottom());
+    }
+
     fn add_point(&mut self, x: CssPixels, y: CssPixels) {
         if !self.has_points {
             self.min_x = x;
@@ -153,11 +158,6 @@ fn svg_clip_path_geometry_bounds(
         return None;
     }
     let kind = arena.node_kind_if_live(node)?;
-    if node_painting::is_svg_path(kind) {
-        let path = paintable_geometry::committed_svg_path(arena, node)?;
-        let [x, y, width, height] = path.copy_transformed(additional_transform.values).bounding_box();
-        return Some(css_pixel_rect_of(FloatRect::new(x, y, width, height)));
-    }
     let mut bounding_box = ClipPathBoundingBox {
         min_x: CssPixels::default(),
         min_y: CssPixels::default(),
@@ -165,6 +165,17 @@ fn svg_clip_path_geometry_bounds(
         max_y: CssPixels::default(),
         has_points: false,
     };
+    if node_painting::is_svg_path(kind) {
+        let path = paintable_geometry::committed_svg_path(arena, node)?;
+        if kind == NodeKind::SVGGeometryBox || !path.is_empty() {
+            let [x, y, width, height] = path.copy_transformed(additional_transform.values).bounding_box();
+            let bounds = css_pixel_rect_of(FloatRect::new(x, y, width, height));
+            if kind == NodeKind::SVGGeometryBox {
+                return Some(bounds);
+            }
+            bounding_box.add_rect(bounds);
+        }
+    }
     for child_node in arena.children(node) {
         let Some(child_kind) = arena.node_kind_if_live(child_node) else {
             continue;
@@ -179,8 +190,7 @@ fn svg_clip_path_geometry_bounds(
         let Some(child_bounds) = svg_clip_path_geometry_bounds(arena, child_node, child_transform) else {
             continue;
         };
-        bounding_box.add_point(child_bounds.x, child_bounds.y);
-        bounding_box.add_point(child_bounds.right(), child_bounds.bottom());
+        bounding_box.add_rect(child_bounds);
     }
     if !bounding_box.has_points {
         return None;
