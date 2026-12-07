@@ -8,10 +8,10 @@ use super::CssPixels;
 use super::geometry::{AvailableSize, Side};
 use super::layout_node_arena::LayoutNodeArena;
 use super::node_data::NodeSlotId;
-use super::text_chunker::code_point_at;
 use super::{formatting_context, inline_formatting_context, used_values};
 use crate::css::css_pixels::CssPixelRect;
 use crate::css::style::fast_hash::FastSet as HashSet;
+use ak::unicode_utils::code_point_at;
 use libgfx_rust::text_layout::{cluster_takes_letter_spacing, is_word_separator};
 
 // Finalized inline output shared by committed fragments, formatting-context caches and painting.
