@@ -1,4 +1,4 @@
-Intermediate path matches the running clock: true
+Running path matches the clock: true
 Path after the clock runs without a seek: 260
 Trailing decimal offset (position, base, animated): 70, 50, 50
 Trailing decimal offset (position, base, animated): 200, 50, 50

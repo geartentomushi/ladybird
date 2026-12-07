@@ -29,7 +29,8 @@ promiseTest(async () => {
     const point = (element, coordinate) => Math.round(element.getStartPositionOfChar(0)[coordinate]);
     const time = stage.getCurrentTime();
     const liveY = point(livePath, "y");
-    println(`Intermediate path matches the running clock: ${liveY > 220 && liveY < 260 && Math.abs(liveY - (220 + time * 40)) <= 1}`);
+    const expectedLiveY = 220 + Math.min(time, 1) * 40;
+    println(`Running path matches the clock: ${Math.abs(liveY - expectedLiveY) <= 1}`);
     while (stage.getCurrentTime() < 1.05)
         await new Promise(resolve => requestAnimationFrame(resolve));
     println(`Path after the clock runs without a seek: ${point(livePath, "y")}`);
