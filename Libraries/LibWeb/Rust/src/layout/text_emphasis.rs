@@ -5,7 +5,7 @@
  */
 
 use crate::css::computed_value_views::ComputedValuesView;
-use crate::css::css_enums::{keyword, text_orientation, writing_mode};
+use crate::css::css_enums::{display_internal, keyword, text_orientation, writing_mode};
 use crate::css::css_pixels::CssPixels;
 use crate::css::property_metadata::property_id;
 use crate::css::style_value::StyleValueData;
@@ -313,9 +313,11 @@ impl Metrics {
     }
 }
 
-pub(crate) fn is_ruby(style: ComputedValuesView<'_>) -> bool {
-    let display = style.display();
-    display.is_ruby_inside() || display.is_internal_ruby()
+pub(crate) fn is_ruby_annotation(style: ComputedValuesView<'_>) -> bool {
+    matches!(
+        style.display().internal,
+        display_internal::RUBY_TEXT | display_internal::RUBY_TEXT_CONTAINER
+    )
 }
 
 pub(crate) fn has_markable_grapheme(text: &[u16]) -> bool {

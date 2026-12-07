@@ -165,7 +165,7 @@ impl LineBoxFragmentData {
             is_atomic_inline: facts.is_atomic_inline,
             text_emphasis_auto_under: false,
             white_space_collapse: facts.white_space_collapse,
-            content_baselines: None,
+            alignment_data: inline_content::FragmentAlignmentData::None,
             line_index: 0,
             dom_start_offset_in_node: 0,
             dom_end_offset_in_node: 0,

@@ -1,0 +1,23 @@
+horizontal-tb over: true
+horizontal-tb under: true
+vertical-rl over: true
+vertical-rl under: true
+vertical-lr over: true
+vertical-lr under: true
+vertical-rl upright over: true
+vertical-rl upright under: true
+vertical-lr upright over: true
+vertical-lr upright under: true
+Removing emphasis removes the mark: true
+horizontal-tb nested over: true
+horizontal-tb nested under: true
+vertical-rl nested over: true
+vertical-rl nested under: true
+vertical-lr nested over: true
+vertical-lr nested under: true
+horizontal-tb over clears adjacent lines: true
+horizontal-tb under clears adjacent lines: true
+vertical-rl over clears adjacent lines: true
+vertical-rl under clears adjacent lines: true
+vertical-lr over clears adjacent lines: true
+vertical-lr under clears adjacent lines: true

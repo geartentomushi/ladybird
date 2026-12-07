@@ -4,10 +4,15 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
+use std::collections::HashMap;
+use std::sync::Arc;
+
 use super::formatting_context::{
     self, AlgorithmInput, AlgorithmOutput, ChildLayout, ChildLayoutResult, DerivedBaselines,
     FormattingContextAlgorithm, FormattingContextRun, RunCaller, RunRequest, RunSideInputs,
 };
+use super::fragment_tree::{Fragment, FragmentLink};
+use super::inline_content::{InlineContent, PhysicalPlane};
 use super::node_data::{NodeData, NodeFlag, NodeKind};
 use super::{
     AvailableSize, AvailableSpace, ContainingBlockConstraints, FfiCssPixelPoint, LayoutInput, Node, NodeFacts,
@@ -45,6 +50,16 @@ impl AnnotationBounds {
     pub(super) fn nonempty(self) -> Option<Self> {
         (self.block_start.is_some() || self.block_end.is_some()).then_some(self)
     }
+}
+
+pub(super) fn is_ruby_base_wrapper(pass: &super::LayoutPass<'_>, wrapper: Node) -> bool {
+    let parent = pass.parent(wrapper);
+    if parent.is_invalid() || !NodeFacts::new(pass, wrapper).is_anonymous() {
+        return false;
+    }
+    let facts = NodeFacts::new(pass, parent);
+    super::node_facts::node_is_ruby_column(facts.data(), facts.computed_values_view_if_styled())
+        && !is_annotation_wrapper(pass, wrapper)
 }
 
 pub(super) fn lays_out_ruby_columns(style: ComputedValuesView<'_>) -> bool {
@@ -266,6 +281,178 @@ pub(super) fn total_column_width(widths: &[CssPixels]) -> CssPixels {
 #[derive(Default)]
 pub(super) struct RubyColumnFormattingContext;
 
+fn has_enclosing_ruby_base(run: &FormattingContextRun<'_>) -> bool {
+    let pass = &run.pass;
+    let mut ancestor = pass.parent(run.box_);
+    while !ancestor.is_invalid() {
+        let facts = NodeFacts::new(pass, ancestor);
+        if is_ruby_base_wrapper(pass, ancestor) {
+            return facts
+                .computed_values_view_if_styled()
+                .is_some_and(|style| style.writing_mode() == pass.frame.writing_mode());
+        }
+        if !facts.is_fragmented_inline() {
+            break;
+        }
+        ancestor = pass.parent(ancestor);
+    }
+    false
+}
+
+struct RubyEmphasisPlacement {
+    reading_start: CssPixels,
+    reading_end: CssPixels,
+    start: CssPixels,
+    end: CssPixels,
+}
+
+impl RubyEmphasisPlacement {
+    fn place_lines(&mut self, run: &FormattingContextRun<'_>, lines: &mut Arc<InlineContent>, top: CssPixels) -> bool {
+        let writing_mode = run.pass.frame.writing_mode();
+        if lines.writing_mode != writing_mode {
+            return false;
+        }
+        let vertical_lr = writing_mode == writing_mode::VERTICAL_LR;
+        let plane = PhysicalPlane::of(lines, Default::default());
+        let mut offsets = Vec::new();
+        for (index, fragment) in lines.fragments.iter().enumerate() {
+            let Some(glyphs) = &fragment.glyph_run else { continue };
+            let Some(style) = run.pass.computed_values_view_if_styled(fragment.style_source) else {
+                continue;
+            };
+            let Some(mark) = super::text_emphasis::Mark::for_style(style, fragment.text_emphasis_auto_under) else {
+                continue;
+            };
+            if fragment.is_block_ellipsis
+                || fragment.is_text_overflow_ellipsis
+                || !NodeFacts::new(&run.pass, fragment.layout_node).is_text_node()
+            {
+                continue;
+            }
+            let mut ancestor = fragment.style_source;
+            let mut in_annotation = false;
+            while !ancestor.is_invalid() {
+                if run
+                    .pass
+                    .computed_values_view_if_styled(ancestor)
+                    .is_some_and(super::text_emphasis::is_ruby_annotation)
+                {
+                    in_annotation = true;
+                    break;
+                }
+                ancestor = run.pass.parent(ancestor);
+            }
+            if in_annotation {
+                continue;
+            }
+            let rendered = run.pass.text_content(fragment.layout_node).rendered();
+            if !super::text_emphasis::has_markable_grapheme(
+                &rendered.text[fragment.start..fragment.start + fragment.length_in_code_units],
+            ) {
+                continue;
+            }
+            let at_block_end = mark.under ^ vertical_lr;
+            let offset = plane.block_offset_in_line(fragment.line_index, fragment.block_offset, fragment.block_length);
+            let baseline = top
+                + offset
+                + if vertical_lr {
+                    fragment.block_length - fragment.baseline
+                } else {
+                    fragment.baseline
+                };
+            let reading_extent = if at_block_end {
+                self.reading_end - baseline
+            } else {
+                baseline - self.reading_start
+            };
+            let base_extent = super::text_emphasis::base_font_extent(
+                style,
+                &glyphs.font,
+                &glyphs.glyphs,
+                mark.under,
+                glyphs.is_upright,
+            );
+            let extent = base_extent.max(reading_extent);
+            let font = mark.font(style);
+            let metrics = super::text_emphasis::Metrics::new(&font);
+            let ink = if mark.upright {
+                mark.upright_ink(&font, &mark.shape(&font)).map(|ink| ink.cross)
+            } else {
+                None
+            };
+            let reach = extent + mark.cross_size(&metrics, ink);
+            if at_block_end {
+                self.end = self.end.max(baseline + reach);
+            } else {
+                self.start = self.start.min(baseline - reach);
+            }
+            offsets.push((index, extent));
+        }
+        if offsets.is_empty() {
+            return false;
+        }
+        let lines = Arc::make_mut(lines);
+        for (index, extent) in offsets {
+            lines.fragments[index].set_ruby_emphasis_base_extent(extent);
+        }
+        true
+    }
+
+    fn place_nested_children(
+        &mut self,
+        run: &FormattingContextRun<'_>,
+        parent: &Fragment,
+        top: CssPixels,
+    ) -> Option<Vec<FragmentLink>> {
+        let inline_block_shifts: HashMap<_, _> = parent
+            .line_data
+            .iter()
+            .flat_map(|lines| &lines.fragments)
+            .filter(|fragment| fragment.is_atomic_inline && fragment.relpos_delta.y != CssPixels::default())
+            .map(|fragment| (fragment.layout_node, fragment.relpos_delta.y))
+            .collect();
+        let mut updated = None::<Vec<FragmentLink>>;
+        for (index, link) in parent.children.iter().enumerate() {
+            let child = &link.fragment;
+            if link.placement.containing_block != parent.node {
+                continue;
+            }
+            let facts = NodeFacts::new(&run.pass, child.node);
+            let style = facts.computed_values_view_if_styled();
+            if !style.is_some_and(|style| style.writing_mode() == run.pass.frame.writing_mode())
+                || (!super::node_facts::node_is_ruby_column(facts.data(), style)
+                    && !is_ruby_base_wrapper(&run.pass, child.node))
+            {
+                continue;
+            }
+            // Reading bounds use the in-flow positions; relative positioning moves the marks at paint time.
+            let own_block_shift = if facts.is_relatively_positioned() {
+                let insets = link.placement.insets();
+                match run.pass.frame.writing_mode() {
+                    writing_mode::VERTICAL_RL => insets.right,
+                    writing_mode::VERTICAL_LR => insets.left,
+                    _ => insets.top,
+                }
+            } else {
+                CssPixels::default()
+            };
+            let child_top = top + link.offset_in_frame(run.pass.frame, parent.sides.content_size).y
+                - own_block_shift
+                - inline_block_shifts.get(&child.node).copied().unwrap_or_default();
+            let mut lines = child.line_data.clone();
+            let changed_lines = lines
+                .as_mut()
+                .is_some_and(|lines| self.place_lines(run, lines, child_top));
+            let children = self.place_nested_children(run, child, child_top);
+            if changed_lines || children.is_some() {
+                let updated = updated.get_or_insert_with(|| parent.children.clone());
+                updated[index].fragment = Arc::new(child.with_ruby_emphasis(lines, children));
+            }
+        }
+        updated
+    }
+}
+
 impl<'pass> FormattingContextAlgorithm<'pass> for RubyColumnFormattingContext {
     fn lay_out(&mut self, run: &FormattingContextRun<'pass>, input: AlgorithmInput<'_>) -> AlgorithmOutput {
         let root = NodeFacts::new(&run.pass, run.box_);
@@ -398,23 +585,18 @@ impl<'pass> FormattingContextAlgorithm<'pass> for RubyColumnFormattingContext {
             annotations.push((wrapper, layout, top));
         }
 
-        let above = start_edge - start;
-        let below = end - end_edge;
+        // Only the enclosing column knows the outermost reading on each side.
+        let mut emphasis = RubyEmphasisPlacement {
+            reading_start: start,
+            reading_end: end,
+            start,
+            end,
+        };
+        let place_emphasis = !has_enclosing_ruby_base(run);
         let mut root_cells = root_cells.into_inner();
         if !root_cells.has_definite_inline_size {
             root_cells.set_content_inline_size(inline_size);
         }
-        let (extra_above, extra_below) = if run.pass.frame.writing_mode() == writing_mode::HORIZONTAL_TB {
-            let extra = (above + below - half_leading * 2).max(CssPixels::default());
-            let extra_below = (below - half_leading).clamp(CssPixels::default(), extra);
-            (extra - extra_below, extra_below)
-        } else {
-            // Facing readings on adjacent lines each get their own half of the leading.
-            (
-                (above - half_leading).max(CssPixels::default()),
-                (below - half_leading).max(CssPixels::default()),
-            )
-        };
         let inline_size = justified_inline_size.unwrap_or(inline_size);
         let rtl = StyleValues::for_node(&run.pass, run.box_).direction() == direction::RTL;
         let mut start = CssPixels::default();
@@ -429,29 +611,53 @@ impl<'pass> FormattingContextAlgorithm<'pass> for RubyColumnFormattingContext {
                 (track_width - cells.content_inline_size) / 2
             };
             let left = if rtl { inline_size - start - track_width } else { start };
-            base_placements.push((child, layout, left + indent, base_ascent - ascent));
+            let top = base_ascent - ascent;
+            let mut placed = layout.placed_child();
+            let mut arrival = layout.into_fragment_arrival(run);
+            if place_emphasis {
+                if let Some(lines) = &mut placed.geometry.line_data {
+                    emphasis.place_lines(run, lines, top);
+                }
+                if let Some(root) = &mut arrival
+                    && let Some(children) = emphasis.place_nested_children(run, &root.fragment, top)
+                {
+                    root.fragment = Arc::new(
+                        root.fragment
+                            .with_ruby_emphasis(root.fragment.line_data.clone(), Some(children)),
+                    );
+                }
+            }
+            base_placements.push((child, placed, arrival, left + indent, top));
             start += track_width;
         }
-        for (child, layout, x, top) in
+
+        let above = start_edge - emphasis.start;
+        let below = emphasis.end - end_edge;
+        let (extra_above, extra_below) = if run.pass.frame.writing_mode() == writing_mode::HORIZONTAL_TB {
+            let extra = (above + below - half_leading * 2).max(CssPixels::default());
+            let extra_below = (below - half_leading).clamp(CssPixels::default(), extra);
+            (extra - extra_below, extra_below)
+        } else {
+            // Facing readings on adjacent lines each get their own half of the leading.
+            (
+                (above - half_leading).max(CssPixels::default()),
+                (below - half_leading).max(CssPixels::default()),
+            )
+        };
+        for (child, placed, arrival, x, top) in
             base_placements
                 .into_iter()
                 .chain(annotations.into_iter().map(|(child, layout, top)| {
                     let x = (inline_size - layout.cells().content_inline_size) / 2;
-                    (child, layout, x, top)
+                    let placed = layout.placed_child();
+                    (child, placed, layout.into_fragment_arrival(run), x, top)
                 }))
         {
             let offset = FfiCssPixelPoint {
                 x,
                 y: extra_above + top,
             };
-            formatting_context::place_child(
-                run,
-                child,
-                layout.placed_child(),
-                offset,
-                None,
-                layout.into_fragment_arrival(run),
-            );
+            formatting_context::place_child(run, child, placed, offset, None, arrival);
         }
         let baseline = base_ascent + extra_above;
         let mut placed_bounds = AnnotationBounds::default();

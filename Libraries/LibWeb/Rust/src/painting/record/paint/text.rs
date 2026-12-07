@@ -1474,7 +1474,7 @@ fn fragment_emphasis<'a>(
     let mark = text_emphasis::Mark::for_style(style, fragment.text_emphasis_auto_under)?;
     if std::iter::successors(Some(fragment.style_source), |&node| source.node_parent_if_live(node))
         .filter_map(|node| source.node_style_if_live(node))
-        .any(text_emphasis::is_ruby)
+        .any(text_emphasis::is_ruby_annotation)
     {
         return None;
     }
@@ -1507,7 +1507,9 @@ pub(crate) fn text_emphasis_ink(
     };
     let font = mark.font(style);
     let shape = mark.shape(&font);
-    let base_extent = text_emphasis::base_font_extent(style, &run.font, &run.glyphs, mark.under, run.is_upright);
+    let base_extent = fragment
+        .ruby_emphasis_base_extent()
+        .unwrap_or_else(|| text_emphasis::base_font_extent(style, &run.font, &run.glyphs, mark.under, run.is_upright));
     let placement = EmphasisPlacement::new(
         fragment,
         rect,
@@ -1743,7 +1745,11 @@ fn emphasis_glyphs<O: Observer>(
     let base_extent = *recorder
         .emphasis_base_extents
         .entry((block, span.fragment_index))
-        .or_insert_with(|| text_emphasis::base_font_extent(style, &run.font, &run.glyphs, mark.under, run.is_upright));
+        .or_insert_with(|| {
+            fragment.ruby_emphasis_base_extent().unwrap_or_else(|| {
+                text_emphasis::base_font_extent(style, &run.font, &run.glyphs, mark.under, run.is_upright)
+            })
+        });
     let placement = EmphasisPlacement::new(
         fragment,
         rect,

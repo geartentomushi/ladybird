@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<style>
+    @font-face {
+        font-family: Ahem;
+        src: url("../../../Ref/data/fonts/Ahem.ttf");
+    }
+    #sample { font: 32px/normal Ahem; }
+    rt { line-height: 1; }
+    .marked { text-emphasis: "x" red; }
+</style>
+<div id="sample"><span id="previous">a</span><br><ruby><ruby id="inner"><span class="marked">a</span><rt>b</rt></ruby><rt>c</rt></ruby><br><span id="next">a</span></div>
+<script>
+    promiseTest(async () => {
+        await document.fonts.load("32px Ahem", "abcx");
+        const sample = document.getElementById("sample");
+        const inner = document.getElementById("inner");
+        const base = inner.querySelector("span");
+        const previous = document.getElementById("previous");
+        const next = document.getElementById("next");
+        function markOrigin() {
+            const mark = internals.dumpDisplayList().split("\n")
+                .find(line => line.includes("DrawGlyphRun") && line.includes("color=rgb(255, 0, 0)"));
+            return mark?.match(/glyph_bounding_rect=\[(-?\d+),(-?\d+) /)?.slice(1).map(Number) ?? [];
+        }
+        for (const mode of ["horizontal-tb", "vertical-rl", "vertical-lr"]) {
+            sample.style.writingMode = mode;
+            for (const position of ["over", "under"]) {
+                sample.style.rubyPosition = position;
+                sample.style.textEmphasisPosition = position === "over" ? "over right" : "under left";
+                inner.style.position = "static";
+                const before = base.getBoundingClientRect();
+                const beforeLines = [previous, next].map(line => line.getBoundingClientRect());
+                const [x, y] = markOrigin();
+                inner.style.position = "relative";
+                inner.style.insetBlockStart = "20px";
+                const after = base.getBoundingClientRect();
+                const [shiftedX, shiftedY] = markOrigin();
+                const dx = after.x - before.x;
+                const dy = after.y - before.y;
+                println(`${mode} ${position}: ${Math.abs(dx + dy) === 20 && shiftedX - x === dx && shiftedY - y === dy}`);
+                const afterLines = [previous, next].map(line => line.getBoundingClientRect());
+                const linesUnchanged = beforeLines.every((line, index) => {
+                    const shifted = afterLines[index];
+                    return line.x === shifted.x && line.y === shifted.y &&
+                        line.width === shifted.width && line.height === shifted.height;
+                });
+                println(`Relative positioning leaves adjacent lines unchanged: ${linesUnchanged}`);
+            }
+        }
+    });
+</script>

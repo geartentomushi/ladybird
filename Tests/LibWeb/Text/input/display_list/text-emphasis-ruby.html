@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<style>
+    @font-face {
+        font-family: Ahem;
+        src: url("../../../Ref/data/fonts/Ahem.ttf");
+    }
+    #sample { font: 32px/3 Ahem; text-emphasis: "x" red; }
+    rt { line-height: 1; }
+</style>
+<div id="sample"><ruby><span>a</span><rt>b</rt></ruby></div>
+<script>
+    promiseTest(async () => {
+        const faces = await document.fonts.load("32px Ahem", "abx");
+        if (!faces.length) {
+            println("Ahem did not load");
+            return;
+        }
+        const sample = document.getElementById("sample");
+        const ruby = sample.querySelector("ruby");
+        const reading = sample.querySelector("rt");
+        const marks = () => internals.dumpDisplayList().split("\n")
+            .filter(line => line.includes("DrawGlyphRun") && line.includes("color=rgb(255, 0, 0)"));
+        for (const [mode, orientation] of [
+            ["horizontal-tb", "mixed"],
+            ["vertical-rl", "mixed"],
+            ["vertical-lr", "mixed"],
+            ["vertical-rl", "upright"],
+            ["vertical-lr", "upright"],
+        ]) {
+            sample.style.writingMode = mode;
+            sample.style.textOrientation = orientation;
+            for (const under of [false, true]) {
+                ruby.style.rubyPosition = under ? "under" : "over";
+                sample.style.textEmphasisPosition = under ? "under left" : "over right";
+                const mark = marks();
+                const rect = reading.getBoundingClientRect();
+                const bounds = mark[0]?.match(/glyph_bounding_rect=\[(-?\d+),(-?\d+) (\d+)x(\d+)\]/)?.slice(1).map(Number);
+                const [x, y, width, height] = bounds ?? [];
+                const outside = mode === "horizontal-tb"
+                    ? (under ? y >= rect.bottom - 1 : y + height <= rect.top + 1)
+                    : (under ? x + width <= rect.left + 1 : x >= rect.right - 1);
+                const label = orientation === "upright" ? `${mode} upright` : mode;
+                println(`${label} ${ruby.style.rubyPosition}: ${mark.length === 1 && outside}`);
+            }
+        }
+        sample.style.textEmphasis = "none";
+        println(`Removing emphasis removes the mark: ${marks().length === 0}`);
+
+        sample.style.textEmphasis = '"x" red';
+        sample.style.textOrientation = "mixed";
+        sample.innerHTML = "<ruby><ruby>a<rt>b</rt></ruby><rt id='outer-reading'>c</rt></ruby>";
+        const outerReading = document.getElementById("outer-reading");
+        for (const mode of ["horizontal-tb", "vertical-rl", "vertical-lr"]) {
+            sample.style.writingMode = mode;
+            for (const under of [false, true]) {
+                sample.style.rubyPosition = under ? "under" : "over";
+                sample.style.textEmphasisPosition = under ? "under left" : "over right";
+                const mark = marks();
+                const rect = outerReading.getBoundingClientRect();
+                const bounds = mark[0]?.match(/glyph_bounding_rect=\[(-?\d+),(-?\d+) (\d+)x(\d+)\]/)?.slice(1).map(Number);
+                const [x, y, width, height] = bounds ?? [];
+                const outside = mode === "horizontal-tb"
+                    ? (under ? y >= rect.bottom - 1 : y + height <= rect.top + 1)
+                    : (under ? x + width <= rect.left + 1 : x >= rect.right - 1);
+                println(`${mode} nested ${sample.style.rubyPosition}: ${mark.length === 1 && outside}`);
+            }
+        }
+
+        sample.style.lineHeight = "normal";
+        sample.innerHTML = '<span>a</span><br><ruby><ruby><span class="marked">a</span><rt>b</rt></ruby><rt>c</rt></ruby><br><span>a</span>';
+        const [previous, marked, next] = sample.querySelectorAll("span");
+        sample.style.textEmphasisStyle = "none";
+        marked.style.textEmphasisStyle = '"x"';
+        for (const mode of ["horizontal-tb", "vertical-rl", "vertical-lr"]) {
+            sample.style.writingMode = mode;
+            for (const position of ["over", "under"]) {
+                sample.style.rubyPosition = position;
+                sample.style.textEmphasisPosition = position === "over" ? "over right" : "under left";
+                const [before, after] = [previous, next].map(element => element.getBoundingClientRect());
+                const mark = marks();
+                const bounds = mark[0]?.match(/glyph_bounding_rect=\[(-?\d+),(-?\d+) (\d+)x(\d+)\]/)?.slice(1).map(Number);
+                const [x, y, width, height] = bounds ?? [];
+                const separate = mode === "horizontal-tb"
+                    ? before.bottom <= y + 1 && y + height <= after.top + 1
+                    : mode === "vertical-rl"
+                        ? before.left >= x + width - 1 && x >= after.right - 1
+                        : before.right <= x + 1 && x + width <= after.left + 1;
+                println(`${mode} ${position} clears adjacent lines: ${mark.length === 1 && separate}`);
+            }
+        }
+    });
+</script>

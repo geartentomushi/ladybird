@@ -1,0 +1,12 @@
+horizontal-tb over: true
+Relative positioning leaves adjacent lines unchanged: true
+horizontal-tb under: true
+Relative positioning leaves adjacent lines unchanged: true
+vertical-rl over: true
+Relative positioning leaves adjacent lines unchanged: true
+vertical-rl under: true
+Relative positioning leaves adjacent lines unchanged: true
+vertical-lr over: true
+Relative positioning leaves adjacent lines unchanged: true
+vertical-lr under: true
+Relative positioning leaves adjacent lines unchanged: true
