@@ -4783,7 +4783,10 @@ impl<'pass> FlexFormattingContext<'pass> {
                 cells.padding_top = zero;
                 let (laid_out, item_outcome) = Self::layout_fragmented_flex_item(
                     run,
-                    fragmentainer.for_child(available.map(|available| available.max(zero)), entry.child_token.clone()),
+                    fragmentainer.for_child(
+                        available.map(|available| available.max(zero)),
+                        entry.child_token.clone(),
+                    ),
                     node,
                     input,
                     cells,
