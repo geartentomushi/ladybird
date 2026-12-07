@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use super::formatting_context::{
@@ -403,6 +404,13 @@ impl RubyEmphasisPlacement {
         parent: &Fragment,
         top: CssPixels,
     ) -> Option<Vec<FragmentLink>> {
+        let inline_block_shifts: HashMap<_, _> = parent
+            .line_data
+            .iter()
+            .flat_map(|lines| &lines.fragments)
+            .filter(|fragment| fragment.is_atomic_inline && fragment.relpos_delta.y != CssPixels::default())
+            .map(|fragment| (fragment.layout_node, fragment.relpos_delta.y))
+            .collect();
         let mut updated = None::<Vec<FragmentLink>>;
         for (index, link) in parent.children.iter().enumerate() {
             let child = &link.fragment;
@@ -417,7 +425,20 @@ impl RubyEmphasisPlacement {
             {
                 continue;
             }
-            let child_top = top + link.offset_in_frame(run.pass.frame, parent.sides.content_size).y;
+            // Reading bounds use the in-flow positions; relative positioning moves the marks at paint time.
+            let own_block_shift = if facts.is_relatively_positioned() {
+                let insets = link.placement.insets();
+                match run.pass.frame.writing_mode() {
+                    writing_mode::VERTICAL_RL => insets.right,
+                    writing_mode::VERTICAL_LR => insets.left,
+                    _ => insets.top,
+                }
+            } else {
+                CssPixels::default()
+            };
+            let child_top = top + link.offset_in_frame(run.pass.frame, parent.sides.content_size).y
+                - own_block_shift
+                - inline_block_shifts.get(&child.node).copied().unwrap_or_default();
             let mut lines = child.line_data.clone();
             let changed_lines = lines
                 .as_mut()
