@@ -123,6 +123,10 @@ pub(crate) fn own_ink_overflow(
     owner: NodeSlotId,
 ) -> InkOverflow {
     let mut ink = InkOverflow::default();
+    if let Some((index, rect, _)) = source.first_line_background(owner) {
+        let root = paintable_geometry::absolute_line_root_position(source, owner, index);
+        ink.rect.unite(rect.translated_by(root));
+    }
     for border_box in paintable_geometry::absolute_border_box_rects_of_fragments(source, owner) {
         let fragment_ink = box_decoration_ink(source, owner, border_box);
         ink.rect.unite(fragment_ink.rect);

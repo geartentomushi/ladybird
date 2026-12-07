@@ -1,0 +1,5 @@
+Initially has producer: false
+Opaque background recorded: true
+Opaque background changes the display list: true
+Transparent again has producer: false
+Original display list restored: true

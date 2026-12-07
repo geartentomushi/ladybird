@@ -80,6 +80,7 @@ fn hit_tested_parts(producer: PaintProducer) -> SmallVec<[HitTestedPart; 2]> {
         PaintProducer::SvgBoxForeground => smallvec::smallvec![SvgBox],
         PaintProducer::ForegroundHitTest => smallvec::smallvec![Phase(PaintPhase::Foreground)],
         PaintProducer::BoxPhase(_)
+        | PaintProducer::FirstLineBackground
         | PaintProducer::ForegroundCommands
         | PaintProducer::InlinePiece(_)
         | PaintProducer::TextFragment(_)

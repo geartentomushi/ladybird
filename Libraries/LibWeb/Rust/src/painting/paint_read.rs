@@ -175,6 +175,8 @@ pub(crate) trait GeometryRead: Sized {
 /// The reads the display list recording makes of a document beyond a box's geometry: the shape of
 /// the layout tree and the style of its nodes.
 pub(crate) trait PaintRead: GeometryRead {
+    fn first_line_background(&self, id: NodeSlotId) -> Option<crate::painting::published_frame::FirstLineBackground>;
+
     fn slot_is_live(&self, id: NodeSlotId) -> bool {
         self.node(id).is_some()
     }
@@ -479,6 +481,10 @@ impl<Live: AsRef<LayoutNodeArena> + LiveAbsoluteRects> GeometryRead for Live {
 }
 
 impl<Live: AsRef<LayoutNodeArena> + LiveAbsoluteRects> PaintRead for Live {
+    fn first_line_background(&self, id: NodeSlotId) -> Option<crate::painting::published_frame::FirstLineBackground> {
+        self.as_ref().paintable_rows.first_line_backgrounds.get(&id).copied()
+    }
+
     fn rendered_text(&self, id: NodeSlotId) -> Option<&RenderedText> {
         self.as_ref().text_content(id).map(|content| &**content)
     }
@@ -652,6 +658,10 @@ impl GeometryRead for PaintSource<'_> {
 }
 
 impl PaintRead for PaintSource<'_> {
+    fn first_line_background(&self, id: NodeSlotId) -> Option<crate::painting::published_frame::FirstLineBackground> {
+        self.rows().first_line_backgrounds.get(&id).copied()
+    }
+
     fn with_paintable_visual_context_node_handles<R>(
         &self,
         id: NodeSlotId,
