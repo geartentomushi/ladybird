@@ -7986,6 +7986,40 @@ mod tests {
         );
     }
 
+    #[test]
+    fn svg_text_path_cache_replaces_a_cached_parse_failure() {
+        let mut engine = crate::css::style::StyleEngine::new();
+        let mut arena = LayoutNodeArena::new();
+        arena.set_style_engine(crate::css::style::StyleEngineHandle::from_raw(&raw mut engine));
+        let style_node = super::StyleNodeID::element(3);
+        let row = arena.allocate(NodeConstructionFacts {
+            style_node: style_node.raw(),
+            ..test_construction_facts()
+        });
+        let publish_path = |arena: &mut LayoutNodeArena, path: &str| {
+            let units: Vec<_> = path.encode_utf16().collect();
+            arena.set_style_node_svg_attribute_facts(
+                style_node,
+                Default::default(),
+                &[],
+                &[],
+                ak::Utf16String::default(),
+                ak::Utf16String::from_utf16(&units),
+            );
+        };
+        publish_path(&mut arena, "invalid");
+        assert!(arena.svg_text_path(row).is_none());
+        let entry = arena.style_node_tables.svg_text_paths.entry(style_node).unwrap();
+        assert!(entry.parsed.get().is_some_and(Option::is_none));
+        publish_path(&mut arena, "M0 0H20");
+        assert_eq!(arena.svg_text_path(row).unwrap().length(), 20.0);
+
+        arena
+            .free_subtree(row)
+            .destroy_shells_and_invoke_callbacks(&crate::stage::MainThread::for_test());
+        arena.forget_style_node(style_node);
+    }
+
     fn test_construction_facts() -> NodeConstructionFacts {
         test_construction_facts_with_kind(NodeKind::Box)
     }
