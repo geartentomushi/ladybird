@@ -3977,6 +3977,7 @@ impl<'context> InlineFormattingContext<'context> {
         item_count: usize,
         pending_resume_offset: Option<usize>,
         item_state: &InlineItemRunState,
+        first_formatted_line_only: bool,
     ) {
         let items = iterator.items();
         let segment_has_float = items
@@ -4000,7 +4001,7 @@ impl<'context> InlineFormattingContext<'context> {
                 &mut trial,
                 item_count,
                 pending_resume_offset,
-                None,
+                first_formatted_line_only.then_some(LineLimit::FirstFormattedLine),
                 None,
                 item_state.clone(),
                 true,
@@ -4078,7 +4079,14 @@ impl<'context> InlineFormattingContext<'context> {
             }
             if needs_float_fitting {
                 needs_float_fitting = false;
-                self.fit_lines_around_floats(iterator, line_builder, item_count, pending_resume_offset, &item_state);
+                self.fit_lines_around_floats(
+                    iterator,
+                    line_builder,
+                    item_count,
+                    pending_resume_offset,
+                    &item_state,
+                    matches!(line_limit, Some(LineLimit::FirstFormattedLine)),
+                );
             }
             if self.stops_at_line_clamp_point(line_builder, &mut state_at_clamp_point) {
                 break;
@@ -4802,10 +4810,7 @@ impl<'context> InlineFormattingContext<'context> {
         &self,
         iterator: &inline_level_iterator::InlineLevelIterator,
     ) -> Option<crate::css::computed_value_views::ComputedValuesView<'context>> {
-        if self.parent.has_line_clamp()
-            || self.parent.floating_box_count() != 0
-            || !iterator.entered_inline_boxes().is_empty()
-        {
+        if self.parent.has_line_clamp() || !iterator.entered_inline_boxes().is_empty() {
             return None;
         }
         self.pass
