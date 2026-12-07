@@ -780,28 +780,6 @@ pub(super) fn layout_column_abspos(
         let Some(block) = column_abspos.containing_blocks.get_mut(&entry.containing_block()) else {
             continue;
         };
-        let mut cells = block.cells;
-        if block.is_fragmented
-            && let Some(input) = &block.in_flow_input
-        {
-            let measured = block.measured_cells.get_or_insert_with(|| {
-                formatting_context::measure_column_containing_block(run, entry.containing_block(), (**input).clone())
-            });
-            cells.set_content_block_size(measured.content_block_size);
-            cells.padding_bottom = measured.padding_bottom;
-        }
-        if let Some(continuation) = &continuation {
-            cells = continuation.containing_block_cells;
-        } else {
-            let start_in_flow = block_size * block.first_column + block.offset.y;
-            entry.static_position_rect = formatting_context::translate_static_position_rect(
-                entry.static_position_rect,
-                FfiCssPixelPoint {
-                    x: -block.offset.x,
-                    y: block_size * static_column - start_in_flow,
-                },
-            );
-        }
         let routes_through_slices = run
             .pass
             .column_abspos_eligibility()
@@ -812,6 +790,28 @@ pub(super) fn layout_column_abspos(
                 .next_inner_column
                 .is_some_and(|token| resumes_inside(token, entry.containing_block())))
         .then_some(slice_column_count);
+        let mut cells = block.cells;
+        if let Some(continuation) = &continuation {
+            cells = continuation.containing_block_cells;
+        } else if (block.is_fragmented || next_slice_after_column.is_some())
+            && let Some(input) = &block.in_flow_input
+        {
+            let measured = block.measured_cells.get_or_insert_with(|| {
+                formatting_context::measure_column_containing_block(run, entry.containing_block(), (**input).clone())
+            });
+            cells.set_content_block_size(measured.content_block_size);
+            cells.padding_bottom = measured.padding_bottom;
+        }
+        if continuation.is_none() {
+            let start_in_flow = block_size * block.first_column + block.offset.y;
+            entry.static_position_rect = formatting_context::translate_static_position_rect(
+                entry.static_position_rect,
+                FfiCssPixelPoint {
+                    x: -block.offset.x,
+                    y: block_size * static_column - start_in_flow,
+                },
+            );
+        }
         let containing_block_content_size = block
             .first_fragment_cells
             .physical_box_sides(run.pass.frame)
