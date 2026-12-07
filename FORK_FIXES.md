@@ -1127,6 +1127,11 @@ Status tags:
 
 ## Testing, Tooling & Linters
 
+### [PR #267](https://github.com/geartentomushi/ladybird/pull/267) — Stop waiting for the initial load in the gamepad test *(Active)*
+- **Issue**: The gamepad exposure test sometimes timed out before loading its iframe.
+- **Why it existed**: A prelaunched WebContent process could finish loading `about:blank` before the test view started listening for load completion.
+- **Fix**: Backport [upstream PR #17016](https://github.com/LadybirdBrowser/ladybird/pull/17016) so the fixture loads the iframe page immediately and waits for that load instead.
+
 ### [PR #255](https://github.com/geartentomushi/ladybird/pull/255) — Finish the redirect before stopping its fetch *(Active)*
 - **Issue**: The HSTS redirect test sometimes failed with an unexpected stop request.
 - **Why it existed**: The test could stop the original request before the client handled its completion.
