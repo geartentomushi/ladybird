@@ -2672,7 +2672,12 @@ mod tests {
         assert!(!budget.charge(0, IntSize { width: 1, height: 1 }));
     }
 
-    fn replay_pattern_chain(depth: u64, nested_tile_size: i32, draw_count: usize) -> Vec<IntRect> {
+    fn replay_pattern_chain(
+        depth: u64,
+        nested_tile_size: i32,
+        draw_count: usize,
+        nested_draw_count: usize,
+    ) -> Vec<IntRect> {
         use crate::display_list::builder::DisplayListBuilder;
         use crate::display_list::commands::{DeclarePatternTile, DisplayListDataSpan, DisplayListPaintStyle};
         use libgfx_rust::ShouldAntiAlias;
@@ -2704,7 +2709,9 @@ mod tests {
             if id == depth {
                 tile_builder.append(&fill(rect, Color::default()), &[], ContextRef::default());
             } else {
-                tile_builder.append(&pattern_path(id + 1), &[], ContextRef::default());
+                for _ in 0..nested_draw_count {
+                    tile_builder.append(&pattern_path(id + 1), &[], ContextRef::default());
+                }
             }
             list_builder.append(
                 &DeclarePatternTile {
@@ -2737,12 +2744,17 @@ mod tests {
 
     #[test]
     fn a_small_acyclic_pattern_can_nest_more_than_32_levels() {
-        assert_eq!(replay_pattern_chain(33, 10, 1), vec![IntRect::new(0, 0, 10, 10)]);
+        assert_eq!(replay_pattern_chain(33, 10, 1, 1), vec![IntRect::new(0, 0, 10, 10)]);
     }
 
     #[test]
     fn nested_pattern_rasterization_has_a_fresh_budget_for_each_draw() {
-        assert_eq!(replay_pattern_chain(2, 3000, 2), vec![IntRect::new(0, 0, 10, 10); 2]);
+        assert_eq!(replay_pattern_chain(2, 3000, 2, 1), vec![IntRect::new(0, 0, 10, 10); 2]);
+    }
+
+    #[test]
+    fn sibling_nested_pattern_rasters_share_the_draws_budget() {
+        assert_eq!(replay_pattern_chain(2, 3000, 1, 2), vec![IntRect::new(0, 0, 10, 10)]);
     }
 
     #[test]
