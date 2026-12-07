@@ -384,23 +384,18 @@ void ConnectionFromClient::take_text_directive_user_activation(Web::PageId page_
         page->take_text_directive_user_activation(navigable_id, request_id);
 }
 
-void ConnectionFromClient::abort_navigation_service_worker_fetch(Web::PageId page_id, u64 request_id)
+void ConnectionFromClient::abort_navigation_service_worker_fetch(u64 request_id)
 {
-    auto fetches = m_navigation_service_worker_fetches.find(page_id);
-    if (fetches == m_navigation_service_worker_fetches.end())
-        return;
-    auto pending = fetches->value.take(request_id);
-    if (fetches->value.is_empty())
-        m_navigation_service_worker_fetches.remove(fetches);
+    auto pending = m_navigation_service_worker_fetches.take(request_id);
     if (!pending.has_value())
         return;
     pending->signal->abort({});
     if (pending->body_channel)
         (void)pending->body_channel->cancel();
-    async_did_handle_navigation_service_worker_fetch(page_id, request_id, true, to_underlying(Web::Fetch::Infrastructure::Response::Type::Error), {});
+    async_did_handle_navigation_service_worker_fetch(request_id, true, to_underlying(Web::Fetch::Infrastructure::Response::Type::Error), {});
 }
 
-void ConnectionFromClient::handle_navigation_service_worker_fetch(Web::PageId page_id, u64 request_id, Vector<URL::URL> urls, ByteString method, Optional<ByteBuffer> body, Vector<HTTP::Header> headers, Web::Fetch::Infrastructure::RequestDestination destination, Web::Fetch::Infrastructure::RequestReferrerType referrer, Web::ReferrerPolicy::ReferrerPolicy referrer_policy, URL::Origin origin, URL::URL creation_url, Optional<URL::URL> top_level_creation_url, Optional<URL::Origin> top_level_origin, Web::HTML::EnvironmentId resulting_client_id, bool is_reload_navigation)
+void ConnectionFromClient::handle_navigation_service_worker_fetch(u64 request_id, Vector<URL::URL> urls, ByteString method, Optional<ByteBuffer> body, Vector<HTTP::Header> headers, Web::Fetch::Infrastructure::RequestDestination destination, Web::Fetch::Infrastructure::RequestReferrerType referrer, Web::ReferrerPolicy::ReferrerPolicy referrer_policy, URL::Origin origin, URL::URL creation_url, Optional<URL::URL> top_level_creation_url, Optional<URL::Origin> top_level_origin, Web::HTML::EnvironmentId resulting_client_id, bool is_reload_navigation)
 {
     using namespace Web::Fetch::Infrastructure;
     auto const& url = urls.last();
@@ -409,11 +404,11 @@ void ConnectionFromClient::handle_navigation_service_worker_fetch(Web::PageId pa
     auto worker = registration.has_value() ? registration->active_worker() : nullptr;
     if (!worker || worker->state != Web::ServiceWorker::ServiceWorkerState::Activated
         || !worker->script_url.origin().is_same_origin(url.origin())) {
-        async_did_handle_navigation_service_worker_fetch(page_id, request_id, false, 0, {});
+        async_did_handle_navigation_service_worker_fetch(request_id, false, 0, {});
         return;
     }
     if (!worker->agent) {
-        async_did_handle_navigation_service_worker_fetch(page_id, request_id, true, to_underlying(Response::Type::Error), {});
+        async_did_handle_navigation_service_worker_fetch(request_id, true, to_underlying(Response::Type::Error), {});
         return;
     }
 
@@ -439,15 +434,12 @@ void ConnectionFromClient::handle_navigation_service_worker_fetch(Web::PageId pa
         .id = resulting_client_id.to_string(),
     }));
 
-    auto on_response = GC::create_function(GC::Heap::the(), GC::captures(make_weak_ptr<ConnectionFromClient>(), page_id, request_id), [](auto& connection, auto& page_id, auto& request_id, RefPtr<Response> response) {
-        auto send = [connection, page_id, request_id](u8 type, Optional<Web::HTML::NavigationResponseDescriptor> response) {
+    auto on_response = GC::create_function(GC::Heap::the(), GC::captures(make_weak_ptr<ConnectionFromClient>(), request_id), [](auto& connection, auto& request_id, RefPtr<Response> response) {
+        auto send = [connection, request_id](u8 type, Optional<Web::HTML::NavigationResponseDescriptor> response) {
             if (auto self = connection.strong_ref(); self && self->is_open()) {
-                auto fetches = self->m_navigation_service_worker_fetches.find(page_id);
-                if (fetches == self->m_navigation_service_worker_fetches.end() || !fetches->value.remove(request_id))
+                if (!self->m_navigation_service_worker_fetches.remove(request_id))
                     return;
-                if (fetches->value.is_empty())
-                    self->m_navigation_service_worker_fetches.remove(fetches);
-                self->async_did_handle_navigation_service_worker_fetch(page_id, request_id, true, type, move(response));
+                self->async_did_handle_navigation_service_worker_fetch(request_id, true, type, move(response));
             }
         };
         if (!response) {
@@ -476,12 +468,12 @@ void ConnectionFromClient::handle_navigation_service_worker_fetch(Web::PageId pa
             }
             if (auto* channel = body->bytes().get_pointer<NonnullRefPtr<Web::Fetch::Engine::FetchByteChannel>>()) {
                 auto self = connection.strong_ref();
-                auto fetches = self ? self->m_navigation_service_worker_fetches.get(page_id) : Optional<HashMap<u64, NavigationServiceWorkerFetch>&> {};
-                if (!fetches.has_value() || !fetches->contains(request_id)) {
+                auto pending = self ? self->m_navigation_service_worker_fetches.get(request_id) : Optional<NavigationServiceWorkerFetch&> {};
+                if (!pending.has_value()) {
                     (void)(*channel)->cancel();
                     return;
                 }
-                fetches->find(request_id)->value.body_channel = *channel;
+                pending->body_channel = *channel;
             }
             Web::Fetch::Engine::read_whole_body(*body, [send, type, descriptor = move(descriptor)](auto result) mutable {
                 if (auto* bytes = result.template get_pointer<ByteBuffer>()) {
@@ -496,7 +488,7 @@ void ConnectionFromClient::handle_navigation_service_worker_fetch(Web::PageId pa
         send(type, move(descriptor));
     });
     auto abort_signal = adopt_ref(*new Web::ServiceWorker::FetchEventAbortSignal);
-    m_navigation_service_worker_fetches.ensure(page_id).set(request_id, { abort_signal, {} });
+    m_navigation_service_worker_fetches.set(request_id, { abort_signal, {} });
     worker->agent->dispatch_service_worker_fetch_event(move(request), {}, resulting_client_id.to_string(), move(abort_signal), on_response);
 }
 

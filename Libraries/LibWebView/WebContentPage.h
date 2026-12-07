@@ -120,7 +120,6 @@ public:
     // Takes the text directive user activation of the active document of the navigable, which this page hosts. The
     // steps get false if the page closes first.
     void take_text_directive_user_activation(Web::HTML::CrossProcessId navigable_id, Function<void(bool)> steps);
-    u64 handle_navigation_service_worker_fetch(Web::Fetch::Infrastructure::Request const&, Web::HTML::EnvironmentId const&, Function<void(bool, u8, Optional<Web::HTML::NavigationResponseDescriptor>)>);
     void handle_navigation_response_as_a_download(NavigationLoader&);
     void handle_external_url_from_navigation(URL::URL const&, URL::Origin const& initiator_origin, bool has_transient_activation);
     // Starts creating the navigation params of a navigation of the navigable, from the source document that the request's
@@ -413,7 +412,6 @@ private:
     virtual void did_fail_navigation_population(Web::HTML::CrossProcessId navigable_id, Utf16String navigation_id, Web::HTML::ResponseBodyAdopted) override;
     virtual void did_stop_navigation(Web::HTML::CrossProcessId navigable_id, Utf16String navigation_id) override;
     virtual void did_take_text_directive_user_activation(u64 request_id, bool text_directive_user_activation) override;
-    virtual void did_handle_navigation_service_worker_fetch(u64 request_id, bool owns_registration, u8 response_type, Optional<Web::HTML::NavigationResponseDescriptor>) override;
     virtual void did_change_hosted_navigable_state(Web::HTML::CrossProcessId navigable_id, Web::HTML::HostedNavigableState state) override;
     virtual void did_set_opener_browsing_context(Web::HTML::CrossProcessId navigable_id, Optional<Web::HTML::CrossProcessId> opener_navigable_id) override;
     virtual void did_change_navigable_container_state(Web::HTML::CrossProcessId navigable_id, Web::HTML::ReplicatedContainerState state) override;
@@ -506,8 +504,6 @@ private:
     HashMap<u64, ActiveWebAuthenticationRequest> m_active_web_authentication_requests;
     HashMap<u64, Function<void(bool)>> m_text_directive_user_activation_takers;
     u64 m_next_text_directive_user_activation_request_id { 0 };
-    HashMap<u64, Function<void(bool, u8, Optional<Web::HTML::NavigationResponseDescriptor>)>> m_navigation_service_worker_fetches;
-    u64 m_next_navigation_service_worker_fetch_id { 0 };
     enum class WebAuthenticationCeremony : u8 {
         MakeCredential,
         GetAssertion,

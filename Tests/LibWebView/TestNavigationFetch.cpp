@@ -10,6 +10,7 @@
 #include <LibCore/EventLoop.h>
 #include <LibCore/File.h>
 #include <LibCore/Timer.h>
+#include <LibGfx/SystemTheme.h>
 #include <LibHTTP/HSTS/ParsedHSTSPolicy.h>
 #include <LibIPC/Transport.h>
 #include <LibRequests/RequestClient.h>
@@ -18,6 +19,7 @@
 #include <LibURL/Parser.h>
 #include <LibWebCommon/ContentSecurityPolicy/Policy.h>
 #include <LibWebCommon/HTML/PolicyContainers.h>
+#include <LibWebCommon/WebView/Utilities.h>
 #include <LibWebView/Application.h>
 #include <LibWebView/BlobURLStore.h>
 #include <LibWebView/BrowsingSession.h>
@@ -30,6 +32,7 @@
 #include <LibWebView/CanonicalWindow.h>
 #include <LibWebView/FetchController.h>
 #include <LibWebView/HSTSStore.h>
+#include <LibWebView/HeadlessWebView.h>
 #include <LibWebView/NavigationLoader.h>
 #include <LibWebView/NavigationParamsCreation.h>
 #include <LibWebView/NavigationRequest.h>
@@ -348,6 +351,45 @@ NonnullRefPtr<Request> canonical_navigation_request(WebView::CanonicalNavigable 
     auto request = MUST(WebView::create_a_navigation_request(navigable, population_request, source_navigable ? source_client_context(*source_navigable, population_request.source_snapshot_params) : nullptr));
     request->set_reserved_client_snapshot(WebView::create_a_navigation_reserved_client(navigable, request->current_url()).context);
     return request;
+}
+
+TEST_CASE(closing_a_page_does_not_settle_a_pending_service_worker_navigation_probe)
+{
+    Test::HeadlessTestEnvironment environment { "TestNavigationServiceWorkerProbe"sv };
+    auto app = TRY_OR_FAIL(environment.create_application<TestApplication>());
+    auto theme_path = LexicalPath::join(WebView::s_ladybird_resource_root, "themes"sv, "Default.ini"sv);
+    auto theme = TRY_OR_FAIL(Gfx::load_system_theme(theme_path.string()));
+    auto view = WebView::HeadlessWebView::create(theme, { 800, 600 });
+    auto& page = view->page();
+    RefPtr client = &page.client();
+
+    auto request = Request::create();
+    auto url = URL::Parser::basic_parse("https://example.test/"sv).release_value();
+    request->set_url(url);
+    request->set_origin(url.origin());
+    request->set_destination(Request::Destination::Document);
+    auto reserved_client = WebView::create_a_navigation_reserved_client(view->traversable(), url);
+    request->set_reserved_client_snapshot(reserved_client.context);
+    struct ProbeResult : RefCounted<ProbeResult> {
+        bool completed { false };
+    };
+    auto result = make_ref_counted<ProbeResult>();
+    client->handle_navigation_service_worker_fetch(request, reserved_client.id, [result](bool owns_registration, u8 response_type, auto response) {
+        EXPECT(!owns_registration);
+        EXPECT_EQ(response_type, 0u);
+        EXPECT(!response.has_value());
+        result->completed = true;
+    });
+
+    page.close();
+    EXPECT(!result->completed);
+    EXPECT(client->is_open());
+
+    auto timed_out = false;
+    auto deadline = Core::Timer::create_single_shot(AK::Duration::from_seconds(5), [&] { timed_out = true; });
+    deadline->start();
+    spin_until([&] { return result->completed || timed_out; });
+    EXPECT(result->completed);
 }
 
 Vector<Optional<NavigationRequestSites>> sites_of_a_redirected_fetch(NonnullRefPtr<Request> request, StringView redirect_url)

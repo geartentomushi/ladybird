@@ -738,9 +738,6 @@ void WebContentPage::close()
     auto text_directive_user_activation_takers = move(m_text_directive_user_activation_takers);
     for (auto& [request_id, steps] : text_directive_user_activation_takers)
         steps(false);
-    auto navigation_service_worker_fetches = move(m_navigation_service_worker_fetches);
-    for (auto& [request_id, steps] : navigation_service_worker_fetches)
-        steps(true, to_underlying(Web::Fetch::Infrastructure::Response::Type::Error), {});
     // NB: The process can outlive the page, for the shared workers it runs, or for other pages.
     if (m_client) {
         WorkerAgentManager::the().remove_web_content_page_owner(*m_client, m_id);
@@ -3533,34 +3530,6 @@ void WebContentPage::did_take_text_directive_user_activation(u64 request_id, boo
         return;
     }
     (*steps)(text_directive_user_activation);
-}
-
-u64 WebContentPage::handle_navigation_service_worker_fetch(Web::Fetch::Infrastructure::Request const& request, Web::HTML::EnvironmentId const& resulting_client_id, Function<void(bool, u8, Optional<Web::HTML::NavigationResponseDescriptor>)> steps)
-{
-    VERIFY(is_open());
-    Optional<ByteBuffer> body;
-    if (auto const* bytes = request.body().get_pointer<ByteBuffer>())
-        body = *bytes;
-    else if (auto const* fetch_body = request.body().get_pointer<Web::Fetch::Infrastructure::FetchBody>(); fetch_body && fetch_body->source().has_value())
-        body = MUST(fetch_body->source()->copy_to_byte_buffer());
-    auto request_id = m_next_navigation_service_worker_fetch_id++;
-    m_navigation_service_worker_fetches.set(request_id, move(steps));
-    auto const& environment = request.reserved_client_snapshot()->environment;
-    async_handle_navigation_service_worker_fetch(request_id, request.url_list_including_earlier_hops(), request.method(), body,
-        request.header_list()->headers(), *request.destination(), request.referrer(), request.referrer_policy(),
-        request.origin().get<URL::Origin>(), environment.creation_url, environment.top_level_creation_url, environment.top_level_origin, resulting_client_id, request.reload_navigation());
-    return request_id;
-}
-
-void WebContentPage::did_handle_navigation_service_worker_fetch(u64 request_id, bool owns_registration, u8 response_type, Optional<Web::HTML::NavigationResponseDescriptor> response)
-{
-    auto steps = m_navigation_service_worker_fetches.take(request_id);
-    if (!steps.has_value()) {
-        if (is_open())
-            client().did_misbehave("did_handle_navigation_service_worker_fetch"sv, "reply to no request"sv);
-        return;
-    }
-    (*steps)(owns_registration, response_type, move(response));
 }
 
 void WebContentPage::did_fail_navigation_population(Web::HTML::CrossProcessId navigable_id, Utf16String navigation_id, Web::HTML::ResponseBodyAdopted response_body_adopted)

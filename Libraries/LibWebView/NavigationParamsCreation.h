@@ -92,7 +92,7 @@ private:
     ErrorOr<void> create_navigation_params_by_fetching(RefPtr<Web::Fetch::Infrastructure::ClientContextSnapshot const> source_client_context);
     void fetch_the_next_response();
     void handle_service_worker_fetch(NonnullRefPtr<Web::Fetch::Infrastructure::Request>, Function<void(RefPtr<Web::Fetch::Infrastructure::Response>)>);
-    void try_service_worker_fetch(Vector<NonnullRefPtr<WebContentPage>>, NonnullRefPtr<Web::Fetch::Infrastructure::Request>, Function<void(RefPtr<Web::Fetch::Infrastructure::Response>)>);
+    void try_service_worker_fetch(Vector<NonnullRefPtr<WebContentClient>>, NonnullRefPtr<Web::Fetch::Infrastructure::Request>, Function<void(RefPtr<Web::Fetch::Infrastructure::Response>)>);
     void set_entry_url(URL::URL const&, bool replaces_fragment);
     void continue_after_response();
     bool should_the_request_be_blocked_by_content_security_policy();

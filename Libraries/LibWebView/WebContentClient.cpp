@@ -289,6 +289,39 @@ void WebContentClient::die()
     did_lose_process();
 }
 
+u64 WebContentClient::handle_navigation_service_worker_fetch(Web::Fetch::Infrastructure::Request const& request, Web::HTML::EnvironmentId const& resulting_client_id, Function<void(bool, u8, Optional<Web::HTML::NavigationResponseDescriptor>)> steps)
+{
+    Optional<ByteBuffer> body;
+    if (auto const* bytes = request.body().get_pointer<ByteBuffer>())
+        body = *bytes;
+    else if (auto const* fetch_body = request.body().get_pointer<Web::Fetch::Infrastructure::FetchBody>(); fetch_body && fetch_body->source().has_value())
+        body = MUST(fetch_body->source()->copy_to_byte_buffer());
+
+    auto request_id = m_next_navigation_service_worker_fetch_id++;
+    m_navigation_service_worker_fetches.set(request_id, move(steps));
+    auto const& environment = request.reserved_client_snapshot()->environment;
+    async_handle_navigation_service_worker_fetch(request_id, request.url_list_including_earlier_hops(), request.method(), body,
+        request.header_list()->headers(), *request.destination(), request.referrer(), request.referrer_policy(),
+        request.origin().get<URL::Origin>(), environment.creation_url, environment.top_level_creation_url, environment.top_level_origin, resulting_client_id, request.reload_navigation());
+    return request_id;
+}
+
+void WebContentClient::did_handle_navigation_service_worker_fetch(u64 request_id, bool owns_registration, u8 response_type, Optional<Web::HTML::NavigationResponseDescriptor> response)
+{
+    auto steps = m_navigation_service_worker_fetches.take(request_id);
+    if (!steps.has_value()) {
+        did_misbehave("did_handle_navigation_service_worker_fetch"sv, "reply to no request"sv);
+        return;
+    }
+    (*steps)(owns_registration, response_type, move(response));
+}
+
+void WebContentClient::abort_navigation_service_worker_fetch(u64 request_id)
+{
+    if (is_open() && m_navigation_service_worker_fetches.contains(request_id))
+        async_abort_navigation_service_worker_fetch(request_id);
+}
+
 // A tab the user left is likely to stay in the background for long, and its process keeps much that only makes it
 // faster: compiled code, decoded images, caches. Once every tab of a process was hidden for this long, the process is
 // asked to let go of all that. The wait keeps a user who switches back and forth between tabs from paying for it.
@@ -704,6 +737,10 @@ void WebContentClient::did_lose_process()
     forget_webdriver_bidi_observed_fetches();
     // A close request the client made before the loss; one its lost pages' release makes now is not one.
     auto requested_close = m_requested_close;
+
+    auto navigation_service_worker_fetches = move(m_navigation_service_worker_fetches);
+    for (auto& [_, steps] : navigation_service_worker_fetches)
+        steps(true, to_underlying(Web::Fetch::Infrastructure::Response::Type::Error), {});
 
     auto pending_site_storage_clears = move(m_pending_site_storage_clears);
     for (auto& [_, pending] : pending_site_storage_clears) {

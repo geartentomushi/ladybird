@@ -406,21 +406,18 @@ void NavigationParamsCreation::handle_service_worker_fetch(NonnullRefPtr<Web::Fe
 
     auto origin = url.origin();
     auto site = URL::Site::serialize_for_partitioning(origin);
-    Vector<NonnullRefPtr<WebContentPage>> candidates;
+    Vector<NonnullRefPtr<WebContentClient>> candidates;
     WebContentClient::for_each_client([&](WebContentClient& client) {
-        if (&client.session() != m_session.ptr() || !site.has_value() || client.site_of_hosted_documents() != site
+        if (!client.is_open() || &client.session() != m_session.ptr() || !site.has_value() || client.site_of_hosted_documents() != site
             || !client.has_hosted_document_of_origin(origin))
             return IterationDecision::Continue;
-        client.for_each_page([&](WebContentPage& page) {
-            candidates.append(page);
-            return IterationDecision::Break;
-        });
+        candidates.append(client);
         return IterationDecision::Continue;
     });
     try_service_worker_fetch(move(candidates), move(request), move(complete));
 }
 
-void NavigationParamsCreation::try_service_worker_fetch(Vector<NonnullRefPtr<WebContentPage>> candidates, NonnullRefPtr<Web::Fetch::Infrastructure::Request> request, Function<void(RefPtr<Web::Fetch::Infrastructure::Response>)> complete)
+void NavigationParamsCreation::try_service_worker_fetch(Vector<NonnullRefPtr<WebContentClient>> candidates, NonnullRefPtr<Web::Fetch::Infrastructure::Request> request, Function<void(RefPtr<Web::Fetch::Infrastructure::Response>)> complete)
 {
     using namespace Web::Fetch::Infrastructure;
     if (candidates.is_empty()) {
@@ -434,7 +431,7 @@ void NavigationParamsCreation::try_service_worker_fetch(Vector<NonnullRefPtr<Web
     }
     auto origin = request->current_url().origin();
     auto site = URL::Site::serialize_for_partitioning(origin);
-    auto weak_client = endpoint->client().make_weak_ptr<WebContentClient>();
+    auto weak_client = endpoint->make_weak_ptr<WebContentClient>();
     auto request_id = endpoint->handle_navigation_service_worker_fetch(request, *m_reserved_client_id,
         [weak_this = make_weak_ptr(), origin = move(origin), site = move(site), weak_client, request, candidates = move(candidates), complete = move(complete)](bool owns_registration, u8 type, Optional<Web::HTML::NavigationResponseDescriptor> result) mutable {
             auto self = weak_this.strong_ref();
@@ -504,9 +501,9 @@ void NavigationParamsCreation::try_service_worker_fetch(Vector<NonnullRefPtr<Web
                 VERIFY_NOT_REACHED();
             }
         });
-    m_abort_service_worker_fetch = [weak_client, page_id = endpoint->id(), request_id] {
-        if (auto client = weak_client.strong_ref(); client && client->is_open())
-            client->async_abort_navigation_service_worker_fetch(page_id, request_id);
+    m_abort_service_worker_fetch = [weak_client, request_id] {
+        if (auto client = weak_client.strong_ref())
+            client->abort_navigation_service_worker_fetch(request_id);
     };
 }
 

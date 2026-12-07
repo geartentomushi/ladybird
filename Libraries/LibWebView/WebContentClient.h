@@ -128,6 +128,9 @@ public:
     void discard_page_of_undisplayed_top_level_traversable(Web::PageId);
     void close_page_of_closed_tab(Web::PageId page_id);
 
+    u64 handle_navigation_service_worker_fetch(Web::Fetch::Infrastructure::Request const&, Web::HTML::EnvironmentId const&, Function<void(bool, u8, Optional<Web::HTML::NavigationResponseDescriptor>)>);
+    void abort_navigation_service_worker_fetch(u64 request_id);
+
     void set_compositor_connection_id(Badge<Application>, i32);
     Optional<i32> compositor_connection_id(Badge<Application>) const { return m_compositor_connection_id; }
 
@@ -277,6 +280,7 @@ private:
     virtual void remove_storage_item(Web::StorageAPI::StorageAreaId, Utf16String key, String url) override;
     virtual void clear_storage_area(Web::StorageAPI::StorageAreaId, String url) override;
     virtual void did_clear_site_data(u64 request_id) override;
+    virtual void did_handle_navigation_service_worker_fetch(u64 request_id, bool owns_registration, u8 response_type, Optional<Web::HTML::NavigationResponseDescriptor>) override;
 
     struct PendingSiteStorageClear {
         Function<void()> on_complete;
@@ -284,6 +288,9 @@ private:
     };
     HashMap<u64, PendingSiteStorageClear> m_pending_site_storage_clears;
     u64 m_next_site_storage_clear_id { 0 };
+
+    HashMap<u64, Function<void(bool, u8, Optional<Web::HTML::NavigationResponseDescriptor>)>> m_navigation_service_worker_fetches;
+    u64 m_next_navigation_service_worker_fetch_id { 0 };
     virtual Messages::WebContentClient::ConnectToIndexedDbResponse connect_to_indexed_db(Web::PageId page_id, Web::HTML::EnvironmentId environment_id) override;
     virtual void indexed_db_request(u64 client_id, ByteBuffer request) override;
     virtual void disconnect_from_indexed_db(u64 client_id) override;
