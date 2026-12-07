@@ -1,0 +1,17 @@
+<!DOCTYPE html>
+<html class="reftest-wait">
+<link rel="match" href="../expected/svg-textpath-inline-path-ref.html">
+<svg width="320" height="170" font-family="sans-serif" font-size="20">
+    <defs><path id="fallback" d="M20 85H280"/></defs>
+    <text><textPath path="M20 45Q120 5 280 45">Static inline path</textPath></text>
+    <text><textPath id="dynamic" href="#fallback" path="M20 65H280">Dynamic inline path</textPath></text>
+</svg>
+<script>
+    requestAnimationFrame(() => {
+        requestAnimationFrame(() => {
+            document.getElementById("dynamic").setAttribute("path", "M40 140Q140 75 280 140");
+            document.documentElement.classList.remove("reftest-wait");
+        });
+    });
+</script>
+</html>
