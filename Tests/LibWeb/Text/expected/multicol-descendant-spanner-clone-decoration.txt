@@ -1,0 +1,25 @@
+split
+spanner
+0,80 100x20
+100,0 100x44
+content
+0,86 100x8
+100,6 100x32
+no-room
+spanner
+100,0 100x68
+content
+100,14 100x40
+exact-fit
+spanner
+0,80 100x20
+exact-fit-with-content
+spanner
+100,0 100x20
+content
+100,10 100x40
+truncate-margin
+spanner
+100,0 100x68
+content
+100,14 100x40

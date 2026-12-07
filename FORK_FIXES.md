@@ -186,6 +186,11 @@ Status tags:
 - **Why it existed**: Painting treated `menulist-button` like `auto` even though HTML defines it to use the drop-down's non-native appearance.
 - **Fix**: Paint these drop-downs with their CSS borders and backgrounds, preserving their chevrons and leaving list boxes and other controls unchanged.
 
+### [PR #271](https://github.com/geartentomushi/ladybird/pull/271) — Size and fragment descendant column spanners *(Active)*
+- **Issue**: A spanner inside a block in a nested multicol was only one column wide, and the following positioned content could land in the wrong outer column.
+- **Why it existed**: The row layout only recognized direct-child spanners and could not resume a spanner's own fragments.
+- **Fix**: End the current inner row at the descendant spanner, lay it out across the inner multicol, and resume the row after the spanner even across an outer column break.
+
 ### [PR #252](https://github.com/geartentomushi/ladybird/pull/252) — Paint collapsed table borders on the correct axes in vertical writing modes *(Active)*
 - **Issue**: In vertical tables, collapsed borders could run along the wrong cell edges or outside the table.
 - **Why it existed**: Layout resolved the borders in the table's writing mode, but painting treated the resulting grid as horizontal.

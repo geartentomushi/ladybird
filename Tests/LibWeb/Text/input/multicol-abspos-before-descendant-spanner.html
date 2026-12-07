@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<script src="include.js"></script>
+<style>
+    .columns { columns: 2; gap: 0; column-fill: auto; }
+    #outer { width: 200px; height: 100px; }
+    #inner { width: 100px; }
+    #positioned { position: absolute; width: 30px; height: 150px; }
+    #spanner { column-span: all; height: 20px; }
+</style>
+<div id="outer" class="columns">
+    <div id="inner" class="columns">
+        <div style="position: relative; height: 360px">
+            <div id="positioned"></div>
+            <div style="height: 180px"></div>
+            <div id="spanner"></div>
+        </div>
+    </div>
+</div>
+<script>
+    test(() => {
+        const { x, y } = outer.getBoundingClientRect();
+        for (const rect of positioned.getClientRects())
+            println(`${rect.x - x},${rect.y - y} ${rect.width}x${rect.height}`);
+    });
+</script>

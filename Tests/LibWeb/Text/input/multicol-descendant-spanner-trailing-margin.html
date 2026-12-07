@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<script src="include.js"></script>
+<style>
+    .columns { columns: 2; gap: 0; column-fill: auto; }
+    #outer { width: 200px; height: 100px; }
+    #inner { width: 100px; }
+    #spanner { column-span: all; height: 8px; margin-bottom: 10px; break-inside: avoid; }
+</style>
+<div id="outer" class="columns">
+    <div id="inner" class="columns">
+        <div style="height: 360px">
+            <div style="height: 180px"></div>
+            <div id="spanner"></div>
+            <div id="following" style="height: 20px"></div>
+        </div>
+    </div>
+</div>
+<script>
+    test(() => {
+        const { x, y } = outer.getBoundingClientRect();
+        for (const box of [inner, spanner, following]) {
+            println(box.id);
+            for (const rect of box.getClientRects())
+                println(`${rect.x - x},${rect.y - y} ${rect.width}x${rect.height}`);
+        }
+    });
+</script>

@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<script src="include.js"></script>
+<style>
+    .columns { columns: 2; gap: 0; column-fill: auto; }
+    #outer { width: 200px; height: 100px; }
+    #inner { width: 100px; }
+    .flow-root { display: flow-root; height: 20px; transform: translateX(0); }
+    #spanner { column-span: all; height: 20px; }
+</style>
+<div id="outer" class="columns">
+    <div id="inner" class="columns">
+        <div class="flow-root">
+            <div style="height: 75px"></div>
+            <div id="overflow" style="height: 50px"></div>
+        </div>
+        <div style="height: 360px">
+            <div style="height: 40px"></div>
+            <div id="spanner"></div>
+        </div>
+    </div>
+</div>
+<script>
+    test(() => {
+        const totalHeight = Array.from(overflow.getClientRects()).reduce((sum, rect) => sum + rect.height, 0);
+        println(`Flow-root overflow height: ${totalHeight}`);
+        println(`Spanner width: ${spanner.getBoundingClientRect().width}`);
+    });
+</script>

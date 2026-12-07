@@ -229,6 +229,16 @@ pub(crate) fn measure_column_containing_block(
     node: Node,
     input: LayoutInput,
 ) -> used_values::RootInputCells {
+    measure_column_box(run, node, input).cells()
+}
+
+pub(super) fn column_box_needs_content_block_space(run: &FormattingContextRun, node: Node, input: LayoutInput) -> bool {
+    let measured = measure_column_box(run, node, input);
+    measured.cells().content_block_size > CssPixels::default()
+        || measured.into_outcome().automatic_content_block_size > CssPixels::default()
+}
+
+fn measure_column_box(run: &FormattingContextRun, node: Node, input: LayoutInput) -> LayoutResultHandle {
     let root_cells = used_values::cells_before_sizing(&run.pass, node, input.containing_block_constraints);
     let formatting_context_type =
         formatting_context_type_created_by_box(NodeFacts::new(&run.pass, node)).unwrap_or(FormattingContextType::Block);
@@ -241,7 +251,7 @@ pub(crate) fn measure_column_containing_block(
     };
     let mut measured = layout(run.pass, &request, RunSideInputs::default());
     run.pass.receive_residue(measured.take_residue());
-    measured.cells()
+    measured
 }
 
 /// What the run of a fragmentainer leaves for the run of the box the fragmentainer belongs to besides its result.
@@ -258,6 +268,7 @@ pub(super) enum FragmentedChild {
     Multicol,
     FlowRoot { may_detach_overflow: bool },
     FlowRootOverflow,
+    Spanner { clones_decoration: bool },
 }
 
 #[derive(PartialEq)]
@@ -441,6 +452,12 @@ pub(super) fn layout_fragmented_child(
             ..Default::default()
         };
     } else if !matches!(kind, FragmentedChild::Flex) {
+        let clones_decoration = matches!(
+            kind,
+            FragmentedChild::Spanner {
+                clones_decoration: true
+            }
+        );
         let consumed = fragmentainer
             .incoming
             .as_ref()
@@ -477,7 +494,7 @@ pub(super) fn layout_fragmented_child(
             };
             cells.set_content_block_size(remaining_block_size);
         }
-        if fragmentainer.incoming.is_some() {
+        if fragmentainer.incoming.is_some() && !clones_decoration {
             cells.padding_top = CssPixels::default();
             cells.border_top = CssPixels::default();
         }
@@ -514,8 +531,10 @@ pub(super) fn layout_fragmented_child(
                 } else {
                     capacity
                 });
-                cells.padding_bottom = CssPixels::default();
-                cells.border_bottom = CssPixels::default();
+                if !clones_decoration {
+                    cells.padding_bottom = CssPixels::default();
+                    cells.border_bottom = CssPixels::default();
+                }
                 cells.margin_bottom = CssPixels::default();
             }
             std::rc::Rc::make_mut(token).consumed_block_size = consumed + cells.content_block_size;
@@ -525,7 +544,7 @@ pub(super) fn layout_fragmented_child(
             continues_in_next: outcome.outgoing.is_some(),
             only_contents_continue: outcome.flow_root_box_ended,
             decoration_frame: run.pass.frame,
-            clones_decoration: false,
+            clones_decoration,
         };
     }
     layout.fragment = contents.map(|mut contents| {
@@ -709,6 +728,7 @@ pub(crate) fn lay_out_pending_abspos_children(
 #[derive(Clone)]
 pub(crate) struct PlacedChild {
     pub(crate) geometry: fragment_tree::FragmentGeometry,
+    pub(super) spanner_containing_block: Option<Node>,
     /// What the parent decided about the child before placing it, which placing it adds the placement to.
     pub(crate) facts_decided_by_parent: run_state::FactsDecidedByParent,
     /// The offset the relative positioning of the fragmented inline boxes a block-level child interrupts gives the
@@ -729,6 +749,7 @@ impl PlacedChild {
     pub(crate) fn new(geometry: fragment_tree::FragmentGeometry) -> Self {
         Self {
             geometry,
+            spanner_containing_block: None,
             facts_decided_by_parent: run_state::FactsDecidedByParent::default(),
             offset_from_relatively_positioned_inline_ancestors: FfiCssPixelPoint::default(),
             abspos_layout_inputs: None,
@@ -831,7 +852,11 @@ pub(crate) fn place_child(
 ) -> Option<fragment_tree::PlacedFragment> {
     let abspos_layout_inputs = placed_child.abspos_layout_inputs;
     let containing_block = abspos_layout_inputs.as_ref().map_or_else(
-        || run.pass.in_flow_containing_block(node),
+        || {
+            placed_child
+                .spanner_containing_block
+                .unwrap_or_else(|| run.pass.in_flow_containing_block(node))
+        },
         |inputs| inputs.containing_block,
     );
     let pass = &run.pass;
@@ -2390,7 +2415,11 @@ pub(crate) fn formatting_context_type_created_by_box(facts: NodeFacts<'_>) -> Op
     if fc_type == Some(FormattingContextType::Math) && !facts.uses_math_layout() {
         return Some(FormattingContextType::Block);
     }
-    fc_type
+    fc_type.or_else(|| {
+        facts
+            .is_descendant_column_spanner()
+            .then_some(FormattingContextType::Block)
+    })
 }
 
 /// What a formatting context algorithm lays out the contents of its root from.
