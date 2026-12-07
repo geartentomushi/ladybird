@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<style>
+    @font-face {
+        font-family: Ahem;
+        src: url("../../../Ref/data/fonts/Ahem.ttf");
+    }
+    text { font: 20px Ahem; }
+</style>
+<svg width="120" height="100">
+    <text><textPath id="short" path="M20 60H60">ABC</textPath></text>
+</svg>
+<script>
+    asyncTest(async done => {
+        await document.fonts.ready;
+        const text = document.getElementById("short");
+        println(text.getCharNumAtPosition({ x: 55, y: 54 }));
+        println(text.getCharNumAtPosition({ x: 65, y: 54 }));
+        done();
+    });
+</script>

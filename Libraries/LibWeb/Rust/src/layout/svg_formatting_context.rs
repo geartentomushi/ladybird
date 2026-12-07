@@ -57,6 +57,7 @@ pub struct FfiSvgTextCharacterCell {
     /// Whether the character's resolved bidirectional level is right-to-left.
     pub is_rtl: bool,
     pub has_path_position: bool,
+    pub is_hidden_on_path: bool,
     pub path_position_x: f32,
     pub path_position_y: f32,
     pub path_rotation: f32,
@@ -4483,6 +4484,7 @@ impl<'pass> SvgFormattingContext<'pass> {
             let mut shift = FfiFloatPoint::default();
             let mut shifts = Vec::with_capacity(shaped.character_cells.len());
             for (position, cell) in positions.iter().zip(&mut shaped.character_cells) {
+                cell.is_hidden_on_path = true;
                 if cell.starts_typographic_character {
                     if let Some(x) = position.x {
                         shift.x = x - cell.x;
@@ -4554,12 +4556,14 @@ impl<'pass> SvgFormattingContext<'pass> {
                 } else {
                     90.0
                 };
+                let mut is_hidden = true;
                 let mut path_rotation = 0.0;
                 let mut path_position = (0.0, 0.0);
                 for (index, cell) in cells.iter_mut().enumerate() {
                     if index == 0 || cell.starts_typographic_character {
                         let half_advance = cell.width / 2.0;
                         let distance = start_offset + cell.x + half_advance;
+                        is_hidden = !(0.0..=contour.length()).contains(&distance);
                         let (midpoint, tangent) = contour.position_and_tangent(distance);
                         path_rotation = math::atan2(f64::from(tangent.y), f64::from(tangent.x)).to_degrees() as f32;
                         path_position = (
@@ -4568,6 +4572,7 @@ impl<'pass> SvgFormattingContext<'pass> {
                         );
                     }
                     cell.has_path_position = true;
+                    cell.is_hidden_on_path = is_hidden;
                     (cell.path_position_x, cell.path_position_y) = path_position;
                     cell.path_rotation = path_rotation;
                     cell.rotation += path_rotation - inline_axis_rotation;

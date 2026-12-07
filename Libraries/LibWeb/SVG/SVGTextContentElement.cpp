@@ -317,7 +317,7 @@ WebIDL::Long SVGTextContentElement::get_char_num_at_position(Bindings::DOMPointI
         //    document order to correspond to that typographic character, and point in this element's coordinate system
         //    is within the glyph cell for the typographic character, then set result to charnum.
         auto const& cell = cells[charnum];
-        if (!cell.starts_typographic_character)
+        if (!cell.starts_typographic_character || cell.is_hidden_on_path)
             continue;
         Gfx::FloatRect glyph_cell { cell.x, cell.y, cell.width, cell.height };
         Gfx::FloatPoint position { static_cast<float>(point.x), static_cast<float>(point.y) };
