@@ -1805,6 +1805,20 @@ pub(crate) struct RunContents {
 }
 
 impl RunContents {
+    pub(super) fn place_column_abspos_in_current_slice(
+        &mut self,
+        slice_root: crate::layout::node_data::NodeSlotId,
+        containing_block_origin: FfiCssPixelPoint,
+    ) {
+        for link in &mut self.scoped_descendants {
+            if link.placement.containing_block == self.node {
+                link.placement.containing_block = slice_root;
+                link.offset_in_frame = formatting_context::point_add(link.offset_in_frame, containing_block_origin);
+                link.containing_block_size = None;
+            }
+        }
+    }
+
     pub(super) fn attach_column_abspos_to_local_containing_fragments(&mut self, pass: &LayoutPass<'_>) {
         if !self.holds_links_beside_their_sealed_containing_blocks {
             return;

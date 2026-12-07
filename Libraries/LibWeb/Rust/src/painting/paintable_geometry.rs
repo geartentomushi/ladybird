@@ -452,16 +452,23 @@ pub(crate) fn absolute_fragment_rect(arena: &impl GeometryRead, slot: NodeSlotId
     if index == 0 {
         return absolute_rect(arena, slot);
     }
-    let Some((rect, containing_block_fragment)) = with_later_box_fragment(arena, slot, index, |fragment| {
-        let link = &fragment.link;
-        (
-            CssPixelRect::from_location_and_size(link.offset.into(), link.fragment.sides.content_size.into()),
-            fragment.containing_block_fragment,
-        )
-    }) else {
+    let Some((rect, containing_block, containing_block_fragment)) =
+        with_later_box_fragment(arena, slot, index, |fragment| {
+            let link = &fragment.link;
+            (
+                CssPixelRect::from_location_and_size(link.offset.into(), link.fragment.sides.content_size.into()),
+                link.placement.containing_block,
+                fragment.containing_block_fragment,
+            )
+        })
+    else {
         return absolute_rect(arena, slot);
     };
-    let block = arena.paintable_data(slot).containing_block;
+    let block = if containing_block.is_invalid() {
+        arena.paintable_data(slot).containing_block
+    } else {
+        containing_block
+    };
     if block.is_invalid() || !arena.paintable_row_is_populated(block) {
         return rect;
     }

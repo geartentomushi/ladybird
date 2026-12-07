@@ -1,0 +1,14 @@
+<!DOCTYPE html>
+<link rel="match" href="../expected/multicol-nested-abspos-only-overflow.html">
+<style>
+    .multicol { columns: 2; column-gap: 0; column-fill: auto; }
+    .outer { width: 120px; height: 100px; column-gap: 20px; }
+    .inner { width: 50px; }
+    .rel { position: relative; }
+    .abs { position: absolute; width: 25px; height: 400px; background: green; }
+</style>
+<div class="multicol outer">
+    <div class="multicol inner" style="background: red">
+        <div class="rel"><div class="abs"></div></div>
+    </div>
+</div>

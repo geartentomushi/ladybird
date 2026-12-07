@@ -286,6 +286,11 @@ Status tags:
 - **Why it existed**: The ancestor's column continuation could not route a descendant positioned against a different containing block in the nested multicol.
 - **Fix**: Let eligible independent descendants fragment in their own column sequence, carrying pending placement and continuation state to the next outer slice with their containing block. Anchor-dependent chains keep the existing fallback.
 
+### Continue nested columns for positioned overflow *(Active; PR pending)*
+- **Issue**: A nested multicol with only absolutely positioned overflow could lay out its overflow columns beside the first outer column instead of continuing in the next one.
+- **Why it existed**: Only an in-flow break could carry the positioned layout to the next outer column.
+- **Fix**: Emit an outer continuation when eligible positioned fragments need more inner columns, even after in-flow content has ended.
+
 ### [PR #209](https://github.com/geartentomushi/ladybird/pull/209) — Size animated nested SVG viewports from XML attributes *(Active)*
 - **Issue**: A nested SVG could grow to the outer SVG's width when CSS animated its width to `inherit`.
 - **Why it existed**: Nested viewports used the same computed CSS sizing properties as outer SVG boxes, so CSS could override the XML dimensions.

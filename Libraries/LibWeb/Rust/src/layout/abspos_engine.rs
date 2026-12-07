@@ -630,12 +630,15 @@ pub(super) struct ColumnAbsposContinuation {
     next_block_start: CssPixels,
     incoming: Option<std::rc::Rc<fragmentation::BlockBreakToken>>,
     consumed: CssPixels,
+    containing_block_inline_offset: CssPixels,
+    pub(super) column_block_size: CssPixels,
 }
 
 pub(super) struct ColumnAbsposSlice<'a> {
     pub(super) row_block_offset: CssPixels,
     pub(super) columns_before_slice: usize,
     pub(super) next_inner_column: Option<&'a fragmentation::BlockBreakToken>,
+    pub(super) abspos_only_column_limit: Option<usize>,
     pub(super) continuations: &'a mut Vec<ColumnAbsposContinuation>,
 }
 
@@ -781,32 +784,47 @@ pub(super) fn layout_column_abspos(
                 .map(|(column, entry)| (column, entry, None))
         })
     {
-        let Some(block) = column_abspos.containing_blocks.get_mut(&entry.containing_block()) else {
+        let mut block = column_abspos.containing_blocks.get_mut(&entry.containing_block());
+        if block.is_none() && continuation.is_none() {
             continue;
-        };
-        let routes_through_slices = run
-            .pass
-            .column_abspos_eligibility()
-            .chains_in_nested_columns
-            .contains(&entry.child_box);
-        let next_slice_after_column = (routes_through_slices
+        }
+        let eligibility = run.pass.column_abspos_eligibility();
+        let routes_through_slices = eligibility.chains_in_nested_columns.contains(&entry.child_box);
+        let can_continue_without_containing_block = run.pass.frame.is_physical()
+            && eligibility.chain_of.get(&entry.child_box).is_some_and(|chain| {
+                *chain == entry.child_box
+                    && !eligibility.chains_with_descendants.contains(chain)
+                    && !eligibility.chains_with_anchors.contains(chain)
+            });
+        let defer_start_to_next_slice = routes_through_slices
             && slice
                 .next_inner_column
-                .is_some_and(|token| resumes_inside(token, entry.containing_block())))
-        .then_some(slice_column_count);
-        let mut cells = block.cells;
-        if let Some(continuation) = &continuation {
-            cells = continuation.containing_block_cells;
-        } else if (block.is_fragmented || next_slice_after_column.is_some())
-            && let Some(input) = &block.in_flow_input
-        {
-            let measured = block.measured_cells.get_or_insert_with(|| {
-                formatting_context::measure_column_containing_block(run, entry.containing_block(), (**input).clone())
-            });
-            cells.set_content_block_size(measured.content_block_size);
-            cells.padding_bottom = measured.padding_bottom;
-        }
-        if continuation.is_none() {
+                .is_some_and(|token| resumes_inside(token, entry.containing_block()));
+        let next_slice_after_column = if defer_start_to_next_slice {
+            Some(slice_column_count)
+        } else if can_continue_without_containing_block {
+            slice.abspos_only_column_limit
+        } else {
+            None
+        };
+        let cells = if let Some(continuation) = &continuation {
+            continuation.containing_block_cells
+        } else {
+            let block = block.as_mut().expect("an initial placement has a containing block");
+            let mut cells = block.cells;
+            if (block.is_fragmented || defer_start_to_next_slice)
+                && let Some(input) = &block.in_flow_input
+            {
+                let measured = block.measured_cells.get_or_insert_with(|| {
+                    formatting_context::measure_column_containing_block(
+                        run,
+                        entry.containing_block(),
+                        (**input).clone(),
+                    )
+                });
+                cells.set_content_block_size(measured.content_block_size);
+                cells.padding_bottom = measured.padding_bottom;
+            }
             let start_in_flow = block_size * block.first_column + block.offset.y;
             entry.static_position_rect = formatting_context::translate_static_position_rect(
                 entry.static_position_rect,
@@ -815,9 +833,22 @@ pub(super) fn layout_column_abspos(
                     y: block_size * static_column - start_in_flow,
                 },
             );
-        }
+            cells
+        };
+        let containing_block_column = block.as_ref().map_or(0, |block| block.first_column);
+        let containing_block_offset = block.as_ref().map_or_else(
+            || FfiCssPixelPoint {
+                x: continuation
+                    .as_ref()
+                    .expect("a missing containing block is from a previous slice")
+                    .containing_block_inline_offset,
+                y: CssPixels::default(),
+            },
+            |block| block.offset,
+        );
         let containing_block_content_size = block
-            .first_fragment_cells
+            .as_ref()
+            .map_or(cells, |block| block.first_fragment_cells)
             .physical_box_sides(run.pass.frame)
             .content_size;
         column_count = column_count.max(AbsposEngine::for_run(run).layout_child_in_columns(
@@ -827,12 +858,14 @@ pub(super) fn layout_column_abspos(
             ColumnPlacement {
                 geometry,
                 block_size,
-                containing_block_column: block.first_column,
-                containing_block_offset: block.offset,
+                containing_block_column,
+                containing_block_offset,
                 containing_block_content_size,
+                containing_block_in_previous_slice: block.is_none(),
                 next_slice_after_column,
+                defer_start_to_next_slice,
                 column_limit: fragmentation::MAXIMUM_COLUMN_COUNT
-                    - if routes_through_slices {
+                    - if routes_through_slices || next_slice_after_column.is_some() || block.is_none() {
                         slice.columns_before_slice
                     } else {
                         0
@@ -854,7 +887,9 @@ struct ColumnPlacement {
     containing_block_column: usize,
     containing_block_offset: FfiCssPixelPoint,
     containing_block_content_size: FfiCssPixelSize,
+    containing_block_in_previous_slice: bool,
     next_slice_after_column: Option<usize>,
+    defer_start_to_next_slice: bool,
     column_limit: usize,
     row_block_offset: CssPixels,
 }
@@ -1040,7 +1075,8 @@ impl<'pass> AbsposEngine<'pass> {
         };
         let mut column =
             ((column_start.max(0) / placement.block_size.raw_value()) as usize).min(placement.column_limit - 1);
-        if let Some(column_count) = placement.next_slice_after_column
+        if placement.defer_start_to_next_slice
+            && let Some(column_count) = placement.next_slice_after_column
             && column >= column_count
         {
             column_abspos.continuations.push(ColumnAbsposContinuation {
@@ -1049,6 +1085,8 @@ impl<'pass> AbsposEngine<'pass> {
                 next_block_start: block_start - placement.block_size * column_count,
                 incoming: None,
                 consumed: CssPixels::default(),
+                containing_block_inline_offset: placement.containing_block_offset.x,
+                column_block_size: placement.block_size,
             });
             return column_count;
         }
@@ -1099,8 +1137,7 @@ impl<'pass> AbsposEngine<'pass> {
                 used_insets,
                 child,
                 placement.offset_in_containing_block(column, offset.inline_offset, content_start),
-                placement.containing_block_origin(),
-                placement.containing_block_content_size,
+                placement,
                 arrival,
             );
             return column + 1;
@@ -1246,8 +1283,7 @@ impl<'pass> AbsposEngine<'pass> {
                 used_insets,
                 placed,
                 placement.offset_in_containing_block(column, offset.inline_offset, content_start),
-                placement.containing_block_origin(),
-                placement.containing_block_content_size,
+                placement,
                 arrival,
             );
             if outgoing.is_none() {
@@ -1262,6 +1298,8 @@ impl<'pass> AbsposEngine<'pass> {
                     next_block_start: CssPixels::default(),
                     incoming: outgoing,
                     consumed,
+                    containing_block_inline_offset: placement.containing_block_offset.x,
+                    column_block_size: placement.block_size,
                 });
                 return column;
             }
@@ -1279,8 +1317,7 @@ impl<'pass> AbsposEngine<'pass> {
         used_insets: run_state::UsedInsets,
         mut child: formatting_context::PlacedChild,
         offset: FfiCssPixelPoint,
-        containing_block_offset: FfiCssPixelPoint,
-        containing_block_content_size: FfiCssPixelSize,
+        placement: ColumnPlacement,
         arrival: Option<fragment_tree::RunRootFragment>,
     ) {
         let fragments = fragment_tree::RunFragmentBuilder::new(&run.pass, inputs.containing_block, None);
@@ -1291,13 +1328,17 @@ impl<'pass> AbsposEngine<'pass> {
         child.facts_decided_by_parent.used_insets = used_insets;
         child.abspos_layout_inputs = Some(inputs.clone());
         formatting_context::place_child(&segment, node, child, offset, None, arrival);
+        let mut contents = fragments.take_run_contents(&run.pass);
+        if placement.containing_block_in_previous_slice {
+            contents.place_column_abspos_in_current_slice(run.box_, placement.containing_block_origin());
+        }
         run.fragments
             .expect("column abspos layout builds fragments")
             .adopt_column_abspos_contents(
                 &run.pass,
-                fragments.take_run_contents(&run.pass),
-                containing_block_offset,
-                containing_block_content_size,
+                contents,
+                placement.containing_block_origin(),
+                placement.containing_block_content_size,
             );
     }
 

@@ -8808,7 +8808,7 @@ impl<'pass> BlockFormattingContext<'pass> {
             let remaining_outer_space =
                 outer_capacity.map(|capacity| (capacity - row_block_offset).max(CssPixels::default()));
             if follows_descendant_spanner && remaining_outer_space == Some(CssPixels::default()) {
-                next_outer_column = incoming.take().map(|token| (token, columns_before_slice));
+                next_outer_column = incoming.take().map(|token| (Some(token), columns_before_slice));
                 break;
             }
             let next_spanner = self.next_column_spanner(incoming.as_deref(), include_descendant_spanners);
@@ -8823,7 +8823,14 @@ impl<'pass> BlockFormattingContext<'pass> {
                 (limit, capacity) => limit.or(capacity),
             };
             let column_block_size = if in_flow_has_ended {
-                remaining_definite_block_size.unwrap_or_default()
+                continuing_column_abspos.first().map_or_else(
+                    || remaining_definite_block_size.unwrap_or_default(),
+                    |continuation| {
+                        remaining_block_size_limit
+                            .filter(|size| *size > CssPixels::default())
+                            .unwrap_or(continuation.column_block_size)
+                    },
+                )
             } else if next_spanner.is_some() {
                 self.balanced_column_block_size(
                     column_input.clone(),
@@ -8921,7 +8928,7 @@ impl<'pass> BlockFormattingContext<'pass> {
                     break;
                 }
                 if outer_capacity.is_some() && !ends_in_outer_column && column_index + 1 >= geometry.count {
-                    next_outer_column = Some((outgoing, columns_used_in_row));
+                    next_outer_column = Some((Some(outgoing), columns_used_in_row));
                     continuing_flow_root_overflow = flow_root_overflow;
                     break;
                 }
@@ -8930,6 +8937,13 @@ impl<'pass> BlockFormattingContext<'pass> {
             }
             let mut column_count = column_index + 1;
             if !continuing_column_abspos.is_empty() || column_abspos.iter().any(|column| !column.entries.is_empty()) {
+                let columns_after_slice = columns_before_slice + geometry.count;
+                let abspos_only_column_limit = (outer_capacity.is_some()
+                    && !ends_in_outer_column
+                    && next_spanner.is_none()
+                    && next_outer_column.is_none()
+                    && columns_after_slice < fragmentation::MAXIMUM_COLUMN_COUNT)
+                    .then_some(geometry.count);
                 column_count = column_count.max(abspos_engine::layout_column_abspos(
                     run,
                     column_abspos,
@@ -8937,11 +8951,15 @@ impl<'pass> BlockFormattingContext<'pass> {
                     column_block_size,
                     abspos_engine::ColumnAbsposSlice {
                         columns_before_slice,
-                        next_inner_column: next_outer_column.as_ref().map(|(token, _)| token.as_ref()),
+                        next_inner_column: next_outer_column.as_ref().and_then(|(token, _)| token.as_deref()),
+                        abspos_only_column_limit,
                         continuations: &mut continuing_column_abspos,
                         row_block_offset,
                     },
                 ));
+                if !continuing_column_abspos.is_empty() && next_outer_column.is_none() {
+                    next_outer_column = Some((None, columns_after_slice));
+                }
             }
             let row_block_size = if next_outer_column.is_some() {
                 column_block_size
@@ -9022,10 +9040,8 @@ impl<'pass> BlockFormattingContext<'pass> {
                 || next_outer_column.is_some()
                 || outer_capacity.is_some() && definite_block_size.is_some() && !ends_in_outer_column)
         {
-            let (incoming, columns_used_in_row) = next_outer_column.map_or_else(
-                || (pending_spanner.as_ref().and(incoming), 0),
-                |(token, count)| (Some(token), count),
-            );
+            let (incoming, columns_used_in_row) =
+                next_outer_column.unwrap_or_else(|| (pending_spanner.as_ref().and(incoming), 0));
             outer.outcome_mut().outgoing = Some(std::rc::Rc::new(fragmentation::BlockBreakToken {
                 node: root,
                 consumed_block_size: consumed_in_outer + row_block_offset,
