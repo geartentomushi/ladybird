@@ -31,7 +31,8 @@
         inline.insertAdjacentHTML("beforeend", '<div class="child">A</div>');
         inline = nested;
     }
-    inline.innerHTML = '<span></span>'.repeat(16) + '<div class="child">B</div>';
+    inline.innerHTML = "<span>".repeat(96) + "<span></span>".repeat(16) + "</span>".repeat(96)
+        + '<div class="child">B</div>';
     document.body.append(overlapping);
 
     asyncTest(async done => {
