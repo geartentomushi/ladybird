@@ -3,5 +3,9 @@ multiple: 100 0/30 30/40 70/30
 text-around: 100 30/40
 empty-inlines: 20 0/20
 inline-padding: 100 30/40
+zero-inline-padding: 20 0/20
+zero-inline-margin: 20 0/20
+percentage-inline-padding: 100 30/40
+calculated-inline-padding: 100 30/40
 block-padding: 50 0/50
 forced-break: 60 30/30

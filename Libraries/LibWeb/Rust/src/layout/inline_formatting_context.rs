@@ -2131,10 +2131,13 @@ fn inline_edge_holds_line(facts: &NodeFacts<'_>, style: StyleValues<'_>, at_star
         (style.margin_right(), style.border_right_width(), style.padding_right())
     };
     let zero = CssPixels::default();
+    let depends_on_basis = |value: &ComputedLengthPercentageOrAuto| {
+        value.contains_percentage() && value.inline_length_percentage() != Some(InlineLengthPercentage::Percentage(0.0))
+    };
     border != zero
-        || margin.contains_percentage()
+        || depends_on_basis(margin)
         || margin.to_px(zero) != zero
-        || padding.contains_percentage()
+        || matches!(padding, style_values::PaddingValue::FromStyle(value, _) if depends_on_basis(value))
         || padding.to_px(zero) != zero
 }
 
