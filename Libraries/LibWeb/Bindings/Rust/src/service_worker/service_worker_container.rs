@@ -11,14 +11,14 @@
 //! The service worker registrations and the jobs that change them stay in C++, which the steps here hand the origin of
 //! a storage key to.
 
-use core::cell::{Cell, RefCell};
+use core::cell::Cell;
 use core::ffi::c_void;
 use core::ptr::NonNull;
 
 use ak::Utf16String;
 use libjs_rust::api::{
-    Array, Gc, GcRefCell, GcWeak, IntegrityLevel, MarkedVec, Must, Object, PromiseCapability, PromiseState, Realm,
-    Root, Trace, Value, Vm,
+    Array, Gc, GcRefCell, IntegrityLevel, MarkedVec, Must, Object, PromiseCapability, PromiseState, Realm, Root, Trace,
+    Value, Vm,
 };
 use liburl_rust::{BasicParseOptions, FfiOrigin, RustUrl, Url, basic_parse, origin::Origin};
 
@@ -170,14 +170,19 @@ struct PendingMessage {
 }
 
 #[derive(Trace)]
+struct ReadyPromise {
+    #[gc(untraced = "the world contains no GC references")]
+    world: WrapperWorld,
+    capability: Gc<PromiseCapability>,
+}
+
+#[derive(Trace)]
 pub(crate) struct ServiceWorkerContainer {
     event_target: CppEventTarget,
     // https://w3c.github.io/ServiceWorker/#serviceworkercontainer-service-worker-client
     service_worker_client: CppEnvironmentSettingsObject,
     // https://w3c.github.io/ServiceWorker/#serviceworkercontainer-ready-promise
-    // NB: There is a ready promise for each wrapper world that asked for one, which this does not keep alive.
-    #[gc(untraced = "the references are weak")]
-    ready_promises: RefCell<Vec<(WrapperWorld, GcWeak<PromiseCapability>)>>,
+    ready_promises: GcRefCell<Vec<ReadyPromise>>,
     ready_lookup_pending: Cell<bool>,
     messages_enabled: Cell<bool>,
     pending_messages: GcRefCell<Vec<PendingMessage>>,
@@ -217,7 +222,7 @@ impl ServiceWorkerContainer {
         let container = allocate(vm, |_| Self {
             event_target: CppEventTarget::new(),
             service_worker_client,
-            ready_promises: RefCell::new(Vec::new()),
+            ready_promises: GcRefCell::new(Vec::new()),
             ready_lookup_pending: Cell::new(false),
             messages_enabled: Cell::new(false),
             pending_messages: GcRefCell::new(Vec::new()),
@@ -250,17 +255,16 @@ impl ServiceWorkerContainer {
             .ready_promises
             .borrow()
             .iter()
-            .find(|(world, _)| *world == wrapper_world)
-            .and_then(|(_, promise)| promise.get());
+            .find(|promise| promise.world == wrapper_world)
+            .map(|promise| promise.capability);
         if let Some(ready_promise) = cached {
             return Ok(ready_promise);
         }
         let ready_promise = create_promise(vm, realm);
-        {
-            let mut ready_promises = this.ready_promises.borrow_mut();
-            ready_promises.retain(|(world, promise)| *world != wrapper_world && promise.get().is_some());
-            ready_promises.push((wrapper_world, GcWeak::new(vm.heap(), ready_promise)));
-        }
+        this.ready_promises.borrow_mut(vm).push(ReadyPromise {
+            world: wrapper_world,
+            capability: ready_promise,
+        });
 
         Self::schedule_ready_lookup(*this, vm);
         Ok(ready_promise)
@@ -268,11 +272,11 @@ impl ServiceWorkerContainer {
 
     fn schedule_ready_lookup(this: Ref<Self>, vm: &Vm) {
         if this.ready_lookup_pending.get()
-            || !this.ready_promises.borrow().iter().any(|(_, promise)| {
-                promise
-                    .get()
-                    .is_some_and(|promise| promise_object(promise).state() == PromiseState::Pending)
-            })
+            || !this
+                .ready_promises
+                .borrow()
+                .iter()
+                .any(|promise| promise_object(promise.capability).state() == PromiseState::Pending)
         {
             return;
         }
@@ -294,12 +298,9 @@ impl ServiceWorkerContainer {
             //    source, to resolve readyPromise with the result of getting the service worker registration object
             //    that represents registration in readyPromise’s relevant settings object.
             let promises = MarkedVec::new(vm);
-            for (_, promise) in this.ready_promises.borrow().iter() {
-                if let Some(promise) = promise
-                    .get()
-                    .filter(|promise| promise_object(*promise).state() == PromiseState::Pending)
-                {
-                    promises.push(promise);
+            for promise in this.ready_promises.borrow().iter() {
+                if promise_object(promise.capability).state() == PromiseState::Pending {
+                    promises.push(promise.capability);
                 }
             }
             for &ready_promise in promises.values().iter() {
