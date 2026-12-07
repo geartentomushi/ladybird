@@ -169,6 +169,11 @@ Status tags:
 
 ## HTML Forms & Controls
 
+### List box sizing during synchronous layout reads *(Active)*
+- **Issue**: Reading the width of a list box immediately after parsing or changing its options could measure the old rows, or just the border of an empty control.
+- **Why it existed**: List boxes rebuilt their option rows in a later task, so a synchronous layout read could run before the options were assigned to the control's internal slot.
+- **Fix**: Batch pending row updates until style preparation, so layout sees the current options even when a script forces it before the next task.
+
 ### [PR #251](https://github.com/geartentomushi/ladybird/pull/251) — Early upstream pick: rebuild select shadow trees *(Active)*
 - **Issue**: Changing a `<select>` from a sized list box to a multiple list box could crash WebContent.
 - **Why it existed**: The list box's manually assigned options remained attached to the old shadow tree after the tree was discarded, so rebuilding the list box later tried to resolve a slot whose shadow root no longer had a host.

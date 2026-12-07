@@ -1,0 +1,5 @@
+The option has a box during parsing: true
+Width is unchanged after parsing: true
+Adding an option immediately widens the list box: true
+Removing the option immediately restores the width: true
+Relabeling an existing option immediately widens the list box: true
