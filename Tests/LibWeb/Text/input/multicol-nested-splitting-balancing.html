@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<script src="include.js"></script>
+<style>
+    .columns { columns: 1; gap: 0; }
+    #probe > .columns { columns: 2; height: 80px; }
+    .item { height: 8px; }
+</style>
+<div id="probe" style="width: 640px"></div>
+<script>
+    test(() => {
+        for (const depth of [6, 8, 10]) {
+            probe.innerHTML = '<div class="columns">'.repeat(depth)
+                + '<div class="item"></div>'.repeat(20) + '</div>'.repeat(depth);
+            internals.beginLayoutTrace();
+            const fragments = Array.from(probe.querySelectorAll(".columns"), node => node.getClientRects().length);
+            const trace = internals.takeLayoutTrace();
+            const misses = (trace.match(/FRAGMENT MEASURE \(cache=miss\)/g) || []).length;
+            const hits = (trace.match(/FRAGMENT MEASURE \(cache=hit\)/g) || []).length;
+            const commits = (trace.match(/FRAGMENT COMMIT/g) || []).length;
+            const levels = depth - 1;
+            println(`${depth}: ${fragments.join(",")} `
+                + `measurements bounded: ${misses >= 2 * levels && misses <= 4 * levels}, `
+                + `cache reused: ${hits > 0}, commits bounded: ${commits === 2 * levels}`);
+        }
+    });
+</script>

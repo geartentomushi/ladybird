@@ -1,0 +1,14 @@
+<!DOCTYPE html>
+<link rel="match" href="../expected/multicol-nested-in-flow-block-in-inline-deferred-float.html">
+<style>
+body { margin: 0; }
+.outer { width: 200px; height: 100px; columns: 2; column-fill: auto; gap: 0; font-size: 0; line-height: 0; }
+.float { float: left; width: 100px; height: 100px; overflow: auto; background: blue; }
+.inner { width: 50px; columns: 2; column-fill: auto; gap: 0; }
+.payload { height: 180px; background: green; }
+</style>
+<div class="outer">
+    <div style="height: 80px"></div>
+    <div class="float"></div>
+    <div><span><div class="inner"><div class="payload"></div></div></span></div>
+</div>

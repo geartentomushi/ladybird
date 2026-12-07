@@ -194,13 +194,13 @@ impl LayoutTrace {
     }
 
     #[cfg(test)]
-    fn begin(&self) {
+    pub(super) fn begin(&self) {
         let begun = begun_trace(self.state().as_ref(), false);
         *self.state() = Some(begun);
     }
 
     #[cfg(test)]
-    fn take(&self) -> String {
+    pub(super) fn take(&self) -> String {
         text_of(self.state().take())
     }
 

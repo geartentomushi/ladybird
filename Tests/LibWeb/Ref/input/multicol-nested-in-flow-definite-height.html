@@ -1,0 +1,11 @@
+<!DOCTYPE html>
+<link rel="match" href="../expected/multicol-nested-in-flow.html">
+<style>
+    .columns { columns: 2; column-gap: 0; column-fill: auto; }
+    .outer { width: 100px; height: 100px; }
+    .inner { height: 200px; }
+    .content { height: 400px; background: green; }
+</style>
+<div class="columns outer">
+    <div class="columns inner"><div class="content"></div></div>
+</div>

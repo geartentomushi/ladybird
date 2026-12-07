@@ -209,6 +209,7 @@ pub(crate) enum BlockResume {
         border_top: CssPixels,
         box_ended: bool,
     },
+    InMulticol(Rc<MulticolBreak>),
     AtLine {
         position: LinePosition,
         child: Option<Rc<BlockBreakToken>>,
@@ -245,6 +246,7 @@ impl BlockResume {
             | BlockResume::InEmptyFlexContainer { .. }
             | BlockResume::InColumnFlex { .. }
             | BlockResume::InRowFlex { .. }
+            | BlockResume::InMulticol(_)
             | BlockResume::AtLine { .. } => None,
         }
     }
@@ -259,9 +261,17 @@ impl BlockBreakToken {
             BlockResume::AfterChildren
             | BlockResume::InEmptyFlexContainer { .. }
             | BlockResume::InColumnFlex { .. }
+            | BlockResume::InMulticol(_)
             | BlockResume::InRowFlex { .. } => false,
         }
     }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct MulticolBreak {
+    pub(super) incoming: Option<Rc<BlockBreakToken>>,
+    pub(super) columns_used_in_row: usize,
+    pub(super) flow_root_overflow: Vec<FlowRootOverflow>,
 }
 
 #[derive(Clone, Debug)]
@@ -322,7 +332,7 @@ pub(crate) struct FragmentainerOutcome {
     pub(super) flow_root_overflow: Vec<FlowRootOverflow>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct FlowRootOverflow {
     pub(super) token: Rc<BlockBreakToken>,
     pub(super) input: super::geometry::LayoutInput,
@@ -336,6 +346,8 @@ pub(super) struct FlowRootOverflow {
 pub(crate) struct FragmentainerSpace {
     pub(crate) block_size: Option<CssPixels>,
     pub(super) has_content_before_root: bool,
+    pub(super) is_multicol_child: bool,
+    pub(super) multicol_measurements: Option<Rc<formatting_context::MulticolMeasurements>>,
     pub(crate) honors_forced_breaks: bool,
     pub(crate) incoming: Option<Rc<BlockBreakToken>>,
     pub(crate) inline_items: Rc<inline_level_iterator::InlineItemCache>,
@@ -369,6 +381,8 @@ impl FragmentainerSpace {
         Self {
             block_size,
             has_content_before_root: false,
+            is_multicol_child: false,
+            multicol_measurements: self.multicol_measurements.clone(),
             honors_forced_breaks: false,
             incoming,
             inline_items: self.inline_items.clone(),

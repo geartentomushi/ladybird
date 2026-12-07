@@ -241,6 +241,11 @@ Status tags:
 - **Why it existed**: The browser sampled the position within one repeat, without adding the offsets from completed repeats or honoring the total repeat duration.
 - **Fix**: Add the path endpoint once per completed repeat, leave the angle unchanged by accumulation, and stop repeating at the specified duration.
 
+### Resume in-flow nested multicol containers in outer columns *(Active; PR pending)*
+- **Issue**: A nested multicol container could overflow one outer column rather than continuing in the next.
+- **Why it existed**: Its independent block formatting context laid out all inner columns in a single run.
+- **Fix**: Lay out the inner columns that fit in one outer fragmentainer and keep the next inner column's break token in the outer break token.
+
 ### [PR #209](https://github.com/geartentomushi/ladybird/pull/209) — Size animated nested SVG viewports from XML attributes *(Active)*
 - **Issue**: A nested SVG could grow to the outer SVG's width when CSS animated its width to `inherit`.
 - **Why it existed**: Nested viewports used the same computed CSS sizing properties as outer SVG boxes, so CSS could override the XML dimensions.
