@@ -1025,6 +1025,11 @@ Status tags:
 - **Why it existed**: The layout and paint code only placed marks along horizontal lines.
 - **Fix**: Reserve space and place marks on the chosen side of the vertical line, preserving mark orientation and sharing the text's shadow layers. Ruby-specific emphasis remains out of scope.
 
+### [Text emphasis clipping](https://github.com/geartentomushi/ladybird/compare/master...devin/task-141-clip-text-text-emphasis) — Include emphasis marks in text-clipped backgrounds *(Active)*
+- **Issue**: A background clipped to text did not show through emphasis marks.
+- **Why it existed**: The clip mask included the letters and decoration lines, but not the emphasis glyphs.
+- **Fix**: Use the same glyph placement for the emphasis marks in the mask as in normal painting, regardless of the marks' color.
+
 ### [PR #216](https://github.com/geartentomushi/ladybird/pull/216) — Paint emphasis marks in horizontal text *(Active)*
 - **Issue**: Horizontal text did not display CSS emphasis marks even when the properties were present in computed style.
 - **Why it existed**: Inline layout and text painting did not use the computed emphasis style, color, or position.
