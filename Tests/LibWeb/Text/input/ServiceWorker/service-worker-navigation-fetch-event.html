@@ -23,6 +23,8 @@
             let forwardedNavigations = 0;
             let declinedMethod;
             let declinedClientId;
+            let releaseDelayedNavigation;
+            let delayedNavigationStarted = false;
             self.addEventListener("message", event => {
                 if (event.data === "forwarded")
                     event.source.postMessage("worker forwarded " + forwardedNavigations + " navigation(s)");
@@ -32,12 +34,22 @@
                     event.waitUntil(self.clients.get(declinedClientId).then(client => {
                         event.source.postMessage("worker found POST client: " + (client?.url.endsWith("/network-post.html") ?? false));
                     }));
+                else if (event.data === "delayed navigation started")
+                    event.source.postMessage(delayedNavigationStarted);
+                else if (event.data === "release delayed navigation")
+                    releaseDelayedNavigation();
                 else
                     event.source.postMessage("streamed redirect body " + streamedRedirectBody);
             });
 
             self.addEventListener("fetch", event => {
                 const url = new URL(event.request.url);
+                if (url.pathname.endsWith("/delayed.html")) {
+                    event.respondWith(new Promise(resolve => {
+                        releaseDelayedNavigation = () => resolve(page("delayed navigation", event));
+                        delayedNavigationStarted = true;
+                    }));
+                }
                 if (url.pathname.endsWith("/network-post.html")) {
                     declinedMethod = event.request.method;
                     declinedClientId = event.resultingClientId;
@@ -186,6 +198,17 @@
         }));
         println(await askWorker("declined client"));
         freshIframe.remove();
+
+        const popup = window.open("about:blank");
+        const delayedNavigation = navigate(new URL("delayed.html", scope).href);
+        while (!(await askWorker("delayed navigation started")))
+            await new Promise(resolve => setTimeout(resolve, 0));
+        popup.close();
+        while (!popup.closed)
+            await new Promise(resolve => setTimeout(resolve, 0));
+        registration.active.postMessage("release delayed navigation");
+        println(await delayedNavigation);
+
         iframe.remove();
         await registration.unregister();
     });
