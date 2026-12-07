@@ -46,5 +46,25 @@
         }
         sample.style.textEmphasis = "none";
         println(`Removing emphasis removes the mark: ${marks().length === 0}`);
+
+        sample.style.textEmphasis = '"x" red';
+        sample.style.textOrientation = "mixed";
+        sample.innerHTML = "<ruby><ruby>a<rt>b</rt></ruby><rt id='outer-reading'>c</rt></ruby>";
+        const outerReading = document.getElementById("outer-reading");
+        for (const mode of ["horizontal-tb", "vertical-rl", "vertical-lr"]) {
+            sample.style.writingMode = mode;
+            for (const under of [false, true]) {
+                sample.style.rubyPosition = under ? "under" : "over";
+                sample.style.textEmphasisPosition = under ? "under left" : "over right";
+                const mark = marks();
+                const rect = outerReading.getBoundingClientRect();
+                const bounds = mark[0]?.match(/glyph_bounding_rect=\[(-?\d+),(-?\d+) (\d+)x(\d+)\]/)?.slice(1).map(Number);
+                const [x, y, width, height] = bounds ?? [];
+                const outside = mode === "horizontal-tb"
+                    ? (under ? y >= rect.bottom - 1 : y + height <= rect.top + 1)
+                    : (under ? x + width <= rect.left + 1 : x >= rect.right - 1);
+                println(`${mode} nested ${sample.style.rubyPosition}: ${mark.length === 1 && outside}`);
+            }
+        }
     });
 </script>

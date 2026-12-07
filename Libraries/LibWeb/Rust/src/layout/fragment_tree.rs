@@ -860,6 +860,20 @@ impl Fragment {
         self.with_scrollable_overflow_and_children(scrollable_overflow, self.children.clone())
     }
 
+    pub(super) fn with_ruby_emphasis(
+        &self,
+        line_data: Option<std::sync::Arc<inline_content::InlineContent>>,
+        children: Option<Vec<FragmentLink>>,
+    ) -> Self {
+        Self {
+            line_data,
+            ..self.with_scrollable_overflow_and_children(
+                self.scrollable_overflow,
+                children.unwrap_or_else(|| self.children.clone()),
+            )
+        }
+    }
+
     fn with_scrollable_overflow_and_children(
         &self,
         scrollable_overflow: fragment_overflow::FragmentScrollableOverflow,
