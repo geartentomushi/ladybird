@@ -113,10 +113,10 @@ Status tags:
 - **Why it existed**: A dedicated worker runs in its own thread, which does not know the page's service worker registrations, so its fetches skipped the service worker.
 - **Fix**: The worker's script fetch and, once the worker is controlled, its requests are handed to the owner page, which sends them to its service worker as a `FetchEvent` (with the worker's own client id) and falls back to the network when the worker does not answer.
 
-### [PR #119](https://github.com/geartentomushi/ladybird/pull/119) — Resolve service worker readiness in navigated iframes *(Active)*
-- **Issue**: `navigator.serviceWorker.ready` stayed pending after a same-origin iframe loaded an HTTP(S) page in the worker's scope.
-- **Why it existed**: The reused Window still used its initial `about:blank` URL when looking up a service worker.
-- **Fix**: Use the loaded page's creation URL when reusing the Window for an HTTP(S) navigation. Fresh `about:blank` frames are unchanged.
+### [PR #119](https://github.com/geartentomushi/ladybird/pull/119) — Retry service worker readiness in navigated iframes *(Active)*
+- **Issue**: Reading `navigator.serviceWorker.ready` before an iframe leaves `about:blank` can leave its promise pending after a same-origin navigation into an active worker's scope.
+- **Why it existed**: Upstream updates a reused Window's creation URL, but returning a cached ready promise does not retry the registration lookup.
+- **Fix**: Re-run the lookup when a pending ready promise is read again, keeping the same promise and using the current creation URL.
 
 ### [PR #144](https://github.com/geartentomushi/ladybird/pull/144) — Abort fetches forwarded by service workers *(Active)*
 - **Issue**: A service worker could keep fetching a request that the page had already canceled.

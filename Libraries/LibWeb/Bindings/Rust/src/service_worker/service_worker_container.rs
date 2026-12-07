@@ -251,6 +251,7 @@ impl ServiceWorkerContainer {
             .find(|(world, _)| *world == wrapper_world)
             .and_then(|(_, promise)| promise.get());
         if let Some(ready_promise) = cached {
+            self.start_ready_promise_steps(vm, ready_promise);
             return Ok(ready_promise);
         }
         let ready_promise = create_promise(vm, realm);
