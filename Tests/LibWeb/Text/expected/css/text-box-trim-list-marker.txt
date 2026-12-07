@@ -1,0 +1,4 @@
+direct: height 50, text at 0
+ancestor: height 50, text at 0
+no-marker: height 50, text at 0
+ordinary: height 100, text at 25
