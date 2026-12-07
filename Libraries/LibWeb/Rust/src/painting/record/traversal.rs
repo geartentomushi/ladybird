@@ -72,6 +72,71 @@ fn append_pattern_tiles(chunks: &mut Vec<Arc<RecordedChunk>>) {
     }
 }
 
+#[cfg(test)]
+#[test]
+fn a_reused_chunk_supplies_its_pattern_tile_to_the_next_tape() {
+    use crate::painting::display_list::builder::DisplayListBuilder;
+    use crate::painting::display_list::commands::{
+        DeclarePatternTile, DisplayListDataSpan, DisplayListPaintStyle, DisplayListPaintStyleType, FillPath,
+        PathPaintKind,
+    };
+    use libcompositing_rust::display_list::storage::DisplayListStorage;
+    use libcompositing_rust::visual_context::VisualContextTree;
+    use libgfx_rust::{Color, CompositingAndBlendingOperator, FloatRect, ShouldAntiAlias, WindingRule};
+
+    let tile_id = 1;
+    let rect = FloatRect::new(0.0, 0.0, 10.0, 10.0);
+    let mut builder = DisplayListBuilder::default();
+    builder.append(
+        &DeclarePatternTile {
+            tile_id,
+            records: DisplayListDataSpan {
+                offset: size_of::<DeclarePatternTile>() as u32,
+                size: 0,
+            },
+        },
+        &[],
+        ContextRef::default(),
+    );
+    let declaration = RecordedChunk::with_pattern_tiles(builder.take_chunk(), false, Default::default());
+    builder.append(
+        &FillPath {
+            path_bounding_rect: rect,
+            path_data: DisplayListDataSpan::default(),
+            opacity: 1.0,
+            paint_kind: PathPaintKind::PaintStyle,
+            color: Color::TRANSPARENT,
+            paint_style: DisplayListPaintStyle {
+                paint_style_type: DisplayListPaintStyleType::Pattern,
+                pattern_tile_id: tile_id,
+                pattern_tile_rect: rect,
+                ..Default::default()
+            },
+            winding_rule: WindingRule::Nonzero,
+            should_anti_alias: ShouldAntiAlias::Yes,
+            compositing_and_blending_operator: CompositingAndBlendingOperator::Normal,
+        },
+        &[],
+        ContextRef::default(),
+    );
+    let draw = RecordedChunk::with_pattern_tiles(
+        builder.take_chunk(),
+        false,
+        [(tile_id, Arc::clone(&declaration))].into_iter().collect(),
+    );
+    let mut previous = vec![draw];
+    append_pattern_tiles(&mut previous);
+    let mut next = vec![Arc::clone(&previous[0])];
+    drop(previous);
+    append_pattern_tiles(&mut next);
+
+    assert_eq!(next.len(), 2);
+    assert!(Arc::ptr_eq(&next[1], &declaration));
+    let tape = tape_of(&next);
+    let list = DisplayListStorage::recorded(&tape, Arc::new(VisualContextTree::create_identity()));
+    assert_eq!(list.records_of_pattern_tile(tile_id), Some([].as_slice()));
+}
+
 fn record_display_list_impl<O: Observer>(
     source: &PaintSource<'_>,
     scratch: &mut RecordingScratch,
