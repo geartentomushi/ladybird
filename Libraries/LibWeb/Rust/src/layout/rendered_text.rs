@@ -153,6 +153,7 @@ pub(crate) fn enroll_text_after_language_change(arena: &mut LayoutNodeArena, roo
 
 #[derive(Clone, PartialEq)]
 pub(crate) struct TextChunkCacheKey {
+    pub(crate) first_line: bool,
     pub(crate) should_wrap_lines: bool,
     pub(crate) should_respect_linebreaks: bool,
     pub(crate) white_space_collapse: u8,
@@ -288,9 +289,8 @@ impl TextContent {
     }
 }
 
-/// What layout keeps beside the rendered text of the text rows it lays out: the chunks the last run that chunked a row
-/// made, and the row's grapheme segmenter. Each keeps the rendered text it was made for, which tells whether the row's
-/// text is still that text. They are indexed by the row's text state in the arena, so boxes without text take no room.
+/// What layout keeps beside a text row: its ordinary and first-line chunks and its grapheme segmenter.
+/// They keep the rendered text they were made for and are indexed by text state, so boxes without text take no room.
 pub(crate) struct TextMemos {
     /// Written in place, while a fork of the arena reads them as they were when it was made.
     chunks: super::pass_column::ForkSharedRows<Option<ChunksOfText>>,
@@ -302,7 +302,7 @@ pub(crate) struct TextMemos {
 #[derive(Clone)]
 struct ChunksOfText {
     rendered: Arc<RenderedText>,
-    chunks: Arc<CachedTextChunks>,
+    chunks: [Option<Arc<CachedTextChunks>>; 2],
 }
 
 /// A grapheme segmenter and the rendered text it segments, which it points into, and so drops before.
@@ -324,13 +324,16 @@ impl TextMemos {
     /// The bytes of the rows and of the chunks they hold.
     pub(crate) fn heap_size(&self, sizer: &mut crate::heap_size::HeapSizer) -> usize {
         self.chunks.heap_size(|row| {
-            row.as_ref().map_or(0, |row| {
-                let chunks = sizer.arc_shallow(&row.chunks);
-                if chunks == 0 {
-                    return 0;
-                }
-                chunks + row.chunks.chunks.heap_bytes()
-            })
+            row.iter()
+                .flat_map(|row| row.chunks.iter().flatten())
+                .map(|entry| {
+                    let chunks = sizer.arc_shallow(entry);
+                    if chunks == 0 {
+                        return 0;
+                    }
+                    chunks + entry.chunks.heap_bytes()
+                })
+                .sum()
         }) + self.grapheme_segmenters.heap_size(|_| 0)
     }
 
@@ -353,15 +356,16 @@ impl TextMemos {
         compute: impl FnOnce() -> super::text_chunker::ChunkedText,
     ) -> Arc<CachedTextChunks> {
         let index = text_state as usize;
-        let memoized = self.chunks.with_row(index, |memo| match memo {
-            Some(Some(memo))
-                if Arc::ptr_eq(&memo.rendered, rendered)
-                    && memo.chunks.key == *key
-                    && memo.chunks.chunks.bidi_levels() == bidi_levels =>
-            {
-                Some(memo.chunks.clone())
+        let slot = usize::from(key.first_line);
+        let memoized = self.chunks.with_row(index, |memo| {
+            let memo = memo?.as_ref()?;
+            if !Arc::ptr_eq(&memo.rendered, rendered) {
+                return None;
             }
-            _ => None,
+            memo.chunks[slot]
+                .as_ref()
+                .filter(|entry| entry.key == *key && entry.chunks.bidi_levels() == bidi_levels)
+                .cloned()
         });
         if let Some(memoized) = memoized {
             return memoized;
@@ -383,10 +387,13 @@ impl TextMemos {
             independent_chunks_for_spacing: std::sync::atomic::AtomicU64::new(CachedTextChunks::NO_SPACING_NOTED),
         });
         self.chunks.with_row_mut(index, |memo| {
-            *memo = Some(ChunksOfText {
-                rendered: rendered.clone(),
-                chunks: entry.clone(),
-            });
+            if memo.as_ref().is_none_or(|memo| !Arc::ptr_eq(&memo.rendered, rendered)) {
+                *memo = Some(ChunksOfText {
+                    rendered: rendered.clone(),
+                    chunks: [None, None],
+                });
+            }
+            memo.as_mut().unwrap().chunks[slot] = Some(entry.clone());
         });
         entry
     }
@@ -697,6 +704,7 @@ mod tests {
         let frozen_font_list =
             libgfx_rust::font::FrozenFontListRef::new(std::sync::Arc::new(libgfx_rust::font::FrozenFontList::empty()));
         let mut key = TextChunkCacheKey {
+            first_line: false,
             should_wrap_lines: true,
             should_respect_linebreaks: false,
             white_space_collapse: 0,
@@ -756,6 +764,7 @@ mod tests {
         let frozen_font_list =
             libgfx_rust::font::FrozenFontListRef::new(std::sync::Arc::new(libgfx_rust::font::FrozenFontList::empty()));
         let key = TextChunkCacheKey {
+            first_line: false,
             should_wrap_lines: true,
             should_respect_linebreaks: false,
             white_space_collapse: 0,
@@ -786,6 +795,21 @@ mod tests {
             frozen_font_list_held_for_memo_key: None,
         };
         let levels = [1; 5];
+        {
+            let first_line_key = TextChunkCacheKey {
+                first_line: true,
+                ..key.clone()
+            };
+            let first_line = text_chunks(&scratch, &arena, &first_line_key, None, &chunked_hello);
+            text_chunks(&scratch, &arena, &key, None, &chunked_hello);
+            let hit = text_chunks(&scratch, &arena, &first_line_key, None, &|| {
+                panic!("ordinary chunks should not replace first-line chunks")
+            });
+            assert!(Arc::ptr_eq(&first_line, &hit));
+            text_chunks(&scratch, &arena, &key, None, &|| {
+                panic!("first-line chunks should not replace ordinary chunks")
+            });
+        }
         let original = text_chunks(&scratch, &arena, &key, Some(&levels), &chunked_hello);
         let hit = text_chunks(&scratch, &arena, &key, Some(&[1; 5]), &|| {
             panic!("matching bidi levels should reuse chunks")

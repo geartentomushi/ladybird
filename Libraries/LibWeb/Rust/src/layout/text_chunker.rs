@@ -1784,6 +1784,7 @@ pub(crate) fn text_chunks(
     let frozen_font_list = parent_style.frozen_font_list();
     let counted_frozen_font_list = &parent_style.font().frozen_font_list;
     let key = super::rendered_text::TextChunkCacheKey {
+        first_line: parent_style.uses_first_line_font(),
         should_wrap_lines,
         should_respect_linebreaks,
         white_space_collapse: parent_style.white_space_collapse(),

@@ -328,6 +328,10 @@ impl<'a> StyleValues<'a> {
         self
     }
 
+    pub(super) fn uses_first_line_font(self) -> bool {
+        self.font_override.is_some()
+    }
+
     fn font_style(self) -> ComputedValuesView<'a> {
         self.font_override.unwrap_or(self.style)
     }
