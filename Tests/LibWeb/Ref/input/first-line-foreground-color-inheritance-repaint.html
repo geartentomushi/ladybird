@@ -7,10 +7,12 @@
     div::first-line { color: blue; }
     .explicit { color: black; }
 </style>
-<div><span>AAAA</span><br>BBBB</div>
+<div><span id="add-explicit">AAAA</span><br>BBBB</div>
+<div><span id="remove-explicit" class="explicit">AAAA</span><br>BBBB</div>
 <script>
     requestAnimationFrame(() => requestAnimationFrame(() => {
-        document.querySelector("span").classList.add("explicit");
+        document.querySelector("#add-explicit").classList.add("explicit");
+        document.querySelector("#remove-explicit").classList.remove("explicit");
         document.documentElement.classList.remove("reftest-wait");
     }));
 </script>
