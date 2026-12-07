@@ -4,11 +4,6 @@ on:
   push:
     branches: [master, 'release/*']
 
-  # If a PR is (re)opened or updated, recheck all PRs for conflicts and update their labels.
-  # NOTE: This runs against the target branch, not the PR branch.
-  pull_request_target:
-    types: [opened, synchronize, reopened]
-
 jobs:
   auto-labeler:
     runs-on: blacksmith-2vcpu-ubuntu-2404
