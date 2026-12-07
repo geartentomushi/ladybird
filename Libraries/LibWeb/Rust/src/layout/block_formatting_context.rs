@@ -6422,9 +6422,11 @@ impl<'pass> BlockFormattingContext<'pass> {
                             } => unused_fragment_space,
                             _ => CssPixels::default(),
                         });
-                laid_out.cells.set_content_block_size(
-                    (total_block_size - consumed - unused_fragment_space).max(CssPixels::default()),
-                );
+                laid_out
+                    .cells
+                    .set_content_block_size(column_flex_fragment_block_size.unwrap_or_else(|| {
+                        (total_block_size - consumed - unused_fragment_space).max(CssPixels::default())
+                    }));
                 if continued_after_flex_box_ended {
                     laid_out.cells.padding_bottom = CssPixels::default();
                     laid_out.cells.border_bottom = CssPixels::default();
@@ -8603,7 +8605,7 @@ impl<'pass> BlockFormattingContext<'pass> {
                         .pass
                         .column_abspos_eligibility()
                         .has_unroutable_children(item, fragmentainer.space().supports_column_abspos)
-                    && !facts.node_has_size_containment()
+                    && (!facts.node_has_size_containment() || style.flex_wrap() == flex_wrap::NOWRAP)
                     && !facts.lays_out_in_columns()
                     && !facts.has_preferred_aspect_ratio()
                     && !facts.is_scroll_container()

@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<script src="include.js"></script>
+<style>
+    .columns { columns: 3; column-gap: 0; column-fill: auto; width: 150px; height: 100px; }
+    .flex { display: flex; flex-direction: column; max-height: 300px; overflow: clip; }
+    .flex > div { flex: none; }
+    .monolithic { contain: size; }
+    .sibling { height: 10px; }
+</style>
+<div class="columns">
+    <div id="auto-flex" class="flex">
+        <div id="auto-leading" style="height: 50px"></div>
+        <div id="auto-tall" class="monolithic" style="height: 150px"></div>
+    </div>
+    <div id="auto-sibling" class="sibling"></div>
+</div>
+<div class="columns">
+    <div id="fitting-flex" class="flex">
+        <div style="height: 60px"></div>
+        <div id="fitting-item" class="monolithic" style="height: 70px">
+            <div id="fitting-child" style="height: 60px"></div>
+        </div>
+        <div id="fitting-following" style="height: 20px"></div>
+    </div>
+    <div id="fitting-sibling" class="sibling"></div>
+</div>
+<div class="columns">
+    <div style="height: 50px"></div>
+    <div id="leading-flex" class="flex">
+        <div id="leading-tall" class="monolithic" style="height: 130px"></div>
+        <div id="leading-following" style="height: 20px"></div>
+    </div>
+    <div id="leading-sibling" class="sibling"></div>
+</div>
+<div class="columns">
+    <div id="capped-flex" class="flex" style="max-height: 200px">
+        <div style="height: 50px"></div>
+        <div id="capped-tall" class="monolithic" style="height: 150px"></div>
+    </div>
+    <div id="capped-sibling" class="sibling"></div>
+</div>
+<div class="columns">
+    <div id="minimum-flex" class="flex" style="min-height: 180px">
+        <div style="height: 50px"></div>
+        <div id="minimum-item" class="monolithic" style="height: 80px"></div>
+    </div>
+    <div id="minimum-sibling" class="sibling"></div>
+</div>
+<div class="columns">
+    <div id="fixed-flex" class="flex" style="height: 200px">
+        <div style="height: 50px"></div>
+        <div id="fixed-tall" class="monolithic" style="height: 150px"></div>
+    </div>
+    <div id="fixed-sibling" class="sibling"></div>
+</div>
+<script>
+    test(() => {
+        for (const box of document.querySelectorAll(".columns [id]")) {
+            const origin = box.closest(".columns").getBoundingClientRect();
+            const rects = [...box.getClientRects()].map(({ x, y, width, height }) =>
+                `${x - origin.x},${y - origin.y} ${width}x${height}`);
+            println(`${box.id}: ${rects.join(" | ")}`);
+        }
+    });
+</script>

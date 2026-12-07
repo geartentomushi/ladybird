@@ -340,7 +340,7 @@ pub(crate) struct FragmentainerOutcome {
     pub(crate) outgoing: Option<Rc<BlockBreakToken>>,
     pub(super) has_breakable_column_flex_items: bool,
     pub(super) has_breakable_row_flex_items: bool,
-    /// The visible extent when a column flex fragment ends before an item's start padding.
+    /// The visible extent when a column flex fragment consumes a different amount of its item stream.
     pub(super) column_flex_fragment_block_size: Option<CssPixels>,
     pub(crate) needs_early_break_before: Option<Node>,
     pub(crate) minimal_space_shortage: Option<CssPixels>,
