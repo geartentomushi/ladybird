@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<link rel="match" href="../expected/multicol-nested-positioned-child-continuation.html">
+<style>
+    body { margin: 0; }
+    .outer { width: 116px; height: 100px; columns: 2; column-gap: 16px; column-fill: auto; }
+    .inner { width: 50px; columns: 2; column-gap: 10px; column-fill: auto; }
+    .containing-block { position: relative; }
+    .positioned { position: absolute; }
+</style>
+<div class="outer">
+    <div class="containing-block">
+        <div class="positioned">
+            <div class="inner">
+                <div class="containing-block" style="height: 400px">
+                    <div class="positioned" style="height: 400px; width: 20px; background: green">
+                        <div style="height: 200px; background: blue"></div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>

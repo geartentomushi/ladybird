@@ -8685,6 +8685,7 @@ impl<'pass> BlockFormattingContext<'pass> {
         let mut incoming = None;
         let mut columns_before_slice = 0;
         let mut continuing_flow_root_overflow = Vec::new();
+        let mut continuing_column_abspos = Vec::new();
         let outer = self
             .run
             .fragmentainer
@@ -8698,6 +8699,7 @@ impl<'pass> BlockFormattingContext<'pass> {
                 incoming = resume.incoming.clone();
                 columns_before_slice = resume.columns_used_in_row;
                 continuing_flow_root_overflow.clone_from(&resume.flow_root_overflow);
+                continuing_column_abspos.clone_from(&resume.column_abspos);
                 token.consumed_block_size
             });
         let in_flow_has_ended =
@@ -8814,12 +8816,17 @@ impl<'pass> BlockFormattingContext<'pass> {
                 column_index += 1;
             }
             let mut column_count = column_index + 1;
-            if column_abspos.iter().any(|column| !column.entries.is_empty()) {
+            if !continuing_column_abspos.is_empty() || column_abspos.iter().any(|column| !column.entries.is_empty()) {
                 column_count = column_count.max(abspos_engine::layout_column_abspos(
                     run,
                     column_abspos,
                     geometry,
                     column_block_size,
+                    abspos_engine::ColumnAbsposSlice {
+                        columns_before_slice,
+                        next_inner_column: next_outer_column.as_ref().map(|(token, _)| token.as_ref()),
+                        continuations: &mut continuing_column_abspos,
+                    },
                 ));
             }
             let row_block_size = if next_outer_column.is_some() {
@@ -8895,6 +8902,7 @@ impl<'pass> BlockFormattingContext<'pass> {
                     incoming,
                     columns_used_in_row,
                     flow_root_overflow: continuing_flow_root_overflow,
+                    column_abspos: continuing_column_abspos,
                 })),
                 deferred_floats: Vec::new(),
             }));
