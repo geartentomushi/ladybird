@@ -1495,13 +1495,19 @@ pub(crate) fn text_emphasis_ink(
         .get(fragment.start..fragment.start + fragment.length_in_code_units)?;
     let mut graphemes = text_emphasis::markable_graphemes(text);
     let first_grapheme = graphemes.next()?;
-    let upright_center_extents = if run.is_upright {
-        let geometry = run.upright_emphasis_geometry();
+    let center_extents = |geometry: &ClusterGeometry| {
         let mut centers = std::iter::once(first_grapheme)
             .chain(graphemes)
             .filter_map(|range| geometry.center_for_range(range.start, range.end));
         let first = centers.next()?;
         Some(centers.fold((first, first), |(min, max), center| (min.min(center), max.max(center))))
+    };
+    let letter_spacing = style.letter_spacing().to_double() as f32;
+    let word_spacing = style.word_spacing().to_double() as f32;
+    let actual_center_extents = if run.is_upright {
+        Some(center_extents(&run.upright_emphasis_geometry())?)
+    } else if letter_spacing != 0.0 || word_spacing != 0.0 {
+        Some(run.with_non_upright_emphasis_geometry(text, letter_spacing, word_spacing, center_extents)?)
     } else {
         None
     };
@@ -1518,7 +1524,7 @@ pub(crate) fn text_emphasis_ink(
         upright_base_ascent(run),
     );
     let bounds = libgfx_rust::text_layout::glyph_run_bounding_box(&font, shape.glyphs(), 1.0);
-    let (first, last) = upright_center_extents.unwrap_or_else(|| {
+    let (first, last) = actual_center_extents.unwrap_or_else(|| {
         let length = if mark.upright || placement.orientation != GlyphRunOrientation::Horizontal {
             rect.height
         } else {
@@ -1799,7 +1805,15 @@ fn emphasis_glyphs<O: Observer>(
             .get_or_build(block, span.fragment_index, || run.upright_emphasis_geometry());
         place_marks(geometry);
     } else {
-        run.with_cluster_geometry(place_marks);
+        let text = rendered
+            .text
+            .get(fragment.start..fragment.start + fragment.length_in_code_units)?;
+        run.with_non_upright_emphasis_geometry(
+            text,
+            style.letter_spacing().to_double() as f32,
+            style.word_spacing().to_double() as f32,
+            place_marks,
+        );
     }
     (!mark_glyphs.is_empty()).then_some(EmphasisGlyphs {
         baseline: placement.baseline,

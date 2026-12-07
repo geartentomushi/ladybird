@@ -8,9 +8,11 @@ use super::CssPixels;
 use super::geometry::{AvailableSize, Side};
 use super::layout_node_arena::LayoutNodeArena;
 use super::node_data::NodeSlotId;
+use super::text_chunker::code_point_at;
 use super::{formatting_context, inline_formatting_context, used_values};
 use crate::css::css_pixels::CssPixelRect;
 use crate::css::style::fast_hash::FastSet as HashSet;
+use libgfx_rust::text_layout::{cluster_takes_letter_spacing, is_word_separator};
 
 // Finalized inline output shared by committed fragments, formatting-context caches and painting.
 // Glyph buffers move here from the line builder and own their fonts. No borrowed text or mutable
@@ -336,7 +338,34 @@ impl GlyphRunRecord {
     }
 
     pub(crate) fn upright_emphasis_geometry(&self) -> ClusterGeometry {
-        ClusterGeometry::with_upright_advance(self, Some(self.font.facts().pixel_size))
+        ClusterGeometry::with_advances(self, Some(self.font.facts().pixel_size), |_: u32| 0.0)
+    }
+
+    pub(crate) fn with_non_upright_emphasis_geometry<R>(
+        &self,
+        text: &[u16],
+        letter_spacing: f32,
+        word_spacing: f32,
+        callback: impl FnOnce(&ClusterGeometry) -> R,
+    ) -> R {
+        if letter_spacing == 0.0 && word_spacing == 0.0 {
+            return self.with_cluster_geometry(callback);
+        }
+        let geometry = ClusterGeometry::with_advances(self, None, |cluster_start| {
+            let index = cluster_start as usize;
+            if index >= text.len() {
+                return 0.0;
+            }
+            let mut spacing = 0.0;
+            if letter_spacing != 0.0 && cluster_takes_letter_spacing(text, cluster_start) {
+                spacing = letter_spacing;
+            }
+            if word_spacing != 0.0 && is_word_separator(code_point_at(text, index)) {
+                spacing += word_spacing;
+            }
+            spacing
+        });
+        callback(&geometry)
     }
 }
 
@@ -404,13 +433,18 @@ impl ClusterGeometry {
     }
 
     fn of(run: &GlyphRunRecord) -> Self {
-        Self::with_upright_advance(run, None)
+        Self::with_advances(run, None, |_: u32| 0.0)
     }
 
-    fn with_upright_advance(run: &GlyphRunRecord, upright_advance: Option<f32>) -> Self {
+    fn with_advances(
+        run: &GlyphRunRecord,
+        upright_advance: Option<f32>,
+        spacing_after_cluster: impl Fn(u32) -> f32,
+    ) -> Self {
         let mut clusters: Vec<ClusterExtent> = Vec::new();
         let mut pen = 0.0f32;
-        for placed in run.glyphs.placed() {
+        let mut glyphs = run.glyphs.placed().peekable();
+        while let Some(placed) = glyphs.next() {
             let length = placed.glyph.length_in_code_units();
             // NB: Upright glyphs are placed across the line, so their advances give their inline positions.
             let (left, right) = if let Some(advance) = upright_advance {
@@ -420,7 +454,15 @@ impl ClusterGeometry {
                 (placed.y, placed.y + advance)
             } else {
                 let left = if run.is_upright { pen } else { placed.x };
-                (left, left + placed.glyph.advance)
+                let spacing = if placed.glyph.should_paint()
+                    && glyphs.peek().is_none_or(|next| {
+                        next.glyph.length_in_code_units() != 0 || next.cluster_start != placed.cluster_start
+                    }) {
+                    spacing_after_cluster(placed.cluster_start)
+                } else {
+                    0.0
+                };
+                (left, left + (placed.glyph.advance - spacing))
             };
             pen += placed.glyph.advance;
             if length > 0 {

@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<html class="reftest-wait">
+<title>Letter spacing does not shift text emphasis marks</title>
+<link rel="match" href="../../expected/css/text-emphasis-letter-spacing-ref.html">
+<style>
+    @font-face {
+        font-family: Ahem;
+        src: url("../../data/fonts/Ahem.ttf");
+    }
+    div {
+        font: 32px/1.5 Ahem;
+        text-emphasis: dot green;
+        letter-spacing: 1em;
+    }
+</style>
+<div>ABC</div>
+<script>
+    document.fonts.ready.then(() => document.documentElement.classList.remove("reftest-wait"));
+</script>
