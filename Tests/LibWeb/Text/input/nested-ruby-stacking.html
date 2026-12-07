@@ -6,6 +6,7 @@
     src: url("../../Ref/data/fonts/Ahem.ttf");
 }
 .sample { font: 32px/5 Ahem; }
+.line-spacing { display: inline-block; vertical-align: top; font: 32px/normal Ahem; }
 rt { line-height: 1; }
 </style>
 <script>
@@ -37,6 +38,22 @@ promiseTest(async () => {
             const opposite = position === "over" ? "under" : "over";
             println(`Opposite sides stay separate: ${outward(position, base, inner) && outward(opposite, base, outer)}`);
             sample.remove();
+
+            const lines = document.createElement("div");
+            lines.className = "line-spacing";
+            lines.style.writingMode = mode;
+            lines.style.rubyPosition = position;
+            lines.innerHTML = '<span>X</span><br><ruby><ruby>X<rt>Y</rt></ruby><rt class="outer">Z</rt></ruby><br><span>X</span>';
+            document.body.appendChild(lines);
+            const [previous, next] = lines.querySelectorAll("span");
+            const reading = lines.querySelector(".outer");
+            const [before, annotation, after] = [previous, reading, next].map(element => element.getBoundingClientRect());
+            const separate = mode === "horizontal-tb"
+                ? before.bottom <= annotation.top && annotation.bottom <= after.top
+                : mode === "vertical-rl"
+                    ? before.left >= annotation.right && annotation.left >= after.right
+                    : before.right <= annotation.left && annotation.right <= after.left;
+            println(`${mode} ${position} clears adjacent lines: ${separate}`);
         }
     }
 });

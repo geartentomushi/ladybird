@@ -1,12 +1,18 @@
 horizontal-tb over: true
 Opposite sides stay separate: true
+horizontal-tb over clears adjacent lines: true
 horizontal-tb under: true
 Opposite sides stay separate: true
+horizontal-tb under clears adjacent lines: true
 vertical-rl over: true
 Opposite sides stay separate: true
+vertical-rl over clears adjacent lines: true
 vertical-rl under: true
 Opposite sides stay separate: true
+vertical-rl under clears adjacent lines: true
 vertical-lr over: true
 Opposite sides stay separate: true
+vertical-lr over clears adjacent lines: true
 vertical-lr under: true
 Opposite sides stay separate: true
+vertical-lr under clears adjacent lines: true
