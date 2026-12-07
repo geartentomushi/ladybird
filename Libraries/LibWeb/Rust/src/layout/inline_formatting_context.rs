@@ -4101,6 +4101,7 @@ impl<'context> InlineFormattingContext<'context> {
         let mut interrupting_blocks = Vec::new();
         let mut interrupted_at = None;
         let mut needs_float_fitting = !float_fit_trial;
+        let mut trailing_items_without_formatted_line_content = None;
         loop {
             if float_fit_trial && line_builder.float_refit().is_some() {
                 break;
@@ -4528,11 +4529,15 @@ impl<'context> InlineFormattingContext<'context> {
                     if state_at_clamp_point.is_some() {
                         fragment_facts.show.hide_after_clamp_point();
                     }
+                    let after_last_formatted_line = self.text_box_trim_sides.end
+                        && iterator.items().len()
+                            <= *trailing_items_without_formatted_line_content
+                                .get_or_insert_with(|| iterator.trailing_items_without_formatted_line_content());
                     self.lay_out_float_on_line(
                         &item,
                         item_index,
                         line_builder,
-                        self.text_box_trim_sides.end && !iterator.has_remaining_formatted_line_content(),
+                        after_last_formatted_line,
                         iterator.next_unbreakable_run_inline_size(self).unwrap_or_default(),
                         fragment_facts,
                     );
