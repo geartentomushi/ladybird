@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<link rel="stylesheet" href="../../../Ref/input/wpt-import/fonts/ahem.css">
+<style>
+    ul, li { margin: 0; padding: 0; }
+    ul { margin-inline-start: 2em; list-style-type: "X"; font: 50px/2 Ahem; }
+    .trim { text-box-trim: trim-both; text-box-edge: text; }
+    .no-marker { list-style-type: none; }
+</style>
+<ul><li id="direct" class="trim"><span>X</span></li></ul>
+<ul class="trim"><li id="ancestor"><span>X</span></li></ul>
+<ul class="no-marker"><li id="no-marker" class="trim"><span>X</span></li></ul>
+<ul><li id="ordinary"><span>X</span></li></ul>
+<script src="../include.js"></script>
+<script>
+    promiseTest(async () => {
+        await document.fonts.ready;
+        for (const id of ["direct", "ancestor", "no-marker", "ordinary"]) {
+            const item = document.getElementById(id);
+            const rect = item.getBoundingClientRect();
+            const textRect = item.firstElementChild.getBoundingClientRect();
+            println(`${id}: height ${rect.height}, text at ${textRect.y - rect.y}`);
+        }
+    });
+</script>

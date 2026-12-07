@@ -482,6 +482,10 @@ Status tags:
 - **Why it existed**: Ladybird rounded the font's x-height to a layout pixel increment before multiplying it by the CSS length, which magnified small rounding errors.
 - **Fix**: Keep the font's x-height unrounded when resolving `ex` and `rex` lengths.
 
+### Preserve trimmed line height for list items *(Active; PR pending)*
+- **Issue**: An outside marker's full line height could enlarge a list item after its line was trimmed, leaving excess space between items.
+- **Fix**: Port the marker sizing check from [upstream Ladybird PR #16986](https://github.com/LadybirdBrowser/ladybird/pull/16986). When trimming reaches a list item, keep its trimmed size instead of flooring it to the marker's untrimmed line height again.
+
 ### Paint the `::first-line` background color *(Active; PR pending)*
 - **Issue**: The first-line background color computed correctly but was not painted, so `text-box-trim-first-line-pseudo-003` did not match its reference.
 - **Fix**: Paint the solid background behind the first formatted line using its inline extent and the pseudo font's ascent and descent, aligned to the baseline positioned by the existing trim metrics from [upstream Ladybird PR #16986](https://github.com/LadybirdBrowser/ladybird/pull/16986).
