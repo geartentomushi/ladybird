@@ -8594,7 +8594,11 @@ impl<'pass> BlockFormattingContext<'pass> {
                                 let child = self.facts(child);
                                 child.is_flow_layout_participant() && !child.is_floating()
                             })))
-                    && !self.run.pass.column_abspos_eligibility().has_unroutable_children(item)
+                    && !self
+                        .run
+                        .pass
+                        .column_abspos_eligibility()
+                        .has_unroutable_children(item, fragmentainer.space().supports_column_abspos)
                     && !facts.node_has_size_containment()
                     && !facts.lays_out_in_columns()
                     && !facts.has_preferred_aspect_ratio()

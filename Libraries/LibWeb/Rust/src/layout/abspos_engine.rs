@@ -167,7 +167,7 @@ pub(super) struct ColumnAbsposEligibility {
     chains_with_descendants: HashSet<Node>,
     chains_with_anchors: HashSet<Node>,
     column_local_anchor_providers: HashSet<Node>,
-    unroutable_containing_blocks: HashSet<Node>,
+    containing_block_can_route_children: HashMap<Node, bool>,
     chains_in_nested_columns: HashSet<Node>,
 }
 
@@ -180,8 +180,10 @@ impl ColumnAbsposEligibility {
         })
     }
 
-    pub(super) fn has_unroutable_children(&self, containing_block: Node) -> bool {
-        self.unroutable_containing_blocks.contains(&containing_block)
+    pub(super) fn has_unroutable_children(&self, containing_block: Node, supports_column_abspos: bool) -> bool {
+        self.containing_block_can_route_children
+            .get(&containing_block)
+            .is_some_and(|all_children_routable| !supports_column_abspos || !all_children_routable)
     }
 
     fn provides_column_local_anchor(&self, node: Node) -> bool {
@@ -514,9 +516,12 @@ pub(super) fn column_abspos_eligibility(pass: &LayoutPass<'_>) -> ColumnAbsposEl
         }
     }
     for (child, containing_block) in containing_blocks {
-        if !eligibility.allows(child) || !establishes_column_containing_block(NodeFacts::new(pass, containing_block)) {
-            eligibility.unroutable_containing_blocks.insert(containing_block);
-        }
+        let routable =
+            eligibility.allows(child) && establishes_column_containing_block(NodeFacts::new(pass, containing_block));
+        *eligibility
+            .containing_block_can_route_children
+            .entry(containing_block)
+            .or_insert(true) &= routable;
     }
     eligibility
 }
