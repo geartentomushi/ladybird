@@ -1252,11 +1252,6 @@ Status tags:
 - **Why it existed**: The test expected `network.setExtraHeaders` to remove the hints, but the command only sets the named headers. The upstream sync restored header processing that leaves the other headers unchanged.
 - **Fix**: Check that the three default hints are present before the override and that their values stay the same afterward. Keep verifying the custom `User-Agent` and scope header in both tabs and the child frame.
 
-### [PR #43](https://github.com/geartentomushi/ladybird/pull/43) — Fix C++ formatting failures in fork CI *(Active)*
-- **Issue**: The fork's code lint failed on five C++ files after the CI workflows were merged into master.
-- **Why it existed**: The files had include ordering and whitespace that did not match the project's formatting rules.
-- **Fix**: Reformatted the five Fetch and media files with clang-format. No application behavior changed.
-
 ### [PR #42](https://github.com/geartentomushi/ladybird/pull/42) — Fix hosted CTest cleanup and view-source synchronization *(Active)*
 - **Issue**: Hosted Linux CTest could fail while removing a directory containing a directory symlink, and the view-source regression test could race when fragment JavaScript ran before the source tab finished loading.
 - **Why it existed**: Recursive FileSystem::remove() followed symlinks reported as directories and then passed the symlink to rmdir(). The view-source test treated the source tab's URL becoming about:srcdoc as proof that loading had finished, although document activation and session-history setup could still be pending.
