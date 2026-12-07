@@ -461,6 +461,7 @@ Status tags:
 - **Issue**: A column flex item with in-flow block children prevented its flexbox from fragmenting across columns.
 - **Why it existed**: The column flex item stream only accepted leaf items and kept no continuation state for item contents.
 - **Fix**: In fragmented column flexboxes, continue the block children independently of the flex item box, so overflowing contents can resume alongside the next items in the flex line. Reuse the detached overflow handoff so a following block can start after the flexbox even when item contents continue into later columns.
+- **Fallbacks**: Keep the flexbox intact when its positioned descendants cannot use the column handoff, including in right-to-left columns and column groups adjacent to a spanner. A baseline-aligned flexbox that fits in the current column uses ordinary flex layout, even if its item contents overflow.
 
 ### [PR #155](https://github.com/geartentomushi/ladybird/pull/155) — Preserve fractional x-height in CSS lengths *(Active)*
 - **Issue**: Shapes sized or positioned in `ex` units could be slightly too small or offset.
