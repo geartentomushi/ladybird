@@ -858,6 +858,11 @@ Status tags:
 - **Why it existed**: The cascade treated an internal default used to reset the pair as an author value that disables native appearance.
 - **Fix**: Keep applying the default to the property pair without attributing it to the author. Values from a lower author layer still disable native appearance.
 
+### [PR #254](https://github.com/geartentomushi/ladybird/pull/254) — Resolve registered CSS URLs against their declaring stylesheet *(Active)*
+- **Issue**: A registered CSS custom property could load an image from the page's directory instead of the stylesheet's directory.
+- **Why it existed**: The browser lost track of the stylesheet when it computed the custom property's value.
+- **Fix**: Resolve registered URLs using the stylesheet that declared them before substituting them into other properties. Unregistered values still use the base of the declaration that consumes them.
+
 ### [PR #230](https://github.com/geartentomushi/ladybird/pull/230) — Parse the SVG `marker` properties *(Active)*
 - **Issue**: `marker`, `marker-start`, `marker-mid` and `marker-end` were unknown, so style declarations, SVG `marker-*` attributes and `getComputedStyle()` ignored them (computed `marker: none` failed).
 - **Why it existed**: The properties were never added to the CSS property list; upstream has them only in its unmerged SVG marker painting PR ([LadybirdBrowser/ladybird#16396](https://github.com/LadybirdBrowser/ladybird/pull/16396)).

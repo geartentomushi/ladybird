@@ -1,0 +1,17 @@
+<!DOCTYPE html>
+<link rel="stylesheet" href="resources/if-style-registered-url.css">
+<script src="../include.js"></script>
+<style>
+    #target {
+        height: if(style(--image: url(example.svg)): 10px; else: 20px);
+    }
+</style>
+<div id="target"></div>
+<script>
+    test(() => {
+        const style = getComputedStyle(target);
+        println(`Same stylesheet: ${style.width}`);
+        println(`Different stylesheet: ${style.height}`);
+        println(`Unregistered declaration in the same stylesheet: ${style.getPropertyValue("--choice").trim()}`);
+    });
+</script>

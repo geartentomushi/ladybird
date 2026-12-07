@@ -622,7 +622,11 @@ pub(crate) struct CustomPropertyFinalization<'a> {
     /// Draws the random base value of a key the host published none for, from its name and whether
     /// the key's element is null.
     pub(crate) draw_random_base_value: Option<&'a DrawRandomBaseValue<'a>>,
+    pub(crate) style_sheets: Option<&'a CustomPropertyStyleSheets<'a>>,
+    pub(crate) document_base_url: Option<&'a [u8]>,
 }
+
+pub(crate) type CustomPropertyStyleSheets<'a> = FastMap<usize, crate::css::absolutize::StyleSheetResourceContext<'a>>;
 
 /// Draws the random base value of a random caching key for the element computed: its name, and
 /// whether the key's element is null.
@@ -768,7 +772,8 @@ impl CustomPropertyRegistry {
                 .map_or_else(initial, |entry| entry.value.clone())
         };
 
-        let value = match value.to_css_wide_keyword() {
+        let css_wide_keyword = value.to_css_wide_keyword();
+        let value = match css_wide_keyword {
             // https://drafts.csswg.org/css-mixins/#resolve-function-styles
             // On result, all CSS-wide keywords are left unresolved.
             Some(keyword) if *name != Utf16FlyString::from_utf8("result") => {
@@ -816,9 +821,30 @@ impl CustomPropertyRegistry {
             return Ok((parsed, RegisteredValueReads::default()));
         }
 
-        // Without the element's lengths the value stays as parsed, as the host leaves one it has
-        // no computed style to compute against.
+        let style_sheet_resource_context = if css_wide_keyword.is_none() {
+            finalization
+                .style_sheets
+                .and_then(|style_sheets| style_sheets.get(&name_raw).copied())
+        } else {
+            None
+        };
+
+        let document_base_url = finalization.document_base_url.unwrap_or(&self.document_base_url);
+        // Longhands substitute these values before the element's lengths are available. A typed
+        // URL must already be absolute so reparsing the substitution cannot use the consumer's base.
         let Some(length) = finalization.length else {
+            let base_url = style_sheet_resource_context
+                .map(|context| context.base_url)
+                .filter(|base_url| !base_url.is_empty())
+                .unwrap_or(document_base_url);
+            let parsed = match crate::css::absolutize::absolutize_registered_urls(
+                parsed.data(),
+                base_url,
+                style_sheet_resource_context,
+            ) {
+                crate::css::absolutize::Absolutized::Changed(value) => value,
+                crate::css::absolutize::Absolutized::Unchanged => parsed,
+            };
             return Ok((
                 attr_tainted(parsed, contains_attr_tainted_values),
                 RegisteredValueReads::default(),
@@ -832,8 +858,8 @@ impl CustomPropertyRegistry {
             resolved_viewport_relative_length: Cell::new(false),
             tree_counting: finalization.tree_counting,
             random_base_values: &random_base_values,
-            document_base_url: &self.document_base_url,
-            style_sheet_resource_context: None,
+            document_base_url,
+            style_sheet_resource_context,
             current_color: None,
         };
         let computed = match crate::css::absolutize::absolutize(parsed.data(), &context) {
@@ -1238,10 +1264,9 @@ impl CustomPropertyStore {
     /// Every name and value pointer must remain live for this call.
     pub(crate) unsafe fn cascaded_child(
         parent: Option<Arc<CustomPropertyStore>>,
-        values: Vec<(usize, bool, *const c_void)>,
+        values: impl Iterator<Item = (usize, bool, *const c_void)>,
     ) -> Arc<CustomPropertyStore> {
         let entries = values
-            .into_iter()
             .map(|(name_raw, important, value)| {
                 (
                     name_raw,
@@ -1374,6 +1399,7 @@ struct ASFResolutionContext<'a> {
     /// The queried element's sibling count and index, which tree-counting functions in a style
     /// query resolve against, where they are known.
     style_query_tree_counting: Option<(u64, u64)>,
+    style_query_base_url: Option<&'a [u8]>,
     /// Where a style query's external dependencies are noted.
     style_query_dependencies: Option<&'a mut Option<Box<StyleQueryDependencies>>>,
     custom_property_finalization: CustomPropertyFinalization<'a>,
@@ -1677,6 +1703,13 @@ fn compute_element_custom_property(
             function_local_scopes: Vec::new(),
             token_cache: context.token_cache.as_deref_mut(),
             element_property_reads: context.element_property_reads.as_deref_mut(),
+            style_query_base_url: context
+                .custom_property_finalization
+                .style_sheets
+                .and_then(|sheets| sheets.get(&name_raw))
+                .map(|sheet| sheet.base_url)
+                .filter(|base| !base.is_empty())
+                .or(context.custom_property_finalization.document_base_url),
             ..*context
         };
 
@@ -1748,6 +1781,7 @@ pub(crate) fn resolve_element_custom_properties(
         style_query_length_resolution_context: inputs.style_query_inputs.map(|inputs| &inputs.length),
         style_query_color_resolution_input: inputs.style_query_inputs.map(|inputs| inputs.color_input()),
         style_query_tree_counting: inputs.style_query_inputs.and_then(|inputs| inputs.tree_counting),
+        style_query_base_url: inputs.style_query_base_url,
         style_query_dependencies,
         custom_property_finalization: finalization,
         registered_value_reads: Some(&mut reads),
@@ -2420,6 +2454,7 @@ fn registered_style_query_values_are_equal(
     syntax: &SyntaxNode,
     computed_tokens: &[ComponentValue],
     query_tokens: &[ComponentValue],
+    query_base_url: Option<&[u8]>,
     resolution_context: &mut ASFResolutionContext,
 ) -> bool {
     let random_function_index = RandomFunctionIndex::default();
@@ -2430,6 +2465,13 @@ fn registered_style_query_values_are_equal(
     let Some(query) = parse_with_syntax_component_values(&context, query_tokens, syntax, None) else {
         return false;
     };
+    if let Some(base_url) = query_base_url
+        && let crate::css::absolutize::Absolutized::Changed(query) =
+            crate::css::absolutize::absolutize_registered_urls(&query, base_url, None)
+    {
+        return serialize_resolved_style_value_to_utf16(&computed)
+            == serialize_resolved_style_value_to_utf16(query.data());
+    }
     let color_resolution_input = resolution_context
         .style_query_color_resolution_input
         .as_ref()
@@ -2774,6 +2816,7 @@ fn evaluate_named_style_feature(
             &registration.syntax,
             computed,
             &parse_substitution_values(initial.units()).expect("registered initial value has valid components"),
+            None,
             context,
         ));
     };
@@ -2824,6 +2867,7 @@ fn evaluate_named_style_feature(
                         .unwrap_or_else(|| &registration.expect("registered property").syntax),
                     &computed,
                     &expected,
+                    None,
                     context,
                 )
             }
@@ -2845,7 +2889,12 @@ fn evaluate_named_style_feature(
             .or_else(|| registration.map(|registration| &*registration.syntax)),
     ) {
         return ConditionEvaluation::Match(registered_style_query_values_are_equal(
-            registry, syntax, &computed, query, context,
+            registry,
+            syntax,
+            &computed,
+            query,
+            context.style_query_base_url,
+            context,
         ));
     }
     let computed = trim_whitespace(&computed);
@@ -3857,6 +3906,7 @@ pub(crate) struct VarResolutionInputs<'a> {
     pub(crate) media_environment: Option<&'a FfiMediaEnvironment<'a>>,
     pub(crate) attribute_names_are_ascii_case_insensitive: bool,
     pub(crate) style_query_inputs: Option<&'a crate::css::cascaded_properties::StyleQueryInputs>,
+    pub(crate) style_query_base_url: Option<&'a [u8]>,
 }
 
 /// The custom properties of the element that substituting `value`, as the custom property `name`, looks up with the
@@ -3884,6 +3934,7 @@ pub(crate) fn custom_properties_a_substitution_reads(
         style_query_length_resolution_context: inputs.style_query_inputs.map(|inputs| &inputs.length),
         style_query_color_resolution_input: inputs.style_query_inputs.map(|inputs| inputs.color_input()),
         style_query_tree_counting: inputs.style_query_inputs.and_then(|inputs| inputs.tree_counting),
+        style_query_base_url: inputs.style_query_base_url,
         token_cache: Some(token_cache),
         element_property_reads: Some(&mut reads),
         ..Default::default()
@@ -3918,6 +3969,7 @@ pub(crate) fn resolve_vars(
         media_environment,
         attribute_names_are_ascii_case_insensitive,
         style_query_inputs,
+        style_query_base_url,
     } = *inputs;
     let root_custom_property_name = (!root_custom_property_name.is_empty()).then(|| root_custom_property_name.to_vec());
     assert_eq!(
@@ -3950,6 +4002,7 @@ pub(crate) fn resolve_vars(
         style_query_length_resolution_context: style_query_inputs.map(|inputs| &inputs.length),
         style_query_color_resolution_input: style_query_inputs.map(|inputs| inputs.color_input()),
         style_query_tree_counting: style_query_inputs.and_then(|inputs| inputs.tree_counting),
+        style_query_base_url,
         style_query_dependencies,
         token_cache: Some(token_cache),
         ..Default::default()
@@ -4585,6 +4638,7 @@ mod tests {
             media_environment: None,
             attribute_names_are_ascii_case_insensitive: false,
             style_query_inputs: None,
+            style_query_base_url: None,
         };
 
         let functions = CustomFunctionRegistry::empty();

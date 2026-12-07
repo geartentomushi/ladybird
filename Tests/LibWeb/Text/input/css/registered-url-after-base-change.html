@@ -1,0 +1,15 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<base href="first/">
+<div id="target"></div>
+<script>
+    test(() => {
+        const documentURL = location.href;
+        CSS.registerProperty({ name: "--image", syntax: "<url>", inherits: false, initialValue: "url(https://example.test/initial.svg)" });
+        target.style.setProperty("--image", "url(before.svg)");
+        println(getComputedStyle(target).getPropertyValue("--image") === `url("${new URL("first/before.svg", documentURL)}")`);
+        document.querySelector("base").href = "second/";
+        target.style.setProperty("--image", "url(after.svg)");
+        println(getComputedStyle(target).getPropertyValue("--image") === `url("${new URL("second/after.svg", documentURL)}")`);
+    });
+</script>

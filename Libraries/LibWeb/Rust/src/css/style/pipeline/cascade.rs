@@ -95,6 +95,7 @@ struct CustomCandidate {
     priority: CascadePriority,
     declaration: CustomDeclaration,
     written: RetainedStyleValueData,
+    source: WinnerSource,
 }
 
 /// Reusable scratch for cascading one element after another.
@@ -113,7 +114,7 @@ pub(super) struct Cascade {
     pub(super) winners: Vec<Winner>,
     /// The custom property declaration that won each name, highest priority first, with the
     /// value it was written with.
-    pub(super) custom_winners: Vec<(CustomDeclaration, RetainedStyleValueData)>,
+    pub(super) custom_winners: Vec<super::CascadedCustomProperty>,
     decided_names: Vec<StyleAtomID>,
     /// Each declaration of `revert` or `revert-layer` the ordered cascade met for a custom
     /// property it had not decided, with the name.
@@ -377,7 +378,11 @@ impl Cascade {
                         }
                         CascadeOperator::Declared => {
                             self.decided_names.push(declaration.name);
-                            self.custom_winners.push((*declaration, written.clone()));
+                            self.custom_winners.push((
+                                *declaration,
+                                written.clone(),
+                                custom_property_source_identity(state, source, declaration.name, written),
+                            ));
                         }
                         // A registered name's CSS-wide keywords take its registration's initial value, or
                         // the parent's value of one that does not inherit, which the store resolves
@@ -386,7 +391,7 @@ impl Cascade {
                             if state.custom_property_name_is_registered(declaration.name) =>
                         {
                             self.decided_names.push(declaration.name);
-                            self.custom_winners.push((*declaration, written.clone()));
+                            self.custom_winners.push((*declaration, written.clone(), None));
                         }
                         // https://drafts.csswg.org/css-variables-2/#defining-variables
                         // Custom properties are inherited, so these keep the inherited value.
@@ -399,6 +404,7 @@ impl Cascade {
                                 RetainedStyleValueData::from_owned(
                                     crate::css::style_value::StyleValueData::GuaranteedInvalid,
                                 ),
+                                None,
                             ));
                         }
                     }
@@ -502,12 +508,14 @@ impl Cascade {
                         candidate.priority = priority;
                         candidate.declaration = *declaration;
                         candidate.written = written.clone();
+                        candidate.source = source;
                     }
                     Some(_) => {}
                     None => self.custom_candidates.push(CustomCandidate {
                         priority,
                         declaration: *declaration,
                         written: written.clone(),
+                        source,
                     }),
                 }
             }
@@ -529,14 +537,18 @@ impl Cascade {
             }
             let declaration = candidate.declaration;
             match declaration.operator() {
-                CascadeOperator::Declared => self.custom_winners.push((declaration, candidate.written)),
+                CascadeOperator::Declared => {
+                    let source =
+                        custom_property_source_identity(state, candidate.source, declaration.name, &candidate.written);
+                    self.custom_winners.push((declaration, candidate.written, source));
+                }
                 // A registered name's CSS-wide keywords take its registration's initial value, or
                 // the parent's value of one that does not inherit, which the store resolves from
                 // the keyword written.
                 CascadeOperator::Inherit | CascadeOperator::Unset | CascadeOperator::Initial
                     if state.custom_property_name_is_registered(declaration.name) =>
                 {
-                    self.custom_winners.push((declaration, candidate.written));
+                    self.custom_winners.push((declaration, candidate.written, None));
                 }
                 // https://drafts.csswg.org/css-variables-2/#defining-variables
                 // Custom properties are inherited, so these keep the inherited value.
@@ -545,6 +557,7 @@ impl Cascade {
                 CascadeOperator::Initial => self.custom_winners.push((
                     declaration,
                     RetainedStyleValueData::from_owned(crate::css::style_value::StyleValueData::GuaranteedInvalid),
+                    None,
                 )),
                 CascadeOperator::Revert | CascadeOperator::RevertLayer => {
                     unreachable!("a reverting custom declaration rolls back above")
@@ -659,6 +672,7 @@ impl Cascade {
                         priority,
                         declaration: declared[at],
                         written: written[at].clone(),
+                        source,
                     });
                 }
             }
@@ -683,6 +697,28 @@ fn block_declarations<'a>(
         (WinnerSource::Element(kind), Some(own)) => own.declarations.declarations(kind).declared(),
         (WinnerSource::Element(kind), None) => state.element_declarations.declared_properties(node, kind),
     }
+}
+
+fn custom_property_source_identity(
+    state: &RetainedState,
+    source: WinnerSource,
+    name: StyleAtomID,
+    value: &crate::css::style_value::RetainedStyleValueData,
+) -> Option<u64> {
+    let WinnerSource::Rule(rule) = source else {
+        return None;
+    };
+    let registry = state.custom_property_registry();
+    if !registry.has_registrations()
+        || !(state
+            .declared_custom_property_name(name)
+            .is_some_and(|name| name.with_fly_string(|name| registry.has_syntax(name)))
+            || super::super::custom_property_cascade::value_reads_conditions(value.data())
+            || super::super::custom_property_cascade::value_calls_custom_functions(value.data()))
+    {
+        return None;
+    }
+    state.rule_source_identity(rule)
 }
 
 /// The custom property declarations of one of an element's cascade blocks, with the values they

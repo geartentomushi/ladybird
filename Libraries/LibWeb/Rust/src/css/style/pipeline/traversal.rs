@@ -683,12 +683,11 @@ impl<'a> Scratch<'a> {
         kept: &mut SmallVec<[crate::css::computed_values::RareSetRef; RARE_FACTS_KEPT]>,
         rare: RareStyleFacts,
         groups: crate::css::computed_values::StyleGroups,
-        custom_winners: &[(
-            super::rule_store::CustomDeclaration,
-            crate::css::style_value::RetainedStyleValueData,
-        )],
+        custom_winners: &[super::CascadedCustomProperty],
     ) -> crate::css::computed_values::StyleGroups {
-        let declarations_of = |winners: &[_]| (!winners.is_empty()).then(|| winners.into());
+        let declarations_of = |winners: &[super::CascadedCustomProperty]| {
+            (!winners.is_empty()).then(|| super::CustomDeclarations::new(winners))
+        };
         if let Some(index) = kept.iter().position(|held| held.facts().same_as(&rare)) {
             kept[..=index].rotate_right(1);
             // NB: The written values are what a sample resolves, so holding the same ones is what makes
@@ -696,10 +695,9 @@ impl<'a> Scratch<'a> {
             let custom_declarations = match kept[0].custom_declarations() {
                 Some(held)
                     if held.len() == custom_winners.len()
-                        && held
-                            .iter()
-                            .zip(custom_winners)
-                            .all(|(held, winner)| held.0 == winner.0 && held.1.pointer() == winner.1.pointer()) =>
+                        && held.iter().zip(custom_winners).all(|(held, winner)| {
+                            *held.0 == winner.0 && held.2 == winner.2 && held.1.pointer() == winner.1.pointer()
+                        }) =>
                 {
                     Some(held.clone())
                 }
@@ -1422,7 +1420,7 @@ impl<'a> Scratch<'a> {
             .cascade
             .custom_winners
             .iter()
-            .any(|(_, value)| value_reads_substitution_subject(value.data()));
+            .any(|(_, value, _)| value_reads_substitution_subject(value.data()));
         let Some(custom_properties) = state.custom_property_store(
             inherited.handed_down.as_ref(),
             inherited.held.as_ref(),
@@ -1701,7 +1699,7 @@ impl<'a> Scratch<'a> {
             || old.custom_declarations().is_some_and(|declarations| {
                 declarations
                     .iter()
-                    .any(|(declared, _)| state.custom_property_name_is_registered(declared.name))
+                    .any(|(declared, _, _)| state.custom_property_name_is_registered(declared.name))
             })
         {
             return false;
@@ -1714,7 +1712,7 @@ impl<'a> Scratch<'a> {
                 match state.custom_property_store(
                     handed_down.as_deref(),
                     held.as_deref(),
-                    declarations,
+                    &declarations.to_vec(),
                     &mut self.custom_property_stores,
                     &SubstitutionSubject::new(context, node, None),
                 ) {
@@ -1845,7 +1843,7 @@ impl<'a> Scratch<'a> {
             .cascade
             .custom_winners
             .iter()
-            .any(|(_, value)| value_reads_substitution_subject(value.data()));
+            .any(|(_, value, _)| value_reads_substitution_subject(value.data()));
         let Some(custom_properties) = state.custom_property_store(
             parent_store.as_deref(),
             parent_held.as_deref(),
@@ -2108,12 +2106,12 @@ impl<'a> Scratch<'a> {
     /// read its attributes.
     fn note_substitution_reads(
         computed: &mut super::compute::ComputedElement,
-        custom_winners: &[(CustomDeclaration, RetainedStyleValueData)],
+        custom_winners: &[super::CascadedCustomProperty],
     ) -> bool {
         use super::super::bridge::FfiNodeRecordReads;
         let reads = custom_winners
             .iter()
-            .fold(computed.substitution_reads, |reads, (_, value)| {
+            .fold(computed.substitution_reads, |reads, (_, value, _)| {
                 reads | super::super::custom_property_cascade::substitution_reads(value.data())
             });
         // https://drafts.csswg.org/css-values-5/#if-notation

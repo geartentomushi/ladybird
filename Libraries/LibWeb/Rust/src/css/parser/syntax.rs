@@ -315,7 +315,7 @@ fn parse_type(context: &ParseContext, syntax_type: SyntaxType, tokens: &mut Toke
     match syntax_type {
         SyntaxType::Color => parse_color_value(context, property_id::CUSTOM, tokens, false),
         SyntaxType::CustomIdent => parse_custom_ident_value(context, tokens.consume_a_token(), &[]),
-        SyntaxType::Image => parse_image_value(context, property_id::CUSTOM, tokens, false),
+        SyntaxType::Image => parse_image_value(context, property_id::CUSTOM, tokens, true),
         SyntaxType::String => parse_string_value(context, tokens.consume_a_token()),
         SyntaxType::TransformFunction => {
             parse_transform_function(context, property_id::CUSTOM, tokens.consume_a_token())

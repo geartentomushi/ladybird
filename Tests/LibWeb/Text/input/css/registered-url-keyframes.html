@@ -1,0 +1,12 @@
+<!DOCTYPE html>
+<link rel="stylesheet" href="resources/registered-url-keyframes.css">
+<script src="../include.js"></script>
+<div id="target"></div>
+<script>
+    test(() => {
+        const animation = target.getAnimations()[0];
+        animation.currentTime = 500;
+        const expected = new URL("resources/keyframe.svg", location.href);
+        println(getComputedStyle(target).getPropertyValue("--image") === `url("${expected}")`);
+    });
+</script>
