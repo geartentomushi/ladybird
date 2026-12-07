@@ -1202,6 +1202,7 @@ enum FloatShapeBounds {
 pub(crate) struct FloatInReach {
     side: FloatSide,
     margin_box_rect_from_box: CssPixelRect,
+    start_trim_shift: CssPixels,
     line_wrap_shape_from_box: Option<float_shape::Shape>,
     inline_intrusion_from_box: CssPixels,
 }
@@ -1232,6 +1233,7 @@ pub(crate) struct FloatingBox {
     bottom_margin_edge: CssPixels,
 
     margin_box_rect_in_root_coordinate_space: CssPixelRect,
+    start_trim_shift: CssPixels,
     line_wrap_shape_in_root_coordinate_space: Option<float_shape::Shape>,
     containing_block_rect_in_root_coordinate_space: CssPixelRect,
     percentage_basis_inline_size: Option<CssPixels>,
@@ -1241,9 +1243,15 @@ impl FloatingBox {
     fn shift_block_offset(&mut self, shift: CssPixels) {
         self.margin_box_rect_in_root_coordinate_space.y += shift;
         self.bottom_margin_edge += shift;
+        self.start_trim_shift += shift;
         if let Some(shape) = &mut self.line_wrap_shape_in_root_coordinate_space {
             *shape = shape.translated(CssPixels::default(), shift);
         }
+    }
+
+    // Clearance and auto sizing include the bottom edge before first-line trimming.
+    fn clearance_edge_in_root(&self) -> CssPixels {
+        self.margin_box_rect_in_root_coordinate_space.bottom() - self.start_trim_shift.min(CssPixels::default())
     }
 
     pub(super) fn shape_heap_size(&self, sizer: &mut crate::heap_size::HeapSizer) -> usize {
@@ -3674,12 +3682,13 @@ impl<'pass> BlockFormattingContext<'pass> {
             .translated(CssPixels::default(), pending_adjustment);
         let block_start = margin_box_rect.y;
         let block_end = margin_box_rect.bottom();
+        let clearance_edge = floating_box.clearance_edge_in_root() + pending_adjustment;
         if floating_box.side == FloatSide::Left {
             self.lowest_left_margin_edge
-                .set(self.lowest_left_margin_edge.get().max(Some(block_end)));
+                .set(self.lowest_left_margin_edge.get().max(Some(clearance_edge)));
         } else {
             self.lowest_right_margin_edge
-                .set(self.lowest_right_margin_edge.get().max(Some(block_end)));
+                .set(self.lowest_right_margin_edge.get().max(Some(clearance_edge)));
         }
         if block_end <= block_start {
             return;
@@ -3832,7 +3841,7 @@ impl<'pass> BlockFormattingContext<'pass> {
             .floats
             .borrow()
             .iter()
-            .map(|floating_box| floating_box.margin_box_rect_in_root_coordinate_space.bottom())
+            .map(FloatingBox::clearance_edge_in_root)
             .max();
         self.lowest_floating_descendant_bottom_margin_edge.set(lowest);
     }
@@ -4617,7 +4626,7 @@ impl<'pass> BlockFormattingContext<'pass> {
     fn lowest_margin_edges_of_floats_inside_and_outside(&self, block_container: Node) -> [[Option<CssPixels>; 2]; 2] {
         let mut edges = [[None; 2]; 2];
         for floating_box in self.floats.borrow().iter() {
-            let edge = floating_box.margin_box_rect_in_root_coordinate_space.bottom()
+            let edge = floating_box.clearance_edge_in_root()
                 + self.block_offset_adjustment_from_pending_ancestor_block_start_margins(floating_box.box_);
             let is_outside = !self.is_inclusive_ancestor_of(block_container, floating_box.box_);
             let lowest = &mut edges[usize::from(is_outside)][usize::from(floating_box.side != FloatSide::Left)];
@@ -7111,13 +7120,14 @@ impl<'pass> BlockFormattingContext<'pass> {
         self.floats.borrow()[..float_count]
             .iter()
             .filter_map(|floating_box| {
-                let margin_box_rect = floating_box.margin_box_rect_in_root_coordinate_space.translated(
-                    CssPixels::default(),
-                    self.block_offset_adjustment_from_pending_ancestor_block_start_margins(floating_box.box_),
-                );
-                if margin_box_rect.bottom() <= read_start_in_root {
+                let adjustment =
+                    self.block_offset_adjustment_from_pending_ancestor_block_start_margins(floating_box.box_);
+                if floating_box.clearance_edge_in_root() + adjustment <= read_start_in_root {
                     return None;
                 }
+                let margin_box_rect = floating_box
+                    .margin_box_rect_in_root_coordinate_space
+                    .translated(CssPixels::default(), adjustment);
                 let edge_of_box_from_root_edge = if floating_box.side == FloatSide::Left {
                     content_inline_start
                 } else {
@@ -7127,6 +7137,7 @@ impl<'pass> BlockFormattingContext<'pass> {
                     side: floating_box.side,
                     margin_box_rect_from_box: margin_box_rect
                         .translated(-content_inline_start, -border_box_block_start),
+                    start_trim_shift: floating_box.start_trim_shift,
                     line_wrap_shape_from_box: floating_box.line_wrap_shape_in_root_coordinate_space.as_ref().map(
                         |shape| {
                             shape.without_active_projection().translated(
@@ -10356,10 +10367,11 @@ impl<'pass> BlockFormattingContext<'pass> {
                 fragmentainer.outcome_mut().overflows = true;
             }
         }
+        let clearance_edge = floating_box.clearance_edge_in_root();
         self.lowest_floating_descendant_bottom_margin_edge.set(Some(
             self.lowest_floating_descendant_bottom_margin_edge
                 .get()
-                .map_or(bottom_margin_edge, |lowest| lowest.max(bottom_margin_edge)),
+                .map_or(clearance_edge, |lowest| lowest.max(clearance_edge)),
         ));
         let insets = self.compute_inset(run, node, block_container);
 
@@ -10680,6 +10692,7 @@ impl<'pass> BlockFormattingContext<'pass> {
                 + float_box.content_block_size()
                 + float_box.margin_box_bottom(false),
             margin_box_rect_in_root_coordinate_space: margin_box_rect,
+            start_trim_shift: CssPixels::default(),
             line_wrap_shape_in_root_coordinate_space: None,
             containing_block_rect_in_root_coordinate_space: containing_block_rect,
             percentage_basis_inline_size: input.containing_block_constraints.percentage_basis_inline_size,
