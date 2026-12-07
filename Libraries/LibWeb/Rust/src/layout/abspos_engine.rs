@@ -127,6 +127,11 @@ impl ContainingBlockGeometry {
     }
 }
 
+pub(super) fn establishes_column_containing_block(facts: NodeFacts<'_>) -> bool {
+    facts.is_relatively_positioned()
+        || node_facts::has_flag(facts.data(), NodeFlag::EstablishesFixedPositionContainingBlock)
+}
+
 pub(super) fn can_fragment_in_columns(pass: &LayoutPass<'_>, entry: &abspos_inputs::PendingAbsposChild) -> bool {
     if !entry.inline_containing_block().is_invalid() || entry.containing_block_info_override.is_some() {
         return false;
@@ -162,6 +167,7 @@ pub(super) struct ColumnAbsposEligibility {
     chains_with_descendants: HashSet<Node>,
     chains_with_anchors: HashSet<Node>,
     column_local_anchor_providers: HashSet<Node>,
+    containing_block_can_route_children: HashMap<Node, bool>,
     chains_in_nested_columns: HashSet<Node>,
 }
 
@@ -172,6 +178,12 @@ impl ColumnAbsposEligibility {
                 && !(self.chains_with_descendants.contains(chain) && self.chains_with_anchors.contains(chain))
                 && !self.column_local_anchor_providers.contains(chain)
         })
+    }
+
+    pub(super) fn has_unroutable_children(&self, containing_block: Node, supports_column_abspos: bool) -> bool {
+        self.containing_block_can_route_children
+            .get(&containing_block)
+            .is_some_and(|all_children_routable| !supports_column_abspos || !all_children_routable)
     }
 
     fn provides_column_local_anchor(&self, node: Node) -> bool {
@@ -377,6 +389,7 @@ pub(super) fn column_abspos_eligibility(pass: &LayoutPass<'_>) -> ColumnAbsposEl
     let mut chain_column_depths = HashMap::<Node, usize>::default();
     let mut nested_column_chains = Vec::new();
     let mut anchor_query_containing_blocks = HashMap::<Node, ColumnAnchorQueries>::default();
+    let mut containing_blocks = Vec::new();
     while let Some((node, mut ancestors)) = stack.pop() {
         if node != root {
             let sibling = pass.next_sibling(node);
@@ -391,6 +404,9 @@ pub(super) fn column_abspos_eligibility(pass: &LayoutPass<'_>) -> ColumnAbsposEl
             let values = values.unwrap();
             let fixed = values.position() == positioning::FIXED;
             let containing_block = if fixed { ancestors.fixed } else { ancestors.absolute };
+            if !containing_block.is_invalid() {
+                containing_blocks.push((node, containing_block));
+            }
             let chain = eligibility.chain_of.get(&containing_block).copied().unwrap_or(node);
             if chain == node {
                 chain_column_depths.insert(chain, ancestors.column_depth);
@@ -498,6 +514,14 @@ pub(super) fn column_abspos_eligibility(pass: &LayoutPass<'_>) -> ColumnAbsposEl
         } else {
             eligibility.chains_in_nested_columns.insert(inner);
         }
+    }
+    for (child, containing_block) in containing_blocks {
+        let routable =
+            eligibility.allows(child) && establishes_column_containing_block(NodeFacts::new(pass, containing_block));
+        *eligibility
+            .containing_block_can_route_children
+            .entry(containing_block)
+            .or_insert(true) &= routable;
     }
     eligibility
 }
@@ -647,6 +671,12 @@ fn resumes_inside(mut token: &fragmentation::BlockBreakToken, node: Node) -> boo
         token = match &token.resume {
             fragmentation::BlockResume::InsideChild(child)
             | fragmentation::BlockResume::AtLine { child: Some(child), .. } => child,
+            fragmentation::BlockResume::InColumnFlex { lines, .. } => {
+                return lines
+                    .iter()
+                    .flat_map(|line| &line.child_breaks)
+                    .any(|item| resumes_inside(&item.token, node));
+            }
             _ => return false,
         };
     }

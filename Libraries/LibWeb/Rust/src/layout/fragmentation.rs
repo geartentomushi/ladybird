@@ -185,6 +185,19 @@ pub(crate) struct RowFlexItemBreak {
     pub(crate) box_ended: bool,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct ColumnFlexLineBreak {
+    pub(crate) next_item: usize,
+    pub(super) child_breaks: Vec<ColumnFlexItemBreak>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct ColumnFlexItemBreak {
+    pub(super) item_index: usize,
+    pub(super) token: Rc<BlockBreakToken>,
+    pub(super) flow_root_overflow: Vec<FlowRootOverflow>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum BlockResume {
     BeforeChild {
@@ -197,10 +210,11 @@ pub(crate) enum BlockResume {
         remaining_block_size: CssPixels,
     },
     InColumnFlex {
-        next_items: Vec<usize>,
+        lines: Vec<ColumnFlexLineBreak>,
         unused_fragment_space: CssPixels,
         padding_top: CssPixels,
         border_top: CssPixels,
+        box_ended: bool,
     },
     InRowFlex {
         pending_items: Vec<RowFlexItemBreak>,

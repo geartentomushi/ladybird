@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<script src="include.js"></script>
+<style>
+    #outer { columns: 3; column-gap: 0; column-fill: auto; width: 300px; height: 100px; }
+    .containing-block { position: relative; }
+    .positioned { position: absolute; }
+    #wrapper { top: 0; left: 0; width: 100px; }
+    #inner { columns: 1; column-fill: auto; }
+    #flex { display: flex; flex-direction: column; }
+    #item { flex: none; height: 170px; }
+    #block { height: 170px; }
+    #child { top: 95px; left: 0; width: 50px; height: 65px; }
+</style>
+<div id="outer">
+    <div class="containing-block">
+        <div id="wrapper" class="positioned">
+            <div style="height: 30px"></div>
+            <div id="inner">
+                <div id="flex">
+                    <div id="item">
+                        <div id="block" class="containing-block">
+                            <div id="child" class="positioned"></div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+<script>
+    test(() => {
+        const { x: left, y: top } = document.getElementById("outer").getBoundingClientRect();
+        function printRects(label, box) {
+            const rects = [...box.getClientRects()].map(({ x, y, width, height }) =>
+                `${x - left},${y - top} ${width}x${height}`);
+            println(`${label}: ${rects.join(" | ")}`);
+        }
+        const child = document.getElementById("child");
+        printRects("block", document.getElementById("block"));
+        printRects("child", child);
+        child.style.top = "50px";
+        printRects("split child", child);
+    });
+</script>

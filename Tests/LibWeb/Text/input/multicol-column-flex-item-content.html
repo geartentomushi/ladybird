@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<script src="include.js"></script>
+<style>
+    .columns { columns: 2; column-gap: 0; column-fill: auto; width: 100px; height: 100px; }
+    .flex { display: flex; flex-direction: column; height: 200px; }
+    .flex > div { flex: none; }
+    .wrapped { flex-wrap: wrap; }
+    .wrapped > div { width: 25px; height: 100px; }
+    .overflow-columns { columns: 3; width: 150px; }
+</style>
+<div class="columns">
+    <div id="single" class="flex">
+        <div id="short" style="height: 10px">
+            <div style="height: 10px"></div>
+            <div id="split" style="height: 190px"></div>
+        </div>
+        <div id="following" style="height: 10px"></div>
+    </div>
+</div>
+<div class="columns">
+    <div id="wrapped" class="flex wrapped">
+        <div id="left">
+            <div style="height: 100px"></div>
+            <div id="left-overflow" style="height: 60px"></div>
+        </div>
+        <div id="left-following"></div>
+        <div id="right">
+            <div style="height: 100px"></div>
+            <div id="right-overflow" style="height: 40px"></div>
+        </div>
+        <div id="right-following"></div>
+    </div>
+</div>
+<div class="columns overflow-columns">
+    <div id="overflow-flex" class="flex" style="height: 150px">
+        <div id="overflow-item" style="height: 10px">
+            <div id="overflow-content" style="height: 220px"></div>
+        </div>
+    </div>
+    <div id="sibling" style="height: 10px"></div>
+</div>
+<script>
+    test(() => {
+        for (const box of document.querySelectorAll(".columns [id]")) {
+            const origin = box.closest(".columns").getBoundingClientRect();
+            const rects = [...box.getClientRects()].map(({ x, y, width, height }) =>
+                `${x - origin.x},${y - origin.y} ${width}x${height}`);
+            println(`${box.id}: ${rects.join(" | ")}`);
+        }
+    });
+</script>

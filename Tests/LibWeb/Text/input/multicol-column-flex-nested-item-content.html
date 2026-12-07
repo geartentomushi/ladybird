@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<script src="include.js"></script>
+<style>
+    #columns { columns: 3; column-gap: 0; column-fill: auto; width: 150px; height: 100px; }
+    .flex { display: flex; flex-direction: column; }
+    .flex > div { flex: none; }
+</style>
+<div id="columns">
+    <div id="outer" class="flex" style="height: 180px">
+        <div id="outer-item" style="height: 180px">
+            <div id="inner" class="flex" style="height: 120px">
+                <div id="inner-item" style="height: 10px">
+                    <div id="overflow" style="height: 220px"></div>
+                </div>
+            </div>
+            <div id="inner-sibling" style="height: 10px"></div>
+        </div>
+    </div>
+    <div id="sibling" style="height: 10px"></div>
+</div>
+<script>
+    test(() => {
+        const { x: left, y: top } = document.getElementById("columns").getBoundingClientRect();
+        for (const box of document.querySelectorAll("#columns [id]")) {
+            const rects = [...box.getClientRects()].map(({ x, y, width, height }) =>
+                `${x - left},${y - top} ${width}x${height}`);
+            println(`${box.id}: ${rects.join(" | ")}`);
+        }
+    });
+</script>

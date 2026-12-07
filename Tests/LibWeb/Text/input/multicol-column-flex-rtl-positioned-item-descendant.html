@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<script src="include.js"></script>
+<style>
+    #columns { columns: 2; column-gap: 0; column-fill: auto; width: 100px; height: 100px; }
+    #flex { display: flex; flex-direction: column; height: 200px; }
+    #item { position: relative; flex: none; height: 200px; }
+    #positioned { position: absolute; top: 25%; height: 25%; width: 10px; }
+</style>
+<div id="columns" dir="rtl">
+    <div id="flex" dir="ltr"><div id="item">
+        <div style="height: 125px"><div id="positioned"></div></div>
+    </div></div>
+</div>
+<script>
+    test(() => {
+        const { x, y } = document.getElementById("columns").getBoundingClientRect();
+        for (const box of document.querySelectorAll("#columns [id]")) {
+            const rects = Array.from(box.getClientRects(), rect =>
+                `${rect.x - x},${rect.y - y} ${rect.width}x${rect.height}`);
+            println(`${box.id}: ${rects.join(" | ")}`);
+        }
+    });
+</script>

@@ -267,7 +267,7 @@ pub(super) enum FragmentedChild {
     Flex,
     Multicol,
     FlowRoot { may_detach_overflow: bool },
-    FlowRootOverflow,
+    DetachedOverflow,
     Spanner { clones_decoration: bool },
 }
 
@@ -463,7 +463,7 @@ pub(super) fn layout_fragmented_child(
             .as_ref()
             .map_or(CssPixels::default(), |token| token.consumed_block_size);
         let cells = &mut layout.cells;
-        if consumed > CssPixels::default() && !matches!(kind, FragmentedChild::FlowRootOverflow) {
+        if consumed > CssPixels::default() && !matches!(kind, FragmentedChild::DetachedOverflow) {
             let remaining_block_size = if cells.has_definite_block_size() {
                 cells.content_block_size - consumed
             } else {
@@ -498,7 +498,7 @@ pub(super) fn layout_fragmented_child(
             cells.padding_top = CssPixels::default();
             cells.border_top = CssPixels::default();
         }
-        if matches!(kind, FragmentedChild::FlowRootOverflow) {
+        if matches!(kind, FragmentedChild::DetachedOverflow) {
             cells.set_content_block_size(CssPixels::default());
             cells.margin_top = CssPixels::default();
             cells.padding_bottom = CssPixels::default();
