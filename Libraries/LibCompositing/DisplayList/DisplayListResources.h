@@ -34,6 +34,7 @@ struct COMPOSITING_API DisplayListFontDescription {
     float point_size { 0 };
     Gfx::FontVariationSettings variation_settings;
     Gfx::FontSynthesis synthesis;
+    Gfx::FontMetricOverrides metric_overrides;
     bool is_invisible { false };
     Gfx::FontPalette palette;
 };

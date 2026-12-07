@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html class="reftest-wait">
+<link rel="match" href="../../expected/css/font-metric-overrides-replay-ref.html">
+<style>
+    @font-face {
+        font-family: Short;
+        src: url("../../data/fonts/Ahem.ttf");
+        ascent-override: 25%;
+        descent-override: 0%;
+    }
+    div {
+        width: 32px;
+        height: 32px;
+        overflow: hidden;
+        font: 32px/1 Short;
+    }
+</style>
+<div>a</div>
+<script>
+    (async () => {
+        try {
+            const faces = await document.fonts.load("32px Short", "a");
+            if (faces.length !== 1)
+                throw new Error("Missing Short face");
+        } catch {
+            document.body.textContent = "Short failed to load";
+        } finally {
+            document.documentElement.classList.remove("reftest-wait");
+        }
+    })();
+</script>

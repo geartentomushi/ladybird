@@ -988,6 +988,11 @@ Status tags:
 - **Why it existed**: The descriptors were serialized for CSSOM but not carried into the fonts used by style and layout.
 - **Fix**: Resolve each specified override against that face's adjusted font size, and keep the resulting metrics distinct even when faces share the same underlying font.
 
+### [PR #265](https://github.com/geartentomushi/ladybird/pull/265) — Preserve font metric overrides during compositor replay *(Active)*
+- **Issue**: Text using `@font-face` metric overrides could be displaced or clipped when painted.
+- **Why it existed**: The compositor recreated the font without its overrides, then added a different ascent from the one that shaping subtracted.
+- **Fix**: Carry the resolved ascent, descent, and line-gap overrides through display-list IPC and restore them when recreating the font.
+
 ### Report `none` for default generated content *(Active; PR pending)*
 - **Issue**: Computed-style reads returned `normal` for `::before` and `::after` when no content was generated, including when a container query stopped matching.
 - **Why it existed**: The CSSOM path for pseudo-elements without boxes returned the stored keyword without applying the pseudo-element-specific computed value.
