@@ -14,8 +14,9 @@
 
 use super::builder::{HEADER_SIZE, inline_clips_of, read_command};
 use super::commands::{
-    ClipNodeIndex, ContextRef, DisplayListCommandRun, DrawCompositedContext, EffectNodeIndex, PaintCaret,
-    PaintScrollBar, SpatialNodeIndex,
+    ClipNodeIndex, ContextRef, DeclarePatternTile, DisplayListCommandRun, DisplayListCommandType,
+    DisplayListPaintStyle, DrawCompositedContext, EffectNodeIndex, FillPath, PaintCaret, PaintScrollBar,
+    SpatialNodeIndex, StrokePath,
 };
 use super::effect_clip_plan::EffectClipPlan;
 use super::effect_geometry::{
@@ -23,7 +24,7 @@ use super::effect_geometry::{
     filter_read_reach_in_device_pixels, nearest_effects_at_or_above_where, spreading_filter_of,
 };
 use super::layers::{BandIndex, BarrierCutsOfCell, CutsOfCell, LayerContent, LayerIndex, LayerStack};
-use super::nested_records::for_each_command_including_nested;
+use super::nested_records::{for_each_command_including_nested, referenced_pattern_tile};
 use super::placement::{
     ANTIALIASING_MARGIN_IN_DEVICE_PIXELS, FiltersAndClipsOfList, RasterSpaceGeometry, RunGroups,
     enclosing_int_rect_within_extent_limit, is_finite_rect,
@@ -202,7 +203,7 @@ pub struct TileKeyingOfList<'a> {
     replays_every_record_into_every_tile: bool,
     tree_sorts_planes_by_depth: bool,
     frame_state_hash: ContentHash,
-    pattern_state: ContentHash,
+    pattern_states: HashMap<u64, ContentHash>,
     innermost_composited_effect_by_effect_index: Vec<EffectNodeIndex>,
     /// Per effect, the nearest effect at or around it that the compositor composites or that is not a plain group,
     /// once the coverage of a tile asks.
@@ -230,10 +231,15 @@ impl<'a> TileKeyingOfList<'a> {
         }
         let innermost_composited_effect_by_effect_index =
             nearest_effects_at_or_above_where(tree, |effect, _| is_composited_by_effect_index[effect.0 as usize]);
-        let pattern_state = frame_state_hash_of_pattern_tiles(display_list, tree, &frame_state);
+        let pattern_states = frame_state_hashes_of_pattern_tiles(display_list, tree, &frame_state);
         let mut frame_state_hash = ContentHasher::new();
         frame_state_hash.write_content_hash(frame_state_hash_of(display_list, stack, &frame_state));
-        frame_state_hash.write_content_hash(pattern_state);
+        let mut ordered_pattern_states: Vec<_> = pattern_states.iter().collect();
+        ordered_pattern_states.sort_unstable_by_key(|&(id, _)| id);
+        for (&id, &hash) in ordered_pattern_states {
+            frame_state_hash.write_u64(id);
+            frame_state_hash.write_content_hash(hash);
+        }
         Self {
             display_list,
             effect_clips: display_list.effect_clip_plan(tree),
@@ -245,7 +251,7 @@ impl<'a> TileKeyingOfList<'a> {
             replays_every_record_into_every_tile: stack.one_layer_list_cannot_tell_which_records_show_in_tile(),
             tree_sorts_planes_by_depth: layering_obstacles.sorts_planes_by_depth,
             frame_state_hash: frame_state_hash.finish(),
-            pattern_state,
+            pattern_states,
             innermost_composited_effect_by_effect_index,
             nearest_composited_or_not_plain_effect_by_effect_index: OnceCell::new(),
             nearest_composited_or_alpha_lowering_effect_by_effect_index: OnceCell::new(),
@@ -367,18 +373,59 @@ fn write_scrollbar_shown_by_frame(hasher: &mut ContentHasher, scrollbar: &Scroll
     hasher.write_f32(scrollbar.opacity);
 }
 
-fn frame_state_hash_of_pattern_tiles(
+fn hash_bytes_without_pattern_ids(bytes: &[u8]) -> ContentHash {
+    use std::mem::offset_of;
+
+    let mut offsets = Vec::new();
+    for_each_command_including_nested(bytes, &mut |kind, payload_offset, payload| {
+        let id_offset = match kind {
+            DisplayListCommandType::DeclarePatternTile => offset_of!(DeclarePatternTile, tile_id),
+            DisplayListCommandType::FillPath if referenced_pattern_tile(kind, payload).is_some() => {
+                offset_of!(FillPath, paint_style) + offset_of!(DisplayListPaintStyle, pattern_tile_id)
+            }
+            DisplayListCommandType::StrokePath if referenced_pattern_tile(kind, payload).is_some() => {
+                offset_of!(StrokePath, paint_style) + offset_of!(DisplayListPaintStyle, pattern_tile_id)
+            }
+            _ => return,
+        };
+        offsets.push(payload_offset + id_offset);
+    });
+    offsets.sort_unstable();
+    let mut hasher = ContentHasher::new();
+    let mut start = 0;
+    for end in offsets {
+        if end < start {
+            continue;
+        }
+        hasher.write_bytes(&bytes[start..end]);
+        start = end + size_of::<u64>();
+    }
+    hasher.write_bytes(&bytes[start..]);
+    hasher.finish()
+}
+
+fn frame_state_hashes_of_pattern_tiles(
     list: &DisplayListStorage,
     tree: &VisualContextTree,
     frame_state: &FrameStateReadByReplay<'_>,
-) -> ContentHash {
-    let mut hasher = ContentHasher::new();
-    let mut ids: Vec<_> = list.pattern_tile_ids().collect();
-    ids.sort_unstable();
-    for id in ids {
+) -> HashMap<u64, ContentHash> {
+    let mut states = HashMap::new();
+    let mut dependencies = HashMap::new();
+    let mut users = HashMap::<_, Vec<_>>::new();
+    let mut ready = Vec::new();
+    for id in list.pattern_tile_ids() {
         let records = list.records_of_pattern_tile(id).expect("a tile id names a declaration");
-        hasher.write_u64(id);
+        let mut hasher = ContentHasher::new();
+        hasher.write_content_hash(hash_bytes_without_pattern_ids(records));
+        let mut references = Vec::new();
         for_each_command_including_nested(records, &mut |kind, _, payload| {
+            if let Some(referenced) = referenced_pattern_tile(kind, payload) {
+                let found = list.records_of_pattern_tile(referenced).is_some();
+                references.push(found.then_some(referenced));
+                if found {
+                    users.entry(referenced).or_default().push(id);
+                }
+            }
             if let Some(content) = live_content_of(kind, payload) {
                 write_live_content_shown_by_frame(&mut hasher, frame_state, content, payload);
             }
@@ -389,8 +436,32 @@ fn frame_state_hash_of_pattern_tiles(
                 hasher.write_bool(sampled.is_some());
             }
         });
+        let remaining = references.iter().flatten().count();
+        if remaining == 0 {
+            ready.push(id);
+        }
+        dependencies.insert(id, (remaining, references, hasher.finish()));
     }
-    hasher.finish()
+    while let Some(id) = ready.pop() {
+        let (_, references, own_hash) = &dependencies[&id];
+        let mut hasher = ContentHasher::new();
+        hasher.write_content_hash(*own_hash);
+        for referenced in references {
+            hasher.write_bool(referenced.is_some());
+            if let Some(referenced) = referenced {
+                hasher.write_content_hash(states[referenced]);
+            }
+        }
+        states.insert(id, hasher.finish());
+        for user in users.get(&id).into_iter().flatten() {
+            let remaining = &mut dependencies.get_mut(user).expect("a pattern user is indexed").0;
+            *remaining -= 1;
+            if *remaining == 0 {
+                ready.push(*user);
+            }
+        }
+    }
+    states
 }
 
 // The hash of what the frame shows of the live content that the records of bands draw, which the tiles of a band that
@@ -1583,7 +1654,17 @@ impl<'a> TileKeyingOfRasterSpace<'a> {
             }
         }
         if record.frame_state_read_flags & FRAME_STATE_PATTERN_TILE != 0 {
-            hasher.write_content_hash(list.pattern_state);
+            for_each_command_including_nested(record_bytes, &mut |kind, _, payload| {
+                if let Some(id) = referenced_pattern_tile(kind, payload) {
+                    // Invalid references and cycles must not be mistaken for a valid tile.
+                    hasher.write_bool(list.pattern_states.contains_key(&id));
+                    if let Some(&hash) = list.pattern_states.get(&id) {
+                        hasher.write_content_hash(hash);
+                    } else {
+                        hasher.write_u64(id);
+                    }
+                }
+            });
         }
         if record.frame_state_read_flags & (FRAME_STATE_LIVE_CONTENT | FRAME_STATE_SAMPLED_BACKGROUND_COLOR) == 0 {
             return;
@@ -2286,6 +2367,68 @@ mod tests {
 
     const RED: Color = Color::from_rgb(255, 0, 0);
     const BLUE: Color = Color::from_rgb(0, 0, 255);
+
+    #[test]
+    fn pattern_tile_keys_read_referenced_content_not_ids_or_unrelated_tiles() {
+        use crate::display_list::commands::{DisplayListDataSpan, DisplayListPaintStyleType, PathPaintKind};
+        use libgfx_rust::{ShouldAntiAlias, WindingRule};
+
+        let (tree, root) = tree_with_root_isolation_effect(1.0);
+        let bounds = IntRect::new(0, 0, 10, 10);
+        let hash_of_draw = |id, used_color, unrelated_color| {
+            let declare = |builder: &mut DisplayListBuilder, id, records: &[u8]| {
+                builder.append(
+                    &DeclarePatternTile {
+                        tile_id: id,
+                        records: DisplayListDataSpan {
+                            offset: size_of::<DeclarePatternTile>() as u32,
+                            size: records.len() as u32,
+                        },
+                    },
+                    records,
+                    ContextRef::default(),
+                );
+            };
+            let patterned_path = |id| FillPath {
+                path_bounding_rect: bounds.to_float(),
+                path_data: DisplayListDataSpan::default(),
+                opacity: 1.0,
+                paint_kind: PathPaintKind::PaintStyle,
+                color: Color::TRANSPARENT,
+                paint_style: DisplayListPaintStyle {
+                    paint_style_type: DisplayListPaintStyleType::Pattern,
+                    pattern_tile_id: id,
+                    pattern_tile_rect: bounds.to_float(),
+                    ..Default::default()
+                },
+                winding_rule: WindingRule::Nonzero,
+                should_anti_alias: ShouldAntiAlias::Yes,
+                compositing_and_blending_operator: CompositingAndBlendingOperator::Normal,
+            };
+            let mut builder = DisplayListBuilder::new();
+            builder.append(&patterned_path(id), &[], root);
+            let draw_end = ListPosition::new(ChunkIndexInList(0), builder.byte_size() as u32);
+            let mut tile = DisplayListBuilder::new();
+            tile.append(&patterned_path(id + 1), &[], ContextRef::default());
+            declare(&mut builder, id, tile.bytes());
+            for (id, color) in [(id + 1, used_color), (id + 2, unrelated_color)] {
+                let mut tile = DisplayListBuilder::new();
+                tile.append(&fill(bounds, color), &[], ContextRef::default());
+                declare(&mut builder, id, tile.bytes());
+            }
+            let list = DisplayListStorage::of_builder(&builder);
+            let stack = stack_of(&list, &tree);
+            let list_keying = TileKeyingOfList::new(&list, &tree, &stack, NO_FRAME_STATE);
+            let geometry = geometry_of_space(&tree, &stack, RasterSpaceIndex::VIEWPORT);
+            TileKeyingOfRasterSpace::new(&list_keying, &geometry).content_hash_of_records_within(ListSpan {
+                begin: ListPosition::new(ChunkIndexInList(0), 0),
+                end: draw_end,
+            })
+        };
+        let hash = hash_of_draw(1, GREEN, BLUE);
+        assert_eq!(hash, hash_of_draw(100, GREEN, RED));
+        assert_ne!(hash, hash_of_draw(100, BLUE, RED));
+    }
 
     // The recorder declares a mask's content in the run of the masked box's own background. The compositor composites
     // a mask around a layer of its own, so no tile inside the mask replays the declaration or the records painted with
