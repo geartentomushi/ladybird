@@ -44,6 +44,11 @@ Status tags:
 - **Issue**: Seeking can lose alpha data when Media Source reconstructs a coded frame to adjust codec configuration.
 - **Fix**: Preserve alpha data in the reconstructed frame. Upstream `ff0bad317ff`, `d3b1c993a23`, and `861d7d40908` replace the fork's general VP9 alpha demuxing, decoding, and compositing.
 
+### [PR #7](https://github.com/geartentomushi/ladybird/pull/7) — Finish loading MP4s with empty track handler names *(Active)*
+- **Issue**: The empty MP4 track-handler regression fixture no longer finishes loading after the upstream sync, even though upstream `442282c466e` fixes the original demuxer crash.
+- **Why it existed**: Upstream `b10626380f8` made the playback manager go directly from Starting to Ended when it encounters end of stream, leaving this on-demand media waiting for data to complete its load event.
+- **Fix**: Limit the immediate Starting-to-Ended transition to live playback, preserving on-demand startup behavior without duplicating the upstream demuxer fix.
+
 ---
 
 ## Service Workers

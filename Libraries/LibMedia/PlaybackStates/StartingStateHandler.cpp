@@ -26,8 +26,8 @@ void StartingStateHandler::start()
 void StartingStateHandler::on_pipeline_status_changed(PipelineStatus status)
 {
     m_data_available = resolves_seek(status);
-    // Like buffering, playback that has reached its end before starting ends without playing.
-    m_reached_end = status == PipelineStatus::EndOfStream;
+    // Live playback that ended before starting must not start its clock.
+    m_reached_end = manager().mode() == PlaybackMode::Live && status == PipelineStatus::EndOfStream;
 
     if (m_started && m_reached_end) {
         manager().replace_state_handler<EndedStateHandler>(is_playing());
