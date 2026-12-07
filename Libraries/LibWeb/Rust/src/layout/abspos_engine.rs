@@ -641,10 +641,11 @@ fn resumes_inside(mut token: &fragmentation::BlockBreakToken, node: Node) -> boo
         if token.node == node {
             return true;
         }
-        let fragmentation::BlockResume::InsideChild(child) = &token.resume else {
-            return false;
+        token = match &token.resume {
+            fragmentation::BlockResume::InsideChild(child)
+            | fragmentation::BlockResume::AtLine { child: Some(child), .. } => child,
+            _ => return false,
         };
-        token = child;
     }
 }
 
