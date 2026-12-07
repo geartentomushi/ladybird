@@ -3272,6 +3272,18 @@ impl InlineLevelIterator {
         self.items().iter().find(|item| !sits_between_line_content(item))
     }
 
+    pub(super) fn trailing_items_without_formatted_line_content(&self) -> usize {
+        self.items()
+            .iter()
+            .rev()
+            .take_while(|item| match item.type_ {
+                ItemType::AbsolutelyPositionedElement | ItemType::FloatingElement => true,
+                ItemType::Text if item.is_collapsible_whitespace => !item.carries_inline_box_edges(),
+                _ => false,
+            })
+            .count()
+    }
+
     pub(crate) fn next_line_content_node(&self) -> Option<Node> {
         self.next_line_content_item().map(|item| item.node)
     }

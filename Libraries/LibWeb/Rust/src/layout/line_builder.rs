@@ -141,6 +141,8 @@ pub(crate) struct LineBuilder<'builder, 'context> {
     /// The outside markers that the first line box this builder lays out contributes to.
     outside_marker_line: Option<block_formatting_context::OutsideMarkerLine>,
     unbreakable_run_inline_size_interrupted_by_float: CssPixels,
+    first_float_to_trim_at_start: Option<usize>,
+    float_after_last_formatted_line: bool,
     /// The advance of the preserved white space that a line is breaking at, which hangs at the end of that line.
     hanging_whitespace_inline_size: CssPixels,
     /// The end edges of the inline boxes that end with the white space a line is breaking at, which stay on that line.
@@ -200,6 +202,9 @@ impl<'builder, 'context> LineBuilder<'builder, 'context> {
     }
 
     pub(crate) fn set_float_fit_heights(&mut self, heights: Vec<CssPixels>, trial: bool) {
+        if trial {
+            self.first_float_to_trim_at_start = None;
+        }
         self.float_fit_heights = Some(heights);
         self.float_fit_line_index = 0;
         self.float_fit_trial = trial;
@@ -266,6 +271,8 @@ impl<'builder, 'context> LineBuilder<'builder, 'context> {
             nodes_with_edges_of_collapsed_whitespace: Vec::new(),
             outside_marker_line: context.parent.pending_outside_marker_line(),
             unbreakable_run_inline_size_interrupted_by_float: CssPixels::default(),
+            first_float_to_trim_at_start: None,
+            float_after_last_formatted_line: false,
             hanging_whitespace_inline_size: CssPixels::default(),
             end_edges_of_whitespace_at_break: CssPixels::default(),
             lines_known_to_hold_no_content: Some(0),
@@ -1230,6 +1237,9 @@ impl<'builder, 'context> LineBuilder<'builder, 'context> {
     ) -> CssPixels {
         let mut candidate = self.current_block_offset;
         let line_index = self.ensure_last_line_index();
+        if self.float_after_last_formatted_line && self.line(line_index).is_empty() {
+            candidate -= self.context().trailing_float_end_trim();
+        }
         let mut line = self.line_mut(line_index);
         let current_line_inline_size = line.physical_horizontal_extent() - line.trailing_whitespace_inline_size();
         let line_is_empty_or_whitespace = line.is_empty_or_ends_in_whitespace();
@@ -1267,6 +1277,28 @@ impl<'builder, 'context> LineBuilder<'builder, 'context> {
                 .max(alignment.latest - alignment.earliest);
         }
         candidate.max(clearance)
+    }
+
+    pub(super) fn note_inline_float(&mut self, after_last_formatted_line: bool) -> bool {
+        self.float_after_last_formatted_line = after_last_formatted_line;
+        if !self.context().text_box_trim_sides().start
+            || self.is_continuation
+            || self.lines_known_to_hold_no_content.is_none()
+        {
+            return false;
+        }
+        let count = self.context().parent.floating_box_count();
+        self.first_float_to_trim_at_start.get_or_insert(count);
+        true
+    }
+
+    fn finish_trimming_start_floats(&mut self, trim: CssPixels) {
+        if let Some(first) = self.first_float_to_trim_at_start.take() {
+            self.context().parent.shift_recent_inline_floats(first, -trim);
+        }
+        if !self.only_finds_line_breaks {
+            self.context().place_trimmed_start_floats(-trim);
+        }
     }
 
     fn should_break(&mut self, next_item_inline_size: CssPixels) -> bool {
@@ -2258,6 +2290,9 @@ impl<'builder, 'context> LineBuilder<'builder, 'context> {
             line.baseline =
                 first_unshifted_text_baseline.unwrap_or(line_box_baseline + block_offset) + normal_subtree_shift;
         }
+        if self.line(line_index).counts_toward_widows_and_orphans() {
+            self.finish_trimming_start_floats(text_box_trim_start);
+        }
         if register_after_start_trim {
             let block_end = self.line(line_index).block_end;
             self.context()
@@ -2282,7 +2317,6 @@ impl<'builder, 'context> LineBuilder<'builder, 'context> {
             return (CssPixels::default(), None);
         }
         // "trim the block-start side of the first formatted line to the specified metric of its root inline box"
-        // FIXME: Floats among the trimmed lines should move with them, too.
         let (over, under) = text_box_edge_metrics(self.containing_style());
         let baseline = self.current_block_offset + line_box_baseline;
         let over_trim = baseline - over - earliest;
