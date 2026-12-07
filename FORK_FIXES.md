@@ -432,6 +432,11 @@ Status tags:
 - **Why it existed**: Ladybird rounded the font's x-height to a layout pixel increment before multiplying it by the CSS length, which magnified small rounding errors.
 - **Fix**: Keep the font's x-height unrounded when resolving `ex` and `rex` lengths.
 
+### Trim text at the outer edges of block-in-inline content *(Active; PR pending)*
+- **Issue**: A block nested inside a split inline could keep its leading even when it held its ancestor's first or last formatted line.
+- **Why it existed**: The edge search stopped at the inline ancestor rather than looking for line content or block siblings before or after the split.
+- **Fix**: Follow eligible block-in-inline content through the split inline when it is at the trimmed edge, respecting intervening content and decorations per [CSS Inline 3 §6.2](https://drafts.csswg.org/css-inline-3/#text-box-trim) and the [CSS 2 block-in-inline split rules](https://drafts.csswg.org/css2/#anonymous-block-level). The line metrics come from [upstream Ladybird PR #16986](https://github.com/LadybirdBrowser/ladybird/pull/16986).
+
 ### Preserve the start inset of sliced children in continued columns *(Active; PR pending)*
 - **Issue**: A continued child block could lose its start inset even though its own start trim was limited to its first fragment.
 - **Why it existed**: The resumed-column trim ignored start trimming requested by an intervening sliced block. The line metrics come from [upstream Ladybird PR #16986](https://github.com/LadybirdBrowser/ladybird/pull/16986).

@@ -1997,7 +1997,14 @@ pub(crate) struct TextBoxTrimSides {
     pub(crate) end: bool,
 }
 
-pub(super) type TextBoxTrimMemo = crate::fast_hash::FastMap<(Node, bool), bool>;
+#[derive(Clone, Copy)]
+pub(super) enum TextBoxTrimQuery {
+    Start,
+    End,
+    HoldsLine,
+}
+
+pub(super) type TextBoxTrimMemo = crate::fast_hash::FastMap<Node, [Option<bool>; 3]>;
 
 impl TextBoxTrimSides {
     fn of_style(style: StyleValues<'_>) -> Self {
@@ -2034,7 +2041,7 @@ fn text_box_trim_reaches_lines_of(
     pass: &LayoutPass<'_>,
     block_container: Node,
     at_start: bool,
-    memo: Option<&mut TextBoxTrimMemo>,
+    mut memo: Option<&mut TextBoxTrimMemo>,
 ) -> bool {
     use crate::css::css_enums::text_box_trim;
 
@@ -2043,44 +2050,61 @@ fn text_box_trim_reaches_lines_of(
     } else {
         text_box_trim::TRIM_END
     };
+    let query = if at_start {
+        TextBoxTrimQuery::Start
+    } else {
+        TextBoxTrimQuery::End
+    } as usize;
     let mut node = block_container;
     let mut visited = smallvec::SmallVec::<[Node; 8]>::new();
     let reaches = 'ancestors: loop {
         if let Some(memo) = memo.as_deref() {
-            if let Some(&reaches) = memo.get(&(node, at_start)) {
+            if let Some(reaches) = memo.get(&node).and_then(|entry| entry[query]) {
                 break reaches;
             }
             visited.push(node);
         }
-        let style = StyleValues::for_node(pass, node);
-        let trim = style.text_box_trim();
-        if trim == text_box_trim::TRIM_BOTH || trim == trims_side {
-            break true;
-        }
-        // "If there is no such line, or if there is intervening non-zero padding or borders, there is no effect."
-        // NB: A percentage counts as non-zero padding.
-        let (border, padding) = if at_start {
-            (style.border_top_width(), style.padding_top())
-        } else {
-            (style.border_bottom_width(), style.padding_bottom())
-        };
-        if border != CssPixels::default()
-            || padding.contains_percentage()
-            || padding.to_px(CssPixels::default()) != CssPixels::default()
-        {
-            break false;
-        }
-        // NB: An inline-level block container's lines are inside its parent's line, not its parent's first or last.
         let facts = NodeFacts::new(pass, node);
-        if !facts.is_in_flow() || !facts.display().is_block_outside() {
-            break false;
+        let is_inline = facts.is_fragmented_inline();
+        let style = StyleValues::for_node(pass, node);
+        if is_inline {
+            if !facts.is_in_flow() || inline_edge_holds_line(&facts, style, at_start) {
+                break false;
+            }
+        } else {
+            let trim = style.text_box_trim();
+            if trim == text_box_trim::TRIM_BOTH || trim == trims_side {
+                break true;
+            }
+            // "If there is no such line, or if there is intervening non-zero padding or borders, there is no effect."
+            // NB: A percentage counts as non-zero padding.
+            let (border, padding) = if at_start {
+                (style.border_top_width(), style.padding_top())
+            } else {
+                (style.border_bottom_width(), style.padding_bottom())
+            };
+            if border != CssPixels::default()
+                || padding.contains_percentage()
+                || padding.to_px(CssPixels::default()) != CssPixels::default()
+            {
+                break false;
+            }
+            // NB: An inline-level block container's lines are inside its parent's line, not its parent's first or last.
+            if !facts.is_in_flow() || !facts.display().is_block_outside() {
+                break false;
+            }
         }
         let parent = pass.parent(node);
         if parent.is_invalid() {
             break false;
         }
+        let parent_facts = NodeFacts::new(pass, parent);
+        let parent_is_inline = parent_facts.is_fragmented_inline();
+        if parent_is_inline && !is_inline && !facts.is_inline_flow_interrupting_block() {
+            break false;
+        }
         // NB: Like ::first-line, text-box-trim does not propagate through flex, grid, or table formatting contexts.
-        let parent_display = NodeFacts::new(pass, parent).display();
+        let parent_display = parent_facts.display();
         if !parent_display.is_flow_inside() && !parent_display.is_flow_root_inside() {
             break false;
         }
@@ -2093,8 +2117,13 @@ fn text_box_trim_reaches_lines_of(
         };
         let mut sibling = toward_edge(node);
         while !sibling.is_invalid() {
-            let facts = NodeFacts::new(pass, sibling);
-            if !facts.is_text_node() && !facts.is_list_item_marker_box() && facts.is_in_flow() {
+            let blocks_trim = if is_inline || parent_is_inline {
+                inline_flow_sibling_holds_line(pass, sibling, memo.as_deref_mut())
+            } else {
+                let facts = NodeFacts::new(pass, sibling);
+                !facts.is_text_node() && !facts.is_list_item_marker_box() && facts.is_in_flow()
+            };
+            if blocks_trim {
                 break 'ancestors false;
             }
             sibling = toward_edge(sibling);
@@ -2102,9 +2131,82 @@ fn text_box_trim_reaches_lines_of(
         node = parent;
     };
     if let Some(memo) = memo {
-        memo.extend(visited.into_iter().map(|node| ((node, at_start), reaches)));
+        for node in visited {
+            memo.entry(node).or_default()[query] = Some(reaches);
+        }
     }
     reaches
+}
+
+fn inline_edge_holds_line(facts: &NodeFacts<'_>, style: StyleValues<'_>, at_start: bool) -> bool {
+    let (margin, border, padding) = if at_start != facts.inline_axis_is_reverse() {
+        (style.margin_left(), style.border_left_width(), style.padding_left())
+    } else {
+        (style.margin_right(), style.border_right_width(), style.padding_right())
+    };
+    let zero = CssPixels::default();
+    let depends_on_basis = |value: &ComputedLengthPercentageOrAuto| {
+        value.contains_percentage() && value.inline_length_percentage() != Some(InlineLengthPercentage::Percentage(0.0))
+    };
+    border != zero
+        || depends_on_basis(margin)
+        || margin.to_px(zero) != zero
+        || matches!(padding, style_values::PaddingValue::FromStyle(value, _) if depends_on_basis(value))
+        || padding.to_px(zero) != zero
+}
+
+fn inline_flow_sibling_holds_line(pass: &LayoutPass<'_>, root: Node, mut memo: Option<&mut TextBoxTrimMemo>) -> bool {
+    let query = TextBoxTrimQuery::HoldsLine as usize;
+    let mut node = root;
+    'visit: loop {
+        let Some(holds_line) = inline_flow_line_presence(pass, node, memo.as_deref()) else {
+            node = pass.first_child(node);
+            continue;
+        };
+        while node != root {
+            if !holds_line {
+                let sibling = pass.next_sibling(node);
+                if !sibling.is_invalid() {
+                    node = sibling;
+                    continue 'visit;
+                }
+            }
+            node = pass.parent(node);
+            if let Some(memo) = &mut memo {
+                memo.entry(node).or_default()[query] = Some(holds_line);
+            }
+        }
+        return holds_line;
+    }
+}
+
+fn inline_flow_line_presence(pass: &LayoutPass<'_>, node: Node, memo: Option<&TextBoxTrimMemo>) -> Option<bool> {
+    use crate::css::css_enums::white_space_collapse;
+
+    let facts = NodeFacts::new(pass, node);
+    if !facts.is_in_flow() || facts.is_list_item_marker_box() {
+        return Some(false);
+    }
+    if facts.is_text_node() {
+        let collapse = StyleValues::for_node(pass, pass.parent(node)).white_space_collapse();
+        return Some(pass.text_content(node).text.iter().any(|&unit| match collapse {
+            white_space_collapse::COLLAPSE => !line_box_fragment::is_ascii_space(unit),
+            white_space_collapse::PRESERVE_BREAKS => unit == 0x0a || !line_box_fragment::is_ascii_space(unit),
+            _ => true,
+        }));
+    }
+    if !facts.is_fragmented_inline() {
+        return Some(facts.is_box() || facts.is_break_node());
+    }
+    let query = TextBoxTrimQuery::HoldsLine as usize;
+    if let Some(holds_line) = memo.and_then(|memo| memo.get(&node)).and_then(|entry| entry[query]) {
+        return Some(holds_line);
+    }
+    let style = StyleValues::for_node(pass, node);
+    if inline_edge_holds_line(&facts, style, true) || inline_edge_holds_line(&facts, style, false) {
+        return Some(true);
+    }
+    pass.first_child(node).is_invalid().then_some(false)
 }
 
 /// What an inline formatting context resolved of an inline box on entering it.
