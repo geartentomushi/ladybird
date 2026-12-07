@@ -109,10 +109,12 @@ fn committed_local_transform(arena: &impl PaintRead, slot: NodeSlotId) -> Affine
 /// https://drafts.csswg.org/css-masking-1/#ClipPathElement
 /// If a child element is made invisible by display or visibility it does not contribute to the
 /// clipping path.
-fn contributes_to_clip_path(arena: &impl PaintRead, node: NodeSlotId) -> bool {
-    arena.node_style_if_live(node).is_some_and(|style| {
-        style.visibility() == crate::css::css_enums::visibility::VISIBLE && !style.display().is_none()
-    })
+/// A hidden text box can still have visible descendants.
+fn clip_path_node_visibility(arena: &impl PaintRead, node: NodeSlotId, kind: NodeKind) -> Option<bool> {
+    let style = arena.node_style_if_live(node)?;
+    let is_visible = style.visibility() == crate::css::css_enums::visibility::VISIBLE;
+    let is_text = matches!(kind, NodeKind::SVGTextBox | NodeKind::SVGTextPathBox);
+    (!style.display().is_none() && (is_visible || is_text)).then_some(is_visible)
 }
 
 struct ClipPathBoundingBox {
@@ -154,10 +156,8 @@ fn svg_clip_path_geometry_bounds(
     node: NodeSlotId,
     additional_transform: AffineTransform,
 ) -> Option<CssPixelRect> {
-    if !contributes_to_clip_path(arena, node) {
-        return None;
-    }
     let kind = arena.node_kind_if_live(node)?;
+    let is_visible = clip_path_node_visibility(arena, node, kind)?;
     let mut bounding_box = ClipPathBoundingBox {
         min_x: CssPixels::default(),
         min_y: CssPixels::default(),
@@ -165,7 +165,7 @@ fn svg_clip_path_geometry_bounds(
         max_y: CssPixels::default(),
         has_points: false,
     };
-    if node_painting::is_svg_path(kind) {
+    if is_visible && node_painting::is_svg_path(kind) {
         let path = paintable_geometry::committed_svg_path(arena, node)?;
         if kind == NodeKind::SVGGeometryBox || !path.is_empty() {
             let [x, y, width, height] = path.copy_transformed(additional_transform.values).bounding_box();
@@ -242,9 +242,20 @@ fn css_box_clip_path_box(arena: &impl PaintRead, target: NodeSlotId) -> Option<(
 
 fn lone_shape_of_clip_path(arena: &impl PaintRead, clip_box: NodeSlotId) -> Option<NodeSlotId> {
     let mut contributing_children = arena.children(clip_box).filter(|&child| {
-        arena.paintable_row_is_populated(child)
-            && arena.node_kind_if_live(child).is_some_and(node_painting::is_svg)
-            && contributes_to_clip_path(arena, child)
+        if !arena.paintable_row_is_populated(child) {
+            return false;
+        }
+        let Some(kind) = arena
+            .node_kind_if_live(child)
+            .filter(|&kind| node_painting::is_svg(kind))
+        else {
+            return false;
+        };
+        match clip_path_node_visibility(arena, child, kind) {
+            Some(true) => true,
+            Some(false) => svg_clip_path_geometry_bounds(arena, child, AffineTransform::identity()).is_some(),
+            None => false,
+        }
     });
     let (Some(shape), None) = (contributing_children.next(), contributing_children.next()) else {
         return None;
