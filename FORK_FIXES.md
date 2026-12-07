@@ -362,6 +362,11 @@ Status tags:
 - **Why it existed**: Scroll anchoring searched the entire scrollport, even when scroll padding marked part of it as outside the viewing region.
 - **Fix**: Choose the anchor within the scroll-padding-adjusted viewing region, even when scroll snapping is disabled.
 
+### Preserve smooth scrolls across scroll anchor adjustments *(Active; PR pending)*
+- **Issue**: Hovering a fragment link could change its height and stop the smooth scroll before it reached its destination.
+- **Why it existed**: A scroll anchor adjustment sent an instant scroll to the same scroller, replacing the active animation.
+- **Fix**: Ignore anchor adjustments while their scroller has an ongoing smooth scroll.
+
 ### [PR #194](https://github.com/geartentomushi/ladybird/pull/194) — Preserve a relative scroll after an anchor adjustment *(Active)*
 - **Issue**: A page could lose a scripted `scrollBy()` after a same-frame scroll anchor adjustment.
 - **Why it existed**: The compositor used the new scroller's final offset from the frame, but then replaced it with the preceding adjustment.

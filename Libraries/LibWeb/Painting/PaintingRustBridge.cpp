@@ -227,8 +227,13 @@ void register_geometry_host(Layout::NodeArena& arena)
                 navigable->store_scroll_offset(*stable_node_id, offset, CompositorScrollRequest::None); },
         .adjust_scroll_anchor = [](void* context, Layout::BegunRead const* read, Compositing::RustFFI::NodeSlotId slot, CSSPixelPoint previous_offset, CSSPixelPoint offset) {
             auto* layout_node = static_cast<Layout::NodeArena*>(context)->node_if_live(*read, slot);
-            if (layout_node && scroll_offset(*layout_node) == previous_offset)
-                (void)set_scroll_offset(*layout_node, offset, CompositorScrollRequest::ProgrammaticJump); },
+            if (!layout_node || scroll_offset(*layout_node) != previous_offset)
+                return;
+            auto navigable = layout_node->document().navigable();
+            auto stable_node_id = async_scroll_node_stable_id(*layout_node);
+            if (navigable && stable_node_id.has_value() && !navigable->has_ongoing_smooth_scroll(*stable_node_id))
+                (void)set_scroll_offset(*layout_node, offset, CompositorScrollRequest::ProgrammaticJump);
+        },
         .schedule_scroll_anchor_adjustments = [](void* context) {
             if (auto* document = static_cast<Layout::NodeArena*>(context)->document())
                 document->schedule_scroll_anchor_adjustments(); },
