@@ -14,7 +14,8 @@
 
 use crate::cow_column::ColumnSnapshot;
 use crate::css::css_pixels::CssPixelPoint;
-use crate::css::style::{HoverFrameLease, StyleRecordLease};
+use crate::css::style::tree::StyleNodeID;
+use crate::css::style::{HoverFrameLease, StyleEngine, StyleRecordLease};
 use crate::fast_hash::FastMap;
 use crate::layout::LayoutNodeArena;
 use crate::layout::PublishedTextSlot;
@@ -430,6 +431,10 @@ impl LayoutNodeArena {
                 let mut inherits = FastMap::default();
                 inherits.insert(block, true);
                 let mut path = Vec::new();
+                let mut inherits_through_contents = FastMap::default();
+                let mut contents_path = Vec::new();
+                let owner_element = std::iter::successors(rows.node(block), |row| rows.node(row.parent))
+                    .find_map(|row| row.style_node);
                 for index in line.first_fragment..line.first_fragment + line.fragment_count {
                     let fragment = &side.fragments()[index as usize];
                     if fragment.glyph_run.is_none()
@@ -458,7 +463,21 @@ impl LayoutNodeArena {
                     for source in path.drain(..) {
                         inherits.insert(source, inherited);
                     }
-                    if inherited {
+                    if inherited
+                        && rows
+                            .node(fragment.layout_node)
+                            .and_then(|row| row.style_node)
+                            .filter(|node| node.text_index().is_some())
+                            .is_none_or(|text| {
+                                inherits_color_through_contents(
+                                    engine,
+                                    text,
+                                    owner_element,
+                                    &mut inherits_through_contents,
+                                    &mut contents_path,
+                                )
+                            })
+                    {
                         colors.entry(block).or_default().insert(index, color);
                     }
                 }
@@ -470,6 +489,38 @@ impl LayoutNodeArena {
 
 fn is_formatted_line(line: &crate::layout::inline_content::LineRecord) -> bool {
     line.fragment_count != 0 || line.has_forced_break
+}
+
+fn inherits_color_through_contents(
+    engine: &StyleEngine,
+    text: StyleNodeID,
+    owner: Option<StyleNodeID>,
+    cached: &mut FastMap<StyleNodeID, bool>,
+    path: &mut Vec<StyleNodeID>,
+) -> bool {
+    let mut ancestor = engine.inheritance_parent(text);
+    let mut inherits = true;
+    while let Some(node) = ancestor.filter(|&node| Some(node) != owner) {
+        if let Some(&cached) = cached.get(&node) {
+            inherits = cached;
+            break;
+        }
+        path.push(node);
+        if engine.element_published_style_record(node).is_some_and(|record| {
+            engine
+                .style_record_view(record)
+                .is_some_and(|view| view.computed_values().display().is_contents())
+                && !engine.style_inherits_color(record)
+        }) {
+            inherits = false;
+            break;
+        }
+        ancestor = engine.inheritance_parent(node);
+    }
+    for node in path.drain(..) {
+        cached.insert(node, inherits);
+    }
+    inherits
 }
 
 fn first_in_flow_child(rows: &PublishedRows, parent: &PaintNode) -> Option<NodeSlotId> {
