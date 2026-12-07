@@ -1,6 +1,6 @@
-Viewport <#document> at [0,0] [0+0+0 800 0+0+0] [0+0+0 600 0+0+0] [BFC] children: not-inline overflow: [0,0 800x626]
-  BlockContainer <html> at [0,0] [0+0+0 800 0+0+0] [0+0+0 626 0+0+0] [BFC] children: not-inline
-    BlockContainer <body> at [8,8] [8+0+0 784 0+0+8] [8+0+0 610 0+0+8] children: not-inline
+Viewport <#document> at [0,0] [0+0+0 800 0+0+0] [0+0+0 600 0+0+0] [BFC] children: not-inline overflow: [0,0 800x726]
+  BlockContainer <html> at [0,0] [0+0+0 800 0+0+0] [0+0+0 726 0+0+0] [BFC] children: not-inline
+    BlockContainer <body> at [8,8] [8+0+0 784 0+0+8] [8+0+0 710 0+0+8] children: not-inline
       TableWrapper <(anonymous)> at [8,8] [0+0+0 100 0+0+684] [0+0+0 100 0+0+0] [BFC] children: not-inline
         Box <table#one-row> at [8,8] table-box [0+0+0 100 0+0+0] [0+0+0 100 0+0+0] [TFC] children: not-inline
           Box <tbody> at [8,8] table-row-group [0+0+0 0 0+0+0] [0+0+0 80 0+0+0] children: not-inline
@@ -28,9 +28,16 @@ Viewport <#document> at [0,0] [0+0+0 800 0+0+0] [0+0+0 600 0+0+0] [BFC] children
           Box <tbody> at [8,518] table-row-group [0+0+0 0 0+0+0] [0+0+0 0 0+0+0] children: not-inline
             Box <tr> at [8,518] table-row [0+0+0 0 0+0+0] [0+0+0 0 0+0+0] children: not-inline
       TableWrapper <(anonymous)> at [8,518] [0+0+0 0 0+0+784] [0+0+0 100 0+0+0] [BFC] children: not-inline
-        Box <table#collapsed> at [8,518] table-box [0+0+0 0 0+0+0] [0+0+0 100 0+0+0] [TFC] children: not-inline
-          Box <tbody> at [8,518] table-row-group [0+0+0 0 0+0+0] [0+0+0 100 0+0+0] children: not-inline
-            Box <tr> at [8,518] table-row [0+0+0 0 0+0+0] [0+0+0 100 0+0+0] children: not-inline
+        Box <table#percentage-row> at [8,518] table-box [0+0+0 0 0+0+0] [0+0+0 100 0+0+0] [TFC] children: not-inline
+          Box <tbody> at [8,518] table-row-group [0+0+0 0 0+0+0] [0+0+0 50 0+0+0] children: not-inline
+            Box <tr> at [8,518] table-row [0+0+0 0 0+0+0] [0+0+0 50 0+0+0] children: not-inline
+            Box <tr> at [8,568] table-row [0+0+0 0 0+0+0] [0+0+0 0 0+0+0] children: not-inline
+            Box <tr> at [8,568] table-row [0+0+0 0 0+0+0] [0+0+0 0 0+0+0] children: not-inline
+            Box <tr> at [8,568] table-row [0+0+0 0 0+0+0] [0+0+0 0 0+0+0] children: not-inline
+      TableWrapper <(anonymous)> at [8,618] [0+0+0 0 0+0+784] [0+0+0 100 0+0+0] [BFC] children: not-inline
+        Box <table#collapsed> at [8,618] table-box [0+0+0 0 0+0+0] [0+0+0 100 0+0+0] [TFC] children: not-inline
+          Box <tbody> at [8,618] table-row-group [0+0+0 0 0+0+0] [0+0+0 100 0+0+0] children: not-inline
+            Box <tr> at [8,618] table-row [0+0+0 0 0+0+0] [0+0+0 100 0+0+0] children: not-inline
 
 SC for Viewport<#document> [0,0 800x600] (z-index: auto)
- SC for BlockContainer<HTML> [0,0 800x626] (z-index: auto)
+ SC for BlockContainer<HTML> [0,0 800x726] (z-index: auto)

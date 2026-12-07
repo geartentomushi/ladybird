@@ -3342,7 +3342,7 @@ impl<'pass> TableFormattingContext<'pass> {
         if empty_table_row_spacing == CssPixels::default() {
             self.empty_table_min_block_size = CssPixels::default();
         }
-        let table_percentage_basis = self.table_block_size + row_spacing;
+        let table_percentage_basis = self.table_block_size + row_spacing + empty_table_row_spacing;
         for row in &mut self.rows {
             // Reference size is the largest of
             // - its initial base block size and
