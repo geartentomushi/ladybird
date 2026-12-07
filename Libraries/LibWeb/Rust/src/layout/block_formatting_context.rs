@@ -8599,7 +8599,7 @@ impl<'pass> BlockFormattingContext<'pass> {
                         .pass
                         .column_abspos_eligibility()
                         .has_unroutable_children(item, fragmentainer.space().supports_column_abspos)
-                    && !facts.node_has_size_containment()
+                    && (!facts.node_has_size_containment() || style.flex_wrap() == flex_wrap::NOWRAP)
                     && !facts.lays_out_in_columns()
                     && !facts.has_preferred_aspect_ratio()
                     && !facts.is_scroll_container()

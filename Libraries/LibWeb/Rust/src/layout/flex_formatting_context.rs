@@ -4940,6 +4940,7 @@ impl<'pass> FlexFormattingContext<'pass> {
         let reverse_wrap = self.flex_lines.len() > 1 && self.is_direction_reverse();
         let mut has_item_contents = false;
         let mut tallest_padding = zero;
+        let mut tallest_monolithic_item = zero;
         for line_index in 0..self.flex_lines.len() {
             let mut items_block_end = zero;
             for (position, index) in self.flex_lines[line_index].items.iter().enumerate() {
@@ -4965,6 +4966,10 @@ impl<'pass> FlexFormattingContext<'pass> {
                 items_block_end =
                     item.main_offset + cells.content_block_size + cells.padding_bottom + item.margins.main_after;
                 tallest_padding = tallest_padding.max(cells.padding_top).max(cells.padding_bottom);
+                if self.facts(item.box_).node_has_size_containment() {
+                    tallest_monolithic_item =
+                        tallest_monolithic_item.max(cells.padding_top + cells.content_block_size + cells.padding_bottom);
+                }
             }
             if items_block_end > block_size {
                 return false;
@@ -4975,7 +4980,7 @@ impl<'pass> FlexFormattingContext<'pass> {
             return false;
         }
         fragmentainer.outcome_mut().has_breakable_column_flex_items = true;
-        fragmentainer.note_unbreakable_block_size(tallest_padding);
+        fragmentainer.note_unbreakable_block_size(tallest_padding.max(tallest_monolithic_item));
         let fresh_box_fits = incoming.is_none()
             && remaining_content <= available
             && (fragmentainer.block_size.is_none() || remaining_content + end_decoration <= available);
@@ -5009,7 +5014,8 @@ impl<'pass> FlexFormattingContext<'pass> {
             items_fit &= next_line.next_item == items.len() && next_line.child_breaks.is_empty();
             next_lines.push(next_line);
         }
-        let box_fits = remaining_box <= available;
+        let visible_extent = fragmentainer.outcome_mut().column_flex_fragment_block_size;
+        let box_fits = remaining_box <= available.max(visible_extent.unwrap_or(zero));
         let breaks_before_end_decoration = !box_ended
             && fragmentainer.block_size.is_some()
             && end_decoration > zero
@@ -5024,9 +5030,7 @@ impl<'pass> FlexFormattingContext<'pass> {
         }
         if container_box_continues || !items_fit {
             let mut outcome = fragmentainer.outcome_mut();
-            let painted_block_size = outcome
-                .column_flex_fragment_block_size
-                .unwrap_or(fragment_end - consumed);
+            let painted_block_size = visible_extent.unwrap_or(fragment_end - consumed);
             let unused_fragment_space = if container_cells.has_definite_block_size() {
                 outcome.column_flex_fragment_block_size = Some(painted_block_size.min(remaining_box));
                 unused_fragment_space + (painted_block_size - (fragment_end - consumed)).max(zero)
@@ -5090,6 +5094,23 @@ impl<'pass> FlexFormattingContext<'pass> {
             {
                 break;
             }
+            let is_monolithic = self.facts(node).node_has_size_containment();
+            let monolithic_overflow = is_monolithic && item_end > fragment_end;
+            if monolithic_overflow {
+                fragmentainer.note_space_shortage(item_end - consumed);
+                if next_item > 0 && item_start > consumed {
+                    fragmentainer.outcome_mut().column_flex_fragment_block_size = Some(fragment_end - consumed);
+                    fragment_end = item_start;
+                    break;
+                }
+                if fragmentainer.incoming.is_none() && next_item == 0 && fragmentainer.has_content_before_root {
+                    return None;
+                }
+                fragment_end = item_end;
+                let mut outcome = fragmentainer.outcome_mut();
+                outcome.column_flex_fragment_block_size = Some(fragment_end - consumed);
+                outcome.overflows = true;
+            }
             if item_content_start > fragment_end {
                 fragmentainer.note_space_shortage(item_content_start - consumed);
                 if item_start > consumed {
@@ -5122,7 +5143,8 @@ impl<'pass> FlexFormattingContext<'pass> {
             offset.y = if contents_only { zero } else { content_start - consumed };
             let box_continues = !contents_only && fragment_end < item_end;
             let child_resume = resumes.next_if(|resume| resume.item_index == item_index);
-            let (layout, child_break) = if !run.pass.first_child(node).is_invalid()
+            let (layout, child_break) = if !is_monolithic
+                && !run.pass.first_child(node).is_invalid()
                 && let Some(available) = fragmentainer.block_size
             {
                 let mut item_space = fragmentainer.for_child(
@@ -5186,7 +5208,8 @@ impl<'pass> FlexFormattingContext<'pass> {
             if let Some(child_break) = child_break {
                 child_breaks.push(child_break);
             }
-            if fragmentainer.space().column_abspos.is_some()
+            if !is_monolithic
+                && fragmentainer.space().column_abspos.is_some()
                 && abspos_engine::establishes_column_containing_block(self.facts(node))
             {
                 placed_item.column_containing_block_cells = Some(placed_item.geometry.cells);
@@ -5222,6 +5245,9 @@ impl<'pass> FlexFormattingContext<'pass> {
             }
             if !contents_only {
                 next_item += 1;
+            }
+            if monolithic_overflow {
+                break;
             }
         }
         Some((

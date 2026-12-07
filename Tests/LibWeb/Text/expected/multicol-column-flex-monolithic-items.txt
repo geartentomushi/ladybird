@@ -1,0 +1,16 @@
+auto-flex: 0,0 50x100 | 50,0 50x150
+auto-leading: 0,0 50x50
+auto-tall: 50,0 50x150
+auto-sibling: 100,0 50x10
+fitting-flex: 0,0 50x100 | 50,0 50x90
+fitting-item: 50,0 50x70
+fitting-child: 50,0 50x60
+fitting-following: 50,70 50x20
+fitting-sibling: 50,90 50x10
+leading-flex: 50,0 50x130 | 100,0 50x20
+leading-tall: 50,0 50x130
+leading-following: 100,0 50x20
+leading-sibling: 100,20 50x10
+fixed-flex: 0,0 50x100 | 50,0 50x100
+fixed-tall: 50,0 50x150
+fixed-sibling: 100,0 50x10
