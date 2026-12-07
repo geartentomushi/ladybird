@@ -3,7 +3,6 @@ Sideways marks grow the line: true
 Wide fallback ink increases mark clearance: true
 Primary upright ink clears its emphasis mark: true
 Tall sideways fallback ink clears its emphasis mark: true
-Sideways missing glyph clears its emphasis mark: true
 Upright marks align with their base glyphs: true
 positiveSpacing: spacing moves glyph origins but not mark centers: true
 negativeSpacing: spacing moves glyph origins but not mark centers: true

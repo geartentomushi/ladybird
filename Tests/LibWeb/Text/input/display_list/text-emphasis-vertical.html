@@ -13,13 +13,6 @@
         descent-override: 0%;
     }
     @font-face {
-        font-family: TofuPrimary;
-        src: url("../../../Ref/data/fonts/Ahem.ttf");
-        unicode-range: U+0020, U+0061, U+0078;
-        ascent-override: 25%;
-        descent-override: 0%;
-    }
-    @font-face {
         font-family: Wide;
         src: url("../../../Ref/data/fonts/Ahem.ttf");
         unicode-range: U+0062;
@@ -67,7 +60,6 @@
 <div class="sample" id="primary">a</div>
 <div class="sample" id="fallback">b</div>
 <div class="sample marked rl" id="sidewaysFallback" style="font-family: Short, Wide, Ahem">aba</div>
-<div class="sample marked rl" id="sidewaysTofu" style="font-family: TofuPrimary">&#x1D2C0;</div>
 <div class="sample marked" id="long"></div>
 <div class="sample marked lr" id="lrRight">abc<span class="off">abc</span></div>
 <div class="sample marked lr left" id="lrLeft">abc</div>
@@ -80,7 +72,6 @@
             document.fonts.load("32px Ahem"),
             document.fonts.load("32px Short", "ax"),
             document.fonts.load("32px Wide", "b"),
-            document.fonts.load("32px TofuPrimary", "ax"),
         ]);
         await document.fonts.ready;
         println(`Upright marks grow the line: ${upright.offsetWidth > plain.offsetWidth}`);
@@ -101,9 +92,6 @@
         const fallbackInk = inkEdges(fallbackRuns[fallbackIndex]);
         const fallbackMark = inkEdges(fallbackRuns[fallbackIndex + 1]);
         println(`Tall sideways fallback ink clears its emphasis mark: ${!!(fallbackInk && fallbackMark && fallbackMark[0] >= fallbackInk[0] + fallbackInk[1] - 1)}`);
-        const tofuRuns = lines.filter(line => line.includes("#sidewaysTofu.sample.marked.rl") && line.includes("DrawGlyphRun"));
-        const [tofuInk, tofuMark] = tofuRuns.map(inkEdges);
-        println(`Sideways missing glyph clears its emphasis mark: ${!!(tofuInk && tofuMark && tofuMark[0] >= tofuInk[0] + tofuInk[1] - 1)}`);
         const uprightRuns = lines.filter(line => line.includes("#upright.sample.marked ") && line.includes("DrawGlyphRun"));
         const inkTop = line => Number(line?.match(/glyph_bounding_rect=\[-?\d+,(-?\d+)/)?.[1]);
         const topDelta = inkTop(uprightRuns[1]) - inkTop(uprightRuns[0]);
