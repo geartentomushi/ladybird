@@ -15,3 +15,9 @@ vertical-rl nested over: true
 vertical-rl nested under: true
 vertical-lr nested over: true
 vertical-lr nested under: true
+horizontal-tb over clears adjacent lines: true
+horizontal-tb under clears adjacent lines: true
+vertical-rl over clears adjacent lines: true
+vertical-rl under clears adjacent lines: true
+vertical-lr over clears adjacent lines: true
+vertical-lr under clears adjacent lines: true
