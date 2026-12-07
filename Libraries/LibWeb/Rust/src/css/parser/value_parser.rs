@@ -2306,13 +2306,11 @@ fn parse_alignment_property(property: u16, values: &[ComponentValue]) -> ParseOu
 }
 
 fn parse_paint_property(context: &ParseContext, property: u16, values: &[ComponentValue]) -> ParseOutcome {
-    if single_non_whitespace_value(values)
-        .and_then(ComponentValue::ident)
-        .and_then(keyword_from_ascii_case_insensitive)
-        .is_some_and(|keyword| keyword == keyword::NONE)
+    if let Some(keyword @ (keyword::NONE | keyword::CONTEXT_FILL | keyword::CONTEXT_STROKE)) =
+        single_non_whitespace_value(values)
+            .and_then(ComponentValue::ident)
+            .and_then(keyword_from_ascii_case_insensitive)
     {
-        let keyword =
-            keyword_from_ascii_case_insensitive(single_non_whitespace_value(values).unwrap().ident().unwrap()).unwrap();
         return ParseOutcome::Parsed(shared_style_value(StyleValueData::Keyword { keyword }));
     }
     let mut stream = TokenStream::new(values);
@@ -8001,6 +7999,8 @@ mod tests {
             (property_id::GRID_AUTO_FLOW, "dense column"),
             (property_id::POSITION, "sticky"),
             (property_id::FILL, "red"),
+            (property_id::FILL, "context-stroke"),
+            (property_id::STROKE, "context-fill"),
             (property_id::STROKE, "url(#paint) none"),
         ] {
             assert!(matches!(parse(property, source), ParseOutcome::Parsed(_)), "{source}");

@@ -1,0 +1,17 @@
+<!doctype html>
+<html class="reftest-wait">
+<link rel="match" href="../../expected/svg/marker-context-stroke-box-ref.html">
+<svg width="180" height="90">
+    <defs>
+        <rect id="shape" x="20" y="20" width="40" height="40" fill="none"
+            stroke="context-fill" stroke-width="20"
+            style="transform-box: stroke-box; transform: translateX(100%)"/>
+    </defs>
+    <use id="instance" href="#shape" fill="none"/>
+</svg>
+<script>
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+        document.getElementById("instance").style.fill = "green";
+        document.documentElement.classList.remove("reftest-wait");
+    }));
+</script>

@@ -1,0 +1,22 @@
+<!doctype html>
+<link rel="match" href="../../expected/svg/marker-context-paint-ref.html">
+<svg width="180" height="80" font-family="Ahem" font-size="12">
+    <defs>
+        <rect id="tile" x="1" y="1" width="18" height="18" fill="context-fill" style="stroke: context-stroke; stroke-width: 2"/>
+        <g id="current-color-tile" color="green">
+            <rect width="18" height="18" fill="context-fill" stroke="context-stroke" stroke-width="2"/>
+        </g>
+    </defs>
+    <marker id="paint" markerWidth="20" markerHeight="20" markerUnits="userSpaceOnUse" color="red">
+        <use href="#tile" fill="context-stroke" stroke="context-fill"/>
+    </marker>
+    <path d="M10 10h40" color="green" fill="currentColor" stroke="blue" marker-end="url(#paint)"/>
+    <path d="M95 10h40" fill="none" stroke="purple" marker-end="url(#paint)"/>
+    <rect x="75" y="10" width="20" height="20" fill="context-fill" stroke="context-stroke"/>
+    <marker id="label" markerWidth="20" markerHeight="20" markerUnits="userSpaceOnUse">
+        <text x="2" y="14" fill="context-stroke">X</text>
+    </marker>
+    <path d="M10 45h40" stroke="green" marker-end="url(#label)"/>
+    <use href="#current-color-tile" x="80" y="45" color="red" fill="currentColor" stroke="none"/>
+    <use href="#current-color-tile" x="110" y="45" color="red" fill="none" stroke="currentColor"/>
+</svg>

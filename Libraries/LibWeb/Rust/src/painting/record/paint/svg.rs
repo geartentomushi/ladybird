@@ -6,7 +6,9 @@
 
 use crate::painting::record::trace::Observer;
 
-use crate::css::computed_value_types::SVG_PAINT_URL;
+use crate::css::computed_value_types::{
+    ComputedSvgPaint, SVG_PAINT_CONTEXT_FILL, SVG_PAINT_CONTEXT_STROKE, SVG_PAINT_URL,
+};
 use crate::css::computed_value_views::ComputedValuesView;
 use crate::css::css_enums::paint_order;
 use crate::css::svg_paint::svg_paint_color;
@@ -20,10 +22,12 @@ use crate::painting::force_dark::ForceDarkRole;
 use crate::painting::host::{FfiSvgGradientKind, FfiSvgGradientSpreadMethod};
 use crate::painting::paint_read::{GeometryRead, PaintRead};
 use crate::painting::paintable_geometry::absolute_rect;
+use crate::painting::record::svg_resources::scale_affine_for_device_pixels;
 use crate::painting::record::{PaintPhase, PaintRecorder};
 use crate::painting::svg_paint_resources::{
     PublishedSvgGradient, PublishedSvgPaintServer, PublishedSvgPattern, SvgPaintResourceKind,
 };
+use crate::painting::visual_context::build::{compute_svg_viewport_transform_data, svg_viewport_transform_of};
 use crate::svg::stroke_style::{SvgStrokeStyle, svg_stroke_style_for_percentage_basis};
 use libgfx_rust::matrix::multiply_affine;
 use libgfx_rust::{
@@ -38,8 +42,8 @@ struct SvgPaintFacts {
     clip_rule_winding: i32,
     fill_winding: i32,
     fill_opacity: f32,
-    fill_color: Option<u32>,
-    stroke_color: Option<u32>,
+    fill: SvgPaint,
+    stroke: SvgPaint,
     stroke_opacity: f32,
     cap_style: CapStyle,
     join_style: JoinStyle,
@@ -49,7 +53,156 @@ struct SvgPaintFacts {
     non_scaling_stroke: bool,
     paint_order: [u8; 3],
     paint_order_count: u32,
-    references_paint_server: bool,
+}
+
+#[derive(Clone, Copy, Default)]
+struct SvgPaint {
+    color: Option<u32>,
+    server: Option<SvgPaintServer>,
+}
+
+#[derive(Clone, Copy)]
+struct SvgPaintServer {
+    element: NodeSlotId,
+    kind: SvgPaintResourceKind,
+    context_space: Option<SvgContextPaintSpace>,
+}
+
+#[derive(Clone, Copy)]
+struct SvgContextPaintSpace {
+    to_recorded_space: AffineTransform,
+    content_scale: libgfx_rust::FloatSize,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct SvgContextPaint {
+    fill: SvgPaint,
+    stroke: SvgPaint,
+}
+
+impl SvgContextPaint {
+    fn from_element(facts: &SvgPaintFacts, space: SvgContextPaintSpace) -> Self {
+        let snapshot = |mut paint: SvgPaint| {
+            if let Some(server) = &mut paint.server {
+                server.context_space.get_or_insert(space);
+            }
+            paint
+        };
+        Self {
+            fill: snapshot(facts.fill),
+            stroke: snapshot(facts.stroke),
+        }
+    }
+}
+
+fn direct_svg_paint(
+    paint: &ComputedSvgPaint,
+    current_color: u32,
+    element: NodeSlotId,
+    kind: SvgPaintResourceKind,
+) -> SvgPaint {
+    SvgPaint {
+        color: svg_paint_color(paint, current_color),
+        server: (paint.kind == SVG_PAINT_URL).then_some(SvgPaintServer {
+            element,
+            kind,
+            context_space: None,
+        }),
+    }
+}
+
+fn context_paint_kind(kind: u8) -> Option<SvgPaintResourceKind> {
+    match kind {
+        SVG_PAINT_CONTEXT_FILL => Some(SvgPaintResourceKind::Fill),
+        SVG_PAINT_CONTEXT_STROKE => Some(SvgPaintResourceKind::Stroke),
+        _ => None,
+    }
+}
+
+fn resolve_svg_paint<O: Observer>(
+    recorder: &mut PaintRecorder<'_, O>,
+    paint: &ComputedSvgPaint,
+    current_color: u32,
+    paintable: NodeSlotId,
+    kind: SvgPaintResourceKind,
+) -> SvgPaint {
+    let Some(mut context_kind) = context_paint_kind(paint.kind) else {
+        return direct_svg_paint(paint, current_color, paintable, kind);
+    };
+    let source = recorder.source;
+    let device_scale = recorder.inputs.device_pixels_per_css_pixel;
+    let mut element = paintable;
+    let mut path_to_element = AffineTransform::identity();
+    // A <use> supplies context paint to its instance tree, and may itself use an outer context.
+    while let Some(parent) = source.node_parent_if_live(element) {
+        if source
+            .node_kind_if_live(parent)
+            .is_some_and(crate::layout::node_facts::kind_is_svg_resource_box)
+        {
+            break;
+        }
+        let Some(element_geometry) = crate::painting::paintable_geometry::committed_svg_geometry(source, element)
+        else {
+            break;
+        };
+        let Some(parent_geometry) = crate::painting::paintable_geometry::committed_svg_geometry(source, parent) else {
+            break;
+        };
+        path_to_element = multiply_affine(
+            scale_affine_for_device_pixels(element_geometry.local_transform.into(), device_scale as f32),
+            path_to_element,
+        );
+        if let Some(viewbox_transform) = svg_viewport_transform_of(source, parent) {
+            let viewport = compute_svg_viewport_transform_data(source, parent, viewbox_transform, device_scale);
+            path_to_element = multiply_affine(viewport.matrix.extract_2d_affine(), path_to_element);
+        }
+        element = parent;
+        if !parent_geometry.is_use_element {
+            continue;
+        }
+        let Some(style) = source.node_style_if_live(parent) else {
+            break;
+        };
+        let svg = style.inherited_svg();
+        let paint = if context_kind == SvgPaintResourceKind::Fill {
+            &svg.fill
+        } else {
+            &svg.stroke
+        };
+        if let Some(kind) = context_paint_kind(paint.kind) {
+            context_kind = kind;
+            continue;
+        }
+        recorder.mark_live_producer();
+        let mut resolved = direct_svg_paint(paint, current_color, parent, context_kind);
+        if let Some(server) = &mut resolved.server
+            && let Some(element_to_path) = path_to_element.inverse()
+        {
+            let path_to_recorded = recorder.recorder.ambient_inline_transform();
+            let to_recorded_space =
+                path_to_recorded.map_or(element_to_path, |transform| multiply_affine(transform, element_to_path));
+            let content_scale = if path_to_recorded.is_some() {
+                libgfx_rust::FloatSize {
+                    width: to_recorded_space.x_scale(),
+                    height: to_recorded_space.y_scale(),
+                }
+            } else {
+                recorder.own_accumulated_2d_scale(parent)
+            };
+            server.context_space = Some(SvgContextPaintSpace {
+                to_recorded_space,
+                content_scale,
+            });
+        } else {
+            resolved.server = None;
+        }
+        return resolved;
+    }
+    match recorder.svg_context_paint {
+        Some(context) if context_kind == SvgPaintResourceKind::Fill => context.fill,
+        Some(context) => context.stroke,
+        None => SvgPaint::default(),
+    }
 }
 
 fn svg_paint_facts<O: Observer>(
@@ -82,9 +235,20 @@ fn svg_paint_facts<O: Observer>(
     facts.fill_winding = to_winding(svg.fill_rule);
     facts.fill_opacity = svg.fill_opacity;
     facts.stroke_opacity = svg.stroke_opacity;
-    facts.fill_color = svg_paint_color(&svg.fill, style.current_color());
-    facts.stroke_color = svg_paint_color(&svg.stroke, style.current_color());
-    facts.references_paint_server = svg.fill.kind == SVG_PAINT_URL || svg.stroke.kind == SVG_PAINT_URL;
+    facts.fill = resolve_svg_paint(
+        recorder,
+        &svg.fill,
+        style.current_color(),
+        paintable,
+        SvgPaintResourceKind::Fill,
+    );
+    facts.stroke = resolve_svg_paint(
+        recorder,
+        &svg.stroke,
+        style.current_color(),
+        paintable,
+        SvgPaintResourceKind::Stroke,
+    );
     let stroke = svg_stroke_style(layout_arena, paintable, &style);
     facts.cap_style = stroke.cap_style;
     facts.join_style = stroke.join_style;
@@ -162,6 +326,7 @@ fn gradient_paint_transform(
     let mut transform = AffineTransform::identity();
     transform.values[4] = -mapped_bounding_box.x;
     transform.values[5] = -mapped_bounding_box.y;
+    transform = multiply_affine(transform, paint_context.source_to_path_space);
     transform = multiply_affine(transform, paint_context.paint_transform);
     if gradient.description.gradient_transform.has_value {
         transform = multiply_affine(transform, gradient.description.gradient_transform.value);
@@ -248,12 +413,14 @@ fn gradient_paint_style(gradient: &PublishedSvgGradient, paint_context: &SvgPain
     }
 }
 
+#[derive(Clone, Copy)]
 pub(crate) struct SvgPaintContext {
     pub viewport: FloatRect,
     /// The bounds of the path as recorded, from which a gradient is positioned when it is drawn.
     pub path_bounding_box: FloatRect,
     pub object_bounding_box: FloatRect,
     pub paint_transform: AffineTransform,
+    pub source_to_path_space: AffineTransform,
     pub content_scale: libgfx_rust::FloatSize,
 }
 
@@ -340,6 +507,16 @@ fn pattern_paint_style<O: Observer>(
             };
         }
     }
+    if !paint_context.source_to_path_space.is_identity() {
+        pattern_transform = crate::painting::display_list::commands::OptionalAffineTransform {
+            value: if pattern_transform.has_value {
+                multiply_affine(paint_context.source_to_path_space, pattern_transform.value)
+            } else {
+                paint_context.source_to_path_space
+            },
+            has_value: true,
+        };
+    }
     // The player rasterizes the tile records into a surface of this size.
     let tile_surface_rect = FloatRect::new(
         0.0,
@@ -357,30 +534,47 @@ fn pattern_paint_style<O: Observer>(
 
 fn paint_server_style<O: Observer>(
     recorder: &mut PaintRecorder<'_, O>,
-    paintable: NodeSlotId,
-    is_stroke: bool,
-    paint_context: &SvgPaintContext,
+    paint: SvgPaint,
+    mut paint_context: SvgPaintContext,
+    stroke_thickness: f32,
 ) -> Option<PaintStyle> {
-    let kind = if is_stroke {
-        SvgPaintResourceKind::Stroke
-    } else {
-        SvgPaintResourceKind::Fill
-    };
-    let published = recorder.source.published_svg_paint_server(paintable, kind)?;
+    let server = paint.server?;
+    let published = recorder
+        .source
+        .published_svg_paint_server(server.element, server.kind)?;
+    if let Some(context_space) = server.context_space {
+        let recorded_to_path_space = recorder
+            .recorder
+            .ambient_inline_transform()
+            .unwrap_or_else(AffineTransform::identity)
+            .inverse()?;
+        let geometry = crate::painting::paintable_geometry::committed_svg_geometry(recorder.source, server.element)?;
+        paint_context.viewport = geometry.viewport_user_rect;
+        paint_context.object_bounding_box =
+            paint_server_object_bounding_box(recorder.source, server.element, &geometry);
+        paint_context.source_to_path_space = multiply_affine(recorded_to_path_space, context_space.to_recorded_space);
+        paint_context.content_scale = context_space.content_scale;
+        // The player positions a stroke's shader relative to the bounds expanded by its thickness.
+        let user_space_thickness = stroke_thickness / recorder.inputs.device_pixels_per_css_pixel as f32;
+        paint_context.path_bounding_box = paint_context
+            .path_bounding_box
+            .inflated(user_space_thickness, user_space_thickness);
+    }
     match &*published {
-        PublishedSvgPaintServer::Gradient(gradient) => Some(gradient_paint_style(gradient, paint_context)),
-        PublishedSvgPaintServer::Pattern(pattern) => pattern_paint_style(recorder, pattern, paint_context),
+        PublishedSvgPaintServer::Gradient(gradient) => Some(gradient_paint_style(gradient, &paint_context)),
+        PublishedSvgPaintServer::Pattern(pattern) => pattern_paint_style(recorder, pattern, &paint_context),
         PublishedSvgPaintServer::None => None,
     }
 }
 
-fn references_pattern<O: Observer>(recorder: &PaintRecorder<'_, O>, paintable: NodeSlotId) -> bool {
-    [SvgPaintResourceKind::Fill, SvgPaintResourceKind::Stroke]
-        .iter()
-        .any(|kind| {
+fn references_pattern<O: Observer>(recorder: &PaintRecorder<'_, O>, facts: &SvgPaintFacts) -> bool {
+    [facts.fill.server, facts.stroke.server]
+        .into_iter()
+        .flatten()
+        .any(|server| {
             recorder
                 .source
-                .published_svg_paint_server(paintable, *kind)
+                .published_svg_paint_server(server.element, server.kind)
                 .is_some_and(|published| matches!(&*published, PublishedSvgPaintServer::Pattern(_)))
         })
 }
@@ -539,8 +733,7 @@ fn paint_path_parts<O: Observer>(
     // A pattern tile is rendered from the pattern's own subtree, and a textPath follows another
     // element's geometry; neither stamps this shape when it changes. A gradient is
     // published by the paint resource sync, which stamps the shapes using it.
-    let output_is_resolved_through_another_element = (facts.references_paint_server
-        && references_pattern(recorder, paintable))
+    let output_is_resolved_through_another_element = references_pattern(recorder, &facts)
         || recorder.source.node_kind_if_live(paintable) == Some(NodeKind::SVGTextPathBox);
     if output_is_resolved_through_another_element {
         recorder.mark_live_producer();
@@ -632,6 +825,7 @@ fn paint_path_parts<O: Observer>(
             path_bounding_box: *path_bounding_box,
             object_bounding_box,
             paint_transform: affine(paint_transform),
+            source_to_path_space: AffineTransform::identity(),
             content_scale: recorder.own_accumulated_2d_scale(paintable),
         };
         for index in 0..facts.paint_order_count as usize {
@@ -639,20 +833,22 @@ fn paint_path_parts<O: Observer>(
                 paint_order::FILL => {
                     let fill_opacity = facts.fill_opacity;
                     let fill_winding = WindingRule::from_raw(facts.fill_winding);
+                    let paint_style = paint_server_style(recorder, facts.fill, paint_context, 0.0);
                     // NB: The glyphs of a color font paint with their own colors, wherever the text has a fill.
                     if !color_glyph_runs.is_empty() {
-                        let opacity = if paint_server_style(recorder, paintable, false, &paint_context).is_some() {
+                        let opacity = if paint_style.is_some() {
                             Some(fill_opacity)
                         } else {
                             facts
-                                .fill_color
+                                .fill
+                                .color
                                 .map(|fill_color| fill_opacity * f32::from(Color(fill_color).alpha()) / 255.0)
                         };
                         if let Some(opacity) = opacity {
                             paint_color_glyph_runs(recorder, paintable, color_glyph_runs, opacity, device_scale);
                         }
                     }
-                    if let Some(paint_style) = paint_server_style(recorder, paintable, false, &paint_context) {
+                    if let Some(paint_style) = paint_style {
                         recorder.recorder.fill_path(FillPathParams {
                             force_dark_role: svg_role,
                             path,
@@ -661,7 +857,7 @@ fn paint_path_parts<O: Observer>(
                             winding_rule: fill_winding,
                             should_anti_alias: anti_alias,
                         });
-                    } else if let Some(fill_color) = facts.fill_color {
+                    } else if let Some(fill_color) = facts.fill.color {
                         recorder.recorder.fill_path(FillPathParams {
                             force_dark_role: svg_role,
                             path,
@@ -690,14 +886,16 @@ fn paint_path_parts<O: Observer>(
                     let stroke_dasharray: Vec<f32> = dash_array.iter().map(|value| value * stroke_scale).collect();
                     let stroke_dashoffset = facts.stroke_dashoffset * stroke_scale;
                     let stroke_opacity = facts.stroke_opacity;
+                    let paint_style = paint_server_style(recorder, facts.stroke, paint_context, stroke_thickness);
 
                     // NB: A glyph of a color font has no outline to stroke, so a stroke paints the glyph itself.
                     if !color_glyph_runs.is_empty() && stroke_thickness > 0.0 {
-                        let opacity = if paint_server_style(recorder, paintable, true, &paint_context).is_some() {
+                        let opacity = if paint_style.is_some() {
                             Some(stroke_opacity)
                         } else {
                             facts
-                                .stroke_color
+                                .stroke
+                                .color
                                 .map(|stroke_color| stroke_opacity * f32::from(Color(stroke_color).alpha()) / 255.0)
                         };
                         if let Some(opacity) = opacity {
@@ -705,7 +903,7 @@ fn paint_path_parts<O: Observer>(
                         }
                     }
 
-                    if let Some(paint_style) = paint_server_style(recorder, paintable, true, &paint_context) {
+                    if let Some(paint_style) = paint_style {
                         recorder.recorder.stroke_path(StrokePathParams {
                             force_dark_role: svg_role,
                             cap_style: facts.cap_style,
@@ -719,7 +917,7 @@ fn paint_path_parts<O: Observer>(
                             thickness: stroke_thickness,
                             should_anti_alias: anti_alias,
                         });
-                    } else if let Some(stroke_color) = facts.stroke_color {
+                    } else if let Some(stroke_color) = facts.stroke.color {
                         recorder.recorder.stroke_path(StrokePathParams {
                             force_dark_role: svg_role,
                             cap_style: facts.cap_style,
@@ -737,7 +935,20 @@ fn paint_path_parts<O: Observer>(
                         });
                     }
                 }
-                paint_order::MARKERS => recorder.paint_svg_markers(&computed_path.marker_placements),
+                paint_order::MARKERS if !computed_path.marker_placements.is_empty() => {
+                    let context_paint = SvgContextPaint::from_element(
+                        &facts,
+                        SvgContextPaintSpace {
+                            to_recorded_space: recorder
+                                .recorder
+                                .ambient_inline_transform()
+                                .unwrap_or_else(AffineTransform::identity),
+                            content_scale: paint_context.content_scale,
+                        },
+                    );
+                    recorder.paint_svg_markers(&computed_path.marker_placements, context_paint);
+                }
+                paint_order::MARKERS => {}
                 _ => unreachable!("the three paint-order operations are fill, stroke and markers"),
             }
         }

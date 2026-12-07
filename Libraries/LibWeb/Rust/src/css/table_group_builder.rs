@@ -2150,7 +2150,9 @@ fn build_border_group(
 
 // --- SVG, list and content lowering -----------------------------------------
 
-use crate::css::computed_value_types::{SVG_PAINT_COLOR, SVG_PAINT_NONE, SVG_PAINT_URL};
+use crate::css::computed_value_types::{
+    SVG_PAINT_COLOR, SVG_PAINT_CONTEXT_FILL, SVG_PAINT_CONTEXT_STROKE, SVG_PAINT_NONE, SVG_PAINT_URL,
+};
 use crate::css::value_codes::*;
 
 fn lower_svg_paint(values: &LonghandSource, property: u16, input: &ColorResolutionInput) -> ComputedSvgPaint {
@@ -2163,6 +2165,18 @@ fn lower_svg_paint(values: &LonghandSource, property: u16, input: &ColorResoluti
     let data = values.value(property).expect("the table holds the paint property");
     match data {
         StyleValueData::Keyword { keyword: code } if *code == keyword::NONE => paint,
+        StyleValueData::Keyword {
+            keyword: keyword::CONTEXT_FILL,
+        } => {
+            paint.kind = SVG_PAINT_CONTEXT_FILL;
+            paint
+        }
+        StyleValueData::Keyword {
+            keyword: keyword::CONTEXT_STROKE,
+        } => {
+            paint.kind = SVG_PAINT_CONTEXT_STROKE;
+            paint
+        }
         StyleValueData::ValueList { values: list, .. } if list.as_slice().len() == 2 => {
             let components = list.as_slice();
             paint.kind = SVG_PAINT_URL;

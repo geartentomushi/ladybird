@@ -15,6 +15,7 @@ use crate::painting::paint_read::{GeometryRead, PaintRead};
 use crate::painting::paintable_data::FfiPixelBox;
 use crate::painting::paintable_geometry;
 use crate::painting::record::order_tree::ProducerKind;
+use crate::painting::record::paint::svg::SvgContextPaint;
 use crate::painting::record::trace::{Action, Observer, Operation};
 use crate::painting::record::{PaintPhase, PaintRecorder};
 use crate::painting::visual_context::build::{
@@ -49,7 +50,7 @@ fn affine_of_matrix(matrix: libgfx_rust::FloatMatrix4x4) -> AffineTransform {
 }
 
 // Both spaces record in user units scaled by the device pixel ratio. That scale cancels out of the linear part.
-fn scale_affine_for_device_pixels(mut transform: AffineTransform, device_scale: f32) -> AffineTransform {
+pub(super) fn scale_affine_for_device_pixels(mut transform: AffineTransform, device_scale: f32) -> AffineTransform {
     transform.values[4] *= device_scale;
     transform.values[5] *= device_scale;
     transform
@@ -642,7 +643,7 @@ impl<O: Observer> PaintRecorder<'_, O> {
     }
 
     // https://svgwg.org/svg2-draft/painting.html#RenderingMarkers
-    pub(crate) fn paint_svg_markers(&mut self, placements: &[SvgMarkerPlacement]) {
+    pub(crate) fn paint_svg_markers(&mut self, placements: &[SvgMarkerPlacement], context_paint: SvgContextPaint) {
         // Markers inside marker content repaint once per enclosing placement, which multiplies at every level.
         const MAX_NESTED_MARKER_PAINTS_PER_PLACEMENT: usize = 128;
         let device_scale = self.inputs.device_pixels_per_css_pixel as f32;
@@ -660,7 +661,9 @@ impl<O: Observer> PaintRecorder<'_, O> {
                 Some(remaining) => *remaining -= 1,
                 None => self.nested_svg_marker_paint_budget = Some(MAX_NESTED_MARKER_PAINTS_PER_PLACEMENT),
             }
+            let enclosing_context_paint = self.svg_context_paint.replace(context_paint);
             self.paint_svg_marker(placement, device_scale);
+            self.svg_context_paint = enclosing_context_paint;
             if enclosing_budget.is_none() {
                 self.nested_svg_marker_paint_budget = None;
             }
@@ -715,12 +718,15 @@ impl<O: Observer> PaintRecorder<'_, O> {
         };
         let enclosing_walk = self.svg_resource_walk.replace(walk);
         let enclosing_transform = self.recorder.set_ambient_inline_transform(Some(root_transform));
+        let enclosing_context_paint = self.svg_context_paint;
         // CSS backgrounds and borders do not apply to a <marker>, which renders only its content.
         if self.source.node_kind_if_live(root) != Some(NodeKind::SVGMarkerBox) {
+            self.svg_context_paint = None;
             self.record_box_phase_inside_resource(root, PaintPhase::Background);
             self.record_box_phase_inside_resource(root, PaintPhase::Border);
         }
         self.paint_svg_box_inside_resource(root, root_transform, include_root_element_transform);
+        self.svg_context_paint = enclosing_context_paint;
         self.recorder.set_ambient_inline_transform(enclosing_transform);
         self.svg_resource_walk = enclosing_walk;
         self.recorder.set_accumulated_visual_context(walk.enclosing_context);

@@ -5,6 +5,7 @@
  */
 
 use super::*;
+use crate::css::svg_paint::{resolve_svg_use_paint, svg_paint_color};
 use crate::layout::used_transform;
 use crate::svg::marker::{MarkerVertex, SegmentDirection, line_direction, orient_subpath};
 use ak::math;
@@ -763,6 +764,7 @@ pub struct SvgGeometry {
     pub viewport_user_rect: FloatRect,
     /// The SVG viewport that the element lays its contents out in, where it lays out contents of its own.
     pub establishes_viewport: bool,
+    pub is_use_element: bool,
     pub established_viewport_user_rect: FloatRect,
 }
 
@@ -4639,7 +4641,7 @@ impl<'pass> SvgFormattingContext<'pass> {
                         height: self.viewport_height,
                     }),
                 );
-                let thickness = self.visible_stroke_width_in(style);
+                let thickness = self.visible_stroke_width_in(style, None);
                 let mut stroke_box = FloatRect::new(x, y, width, height);
                 if thickness > 0.0 {
                     let outline = path.stroke_to_fill(&libgfx_rust::path::StrokeStyle {
@@ -4698,17 +4700,36 @@ impl<'pass> SvgFormattingContext<'pass> {
 
     /// The stroke width the path's bounding box has to grow by: an invisible stroke takes up no
     /// room.
-    // NB: CSS geometry-effect metadata relies on this reading only stroke color and width.
+    // NB: CSS geometry-effect metadata relies on this reading only stroke paint and width
+    //     (and fill paint when the stroke uses context-fill).
     //     If SVG bounds begin accounting for caps, joins, miter limits, or stroke opacity,
     //     mark those properties as affecting layout geometry as well.
     fn visible_stroke_width(&self, node: Node) -> f32 {
-        self.visible_stroke_width_in(self.style(node))
+        self.visible_stroke_width_in(self.style(node), Some(node))
     }
 
     /// The stroke width the bounding box of a path in the given style has to grow by, as visible_stroke_width() says.
-    fn visible_stroke_width_in(&self, style: StyleValues<'_>) -> f32 {
+    fn visible_stroke_width_in(&self, style: StyleValues<'_>, mut node: Option<Node>) -> f32 {
         let svg = style.inherited_svg();
-        let stroke_is_visible = crate::css::svg_paint::svg_paint_color(&svg.stroke, style.current_color())
+        let stroke = resolve_svg_use_paint(&svg.stroke, || {
+            while let Some(child) = node {
+                let parent = self.run.pass.parent(child);
+                if parent.is_invalid() {
+                    break;
+                }
+                let kind = self.run.pass.node_data(parent).kind.get();
+                if !node_facts::kind_is_svg_content(kind) || node_facts::kind_is_svg_resource_box(kind) {
+                    break;
+                }
+                node = Some(parent);
+                if self.svg_attributes(parent).is_use_element {
+                    return Some(self.style(parent).inherited_svg());
+                }
+            }
+            None
+        });
+        let stroke_is_visible = stroke
+            .and_then(|paint| svg_paint_color(paint, style.current_color()))
             .is_some_and(|color| color >> 24 != 0);
         if !stroke_is_visible {
             return 0.0;
@@ -4752,6 +4773,7 @@ impl<'pass> SvgFormattingContext<'pass> {
             let svg = &mut svg.facts;
             svg.additional_element_transform =
                 (!facts.additional_element_transform.is_identity()).then_some(facts.additional_element_transform);
+            svg.visible_stroke_width = facts.visible_stroke_width;
             svg.resource_content_units_are_object_bounding_box =
                 attributes.content_units == SVG_UNITS_OBJECT_BOUNDING_BOX;
             svg.author_path_length = attributes.has_path_length.then_some(attributes.path_length);
@@ -4814,6 +4836,7 @@ impl<'pass> SvgFormattingContext<'pass> {
             object_bounding_box,
             stroke_bounding_box,
             viewport_user_rect: self.viewport_user_rect,
+            is_use_element: self.svg_attributes(node).is_use_element,
             ..Default::default()
         };
         geometry.local_transform = self.local_transform(node, &geometry);
@@ -5264,13 +5287,17 @@ impl<'pass> SvgFormattingContext<'pass> {
             .arena()
             .with_current_committed_fragment_link(shape, |link| link.clone())?;
         let fragment = link.fragment.clone();
-        fragment.svg()?.path.as_ref()?;
+        let svg = fragment.svg()?;
+        svg.path.as_ref()?;
+        if svg.facts.visible_stroke_width != self.visible_stroke_width(shape) {
+            return None;
+        }
         let committed_offset = link.offset_in_frame(
             self.run.pass.frame,
             fragment_tree::committed_content_size_of(&self.run.pass, link.placement.containing_block),
         );
         // The transform and the viewport are what the shape's geometry takes from outside its own boxes.
-        let committed_geometry = fragment.svg()?.geometry;
+        let committed_geometry = svg.geometry;
         let geometry = self.geometry_of(
             shape,
             committed_geometry.object_bounding_box,
