@@ -409,30 +409,38 @@ impl PlanTree {
                         columns.push(column);
                     }
                 }
+                let mut populated_columns = 0;
                 for (level, end) in annotations {
                     let whitespace = self.node(level).next_sibling();
                     let mut unit = self.node(level).first_child();
                     for (index, &column) in columns.iter().enumerate() {
-                        let next = if unit.is_invalid() {
-                            unit
-                        } else {
-                            self.node(unit).next_sibling()
-                        };
+                        if unit.is_invalid() {
+                            break;
+                        }
+                        populated_columns = populated_columns.max(index + 1);
+                        let next = self.node(unit).next_sibling();
                         let fragment = if index == 0 {
                             self.move_child(level, column);
                             level
                         } else {
                             let fragment = self.ruby_annotation_level_fragment(level, column);
-                            if !unit.is_invalid() {
-                                self.move_child(unit, fragment);
-                            }
+                            self.move_child(unit, fragment);
                             fragment
                         };
-                        if !unit.is_invalid() && next.is_invalid() && whitespace != end {
+                        if next.is_invalid() && whitespace != end {
                             self.wrap_ruby_range(self.node(fragment).last_child(), whitespace, end);
                         }
                         unit = next;
                     }
+                }
+                // Keep empty columns eligible for wrapping and justification without allocating a fragment per level.
+                for &column in &columns[populated_columns..] {
+                    self.ruby_wrapper(
+                        column,
+                        NodeSlotId::INVALID,
+                        FfiDisplay::internal(display_internal::RUBY_TEXT_CONTAINER),
+                        AnonymousStyleKind::EmptyRubyAnnotation,
+                    );
                 }
             } else {
                 let column = self.ruby_column(ruby, first_base);

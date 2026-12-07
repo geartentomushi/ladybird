@@ -1,0 +1,2 @@
+vertical-rl facing readings do not overlap: true
+vertical-lr facing readings do not overlap: true

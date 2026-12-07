@@ -1,0 +1,76 @@
+<!doctype html>
+<script src="../include.js"></script>
+<style>
+    .sample { display: inline-block; vertical-align: top; font: 32px/1 monospace; white-space: nowrap; }
+    .rl { writing-mode: vertical-rl; }
+    .lr { writing-mode: vertical-lr; }
+    rt { font-size: 16px; }
+</style>
+<div class="sample rl" id="rl"><ruby><rb>A</rb><rb>B</rb>
+    <rt>x</rt><rt>y</rt></ruby></div>
+<div class="sample lr" id="lr"><ruby><rb>A</rb><rb>B</rb>
+    <rtc style="direction: ltr"><rt>x</rt><rt>y</rt></rtc></ruby></div>
+<div class="sample rl" id="empty"><ruby>A<rtc></rtc></ruby></div>
+<div class="sample rl" id="long"></div>
+<script>
+    test(() => {
+        const centerY = rect => rect.top + rect.height / 2;
+        const centerX = rect => rect.left + rect.width / 2;
+        const rects = (sample, tag) => [...sample.querySelectorAll(tag)].map(node => node.getBoundingClientRect());
+        const pairedOn = (sample, side) => {
+            const bases = rects(sample, "rb");
+            const readings = rects(sample, "rt");
+            return bases.length === readings.length && bases.every((base, index) => {
+                const reading = readings[index];
+                return Math.abs(centerY(base) - centerY(reading)) < 0.1 &&
+                    Math.sign(centerX(reading) - centerX(base)) === side;
+            });
+        };
+        const rl = document.getElementById("rl");
+        const lr = document.getElementById("lr");
+        for (const [mode, sample] of [["vertical-rl", rl], ["vertical-lr", lr]]) {
+            println(`${mode} over pairs readings on the right: ${pairedOn(sample, 1)}`);
+            const positionOwner = sample.querySelector("rtc") ?? sample.querySelector("ruby");
+            positionOwner.style.rubyPosition = "under";
+            println(`${mode} under moves readings to the left: ${pairedOn(sample, -1)}`);
+        }
+
+        lr.style.direction = "rtl";
+        lr.style.textOrientation = "sideways";
+        println(`Opposite reading direction preserves pairing: ${pairedOn(lr, -1)}`);
+        const [firstReading, secondReading] = rects(lr, "rt");
+        println("RTL places the first reading below the second: " + (centerY(firstReading) > centerY(secondReading)));
+        lr.querySelector("ruby").insertBefore(document.createElement("rb"), lr.querySelector("rtc")).textContent = "C";
+        const oldReading = lr.querySelector("rt").getBoundingClientRect();
+        lr.querySelector("rtc").appendChild(document.createElement("rt")).textContent = "z";
+        println(`Appended reading pairs with its base: ${oldReading.height > 0 && pairedOn(lr, -1)}`);
+        lr.style.writingMode = "vertical-rl";
+        println(`Changing writing mode keeps paired readings on the left: ${pairedOn(lr, -1)}`);
+        const empty = document.getElementById("empty").querySelector("rtc");
+        println(`An empty annotation level has one box: ${empty.getClientRects().length === 1}`);
+
+        const count = 512;
+        const long = document.getElementById("long");
+        long.innerHTML = "<ruby>" + "<rb>A</rb>".repeat(count) +
+            "<rtc>" + "<rt>x</rt>".repeat(count) + "</rtc></ruby>";
+        const levelRects = [...long.querySelector("rtc").getClientRects()];
+        println(`All fragments of a long level are present and ordered: ${levelRects.length === count &&
+            levelRects.every((rect, index) => index === 0 || rect.top > levelRects[index - 1].top)}`);
+
+        long.innerHTML = "<ruby>" + "<rb>A</rb>".repeat(8) + "<rtc><rt>x</rt></rtc>".repeat(4) + "</ruby>";
+        const sparseLayout = internals.dumpLayoutTree(long.querySelector("ruby"));
+        println(`Annotation boxes in the sparse layout: ${(sparseLayout.match(/<rtc>/gi) ?? []).length}`);
+
+        long.innerHTML = "<ruby><rb>A</rb><rb>B</rb><rtc style='ruby-position: over'><rt>x</rt></rtc>" +
+            "<rtc><rt>y</rt><rt>z</rt></rtc></ruby>";
+        const [firstLevel, secondLevel] = long.querySelectorAll("rtc");
+        const onSide = side => {
+            const bases = rects(long, "rb");
+            return rects(secondLevel, "rt").every((reading, index) =>
+                Math.sign(centerX(reading) - centerX(bases[index])) === side);
+        };
+        println(`The sparse first level makes both alternate readings go left: ${onSide(-1)}`);
+        firstLevel.style.rubyPosition = "under";
+        println(`Moving the sparse first level makes both alternate readings go right: ${onSide(1)}`);
+    });
+</script>

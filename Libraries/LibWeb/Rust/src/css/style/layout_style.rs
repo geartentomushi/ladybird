@@ -29,6 +29,7 @@ pub(crate) enum AnonymousStyleKind {
     FieldsetContentWrapper,
     RubyColumn,
     RubyAnnotation,
+    EmptyRubyAnnotation,
     InlineStyleWrapper,
     /// The inline box a writing suggestion's text renders in after the caret.
     WritingSuggestion,
@@ -562,6 +563,9 @@ impl LayoutStyle {
                     values.line_height = ComputedStyleValueHandle::length(0.0);
                     values.resolved_line_height_used = Default::default();
                 });
+            }
+            AnonymousStyleKind::EmptyRubyAnnotation => {
+                style.set_display(FfiDisplay::internal(display_internal::RUBY_TEXT_CONTAINER));
             }
             AnonymousStyleKind::TableRow => style.set_display(FfiDisplay::internal(display_internal::TABLE_ROW)),
             AnonymousStyleKind::TableCell | AnonymousStyleKind::MissingTableCell => {

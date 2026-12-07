@@ -8,6 +8,8 @@
 <div><ruby id="position"><rb>AAAA</rb><rb>BB</rb><rtc><rt>a</rt><rt>b</rt></rtc></ruby></div>
 <div><ruby id="append"><rb>AAAA</rb><rb>BB</rb><rtc><rt>a</rt></rtc></ruby></div>
 <div><ruby id="alternate"><rb>AAAA</rb><rb>BB</rb><rtc><rt>a</rt></rtc><rtc style="ruby-position: alternate"><rt>b</rt><rt>c</rt></rtc></ruby></div>
+<div id="sparse-line"><ruby><rb>AA<span> </span></rb><rb>BB</rb><rtc><rt>a</rt></rtc></ruby></div>
+<div id="sparse-levels"><ruby><rb>AA</rb><rb>BB<span> </span></rb><rb>CC</rb><rtc><rt>a</rt></rtc><rtc><rt>b</rt><rt>c</rt></rtc></ruby></div>
 <script>
     test(() => {
         const rects = (id, selector) => Array.from(document.getElementById(id).querySelectorAll(selector), node => node.getBoundingClientRect());
@@ -30,5 +32,24 @@
         const alternate = rects("alternate", "rtc + rtc > rt");
         const alternateBases = rects("alternate", "rb");
         println(`Both readings in the alternating level are below: ${alternate.every((reading, index) => reading.top >= alternateBases[index].bottom)}`);
+
+        const line = document.getElementById("sparse-line");
+        const [first, second] = rects("sparse-line", "rb");
+        line.style.width = `${first.width + second.width / 2}px`;
+        const [wrappedFirst, wrappedSecond] = rects("sparse-line", "rb");
+        println(`A trailing base space wraps before a column without a reading: ${wrappedSecond.top > wrappedFirst.top}`);
+        line.style.width = "240px";
+        line.style.textAlignLast = "justify";
+        const [justifiedFirst, justifiedSecond] = rects("sparse-line", "rb");
+        println(`Justification reaches the column without a reading: ${justifiedSecond.left - justifiedFirst.left > second.left - first.left}`);
+
+        const sparseLevels = document.getElementById("sparse-levels");
+        const [shortLevel, longLevel] = sparseLevels.querySelectorAll("rtc");
+        const [firstBase, secondBase, thirdBase] = rects("sparse-levels", "rb");
+        sparseLevels.style.width = `${secondBase.right - firstBase.left + thirdBase.width / 2}px`;
+        const [wrappedFirstBase, wrappedSecondBase, wrappedThirdBase] = rects("sparse-levels", "rb");
+        println(`A trailing base wraps after sparse annotation levels: ${wrappedFirstBase.top === wrappedSecondBase.top && wrappedThirdBase.top > wrappedSecondBase.top}`);
+        println(`The shorter level exposes only its reading's fragment: ${shortLevel.getClientRects().length === 1}`);
+        println(`The longer level exposes only its two readings' fragments: ${longLevel.getClientRects().length === 2}`);
     });
 </script>

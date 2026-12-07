@@ -948,6 +948,11 @@ Status tags:
 - **Why it existed**: Ladybird dropped `@font-palette-values` rules while parsing.
 - **Fix**: Parse the rule and its descriptors and expose them through `CSSFontPaletteValuesRule`. This does not change how fonts are painted.
 
+### [PR #239](https://github.com/geartentomushi/ladybird/pull/239) — Lay out ruby annotations in vertical text *(Active)*
+- **Issue**: Ruby annotations appeared inline after their bases in vertical text.
+- **Why it existed**: Only horizontal ruby used paired base and annotation columns.
+- **Fix**: Use the same pairing and layout in vertical-rl and vertical-lr, with `ruby-position: over` on the right and `under` on the left.
+
 ### Basic horizontal ruby annotation layout *(Active; [PR #198](https://github.com/geartentomushi/ladybird/pull/198))*
 - **Issue**: Ruby annotations appeared beside the base text rather than above or below it.
 - **Why it existed**: The inline layout treated the bases and annotations as one sequence.

@@ -45,7 +45,11 @@ asyncTest(async done => {
     const recursiveRuby = document.getElementById("recursive-ruby");
     const nestedBlock = document.getElementById("nested-block");
     recursiveRuby.style.writingMode = "vertical-rl";
-    println(`Switching to vertical writing restores the descendant's block display: ${getComputedStyle(nestedBlock).display === "block"}`);
+    println(`Switching to vertical-rl preserves inlinification: ${getComputedStyle(nestedBlock).display === "inline-block"}`);
+    recursiveRuby.style.writingMode = "vertical-lr";
+    println(`Switching to vertical-lr preserves inlinification: ${getComputedStyle(nestedBlock).display === "inline-block"}`);
+    recursiveRuby.style.writingMode = "sideways-lr";
+    println(`Switching to unsupported sideways writing restores block display: ${getComputedStyle(nestedBlock).display === "block"}`);
     recursiveRuby.style.writingMode = "horizontal-tb";
     println(`Switching back to horizontal writing inlinifies the descendant again: ${getComputedStyle(nestedBlock).display === "inline-block"}`);
     ruby.style.position = "relative";

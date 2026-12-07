@@ -30,6 +30,7 @@ pub(crate) struct LayoutScratch {
     prepared_inline_content_memos: super::prepared_inline_content::PreparedInlineContentMemos,
     /// Effective trim on each edge in the physical frame, valid only for the current stage's styles and box tree.
     pub(super) text_box_trim_memo: std::sync::Mutex<inline_formatting_context::TextBoxTrimMemo>,
+    pub(super) ruby_annotation_positions: std::sync::Mutex<crate::fast_hash::FastMap<Node, bool>>,
     fragment_builder_scratch: fragment_tree::FragmentBuilderScratch,
     pub(super) column_abspos_eligibility: std::sync::OnceLock<super::abspos_engine::ColumnAbsposEligibility>,
 }
@@ -64,6 +65,7 @@ impl LayoutScratch {
         bytes += self.text_memos.heap_size(&mut report.sizer);
         bytes += self.prepared_inline_content_memos.heap_size(&mut report.sizer);
         bytes += crate::heap_size::map_bytes(&*self.text_box_trim_memo.lock().unwrap());
+        bytes += crate::heap_size::map_bytes(&*self.ruby_annotation_positions.lock().unwrap());
         report.add(LayoutMemoryOwner::Memos, bytes);
         // NB: The committed fragments were counted before these, so only what the memos alone hold is counted here.
         for fragment in &cached_fragments {
@@ -239,6 +241,7 @@ impl LayoutScratch {
     /// Brings the run memos up to date with what the arena's writes since the last call did to their boxes.
     pub(super) fn apply_memo_invalidations(&mut self, arena: &mut LayoutNodeArena) {
         self.column_abspos_eligibility.take();
+        self.ruby_annotation_positions.get_mut().unwrap().clear();
         let slot_count = arena.slot_capacity();
         self.intrinsic_size_caches.cover_slots(slot_count);
         self.text_memos.cover_text_states(arena.text_state_capacity());

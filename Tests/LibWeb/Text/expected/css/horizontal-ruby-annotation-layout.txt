@@ -12,7 +12,9 @@ Unjustified bare ruby keeps its natural width: true
 A spanning annotation and bare ruby justify to the same base positions: true
 Block ruby also lays out annotations above the base: true
 Inlinification reaches through inline descendants: true
-Switching to vertical writing restores the descendant's block display: true
+Switching to vertical-rl preserves inlinification: true
+Switching to vertical-lr preserves inlinification: true
+Switching to unsupported sideways writing restores block display: true
 Switching back to horizontal writing inlinifies the descendant again: true
 Ruby and annotation relative offsets accumulate without moving the line: true
 opening punctuation wraps with the ruby base: true

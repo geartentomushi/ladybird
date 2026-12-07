@@ -387,7 +387,10 @@ impl RetainedState {
             let longhands = view.longhands();
             let display = longhands.effective_display(view.animated_overlay);
             if !display.is_contents() {
-                if longhands.effective_writing_mode(view.animated_overlay) != writing_mode::HORIZONTAL_TB {
+                if !matches!(
+                    longhands.effective_writing_mode(view.animated_overlay),
+                    writing_mode::HORIZONTAL_TB | writing_mode::VERTICAL_RL | writing_mode::VERTICAL_LR
+                ) {
                     break;
                 }
                 if display.is_ruby_inside() || display.is_internal_ruby() {

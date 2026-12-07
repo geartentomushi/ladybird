@@ -1,0 +1,32 @@
+<!doctype html>
+<script src="../include.js"></script>
+<style>
+    #sample { display: inline-block; writing-mode: vertical-rl; font: 32px/1 monospace; }
+    #wrapper { display: contents; }
+    rt { font-size: 16px; }
+</style>
+<div id="sample"><ruby><rb>AA</rb><rb>BB</rb><span id="wrapper"><rtc><rt>x</rt><rt>y</rt></rtc></span></ruby></div>
+<script>
+    test(() => {
+        const rects = tag => [...sample.querySelectorAll(tag)].map(node => node.getBoundingClientRect());
+        const center = r => r.top + r.height / 2;
+        const paired = () => {
+            const bases = rects("rb");
+            const readings = rects("rt");
+            return readings.length === bases.length && bases.every((base, i) =>
+                readings[i].width > 0 && Math.abs(center(readings[i]) - center(base)) < 0.1);
+        };
+        println("A boxless wrapper preserves pairing: " + paired());
+        const base = document.createElement("rb");
+        base.textContent = "CC";
+        wrapper.before(base);
+        const rt = document.createElement("rt");
+        rt.textContent = "z";
+        wrapper.querySelector("rtc").append(rt);
+        println("An appended reading through a boxless wrapper pairs: " + paired());
+        wrapper.style.display = "block";
+        println("A boxed wrapper interrupts pairing: " + (!paired()));
+        wrapper.style.display = "contents";
+        println("Restoring the boxless wrapper restores pairing: " + paired());
+    });
+</script>

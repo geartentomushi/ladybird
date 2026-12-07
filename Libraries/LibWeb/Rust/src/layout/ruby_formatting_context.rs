@@ -14,9 +14,17 @@ use super::{
     ParticipationInParentFormattingContext, line_builder::TextLayoutBounds, style_values::StyleValues, used_values,
 };
 use crate::css::computed_value_views::ComputedValuesView;
-use crate::css::css_enums::{direction, display_internal, keyword};
+use crate::css::css_enums::{direction, display_internal, keyword, writing_mode};
 use crate::css::css_pixels::CssPixels;
 use crate::css::style_value::StyleValueData;
+
+pub(super) fn lays_out_ruby_columns(style: ComputedValuesView<'_>) -> bool {
+    style.display().is_ruby_inside()
+        && matches!(
+            style.writing_mode(),
+            writing_mode::HORIZONTAL_TB | writing_mode::VERTICAL_RL | writing_mode::VERTICAL_LR
+        )
+}
 
 fn annotation_box(pass: &super::LayoutPass<'_>, wrapper: Node) -> Node {
     let facts = NodeFacts::new(pass, wrapper);
@@ -34,6 +42,67 @@ fn is_annotation_wrapper(pass: &super::LayoutPass<'_>, wrapper: Node) -> bool {
             NodeFacts::new(pass, child).display().internal,
             display_internal::RUBY_TEXT | display_internal::RUBY_TEXT_CONTAINER
         )
+}
+
+fn annotation_is_under(
+    pass: &super::LayoutPass<'_>,
+    column: Node,
+    annotation: Node,
+    previous_under: Option<bool>,
+) -> bool {
+    let facts = NodeFacts::new(pass, annotation);
+    let position_style = if facts.display().internal == display_internal::RUBY_TEXT_CONTAINER {
+        facts
+    } else {
+        NodeFacts::new(pass, column)
+    };
+    match position_style
+        .computed_values_view_if_styled()
+        .and_then(|style| style.ruby_position())
+    {
+        Some(StyleValueData::Keyword {
+            keyword: keyword::UNDER,
+        }) => true,
+        Some(StyleValueData::Keyword {
+            keyword: keyword::ALTERNATE,
+        }) => previous_under == Some(false),
+        Some(StyleValueData::ValueList { values, .. }) => previous_under.map_or_else(
+            || {
+                matches!(
+                    values.as_slice().last().map(|value| value.data()),
+                    Some(StyleValueData::Keyword {
+                        keyword: keyword::UNDER
+                    })
+                )
+            },
+            |under| !under,
+        ),
+        _ => false,
+    }
+}
+
+fn split_annotation_is_under(pass: &super::LayoutPass<'_>, annotation: Node) -> Option<bool> {
+    let arena = pass.arena();
+    let principal = arena.bound_row(arena.dom_node_style_node(annotation)?);
+    if principal.is_invalid() || principal == annotation {
+        return None;
+    }
+    let mut positions = pass.ruby_annotation_positions().lock().unwrap();
+    if let Some(&under) = positions.get(&principal) {
+        return Some(under);
+    }
+    // Every split level has a reading in the first column, even if it is absent from later ones.
+    let first_column = pass.parent(principal);
+    let mut previous = None;
+    for level in pass
+        .children(first_column)
+        .filter(|&child| is_annotation_wrapper(pass, child))
+    {
+        let under = annotation_is_under(pass, first_column, annotation_box(pass, level), previous);
+        positions.insert(level, under);
+        previous = Some(under);
+    }
+    positions.get(&principal).copied()
 }
 
 pub(super) fn is_paired_annotation_level(data: &NodeData, style: Option<ComputedValuesView<'_>>) -> bool {
@@ -259,46 +328,12 @@ impl<'pass> FormattingContextAlgorithm<'pass> for RubyColumnFormattingContext {
         let mut previous_under = None;
         let mut annotations = Vec::new();
         for (wrapper, layout) in layers {
-            let annotation = NodeFacts::new(&run.pass, annotation_box(&run.pass, wrapper));
-            let position_style = if annotation.display().internal == display_internal::RUBY_TEXT_CONTAINER {
-                annotation
-            } else {
-                NodeFacts::new(&run.pass, run.box_)
-            };
-            let under = match position_style
-                .computed_values_view_if_styled()
-                .and_then(|style| style.ruby_position())
-            {
-                Some(StyleValueData::Keyword {
-                    keyword: keyword::UNDER,
-                }) => true,
-                Some(StyleValueData::Keyword {
-                    keyword: keyword::ALTERNATE,
-                }) => previous_under == Some(false),
-                Some(StyleValueData::ValueList { values, .. }) => previous_under.map_or_else(
-                    || {
-                        matches!(
-                            values.as_slice().last().map(|value| value.data()),
-                            Some(StyleValueData::Keyword {
-                                keyword: keyword::UNDER
-                            })
-                        )
-                    },
-                    |under| !under,
-                ),
-                _ => false,
-            };
+            let annotation = annotation_box(&run.pass, wrapper);
+            let under = (layout.is_none())
+                .then(|| split_annotation_is_under(&run.pass, annotation))
+                .flatten()
+                .unwrap_or_else(|| annotation_is_under(&run.pass, run.box_, annotation, previous_under));
             previous_under = Some(under);
-            if layout.is_none()
-                && run.pass.first_child(wrapper).is_invalid()
-                && run
-                    .pass
-                    .arena()
-                    .dom_node_style_node(wrapper)
-                    .is_some_and(|element| run.pass.arena().bound_row(element) != wrapper)
-            {
-                continue;
-            }
             let layout = layout.unwrap_or_else(|| {
                 lay_out_child(
                     run,
@@ -310,7 +345,9 @@ impl<'pass> FormattingContextAlgorithm<'pass> for RubyColumnFormattingContext {
                 )
             });
             let cells = layout.cells();
-            let top = if under {
+            // In vertical-lr the frame's block axis points right, which is line-over.
+            let at_block_end = under ^ (run.pass.frame.writing_mode() == writing_mode::VERTICAL_LR);
+            let top = if at_block_end {
                 let top = base_height - half_leading + below;
                 below += cells.content_block_size;
                 top
@@ -325,9 +362,17 @@ impl<'pass> FormattingContextAlgorithm<'pass> for RubyColumnFormattingContext {
         if !root_cells.has_definite_inline_size {
             root_cells.set_content_inline_size(inline_size);
         }
-        let extra = (above + below - half_leading * 2).max(CssPixels::default());
-        let extra_below = (below - half_leading).clamp(CssPixels::default(), extra);
-        let extra_above = extra - extra_below;
+        let (extra_above, extra_below) = if run.pass.frame.writing_mode() == writing_mode::HORIZONTAL_TB {
+            let extra = (above + below - half_leading * 2).max(CssPixels::default());
+            let extra_below = (below - half_leading).clamp(CssPixels::default(), extra);
+            (extra - extra_below, extra_below)
+        } else {
+            // Facing readings on adjacent lines each get their own half of the leading.
+            (
+                (above - half_leading).max(CssPixels::default()),
+                (below - half_leading).max(CssPixels::default()),
+            )
+        };
         let inline_size = justified_inline_size.unwrap_or(inline_size);
         let rtl = StyleValues::for_node(&run.pass, run.box_).direction() == direction::RTL;
         let mut start = CssPixels::default();
