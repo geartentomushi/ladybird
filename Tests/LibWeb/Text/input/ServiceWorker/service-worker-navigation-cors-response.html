@@ -1,0 +1,65 @@
+<!doctype html>
+<script src="../include.js"></script>
+<script>
+    promiseTest(async () => {
+        const server = httpTestServer();
+        const directory = `/service-worker-navigation-cors-response-${uniqueID()}`;
+        const html = { "Content-Type": "text/html", "Cache-Control": "no-store" };
+        const corsURL = new URL(await server.createEcho("GET", `${directory}/cors.html`, {
+            status: 200,
+            headers: { ...html, "Access-Control-Allow-Origin": "*" },
+            body: "<title>Cross-origin CORS response</title>",
+        }));
+        corsURL.hostname = uniqueLocalhostHostname("cors");
+        const target = await server.createEcho("GET", `${directory}/target.html`, {
+            status: 200,
+            headers: html,
+            body: "<title>Original network response</title>",
+        });
+        const scriptURL = await server.createEcho("GET", `${directory}/worker.js`, {
+            status: 200,
+            headers: { "Content-Type": "text/javascript", "Cache-Control": "no-store" },
+            body: `self.addEventListener("fetch", event => {
+                if (event.request.mode === "navigate" && event.request.url === ${JSON.stringify(target)})
+                    event.respondWith(fetch(${JSON.stringify(corsURL.href)}));
+            });`,
+        });
+        const setupURL = await server.createEcho("GET", `${directory}/setup.html`, {
+            status: 200,
+            headers: html,
+            body: `<!doctype html><script>
+                (async () => {
+                    const registration = await navigator.serviceWorker.register(${JSON.stringify(scriptURL)});
+                    const worker = registration.installing ?? registration.waiting ?? registration.active;
+                    if (worker.state !== "activated")
+                        await new Promise(resolve => worker.addEventListener("statechange", () => worker.state === "activated" && resolve()));
+                    const frame = document.createElement("iframe");
+                    const loaded = new Promise(resolve => frame.onload = resolve);
+                    frame.src = ${JSON.stringify(target)};
+                    document.body.appendChild(frame);
+                    await loaded;
+                    const documentLoaded = frame.contentDocument;
+                    parent.postMessage([
+                        "activated",
+                        documentLoaded?.title ?? "No same-origin document",
+                        "Original URL: " + (documentLoaded?.URL === ${JSON.stringify(target)}),
+                        "Original origin: " + (documentLoaded?.defaultView.origin === ${JSON.stringify(new URL(target).origin)}),
+                        "Controller: " + (documentLoaded?.defaultView.navigator.serviceWorker.controller?.scriptURL === ${JSON.stringify(scriptURL)}),
+                    ], "*");
+                })().catch(error => parent.postMessage(String(error), "*"));
+            <\/script>`,
+        });
+        const frame = document.createElement("iframe");
+        const result = await new Promise(resolve => {
+            window.addEventListener("message", function activated(event) {
+                if (event.source !== frame.contentWindow)
+                    return;
+                window.removeEventListener("message", activated);
+                resolve(event.data);
+            });
+            frame.src = setupURL;
+            document.body.appendChild(frame);
+        });
+        println(Array.isArray(result) ? result.join("\n") : result);
+    });
+</script>

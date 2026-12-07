@@ -418,9 +418,10 @@ void NavigationParamsCreation::dispatch_service_worker_fetch(WebContentClient& e
     using namespace Web::Fetch::Infrastructure;
     auto origin = request->current_url().origin();
     auto site = URL::Site::serialize_for_partitioning(origin);
+    auto is_navigation = request->mode() == Request::Mode::Navigate && request->is_navigation_request();
     auto weak_client = endpoint.make_weak_ptr<WebContentClient>();
     auto request_id = endpoint.handle_navigation_service_worker_fetch(scope, owner_token, request, *m_reserved_client_id,
-        [weak_this = make_weak_ptr(), origin = move(origin), site = move(site), weak_client, complete = move(complete)](bool owns_registration, u8 type, Optional<Web::HTML::NavigationResponseDescriptor> result) mutable {
+        [weak_this = make_weak_ptr(), origin = move(origin), site = move(site), is_navigation, weak_client, complete = move(complete)](bool owns_registration, u8 type, Optional<Web::HTML::NavigationResponseDescriptor> result) mutable {
             auto self = weak_this.strong_ref();
             if (!self || self->m_cancelled)
                 return;
@@ -443,9 +444,11 @@ void NavigationParamsCreation::dispatch_service_worker_fetch(WebContentClient& e
                 complete(Response::network_error("The service worker navigation renderer closed"_string));
                 return;
             }
+            // Fetch validates the CORS response and replaces its URL with the request URL before document creation.
+            auto is_cors_navigation = is_navigation && type == to_underlying(Response::Type::CORS);
             if (client->site_of_hosted_documents() != site || !client->has_hosted_document_of_origin(origin)
                 || result->body.has<Web::HTML::NavigationResponseBodyHandle>()
-                || any_of(result->url_list, [&](auto const& url) { return !url.origin().is_same_origin(origin); })) {
+                || (!is_cors_navigation && any_of(result->url_list, [&](auto const& url) { return !url.origin().is_same_origin(origin); }))) {
                 complete(Response::network_error("Service worker navigation response lost its provenance"_string));
                 return;
             }
