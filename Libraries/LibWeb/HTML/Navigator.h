@@ -50,6 +50,7 @@ public:
     void set_battery_promise(GC::Ref<WebIDL::Promise> promise) { m_battery_promise = promise; }
 
     GC::Ref<ServiceWorker::ServiceWorkerContainer> service_worker();
+    void refresh_service_worker_ready();
     GC::Ref<NavigatorUAData> user_agent_data();
 
     GC::Ref<MediaCapabilitiesAPI::MediaCapabilities> media_capabilities();

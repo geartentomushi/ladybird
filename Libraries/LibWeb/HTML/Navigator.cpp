@@ -195,6 +195,12 @@ GC::Ref<ServiceWorker::ServiceWorkerContainer> Navigator::service_worker()
     return *m_service_worker_container;
 }
 
+void Navigator::refresh_service_worker_ready()
+{
+    if (m_service_worker_container)
+        m_service_worker_container->refresh_ready();
+}
+
 GC::Ref<MediaCapabilitiesAPI::MediaCapabilities> Navigator::media_capabilities()
 {
     if (!m_media_capabilities)

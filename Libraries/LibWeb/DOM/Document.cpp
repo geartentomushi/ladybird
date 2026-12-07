@@ -640,6 +640,10 @@ WebIDL::ExceptionOr<GC::Ref<Document>> Document::create_and_initialize(Type type
 
     // 14. Set window's associated Document to document.
     window->set_associated_document(*document);
+    if (initialization.window.has<HTML::ReusedWindow>()) {
+        if (auto navigator = window->navigator_if_created())
+            navigator->refresh_service_worker_ready();
+    }
 
     // https://w3c.github.io/webappsec-upgrade-insecure-requests/#nesting
     // AD-HOC: A Document in a child navigable inherits the insecure requests policy of its container's node document

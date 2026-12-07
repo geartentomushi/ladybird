@@ -126,7 +126,7 @@ Status tags:
 ### [PR #119](https://github.com/geartentomushi/ladybird/pull/119) — Retry service worker readiness in navigated iframes *(Active)*
 - **Issue**: Reading `navigator.serviceWorker.ready` before an iframe leaves `about:blank` can leave its promise pending after a same-origin navigation into an active worker's scope.
 - **Why it existed**: Upstream updates a reused Window's creation URL, but returning a cached ready promise does not retry the registration lookup.
-- **Fix**: Re-run the lookup when a pending ready promise is read again, keeping the same promise and using the current creation URL.
+- **Fix**: Re-run the lookup when navigation reuses the initial Window or a worker activates. Pending promises retain their identity, and repeated reads do not queue additional lookups.
 
 ### [PR #144](https://github.com/geartentomushi/ladybird/pull/144) — Abort fetches forwarded by service workers *(Active)*
 - **Issue**: A service worker could keep fetching a request that the page had already canceled.

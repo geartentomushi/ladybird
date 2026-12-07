@@ -26,6 +26,7 @@ public:
     // A new ServiceWorkerContainer whose service worker client is the environment settings object.
     [[nodiscard]] static GC::Ref<ServiceWorkerContainer> create(HTML::EnvironmentSettingsObject&);
     static void resolve_ready_promises_after_activation(HTML::EventLoop&);
+    void refresh_ready();
     static void change_controller(HTML::EnvironmentSettingsObject&, Registration&, ServiceWorkerRecord&);
     void start_messages();
     void enqueue_message(ServiceWorkerRecord&, URL::Origin const&, HTML::SerializedTransferRecord);

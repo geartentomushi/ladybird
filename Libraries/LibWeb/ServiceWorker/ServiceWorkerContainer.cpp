@@ -64,9 +64,14 @@ void ServiceWorkerContainer::resolve_ready_promises_after_activation(HTML::Event
     event_loop.for_each_related_environment_settings_object([](auto& client) {
         if (!client.discarded()) {
             if (auto container = container_for_client(client))
-                web_rust_service_worker_container_refresh_ready(container.ptr());
+                container->refresh_ready();
         }
     });
+}
+
+void ServiceWorkerContainer::refresh_ready()
+{
+    web_rust_service_worker_container_refresh_ready(this);
 }
 
 void ServiceWorkerContainer::change_controller(HTML::EnvironmentSettingsObject& client, Registration& registration, ServiceWorkerRecord& worker)

@@ -178,6 +178,7 @@ pub(crate) struct ServiceWorkerContainer {
     // NB: There is a ready promise for each wrapper world that asked for one, which this does not keep alive.
     #[gc(untraced = "the references are weak")]
     ready_promises: RefCell<Vec<(WrapperWorld, GcWeak<PromiseCapability>)>>,
+    ready_lookup_pending: Cell<bool>,
     messages_enabled: Cell<bool>,
     pending_messages: GcRefCell<Vec<PendingMessage>>,
 }
@@ -217,6 +218,7 @@ impl ServiceWorkerContainer {
             event_target: CppEventTarget::new(),
             service_worker_client,
             ready_promises: RefCell::new(Vec::new()),
+            ready_lookup_pending: Cell::new(false),
             messages_enabled: Cell::new(false),
             pending_messages: GcRefCell::new(Vec::new()),
         });
@@ -237,55 +239,70 @@ impl ServiceWorkerContainer {
     }
 
     // https://w3c.github.io/ServiceWorker/#navigator-service-worker-ready
-    pub(crate) fn ready(&self, cx: &mut CallContext) -> WebIdlResult<WebIdlPromise> {
+    pub(crate) fn ready(this: &Ref<Self>, cx: &mut CallContext) -> WebIdlResult<WebIdlPromise> {
         let vm = cx.vm();
         // NB: The ready promise of a wrapper world is of the realm of the call.
         let realm = cx.realm();
         let wrapper_world = wrapper_world_of(vm, realm);
 
         // 1. If this’s ready promise is null, then set this’s ready promise to a new promise.
-        let cached = self
+        let cached = this
             .ready_promises
             .borrow()
             .iter()
             .find(|(world, _)| *world == wrapper_world)
             .and_then(|(_, promise)| promise.get());
         if let Some(ready_promise) = cached {
-            self.start_ready_promise_steps(vm, ready_promise);
             return Ok(ready_promise);
         }
         let ready_promise = create_promise(vm, realm);
         {
-            let mut ready_promises = self.ready_promises.borrow_mut();
+            let mut ready_promises = this.ready_promises.borrow_mut();
             ready_promises.retain(|(world, promise)| *world != wrapper_world && promise.get().is_some());
             ready_promises.push((wrapper_world, GcWeak::new(vm.heap(), ready_promise)));
         }
 
-        self.start_ready_promise_steps(vm, ready_promise);
+        Self::schedule_ready_lookup(*this, vm);
         Ok(ready_promise)
     }
 
-    fn start_ready_promise_steps(&self, vm: &Vm, ready_promise: WebIdlPromise) {
-        if promise_object(ready_promise).state() != PromiseState::Pending {
+    fn schedule_ready_lookup(this: Ref<Self>, vm: &Vm) {
+        if this.ready_lookup_pending.get()
+            || !this.ready_promises.borrow().iter().any(|(_, promise)| {
+                promise
+                    .get()
+                    .is_some_and(|promise| promise_object(promise).state() == PromiseState::Pending)
+            })
+        {
             return;
         }
-        deferred_invoke(
-            vm,
-            (self.service_worker_client.clone(), ready_promise),
-            |vm, (client, ready_promise)| {
-                // 1. Let client be this’s service worker client.
-                // 2. Let storage key be the result of running obtain a storage key given client.
-                let Some(storage_key) = obtain_a_storage_key(&client) else {
-                    // AD-HOC: Spec doesn't say what to do here, but we can't continue without a storage key.
-                    return;
-                };
+        this.ready_lookup_pending.set(true);
+        deferred_invoke(vm, this, |vm, this| {
+            this.ready_lookup_pending.set(false);
+            let client = &this.service_worker_client;
+            // 1. Let client be this’s service worker client.
+            // 2. Let storage key be the result of running obtain a storage key given client.
+            let Some(storage_key) = obtain_a_storage_key(client) else {
+                // AD-HOC: Spec doesn't say what to do here, but we can't continue without a storage key.
+                return;
+            };
 
-                // 3. Let registration be the result of running Match Service Worker Registration given storage key
-                //    and client’s creation URL.
-                // 4. If registration is not null, and registration’s active worker is not null, queue a task on
-                //    readyPromise’s relevant settings object’s responsible event loop, using the DOM manipulation task
-                //    source, to resolve readyPromise with the result of getting the service worker registration object
-                //    that represents registration in readyPromise’s relevant settings object.
+            // 3. Let registration be the result of running Match Service Worker Registration given storage key
+            //    and client’s creation URL.
+            // 4. If registration is not null, and registration’s active worker is not null, queue a task on
+            //    readyPromise’s relevant settings object’s responsible event loop, using the DOM manipulation task
+            //    source, to resolve readyPromise with the result of getting the service worker registration object
+            //    that represents registration in readyPromise’s relevant settings object.
+            let promises = MarkedVec::new(vm);
+            for (_, promise) in this.ready_promises.borrow().iter() {
+                if let Some(promise) = promise
+                    .get()
+                    .filter(|promise| promise_object(*promise).state() == PromiseState::Pending)
+                {
+                    promises.push(promise);
+                }
+            }
+            for &ready_promise in promises.values().iter() {
                 let registration_object = match_registration_object(
                     &storage_key,
                     &client.creation_url(),
@@ -304,11 +321,11 @@ impl ServiceWorkerContainer {
                         },
                     );
                 }
-                // NOTE: The returned ready promise will never reject. If it does not resolve in this algorithm, it
-                //       will eventually resolve when a matching service worker registration is registered and its
-                //       active worker is set. (See the relevant Activate algorithm step.)
-            },
-        );
+            }
+            // NOTE: The returned ready promise will never reject. If it does not resolve in this algorithm, it
+            //       will eventually resolve when a matching service worker registration is registered and its
+            //       active worker is set. (See the relevant Activate algorithm step.)
+        });
     }
 
     pub(crate) fn start_messages(this: &Ref<Self>, cx: &mut CallContext) -> WebIdlResult<()> {
@@ -693,16 +710,7 @@ pub unsafe extern "C" fn web_rust_service_worker_container_start_messages(contai
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn web_rust_service_worker_container_refresh_ready(container: *mut c_void) {
     let container = unsafe { cell_from_abi::<ServiceWorkerContainer>(container) };
-    let vm = Vm::of_this_thread();
-    let promises = MarkedVec::new(vm);
-    for (_, promise) in container.ready_promises.borrow().iter() {
-        if let Some(promise) = promise.get() {
-            promises.push(promise);
-        }
-    }
-    for promise in promises.values().iter() {
-        container.start_ready_promise_steps(vm, *promise);
-    }
+    ServiceWorkerContainer::schedule_ready_lookup(container, Vm::of_this_thread());
 }
 
 #[unsafe(no_mangle)]
