@@ -15,6 +15,7 @@
     .edge { border-left: 5px solid; }
     .scope { display: flow-root; width: 100px; }
     .clear { clear: left; }
+    .sibling { height: 20px; }
 </style>
 <div class="box both"><div class="float left"></div><span>xxxx</span><br><span>xxxx</span><br><div class="float right"></div></div>
 <div class="box start"><div class="float left"></div><span>xxxx</span><br><span>xxxx</span><br><div class="float right"></div></div>
@@ -28,13 +29,15 @@
 <div class="scope"><div class="float" style="float: left; height: 55px"></div><div class="both" style="font: 20px/80px Ahem"><div class="float clear" style="float: left"></div><span>xxx</span></div></div>
 <div class="box both"><div class="float" style="float: left; height: 95px"></div><span>xxx</span><br class="clear"><div class="float" style="float: right"></div></div>
 <div class="box both"><div class="float" style="float: left; height: 95px"></div><span>xxx</span><br><div class="float" style="float: right"></div></div>
+<div class="scope"><div class="both" style="font: 20px/80px Ahem"><div class="float" style="float: left; height: 95px"></div><span>xxx</span></div><div class="sibling clear"></div></div>
+<div class="scope"><div class="both" style="font: 20px/80px Ahem"><div class="float" style="float: left; height: 95px"></div><span>xxx</span></div><div class="sibling"></div></div>
 <script src="../include.js"></script>
 <script>
     promiseTest(async () => {
         await document.fonts.ready;
         for (const box of document.querySelectorAll(".box, .scope")) {
             const origin = box.getBoundingClientRect();
-            const positions = Array.from(box.querySelectorAll(".float, span"), item => {
+            const positions = Array.from(box.querySelectorAll(".float, span, .sibling"), item => {
                 const rect = item.getBoundingClientRect();
                 return `(${rect.x - origin.x}, ${rect.y - origin.y})`;
             });
