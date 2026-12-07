@@ -106,15 +106,12 @@
 #include <LibWeb/Selection/Selection.h>
 #include <LibWeb/ServiceWorker/FetchEventAbortSignal.h>
 #include <LibWeb/ServiceWorker/Job.h>
-#include <LibWeb/ServiceWorker/Registration.h>
-#include <LibWeb/ServiceWorker/ServiceWorkerRecord.h>
 #include <LibWeb/UIEvents/InputTypes.h>
 #include <LibWeb/WebDriver/BiDi/Network.h>
 #include <LibWebCommon/Fetch/Infrastructure/HTTP/Statuses.h>
 #include <LibWebCommon/HTML/SelectedFile.h>
 #include <LibWebCommon/Infra/Strings.h>
 #include <LibWebCommon/Loader/UserAgent.h>
-#include <LibWebCommon/StorageAPI/StorageKey.h>
 #include <LibWebCommon/WebDriver/Error.h>
 #include <LibWebCommon/WebView/AccessibilityNodeData.h>
 #include <LibWebCommon/WebView/Attribute.h>
@@ -395,27 +392,11 @@ void ConnectionFromClient::abort_navigation_service_worker_fetch(u64 request_id)
     async_did_handle_navigation_service_worker_fetch(request_id, true, to_underlying(Web::Fetch::Infrastructure::Response::Type::Error), {});
 }
 
-static Web::ServiceWorker::ServiceWorkerRecord* active_navigation_worker(URL::URL const& scope, URL::URL const& url)
-{
-    auto storage_key = Web::StorageAPI::obtain_a_storage_key(url.origin());
-    auto registration = storage_key.has_value() ? Web::ServiceWorker::Registration::get(*storage_key, scope) : Optional<Web::ServiceWorker::Registration&> {};
-    auto worker = registration.has_value() ? registration->active_worker() : nullptr;
-    if (!worker || worker->state != Web::ServiceWorker::ServiceWorkerState::Activated
-        || !worker->script_url.origin().is_same_origin(url.origin()))
-        return nullptr;
-    return worker;
-}
-
-void ConnectionFromClient::handle_navigation_service_worker_fetch(u64 request_id, URL::URL scope, Vector<URL::URL> urls, ByteString method, Optional<ByteBuffer> body, Vector<HTTP::Header> headers, Web::Fetch::Infrastructure::RequestDestination destination, Web::Fetch::Infrastructure::RequestReferrerType referrer, Web::ReferrerPolicy::ReferrerPolicy referrer_policy, URL::Origin origin, URL::URL creation_url, Optional<URL::URL> top_level_creation_url, Optional<URL::Origin> top_level_origin, Web::HTML::EnvironmentId resulting_client_id, bool is_reload_navigation)
+void ConnectionFromClient::handle_navigation_service_worker_fetch(u64 request_id, URL::URL scope, Web::HTML::WorkerAgentOwnerToken owner_token, Vector<URL::URL> urls, ByteString method, Optional<ByteBuffer> body, Vector<HTTP::Header> headers, Web::Fetch::Infrastructure::RequestDestination destination, Web::Fetch::Infrastructure::RequestReferrerType referrer, Web::ReferrerPolicy::ReferrerPolicy referrer_policy, URL::Origin origin, URL::URL creation_url, Optional<URL::URL> top_level_creation_url, Optional<URL::Origin> top_level_origin, Web::HTML::EnvironmentId resulting_client_id, bool is_reload_navigation)
 {
     using namespace Web::Fetch::Infrastructure;
-    auto worker = active_navigation_worker(scope, urls.last());
-    if (!worker) {
+    if (urls.is_empty()) {
         async_did_handle_navigation_service_worker_fetch(request_id, false, 0, {});
-        return;
-    }
-    if (!worker->agent) {
-        async_did_handle_navigation_service_worker_fetch(request_id, true, to_underlying(Response::Type::Error), {});
         return;
     }
 
@@ -441,12 +422,12 @@ void ConnectionFromClient::handle_navigation_service_worker_fetch(u64 request_id
         .id = resulting_client_id.to_string(),
     }));
 
-    auto on_response = GC::create_function(GC::Heap::the(), GC::captures(make_weak_ptr<ConnectionFromClient>(), request_id), [](auto& connection, auto& request_id, RefPtr<Response> response) {
-        auto send = [connection, request_id](u8 type, Optional<Web::HTML::NavigationResponseDescriptor> response) {
+    auto on_response = [connection = make_weak_ptr<ConnectionFromClient>(), request_id](bool dispatched, RefPtr<Response> response) {
+        auto send = [connection, request_id, dispatched](u8 type, Optional<Web::HTML::NavigationResponseDescriptor> response) {
             if (auto self = connection.strong_ref(); self && self->is_open()) {
                 if (!self->m_navigation_service_worker_fetches.remove(request_id))
                     return;
-                self->async_did_handle_navigation_service_worker_fetch(request_id, true, type, move(response));
+                self->async_did_handle_navigation_service_worker_fetch(request_id, dispatched, type, move(response));
             }
         };
         if (!response) {
@@ -493,10 +474,10 @@ void ConnectionFromClient::handle_navigation_service_worker_fetch(u64 request_id
             return;
         }
         send(type, move(descriptor));
-    });
+    };
     auto abort_signal = adopt_ref(*new Web::ServiceWorker::FetchEventAbortSignal);
     m_navigation_service_worker_fetches.set(request_id, { abort_signal, {} });
-    worker->agent->dispatch_service_worker_fetch_event(move(request), {}, resulting_client_id.to_string(), move(abort_signal), on_response);
+    Web::HTML::WorkerAgentParent::handle_navigation_fetch(owner_token, move(scope), move(request), resulting_client_id.to_string(), move(abort_signal), move(on_response));
 }
 
 void ConnectionFromClient::report_navigation_response_violation(Web::PageId page_id, Web::HTML::CrossProcessId navigable_id, Web::ContentSecurityPolicy::SerializedPolicy policy, Utf16String directive, URL::URL resource)

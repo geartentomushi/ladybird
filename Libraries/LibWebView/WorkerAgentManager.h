@@ -90,10 +90,12 @@ public:
 
     // A process goes on without pages for as long as it runs a shared worker, as the worker's owners can be anywhere.
     bool hosts_shared_worker(WebContentClient const&) const;
+    void set_navigation_service_worker_registration(WebContentClient&, URL::URL, bool);
     void set_navigation_service_worker_active(WebContentClient&, Web::HTML::WorkerAgentOwnerToken, bool);
     struct NavigationServiceWorker {
         WebContentClient& host;
         URL::URL scope;
+        Web::HTML::WorkerAgentOwnerToken owner_token;
     };
     Optional<NavigationServiceWorker> navigation_service_worker_for(BrowsingSession const&, URL::URL const&);
     void forget_navigation_service_workers(WebContentClient&);
@@ -177,6 +179,11 @@ private:
     // once its agent is gone.
     Vector<NonnullRefPtr<WebWorkerClient>> m_clients;
     Vector<WebWorkerClient*> m_navigation_service_workers;
+    struct NavigationServiceWorkerRegistration {
+        WeakPtr<WebContentClient> host;
+        URL::URL scope;
+    };
+    Vector<NavigationServiceWorkerRegistration> m_navigation_service_worker_registrations;
 
     Web::HTML::WorkerAgentId m_next_agent_id { 0 };
     HashMap<Web::HTML::WorkerAgentId, WorkerAgent> m_agents;

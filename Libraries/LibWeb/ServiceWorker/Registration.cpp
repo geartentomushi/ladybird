@@ -12,6 +12,7 @@
 #include <LibWeb/HTML/EventLoop/EventLoop.h>
 #include <LibWeb/HTML/Scripting/Environments.h>
 #include <LibWeb/HTML/WorkerAgentParent.h>
+#include <LibWeb/Page/Page.h>
 #include <LibWeb/ServiceWorker/Registration.h>
 
 namespace Web::ServiceWorker {
@@ -36,7 +37,10 @@ static OrderedHashMap<RegistrationKey, NonnullRefPtr<Registration>>& registratio
 
 void Registration::forget_registrations_of_this_agent()
 {
-    registration_map().clear();
+    while (!registration_map().is_empty()) {
+        auto registration = registration_map().begin()->value;
+        remove(registration->storage_key(), registration->scope_url());
+    }
 }
 
 Registration::Registration(StorageAPI::StorageKey storage_key, URL::URL scope, ServiceWorkerUpdateViaCache update_via_cache)
@@ -166,9 +170,17 @@ void Registration::remove(StorageAPI::StorageKey const& key, URL::URL const& sco
 {
     auto registration = registration_map().take({ key, scope.serialize(URL::ExcludeFragment::Yes).to_byte_string() });
     if (registration.has_value()) {
+        if (auto page = (*registration)->m_navigation_registration_page.ptr())
+            page->client().set_navigation_service_worker_registration(scope, false);
         if (auto* worker = (*registration)->active_worker(); worker && worker->agent)
             worker->agent->set_navigation_service_worker_active(false);
     }
+}
+
+void Registration::track_for_navigation(Page& page)
+{
+    m_navigation_registration_page = GC::Weak<Page> { page };
+    page.client().set_navigation_service_worker_registration(m_scope_url, true);
 }
 
 // https://w3c.github.io/ServiceWorker/#get-newest-worker

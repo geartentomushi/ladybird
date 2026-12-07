@@ -1,0 +1,66 @@
+<!doctype html>
+<script src="../include.js"></script>
+<script>
+    promiseTest(async () => {
+        const server = httpTestServer();
+        const directory = `/service-worker-navigation-registration-on-worker-thread-${uniqueID()}`;
+        const headers = { "Content-Type": "text/javascript", "Cache-Control": "no-store" };
+        const scriptURL = await server.createEcho("GET", `${directory}/service-worker.js`, {
+            status: 200,
+            headers,
+            body: `self.addEventListener("fetch", event => {
+                if (event.request.mode === "navigate" && new URL(event.request.url).pathname.endsWith("/page.html"))
+                    event.respondWith(new Response("<!doctype html><title>Worker response</title>", { headers: { "Content-Type": "text/html" } }));
+            });`,
+        });
+        const workerURL = await server.createEcho("GET", `${directory}/worker.js`, {
+            status: 200,
+            headers,
+            body: `
+                (async () => {
+                    const registration = await navigator.serviceWorker.register(${JSON.stringify(scriptURL)});
+                    const worker = registration.installing ?? registration.waiting ?? registration.active;
+                    if (worker.state !== "activated")
+                        await new Promise(resolve => worker.addEventListener("statechange", () => worker.state === "activated" && resolve()));
+                    postMessage("activated");
+                })().catch(error => postMessage(String(error)));
+            `,
+        });
+        const pageURL = await server.createEcho("GET", `${directory}/page.html`, {
+            status: 200,
+            headers: { "Content-Type": "text/html" },
+            body: "<!doctype html><title>Network response</title>",
+        });
+        const harnessURL = await server.createEcho("GET", `${directory}/harness.html`, {
+            status: 200,
+            headers: { "Content-Type": "text/html" },
+            body: `<!doctype html><body><script>
+                const worker = new Worker(${JSON.stringify(workerURL)});
+                worker.onerror = event => parent.postMessage(event.message || "Worker failed", "*");
+                worker.onmessage = event => {
+                    if (event.data !== "activated") {
+                        parent.postMessage(event.data, "*");
+                        return;
+                    }
+                    const frame = document.createElement("iframe");
+                    frame.src = ${JSON.stringify(pageURL)};
+                    frame.onload = () => {
+                        parent.postMessage([event.data, frame.contentDocument?.title], "*");
+                        worker.terminate();
+                    };
+                    document.body.appendChild(frame);
+                };
+            <\/script>`,
+        });
+        const harness = document.createElement("iframe");
+        const result = await new Promise(resolve => {
+            window.addEventListener("message", event => {
+                if (event.source === harness.contentWindow)
+                    resolve(event.data);
+            });
+            harness.src = harnessURL;
+            document.body.appendChild(harness);
+        });
+        println(Array.isArray(result) ? result.join("\n") : result);
+    });
+</script>

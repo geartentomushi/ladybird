@@ -17,6 +17,7 @@
 #include <LibTest/TemporaryDirectory.h>
 #include <LibTest/TestCase.h>
 #include <LibURL/Parser.h>
+#include <LibURL/Site.h>
 #include <LibWebCommon/ContentSecurityPolicy/Policy.h>
 #include <LibWebCommon/HTML/PolicyContainers.h>
 #include <LibWebCommon/WebView/Utilities.h>
@@ -375,7 +376,7 @@ TEST_CASE(closing_a_page_does_not_settle_a_pending_service_worker_navigation_fet
         bool completed { false };
     };
     auto result = make_ref_counted<ProbeResult>();
-    client->handle_navigation_service_worker_fetch(url, request, reserved_client.id, [result](bool owns_registration, u8 response_type, auto response) {
+    client->handle_navigation_service_worker_fetch(url, 0, request, reserved_client.id, [result](bool owns_registration, u8 response_type, auto response) {
         EXPECT(!owns_registration);
         EXPECT_EQ(response_type, 0u);
         EXPECT(!response.has_value());
@@ -431,8 +432,11 @@ TEST_CASE(navigation_service_worker_scopes_require_a_current_origin_and_a_live_w
 
     document.set_origin_for_testing(origin);
     client.note_hosted_document(document);
+    client.did_host_document_of_site(URL::Site::serialize_for_partitioning(origin).release_value());
     EXPECT(client.hosts_a_document_of_origin(origin));
     auto base_worker = start_worker(base_scope, 1);
+    manager.set_navigation_service_worker_registration(client, query_scope, true);
+    EXPECT(!find_worker(query_url).has_value());
     auto query_worker = start_worker(query_scope, 2);
     auto matched = find_worker(query_url);
     VERIFY(matched.has_value());
@@ -443,13 +447,19 @@ TEST_CASE(navigation_service_worker_scopes_require_a_current_origin_and_a_live_w
     bool timed_out = false;
     auto deadline = Core::Timer::create_single_shot(AK::Duration::from_seconds(5), [&] { timed_out = true; });
     deadline->start();
-    spin_until([&] {
-        auto current = find_worker(query_url);
-        return timed_out || (current.has_value() && current->scope == base_scope);
-    });
+    spin_until([&] { return timed_out || !find_worker(query_url).has_value(); });
     EXPECT(!timed_out);
+    manager.set_navigation_service_worker_registration(client, query_scope, false);
+    auto broader = find_worker(query_url);
+    VERIFY(broader.has_value());
+    EXPECT_EQ(broader->scope, base_scope);
+    EXPECT_EQ(broader->owner_token, 1u);
+    client.did_host_document_of_site(URL::Site::serialize_for_partitioning(origin_of("https://unrelated.test/"sv)).release_value());
+    EXPECT(client.hosts_a_document_of_origin(origin));
+    EXPECT(!find_worker(query_url).has_value());
     manager.set_navigation_service_worker_active(client, 1, false);
     EXPECT(!find_worker(query_url).has_value());
+    manager.set_navigation_service_worker_registration(client, base_scope, false);
 
     document.set_origin_for_testing(origin_of("https://unrelated.test/"sv));
     EXPECT(client.has_hosted_document_of_origin(origin));

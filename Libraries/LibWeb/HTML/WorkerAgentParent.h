@@ -63,6 +63,7 @@ public:
     // null for the fetch to go on to the network.
     using DedicatedWorkerFetchReply = Function<void(bool is_controlled, RefPtr<Fetch::Infrastructure::Response>)>;
     static WEB_API void handle_fetch_of_dedicated_worker(WorkerAgentOwnerToken, NonnullRefPtr<Fetch::Infrastructure::Request>, String client_id, bool is_worker_script_fetch, NonnullRefPtr<ServiceWorker::FetchEventAbortSignal>, DedicatedWorkerFetchReply);
+    static WEB_API void handle_navigation_fetch(WorkerAgentOwnerToken, URL::URL scope, NonnullRefPtr<Fetch::Infrastructure::Request>, String resulting_client_id, NonnullRefPtr<ServiceWorker::FetchEventAbortSignal>, DedicatedWorkerFetchReply);
 
     void terminate();
     void terminate_for_site_data_clear();

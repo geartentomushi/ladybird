@@ -2584,6 +2584,11 @@ void PageClient::set_navigation_service_worker_active(Web::HTML::WorkerAgentOwne
     client().async_set_navigation_service_worker_active(owner_token, active);
 }
 
+void PageClient::set_navigation_service_worker_registration(URL::URL const& scope, bool present)
+{
+    client().async_set_navigation_service_worker_registration(scope, present);
+}
+
 void PageClient::page_did_mutate_dom(Utf16FlyString const& type, Web::DOM::Node const& target, Web::DOM::NodeList& added_nodes, Web::DOM::NodeList& removed_nodes, GC::Ptr<Web::DOM::Node>, GC::Ptr<Web::DOM::Node>, Optional<Utf16FlyString> const& attribute_name)
 {
     Optional<WebView::Mutation::Type> mutation;

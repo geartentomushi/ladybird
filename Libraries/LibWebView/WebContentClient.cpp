@@ -296,7 +296,12 @@ void WebContentClient::set_navigation_service_worker_active(Web::HTML::WorkerAge
     WorkerAgentManager::the().set_navigation_service_worker_active(*this, owner_token, active);
 }
 
-u64 WebContentClient::handle_navigation_service_worker_fetch(URL::URL const& scope, Web::Fetch::Infrastructure::Request const& request, Web::HTML::EnvironmentId const& resulting_client_id, Function<void(bool, u8, Optional<Web::HTML::NavigationResponseDescriptor>)> steps)
+void WebContentClient::set_navigation_service_worker_registration(URL::URL scope, bool present)
+{
+    WorkerAgentManager::the().set_navigation_service_worker_registration(*this, move(scope), present);
+}
+
+u64 WebContentClient::handle_navigation_service_worker_fetch(URL::URL const& scope, Web::HTML::WorkerAgentOwnerToken owner_token, Web::Fetch::Infrastructure::Request const& request, Web::HTML::EnvironmentId const& resulting_client_id, Function<void(bool, u8, Optional<Web::HTML::NavigationResponseDescriptor>)> steps)
 {
     Optional<ByteBuffer> body;
     if (auto const* bytes = request.body().get_pointer<ByteBuffer>())
@@ -307,7 +312,7 @@ u64 WebContentClient::handle_navigation_service_worker_fetch(URL::URL const& sco
     auto request_id = m_next_navigation_service_worker_fetch_id++;
     m_navigation_service_worker_fetches.set(request_id, move(steps));
     auto const& environment = request.reserved_client_snapshot()->environment;
-    async_handle_navigation_service_worker_fetch(request_id, scope, request.url_list_including_earlier_hops(), request.method(), body,
+    async_handle_navigation_service_worker_fetch(request_id, scope, owner_token, request.url_list_including_earlier_hops(), request.method(), body,
         request.header_list()->headers(), *request.destination(), request.referrer(), request.referrer_policy(),
         request.origin().get<URL::Origin>(), environment.creation_url, environment.top_level_creation_url, environment.top_level_origin, resulting_client_id, request.reload_navigation());
     return request_id;

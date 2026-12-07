@@ -410,17 +410,17 @@ void NavigationParamsCreation::handle_service_worker_fetch(NonnullRefPtr<Web::Fe
         complete(nullptr);
         return;
     }
-    dispatch_service_worker_fetch(registration->host, registration->scope, move(request), move(complete));
+    dispatch_service_worker_fetch(registration->host, registration->scope, registration->owner_token, move(request), move(complete));
 }
 
-void NavigationParamsCreation::dispatch_service_worker_fetch(WebContentClient& endpoint, URL::URL const& scope, NonnullRefPtr<Web::Fetch::Infrastructure::Request> request, Function<void(RefPtr<Web::Fetch::Infrastructure::Response>)> complete)
+void NavigationParamsCreation::dispatch_service_worker_fetch(WebContentClient& endpoint, URL::URL const& scope, Web::HTML::WorkerAgentOwnerToken owner_token, NonnullRefPtr<Web::Fetch::Infrastructure::Request> request, Function<void(RefPtr<Web::Fetch::Infrastructure::Response>)> complete)
 {
     using namespace Web::Fetch::Infrastructure;
     auto origin = request->current_url().origin();
     auto site = URL::Site::serialize_for_partitioning(origin);
     auto weak_client = endpoint.make_weak_ptr<WebContentClient>();
-    auto request_id = endpoint.handle_navigation_service_worker_fetch(scope, request, *m_reserved_client_id,
-        [weak_this = make_weak_ptr(), origin = move(origin), site = move(site), weak_client, request, complete = move(complete)](bool owns_registration, u8 type, Optional<Web::HTML::NavigationResponseDescriptor> result) mutable {
+    auto request_id = endpoint.handle_navigation_service_worker_fetch(scope, owner_token, request, *m_reserved_client_id,
+        [weak_this = make_weak_ptr(), origin = move(origin), site = move(site), weak_client, complete = move(complete)](bool owns_registration, u8 type, Optional<Web::HTML::NavigationResponseDescriptor> result) mutable {
             auto self = weak_this.strong_ref();
             if (!self || self->m_cancelled)
                 return;
@@ -430,7 +430,7 @@ void NavigationParamsCreation::dispatch_service_worker_fetch(WebContentClient& e
                 return;
             }
             if (!owns_registration) {
-                complete(Response::network_error("The service worker registration changed during navigation"_string));
+                complete(nullptr);
                 return;
             }
             if (!result.has_value()) {
@@ -446,10 +446,7 @@ void NavigationParamsCreation::dispatch_service_worker_fetch(WebContentClient& e
             if (client->site_of_hosted_documents() != site || !client->has_hosted_document_of_origin(origin)
                 || result->body.has<Web::HTML::NavigationResponseBodyHandle>()
                 || any_of(result->url_list, [&](auto const& url) { return !url.origin().is_same_origin(origin); })) {
-                if (request->method().is_one_of("GET"sv, "HEAD"sv))
-                    complete(nullptr);
-                else
-                    complete(Response::network_error("Service worker navigation response lost its provenance"_string));
+                complete(Response::network_error("Service worker navigation response lost its provenance"_string));
                 return;
             }
             if (type > to_underlying(Response::Type::OpaqueRedirect)) {

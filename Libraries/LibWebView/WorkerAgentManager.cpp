@@ -9,6 +9,7 @@
 #include <LibCore/Timer.h>
 #include <LibIPC/File.h>
 #include <LibURL/Parser.h>
+#include <LibURL/Site.h>
 #include <LibWebView/Application.h>
 #include <LibWebView/CanonicalEnvironmentSettingsObject.h>
 #include <LibWebView/CanonicalNavigable.h>
@@ -347,6 +348,21 @@ bool WorkerAgentManager::hosts_shared_worker(WebContentClient const& process) co
     });
 }
 
+void WorkerAgentManager::set_navigation_service_worker_registration(WebContentClient& host, URL::URL scope, bool present)
+{
+    scope.set_fragment({});
+    auto matches = [&](auto const& entry) { return entry.host.ptr() == &host && entry.scope == scope; };
+    if (!present) {
+        m_navigation_service_worker_registrations.remove_first_matching(matches);
+        m_navigation_service_workers.remove_all_matching([&](auto* worker) {
+            return worker->host() == &host && worker->m_navigation_service_worker_scope == scope;
+        });
+        return;
+    }
+    if (host.is_open() && host.hosts_a_document_of_origin(scope.origin()) && !any_of(m_navigation_service_worker_registrations, matches))
+        m_navigation_service_worker_registrations.append({ host.make_weak_ptr<WebContentClient>(), move(scope) });
+}
+
 void WorkerAgentManager::set_navigation_service_worker_active(WebContentClient& host, Web::HTML::WorkerAgentOwnerToken owner_token, bool active)
 {
     for (auto& worker : m_clients) {
@@ -360,6 +376,7 @@ void WorkerAgentManager::set_navigation_service_worker_active(WebContentClient& 
         auto const& scope = *worker->m_navigation_service_worker_scope;
         if (!worker->is_open() || !worker->inside_settings() || !host.hosts_a_document_of_origin(scope.origin()))
             return;
+        set_navigation_service_worker_registration(host, scope, true);
         m_navigation_service_workers.remove_all_matching([&](auto* entry) {
             return entry->session().ptr() == &host.session() && entry->m_navigation_service_worker_scope == scope;
         });
@@ -372,22 +389,33 @@ Optional<WorkerAgentManager::NavigationServiceWorker> WorkerAgentManager::naviga
 {
     auto origin = url.origin();
     auto serialized_url = url.serialize(URL::ExcludeFragment::Yes);
-    Optional<NavigationServiceWorker> result;
+    Optional<URL::URL const&> matched_scope;
     size_t matched_length = 0;
+    for (auto const& registration : m_navigation_service_worker_registrations) {
+        auto* host = registration.host.ptr();
+        if (!host || !host->is_open() || &host->session() != &session || !registration.scope.origin().is_same_origin(origin))
+            continue;
+        auto scope = registration.scope.serialize(URL::ExcludeFragment::Yes);
+        if (scope.bytes().size() > matched_length && serialized_url.starts_with_bytes(scope.bytes_as_string_view())) {
+            matched_scope = registration.scope;
+            matched_length = scope.bytes().size();
+        }
+    }
+    if (!matched_scope.has_value())
+        return {};
+
+    auto site = URL::Site::serialize_for_partitioning(origin);
     for (auto* worker : m_navigation_service_workers) {
         if (worker->session().ptr() != &session || !worker->is_open())
             continue;
         auto* host = worker->host();
         auto const* settings = worker->inside_settings();
-        if (!host || !host->is_open() || !settings || !settings->origin().is_same_origin(origin))
+        if (!host || !host->is_open() || host->site_of_hosted_documents() != site || !settings || !settings->origin().is_same_origin(origin))
             continue;
-        auto scope = worker->m_navigation_service_worker_scope->serialize(URL::ExcludeFragment::Yes);
-        if (scope.bytes().size() > matched_length && serialized_url.starts_with_bytes(scope.bytes_as_string_view())) {
-            result.emplace(*host, *worker->m_navigation_service_worker_scope);
-            matched_length = scope.bytes().size();
-        }
+        if (*worker->m_navigation_service_worker_scope == *matched_scope)
+            return NavigationServiceWorker { *host, *matched_scope, worker->m_navigation_service_worker_owner_token };
     }
-    return result;
+    return {};
 }
 
 void WorkerAgentManager::remove_navigation_service_worker(WebWorkerClient& worker)
@@ -397,6 +425,7 @@ void WorkerAgentManager::remove_navigation_service_worker(WebWorkerClient& worke
 
 void WorkerAgentManager::forget_navigation_service_workers(WebContentClient& host)
 {
+    m_navigation_service_worker_registrations.remove_all_matching([&](auto const& entry) { return entry.host.ptr() == &host; });
     m_navigation_service_workers.remove_all_matching([&](auto* worker) { return worker->host() == &host; });
 }
 

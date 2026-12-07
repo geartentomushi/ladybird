@@ -12,6 +12,7 @@
 #include <AK/Traits.h>
 #include <AK/Vector.h>
 #include <AK/Weakable.h>
+#include <LibGC/Weak.h>
 #include <LibURL/URL.h>
 #include <LibWeb/Bindings/ServiceWorkerRegistration.h>
 #include <LibWeb/Forward.h>
@@ -31,7 +32,7 @@ public:
     static void forget_registrations_of_this_agent();
 
     // https://w3c.github.io/ServiceWorker/#get-registration-algorithm
-    static WEB_API Optional<Registration&> get(StorageAPI::StorageKey const&, Optional<URL::URL> scope);
+    static Optional<Registration&> get(StorageAPI::StorageKey const&, Optional<URL::URL> scope);
     static bool is_current(Registration const&);
 
     // https://w3c.github.io/ServiceWorker/#set-registration-algorithm
@@ -43,6 +44,7 @@ public:
     static Vector<Registration*> for_storage_key(StorageAPI::StorageKey const&);
 
     static void remove(StorageAPI::StorageKey const&, URL::URL const&);
+    void track_for_navigation(Page&);
 
     StorageAPI::StorageKey const& storage_key() const { return m_storage_key; }
     URL::URL const& scope_url() const { return m_scope_url; }
@@ -90,6 +92,7 @@ private:
     // FIXME: A service worker registration has one or more task queues... https://w3c.github.io/ServiceWorker/#dfn-service-worker-registration-task-queue
     NonnullRefPtr<NavigationPreloadSettings> m_navigation_preload_settings { adopt_ref(*new NavigationPreloadSettings) };
     bool m_uses_shared_navigation_preload_settings { false };
+    GC::Weak<Page> m_navigation_registration_page;
 };
 
 struct RegistrationKey {

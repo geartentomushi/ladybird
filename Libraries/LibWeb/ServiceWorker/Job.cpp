@@ -13,6 +13,7 @@
 #include <LibJS/Runtime/Object.h>
 #include <LibTextCodec/Decoder.h>
 #include <LibURL/URL.h>
+#include <LibWeb/Bindings/PrincipalHostDefined.h>
 #include <LibWeb/DOM/Event.h>
 #include <LibWeb/DOMURL/DOMURL.h>
 #include <LibWeb/Fetch/Fetching/Fetching.h>
@@ -32,6 +33,7 @@
 #include <LibWeb/HTML/Window.h>
 #include <LibWeb/HTML/WorkerAgentParent.h>
 #include <LibWeb/HighResolutionTime/TimeOrigin.h>
+#include <LibWeb/Page/Page.h>
 #include <LibWeb/ServiceWorker/EventNames.h>
 #include <LibWeb/ServiceWorker/Job.h>
 #include <LibWeb/ServiceWorker/Registration.h>
@@ -162,7 +164,9 @@ static void register_(GC::Ref<Job> job)
     // 6. Else:
     else {
         // 1. Invoke Set Registration algorithm with job’s storage key, job’s scope url, and job’s update via cache mode.
-        Registration::set(job->storage_key, job->scope_url, job->update_via_cache);
+        auto& registration = Registration::set(job->storage_key, job->scope_url, job->update_via_cache);
+        if (job->client)
+            registration.track_for_navigation(Bindings::principal_host_defined_page(job->client->realm()));
     }
 
     // Invoke Update algorithm passing job as the argument.
