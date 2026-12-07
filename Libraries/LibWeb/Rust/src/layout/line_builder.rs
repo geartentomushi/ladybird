@@ -158,6 +158,7 @@ pub(crate) struct LineBuilder<'builder, 'context> {
     current_line_committed_pending_margin: bool,
     pending_margin_follows_block_level_box: bool,
     containing_style: StyleValues<'context>,
+    first_line_font: Option<ComputedValuesView<'context>>,
     fragment_facts_cache: Option<(Node, line_box_fragment::FragmentBuildFacts)>,
     style_cache: Cell<Option<(Node, StyleValues<'context>)>>,
     /// The lookups behind the facts last asked for. Keeping the facts themselves copied the pass they
@@ -174,6 +175,16 @@ pub(crate) enum WrapReduction {
 impl<'builder, 'context> LineBuilder<'builder, 'context> {
     pub(crate) fn new(context: &'builder inline_formatting_context::InlineFormattingContext<'context>) -> Self {
         let mut builder = Self::initialized(context);
+        builder.begin_new_line(false, true, ForcedBreak::No);
+        builder
+    }
+
+    pub(super) fn new_with_first_line_font(
+        context: &'builder inline_formatting_context::InlineFormattingContext<'context>,
+        font: ComputedValuesView<'context>,
+    ) -> Self {
+        let mut builder = Self::initialized(context);
+        builder.first_line_font = Some(font);
         builder.begin_new_line(false, true, ForcedBreak::No);
         builder
     }
@@ -267,6 +278,7 @@ impl<'builder, 'context> LineBuilder<'builder, 'context> {
             current_line_committed_pending_margin: false,
             pending_margin_follows_block_level_box: false,
             containing_style: style,
+            first_line_font: None,
             fragment_facts_cache: None,
             style_cache: Cell::new(None),
             facts_cache: Cell::new(None),
@@ -326,10 +338,16 @@ impl<'builder, 'context> LineBuilder<'builder, 'context> {
     }
 
     fn containing_style(&self) -> StyleValues<'_> {
-        self.containing_style
+        self.first_line_font
+            .map_or(self.containing_style, |font| self.containing_style.with_font(font))
     }
 
     fn style(&self, node: Node) -> StyleValues<'context> {
+        if node == self.context.containing_block
+            && let Some(font) = self.first_line_font
+        {
+            return self.containing_style.with_font(font);
+        }
         if let Some((cached_node, style)) = self.style_cache.get()
             && cached_node == node
         {
@@ -338,6 +356,10 @@ impl<'builder, 'context> LineBuilder<'builder, 'context> {
         let style = self.context().style(node);
         self.style_cache.set(Some((node, style)));
         style
+    }
+
+    pub(super) fn style_for_line(&self, node: Node) -> StyleValues<'context> {
+        self.style(node)
     }
 
     fn facts(&self, node: Node) -> NodeFacts<'builder> {
@@ -388,7 +410,14 @@ impl<'builder, 'context> LineBuilder<'builder, 'context> {
         forced: ForcedBreak,
         next_size: Option<CssPixels>,
     ) {
-        let line_height = self.containing_style().line_height();
+        let previous_line_height = self.containing_style().line_height();
+        if self.first_line_font.is_some()
+            && advance
+            && self.line_count() >= 2
+            && self.line(self.line_count() - 2).counts_toward_widows_and_orphans()
+        {
+            self.first_line_font = None;
+        }
         if advance {
             let retrying_empty_line = forced == ForcedBreak::No
                 && self.line_count().checked_sub(2).is_some_and(|index| {
@@ -421,10 +450,10 @@ impl<'builder, 'context> LineBuilder<'builder, 'context> {
                     let previous_line_end = self.line(self.line_count() - 2).physical_vertical_end();
                     self.current_block_offset = previous_line_end;
                 } else {
-                    self.current_block_offset += self.max_block_size_on_current_line.max(line_height);
+                    self.current_block_offset += self.max_block_size_on_current_line.max(previous_line_height);
                 }
             } else {
-                self.current_block_offset += self.max_block_size_on_current_line.max(line_height);
+                self.current_block_offset += self.max_block_size_on_current_line.max(previous_line_height);
             }
         }
         if self.float_fit_heights.is_some() {
@@ -1958,7 +1987,7 @@ impl<'builder, 'context> LineBuilder<'builder, 'context> {
                 self.max_block_size_on_current_line = self.max_block_size_on_current_line.max(block_size);
             }
         }
-        let containing_style = self.containing_style;
+        let containing_style = self.containing_style();
         // NB: Under the line-height quirk, a line without the strut of the block container is as tall as its content.
         let strut_block_size = if self.line_has_strut_of_block_container(line_index, &text) {
             containing_style.line_height()

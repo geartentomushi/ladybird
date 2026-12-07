@@ -1204,8 +1204,17 @@ impl RetainedState {
             return 0;
         }
         if pseudo_kind == super::publication::pseudo_kind::FIRST_LINE {
+            let font = |record| {
+                self.computed_group_sets
+                    .style_record_view(if record == 0 { originating_style_record } else { record })
+                    .map(|style| style.computed_values().font())
+            };
             return StyleInvalidation {
-                level: INVALIDATION_REPAINT,
+                level: if font(old_style_record) != font(new_style_record) {
+                    INVALIDATION_RELAYOUT
+                } else {
+                    INVALIDATION_REPAINT
+                },
                 any_computed_value_changed: true,
                 ..StyleInvalidation::default()
             }

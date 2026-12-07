@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<link rel="stylesheet" href="../../../Ref/input/wpt-import/fonts/ahem.css">
+<style>
+    @font-face {
+        font-family: CSSTest;
+        src: url(../../../Ref/input/wpt-import/fonts/CSSTest/csstest-basic-regular.ttf);
+    }
+    .wrap { font: 20px/2 Ahem; width: 180px; text-box: trim-start text; }
+    .large::first-line { font-size: 200%; }
+    .ahem { font: 100px/1 Ahem; }
+    .csstest { font: 100px/1 CSSTest; }
+    .family::first-line { font-family: CSSTest; }
+    .trim { text-box: trim-start text; }
+    .float, .atomic { width: 20px; height: 20px; }
+    .float { float: left; }
+    .atomic { display: inline-block; }
+</style>
+<div id="wrap" class="wrap">AAAA BBBB CCCC</div>
+<div id="family" class="ahem trim">XXXX<br>XXXX</div>
+<div id="first-reference" class="trim">XXXX</div>
+<div id="second-reference" class="ahem">XXXX</div>
+<div id="with-float" class="wrap"><span class="float"></span>AAAA BBBB CCCC</div>
+<div id="with-atomic" class="wrap"><span class="atomic"></span>AAAA BBBB CCCC</div>
+<script src="../include.js"></script>
+<script>
+    function wordRect(node, offset = 0) {
+        const range = new Range();
+        range.setStart(node, offset);
+        range.setEnd(node, offset + 4);
+        return range.getBoundingClientRect();
+    }
+    function sameSize(a, b) {
+        return Math.abs(a.width - b.width) < 0.05 && a.height === b.height;
+    }
+
+    asyncTest(async done => {
+        await document.fonts.load("40px Ahem");
+        const wrap = document.getElementById("wrap");
+        const text = wrap.firstChild;
+        println(`Initial first word: ${wordRect(text).width}px`);
+        wrap.classList.add("large");
+        const first = wordRect(text);
+        const second = wordRect(text, 5);
+        const third = wordRect(text, 10);
+        println(`First word: ${first.width}x${first.height}px at y=${first.top - wrap.getBoundingClientRect().top}`);
+        println(`Later words use ordinary font on the same line: ${second.top > first.top && second.top === third.top && Math.abs(second.width - 80) < 0.05 && sameSize(second, third)}`);
+        println(`Wrapped block height: ${wrap.offsetHeight}px`);
+        wrap.classList.remove("large");
+        println(`Restyled first word: ${wordRect(text).width}px`);
+
+        const family = document.getElementById("family");
+        const firstReference = document.getElementById("first-reference");
+        const secondReference = document.getElementById("second-reference");
+        family.classList.add("family");
+        family.getBoundingClientRect();
+        await document.fonts.load("100px CSSTest");
+        firstReference.classList.add("csstest");
+        println(`First line uses the new family: ${sameSize(wordRect(family.firstChild), wordRect(firstReference.firstChild))}`);
+        println(`Forced second line uses the original family: ${sameSize(wordRect(family.lastChild), wordRect(secondReference.firstChild))}`);
+        println(`Trimmed block uses new family metrics: ${family.offsetHeight === firstReference.offsetHeight + secondReference.offsetHeight}`);
+
+        for (const [id, label] of [["with-float", "Float"], ["with-atomic", "Atomic inline"]]) {
+            const block = document.getElementById(id);
+            const text = block.lastChild;
+            const geometry = () => {
+                const top = block.getBoundingClientRect().top;
+                return JSON.stringify([block.offsetHeight, ...[0, 5, 10].map(offset => {
+                    const rect = wordRect(text, offset);
+                    return [rect.width, rect.height, rect.top - top];
+                })]);
+            };
+            const ordinary = geometry();
+            block.classList.add("large");
+            println(`${label} keeps ordinary layout: ${ordinary === geometry()}`);
+        }
+        done();
+    });
+</script>
