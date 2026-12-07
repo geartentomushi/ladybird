@@ -264,7 +264,10 @@ pub(crate) fn base_font_extent(
     } else {
         style.font_ascent()
     };
-    if !upright && font == style.frozen_font_list().first_available_font() {
+    if !upright
+        && (style.writing_mode() != writing_mode::HORIZONTAL_TB
+            || font == style.frozen_font_list().first_available_font())
+    {
         return metric(primary);
     }
     // Upright glyphs can protrude past the primary font's cross-axis metrics.
