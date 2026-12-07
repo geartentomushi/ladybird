@@ -1966,6 +1966,7 @@ pub(crate) struct InlineFormattingContext<'context> {
     atomic_inline_fragment_arrivals: RefCell<HashMap<Node, fragment_tree::RunRootFragment>>,
     /// What placing each atomic inline this context laid out takes.
     placed_atomic_inlines: RefCell<HashMap<Node, formatting_context::PlacedChild>>,
+    ruby_annotation_bounds: Cell<ruby_formatting_context::AnnotationBounds>,
     /// The break token of the containing block, once the fragmentainer stops before one of its lines.
     fragmentainer_stop_token: RefCell<Option<std::rc::Rc<fragmentation::BlockBreakToken>>>,
     interrupting_child_to_resume: RefCell<Option<std::rc::Rc<fragmentation::BlockBreakToken>>>,
@@ -2246,6 +2247,7 @@ impl<'context> InlineFormattingContext<'context> {
             block_axis_float_clearance: Cell::new(CssPixels::default()),
             atomic_inline_fragment_arrivals: RefCell::new(HashMap::default()),
             placed_atomic_inlines: RefCell::new(HashMap::default()),
+            ruby_annotation_bounds: Cell::default(),
             fragmentainer_stop_token: RefCell::new(None),
             interrupting_child_to_resume: RefCell::new(None),
             lines_are_unbreakable: Cell::new(false),
@@ -5252,6 +5254,14 @@ impl<'context> InlineFormattingContext<'context> {
             }
         }
 
+        let parent = self.pass.parent(self.containing_block);
+        let is_ruby_base = self.facts(self.containing_block).is_anonymous()
+            && !parent.is_invalid()
+            && node_facts::node_is_ruby_column(
+                self.facts(parent).data(),
+                self.facts(parent).computed_values_view_if_styled(),
+            );
+        let mut ruby_annotation_bounds = ruby_formatting_context::AnnotationBounds::default();
         for line_index in 0..self.line_data().line_boxes.len() {
             if self.line_data().line_boxes[line_index].has_block_level_box {
                 continue;
@@ -5268,10 +5278,14 @@ impl<'context> InlineFormattingContext<'context> {
                 // relative insets to their placement as well as to the line data folded below.
                 let relative_insets = self.relative_insets_of_inline_ancestors(self.pass.parent(fragment.layout_node));
                 let fragment_arrival = self.take_atomic_inline_fragment_arrival(fragment.layout_node);
+                let placed_child = self.placed_atomic_inline(fragment.layout_node);
+                if is_ruby_base && let Some(bounds) = placed_child.ruby_annotation_bounds {
+                    ruby_annotation_bounds.include_at(bounds, y + mirrored_trim_shift);
+                }
                 formatting_context::place_child(
                     self.run,
                     fragment.layout_node,
-                    self.placed_atomic_inline(fragment.layout_node),
+                    placed_child,
                     FfiCssPixelPoint {
                         x: x + relative_insets.offset_x,
                         y: y + relative_insets.offset_y + mirrored_trim_shift,
@@ -5283,6 +5297,7 @@ impl<'context> InlineFormattingContext<'context> {
                 );
             }
         }
+        self.ruby_annotation_bounds.set(ruby_annotation_bounds);
 
         for box_ in absolute_boxes {
             if lines_are_fragmented
@@ -5404,6 +5419,7 @@ impl<'context> InlineFormattingContext<'context> {
         });
         block_formatting_context::ChildrenSummary {
             baselines,
+            ruby_annotation_bounds: self.ruby_annotation_bounds.get().nonempty(),
             lines: Some(std::mem::take(self.line_data.get_mut())),
             fragmentainer_stop_token: self.fragmentainer_stop_token.take(),
             lines_are_unbreakable: self.lines_are_unbreakable.get(),

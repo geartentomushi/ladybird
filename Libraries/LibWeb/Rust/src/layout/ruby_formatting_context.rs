@@ -18,6 +18,35 @@ use crate::css::css_enums::{direction, display_internal, keyword, writing_mode};
 use crate::css::css_pixels::CssPixels;
 use crate::css::style_value::StyleValueData;
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct AnnotationBounds {
+    block_start: Option<CssPixels>,
+    block_end: Option<CssPixels>,
+}
+
+impl AnnotationBounds {
+    fn include(&mut self, at_block_end: bool, edge: CssPixels) {
+        if at_block_end {
+            self.block_end = Some(self.block_end.map_or(edge, |previous| previous.max(edge)));
+        } else {
+            self.block_start = Some(self.block_start.map_or(edge, |previous| previous.min(edge)));
+        }
+    }
+
+    pub(super) fn include_at(&mut self, child: Self, offset: CssPixels) {
+        if let Some(start) = child.block_start {
+            self.include(false, start + offset);
+        }
+        if let Some(end) = child.block_end {
+            self.include(true, end + offset);
+        }
+    }
+
+    pub(super) fn nonempty(self) -> Option<Self> {
+        (self.block_start.is_some() || self.block_end.is_some()).then_some(self)
+    }
+}
+
 pub(super) fn lays_out_ruby_columns(style: ComputedValuesView<'_>) -> bool {
     style.display().is_ruby_inside()
         && matches!(
@@ -323,8 +352,16 @@ impl<'pass> FormattingContextAlgorithm<'pass> for RubyColumnFormattingContext {
             *width += column_share(track_excess, index, track_count);
         }
         let column_widths: std::sync::Arc<[CssPixels]> = column_widths.into();
-        let mut above = CssPixels::default();
-        let mut below = CssPixels::default();
+        let mut bounds = AnnotationBounds::default();
+        for (child, layout) in &bases {
+            if let Some(nested) = layout.result().and_then(|result| result.ruby_annotation_bounds) {
+                bounds.include_at(nested, base_ascent - base_metrics(*child, layout).0);
+            }
+        }
+        let start_edge = half_leading;
+        let end_edge = base_height - half_leading;
+        let mut start = bounds.block_start.map_or(start_edge, |start| start.min(start_edge));
+        let mut end = bounds.block_end.map_or(end_edge, |end| end.max(end_edge));
         let mut previous_under = None;
         let mut annotations = Vec::new();
         for (wrapper, layout) in layers {
@@ -348,16 +385,21 @@ impl<'pass> FormattingContextAlgorithm<'pass> for RubyColumnFormattingContext {
             // In vertical-lr the frame's block axis points right, which is line-over.
             let at_block_end = under ^ (run.pass.frame.writing_mode() == writing_mode::VERTICAL_LR);
             let top = if at_block_end {
-                let top = base_height - half_leading + below;
-                below += cells.content_block_size;
+                let top = end;
+                end += cells.content_block_size;
                 top
             } else {
-                above += cells.content_block_size;
-                half_leading - above
+                start -= cells.content_block_size;
+                start
             };
+            if cells.content_block_size > CssPixels::default() {
+                bounds.include(at_block_end, if at_block_end { end } else { start });
+            }
             annotations.push((wrapper, layout, top));
         }
 
+        let above = start_edge - start;
+        let below = end - end_edge;
         let mut root_cells = root_cells.into_inner();
         if !root_cells.has_definite_inline_size {
             root_cells.set_content_inline_size(inline_size);
@@ -412,10 +454,13 @@ impl<'pass> FormattingContextAlgorithm<'pass> for RubyColumnFormattingContext {
             );
         }
         let baseline = base_ascent + extra_above;
+        let mut placed_bounds = AnnotationBounds::default();
+        placed_bounds.include_at(bounds, extra_above);
         AlgorithmOutput::of_root(
             ChildLayoutResult {
                 automatic_content_block_size: extra_above + base_height + extra_below,
                 baselines: DerivedBaselines::new(Some(baseline), Some(baseline), Some(baseline)).into(),
+                ruby_annotation_bounds: placed_bounds.nonempty(),
                 ..ChildLayoutResult::default()
             },
             root_cells,

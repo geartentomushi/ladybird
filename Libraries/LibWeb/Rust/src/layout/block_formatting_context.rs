@@ -383,6 +383,7 @@ impl<'sized> ChildSizedHere<'sized> {
 #[derive(Default)]
 pub(crate) struct ChildrenSummary {
     pub(crate) baselines: DerivedBaselines,
+    pub(super) ruby_annotation_bounds: Option<super::ruby_formatting_context::AnnotationBounds>,
     /// The lines laid out in the container, where an inline formatting context laid them out.
     pub(crate) lines: Option<used_values::LineData>,
     /// The break token of the container, where the fragmentainer stopped while its children were laid out.
@@ -1631,6 +1632,7 @@ pub(crate) struct BlockFormattingContext<'pass> {
     /// The in-flow children laid out ahead of the walks over them that are in progress, by slot.
     in_flow_children_laid_out_ahead: RefCell<HashMap<u32, InFlowChildLaidOutAhead>>,
     derived_baselines_of_root_box: Cell<DerivedBaselines>,
+    ruby_annotation_bounds: Cell<Option<super::ruby_formatting_context::AnnotationBounds>>,
     /// The collapsed margin that the run's in-flow children leave at its end, and the last of them that margins don't
     /// collapse through, where there's one.
     trailing_collapsed_margin: Cell<Option<(Option<usize>, CssPixels)>>,
@@ -1775,6 +1777,7 @@ impl<'pass> formatting_context::FormattingContextAlgorithm<'pass> for BlockForma
                 .automatic_line_clamp_max_lines()
                 .map(|lines| u32::try_from(lines).unwrap_or(u32::MAX)),
             baselines: self.derived_baselines_of_root_box().into(),
+            ruby_annotation_bounds: self.ruby_annotation_bounds.get(),
             table_wrapper_content_inline_size: self.table_box_in_wrapper_border_box_inline_size.get(),
             table_box_in_wrapper_border_box_block_size: self.table_box_in_wrapper_border_box_block_size.get(),
             ..formatting_context::ChildLayoutResult::default()
@@ -1849,6 +1852,7 @@ impl<'pass> BlockFormattingContext<'pass> {
             float_reads: Cell::new(FloatReads::default()),
             in_flow_children_laid_out_ahead: RefCell::new(HashMap::default()),
             derived_baselines_of_root_box: Cell::new(DerivedBaselines::default()),
+            ruby_annotation_bounds: Cell::default(),
             trailing_collapsed_margin: Cell::new(None),
             table_box_in_wrapper_border_box_inline_size: Cell::new(None),
             table_box_in_wrapper_border_box_block_size: Cell::new(None),
@@ -9925,6 +9929,7 @@ impl<'pass> BlockFormattingContext<'pass> {
         if let Some(lines) = children_summary.lines.take() {
             *self.root_lines.borrow_mut() = used_values::LineDataState::Building(Box::new(lines));
         }
+        self.ruby_annotation_bounds.set(children_summary.ruby_annotation_bounds);
         if let Some(outside_marker) = &outside_marker_laid_out_before_contents {
             self.finish_contents_of_list_item(self.run.box_, outside_marker, &mut children_summary);
             self.outside_marker_line_box_block_size_of_root
