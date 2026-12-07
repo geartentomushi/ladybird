@@ -284,11 +284,13 @@ pub(crate) fn base_font_extent(
         let center = (metric(style.font_ascent()) - metric(style.font_descent())).to_float() / 2.0;
         if under { -center - left } else { center + left + width }
     } else {
-        let [_, top, _, height] = glyph_run_ink_bounding_box(font, glyphs, 1.0);
+        let [_, top, _, height] =
+            glyph_ink_bounding_box(font, glyphs.placed().filter(|placed| placed.glyph.glyph_id != 0), 1.0);
         if height <= 0.0 {
             return metric(primary);
         }
-        if under { top + height } else { -top }
+        let baseline_top = top - font.facts().ascent;
+        if under { baseline_top + height } else { -baseline_top }
     };
     metric(primary).max(CssPixels::nearest_value_for_f32(ink).ceil())
 }
