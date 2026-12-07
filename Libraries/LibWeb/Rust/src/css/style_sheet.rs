@@ -698,7 +698,7 @@ pub unsafe extern "C" fn rust_style_sheets_visit_palette_rules(
                     name.units().as_ptr(),
                     name.units().len(),
                     rank,
-                )
+                );
             };
         });
     }

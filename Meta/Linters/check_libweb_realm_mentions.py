@@ -50,14 +50,15 @@ ALLOWED_REALM_MENTIONS = {
     ),
     "Fetch": (
         11,
-        24,
+        25,
         "Fetch bodies, headers, requests, responses and response views still materialize JS values/streams; "
         "a fetch that script starts, from fetch() or a Cache, keeps the realm of the call, which may be that of "
         "another world than the main one, and creates the response's body streams in it; "
         "BodyStreamPullSource creates body streams and materializes their pulls and errors on the consumer side, "
         "each in its stream's realm; Body.textStream() creates its empty stream or streaming decoder in the receiver's "
         "realm; the Rust XMLHttpRequest extracts bodies in its relevant realm; "
-        "the service-worker response channel materializes its streams and errors in the consumer's realm",
+        "the service-worker response channel materializes its streams and errors in the consumer's realm, "
+        "and cancellation serializes the worker's abort reason in the caller's realm",
     ),
     "FileAPI": (2, 2, "Blob glue still creates streams and buffers in selected realms"),
     "HTML": (
@@ -76,7 +77,6 @@ ALLOWED_REALM_MENTIONS = {
         "allocates events and handles their lifetime promises in the worker's realm",
     ),
     "Streams": (2, 2, "the C++ facade of the Rust streams creates streams and promises in caller-selected realms"),
-    "ViewTransition": (1, 2, "the view-transition type set materializes setlike entries in the caller's realm"),
     "WebGL": (4, 6, "WebGL contexts are created in the realm of their canvas, and their events in it"),
     "WebRTC": (
         8,

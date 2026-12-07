@@ -1204,7 +1204,7 @@ struct InFlowChildLaidOutAhead {
 /// A child to lay out ahead of the walk over its siblings.
 enum ChildJobAhead {
     /// A float or a block-level box with a formatting context of its own, whose run goes in the run cache.
-    Run(formatting_context::ChildRunShape),
+    Run(Box<formatting_context::ChildRunShape>),
     InFlow(Box<InFlowChildJob>),
 }
 
@@ -1219,7 +1219,7 @@ impl ChildJobAhead {
     fn lay_out(self, pass: LayoutPass<'_>) -> Option<InFlowChildLaidOutAhead> {
         match self {
             Self::Run(shape) => {
-                formatting_context::lay_out_shape_for_its_result(pass, shape);
+                formatting_context::lay_out_shape_for_its_result(pass, *shape);
                 None
             }
             Self::InFlow(job) => lay_out_in_flow_child_ahead(pass, *job),
@@ -8500,7 +8500,7 @@ impl<'pass> BlockFormattingContext<'pass> {
         if formatting_context::shape_would_reuse_stored_run(pass, &shape) {
             ChildAheadPlan::ReusesStoredLayout
         } else {
-            ChildAheadPlan::Job(ChildJobAhead::Run(shape))
+            ChildAheadPlan::Job(ChildJobAhead::Run(Box::new(shape)))
         }
     }
 

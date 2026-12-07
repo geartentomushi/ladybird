@@ -2501,7 +2501,7 @@ impl<'pass> SvgFormattingContext<'pass> {
                 self.node_kind(child) == NodeKind::SVGMarkerBox && arena.node_style_node(child) == Some(marker_element)
             })?;
             let marker_attributes = self.svg_attributes(marker);
-            let transform = self.marker_transform(shape, marker, &marker_attributes);
+            let transform = self.marker_transform(shape, marker, marker_attributes);
             Some((marker, transform, marker_attributes.marker.orientation))
         });
 
@@ -5413,7 +5413,7 @@ impl<'pass> SvgFormattingContext<'pass> {
             self.layout_image_element(graphics_box, &graphics_box_cells)
         } else {
             // Assume this is a path-like element.
-            self.layout_path_like_element(run, graphics_box, &graphics_box_cells, facts, &attributes)
+            self.layout_path_like_element(run, graphics_box, &graphics_box_cells, facts, attributes)
         };
 
         if !self.first_child(graphics_box).is_invalid() {
@@ -5732,7 +5732,7 @@ impl<'pass> SvgFormattingContext<'pass> {
         self.commit_resource_facts_for_target(resource, attributes, target_bounding_box);
 
         let (width, height) = if kind == NodeKind::SVGMarkerBox {
-            self.marker_viewport_size(resource, &attributes)
+            self.marker_viewport_size(resource, attributes)
         } else if kind == NodeKind::SVGPatternBox && attributes.has_active_view_box {
             if attributes.pattern_units == SVG_UNITS_USER_SPACE_ON_USE {
                 (

@@ -110,8 +110,8 @@
 #include <LibWeb/ServiceWorker/ServiceWorkerRecord.h>
 #include <LibWeb/UIEvents/InputTypes.h>
 #include <LibWeb/WebDriver/BiDi/Network.h>
-#include <LibWebCommon/HTML/SelectedFile.h>
 #include <LibWebCommon/Fetch/Infrastructure/HTTP/Statuses.h>
+#include <LibWebCommon/HTML/SelectedFile.h>
 #include <LibWebCommon/Infra/Strings.h>
 #include <LibWebCommon/Loader/UserAgent.h>
 #include <LibWebCommon/StorageAPI/StorageKey.h>

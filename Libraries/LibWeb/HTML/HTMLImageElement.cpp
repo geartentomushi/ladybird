@@ -833,7 +833,6 @@ void HTMLImageElement::update_the_image_data(bool restart_animations, bool maybe
     DOM::RustFFI::rust_html_image_update_the_image_data(this, &m_image_core, flags);
 }
 
-
 void HTMLImageElement::retire_lazy_load_continuation()
 {
     DOM::RustFFI::rust_html_image_retire_lazy_load_continuation(this, &m_image_core);
