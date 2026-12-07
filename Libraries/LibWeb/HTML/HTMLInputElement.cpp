@@ -1290,7 +1290,7 @@ void HTMLInputElement::create_text_input_shadow_tree()
                 style = CSS::CSSStyleProperties::create({}, {});
                 style->set_declarations_from_text(R"~~~(
                 width: 100%;
-                min-height: 1lh;
+                min-block-size: 1lh;
                 overflow: auto;
                 scrollbar-width: none;
                 text-overflow: clip;

@@ -10759,8 +10759,12 @@ impl<'pass> BlockFormattingContext<'pass> {
         //     has the baselines of the one empty line that text would make, which the input takes its own from.
         if baselines.first.is_none() && root_facts.produces_line_box_fragment_when_empty() {
             let style = self.style(self.run.box_);
-            let baseline = line_builder::LineBuilder::baseline_for_style(style, style.line_height());
-            baselines = DerivedBaselines::new(Some(baseline), Some(baseline), Some(baseline));
+            let alphabetic = line_builder::LineBuilder::baseline_for_style(style, style.line_height());
+            let dominant = alphabetic - formatting_context::distance_from_alphabetic_to_dominant_baseline(style);
+            baselines =
+                DerivedBaselines::new(Some(dominant), Some(dominant), Some(dominant)).with_alphabetic_baselines(
+                    DerivedBaselines::new(Some(alphabetic), Some(alphabetic), Some(alphabetic)),
+                );
         }
         self.record_derived_baselines_of_root_box(baselines);
 

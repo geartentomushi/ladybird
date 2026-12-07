@@ -803,6 +803,7 @@ Status tags:
 - **Issue**: Scrollable flex/grid items aligned to the wrong baseline, and vertical writing modes misaligned central-baseline items.
 - **Why it existed**: Scroll containers synthesized a box-edge baseline instead of deriving it from content, and vertical central-baseline synthesis was missing.
 - **Fix**: Derived scroller baselines from content and added central-baseline alignment in vertical writing modes.
+- **Sync follow-up**: Empty text editors reserve one line in their logical block axis and export both baseline coordinates, so typing in a vertical text input does not move adjacent content.
 
 ### Outside marker baselines for nested first lines *(Active)*
 - **Issue**: Changing the font of a vertical list item shifted the outside marker relative to its box even when the marker and the nested first line kept their fonts.
