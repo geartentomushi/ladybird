@@ -5,6 +5,7 @@ Trailing decimal offset (position, base, animated): 200, 50, 50
 Before path animation: 100
 Length offset position and animated value: 80, 60
 To-animation uses the running lower-priority offset: 135
+Equal begin times use sibling order: 135
 Halfway through path animation: 150
 Between startOffset keyframes: 100
 startOffset base and animated values: 0, 80

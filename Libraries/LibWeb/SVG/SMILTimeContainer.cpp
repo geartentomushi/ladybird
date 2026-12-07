@@ -4,11 +4,13 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
+#include <LibGC/RootHashTable.h>
 #include <LibWeb/Animations/RecordHandles.h>
 #include <LibWeb/DOM/Document.h>
 #include <LibWeb/HTML/Scripting/TemporaryExecutionContext.h>
 #include <LibWeb/SVG/SMILTimeContainer.h>
 #include <LibWeb/SVG/SVGAnimationElement.h>
+#include <LibWeb/SVG/SVGTextPathElement.h>
 
 namespace Web::SVG {
 
@@ -142,8 +144,14 @@ void SMILTimeContainer::synchronize_animations()
 {
     for (auto& animation : m_animations)
         synchronize_animation(animation);
-    for (auto const& animation : m_animations)
-        static_cast<SVGAnimationElement*>(Animations::RustFFI::animations_smil_animation_element(&animation.record()))->apply_attribute_animation();
+    GC::RootHashTable<SVGTextPathElement*> targets;
+    for (auto const& animation : m_animations) {
+        auto* element = static_cast<SVGAnimationElement*>(Animations::RustFFI::animations_smil_animation_element(&animation.record()));
+        if (auto* target = element->text_path_attribute_target())
+            targets.set(target);
+    }
+    for (auto* target : targets)
+        target->refresh_animated_attributes();
 }
 
 void SMILTimeContainer::synchronize_animation(Animations::AnimationRef const& animation)

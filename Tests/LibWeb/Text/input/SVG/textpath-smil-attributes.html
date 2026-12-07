@@ -15,6 +15,9 @@
     <text><textPath id="trailingDotPercentage" href="#fallback" startOffset="50.%">Text</textPath></text>
     <text><textPath id="livePath" href="#fallback">Text<animate
         attributeName="path" dur="1s" fill="freeze" from="M 20 220 L 380 220" to="M 20 260 L 380 260"/></textPath></text>
+    <text><textPath id="tiedOffset" href="#fallback">Text<animate
+        attributeName="startOffset" dur="10s" from="0" to="100"/><animate
+        attributeName="startOffset" dur="10s" to="180"/></textPath></text>
 </svg>
 <script>
 promiseTest(async () => {
@@ -37,6 +40,7 @@ promiseTest(async () => {
     stage.setCurrentTime(5);
     println(`Length offset position and animated value: ${point(lengthOffset, "x")}, ${lengthOffset.startOffset.animVal.value}`);
     println(`To-animation uses the running lower-priority offset: ${point(stackedOffset, "x")}`);
+    println(`Equal begin times use sibling order: ${point(tiedOffset, "x")}`);
     stage.setCurrentTime(7);
     println(`Halfway through path animation: ${point(animated, "y")}`);
     println(`Between startOffset keyframes: ${point(offset, "x")}`);

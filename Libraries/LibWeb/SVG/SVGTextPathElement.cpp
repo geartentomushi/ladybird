@@ -4,7 +4,6 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
-#include <AK/InsertionSort.h>
 #include <LibGC/Heap.h>
 #include <LibURL/URL.h>
 #include <LibWeb/SVG/AttributeNames.h>
@@ -12,6 +11,7 @@
 #include <LibWeb/SVG/SVGAnimateElement.h>
 #include <LibWeb/SVG/SVGLength.h>
 #include <LibWeb/SVG/SVGTextPathElement.h>
+#include <algorithm>
 
 namespace Web::SVG {
 
@@ -56,6 +56,7 @@ void SVGTextPathElement::refresh_animated_attributes()
     struct Animation {
         SVGAnimateElement const* element;
         double begin;
+        size_t sibling_order;
     };
     Vector<Animation> animations;
     for (auto* node = first_child(); node; node = node->next_sibling()) {
@@ -63,9 +64,17 @@ void SVGTextPathElement::refresh_animated_attributes()
         if (!animation || !animation->text_path_attribute_animation())
             continue;
         if (auto begin = animation->interval_begin_time(); begin.has_value())
-            animations.append({ animation, *begin });
+            animations.append({ animation, *begin, animations.size() });
     }
-    insertion_sort(animations, [](auto const& a, auto const& b) { return a.begin < b.begin; });
+    if (animations.size() > 1) {
+        std::sort(animations.data(), animations.data() + animations.size(), [](auto const& a, auto const& b) {
+            if (a.begin < b.begin)
+                return true;
+            if (b.begin < a.begin)
+                return false;
+            return a.sibling_order < b.sibling_order;
+        });
+    }
 
     Optional<SVGTextPathAttributeValue> path;
     Optional<SVGTextPathAttributeValue> offset;

@@ -66,7 +66,7 @@ public:
 
     void queue_time_events_if_necessary();
     void dispatch_pending_time_event(Animations::RustFFI::FfiPendingAnimationEvent const&);
-    void apply_attribute_animation();
+    SVGTextPathElement* text_path_attribute_target() const;
     Optional<SVGTextPathAttributeValue> sample_text_path_attribute(SVGTextPathElement const&, Optional<SVGTextPathAttributeValue> const& underlying) const;
     SVGTextPathAttributeAnimation const* text_path_attribute_animation() const { return m_text_path_attribute_animation.ptr(); }
     Optional<double> interval_begin_time() const;

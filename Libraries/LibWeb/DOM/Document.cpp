@@ -262,6 +262,7 @@
 #include <LibWeb/SVG/SVGSVGElement.h>
 #include <LibWeb/SVG/SVGScriptElement.h>
 #include <LibWeb/SVG/SVGStyleElement.h>
+#include <LibWeb/SVG/SVGTextPathElement.h>
 #include <LibWeb/SVG/SVGTitleElement.h>
 #include <LibWeb/SVG/SVGUseElement.h>
 #include <LibWeb/SVG/TagNames.h>
@@ -9476,16 +9477,25 @@ void Document::update_animations_and_send_events(double timestamp)
         // NB: We dispatch events for all animations regardless of whether they have a timeline. The core queues the events
         //     the animation frame established for each CSS animation or transition, each with the time stamp of when it is
         //     queued.
-        GC::RootVector<Animations::AnimationRef> animations;
+        struct QueueAnimationEventsContext {
+            GC::RootVector<Animations::AnimationRef> animations;
+            GC::RootHashTable<SVG::SVGTextPathElement*> text_paths;
+        } context;
         Animations::RustFFI::FfiQueueAnimationEventsHost host {
-            .context = &animations,
-            .keep_alive = Animations::keep_animation_alive_in,
+            .context = &context,
+            .keep_alive = [](void* context, auto* animation) { Animations::keep_animation_alive_in(&static_cast<QueueAnimationEventsContext*>(context)->animations, animation); },
             .time_stamp = [](void*, void* element) { return HighResolutionTime::current_high_resolution_time(HTML::relevant_global_object(*static_cast<DOM::Element*>(element))); },
-            .queue_time_events = [](void*, void* animation_element) { static_cast<SVG::SVGAnimationElement*>(animation_element)->queue_time_events_if_necessary(); },
+            .queue_time_events = [](void* context, void* animation_element) {
+                auto& element = *static_cast<SVG::SVGAnimationElement*>(animation_element);
+                if (auto* target = element.text_path_attribute_target())
+                    static_cast<QueueAnimationEventsContext*>(context)->text_paths.set(target);
+                element.queue_time_events_if_necessary(); },
             .perform = Animations::web_animation_perform_host_effect,
         };
         auto provisional = m_style_stabilization_epoch_depth > 0;
         auto queued = Animations::RustFFI::animations_document_animations_queue_events(m_animations, provisional, &host);
+        for (auto* text_path : context.text_paths)
+            text_path->refresh_animated_attributes();
         for (; queued > 0; --queued)
             HTML::note_rendering_trace_event(provisional ? "provisional animation events"sv : "animation events committed"sv);
 

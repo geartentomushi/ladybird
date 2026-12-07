@@ -423,21 +423,21 @@ void SVGAnimationElement::update_animation()
         CSS::record_attr_names_read_by_keyframes(*target, keyframe_set);
     m_animation_time_container = time_container;
     time_container->add_animation(*m_animation);
-    apply_attribute_animation();
+    if (auto* text_path = text_path_attribute_target(); text_path && time_container->has_begun())
+        text_path->refresh_animated_attributes();
 
     // NB: Time events are raised for intervals that begin from now on.
     if (!m_time_events_last_checked_time.has_value())
         m_time_events_last_checked_time = current_presentation_time();
 }
 
-void SVGAnimationElement::apply_attribute_animation()
+SVGTextPathElement* SVGAnimationElement::text_path_attribute_target() const
 {
     if (!m_text_path_attribute_animation.has_value())
-        return;
-    if (auto effect = m_animation->effect(); effect.has_value()) {
-        if (auto* target = as_if<SVGTextPathElement>(effect->target()))
-            target->refresh_animated_attributes();
-    }
+        return nullptr;
+    if (auto effect = m_animation->effect(); effect.has_value())
+        return as_if<SVGTextPathElement>(effect->target());
+    return nullptr;
 }
 
 Optional<SVGTextPathAttributeValue> SVGAnimationElement::sample_text_path_attribute(SVGTextPathElement const& target, Optional<SVGTextPathAttributeValue> const& underlying) const
@@ -698,7 +698,6 @@ void SVGAnimationElement::dispatch_pending_time_event(Animations::RustFFI::FfiPe
 // https://svgwg.org/specs/animations/#InterfaceTimeEvent
 void SVGAnimationElement::queue_time_events_if_necessary()
 {
-    apply_attribute_animation();
     // FIXME: Raise time events for an animation element without a target or animated property too.
     auto time_container = is_connected() ? this->time_container() : nullptr;
     if (!m_animation.has_value() || !time_container || !time_container->has_begun())
