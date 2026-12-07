@@ -17,9 +17,9 @@ use crate::bindings::dom_event_target::DomEventTarget;
 use crate::bindings::dom_node::hook_exception;
 use crate::bindings::interface::{Ref, cell_from_abi};
 use crate::bindings::{CallContext, Exception, WebIdlResult};
-pub(crate) use crate::html::window_or_worker_global_scope::scheduler;
 use crate::css::font_face_set::FontFaceSet;
 use crate::html::running_scripts::run_a_classic_script;
+pub(crate) use crate::html::window_or_worker_global_scope::scheduler;
 use crate::html::window_or_worker_global_scope::{GlobalScopeObject, global_scope_cell, global_scope_object};
 pub(crate) use crate::html::window_or_worker_global_scope::{
     atob, btoa, caches, clear_interval, clear_timeout, cross_origin_isolated, crypto, fetch, indexed_db,

@@ -835,10 +835,26 @@ pub(crate) const DEFAULT_SVG_ATTRIBUTE_FACTS: FfiSvgAttributeFacts = FfiSvgAttri
     view_box_aspect_ratio_numerator: CssPixels::from_raw(0),
     view_box_aspect_ratio_denominator: CssPixels::from_raw(0),
     marker: FfiSvgMarkerAttributes {
-        width: FfiSvgLengthValue { value: 0.0, kind: 0, unit: 0 },
-        height: FfiSvgLengthValue { value: 0.0, kind: 0, unit: 0 },
-        ref_x: FfiSvgLengthValue { value: 0.0, kind: 0, unit: 0 },
-        ref_y: FfiSvgLengthValue { value: 0.0, kind: 0, unit: 0 },
+        width: FfiSvgLengthValue {
+            value: 0.0,
+            kind: 0,
+            unit: 0,
+        },
+        height: FfiSvgLengthValue {
+            value: 0.0,
+            kind: 0,
+            unit: 0,
+        },
+        ref_x: FfiSvgLengthValue {
+            value: 0.0,
+            kind: 0,
+            unit: 0,
+        },
+        ref_y: FfiSvgLengthValue {
+            value: 0.0,
+            kind: 0,
+            unit: 0,
+        },
         units: FfiSvgMarkerUnits::StrokeWidth,
         orientation: FfiSvgMarkerOrientation::Angle { radians: 0.0 },
     },

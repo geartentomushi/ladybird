@@ -1416,8 +1416,10 @@ impl FloatingBox {
 
     fn translated(&self, x: CssPixels, y: CssPixels) -> Self {
         let mut translated = self.clone();
-        translated.margin_box_rect_in_root_coordinate_space = self.margin_box_rect_in_root_coordinate_space.translated(x, y);
-        translated.line_wrap_shape_in_root_coordinate_space = self.line_wrap_shape_in_root_coordinate_space
+        translated.margin_box_rect_in_root_coordinate_space =
+            self.margin_box_rect_in_root_coordinate_space.translated(x, y);
+        translated.line_wrap_shape_in_root_coordinate_space = self
+            .line_wrap_shape_in_root_coordinate_space
             .as_ref()
             .map(|shape| shape.translated(x, y));
         let (start, end) = self.containing_block_inline_extent_in_root;
@@ -2498,8 +2500,10 @@ impl<'pass> BlockFormattingContext<'pass> {
         collapses_through_without_clearance: bool,
     ) -> FlowMemoFlags {
         let facts = self.facts(node);
-        let cleared_sides =
-            FloatSides::cleared_by(self.style(self.containing_block(node)).resolve_clear_side(self.style(node).clear()));
+        let cleared_sides = FloatSides::cleared_by(
+            self.style(self.containing_block(node))
+                .resolve_clear_side(self.style(node).clear()),
+        );
         FlowMemoFlags::of(&[
             (
                 FlowMemoFlags::HAS_QUIRKY_BLOCK_START_MARGIN,
@@ -5938,12 +5942,12 @@ impl<'pass> BlockFormattingContext<'pass> {
         let defers_placement = interrupted_inline_content.is_some_and(|content| content.defer_placement);
         if !defers_placement
             && let Some(placed_child) = self.place_layout_made_elsewhere_if_it_stands(
-            sized_child,
-            block_container,
-            containing_block_position_in_root,
-            fragment_facts,
-            containing_line_box_fragment,
-            continuation.is_some(),
+                sized_child,
+                block_container,
+                containing_block_position_in_root,
+                fragment_facts,
+                containing_line_box_fragment,
+                continuation.is_some(),
             )
         {
             return Some(placed_child);

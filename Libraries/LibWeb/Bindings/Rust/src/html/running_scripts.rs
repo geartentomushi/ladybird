@@ -13,14 +13,16 @@ use core::ffi::c_void;
 use core::ptr::NonNull;
 
 use libjs_rust::api::{
-    EmbedderCell, EmbedderClass, EmbedderValue, Environment, Gc, JSCompletion, OwnedExecutionContext, PromiseState, ScriptOrModule,
-    Throw, ThrowCompletionOr, Trace, Value, Vm, completion_into_abi, log_exception_if_enabled,
+    EmbedderCell, EmbedderClass, EmbedderValue, Environment, Gc, JSCompletion, OwnedExecutionContext, PromiseState,
+    ScriptOrModule, Throw, ThrowCompletionOr, Trace, Value, Vm, completion_into_abi, log_exception_if_enabled,
 };
 
 use crate::bindings::cpp_cell::CppCell;
 use crate::bindings::environment_settings_object::CppEnvironmentSettingsObject;
 use crate::bindings::interface::with_temporary_execution_context_and_callbacks;
-use crate::bindings::promise::{WebIdlPromise, create_rejected_promise, create_resolved_promise, promise_object, upon_rejection};
+use crate::bindings::promise::{
+    WebIdlPromise, create_rejected_promise, create_resolved_promise, promise_object, upon_rejection,
+};
 use crate::bindings::{CallContext, Exception, WebIdlResult};
 use crate::html::environments::{clean_up_after_running_script, prepare_to_run_script};
 use crate::html::exception_reporting::{OmitError, report_an_exception, report_an_exception_for_script};

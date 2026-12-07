@@ -3624,11 +3624,12 @@ fn lay_out_run_root_and_contents<'pass>(
         // 1. The intrinsic sizes of the size containment box are determined as if the element had no content, following
         //    the same logic as when sizing as if empty.
         let style = containment_facts.style();
-        result.automatic_content_block_size = if containment_facts.is_select_box() && !style.contain_intrinsic_height_has_length() {
-            style.line_height()
-        } else {
-            containment_facts.explicit_intrinsic_inner_block_size()
-        };
+        result.automatic_content_block_size =
+            if containment_facts.is_select_box() && !style.contain_intrinsic_height_has_length() {
+                style.line_height()
+            } else {
+                containment_facts.explicit_intrinsic_inner_block_size()
+            };
     }
 
     // NB: Intrinsic size overrides use the box's own writing mode, before its sizes are projected into the

@@ -335,8 +335,10 @@ fn navigator_object(this: &CppInterface, which: NavigatorObject) -> *mut c_void 
 
 pub(crate) fn user_agent_data(this: &CppInterface, cx: &mut CallContext) -> WebIdlResult<CppInterface> {
     // SAFETY: LibWeb returns a live NavigatorUAData.
-    Ok(unsafe { wrapped_cpp_object(cx, navigator_object(this, NavigatorObject::UserAgentData)) }
-        .expect("a Navigator has NavigatorUAData"))
+    Ok(
+        unsafe { wrapped_cpp_object(cx, navigator_object(this, NavigatorObject::UserAgentData)) }
+            .expect("a Navigator has NavigatorUAData"),
+    )
 }
 
 /// The object of the Navigator that is implemented in Rust.

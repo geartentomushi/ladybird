@@ -35,7 +35,6 @@ use crate::bindings::promise::WebIdlPromise;
 use crate::bindings::promise::{TaskSource, queue_a_global_task};
 use crate::bindings::realm_data::realm_data;
 use crate::bindings::{CallContext, Exception, WebIdlResult};
-pub(crate) use crate::html::window_or_worker_global_scope::scheduler;
 use crate::css::css::ScrollToOptions;
 use crate::css::css_style_properties::CSSStyleProperties;
 use crate::css::media_query_list::MediaQueryList;
@@ -46,6 +45,7 @@ use crate::html::mime_type::MimeType;
 use crate::html::plugin::Plugin;
 use crate::html::structured_serialize::transfer_record::{TransferRecord, TransferRecordRef};
 use crate::html::structured_serialize::{structured_deserialize_with_transfer, structured_serialize_with_transfer};
+pub(crate) use crate::html::window_or_worker_global_scope::scheduler;
 use crate::html::window_or_worker_global_scope::{
     GlobalScopeBoolean, GlobalScopeObject, GlobalScopeString, global_scope_boolean, global_scope_object,
     global_scope_string,

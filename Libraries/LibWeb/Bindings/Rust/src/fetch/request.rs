@@ -415,9 +415,7 @@ impl Request {
         // 30. Set this’s signal to the result of creating a dependent abort signal from signals, using AbortSignal and
         //     this’s relevant realm.
         let signal = match input_signal {
-            Some(input_signal) => {
-                AbortSignal::create_dependent_abort_signal(vm, &[input_signal])
-            }
+            Some(input_signal) => AbortSignal::create_dependent_abort_signal(vm, &[input_signal]),
             None => AbortSignal::create_dependent_abort_signal(vm, &[]),
         };
 

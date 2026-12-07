@@ -61,7 +61,11 @@ impl WorkerNavigator {
     }
 
     pub(crate) fn user_agent_data(&self, cx: &mut CallContext) -> WebIdlResult<CppInterface> {
-        let previous = self.user_agent_data.borrow().as_ref().map_or(core::ptr::null_mut(), CppCell::as_ptr);
+        let previous = self
+            .user_agent_data
+            .borrow()
+            .as_ref()
+            .map_or(core::ptr::null_mut(), CppCell::as_ptr);
         let settings = Self::settings(cx);
         // SAFETY: The settings and cached NavigatorUAData are live, and LibWeb returns a live NavigatorUAData.
         let data = unsafe { web_html_navigator_user_agent_data(settings.as_ptr(), previous) };

@@ -2102,7 +2102,6 @@ fn parse_text_box_shorthand(values: &[ComponentValue]) -> ParseOutcome {
     )))
 }
 
-
 fn parse_text_emphasis_style_property(values: &[ComponentValue]) -> ParseOutcome {
     let mut tokens = values.iter().filter(|value| !value.is_whitespace());
     if let Some(string) = tokens.next().and_then(ComponentValue::string) {

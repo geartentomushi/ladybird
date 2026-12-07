@@ -529,8 +529,6 @@ pub(crate) mod ui_events;
 )]
 pub(crate) mod url_pattern;
 #[cfg(not(test))]
-pub(crate) mod view_transition;
-#[cfg(not(test))]
 #[cfg_attr(
     not(web_idl_bindings),
     allow(dead_code, reason = "only the generated bindings use the interfaces")
@@ -540,6 +538,8 @@ pub(crate) mod view_transition;
     reason = "the bindings call every attribute and operation as one that can throw"
 )]
 pub(crate) mod user_timing;
+#[cfg(not(test))]
+pub(crate) mod view_transition;
 #[cfg(not(test))]
 #[cfg_attr(
     not(web_idl_bindings),
@@ -560,6 +560,8 @@ pub(crate) mod web_assembly;
     reason = "the bindings call every attribute and operation as one that can throw"
 )]
 pub(crate) mod web_authentication;
+#[cfg(web_idl_bindings)]
+pub(crate) mod web_codecs;
 #[cfg_attr(
     not(web_idl_bindings),
     allow(dead_code, reason = "only the generated bindings use the interfaces")
@@ -589,8 +591,6 @@ pub(crate) mod web_locks;
     reason = "the bindings call every attribute and operation as one that can throw"
 )]
 pub(crate) mod web_rtc;
-#[cfg(web_idl_bindings)]
-pub(crate) mod web_codecs;
 #[cfg(not(test))]
 #[cfg_attr(
     not(web_idl_bindings),

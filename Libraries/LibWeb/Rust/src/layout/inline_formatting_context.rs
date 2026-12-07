@@ -477,8 +477,7 @@ fn apply_text_overflow_in_the_middle(
         let fragment = &line.fragments[order[right]];
         let glyph_data = fragment.glyphs.as_ref().unwrap();
         let min_text_start = (text_end - available_on_right - fragment.inline_offset).to_double() as f32;
-        let (kept, kept_extent) =
-            glyphs_of_clusters_kept(&glyph_data.glyphs, None, |start, _| start >= min_text_start);
+        let (kept, kept_extent) = glyphs_of_clusters_kept(&glyph_data.glyphs, None, |start, _| start >= min_text_start);
         let kept_start = kept_extent.map_or(glyph_data.width, |(start, _)| start);
         let mut right_fragment = fragment.clone();
         let glyph_data = right_fragment.glyphs.as_mut().unwrap();
@@ -498,8 +497,7 @@ fn apply_text_overflow_in_the_middle(
     let left_fragment_start = left_fragment.inline_offset;
     let glyph_data = left_fragment.glyphs.as_mut().unwrap();
     let max_text_end = (text_start + available_on_left - left_fragment_start).to_double() as f32;
-    let (kept, kept_extent) =
-        glyphs_of_clusters_kept(&glyph_data.glyphs, None, |_, end| end <= max_text_end);
+    let (kept, kept_extent) = glyphs_of_clusters_kept(&glyph_data.glyphs, None, |_, end| end <= max_text_end);
     let kept_end = kept_extent.map_or(0.0, |(_, end)| end);
     glyph_data.glyphs = kept;
     glyph_data.width = kept_end;
@@ -531,7 +529,14 @@ fn apply_text_overflow_in_the_middle(
     // NB: The fragments stay in logical order: What's left of the fragment the ellipsis precedes follows that
     //     fragment, and the ellipsis follows the fragment it ends.
     line.fragments.insert(order[right] + 1, right_fragment);
-    ellipsis.insert_fragments(context, line, left_index + 1, layout_node, ellipsis_start, ellipsis_offset);
+    ellipsis.insert_fragments(
+        context,
+        line,
+        left_index + 1,
+        layout_node,
+        ellipsis_start,
+        ellipsis_offset,
+    );
     line.inline_length -= shift;
     Ok(())
 }

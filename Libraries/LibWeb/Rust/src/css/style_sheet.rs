@@ -691,7 +691,15 @@ pub unsafe extern "C" fn rust_style_sheets_visit_palette_rules(
                 let Some(&rank) = ranks.get(prefix) else { return };
                 rank
             };
-            unsafe { visit(context, &NativeRuleView { rule, containers }, name.units().as_ptr(), name.units().len(), rank) };
+            unsafe {
+                visit(
+                    context,
+                    &NativeRuleView { rule, containers },
+                    name.units().as_ptr(),
+                    name.units().len(),
+                    rank,
+                )
+            };
         });
     }
 }

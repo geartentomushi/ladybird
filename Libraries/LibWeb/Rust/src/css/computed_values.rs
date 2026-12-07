@@ -6099,9 +6099,7 @@ impl ComputedAspectRatio {
 
 impl BoxValues {
     fn initial() -> Self {
-        use crate::css::css_enums::{
-            baseline_source, field_sizing, resize, text_box_trim, vertical_align,
-        };
+        use crate::css::css_enums::{baseline_source, field_sizing, resize, text_box_trim, vertical_align};
         use crate::css::display::FfiDisplay;
 
         Self {

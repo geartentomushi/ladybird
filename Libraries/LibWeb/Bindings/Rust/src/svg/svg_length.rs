@@ -21,7 +21,7 @@ use crate::svg::svg_list::reserialize_reflected_attribute;
 
 unsafe extern "C" {
     fn web_svg_length_text_path_start_offset(element: *mut c_void, animated: bool, out_value: *mut LengthValue)
-        -> bool;
+    -> bool;
     fn web_svg_length_parse(text: usize, out_value: *mut LengthValue, out_serialization: *mut usize) -> u8;
     fn web_svg_length_value(
         element: *mut c_void,

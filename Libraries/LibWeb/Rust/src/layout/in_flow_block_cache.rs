@@ -176,10 +176,18 @@ impl RareFlowMemo {
 impl crate::heap_size::HeapSize for RareFlowMemo {
     fn heap_size(&self, sizer: &mut crate::heap_size::HeapSizer) -> usize {
         crate::heap_size::vec_bytes(&self.floats_placed)
-            + self.floats_placed.iter().map(|float| float.shape_heap_size(sizer)).sum::<usize>()
+            + self
+                .floats_placed
+                .iter()
+                .map(|float| float.shape_heap_size(sizer))
+                .sum::<usize>()
             + self.floats_read.as_ref().map_or(0, |floats_read| {
                 size_of_val(&*floats_read.floats_in_reach)
-                    + floats_read.floats_in_reach.iter().map(|float| float.shape_heap_size(sizer)).sum::<usize>()
+                    + floats_read
+                        .floats_in_reach
+                        .iter()
+                        .map(|float| float.shape_heap_size(sizer))
+                        .sum::<usize>()
             })
     }
 }
@@ -282,7 +290,11 @@ impl FlowMemo {
         let mut contents_margins = [CssPixels::default(); 4];
         let mut rare = RareFlowMemo {
             extended_baselines: (baselines
-                != formatting_context::DerivedBaselines::new(baselines.first, baselines.last, baselines.inline_alignment))
+                != formatting_context::DerivedBaselines::new(
+                    baselines.first,
+                    baselines.last,
+                    baselines.inline_alignment,
+                ))
             .then_some(baselines),
             incoming_outside_marker_line: key.incoming_outside_marker_line,
             // NB: A child that gives its container a first baseline leaves no outside marker line waiting for one.
@@ -361,8 +373,7 @@ impl FlowMemo {
         formatting_context::DerivedBaselines::new(
             self.holds(FlowMemoFlags::HAS_FIRST_BASELINE).then_some(first),
             self.holds(FlowMemoFlags::HAS_LAST_BASELINE).then_some(last),
-            self
-                .holds(FlowMemoFlags::HAS_INLINE_ALIGNMENT_BASELINE)
+            self.holds(FlowMemoFlags::HAS_INLINE_ALIGNMENT_BASELINE)
                 .then_some(inline_alignment),
         )
     }

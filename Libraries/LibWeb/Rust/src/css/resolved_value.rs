@@ -1257,7 +1257,9 @@ pub unsafe extern "C" fn rust_resolved_value_of_style(
                 unsafe { ak::slice_from_raw_parts(text.text_shadow.pointer.cast_const(), text.text_shadow.length) };
             style_value_for_shadow(SHADOW_TYPE_TEXT, shadows, current)
         }
-        property_id::BACKDROP_FILTER | property_id::FILTER => resolve_filter_style_value(&computed(), &color_input, current),
+        property_id::BACKDROP_FILTER | property_id::FILTER => {
+            resolve_filter_style_value(&computed(), &color_input, current)
+        }
         property_id::ANIMATION_DURATION => resolve_animation_duration_values(
             &computed_for(property_id::ANIMATION_TIMELINE),
             &computed_for(property_id::ANIMATION_DURATION),

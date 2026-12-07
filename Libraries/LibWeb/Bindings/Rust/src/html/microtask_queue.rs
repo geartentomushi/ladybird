@@ -240,14 +240,18 @@ fn current_scheduling_state() -> Option<CppCell> {
 }
 
 fn with_scheduling_state<T>(vm: &Vm, state: Option<&CppCell>, steps: impl FnOnce() -> T) -> T {
-    let previous = unsafe {
-        web_bindings_set_current_scheduling_state(state.map_or(core::ptr::null_mut(), CppCell::as_ptr))
-    };
+    let previous =
+        unsafe { web_bindings_set_current_scheduling_state(state.map_or(core::ptr::null_mut(), CppCell::as_ptr)) };
     // SAFETY: The current state was live in the event loop immediately before it was exchanged.
-    let previous = Root::new(vm, (!previous.is_null()).then(|| unsafe { CppCell::from_raw(previous) }));
+    let previous = Root::new(
+        vm,
+        (!previous.is_null()).then(|| unsafe { CppCell::from_raw(previous) }),
+    );
     let result = steps();
     unsafe {
-        web_bindings_set_current_scheduling_state(previous.get().as_ref().map_or(core::ptr::null_mut(), CppCell::as_ptr));
+        web_bindings_set_current_scheduling_state(
+            previous.get().as_ref().map_or(core::ptr::null_mut(), CppCell::as_ptr),
+        );
     }
     result
 }

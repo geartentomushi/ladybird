@@ -551,8 +551,12 @@ impl Cascade {
                 let declaration = candidate.declaration;
                 match declaration.operator() {
                     CascadeOperator::Declared => {
-                        let source =
-                            custom_property_source_identity(state, candidate.source, declaration.name, &candidate.written);
+                        let source = custom_property_source_identity(
+                            state,
+                            candidate.source,
+                            declaration.name,
+                            &candidate.written,
+                        );
                         self.custom_winners.push((declaration, candidate.written, source));
                     }
                     // A registered name's CSS-wide keywords take its registration's initial value, or
