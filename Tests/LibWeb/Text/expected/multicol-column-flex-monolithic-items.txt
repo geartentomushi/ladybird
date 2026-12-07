@@ -11,6 +11,9 @@ leading-flex: 50,0 50x130 | 100,0 50x20
 leading-tall: 50,0 50x130
 leading-following: 100,0 50x20
 leading-sibling: 100,20 50x10
+capped-flex: 0,0 50x100 | 50,0 50x100
+capped-tall: 50,0 50x150
+capped-sibling: 100,0 50x10
 fixed-flex: 0,0 50x100 | 50,0 50x100
 fixed-tall: 50,0 50x150
 fixed-sibling: 100,0 50x10

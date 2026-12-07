@@ -4933,7 +4933,6 @@ impl<'pass> FlexFormattingContext<'pass> {
         let block_size = container_cells.content_block_size();
         let available = fragmentainer.block_size.unwrap_or(block_size - consumed);
         let remaining_content = block_size - consumed;
-        let remaining_box = (remaining_content - unused_fragment_space).max(CssPixels::default());
         let end_decoration = container_cells.border_box_bottom(false);
         let zero = CssPixels::default();
         let inline_size = self.container_cells.content_inline_size();
@@ -4967,8 +4966,8 @@ impl<'pass> FlexFormattingContext<'pass> {
                     item.main_offset + cells.content_block_size + cells.padding_bottom + item.margins.main_after;
                 tallest_padding = tallest_padding.max(cells.padding_top).max(cells.padding_bottom);
                 if self.facts(item.box_).node_has_size_containment() {
-                    tallest_monolithic_item =
-                        tallest_monolithic_item.max(cells.padding_top + cells.content_block_size + cells.padding_bottom);
+                    tallest_monolithic_item = tallest_monolithic_item
+                        .max(cells.padding_top + cells.content_block_size + cells.padding_bottom);
                 }
             }
             if items_block_end > block_size {
@@ -4979,6 +4978,24 @@ impl<'pass> FlexFormattingContext<'pass> {
         if (self.flex_lines.len() > 1 || has_item_contents) && tallest_padding > zero {
             return false;
         }
+        let has_monolithic_items = tallest_monolithic_item > zero;
+        let box_size =
+            if has_monolithic_items && unused_fragment_space > zero && !container_cells.has_definite_block_size() {
+                let input = self.layout_input.as_ref().unwrap();
+                let constraints = input.containing_block_constraints;
+                let sizing = self.sizing();
+                let available_space =
+                    sizing.available_space_for_block_size_resolution(run.box_, input.available_space, constraints);
+                sizing.clamp_block_size_to_min_max(
+                    sizing_context::SizedBox::new(run.box_, &container_cells),
+                    block_size + unused_fragment_space,
+                    available_space,
+                    constraints,
+                )
+            } else {
+                block_size
+            };
+        let remaining_box = (box_size - consumed - unused_fragment_space).max(zero);
         fragmentainer.outcome_mut().has_breakable_column_flex_items = true;
         fragmentainer.note_unbreakable_block_size(tallest_padding.max(tallest_monolithic_item));
         let fresh_box_fits = incoming.is_none()
@@ -5031,7 +5048,7 @@ impl<'pass> FlexFormattingContext<'pass> {
         if container_box_continues || !items_fit {
             let mut outcome = fragmentainer.outcome_mut();
             let painted_block_size = visible_extent.unwrap_or(fragment_end - consumed);
-            let unused_fragment_space = if container_cells.has_definite_block_size() {
+            let unused_fragment_space = if container_cells.has_definite_block_size() || has_monolithic_items {
                 outcome.column_flex_fragment_block_size = Some(painted_block_size.min(remaining_box));
                 unused_fragment_space + (painted_block_size - (fragment_end - consumed)).max(zero)
             } else {
@@ -5055,6 +5072,8 @@ impl<'pass> FlexFormattingContext<'pass> {
                 },
                 deferred_floats: Vec::new(),
             }));
+        } else if has_monolithic_items && incoming.is_some() {
+            fragmentainer.outcome_mut().column_flex_fragment_block_size = Some(remaining_box);
         }
         true
     }
