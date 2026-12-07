@@ -1345,6 +1345,9 @@ pub extern "C" fn rust_parse_svg_path_data(input: FfiUtf16View<'_>, allow_error_
 /// A new path C++ owns, or null when the commands cannot interpolate.
 #[unsafe(no_mangle)]
 pub extern "C" fn rust_svg_path_interpolate(from: &ParsedPath, to: &ParsedPath, progress: f32) -> *mut ParsedPath {
+    if from.instructions.len() != to.instructions.len() {
+        return std::ptr::null_mut();
+    }
     let from_absolute = from.to_absolute();
     let to_absolute = to.to_absolute();
     from_absolute
