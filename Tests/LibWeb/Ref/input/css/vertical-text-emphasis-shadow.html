@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html class="reftest-wait">
+<link rel="match" href="../../expected/css/vertical-text-emphasis-shadow-ref.html">
+<style>
+    @font-face { font-family: Ahem; src: url("../../data/fonts/Ahem.ttf"); }
+    .sample {
+        position: absolute;
+        top: 24px;
+        width: 64px;
+        height: 128px;
+        font: 32px/1 Ahem;
+        text-emphasis: "x";
+        text-shadow: 13px 9px red, -11px 21px blue;
+    }
+    .upright { left: 24px; writing-mode: vertical-rl; text-orientation: upright; }
+    .sideways { left: 144px; writing-mode: sideways-lr; }
+</style>
+<div class="sample upright">ab</div>
+<div class="sample sideways">ab</div>
+<script>
+    document.fonts.ready.then(() => document.documentElement.classList.remove("reftest-wait"));
+</script>

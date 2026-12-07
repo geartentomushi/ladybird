@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html class="reftest-wait">
+<style>
+    @font-face { font-family: Ahem; src: url("../../data/fonts/Ahem.ttf"); }
+    .sample {
+        position: absolute;
+        top: 24px;
+        width: 64px;
+        height: 128px;
+        font: 32px/1 Ahem;
+        text-emphasis: "x";
+    }
+    .upright { left: 24px; writing-mode: vertical-rl; text-orientation: upright; }
+    .sideways { left: 144px; writing-mode: sideways-lr; }
+    .back { transform: translate(-11px, 21px); color: blue; }
+    .front { transform: translate(13px, 9px); color: red; }
+</style>
+<div class="sample upright back">ab</div>
+<div class="sample upright front">ab</div>
+<div class="sample upright">ab</div>
+<div class="sample sideways back">ab</div>
+<div class="sample sideways front">ab</div>
+<div class="sample sideways">ab</div>
+<script>
+    document.fonts.ready.then(() => document.documentElement.classList.remove("reftest-wait"));
+</script>

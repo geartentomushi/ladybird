@@ -126,6 +126,7 @@ fn record_display_list_impl<O: Observer>(
         converter: DevicePixelConverter::new(inputs.device_pixels_per_css_pixel),
         emphasis_grapheme_boundaries: Default::default(),
         emphasis_base_extents: Default::default(),
+        upright_emphasis_geometry: Default::default(),
         svg_resource_walk: None,
         svg_context_paint: None,
         nested_svg_marker_paint_budget: None,

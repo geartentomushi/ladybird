@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<style>
+    @font-face {
+        font-family: Ahem;
+        src: url("../../../Ref/data/fonts/Ahem.ttf");
+    }
+    #sample {
+        position: absolute;
+        top: 24px;
+        left: 24px;
+        writing-mode: vertical-rl;
+        text-orientation: upright;
+        font: 32px/1 Ahem;
+        letter-spacing: -28px;
+        text-emphasis: "x" red;
+        text-shadow: 32px 32px blue;
+        mask-image: linear-gradient(black, black);
+        mask-clip: no-clip;
+    }
+</style>
+<div id="sample">aa</div>
+<script>
+    asyncTest(async done => {
+        await document.fonts.ready;
+        const lines = internals.dumpDisplayList().split("\n").filter(line => line.includes("#sample"));
+        const bottom = (line, name) => {
+            const bounds = line?.match(new RegExp(`${name}=\\[-?\\d+,(-?\\d+) \\d+x(\\d+)\\]`));
+            return bounds ? Number(bounds[1]) + Number(bounds[2]) : NaN;
+        };
+        const mask = bottom(lines.find(line => line.includes(" mask=")), "mask");
+        const base = bottom(lines.find(line => line.includes('text="aa"') && line.includes("DrawGlyphRun")), "glyph_bounding_rect");
+        const shadow = lines.find(line => line.includes("PaintTextShadow") && line.includes("emphasis_glyphs=2"));
+        const mark = bottom(lines.find(line => line.includes("DrawGlyphRun") && line.includes("color=rgb(255, 0, 0)")), "glyph_bounding_rect");
+        const shadowBottom = bottom(shadow, "shadows_bounding_rect");
+        println(`Shadow command covers both base and emphasis ink: ${shadowBottom >= Math.max(base, mark) + 32}`);
+        println(`No-clip mask covers the actual base and emphasis shadow overflow: ${mask >= shadowBottom && mask <= shadowBottom + 1}`);
+        done();
+    });
+</script>

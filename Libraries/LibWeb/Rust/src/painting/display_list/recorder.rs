@@ -1312,16 +1312,21 @@ impl DisplayListRecorder {
         rect: IntRect,
         translation: FloatPoint,
         run: GlyphRunForRecording<impl IntoIterator<Item = DisplayListGlyph>>,
-        emphasis: Option<(FontResourceId, FloatPoint, &[DisplayListGlyph])>,
+        emphasis: Option<(FontResourceId, FloatPoint, &[DisplayListGlyph], GlyphRunOrientation)>,
         glyph_run_scale: f64,
         orientation: GlyphRunOrientation,
         force_dark_role: ForceDarkRole,
     ) {
         let mut payload = CommandPayloadBuilder::new::<PaintTextShadow>(&self.builder);
         let glyphs = payload.append_objects(run.glyphs);
-        let (emphasis_font_id, emphasis_translation, emphasis_glyphs) = emphasis
-            .map_or_else(Default::default, |(font_id, translation, glyphs)| {
-                (font_id, translation, payload.append_objects(glyphs.iter().copied()))
+        let (emphasis_font_id, emphasis_translation, emphasis_glyphs, emphasis_orientation) =
+            emphasis.map_or_else(Default::default, |(font_id, translation, glyphs, orientation)| {
+                (
+                    font_id,
+                    translation,
+                    payload.append_objects(glyphs.iter().copied()),
+                    orientation,
+                )
             });
         let layers = payload.append_objects(layers.iter().map(|layer| TextShadowLayer {
             color: self.resolve_color(layer.color, force_dark_role),
@@ -1340,6 +1345,7 @@ impl DisplayListRecorder {
             translation,
             scale: glyph_run_scale as f32,
             orientation,
+            emphasis_orientation,
         };
         self.append_command(&command, payload.inline_data());
     }

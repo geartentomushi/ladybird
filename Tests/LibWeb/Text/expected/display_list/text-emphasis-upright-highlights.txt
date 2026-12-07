@@ -1,0 +1,2 @@
+Foreground emits one emphasis glyph per span: true
+Base and highlight shadows emit one emphasis glyph per span: true

@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<style>
+    @font-face {
+        font-family: Ahem;
+        src: url("../../../Ref/data/fonts/Ahem.ttf");
+    }
+    #target {
+        writing-mode: vertical-rl;
+        text-orientation: upright;
+        white-space: nowrap;
+        font: 8px/1 Ahem;
+        text-emphasis: "x" green;
+        text-shadow: 2px 3px 0 red;
+    }
+    ::highlight(marked) {
+        color: purple;
+        text-shadow: 3px 2px 0 blue;
+    }
+</style>
+<div id="target"></div>
+<script>
+    asyncTest(async done => {
+        const count = 128;
+        target.textContent = "a".repeat(count);
+        await document.fonts.load("8px Ahem");
+        const ranges = [];
+        for (let i = 1; i < count; i += 2) {
+            const range = document.createRange();
+            range.setStart(target.firstChild, i);
+            range.setEnd(target.firstChild, i + 1);
+            ranges.push(range);
+        }
+        CSS.highlights.set("marked", new Highlight(...ranges));
+        const lines = internals.dumpDisplayList().split("\n").filter(line => line.includes("#target "));
+        const foreground = lines.filter(line => line.includes("DrawGlyphRun") && line.includes("color=rgb(0, 128, 0)"));
+        const shadows = lines.filter(line => line.includes("PaintTextShadow"));
+        println(`Foreground emits one emphasis glyph per span: ${foreground.length === count &&
+            foreground.every(line => / glyphs=1\b/.test(line))}`);
+        println(`Base and highlight shadows emit one emphasis glyph per span: ${shadows.length === count + ranges.length &&
+            shadows.every(line => / emphasis_glyphs=1\b/.test(line))}`);
+        done();
+    });
+</script>

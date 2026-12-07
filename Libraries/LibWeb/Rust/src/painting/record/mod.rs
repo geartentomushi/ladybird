@@ -136,6 +136,7 @@ pub struct PaintRecorder<'a, O: Observer> {
     pub(crate) converter: DevicePixelConverter,
     pub(crate) emphasis_grapheme_boundaries: FastMap<NodeSlotId, paint::text::EmphasisGraphemeBoundaries>,
     pub(crate) emphasis_base_extents: FastMap<(NodeSlotId, u32), crate::css::css_pixels::CssPixels>,
+    pub(crate) upright_emphasis_geometry: paint::text::UprightEmphasisGeometryCache,
     pub(crate) svg_resource_walk: Option<SvgResourceWalk>,
     pub(crate) svg_context_paint: Option<paint::svg::SvgContextPaint>,
     pub(crate) nested_svg_marker_paint_budget: Option<usize>,

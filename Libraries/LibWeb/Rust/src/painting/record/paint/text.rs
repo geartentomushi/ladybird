@@ -11,6 +11,8 @@ use crate::css::color_resolution::{ColorResolutionInput, to_color};
 use crate::css::css_pixels::{CssPixelRect, CssPixels};
 use crate::css::property_metadata::property_id;
 use crate::css::svg_paint::svg_paint_color;
+use crate::fast_hash::FastMap;
+use crate::layout::inline_content::ClusterGeometry;
 use crate::layout::node_data::{NodeFlag, NodeSlotId};
 use crate::layout::text_chunker::GraphemeSegmenter;
 use crate::layout::text_emphasis;
@@ -1108,7 +1110,13 @@ fn paint_text_shadow<O: Observer>(
     // filter text shadows either: DarkModeFilter::ApplyToFlagsIfNeeded recolors only the paint flags, never the
     // shadow filter that TextShadowPainter puts on the text's layer.
     // Shadow layers are ordered front-to-back, so we paint them in reverse.
-    let (layers, shadows_bounding_rect) = text_shadow_layers_and_bounds(shadow_layers, fragment_device_rect, scale);
+    let mut shadow_source_rect = fragment_device_rect;
+    if run.is_upright {
+        shadow_source_rect = shadow_source_rect.united(converter.enclosing_device_rect(
+            text_fragment::glyph_rect_of_fragment_at(fragment, run, fragment_absolute_rect),
+        ));
+    }
+    let (layers, shadows_bounding_rect) = text_shadow_layers_and_bounds(shadow_layers, shadow_source_rect, scale);
     let style = recorder.source.node_style_if_live(fragment.style_source).unwrap();
     let font_smoothing = style.inherited_text().font_smoothing;
     let emphasis = emphasis_glyphs(recorder, block, fragment, span, style, fragment_absolute_rect);
@@ -1140,9 +1148,14 @@ fn paint_text_shadow<O: Observer>(
                     .filter(|placed| placed.glyph.should_paint())
                     .map(DisplayListGlyph::from),
             },
-            emphasis
-                .as_ref()
-                .map(|marks| (marks.font_id, marks.baseline, marks.glyphs.as_slice())),
+            emphasis.as_ref().map(|marks| {
+                (
+                    marks.font_id,
+                    marks.baseline,
+                    marks.glyphs.as_slice(),
+                    marks.orientation,
+                )
+            }),
             scale,
             orientation,
             ForceDarkRole::None,
@@ -1421,9 +1434,13 @@ fn paint_text_fragment<O: Observer>(
             emphasis.run(style.inherited_text().font_smoothing),
             color,
             0.0,
-            emphasis.bounds,
+            if emphasis.orientation == GlyphRunOrientation::Horizontal {
+                emphasis.bounds
+            } else {
+                fragment_device_rect
+            },
             scale,
-            GlyphRunOrientation::Horizontal,
+            emphasis.orientation,
             emphasis.bounds,
             ForceDarkRole::Foreground,
         );
@@ -1448,7 +1465,7 @@ fn fragment_emphasis<'a>(
     fragment: &FragmentRecord,
     style: crate::css::computed_value_views::ComputedValuesView<'a>,
 ) -> Option<text_emphasis::Mark<'a>> {
-    if !text_fragment::is_horizontal(fragment) || fragment.is_block_ellipsis || fragment.is_text_overflow_ellipsis {
+    if fragment.is_block_ellipsis || fragment.is_text_overflow_ellipsis {
         return None;
     }
     let mark = text_emphasis::Mark::for_style(style, fragment.text_emphasis_auto_under)?;
@@ -1469,18 +1486,57 @@ pub(crate) fn text_emphasis_ink(
 ) -> Option<CssPixelRect> {
     let mark = fragment_emphasis(source, fragment, style)?;
     let run = fragment.glyph_run.as_ref()?;
+    let rendered = source.rendered_text(fragment.layout_node)?;
+    let text = rendered
+        .text
+        .get(fragment.start..fragment.start + fragment.length_in_code_units)?;
+    let mut graphemes = text_emphasis::markable_graphemes(text);
+    let first_grapheme = graphemes.next()?;
+    let upright_center_extents = if run.is_upright {
+        let geometry = run.upright_emphasis_geometry();
+        let mut centers = std::iter::once(first_grapheme)
+            .chain(graphemes)
+            .filter_map(|range| geometry.center_for_range(range.start, range.end));
+        let first = centers.next()?;
+        Some(centers.fold((first, first), |(min, max), center| (min.min(center), max.max(center))))
+    } else {
+        None
+    };
     let font = mark.font(style);
     let shape = mark.shape(&font);
-    let [x, y, width, height] = libgfx_rust::text_layout::glyph_run_bounding_box(&font, shape.glyphs(), 1.0);
-    let center = shape.width() / 2.0;
-    let pixel = CssPixels::nearest_value_for_f32;
-    let base_extent = text_emphasis::base_font_extent(style, &run.font, &run.glyphs, mark.under);
-    Some(CssPixelRect::new(
-        rect.x + pixel(x - center).floor(),
-        rect.y + fragment.baseline + mark.baseline_offset(base_extent, &font) + pixel(y).floor(),
-        rect.width + pixel(width + 2.0).ceil(),
-        pixel(height + 2.0).ceil(),
-    ))
+    let base_extent = text_emphasis::base_font_extent(style, &run.font, &run.glyphs, mark.under, run.is_upright);
+    let placement = EmphasisPlacement::new(
+        fragment,
+        rect,
+        DevicePixelConverter::new(1.0),
+        &mark,
+        base_extent,
+        (&font, &shape),
+        upright_base_ascent(run),
+    );
+    let bounds = libgfx_rust::text_layout::glyph_run_bounding_box(&font, shape.glyphs(), 1.0);
+    let (first, last) = upright_center_extents.unwrap_or_else(|| {
+        let length = if mark.upright || placement.orientation != GlyphRunOrientation::Horizontal {
+            rect.height
+        } else {
+            rect.width
+        };
+        (0.0, length.to_float())
+    });
+    let bounds = placement
+        .bounds_at(bounds, first)
+        .united(placement.bounds_at(bounds, last));
+    let pixel = CssPixels::from_integer;
+    let margin = pixel(1);
+    Some(
+        CssPixelRect::new(
+            pixel(bounds.x.into()),
+            pixel(bounds.y.into()),
+            pixel(bounds.width.into()),
+            pixel(bounds.height.into()),
+        )
+        .inflated(margin, margin, margin, margin),
+    )
 }
 
 pub(crate) enum EmphasisGraphemeBoundaries {
@@ -1519,8 +1575,126 @@ impl EmphasisGraphemeBoundaries {
 struct EmphasisGlyphs {
     baseline: FloatPoint,
     bounds: IntRect,
+    orientation: GlyphRunOrientation,
     font_id: FontResourceId,
     glyphs: Vec<DisplayListGlyph>,
+}
+
+struct EmphasisPlacement {
+    baseline: FloatPoint,
+    anchor: IntRect,
+    orientation: GlyphRunOrientation,
+    advance_is_vertical: bool,
+    scale: f32,
+}
+
+fn upright_base_ascent(run: &crate::painting::paintable_data::GlyphRunRecord) -> f32 {
+    if !run.is_upright {
+        return 0.0;
+    }
+    run.font.facts().ascent
+}
+
+impl EmphasisPlacement {
+    fn new(
+        fragment: &FragmentRecord,
+        rect: CssPixelRect,
+        converter: DevicePixelConverter,
+        mark: &text_emphasis::Mark<'_>,
+        base_extent: CssPixels,
+        shape: (&libgfx_rust::font::FontHandle, &libgfx_rust::text_layout::ShapedText),
+        upright_base_ascent: f32,
+    ) -> Self {
+        let scale = converter.device_pixels_per_css_pixel();
+        let anchor = converter.enclosing_device_rect(rect);
+        let (font, shape) = shape;
+        let metrics = text_emphasis::Metrics::new(font);
+        let ink = mark.upright_ink(font, shape);
+        let cross_offset = mark
+            .cross_offset(base_extent, &metrics, ink.as_ref().map(|ink| ink.cross))
+            .to_float();
+        let (mut baseline, orientation) = if mark.upright {
+            let x = rect.right() - fragment.baseline;
+            let center = ink.map_or_else(
+                || (metrics.descent - metrics.ascent).to_float() / 2.0,
+                |ink| ink.inline_center,
+            );
+            (
+                FloatPoint {
+                    x: (x.to_double() * scale) as f32 - cross_offset * scale as f32,
+                    y: ((rect.y.to_double() + f64::from(upright_base_ascent - center)) * scale) as f32,
+                },
+                GlyphRunOrientation::Horizontal,
+            )
+        } else {
+            let (mut start, orientation) = glyph_run_origin(fragment, rect, anchor, scale);
+            // Snap the start of each mark, not the start of the base run.
+            let anchor = WideRect::of(anchor);
+            match orientation {
+                GlyphRunOrientation::Horizontal => {}
+                GlyphRunOrientation::Vertical => {
+                    start.x = ((anchor.x - anchor.y) as f64 + rect.y.to_double() * scale) as f32;
+                }
+                GlyphRunOrientation::VerticalCounterclockwise => {
+                    start.x = ((anchor.x + anchor.y + anchor.height) as f64
+                        - (rect.y.to_double() + rect.height.to_double()) * scale) as f32;
+                }
+            }
+            start.y += cross_offset * scale as f32;
+            (start, orientation)
+        };
+        baseline.x -= shape.width() / 2.0 * scale as f32;
+        Self {
+            baseline,
+            anchor,
+            orientation,
+            advance_is_vertical: mark.upright,
+            scale: scale as f32,
+        }
+    }
+
+    fn advance(&self, offset: f32) -> FloatPoint {
+        if self.advance_is_vertical {
+            FloatPoint { x: 0.0, y: offset }
+        } else if self.orientation == GlyphRunOrientation::Horizontal {
+            FloatPoint { x: offset, y: 0.0 }
+        } else {
+            let anchor = WideRect::of(self.anchor);
+            let x = self.baseline.x + offset * self.scale;
+            let snapped = match self.orientation {
+                GlyphRunOrientation::Vertical => {
+                    let origin = (anchor.x - anchor.y) as f32;
+                    origin + (x - origin).round()
+                }
+                GlyphRunOrientation::VerticalCounterclockwise => {
+                    let origin = (anchor.x + anchor.y + anchor.height) as f32;
+                    origin - (origin - x).round()
+                }
+                GlyphRunOrientation::Horizontal => unreachable!(),
+            };
+            FloatPoint {
+                x: (snapped - self.baseline.x) / self.scale,
+                y: 0.0,
+            }
+        }
+    }
+
+    fn bounds_at(&self, bounds: [f32; 4], offset: f32) -> IntRect {
+        let advance = self.advance(offset);
+        let horizontal_bounds = libgfx_rust::enclosing_int_rect(FloatRect::from_array([
+            bounds[0] + self.baseline.x + advance.x * self.scale,
+            bounds[1] + self.baseline.y + advance.y * self.scale,
+            bounds[2],
+            bounds[3],
+        ]));
+        match self.orientation {
+            GlyphRunOrientation::Horizontal => horizontal_bounds,
+            GlyphRunOrientation::Vertical => vertical_glyph_bounds(horizontal_bounds, self.anchor),
+            GlyphRunOrientation::VerticalCounterclockwise => {
+                counterclockwise_glyph_bounds(horizontal_bounds, self.anchor)
+            }
+        }
+    }
 }
 
 impl EmphasisGlyphs {
@@ -1530,6 +1704,20 @@ impl EmphasisGlyphs {
             font_id: self.font_id,
             glyphs: self.glyphs.iter().copied(),
         }
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct UprightEmphasisGeometryCache(FastMap<(NodeSlotId, u32), ClusterGeometry>);
+
+impl UprightEmphasisGeometryCache {
+    fn get_or_build(
+        &mut self,
+        block: NodeSlotId,
+        fragment_index: u32,
+        build: impl FnOnce() -> ClusterGeometry,
+    ) -> &ClusterGeometry {
+        self.0.entry((block, fragment_index)).or_insert_with(build)
     }
 }
 
@@ -1552,11 +1740,16 @@ fn emphasis_glyphs<O: Observer>(
     let base_extent = *recorder
         .emphasis_base_extents
         .entry((block, span.fragment_index))
-        .or_insert_with(|| text_emphasis::base_font_extent(style, &run.font, &run.glyphs, mark.under));
-    let baseline = FloatPoint {
-        x: (rect.x.to_double() * scale) as f32,
-        y: ((rect.y + fragment.baseline + mark.baseline_offset(base_extent, &font)).to_double() * scale) as f32,
-    };
+        .or_insert_with(|| text_emphasis::base_font_extent(style, &run.font, &run.glyphs, mark.under, run.is_upright));
+    let placement = EmphasisPlacement::new(
+        fragment,
+        rect,
+        recorder.converter,
+        &mark,
+        base_extent,
+        (&font, &shape),
+        upright_base_ascent(run),
+    );
     let font_id = FontResourceId(recorder.register_font(&font));
     let boundaries = recorder
         .emphasis_grapheme_boundaries
@@ -1565,7 +1758,7 @@ fn emphasis_glyphs<O: Observer>(
     let end = fragment.start + span.end_code_unit;
     let mut mark_glyphs = Vec::new();
     let mut mark_bounds = IntRect::default();
-    run.with_cluster_geometry(|geometry| {
+    let mut place_marks = |geometry: &crate::layout::inline_content::ClusterGeometry| {
         let mut start = fragment.start + span.start_code_unit;
         let Some(boundary) = boundaries.next_grapheme_boundary(start, true) else {
             return;
@@ -1579,13 +1772,7 @@ fn emphasis_glyphs<O: Observer>(
                 && text_emphasis::can_mark(&rendered.text[start..next])
                 && let Some(center) = geometry.center_for_range(start - fragment.start, next - fragment.start)
             {
-                let x_shift = center - shape.width() / 2.0;
-                let glyph_bounds = libgfx_rust::enclosing_int_rect(FloatRect::from_array([
-                    bounds[0] + baseline.x + x_shift * scale as f32,
-                    bounds[1] + baseline.y,
-                    bounds[2],
-                    bounds[3],
-                ]));
+                let advance = placement.advance(center);
                 mark_glyphs.extend(
                     shape
                         .glyphs()
@@ -1593,18 +1780,28 @@ fn emphasis_glyphs<O: Observer>(
                         .filter(|placed| placed.glyph.should_paint())
                         .map(|placed| {
                             let mut glyph = DisplayListGlyph::from(placed);
-                            glyph.position.x += x_shift;
+                            glyph.position.x += advance.x;
+                            glyph.position.y += advance.y;
                             glyph
                         }),
                 );
-                mark_bounds = mark_bounds.united(glyph_bounds);
+                mark_bounds = mark_bounds.united(placement.bounds_at(bounds, center));
             }
             start = next;
         }
-    });
+    };
+    if run.is_upright {
+        let geometry = recorder
+            .upright_emphasis_geometry
+            .get_or_build(block, span.fragment_index, || run.upright_emphasis_geometry());
+        place_marks(geometry);
+    } else {
+        run.with_cluster_geometry(place_marks);
+    }
     (!mark_glyphs.is_empty()).then_some(EmphasisGlyphs {
-        baseline,
+        baseline: placement.baseline,
         bounds: mark_bounds,
+        orientation: placement.orientation,
         font_id,
         glyphs: mark_glyphs,
     })
@@ -1669,6 +1866,24 @@ mod tests {
     use super::*;
 
     #[test]
+    fn upright_emphasis_geometry_is_built_once_per_fragment() {
+        let mut cache = UprightEmphasisGeometryCache::default();
+        let block = NodeSlotId::new(0, 1);
+        let builds = std::cell::Cell::new(0);
+        let build = || {
+            builds.set(builds.get() + 1);
+            ClusterGeometry::default()
+        };
+        for _ in 0..3 * 128 {
+            cache.get_or_build(block, 0, build);
+        }
+        assert_eq!(builds.get(), 1);
+        cache.get_or_build(block, 1, build);
+        cache.get_or_build(NodeSlotId::new(1, 1), 0, build);
+        assert_eq!(builds.get(), 3);
+    }
+
+    #[test]
     fn cached_grapheme_boundaries_preserve_context_at_span_edges() {
         let text: Vec<u16> = "a\r\nb\r\nc".encode_utf16().collect();
         let content = EmphasisGraphemeBoundaries::new(&text);
@@ -1677,6 +1892,29 @@ mod tests {
         assert_eq!(content.next_grapheme_boundary(3, false), Some(4));
         assert_eq!(content.next_grapheme_boundary(5, true), Some(6));
         assert_eq!(content.next_grapheme_boundary(7, false), None);
+    }
+
+    #[test]
+    fn sideways_emphasis_snaps_each_mark_in_physical_coordinates() {
+        let mut placement = EmphasisPlacement {
+            baseline: FloatPoint { x: 19.0, y: 0.0 },
+            anchor: IntRect::new(20, 10, 16, 30),
+            orientation: GlyphRunOrientation::Vertical,
+            advance_is_vertical: false,
+            scale: 2.0,
+        };
+        let offsets = [0.8, 6.6, 12.4];
+        assert_eq!(
+            offsets.map(|offset| 10.0 + (placement.baseline.x + placement.advance(offset).x * 2.0 - 20.0)),
+            [11.0, 22.0, 34.0]
+        );
+
+        placement.baseline.x = 29.0;
+        placement.orientation = GlyphRunOrientation::VerticalCounterclockwise;
+        assert_eq!(
+            offsets.map(|offset| 60.0 - placement.baseline.x - placement.advance(offset).x * 2.0),
+            [29.0, 18.0, 6.0]
+        );
     }
 
     #[test]

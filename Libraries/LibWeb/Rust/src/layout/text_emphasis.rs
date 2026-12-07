@@ -5,15 +5,18 @@
  */
 
 use crate::css::computed_value_views::ComputedValuesView;
-use crate::css::css_enums::{keyword, writing_mode};
+use crate::css::css_enums::{keyword, text_orientation, writing_mode};
 use crate::css::css_pixels::CssPixels;
 use crate::css::property_metadata::property_id;
 use crate::css::style_value::StyleValueData;
+use crate::layout::text_chunker::GraphemeSegmenter;
 use icu_normalizer::DecomposingNormalizer;
 use icu_properties::CodePointMapData;
 use icu_properties::props::{GeneralCategory, GeneralCategoryGroup};
 use libgfx_rust::font::{FontHandle, emoji_presentation_for_code_point};
-use libgfx_rust::text_layout::{GlyphBuffer, ShapedText, TextType, glyph_run_ink_bounding_box, shape_text};
+use libgfx_rust::text_layout::{
+    GlyphBuffer, ShapedText, TextType, glyph_ink_bounding_box, glyph_run_ink_bounding_box, shape_text,
+};
 
 pub(crate) const SCALE: f32 = 0.5;
 // Each placement records its own glyphs, so bound the size of an author-supplied mark.
@@ -22,6 +25,12 @@ const MAX_MARK_CODE_UNITS: usize = 256;
 pub(crate) struct Mark<'a> {
     pub text: &'a [u16],
     pub under: bool,
+    pub upright: bool,
+}
+
+pub(crate) struct UprightInk {
+    pub cross: (f32, f32),
+    pub inline_center: f32,
 }
 
 pub(crate) fn uses_auto_position(style: ComputedValuesView<'_>) -> bool {
@@ -33,9 +42,7 @@ pub(crate) fn uses_auto_position(style: ComputedValuesView<'_>) -> bool {
 
 impl<'a> Mark<'a> {
     pub(crate) fn for_style(style: ComputedValuesView<'a>, auto_under: bool) -> Option<Self> {
-        if style.writing_mode() != writing_mode::HORIZONTAL_TB {
-            return None;
-        }
+        let mode = style.writing_mode();
         let value = style.text_emphasis_value(property_id::TEXT_EMPHASIS_STYLE)?;
         let text = match value {
             StyleValueData::String { string, .. } => {
@@ -76,18 +83,34 @@ impl<'a> Mark<'a> {
             }
         };
         let position = style.text_emphasis_value(property_id::TEXT_EMPHASIS_POSITION);
-        let horizontal_position = match position {
-            Some(StyleValueData::ValueList { values, .. }) => values.as_slice().first()?.optional_data(),
-            position => position,
+        let (horizontal, vertical) = match position {
+            Some(StyleValueData::ValueList { values, .. }) => {
+                let [horizontal, vertical] = values.as_slice() else {
+                    return None;
+                };
+                (horizontal.optional_data(), vertical.optional_data())
+            }
+            position => (position, None),
         };
-        let under = auto_under
-            || matches!(
-                horizontal_position,
-                Some(StyleValueData::Keyword {
-                    keyword: keyword::UNDER
-                })
-            );
-        Some(Self { text, under })
+        let under = match mode {
+            writing_mode::HORIZONTAL_TB => {
+                auto_under
+                    || matches!(
+                        horizontal,
+                        Some(StyleValueData::Keyword {
+                            keyword: keyword::UNDER
+                        })
+                    )
+            }
+            _ => {
+                let left = matches!(vertical, Some(StyleValueData::Keyword { keyword: keyword::LEFT }));
+                // Sideways-lr turns the glyphs counterclockwise, so their descent faces right.
+                left ^ (mode == writing_mode::SIDEWAYS_LR)
+            }
+        };
+        let upright = matches!(mode, writing_mode::VERTICAL_RL | writing_mode::VERTICAL_LR)
+            && style.text_orientation() != text_orientation::SIDEWAYS;
+        Some(Self { text, under, upright })
     }
 
     pub(crate) fn font(&self, style: ComputedValuesView<'_>) -> FontHandle {
@@ -105,13 +128,92 @@ impl<'a> Mark<'a> {
         shape_text(font, self.text, TextType::Common, 0.0, 0.0, 0.0)
     }
 
-    pub(crate) fn baseline_offset(&self, base_extent: CssPixels, font: &FontHandle) -> CssPixels {
-        let metrics = Metrics::new(font);
+    pub(crate) fn upright_ink(&self, font: &FontHandle, shape: &ShapedText) -> Option<UprightInk> {
+        if !self.upright {
+            return None;
+        }
+        let [left, top, width, height] = glyph_run_ink_bounding_box(font, shape.glyphs(), 1.0);
+        (width > 0.0).then_some(UprightInk {
+            cross: (left - shape.width() / 2.0, width),
+            inline_center: top + height / 2.0,
+        })
+    }
+
+    pub(crate) fn cross_offset(
+        &self,
+        base_extent: CssPixels,
+        metrics: &Metrics,
+        upright_ink: Option<(f32, f32)>,
+    ) -> CssPixels {
+        if self.upright {
+            let center = base_extent + self.upright_cross_extents(metrics, upright_ink).0;
+            return if self.under { center } else { -center };
+        }
         if self.under {
             base_extent + metrics.ascent
         } else {
             -base_extent - metrics.descent
         }
+    }
+
+    fn upright_cross_extents(&self, metrics: &Metrics, ink: Option<(f32, f32)>) -> (CssPixels, CssPixels) {
+        let half_height = (metrics.ascent + metrics.descent) / 2;
+        let (left, right) = ink.map_or((0.0, 0.0), |(left, width)| (-left, left + width));
+        let (near, far) = if self.under { (right, left) } else { (left, right) };
+        (
+            half_height.max(CssPixels::nearest_value_for_f32(near)),
+            half_height.max(CssPixels::nearest_value_for_f32(far)),
+        )
+    }
+
+    pub(crate) fn cross_size(&self, metrics: &Metrics, upright_ink: Option<(f32, f32)>) -> CssPixels {
+        if !self.upright {
+            return metrics.ascent + metrics.descent;
+        }
+        let (near, far) = self.upright_cross_extents(metrics, upright_ink);
+        (near + far).ceil()
+    }
+}
+
+#[cfg(test)]
+mod upright_mark_tests {
+    use super::{CssPixels, Mark, Metrics};
+
+    #[test]
+    fn upright_mark_offsets_use_the_near_ink_edge() {
+        let px = CssPixels::from_integer;
+        let metrics = Metrics {
+            ascent: px(5),
+            descent: px(1),
+        };
+        let mut mark = Mark {
+            text: &[b'x' as u16],
+            upright: true,
+            under: false,
+        };
+        assert_eq!(mark.cross_offset(px(12), &metrics, Some((-5.0, 18.0))), px(-17));
+        mark.under = true;
+        assert_eq!(mark.cross_offset(px(12), &metrics, Some((-5.0, 18.0))), px(25));
+    }
+
+    #[test]
+    fn asymmetric_upright_ink_fits_in_reserved_space() {
+        let px = CssPixels::from_integer;
+        let metrics = Metrics {
+            ascent: px(12),
+            descent: px(4),
+        };
+        let mut mark = Mark {
+            text: &[b'x' as u16],
+            upright: true,
+            under: false,
+        };
+        let ink = Some((-2.0, 20.0));
+        assert_eq!(mark.cross_size(&metrics, ink), px(26));
+        assert_eq!(mark.cross_offset(px(0), &metrics, ink), px(-8));
+        mark.under = true;
+        assert_eq!(mark.cross_size(&metrics, ink), px(26));
+        assert_eq!(mark.cross_offset(px(0), &metrics, ink), px(18));
     }
 }
 
@@ -154,6 +256,7 @@ pub(crate) fn base_font_extent(
     font: &FontHandle,
     glyphs: &GlyphBuffer,
     under: bool,
+    upright: bool,
 ) -> CssPixels {
     let metric = super::line_builder::font_metric_in_whole_pixels;
     let primary = if under {
@@ -161,15 +264,35 @@ pub(crate) fn base_font_extent(
     } else {
         style.font_ascent()
     };
-    if font == style.frozen_font_list().first_available_font() {
+    if !upright
+        && (style.writing_mode() != writing_mode::HORIZONTAL_TB
+            || font == style.frozen_font_list().first_available_font())
+    {
         return metric(primary);
     }
-    // A fallback font's metrics can be larger even when none of its ink protrudes on this side.
-    let [_, top, _, height] = glyph_run_ink_bounding_box(font, glyphs, 1.0);
-    if height <= 0.0 {
-        return metric(primary);
-    }
-    let ink = if under { top + height } else { -top };
+    // Upright glyphs can protrude past the primary font's cross-axis metrics.
+    let ink = if upright {
+        let [left, _, width, _] = glyph_ink_bounding_box(
+            font,
+            glyphs.placed().map(|mut placed| {
+                placed.x = -placed.glyph.advance / 2.0;
+                placed.y = 0.0;
+                placed
+            }),
+            1.0,
+        );
+        if width <= 0.0 {
+            return metric(primary);
+        }
+        let center = (metric(style.font_ascent()) - metric(style.font_descent())).to_float() / 2.0;
+        if under { -center - left } else { center + left + width }
+    } else {
+        let [_, top, _, height] = glyph_run_ink_bounding_box(font, glyphs, 1.0);
+        if height <= 0.0 {
+            return metric(primary);
+        }
+        if under { top + height } else { -top }
+    };
     metric(primary).max(CssPixels::nearest_value_for_f32(ink).ceil())
 }
 
@@ -193,6 +316,22 @@ impl Metrics {
 pub(crate) fn is_ruby(style: ComputedValuesView<'_>) -> bool {
     let display = style.display();
     display.is_ruby_inside() || display.is_internal_ruby()
+}
+
+pub(crate) fn has_markable_grapheme(text: &[u16]) -> bool {
+    markable_graphemes(text).next().is_some()
+}
+
+pub(crate) fn markable_graphemes(text: &[u16]) -> impl Iterator<Item = std::ops::Range<usize>> + '_ {
+    let segmenter = GraphemeSegmenter::new(text);
+    let mut start = 0;
+    std::iter::from_fn(move || {
+        let end = segmenter.next_boundary(start, false)?;
+        let range = start..end;
+        start = end;
+        Some(range)
+    })
+    .filter(move |range| can_mark(&text[range.clone()]))
 }
 
 pub(crate) fn can_mark(cluster: &[u16]) -> bool {
@@ -221,7 +360,23 @@ pub(crate) fn can_mark(cluster: &[u16]) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::can_mark;
+    use super::{can_mark, has_markable_grapheme};
+
+    #[test]
+    fn finds_no_emphasis_ink_in_runs_without_markable_graphemes() {
+        for text in ["", " .(!", " \r\n"] {
+            assert!(
+                !has_markable_grapheme(&text.encode_utf16().collect::<Vec<_>>()),
+                "{text:?}"
+            );
+        }
+        for text in [".a(", " #!"] {
+            assert!(
+                has_markable_grapheme(&text.encode_utf16().collect::<Vec<_>>()),
+                "{text:?}"
+            );
+        }
+    }
 
     #[test]
     fn skips_spaces_controls_and_most_punctuation() {

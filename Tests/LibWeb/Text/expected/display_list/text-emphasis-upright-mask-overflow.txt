@@ -1,0 +1,2 @@
+Shadow command covers both base and emphasis ink: true
+No-clip mask covers the actual base and emphasis shadow overflow: true

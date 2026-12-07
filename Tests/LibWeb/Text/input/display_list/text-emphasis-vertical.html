@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<style>
+    @font-face {
+        font-family: Ahem;
+        src: url("../../../Ref/data/fonts/Ahem.ttf");
+    }
+    @font-face {
+        font-family: Short;
+        src: url("../../../Ref/data/fonts/Ahem.ttf");
+        unicode-range: U+0061, U+0078;
+        ascent-override: 25%;
+        descent-override: 0%;
+    }
+    @font-face {
+        font-family: Wide;
+        src: url("../../../Ref/data/fonts/Ahem.ttf");
+        unicode-range: U+0062;
+        size-adjust: 200%;
+    }
+    @font-face {
+        font-family: TofuPrimary;
+        src: url("../../../Ref/data/fonts/Ahem.ttf");
+        unicode-range: U+0020, U+0061, U+0078;
+        ascent-override: 25%;
+        descent-override: 0%;
+    }
+    .sample {
+        display: inline-block;
+        vertical-align: top;
+        writing-mode: vertical-rl;
+        font: 32px/1 Ahem;
+    }
+    .marked {
+        text-emphasis: "x" green;
+        text-shadow: 16px 0 4px red, 32px 0 4px blue;
+    }
+    #sideways {
+        text-orientation: sideways;
+        text-emphasis-position: over left;
+    }
+    #upright, #plain {
+        text-orientation: upright;
+    }
+    .spaced { text-orientation: upright; letter-spacing: 16px; }
+    .negative { letter-spacing: -8px; }
+    #primary, #fallback {
+        font-family: Short, Wide, Ahem;
+        text-orientation: upright;
+        text-emphasis: "x";
+    }
+    #long {
+        writing-mode: sideways-lr;
+        font-size: 8px;
+        white-space: nowrap;
+    }
+    .lr { writing-mode: sideways-lr; }
+    .rl { writing-mode: sideways-rl; }
+    .left { text-emphasis-position: over left; }
+    .off { text-emphasis-style: none; }
+    .tofu { font-family: TofuPrimary; width: 64px; }
+</style>
+<div class="sample" id="plain">abc</div>
+<div class="sample marked" id="upright">abc</div>
+<div class="sample spaced marked" id="positiveSpacing">abc</div>
+<div class="sample spaced negative marked" id="negativeSpacing">abc</div>
+<div class="sample marked" id="sideways">abc</div>
+<div class="sample" id="primary">a</div>
+<div class="sample" id="fallback">b</div>
+<div class="sample marked rl" id="sidewaysFallback" style="font-family: Short, Wide, Ahem">aba</div>
+<div class="sample marked rl tofu" id="sidewaysTofu">&#x1D2C0;</div>
+<div class="sample marked rl tofu" id="sidewaysTofuControl">a</div>
+<div class="sample marked" id="long"></div>
+<div class="sample marked lr" id="lrRight">abc<span class="off">abc</span></div>
+<div class="sample marked lr left" id="lrLeft">abc</div>
+<div class="sample marked rl" id="rlRight">abc</div>
+<div class="sample marked rl left" id="rlLeft">abc</div>
+<script>
+    asyncTest(async done => {
+        document.getElementById("long").textContent = "a".repeat(512);
+        await Promise.all([
+            document.fonts.load("32px Ahem"),
+            document.fonts.load("32px Short", "ax"),
+            document.fonts.load("32px Wide", "b"),
+            document.fonts.load("32px TofuPrimary", "ax"),
+        ]);
+        await document.fonts.ready;
+        println(`Upright marks grow the line: ${upright.offsetWidth > plain.offsetWidth}`);
+        println(`Sideways marks grow the line: ${sideways.offsetWidth > plain.offsetWidth}`);
+        println(`Wide fallback ink increases mark clearance: ${fallback.offsetWidth > primary.offsetWidth}`);
+        println(`Primary upright ink clears its emphasis mark: ${(() => {
+            const runs = internals.dumpDisplayList().split("\n")
+                .filter(line => line.includes("#primary.sample ") && line.includes("DrawGlyphRun"));
+            const bounds = line => line?.match(/glyph_bounding_rect=\[(-?\d+),-?\d+ (\d+)x/)?.slice(1).map(Number);
+            const base = bounds(runs[0]);
+            const mark = bounds(runs[1]);
+            return !!(base && mark && mark[0] >= base[0] + base[1] - 1);
+        })()}`);
+        const lines = internals.dumpDisplayList().split("\n");
+        const sidewaysMarks = id => lines.filter(line => line.includes(`#${id}.sample.marked.rl`) &&
+            line.includes("DrawGlyphRun") && line.includes("color=rgb(0, 128, 0)"));
+        const inkLeft = line => Number(line?.match(/glyph_bounding_rect=\[(-?\d+),/)?.[1]);
+        const fallbackMarks = sidewaysMarks("sidewaysFallback").map(inkLeft);
+        println(`Tall sideways fallback keeps the regular mark position: ${fallbackMarks.length === 3 &&
+            fallbackMarks.every(left => left === fallbackMarks[0])}`);
+        const tofuMarkLeft = id => inkLeft(sidewaysMarks(id)[0]) - document.getElementById(id).getBoundingClientRect().left;
+        println(`Sideways missing glyph keeps the regular mark position: ${tofuMarkLeft("sidewaysTofu") === tofuMarkLeft("sidewaysTofuControl")}`);
+        const uprightRuns = lines.filter(line => line.includes("#upright.sample.marked ") && line.includes("DrawGlyphRun"));
+        const inkTop = line => Number(line?.match(/glyph_bounding_rect=\[-?\d+,(-?\d+)/)?.[1]);
+        const topDelta = inkTop(uprightRuns[1]) - inkTop(uprightRuns[0]);
+        println(`Upright marks align with their base glyphs: ${topDelta >= 0 && topDelta < 16}`);
+        for (const [id, expectedStep] of [["positiveSpacing", 48], ["negativeSpacing", 24]]) {
+            const runs = lines.filter(line => line.includes(`#${id}.sample.spaced`) && line.includes("DrawGlyphRun"));
+            const height = line => Number(line?.match(/glyph_bounding_rect=\[-?\d+,-?\d+ \d+x(\d+)\]/)?.[1]);
+            println(`${id}: spacing moves glyph origins but not mark centers: ${
+                inkTop(runs[1]) - inkTop(runs[0]) === topDelta && height(runs[1]) - height(uprightRuns[1]) === 2 * (expectedStep - 32)
+            }`);
+        }
+        for (const [id, left] of [["lrRight", false], ["lrLeft", true], ["rlRight", false], ["rlLeft", true]]) {
+            const runs = lines.filter(line => line.includes(`#${id}.sample.marked.`) && line.includes("DrawGlyphRun"));
+            const bounds = line => line?.match(/glyph_bounding_rect=\[(-?\d+),(-?\d+) (\d+)x(\d+)\]/)?.slice(1).map(Number);
+            const base = bounds(runs[0]);
+            const marks = bounds(runs[1]);
+            const correctSide = base && marks && (left ? marks[0] + marks[2] <= base[0] + 1 : marks[0] >= base[0] + base[2] - 1);
+            const aligned = base && marks && Math.abs((base[1] + base[3] / 2) - (marks[1] + marks[3] / 2)) <= 1 &&
+                Math.abs(base[3] - marks[3] - 16) <= 1 && runs[1].includes(" glyphs=3 ");
+            println(`${id}: marks on expected side and centered across the marked span: ${!!(correctSide && aligned)}`);
+        }
+        for (const id of ["upright", "sideways", "long"]) {
+            const own = lines.filter(line => line.includes(`#${id}.sample.marked `));
+            const shadows = own.filter(line => line.includes("PaintTextShadow"));
+            println(`${id}: ${shadows.length} shadow commands`);
+            for (const line of shadows) {
+                const count = line.match(/ glyphs=(\d+)/)?.[1] ?? 0;
+                const marks = line.match(/ emphasis_glyphs=(\d+)/)?.[1] ?? 0;
+                const orientation = line.match(/ emphasis_orientation=(\w+)/)?.[1] ?? "Horizontal";
+                const colors = [...line.matchAll(/color=(rgb\([^)]+\))/g)].map(match => match[1]);
+                println(`${count} text glyphs + ${marks} mark glyphs (${orientation}): ${colors.join(", ")}`);
+            }
+            println(`Blur groups: ${own.filter(line => line.includes("DrawIsolatedGroup") && line.includes("gaussian-blur")).length}`);
+        }
+        done();
+    });
+</script>

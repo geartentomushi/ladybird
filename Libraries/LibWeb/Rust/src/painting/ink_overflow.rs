@@ -405,6 +405,10 @@ fn include_text_paint_effects(
             stroke_reach,
         ));
     }
+    let mut shadow_ink = rect;
+    if run.is_upright {
+        shadow_ink.unite(text_fragment::glyph_rect_of_fragment_at(fragment, run, rect));
+    }
     // Each shadow is inflated by its reach and moved by its offset: (reach, offset x, offset y).
     let mut shadows = Vec::new();
     for shadow in style.inherited_text().text_shadow.as_slice() {
@@ -415,7 +419,7 @@ fn include_text_paint_effects(
         ));
     }
     for &(reach, offset_x, offset_y) in &shadows {
-        bounds.unite(inflated(rect, reach).translated(offset_x, offset_y));
+        bounds.unite(inflated(shadow_ink, reach).translated(offset_x, offset_y));
         if let Some(emphasis) = emphasis_ink {
             bounds.unite(inflated(emphasis, reach).translated(offset_x, offset_y));
         }
@@ -442,7 +446,7 @@ fn include_text_paint_effects(
                 shadow.layer.offset_x,
                 shadow.layer.offset_y,
             );
-            bounds.unite(inflated(rect, reach).translated(offset_x, offset_y));
+            bounds.unite(inflated(shadow_ink, reach).translated(offset_x, offset_y));
             if let Some(emphasis) = emphasis_ink {
                 bounds.unite(inflated(emphasis, reach).translated(offset_x, offset_y));
             }

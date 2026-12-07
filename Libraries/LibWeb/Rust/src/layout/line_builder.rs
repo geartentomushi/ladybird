@@ -1401,10 +1401,7 @@ impl<'builder, 'context> LineBuilder<'builder, 'context> {
         let Some(glyphs) = &fragment.glyphs else {
             return bounds;
         };
-        if fragment.writing_mode != writing_mode::HORIZONTAL_TB
-            || fragment.is_block_ellipsis
-            || fragment.is_text_overflow_ellipsis
-        {
+        if fragment.is_block_ellipsis || fragment.is_text_overflow_ellipsis {
             return bounds;
         }
         let pass = &self.context().pass;
@@ -1418,21 +1415,22 @@ impl<'builder, 'context> LineBuilder<'builder, 'context> {
             }
             ancestor = pass.parent(ancestor);
         }
-        let text = fragment.text();
-        let segmenter = super::text_chunker::GraphemeSegmenter::new(text);
-        let mut start = 0;
-        let mut has_mark = false;
-        while let Some(end) = segmenter.next_boundary(start, false) {
-            if super::text_emphasis::can_mark(&text[start..end]) {
-                has_mark = true;
-                break;
-            }
-            start = end;
-        }
-        if has_mark {
-            let metrics = super::text_emphasis::Metrics::new(&mark.font(*style));
-            let height = metrics.ascent + metrics.descent;
-            let extent = super::text_emphasis::base_font_extent(*style, &glyphs.font, &glyphs.glyphs, mark.under);
+        if super::text_emphasis::has_markable_grapheme(fragment.text()) {
+            let font = mark.font(*style);
+            let metrics = super::text_emphasis::Metrics::new(&font);
+            let ink = if mark.upright {
+                mark.upright_ink(&font, &mark.shape(&font)).map(|ink| ink.cross)
+            } else {
+                None
+            };
+            let height = mark.cross_size(&metrics, ink);
+            let extent = super::text_emphasis::base_font_extent(
+                *style,
+                &glyphs.font,
+                &glyphs.glyphs,
+                mark.under,
+                glyphs.is_upright,
+            );
             if mark.under {
                 bounds.descent = bounds.descent.max(extent + height);
             } else {
