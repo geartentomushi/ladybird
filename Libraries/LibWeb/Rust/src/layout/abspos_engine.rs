@@ -726,8 +726,7 @@ pub(super) fn layout_column_abspos(
         );
         let containing_block_content_size = block
             .first_fragment_cells
-            .box_sides()
-            .in_frame(run.pass.frame, geometry::Frame::PHYSICAL)
+            .physical_box_sides(run.pass.frame)
             .content_size;
         column_count = column_count.max(AbsposEngine::for_run(run).layout_child_in_columns(
             run,

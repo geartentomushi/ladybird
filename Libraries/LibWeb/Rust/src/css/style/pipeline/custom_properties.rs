@@ -73,12 +73,13 @@ struct RegisteredValueContext<'a, 'r> {
 
 /// One custom property an element declares, as a store is cascaded from it: the name's identity and
 /// text, its importance, and the declared value.
-type DeclaredCustomProperty = (usize, bool, *const c_void);
+type DeclaredCustomProperty = (usize, bool, *const c_void, Option<u64>);
 
 /// The stores a style thread resolved, keyed by the stores the parent hands down and holds and
 /// the declarations cascaded over them, each with the parent's stores kept alive so no key's
 /// address is reused.
-pub(in crate::css::style) type StoreCache = HashMap<(usize, usize, Vec<(usize, bool, usize)>), CachedStore>;
+pub(in crate::css::style) type StoreCache =
+    HashMap<(usize, usize, Vec<(usize, bool, usize, Option<u64>)>), CachedStore>;
 
 /// A store a style thread resolved, after the stores of the parent it resolved over.
 type CachedStore = ([Option<Arc<CustomPropertyStore>>; 2], Option<Arc<CustomPropertyStore>>);
@@ -159,7 +160,7 @@ impl RetainedState {
         &self,
         parent_store: Option<&Arc<CustomPropertyStore>>,
         parent_held: Option<&Arc<CustomPropertyStore>>,
-        cascaded: &[(CustomDeclaration, RetainedStyleValueData)],
+        cascaded: &[super::CascadedCustomProperty],
         stores: &mut StoreCache,
         subject: &dyn SubstitutingSubject,
     ) -> Option<Option<Arc<CustomPropertyStore>>> {
@@ -181,7 +182,7 @@ impl RetainedState {
         };
         if cascaded
             .iter()
-            .any(|(_, value)| value_reads_substitution_subject(value.data()))
+            .any(|(_, value, _)| value_reads_substitution_subject(value.data()))
         {
             let (store, _) = self.resolve_custom_property_store(parent_store, parent_held, values, None, Some(subject));
             return Some(previous(store));
@@ -193,7 +194,7 @@ impl RetainedState {
             parent_held.map_or(0, |store| Arc::as_ptr(store) as usize),
             values
                 .iter()
-                .map(|(name, important, value)| (*name, *important, *value as usize))
+                .map(|(name, important, value, source)| (*name, *important, *value as usize, *source))
                 .collect::<Vec<_>>(),
         );
         if let Some((_, store)) = stores.get(&key) {
@@ -217,7 +218,7 @@ impl RetainedState {
         node: StyleNodeID,
         parent_store: Option<&Arc<CustomPropertyStore>>,
         parent_held: Option<&Arc<CustomPropertyStore>>,
-        cascaded: &[(CustomDeclaration, RetainedStyleValueData)],
+        cascaded: &[super::CascadedCustomProperty],
         computed: &mut super::compute::ComputedElement,
         subject: &dyn SubstitutingSubject,
         random_requests: &mut Vec<super::random_bases::RandomBaseRequest>,
@@ -225,7 +226,7 @@ impl RetainedState {
         let inputs = &self.document_style_computation_inputs;
         let registry = inputs.custom_property_registry();
         if !registry.has_registrations()
-            || !cascaded.iter().any(|(declared, _)| {
+            || !cascaded.iter().any(|(declared, _, _)| {
                 self.declared_custom_property_name(declared.name)
                     .is_some_and(|name| name.with_fly_string(|name| registry.has_syntax(name)))
             })
@@ -261,7 +262,7 @@ impl RetainedState {
             }),
             cascaded
                 .iter()
-                .any(|(_, value)| value_reads_substitution_subject(value.data()))
+                .any(|(_, value, _)| value_reads_substitution_subject(value.data()))
                 .then_some(subject),
         );
         // A value reading the element's place among its siblings or its containers is the
@@ -294,16 +295,16 @@ impl RetainedState {
     fn declared_custom_properties(
         &self,
         parent_store: Option<&Arc<CustomPropertyStore>>,
-        cascaded: &[(CustomDeclaration, RetainedStyleValueData)],
+        cascaded: &[super::CascadedCustomProperty],
     ) -> Option<Vec<DeclaredCustomProperty>> {
         let parent = parent_store.map(|store| &**store);
         let mut values = Vec::with_capacity(cascaded.len());
-        for (declared, value) in cascaded {
+        for (declared, value, source) in cascaded {
             let name = self.declared_custom_property_name(declared.name)?;
             if parent.is_some_and(|parent| parent.value_is_identical(name.raw(), value.pointer().cast())) {
                 continue;
             }
-            values.push((name.raw(), declared.important(), value.pointer().cast()));
+            values.push((name.raw(), declared.important(), value.pointer().cast(), *source));
         }
         Some(values)
     }
@@ -327,9 +328,24 @@ impl RetainedState {
         // https://drafts.csswg.org/css-cascade-5/#inheriting
         // `inherit` takes the parent's value even of a property that does not inherit.
         let parent = parent_held.or(parent_store).map(|store| &**store);
-        // SAFETY: The values are the program's and the element's interned values, live for the call.
-        let cascaded_store = unsafe { CustomPropertyStore::cascaded_child(parent_store.cloned(), values) };
         let registry = inputs.custom_property_registry();
+        let style_sheets = values
+            .iter()
+            .filter(|_| registry.has_registrations())
+            .filter_map(|(name, _, _, source)| {
+                let context = self.document_resource_contexts.for_source((*source)?)?;
+                Some((*name, context.as_absolutization_context()))
+            })
+            .collect();
+        // SAFETY: The values are the program's and the element's interned values, live for the call.
+        let cascaded_store = unsafe {
+            CustomPropertyStore::cascaded_child(
+                parent_store.cloned(),
+                values
+                    .into_iter()
+                    .map(|(name, important, value, _)| (name, important, value)),
+            )
+        };
         let random_function_index = crate::css::parser::value_parser::RandomFunctionIndex::default();
         let mut parse_context = registry.parse_context(&random_function_index);
         parse_context.in_quirks_mode = inputs.in_quirks_mode;
@@ -385,6 +401,8 @@ impl RetainedState {
             random_base_values: &[],
             color_scheme: computed.as_ref().map_or(0, |context| context.color_scheme),
             draw_random_base_value: computed.is_some().then_some(&draw_random_base_value as _),
+            style_sheets: Some(&style_sheets),
+            document_base_url: Some(&self.document_resource_contexts.document_base_url),
         };
         let (store, reads) = resolve_declared_custom_properties(
             &cascaded_store,
@@ -436,10 +454,11 @@ impl RetainedState {
         stores: CustomPropertyStores<'_>,
         property: u16,
         written: &RetainedStyleValueData,
+        source: WinnerSource,
     ) -> RetainedStyleValueData {
         // A value reading the element itself substitutes for the element alone.
         if value_reads_substitution_subject(written.data()) {
-            return self.substitute_for_subject(stores, property, written);
+            return self.substitute_for_subject(stores, property, written, source);
         }
         // A substitution reads nothing of the element but its stores, which its descendants
         // mostly share, so each thread remembers what each value substituted to against them.
@@ -501,6 +520,7 @@ impl RetainedState {
     ) -> RetainedStyleValueData {
         let inputs = SubstitutionInputs {
             document: &self.document_style_computation_inputs,
+            style_query_base_url: None,
             media: &self.document_media,
             attributes: None,
             style_query: None,
@@ -517,6 +537,7 @@ impl RetainedState {
         stores: CustomPropertyStores<'_>,
         property: u16,
         written: &RetainedStyleValueData,
+        source: WinnerSource,
     ) -> RetainedStyleValueData {
         let (node, pseudo) = stores.subject.target();
         let functions = value_calls_custom_functions(written.data())
@@ -536,6 +557,15 @@ impl RetainedState {
             .flatten();
         let inputs = SubstitutionInputs {
             document: &self.document_style_computation_inputs,
+            style_query_base_url: Some(match source {
+                WinnerSource::Rule(rule) => self
+                    .rule_source_identity(rule)
+                    .and_then(|source| self.document_resource_contexts.for_source(source))
+                    .map(|context| context.base_url.as_ref())
+                    .filter(|base_url| !base_url.is_empty())
+                    .unwrap_or(&self.document_resource_contexts.document_base_url),
+                WinnerSource::Element(_) => &self.document_resource_contexts.document_base_url,
+            }),
             media: &self.document_media,
             attributes: attributes.as_ref(),
             style_query: style_query.as_ref(),

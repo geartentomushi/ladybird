@@ -1,0 +1,53 @@
+<!doctype html>
+<link rel="match" href="../../expected/HTML/vertical-collapsed-table-borders-ref.html">
+<style>
+  body { margin: 0; }
+  table { position: absolute; top: 0; writing-mode: vertical-rl; border-collapse: collapse; border-style: hidden; }
+  .rows { left: 0; }
+  .columns { left: 60px; }
+  .groups { left: 120px; }
+  .rows tr, .groups tbody { border-block: 1px solid; }
+  .columns col, .groups colgroup { border-inline: 1px solid; }
+  td { width: 20px; height: 20px; padding: 0; }
+  .odd { left: 180px; border-style: none; }
+  .odd tr:first-child { border-block-end: 5px solid red; }
+  .odd td div { width: 20px; height: 40px; background: blue; }
+  .odd tr + tr div { background: lime; }
+  .sideways { top: 60px; left: 60px; writing-mode: sideways-lr; }
+  .sideways td:first-child { height: 12px; }
+  .sideways td:last-child { height: 28px; }
+  .sideways tr:first-child td:first-child { border-block-end: 2px solid red; }
+  .sideways tr:first-child td:last-child { border-block-end: 2px solid blue; }
+  .background { top: 120px; left: 80px; border-style: none; border-left: 5px solid red; background: lime; }
+  .background td { height: 40px; }
+  .joints { top: 120px; left: 160px; }
+  .joints tr:first-child { border-block-end: 5px solid red; }
+  .joints td:first-child { border-inline-end: 3px solid blue; }
+</style>
+<table class="rows">
+  <tr><td></td><td></td></tr>
+  <tr><td></td><td></td></tr>
+</table>
+<table class="odd">
+  <tr><td><div></div></td></tr>
+  <tr><td><div></div></td></tr>
+</table>
+<table class="columns">
+  <colgroup><col><col></colgroup>
+  <tr><td></td><td></td></tr>
+  <tr><td></td><td></td></tr>
+</table>
+<table class="groups">
+  <colgroup></colgroup><colgroup></colgroup>
+  <tbody><tr><td></td><td></td></tr></tbody>
+  <tbody><tr><td></td><td></td></tr></tbody>
+</table>
+<table class="sideways">
+  <tr><td></td><td></td></tr>
+  <tr><td></td><td></td></tr>
+</table>
+<table class="background"><tr><td></td></tr></table>
+<table class="joints">
+  <tr><td></td><td></td></tr>
+  <tr><td></td><td></td></tr>
+</table>

@@ -237,7 +237,90 @@ fn same_arc<T: ?Sized>(first: Option<&Arc<T>>, second: Option<&Arc<T>>) -> bool 
 }
 
 /// The custom declarations an element's cascade decided, as written.
-pub(crate) type CustomDeclarations = Arc<[(CustomDeclaration, RetainedStyleValueData)]>;
+pub(crate) type CascadedCustomProperty = (CustomDeclaration, RetainedStyleValueData, Option<u64>);
+
+#[derive(Clone)]
+pub(crate) enum CustomDeclarations {
+    Unlocated(Arc<[(CustomDeclaration, RetainedStyleValueData)]>),
+    LocatedOrEmpty(Option<Arc<Box<[CascadedCustomProperty]>>>),
+}
+
+impl Default for CustomDeclarations {
+    fn default() -> Self {
+        Self::LocatedOrEmpty(None)
+    }
+}
+
+const _: () = assert!(size_of::<CustomDeclarations>() == size_of::<Arc<[CascadedCustomProperty]>>());
+
+impl CustomDeclarations {
+    pub(super) fn new(declarations: &[CascadedCustomProperty]) -> Self {
+        if declarations.is_empty() {
+            Self::default()
+        } else if declarations.iter().any(|(_, _, source)| source.is_some()) {
+            Self::LocatedOrEmpty(Some(Arc::new(declarations.into())))
+        } else {
+            Self::Unlocated(
+                declarations
+                    .iter()
+                    .map(|(declaration, value, _)| (*declaration, value.clone()))
+                    .collect(),
+            )
+        }
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    pub(super) fn len(&self) -> usize {
+        match self {
+            Self::Unlocated(declarations) => declarations.len(),
+            Self::LocatedOrEmpty(declarations) => declarations.as_ref().map_or(0, |declarations| declarations.len()),
+        }
+    }
+
+    pub(super) fn iter(
+        &self,
+    ) -> impl Iterator<Item = (&CustomDeclaration, &RetainedStyleValueData, Option<u64>)> + Clone {
+        let (unlocated, located): (&[_], &[_]) = match self {
+            Self::Unlocated(declarations) => (declarations, &[]),
+            Self::LocatedOrEmpty(Some(declarations)) => (&[], declarations),
+            Self::LocatedOrEmpty(None) => (&[], &[]),
+        };
+        unlocated
+            .iter()
+            .map(|(declaration, value)| (declaration, value, None))
+            .chain(
+                located
+                    .iter()
+                    .map(|(declaration, value, source)| (declaration, value, *source)),
+            )
+    }
+
+    pub(super) fn to_vec(&self) -> Vec<CascadedCustomProperty> {
+        self.iter()
+            .map(|(declaration, value, source)| (*declaration, value.clone(), source))
+            .collect()
+    }
+
+    fn ptr_eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Unlocated(a), Self::Unlocated(b)) => Arc::ptr_eq(a, b),
+            (Self::LocatedOrEmpty(a), Self::LocatedOrEmpty(b)) => same_arc(a.as_ref(), b.as_ref()),
+            _ => false,
+        }
+    }
+}
+
+impl crate::heap_size::HeapSize for CustomDeclarations {
+    fn heap_size(&self, sizer: &mut crate::heap_size::HeapSizer) -> usize {
+        match self {
+            Self::Unlocated(declarations) => sizer.arc(declarations),
+            Self::LocatedOrEmpty(declarations) => declarations.heap_size(sizer),
+        }
+    }
+}
 
 /// What a record's rare set holds beside its groups.
 #[derive(Clone, Default)]
@@ -247,14 +330,14 @@ pub(crate) struct RareSetFacts {
     pub(crate) facts: Option<Arc<RareStyleFacts>>,
     /// The custom declarations the element's cascade decided, as written, which a sample of its
     /// animations resolves the ones reading an animated custom property from.
-    pub(crate) custom_declarations: Option<CustomDeclarations>,
+    pub(crate) custom_declarations: CustomDeclarations,
 }
 
 impl RareSetFacts {
     /// Whether `other` holds these facts and declarations themselves.
     pub(crate) fn is(&self, other: &Self) -> bool {
         same_arc(self.facts.as_ref(), other.facts.as_ref())
-            && same_arc(self.custom_declarations.as_ref(), other.custom_declarations.as_ref())
+            && self.custom_declarations.ptr_eq(&other.custom_declarations)
     }
 }
 
@@ -942,18 +1025,24 @@ impl Record {
         match (&self.custom_declarations(), &other.custom_declarations()) {
             (None, None) => true,
             (Some(mine), Some(theirs)) => {
-                let same = |mine: &(CustomDeclaration, crate::css::style_value::RetainedStyleValueData),
-                            theirs: &(CustomDeclaration, crate::css::style_value::RetainedStyleValueData)| {
-                    mine.0 == theirs.0 && (mine.1.pointer() == theirs.1.pointer() || mine.1 == theirs.1)
+                let same = |(left, left_value, left_source): (
+                    &CustomDeclaration,
+                    &RetainedStyleValueData,
+                    Option<u64>,
+                ),
+                            (right, right_value, right_source): (
+                    &CustomDeclaration,
+                    &RetainedStyleValueData,
+                    Option<u64>,
+                )| {
+                    left == right
+                        && left_source == right_source
+                        && (left_value.pointer() == right_value.pointer() || left_value == right_value)
                 };
-                Arc::ptr_eq(mine, theirs)
+                mine.ptr_eq(theirs)
                     || (mine.len() == theirs.len()
-                        && mine.iter().enumerate().all(|(index, declaration)| {
-                            same(declaration, &theirs[index])
-                                || theirs
-                                    .iter()
-                                    .any(|their_declaration| same(declaration, their_declaration))
-                        }))
+                        && (mine.iter().zip(theirs.iter()).all(|(left, right)| same(left, right))
+                            || mine.iter().all(|left| theirs.iter().any(|right| same(left, right)))))
             }
             _ => false,
         }

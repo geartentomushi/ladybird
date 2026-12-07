@@ -109,23 +109,21 @@ fn resolve_joint(self_edge: Edge, collinear: Edge, perpendicular_a: Edge, perpen
     }
 }
 
-// The crossing border is centered on the grid line at `line` and split like the boxes around it split it (see
-// collapsed_border_part_after_line): an edge that survives the joint runs across the whole crossing border, an edge
-// that loses stops where the crossing border begins.
-fn joint_start_coordinate(line: CssPixels, joint: JointOutcome) -> CssPixels {
-    if joint.survives {
-        line - collapsed_border_part_before_line(joint.crossing_width)
-    } else {
-        line + collapsed_border_part_after_line(joint.crossing_width)
-    }
+fn border_extents(width: CssPixels, reversed: bool) -> (CssPixels, CssPixels) {
+    let before = collapsed_border_part_before_line(width);
+    let after = collapsed_border_part_after_line(width);
+    if reversed { (after, before) } else { (before, after) }
 }
 
-fn joint_end_coordinate(line: CssPixels, joint: JointOutcome) -> CssPixels {
-    if joint.survives {
-        line + collapsed_border_part_after_line(joint.crossing_width)
-    } else {
-        line - collapsed_border_part_before_line(joint.crossing_width)
-    }
+// An edge that survives the joint runs across the whole crossing border; an edge that loses stops at its edge.
+fn joint_start_coordinate(line: CssPixels, joint: JointOutcome, reversed: bool) -> CssPixels {
+    let (before, after) = border_extents(joint.crossing_width, reversed);
+    if joint.survives { line - before } else { line + after }
+}
+
+fn joint_end_coordinate(line: CssPixels, joint: JointOutcome, reversed: bool) -> CssPixels {
+    let (before, after) = border_extents(joint.crossing_width, reversed);
+    if joint.survives { line + after } else { line - before }
 }
 
 /// The device pixels covered by the CSS pixel rectangle with the given edges. Each edge is snapped to the nearest
@@ -264,12 +262,13 @@ pub(crate) fn paint_table_borders<O: Observer>(recorder: &mut PaintRecorder<'_, 
                 if i > 0 { vertical(j + 1, i - 1) } else { no_edge },
                 if i < rows { vertical(j + 1, i) } else { no_edge },
             );
+            let (before, after) = border_extents(self_edge.width, borders.reverse_y);
             let Some(rect) = device_rect(
                 recorder,
-                joint_start_coordinate(xs[j], start_joint),
-                y - collapsed_border_part_before_line(self_edge.width),
-                joint_end_coordinate(xs[j + 1], end_joint),
-                y + collapsed_border_part_after_line(self_edge.width),
+                joint_start_coordinate(xs[j], start_joint, borders.reverse_x),
+                y - before,
+                joint_end_coordinate(xs[j + 1], end_joint, borders.reverse_x),
+                y + after,
             ) else {
                 continue;
             };
@@ -295,12 +294,13 @@ pub(crate) fn paint_table_borders<O: Observer>(recorder: &mut PaintRecorder<'_, 
                 if j > 0 { horizontal(i + 1, j - 1) } else { no_edge },
                 if j < columns { horizontal(i + 1, j) } else { no_edge },
             );
+            let (before, after) = border_extents(self_edge.width, borders.reverse_x);
             let Some(rect) = device_rect(
                 recorder,
-                x - collapsed_border_part_before_line(self_edge.width),
-                joint_start_coordinate(ys[i], start_joint),
-                x + collapsed_border_part_after_line(self_edge.width),
-                joint_end_coordinate(ys[i + 1], end_joint),
+                x - before,
+                joint_start_coordinate(ys[i], start_joint, borders.reverse_y),
+                x + after,
+                joint_end_coordinate(ys[i + 1], end_joint, borders.reverse_y),
             ) else {
                 continue;
             };

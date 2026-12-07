@@ -181,6 +181,11 @@ Status tags:
 - **Why it existed**: Painting treated `menulist-button` like `auto` even though HTML defines it to use the drop-down's non-native appearance.
 - **Fix**: Paint these drop-downs with their CSS borders and backgrounds, preserving their chevrons and leaving list boxes and other controls unchanged.
 
+### [PR #252](https://github.com/geartentomushi/ladybird/pull/252) — Paint collapsed table borders on the correct axes in vertical writing modes *(Active)*
+- **Issue**: In vertical tables, collapsed borders could run along the wrong cell edges or outside the table.
+- **Why it existed**: Layout resolved the borders in the table's writing mode, but painting treated the resulting grid as horizontal.
+- **Fix**: Convert the border grid and its offsets to physical coordinates before painting.
+
 ### [PR #241](https://github.com/geartentomushi/ladybird/pull/241) — Include table captions in table size measurements *(Active)*
 - **Issue**: For a table with a caption, scripts reading `clientWidth`/`clientHeight` or `scrollWidth`/`scrollHeight` got the size of the table grid alone, without the caption. A table that holds only a caption also came out 2px too big in every measurement, including `offsetWidth`/`offsetHeight`.
 - **Why it existed**: Those properties measured the inner table box instead of the outer box that holds both the table and its captions (the box `offsetWidth` already used). Separately, table layout added the gap between cells (`border-spacing`) even when the table had no columns.
@@ -863,6 +868,11 @@ Status tags:
 - **Why it existed**: The cascade treated an internal default used to reset the pair as an author value that disables native appearance.
 - **Fix**: Keep applying the default to the property pair without attributing it to the author. Values from a lower author layer still disable native appearance.
 
+### [PR #254](https://github.com/geartentomushi/ladybird/pull/254) — Resolve registered CSS URLs against their declaring stylesheet *(Active)*
+- **Issue**: A registered CSS custom property could load an image from the page's directory instead of the stylesheet's directory.
+- **Why it existed**: The browser lost track of the stylesheet when it computed the custom property's value.
+- **Fix**: Resolve registered URLs using the stylesheet that declared them before substituting them into other properties. Unregistered values still use the base of the declaration that consumes them.
+
 ### [PR #230](https://github.com/geartentomushi/ladybird/pull/230) — Parse the SVG `marker` properties *(Active)*
 - **Issue**: `marker`, `marker-start`, `marker-mid` and `marker-end` were unknown, so style declarations, SVG `marker-*` attributes and `getComputedStyle()` ignored them (computed `marker: none` failed).
 - **Why it existed**: The properties were never added to the CSS property list; upstream has them only in its unmerged SVG marker painting PR ([LadybirdBrowser/ladybird#16396](https://github.com/LadybirdBrowser/ladybird/pull/16396)).
@@ -1126,6 +1136,11 @@ Status tags:
 - **Issue**: Nightly comparisons kept using the first baseline, and WPT regression candidates could not rerun on its browser.
 - **Why it existed**: Baseline lookup excluded completed nightlies that reported regressions, and the old baseline no longer had a retained browser runtime.
 - **Fix**: Compare with the latest earlier nightly whose test suites completed and that retains both the summary and browser runtime, regardless of whether it reported regressions.
+
+### [PR #261](https://github.com/geartentomushi/ladybird/pull/261) — Keep Rust crash tests out of the system core dump collector *(Active)*
+- **Issue**: The Rust crash test waited for the system core dump collector after an intentional crash.
+- **Why it existed**: The test overrode CI's one-byte core limit with zero, which Linux ignores for piped core dumps.
+- **Fix**: Use the one-byte limit in the Linux test child so the kernel skips the system collector but Ladybird still writes its own crash report.
 
 ### Confirm fork nightly WPT regressions on rerun *(Active)*
 - **Issue**: A nightly flagged 44 WPT regressions that did not reliably reproduce.

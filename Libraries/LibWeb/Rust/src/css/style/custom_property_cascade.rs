@@ -358,6 +358,7 @@ pub(super) fn engine_resolution_context<'a>(
             attribute_names_are_ascii_case_insensitive: attributes
                 .is_some_and(|attributes| attributes.names_are_ascii_case_insensitive),
             style_query_inputs: style_query,
+            style_query_base_url: None,
         },
         attributes: attributes.map_or(&[][..], |attributes| attributes.attributes.as_slice()),
         custom_functions: functions.map_or(&EMPTY_CUSTOM_FUNCTIONS, |functions| &functions.registry),
@@ -580,6 +581,7 @@ pub(super) fn substitution_reads(value: &StyleValueData) -> u8 {
 /// in `if()` resolves against, and the custom functions its calls reach.
 pub(super) struct SubstitutionInputs<'a> {
     pub document: &'a bridge::FfiDocumentStyleComputationInputs,
+    pub style_query_base_url: Option<&'a [u8]>,
     pub media: &'a DocumentMediaSnapshot,
     pub attributes: Option<&'a SubstitutionAttributes<'a>>,
     pub style_query: Option<&'a crate::css::cascaded_properties::StyleQueryInputs>,
@@ -864,9 +866,9 @@ impl RetainedState {
             .as_ref()
             .and_then(|live| live.custom_declarations_of(node, pseudo));
         if let Some(declarations) = &declarations {
-            for (declared, value) in declarations
+            for (declared, value, _) in declarations
                 .iter()
-                .filter(|(declared, _)| declared.operator() == CascadeOperator::Declared)
+                .filter(|(declared, _, _)| declared.operator() == CascadeOperator::Declared)
             {
                 let Some(name) = self.declared_custom_property_name(declared.name) else {
                     continue;
@@ -896,8 +898,7 @@ impl RetainedState {
         let base = unsafe { retained_store(base) };
         let values = animated
             .iter()
-            .map(|(name, value)| (name.raw(), false, value.pointer().cast()))
-            .collect();
+            .map(|(name, value)| (name.raw(), false, value.pointer().cast()));
         // SAFETY: The values are live for the call.
         let store = unsafe { CustomPropertyStore::cascaded_child(base, values) };
         let registry = self.document_style_computation_inputs.custom_property_registry();
@@ -1020,17 +1021,18 @@ impl RetainedState {
             .collect();
         let mut candidates: Vec<_> = cascaded
             .iter()
-            .filter(|(declared, _)| declared.operator() == CascadeOperator::Declared)
-            .filter_map(|(declared, value)| {
+            .filter(|(declared, _, _)| declared.operator() == CascadeOperator::Declared)
+            .filter_map(|(declared, value, source)| {
                 let name = self.declared_custom_property_name(declared.name)?;
                 Some((
                     name,
                     declared,
                     value,
+                    source,
                     named_custom_property_reads(value.data()).map(Iterator::collect),
                 ))
             })
-            .filter(|(name, _, _, _)| !moved.contains(name.to_utf16().as_ref()))
+            .filter(|(name, ..)| !moved.contains(name.to_utf16().as_ref()))
             .collect();
         // What a declaration reads moves where any name it reads moved, and a read the scan
         // cannot name may read any.
@@ -1041,12 +1043,12 @@ impl RetainedState {
                     .as_ref()
                     .is_none_or(|reads| reads.iter().any(|read| moved.contains(*read)))
             };
-            let Some(index) = candidates.iter().position(|(_, _, _, reads)| reads_moved(reads)) else {
+            let Some(index) = candidates.iter().position(|(_, _, _, _, reads)| reads_moved(reads)) else {
                 break;
             };
-            let (name, declared, value, _) = candidates.swap_remove(index);
+            let (name, declared, value, source, _) = candidates.swap_remove(index);
             moved.insert(Arc::from(name.to_utf16().as_ref()));
-            readers.push((name.clone(), declared, value));
+            readers.push((name.clone(), declared, value, source));
         }
         if readers.is_empty() {
             return Ok(Vec::new());
@@ -1054,7 +1056,7 @@ impl RetainedState {
 
         let functions = if readers
             .iter()
-            .any(|(_, _, value)| value_calls_custom_functions(value.data()))
+            .any(|(_, _, value, _)| value_calls_custom_functions(value.data()))
         {
             // A container condition the engine cannot decide leaves the declarations as they resolved.
             let Some(functions) = self.prepare_custom_functions(&self.document_functions, node, pseudo) else {
@@ -1065,12 +1067,16 @@ impl RetainedState {
             None
         };
         let reads_attributes = functions.as_ref().is_some_and(|functions| functions.reads_attributes)
-            || readers.iter().any(|(_, _, value)| value_reads_attributes(value.data()));
+            || readers
+                .iter()
+                .any(|(_, _, value, _)| value_reads_attributes(value.data()));
         let attribute_element = self.substitution_attribute_element(node, pseudo);
         let attributes = reads_attributes
             .then(|| SubstitutionAttributes::of(&self.projection, attribute_element, self.html_element_namespace));
-        let reads_conditions =
-            functions.is_some() || readers.iter().any(|(_, _, value)| value_reads_conditions(value.data()));
+        let reads_conditions = functions.is_some()
+            || readers
+                .iter()
+                .any(|(_, _, value, _)| value_reads_conditions(value.data()));
         let style_query = reads_conditions
             .then(|| self.style_query_inputs(computed::ComputedStyleTarget::new(node, pseudo.unwrap_or(u8::MAX))))
             .flatten();
@@ -1078,13 +1084,12 @@ impl RetainedState {
         // The readers resolve as declared, over the element's environment, beside the animated values.
         let values = readers
             .iter()
-            .map(|(name, declared, value)| (name.raw(), declared.important(), value.pointer().cast()))
+            .map(|(name, declared, value, _)| (name.raw(), declared.important(), value.pointer().cast()))
             .chain(
                 animated
                     .iter()
                     .map(|(name, value)| (name.raw(), false, value.pointer().cast())),
-            )
-            .collect();
+            );
         // SAFETY: The base store is live for the sample, and the values are live for the call.
         let base = unsafe { retained_store(base) };
         // SAFETY: The values are live for the call.
@@ -1112,9 +1117,18 @@ impl RetainedState {
         let draw_random_base_value = |name: &[u16], element_shared: bool| {
             random_base_values.borrow_mut().ensure(Some(node), name, element_shared)
         };
+        let style_sheets = readers
+            .iter()
+            .filter_map(|(name, _, _, source)| {
+                let context = self.document_resource_contexts.for_source((**source)?)?;
+                Some((name.raw(), context.as_absolutization_context()))
+            })
+            .collect();
         let finalization = CustomPropertyFinalization {
             random_base_values: &[],
             draw_random_base_value: Some(&draw_random_base_value),
+            style_sheets: Some(&style_sheets),
+            document_base_url: Some(&self.document_resource_contexts.document_base_url),
             ..finalization
         };
         let (resolved, _) = resolve_declared_custom_properties(
@@ -1129,7 +1143,7 @@ impl RetainedState {
         };
         let readers = readers
             .iter()
-            .filter_map(|(name, _, _)| {
+            .filter_map(|(name, _, _, _)| {
                 let name_raw = name.raw();
                 if !resolved.declares(name_raw) {
                     return None;
@@ -1189,6 +1203,7 @@ impl RetainedState {
             .flatten();
         let inputs = SubstitutionInputs {
             document: &self.document_style_computation_inputs,
+            style_query_base_url: None,
             media: &self.document_media,
             attributes: attributes.as_ref(),
             style_query: style_query.as_ref(),
@@ -1248,6 +1263,7 @@ pub(super) fn substitute_against_stores(
         attribute_names_are_ascii_case_insensitive: attributes
             .is_some_and(|attributes| attributes.names_are_ascii_case_insensitive),
         style_query_inputs: inputs.style_query,
+        style_query_base_url: inputs.style_query_base_url,
     };
     let resolution = crate::css::custom_properties::resolve_vars(
         &resolution_inputs,

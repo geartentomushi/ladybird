@@ -893,7 +893,7 @@ impl Live {
             // NB: A custom property substituting a moved one computes anew, as one of the moved
             //     ones does.
             record.custom_declarations().is_some_and(|declarations| {
-                declarations.iter().any(|(declaration, written)| {
+                declarations.iter().any(|(declaration, written, _)| {
                     state
                         .declared_custom_property_name(declaration.name)
                         .is_some_and(|name| raw.contains(&name.raw()))
@@ -1007,7 +1007,7 @@ impl Live {
                 || record.custom_declarations().is_some_and(|declarations| {
                     declarations
                         .iter()
-                        .any(|(_, written)| value_calls_custom_functions(written.data()))
+                        .any(|(_, written, _)| value_calls_custom_functions(written.data()))
                 })
         });
     }
@@ -1047,7 +1047,7 @@ impl Live {
         &self,
         node: StyleNodeID,
         pseudo: Option<u8>,
-    ) -> Option<Vec<(CustomDeclaration, RetainedStyleValueData)>> {
+    ) -> Option<Vec<super::CascadedCustomProperty>> {
         let record = match pseudo {
             None => self.records.get(node)?,
             Some(kind) => self

@@ -206,7 +206,7 @@ impl RootInputCells {
     }
 
     /// The content size, borders and paddings the fragment of the box shows.
-    pub(crate) fn box_sides(&self) -> fragment_tree::BoxSides {
+    pub(crate) fn physical_box_sides(&self, frame: geometry::Frame) -> fragment_tree::BoxSides {
         fragment_tree::BoxSides {
             content_size: FfiCssPixelSize {
                 width: self.content_inline_size,
@@ -228,7 +228,13 @@ impl RootInputCells {
                 self.uses_collapsing_borders_model,
                 self.is_collapsed_borders_table_box,
             ),
+            collapse_frame: if self.uses_collapsing_borders_model {
+                frame
+            } else {
+                geometry::Frame::PHYSICAL
+            },
         }
+        .in_frame(frame, geometry::Frame::PHYSICAL)
     }
 
     /// The used margins of the box.

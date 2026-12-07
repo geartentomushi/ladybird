@@ -1,0 +1,11 @@
+@property --image {
+    syntax: "<url>";
+    inherits: false;
+    initial-value: url(https://example.test/initial.svg);
+}
+
+#target {
+    --image: url(example.svg);
+    --choice: if(style(--image: url(example.svg)): yes; else: no);
+    width: if(style(--image: url(example.svg)): 10px; else: 20px);
+}

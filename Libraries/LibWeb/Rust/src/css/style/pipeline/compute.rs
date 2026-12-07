@@ -1732,14 +1732,14 @@ impl RetainedState {
                 } => {
                     let (shorthand, shorthand_written) =
                         written_shorthand_of_pending(*original_shorthand, original_shorthand_value);
-                    let resolved = self.substitute_value(custom_properties, shorthand, shorthand_written);
+                    let resolved = self.substitute_value(custom_properties, shorthand, shorthand_written, source);
                     match resolved.data() {
                         StyleValueData::GuaranteedInvalid => resolved,
                         _ => expanded_longhand_value(shorthand, property, &resolved)
                             .unwrap_or_else(|| RetainedStyleValueData::from_owned(StyleValueData::GuaranteedInvalid)),
                     }
                 }
-                _ => self.substitute_value(custom_properties, property, written),
+                _ => self.substitute_value(custom_properties, property, written, source),
             };
             // What `attr()`, `if()`, `inherit()` or a custom function substitutes is the element's
             // alone.

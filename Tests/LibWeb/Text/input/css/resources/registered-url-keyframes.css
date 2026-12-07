@@ -1,0 +1,13 @@
+@property --image {
+    syntax: "<url>";
+    inherits: false;
+    initial-value: url(https://example.test/initial.svg);
+}
+
+@keyframes image {
+    from, to { --image: url(keyframe.svg); }
+}
+
+#target {
+    animation: image 1s paused both;
+}
