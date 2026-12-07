@@ -8,6 +8,7 @@
 #include <LibGC/Heap.h>
 #include <LibURL/URL.h>
 #include <LibWeb/SVG/AttributeNames.h>
+#include <LibWeb/SVG/AttributeParsing.h>
 #include <LibWeb/SVG/SVGAnimateElement.h>
 #include <LibWeb/SVG/SVGLength.h>
 #include <LibWeb/SVG/SVGTextPathElement.h>
@@ -23,8 +24,16 @@ void SVGTextPathElement::attribute_changed(Utf16FlyString const& name, Optional<
 {
     Base::attribute_changed(name, old_value, value, namespace_);
 
-    if (!namespace_.has_value() && name == AttributeNames::startOffset)
+    if (!namespace_.has_value() && name == AttributeNames::startOffset) {
         m_start_offset = SVGLength::parse_scalar_value(value.value_or({}));
+        if (!m_start_offset.has_value()) {
+            if (auto legacy_offset = parse_number_percentage(value.value_or({})); legacy_offset.has_value()) {
+                m_start_offset = legacy_offset->is_percentage()
+                    ? SVGLengthValue::percentage(legacy_offset->value() * 100.0)
+                    : SVGLengthValue::number(legacy_offset->value());
+            }
+        }
+    }
 
     if (!namespace_.has_value() && old_value != value && name.is_one_of(AttributeNames::path, AttributeNames::startOffset))
         refresh_animated_attributes();

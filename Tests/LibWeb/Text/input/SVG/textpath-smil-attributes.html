@@ -11,6 +11,8 @@
     <text><textPath id="stackedOffset" href="#fallback" startOffset="0">Text<animate
         attributeName="startOffset" begin="2s" dur="6s" to="180"/><animate
         attributeName="startOffset" dur="10s" from="0" to="100"/></textPath></text>
+    <text><textPath id="trailingDotNumber" href="#fallback" startOffset="50.">Text</textPath></text>
+    <text><textPath id="trailingDotPercentage" href="#fallback" startOffset="50.%">Text</textPath></text>
 </svg>
 <script>
 promiseTest(async () => {
@@ -19,6 +21,7 @@ promiseTest(async () => {
     stage.pauseAnimations();
 
     const point = (element, coordinate) => Math.round(element.getStartPositionOfChar(0)[coordinate]);
+    println(`Static offsets with a trailing decimal point: ${point(trailingDotNumber, "x")}, ${point(trailingDotPercentage, "x")}`);
     stage.setCurrentTime(0);
     println(`Before path animation: ${point(animated, "y")}`);
     stage.setCurrentTime(5);
