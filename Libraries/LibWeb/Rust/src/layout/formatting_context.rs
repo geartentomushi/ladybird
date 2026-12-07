@@ -728,6 +728,7 @@ pub(crate) fn lay_out_pending_abspos_children(
 #[derive(Clone)]
 pub(crate) struct PlacedChild {
     pub(crate) geometry: fragment_tree::FragmentGeometry,
+    pub(super) ruby_annotation_bounds: Option<ruby_formatting_context::AnnotationBounds>,
     pub(super) spanner_containing_block: Option<Node>,
     /// What the parent decided about the child before placing it, which placing it adds the placement to.
     pub(crate) facts_decided_by_parent: run_state::FactsDecidedByParent,
@@ -749,6 +750,7 @@ impl PlacedChild {
     pub(crate) fn new(geometry: fragment_tree::FragmentGeometry) -> Self {
         Self {
             geometry,
+            ruby_annotation_bounds: None,
             spanner_containing_block: None,
             facts_decided_by_parent: run_state::FactsDecidedByParent::default(),
             offset_from_relatively_positioned_inline_ancestors: FfiCssPixelPoint::default(),
@@ -762,13 +764,15 @@ impl PlacedChild {
     /// A child laid out as `layout` shows it, with the lines its run laid out in it, before its parent decided anything
     /// about it.
     pub(crate) fn of_layout(layout: &ChildLayout) -> Self {
-        Self::new(fragment_tree::FragmentGeometry {
+        let mut placed = Self::new(fragment_tree::FragmentGeometry {
             cells: layout.cells(),
             line_data: match layout {
                 ChildLayout::SizedInParentRun { .. } => None,
                 ChildLayout::Laid(layout) => layout.line_data().cloned(),
             },
-        })
+        });
+        placed.ruby_annotation_bounds = layout.result().and_then(|result| result.ruby_annotation_bounds);
+        placed
     }
 
     /// A box that `run` lays out in `cells`, which hold it in the run's frame, with `lines`, before its parent decided
@@ -1943,6 +1947,7 @@ pub(crate) struct ChildLayoutResult {
     pub automatic_content_block_size: CssPixels,
     pub automatic_line_clamp_max_lines: Option<u32>,
     pub baselines: CachedBaselines,
+    pub(super) ruby_annotation_bounds: Option<ruby_formatting_context::AnnotationBounds>,
     /// For a table wrapper, the inline size its table box gives it.
     pub table_wrapper_content_inline_size: Option<CssPixels>,
     pub table_box_in_wrapper_border_box_block_size: Option<CssPixels>,
@@ -3907,6 +3912,7 @@ fn result_in_parent_frame(
         }
         result.automatic_content_block_size = content_inline_size;
         result.baselines = CachedBaselines::default();
+        result.ruby_annotation_bounds = None;
         result.content_block_size_for_aspect_ratio_minimum = None;
         // NB: The block size of a table box in its parent's frame is its inline size in the frame of its wrapper.
         if result.table_box_in_wrapper_border_box_block_size.is_some() {

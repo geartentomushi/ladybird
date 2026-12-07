@@ -1005,6 +1005,11 @@ Status tags:
 - **Why it existed**: Ladybird dropped `@font-palette-values` rules while parsing.
 - **Fix**: Parse the rule and its descriptors and expose them through `CSSFontPaletteValuesRule`. This does not change how fonts are painted.
 
+### [PR pending](https://github.com/geartentomushi/ladybird/pulls) — Stack nested ruby readings *(Active)*
+- **Issue**: Inner and outer ruby readings on the same side could overlap.
+- **Why it existed**: Outer ruby columns only considered their own annotation levels when placing a reading.
+- **Fix**: Carry the inner readings' block-axis bounds through the ruby base and place each outer reading beyond the ones on its side, in horizontal and vertical text.
+
 ### [PR #239](https://github.com/geartentomushi/ladybird/pull/239) — Lay out ruby annotations in vertical text *(Active)*
 - **Issue**: Ruby annotations appeared inline after their bases in vertical text.
 - **Why it existed**: Only horizontal ruby used paired base and annotation columns.

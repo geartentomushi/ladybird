@@ -1,0 +1,12 @@
+horizontal-tb over: true
+Opposite sides stay separate: true
+horizontal-tb under: true
+Opposite sides stay separate: true
+vertical-rl over: true
+Opposite sides stay separate: true
+vertical-rl under: true
+Opposite sides stay separate: true
+vertical-lr over: true
+Opposite sides stay separate: true
+vertical-lr under: true
+Opposite sides stay separate: true

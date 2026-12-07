@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<script src="include.js"></script>
+<style>
+@font-face {
+    font-family: Ahem;
+    src: url("../../Ref/data/fonts/Ahem.ttf");
+}
+.sample { font: 32px/5 Ahem; }
+rt { line-height: 1; }
+</style>
+<script>
+promiseTest(async () => {
+    const faces = await document.fonts.load("32px Ahem", "XYZ");
+    if (!faces.length) {
+        println("Ahem did not load");
+        return;
+    }
+    for (const mode of ["horizontal-tb", "vertical-rl", "vertical-lr"]) {
+        for (const position of ["over", "under"]) {
+            const sample = document.createElement("div");
+            sample.className = "sample";
+            sample.style.writingMode = mode;
+            sample.style.rubyPosition = position;
+            sample.innerHTML = "<ruby><ruby><span>X</span><rt>Y</rt></ruby><rt>Z</rt></ruby>";
+            document.body.appendChild(sample);
+            const [base, inner, outer] = sample.querySelectorAll("span, rt");
+            const outward = (position, inside, outside) => {
+                const a = inside.getBoundingClientRect();
+                const b = outside.getBoundingClientRect();
+                if (mode === "horizontal-tb")
+                    return position === "over" ? b.bottom <= a.top : b.top >= a.bottom;
+                return position === "over" ? b.left >= a.right : b.right <= a.left;
+            };
+            println(`${mode} ${position}: ${outward(position, inner, outer)}`);
+            outer.closest("ruby").style.rubyPosition = position === "over" ? "under" : "over";
+            inner.closest("ruby").style.rubyPosition = position;
+            const opposite = position === "over" ? "under" : "over";
+            println(`Opposite sides stay separate: ${outward(position, base, inner) && outward(opposite, base, outer)}`);
+            sample.remove();
+        }
+    }
+});
+</script>
