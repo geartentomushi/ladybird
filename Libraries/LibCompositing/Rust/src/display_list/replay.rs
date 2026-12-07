@@ -430,6 +430,7 @@ fn rasterize_tile_if_pattern<'t, Painter: ReplayPainter + ?Sized>(
         cacheable: false,
     };
     if painter.begin_tile_raster(&tile) {
+        let budget = NestedPatternBudget::new();
         let tile_frame = context.frame.without_scroll_offsets();
         replay_records(
             records,
@@ -437,7 +438,7 @@ fn rasterize_tile_if_pattern<'t, Painter: ReplayPainter + ?Sized>(
                 tree: context.tree,
                 display_list: context.display_list,
                 pattern_depth: context.pattern_depth + 1,
-                pattern_budget: context.pattern_budget,
+                pattern_budget: Some(context.pattern_budget.unwrap_or(&budget)),
                 frame: &tile_frame,
                 to_root_matrix_of_inline_clip_space: &|_| None,
             },
@@ -861,7 +862,6 @@ struct ReplayDriver<'a, Painter: ReplayPainter + ?Sized> {
     tree: &'a VisualContextTree,
     display_list: &'a DisplayListStorage,
     frame: &'a ReplayFrame<'a>,
-    pattern_budget: NestedPatternBudget,
     effect_clips: &'a EffectClipPlan,
     root_group_color: Color,
     selection: ReplaySelection<'a>,
@@ -1385,7 +1385,7 @@ impl<Painter: ReplayPainter + ?Sized> ReplayDriver<'_, Painter> {
                                     tree,
                                     display_list: Some(self.display_list),
                                     pattern_depth: 0,
-                                    pattern_budget: Some(&self.pattern_budget),
+                                    pattern_budget: None,
                                     frame: self.frame,
                                     to_root_matrix_of_inline_clip_space: &|_| None,
                                 };
@@ -1567,7 +1567,7 @@ impl<Painter: ReplayPainter + ?Sized> ReplayDriver<'_, Painter> {
             tree: self.tree,
             display_list: Some(display_list),
             pattern_depth: 0,
-            pattern_budget: Some(&self.pattern_budget),
+            pattern_budget: None,
             frame: self.frame,
             to_root_matrix_of_inline_clip_space: &to_root_matrix_of_inline_clip_space,
         };
@@ -1743,7 +1743,6 @@ impl<'a, Painter: ReplayPainter + ?Sized> ReplayDriver<'a, Painter> {
             tree,
             display_list,
             frame,
-            pattern_budget: NestedPatternBudget::new(),
             effect_clips,
             root_group_color,
             selection,
@@ -2192,9 +2191,12 @@ mod tests {
         fn end_vector_image(&mut self) {}
         fn draw_surface(&mut self, _draw: &SurfaceDraw) {}
 
-        fn execute_run<'t>(&mut self, run_index: usize, records: &'t [u8], _context: &RecordsContext<'_, 't>) {
+        fn execute_run<'t>(&mut self, run_index: usize, records: &'t [u8], context: &RecordsContext<'_, 't>) {
             self.events.push(PainterEvent::Run(run_index));
             self.run_record_sizes.push(records.len());
+            if self.rasterize_tiles {
+                replay_records(records, context, self);
+            }
         }
     }
 
@@ -2670,40 +2672,39 @@ mod tests {
         assert!(!budget.charge(0, IntSize { width: 1, height: 1 }));
     }
 
-    #[test]
-    fn a_small_acyclic_pattern_can_nest_more_than_32_levels() {
+    fn replay_pattern_chain(depth: u64, nested_tile_size: i32, draw_count: usize) -> Vec<IntRect> {
         use crate::display_list::builder::DisplayListBuilder;
         use crate::display_list::commands::{DeclarePatternTile, DisplayListDataSpan, DisplayListPaintStyle};
         use libgfx_rust::ShouldAntiAlias;
 
         let rect = IntRect::new(0, 0, 10, 10);
-        let pattern_style = |id| DisplayListPaintStyle {
-            paint_style_type: DisplayListPaintStyleType::Pattern,
-            pattern_tile_id: id,
-            pattern_tile_rect: rect.to_float(),
-            ..Default::default()
+        let pattern_path = |id| FillPath {
+            path_bounding_rect: rect.to_float(),
+            path_data: DisplayListDataSpan::default(),
+            opacity: 1.0,
+            paint_kind: PathPaintKind::PaintStyle,
+            color: Color::default(),
+            paint_style: DisplayListPaintStyle {
+                paint_style_type: DisplayListPaintStyleType::Pattern,
+                pattern_tile_id: id,
+                pattern_tile_rect: if id == 1 {
+                    rect.to_float()
+                } else {
+                    IntRect::new(0, 0, nested_tile_size, nested_tile_size).to_float()
+                },
+                ..Default::default()
+            },
+            winding_rule: WindingRule::Nonzero,
+            should_anti_alias: ShouldAntiAlias::Yes,
+            compositing_and_blending_operator: CompositingAndBlendingOperator::Normal,
         };
         let mut list_builder = DisplayListBuilder::default();
-        for id in 1..=33 {
+        for id in 1..=depth {
             let mut tile_builder = DisplayListBuilder::default();
-            if id == 33 {
+            if id == depth {
                 tile_builder.append(&fill(rect, Color::default()), &[], ContextRef::default());
             } else {
-                tile_builder.append(
-                    &FillPath {
-                        path_bounding_rect: rect.to_float(),
-                        path_data: DisplayListDataSpan::default(),
-                        opacity: 1.0,
-                        paint_kind: PathPaintKind::PaintStyle,
-                        color: Color::default(),
-                        paint_style: pattern_style(id + 1),
-                        winding_rule: WindingRule::Nonzero,
-                        should_anti_alias: ShouldAntiAlias::Yes,
-                        compositing_and_blending_operator: CompositingAndBlendingOperator::Normal,
-                    },
-                    &[],
-                    ContextRef::default(),
-                );
+                tile_builder.append(&pattern_path(id + 1), &[], ContextRef::default());
             }
             list_builder.append(
                 &DeclarePatternTile {
@@ -2717,27 +2718,31 @@ mod tests {
                 ContextRef::default(),
             );
         }
+        for _ in 0..draw_count {
+            list_builder.append(&pattern_path(1), &[], ContextRef::default());
+        }
         let list = DisplayListStorage::of_builder(&list_builder);
         let mut painter = RecordingPainter::new();
         painter.rasterize_tiles = true;
-        let tree = identity_tree();
-        let frame = ReplayFrame::unscrolled(0);
-        let budget = NestedPatternBudget::new();
-        let context = RecordsContext {
-            tree: &tree,
-            display_list: Some(&list),
-            pattern_depth: 0,
-            pattern_budget: Some(&budget),
-            frame: &frame,
-            to_root_matrix_of_inline_clip_space: &|_| None,
-        };
-        assert!(rasterize_tile_if_pattern(
-            PathPaintKind::PaintStyle,
-            &pattern_style(1),
-            &context,
+        replay_display_list(
+            &identity_tree(),
+            &list,
+            Color::TRANSPARENT,
+            &ReplayFrame::unscrolled(0),
+            ReplaySelection::default(),
             &mut painter,
-        ));
-        assert_eq!(painter.filled_rects, vec![rect]);
+        );
+        painter.filled_rects
+    }
+
+    #[test]
+    fn a_small_acyclic_pattern_can_nest_more_than_32_levels() {
+        assert_eq!(replay_pattern_chain(33, 10, 1), vec![IntRect::new(0, 0, 10, 10)]);
+    }
+
+    #[test]
+    fn nested_pattern_rasterization_has_a_fresh_budget_for_each_draw() {
+        assert_eq!(replay_pattern_chain(2, 3000, 2), vec![IntRect::new(0, 0, 10, 10); 2]);
     }
 
     #[test]
