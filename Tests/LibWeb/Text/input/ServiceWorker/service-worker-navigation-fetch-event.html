@@ -200,11 +200,13 @@
         freshIframe.remove();
 
         const popup = window.open("about:blank");
+        const popupDocument = popup.document;
         const delayedNavigation = navigate(new URL("delayed.html", scope).href);
         while (!(await askWorker("delayed navigation started")))
             await new Promise(resolve => setTimeout(resolve, 0));
         popup.close();
-        while (!popup.closed)
+        // Window.closed also reports a close that is only queued.
+        while (popupDocument.defaultView !== null)
             await new Promise(resolve => setTimeout(resolve, 0));
         registration.active.postMessage("release delayed navigation");
         println(await delayedNavigation);
