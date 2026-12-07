@@ -140,6 +140,7 @@ struct NavigationEnvironmentDescriptor {
 // The window of the initial about:blank document with this ID, which the new document reuses.
 struct ReusedWindow {
     CrossProcessId document_id;
+    EnvironmentId previous_environment_id;
 };
 
 // The values that set up a new window's environment settings object.

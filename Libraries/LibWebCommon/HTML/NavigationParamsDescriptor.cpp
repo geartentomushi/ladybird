@@ -198,13 +198,17 @@ ErrorOr<void> encode(Encoder& encoder, Web::HTML::DocumentInitialization const& 
 template<>
 ErrorOr<void> encode(Encoder& encoder, Web::HTML::ReusedWindow const& window)
 {
-    return encoder.encode(window.document_id);
+    TRY(encoder.encode(window.document_id));
+    return encoder.encode(window.previous_environment_id);
 }
 
 template<>
 ErrorOr<Web::HTML::ReusedWindow> decode(Decoder& decoder)
 {
-    return Web::HTML::ReusedWindow { .document_id = TRY(decoder.decode<Web::HTML::CrossProcessId>()) };
+    return Web::HTML::ReusedWindow {
+        .document_id = TRY(decoder.decode<Web::HTML::CrossProcessId>()),
+        .previous_environment_id = TRY(decoder.decode<Web::HTML::EnvironmentId>()),
+    };
 }
 
 template<>

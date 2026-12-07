@@ -493,7 +493,7 @@ CanonicalNavigable::InitializedDocument CanonicalNavigable::create_and_initializ
     if (reuse_initial_window == ReuseInitialWindow::Yes && active_document->is_initial_about_blank()
         && active_document->origin().is_same_origin_domain(navigation_params.origin)) {
         window = browsing_context->active_window();
-        window_initialization = Web::HTML::ReusedWindow { .document_id = active_document->id() };
+        window_initialization = Web::HTML::ReusedWindow { .document_id = active_document->id(), .previous_environment_id = active_document->environment_id() };
     }
     // 7. Otherwise:
     else {
@@ -594,6 +594,10 @@ CanonicalNavigable::InitializedDocument CanonicalNavigable::create_and_initializ
     if (browsing_context.ptr() != &active_browsing_context())
         initialization.new_browsing_context_group_id = browsing_context->group()->id();
 
+    bool adopts_reserved_environment = initialization.window.has<Web::HTML::ReusedWindow>() && navigation_params.response->is_service_worker_response() && navigation_params.reserved_environment.has_value();
+    if (adopts_reserved_environment)
+        initialization.environment_id = navigation_params.reserved_environment->id;
+
     // 9. Let document be a new Document, with
     //    origin: navigationParams's origin
     //    browsing context: browsingContext
@@ -604,6 +608,8 @@ CanonicalNavigable::InitializedDocument CanonicalNavigable::create_and_initializ
     //    URL: creationURL
     // NB: The Hub holds the policy container's embedder policy. The document's agent initializes the remaining fields.
     auto document = CanonicalDocument::create(initialization.document_id, initialization.creation_url, initialization.origin, browsing_context, window.release_nonnull(), initialization.sandboxing_flags, CanonicalDocument::IsInitialAboutBlank::No);
+    if (adopts_reserved_environment)
+        document->set_pending_environment_id(initialization.environment_id);
     document->set_opener_policy(initialization.opener_policy);
     document->set_embedder_policy(navigation_params.policy_container->embedder_policy);
     document->set_permissions_policy(initialization.permissions_policy);

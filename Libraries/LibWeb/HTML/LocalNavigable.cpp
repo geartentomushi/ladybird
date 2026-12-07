@@ -1826,7 +1826,7 @@ bool LocalNavigable::can_reuse_window_for_population(NavigationPopulation const&
     if (!reused_window)
         return true;
     auto document = active_document();
-    return document && document->id() == reused_window->document_id && document->relevant_settings_object().id == initialization.environment_id;
+    return document && document->id() == reused_window->document_id && document->relevant_settings_object().id == reused_window->previous_environment_id;
 }
 
 // NB: The callers check that the navigable has an active window that the population can reuse.
@@ -2556,7 +2556,7 @@ GC::Ptr<PendingDocument> LocalNavigable::evaluate_javascript_url(URL::URL const&
     auto reuse_window = displayed_document->is_initial_about_blank() && displayed_document->origin().is_same_origin_domain(new_document_origin);
     Optional<Variant<ReusedWindow, NewWindow>> window_initialization;
     if (reuse_window) {
-        window_initialization = ReusedWindow { .document_id = displayed_document->id() };
+        window_initialization = ReusedWindow { .document_id = displayed_document->id(), .previous_environment_id = window_settings.id };
     } else {
         auto top_level_creation_url = displayed_document->url();
         auto top_level_origin = new_document_origin;
