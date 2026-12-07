@@ -121,7 +121,7 @@ impl ServiceWorkerRegistration {
     pub(crate) fn unregister(&self, _: &mut CallContext, promise: WebIdlPromise) -> WebIdlResult<()> {
         // SAFETY: Both the registration and the promise are live.
         unsafe {
-            web_service_worker_registration_schedule_unregister(self.registration.0.as_ptr(), promise.as_ptr().cast())
+            web_service_worker_registration_schedule_unregister(self.registration.0.as_ptr(), promise.as_ptr().cast());
         };
         Ok(())
     }

@@ -697,7 +697,7 @@ pub unsafe extern "C" fn web_rust_service_worker_container_refresh_ready(contain
     let promises = MarkedVec::new(vm);
     for (_, promise) in container.ready_promises.borrow().iter() {
         if let Some(promise) = promise.get() {
-            promises.push(promise)
+            promises.push(promise);
         }
     }
     for promise in promises.values().iter() {

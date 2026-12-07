@@ -108,7 +108,11 @@ impl ServiceWorker {
             let record = TransferRecord::into_cpp(record, cx.vm());
             // SAFETY: The worker and its settings are live. C++ takes ownership of the transfer record.
             unsafe {
-                web_service_worker_post_message(self.service_worker.as_ptr(), self.settings.as_ptr(), record.into_raw())
+                web_service_worker_post_message(
+                    self.service_worker.as_ptr(),
+                    self.settings.as_ptr(),
+                    record.into_raw(),
+                );
             };
         } else {
             TransferRecord::discard(record);

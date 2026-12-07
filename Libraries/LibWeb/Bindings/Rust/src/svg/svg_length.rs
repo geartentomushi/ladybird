@@ -339,7 +339,7 @@ impl SVGLength {
                     let mut value = *default_value;
                     // SAFETY: The reflected length keeps its element live.
                     if unsafe {
-                        web_svg_length_text_path_start_offset(element.as_ptr(), self.read_only.get(), &mut value)
+                        web_svg_length_text_path_start_offset(element.as_ptr(), self.read_only.get(), &raw mut value)
                     } {
                         return InternalValue::Scalar(value);
                     }
