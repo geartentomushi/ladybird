@@ -536,6 +536,7 @@ impl<'builder, 'context> LineBuilder<'builder, 'context> {
             self.forced_break_count += 1;
         }
 
+        let used_first_line_font = self.first_line_font.is_some();
         let mut break_count = 0usize;
         loop {
             self.push_line_box();
@@ -545,6 +546,9 @@ impl<'builder, 'context> LineBuilder<'builder, 'context> {
                 forced,
                 if size_at.is_none() { next_size } else { None },
             );
+            if used_first_line_font && self.first_line_font.is_none() {
+                break;
+            }
             break_count += 1;
             let line_height = self.containing_style().line_height();
             let current_line_block_size = self

@@ -1,2 +1,3 @@
 First run at the pseudo font size: true
 Ordinary continuation: 80x20px, below first: true
+Float continuation: 80px at (120, 40), below first: true
