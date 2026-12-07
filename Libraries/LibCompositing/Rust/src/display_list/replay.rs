@@ -37,7 +37,7 @@ use libgfx_rust::{
     AffineTransform, Color, CompositingAndBlendingOperator, CornerRadii, FloatMatrix4x4, FloatPoint, FloatRect,
     FloatVector3, IntRect, IntSize, MaskKind, WindingRule, enclosing_int_rect, multiply_affine,
 };
-use std::cell::{OnceCell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::hash::Hasher;
 
 /// The raster primitives a replay draws through. Everything a painter is handed is resolved for the frame: it never
@@ -192,6 +192,7 @@ pub struct RecordsContext<'c, 't> {
     pub tree: &'t VisualContextTree,
     display_list: Option<&'t DisplayListStorage>,
     pattern_depth: u8,
+    pattern_budget: Option<&'c NestedPatternBudget>,
     pub frame: &'c ReplayFrame<'c>,
     pub to_root_matrix_of_inline_clip_space: &'c dyn Fn(SpatialNodeIndex) -> Option<FloatMatrix4x4>,
 }
@@ -202,9 +203,31 @@ impl<'c, 't> RecordsContext<'c, 't> {
             tree,
             display_list: None,
             pattern_depth: 0,
+            pattern_budget: None,
             frame,
             to_root_matrix_of_inline_clip_space: &|_| None,
         }
+    }
+}
+
+// Flat pattern draws already cost one raster per draw on an inline tape. The shared
+// declarations can additionally expand a small nest into many rasters.
+struct NestedPatternBudget(Cell<usize>);
+
+impl NestedPatternBudget {
+    fn new() -> Self {
+        Self(Cell::new(64 * 1024 * 1024))
+    }
+
+    fn charge(&self, records_size: usize, tile_size: IntSize) -> bool {
+        let raster_size = (tile_size.width as usize)
+            .saturating_mul(tile_size.height as usize)
+            .saturating_mul(4);
+        let Some(remaining) = self.0.get().checked_sub(records_size.saturating_add(raster_size)) else {
+            return false;
+        };
+        self.0.set(remaining);
+        true
     }
 }
 
@@ -374,7 +397,7 @@ fn rasterize_tile_if_pattern<'t, Painter: ReplayPainter + ?Sized>(
     if paint_kind != PathPaintKind::PaintStyle || paint_style.paint_style_type != DisplayListPaintStyleType::Pattern {
         return true;
     }
-    if context.pattern_depth >= 32 {
+    if context.pattern_depth >= 128 {
         return false;
     }
     let Some(records) = context
@@ -392,6 +415,13 @@ fn rasterize_tile_if_pattern<'t, Painter: ReplayPainter + ?Sized>(
     if tile_size.is_empty() {
         return false;
     }
+    if context.pattern_depth != 0
+        && !context
+            .pattern_budget
+            .is_some_and(|budget| budget.charge(records.len(), tile_size))
+    {
+        return false;
+    }
     // NB: The paint style maps the pattern's raster by its tile size.
     let tile = TileRaster {
         key: 0,
@@ -407,6 +437,7 @@ fn rasterize_tile_if_pattern<'t, Painter: ReplayPainter + ?Sized>(
                 tree: context.tree,
                 display_list: context.display_list,
                 pattern_depth: context.pattern_depth + 1,
+                pattern_budget: context.pattern_budget,
                 frame: &tile_frame,
                 to_root_matrix_of_inline_clip_space: &|_| None,
             },
@@ -554,6 +585,7 @@ fn play_record_resolving_frame_state<'t, Painter: ReplayPainter + ?Sized>(
                 tree: context.tree,
                 display_list: context.display_list,
                 pattern_depth: context.pattern_depth,
+                pattern_budget: context.pattern_budget,
                 frame: context.frame,
                 to_root_matrix_of_inline_clip_space: &|_| None,
             };
@@ -591,6 +623,7 @@ fn play_record_resolving_frame_state<'t, Painter: ReplayPainter + ?Sized>(
                         tree: context.tree,
                         display_list: context.display_list,
                         pattern_depth: context.pattern_depth,
+                        pattern_budget: context.pattern_budget,
                         frame: &tile_frame,
                         to_root_matrix_of_inline_clip_space: &|_| None,
                     },
@@ -635,6 +668,7 @@ fn play_record_resolving_frame_state<'t, Painter: ReplayPainter + ?Sized>(
                     tree: context.tree,
                     display_list: context.display_list,
                     pattern_depth: context.pattern_depth,
+                    pattern_budget: context.pattern_budget,
                     frame: &vector_image_frame,
                     to_root_matrix_of_inline_clip_space: &|_| None,
                 },
@@ -827,6 +861,7 @@ struct ReplayDriver<'a, Painter: ReplayPainter + ?Sized> {
     tree: &'a VisualContextTree,
     display_list: &'a DisplayListStorage,
     frame: &'a ReplayFrame<'a>,
+    pattern_budget: NestedPatternBudget,
     effect_clips: &'a EffectClipPlan,
     root_group_color: Color,
     selection: ReplaySelection<'a>,
@@ -1350,6 +1385,7 @@ impl<Painter: ReplayPainter + ?Sized> ReplayDriver<'_, Painter> {
                                     tree,
                                     display_list: Some(self.display_list),
                                     pattern_depth: 0,
+                                    pattern_budget: Some(&self.pattern_budget),
                                     frame: self.frame,
                                     to_root_matrix_of_inline_clip_space: &|_| None,
                                 };
@@ -1531,6 +1567,7 @@ impl<Painter: ReplayPainter + ?Sized> ReplayDriver<'_, Painter> {
             tree: self.tree,
             display_list: Some(display_list),
             pattern_depth: 0,
+            pattern_budget: Some(&self.pattern_budget),
             frame: self.frame,
             to_root_matrix_of_inline_clip_space: &to_root_matrix_of_inline_clip_space,
         };
@@ -1706,6 +1743,7 @@ impl<'a, Painter: ReplayPainter + ?Sized> ReplayDriver<'a, Painter> {
             tree,
             display_list,
             frame,
+            pattern_budget: NestedPatternBudget::new(),
             effect_clips,
             root_group_color,
             selection,
@@ -2060,6 +2098,7 @@ mod tests {
         run_record_sizes: Vec<usize>,
         filled_rects: Vec<IntRect>,
         begun_isolated_groups: usize,
+        rasterize_tiles: bool,
     }
 
     impl RecordingPainter {
@@ -2075,6 +2114,7 @@ mod tests {
                 run_record_sizes: Vec::new(),
                 filled_rects: Vec::new(),
                 begun_isolated_groups: 0,
+                rasterize_tiles: false,
             }
         }
     }
@@ -2139,7 +2179,7 @@ mod tests {
         fn end_isolated_group_mask(&mut self) {}
         fn end_isolated_group(&mut self) {}
         fn begin_tile_raster(&mut self, _tile: &TileRaster) -> bool {
-            false
+            self.rasterize_tiles
         }
         fn end_tile_raster(&mut self) {}
         fn begin_vector_image(
@@ -2268,6 +2308,7 @@ mod tests {
                 tree: &tree,
                 display_list: None,
                 pattern_depth: 0,
+                pattern_budget: None,
                 frame: &frame,
                 to_root_matrix_of_inline_clip_space,
             },
@@ -2618,6 +2659,85 @@ mod tests {
         replay_test_records(builder.bytes(), &|_| None, &mut painter);
         assert_eq!(painter.begun_isolated_groups, 1);
         assert_eq!(painter.filled_rects, vec![visible]);
+    }
+
+    #[test]
+    fn shared_patterns_charge_one_budget_across_nested_references() {
+        let budget = NestedPatternBudget(Cell::new(36));
+        assert!(budget.charge(8, IntSize { width: 2, height: 2 }));
+        assert!(!budget.charge(8, IntSize { width: 2, height: 2 }));
+        assert!(budget.charge(8, IntSize { width: 1, height: 1 }));
+        assert!(!budget.charge(0, IntSize { width: 1, height: 1 }));
+    }
+
+    #[test]
+    fn a_small_acyclic_pattern_can_nest_more_than_32_levels() {
+        use crate::display_list::builder::DisplayListBuilder;
+        use crate::display_list::commands::{DeclarePatternTile, DisplayListDataSpan, DisplayListPaintStyle};
+        use libgfx_rust::ShouldAntiAlias;
+
+        let rect = IntRect::new(0, 0, 10, 10);
+        let pattern_style = |id| DisplayListPaintStyle {
+            paint_style_type: DisplayListPaintStyleType::Pattern,
+            pattern_tile_id: id,
+            pattern_tile_rect: rect.to_float(),
+            ..Default::default()
+        };
+        let mut list_builder = DisplayListBuilder::default();
+        for id in 1..=33 {
+            let mut tile_builder = DisplayListBuilder::default();
+            if id == 33 {
+                tile_builder.append(&fill(rect, Color::default()), &[], ContextRef::default());
+            } else {
+                tile_builder.append(
+                    &FillPath {
+                        path_bounding_rect: rect.to_float(),
+                        path_data: DisplayListDataSpan::default(),
+                        opacity: 1.0,
+                        paint_kind: PathPaintKind::PaintStyle,
+                        color: Color::default(),
+                        paint_style: pattern_style(id + 1),
+                        winding_rule: WindingRule::Nonzero,
+                        should_anti_alias: ShouldAntiAlias::Yes,
+                        compositing_and_blending_operator: CompositingAndBlendingOperator::Normal,
+                    },
+                    &[],
+                    ContextRef::default(),
+                );
+            }
+            list_builder.append(
+                &DeclarePatternTile {
+                    tile_id: id,
+                    records: DisplayListDataSpan {
+                        offset: std::mem::size_of::<DeclarePatternTile>() as u32,
+                        size: tile_builder.bytes().len() as u32,
+                    },
+                },
+                tile_builder.bytes(),
+                ContextRef::default(),
+            );
+        }
+        let list = DisplayListStorage::of_builder(&list_builder);
+        let mut painter = RecordingPainter::new();
+        painter.rasterize_tiles = true;
+        let tree = identity_tree();
+        let frame = ReplayFrame::unscrolled(0);
+        let budget = NestedPatternBudget::new();
+        let context = RecordsContext {
+            tree: &tree,
+            display_list: Some(&list),
+            pattern_depth: 0,
+            pattern_budget: Some(&budget),
+            frame: &frame,
+            to_root_matrix_of_inline_clip_space: &|_| None,
+        };
+        assert!(rasterize_tile_if_pattern(
+            PathPaintKind::PaintStyle,
+            &pattern_style(1),
+            &context,
+            &mut painter,
+        ));
+        assert_eq!(painter.filled_rects, vec![rect]);
     }
 
     #[test]
