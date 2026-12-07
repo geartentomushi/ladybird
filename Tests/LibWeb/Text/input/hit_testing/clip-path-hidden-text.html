@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<style>
+    body { margin: 0; }
+    #target { width: 400px; height: 100px; background: green; clip-path: url(#clip); }
+</style>
+<svg width="0" height="0" style="display: block">
+    <clipPath id="clip">
+        <rect x="10" y="10" width="30" height="30" />
+        <text x="10" y="60" font-size="48" visibility="hidden">H<tspan x="310" visibility="visible">B</tspan></text>
+    </clipPath>
+</svg>
+<div id="target"></div>
+<script>
+    test(() => {
+        println(`Rect: ${document.elementFromPoint(20, 20)?.id === "target"}`);
+        println(`Gap: ${document.elementFromPoint(150, 20)?.id === "target"}`);
+    });
+</script>

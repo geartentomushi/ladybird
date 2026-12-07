@@ -124,6 +124,11 @@ struct ClipPathBoundingBox {
 }
 
 impl ClipPathBoundingBox {
+    fn add_rect(&mut self, rect: CssPixelRect) {
+        self.add_point(rect.x, rect.y);
+        self.add_point(rect.right(), rect.bottom());
+    }
+
     fn add_point(&mut self, x: CssPixels, y: CssPixels) {
         if !self.has_points {
             self.min_x = x;
@@ -148,15 +153,15 @@ fn svg_clip_path_geometry_bounds(
     arena: &impl PaintRead,
     node: NodeSlotId,
     additional_transform: AffineTransform,
+    is_inside_text: bool,
 ) -> Option<CssPixelRect> {
-    if !contributes_to_clip_path(arena, node) {
-        return None;
-    }
     let kind = arena.node_kind_if_live(node)?;
-    if node_painting::is_svg_path(kind) {
-        let path = paintable_geometry::committed_svg_path(arena, node)?;
-        let [x, y, width, height] = path.copy_transformed(additional_transform.values).bounding_box();
-        return Some(css_pixel_rect_of(FloatRect::new(x, y, width, height)));
+    let style = arena.node_style_if_live(node)?;
+    let is_visible = style.visibility() == crate::css::css_enums::visibility::VISIBLE;
+    let is_text = matches!(kind, NodeKind::SVGTextBox | NodeKind::SVGTextPathBox);
+    // A hidden span within contributing text can have visible descendants.
+    if style.display().is_none() || !(is_visible || (is_inside_text && is_text)) {
+        return None;
     }
     let mut bounding_box = ClipPathBoundingBox {
         min_x: CssPixels::default(),
@@ -165,6 +170,17 @@ fn svg_clip_path_geometry_bounds(
         max_y: CssPixels::default(),
         has_points: false,
     };
+    if is_visible && node_painting::is_svg_path(kind) {
+        let path = paintable_geometry::committed_svg_path(arena, node)?;
+        if kind == NodeKind::SVGGeometryBox || !path.is_empty() {
+            let [x, y, width, height] = path.copy_transformed(additional_transform.values).bounding_box();
+            let bounds = css_pixel_rect_of(FloatRect::new(x, y, width, height));
+            if kind == NodeKind::SVGGeometryBox {
+                return Some(bounds);
+            }
+            bounding_box.add_rect(bounds);
+        }
+    }
     for child_node in arena.children(node) {
         let Some(child_kind) = arena.node_kind_if_live(child_node) else {
             continue;
@@ -176,11 +192,10 @@ fn svg_clip_path_geometry_bounds(
             continue;
         }
         let child_transform = multiply_affine(additional_transform, committed_local_transform(arena, child_node));
-        let Some(child_bounds) = svg_clip_path_geometry_bounds(arena, child_node, child_transform) else {
+        let Some(child_bounds) = svg_clip_path_geometry_bounds(arena, child_node, child_transform, is_text) else {
             continue;
         };
-        bounding_box.add_point(child_bounds.x, child_bounds.y);
-        bounding_box.add_point(child_bounds.right(), child_bounds.bottom());
+        bounding_box.add_rect(child_bounds);
     }
     if !bounding_box.has_points {
         return None;
@@ -209,7 +224,7 @@ pub(crate) fn clip_area(arena: &impl PaintRead, target: NodeSlotId) -> Option<Cs
             clip_path_transform,
         );
     }
-    Some(svg_clip_path_geometry_bounds(arena, clip_box, clip_path_transform).unwrap_or_default())
+    Some(svg_clip_path_geometry_bounds(arena, clip_box, clip_path_transform, false).unwrap_or_default())
 }
 
 fn css_box_clip_path_box(arena: &impl PaintRead, target: NodeSlotId) -> Option<(NodeSlotId, AffineTransform)> {
@@ -274,7 +289,7 @@ pub(crate) fn css_box_clip_path_mask_area(arena: &impl PaintRead, target: NodeSl
     if lone_shape_of_clip_path(arena, clip_box).is_some() {
         return None;
     }
-    Some(svg_clip_path_geometry_bounds(arena, clip_box, clip_path_transform).unwrap_or_default())
+    Some(svg_clip_path_geometry_bounds(arena, clip_box, clip_path_transform, false).unwrap_or_default())
 }
 
 pub(crate) fn mask_kind(arena: &impl PaintRead, target: NodeSlotId) -> MaskKind {

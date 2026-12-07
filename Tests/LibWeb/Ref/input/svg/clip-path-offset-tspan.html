@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<link rel="match" href="../../expected/svg/clip-path-offset-tspan-ref.html" />
+<style>
+    @font-face {
+        font-family: Ahem;
+        src: url("../../data/fonts/Ahem.ttf");
+    }
+</style>
+<svg width="400" height="180" font-size="48">
+    <defs>
+        <clipPath id="clip">
+            <text x="16" y="60">A<tspan x="310">B</tspan></text>
+            <text y="140"><tspan><tspan x="200">C</tspan></tspan></text>
+        </clipPath>
+    </defs>
+    <rect width="400" height="180" fill="green" clip-path="url(#clip)" />
+</svg>
+<svg width="400" height="160" font-size="48">
+    <defs>
+        <clipPath id="visibility">
+            <text x="16" y="60">A<tspan x="80" visibility="hidden">H<tspan x="310" visibility="visible">B</tspan></tspan></text>
+            <text x="16" y="120">C<tspan display="none"><tspan x="310" display="inline">D</tspan></tspan></text>
+        </clipPath>
+    </defs>
+    <rect width="400" height="160" fill="green" clip-path="url(#visibility)" />
+</svg>
+<svg width="400" height="100" font-size="36">
+    <clipPath id="transformed" transform="scale(2)">
+        <text x="10" y="40" transform="translate(55)">A<tspan x="100">B</tspan></text>
+    </clipPath>
+    <rect width="400" height="100" fill="green" clip-path="url(#transformed)" />
+</svg>
+<svg width="0" height="0" style="display: block" font-family="Ahem" font-size="40">
+    <clipPath id="css-mask">
+        <rect x="16" y="5" width="30" height="20" />
+        <rect x="125" y="30" width="10" height="20" />
+        <text x="16" y="75">A<tspan x="80" visibility="hidden">H<tspan x="310" visibility="visible">B</tspan></tspan></text>
+    </clipPath>
+</svg>
+<div style="width: 400px; height: 85px; background: green; clip-path: url(#css-mask)"></div>

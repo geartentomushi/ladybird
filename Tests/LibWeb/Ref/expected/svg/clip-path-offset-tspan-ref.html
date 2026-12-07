@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<style>
+    @font-face {
+        font-family: Ahem;
+        src: url("../../data/fonts/Ahem.ttf");
+    }
+</style>
+<svg width="400" height="180" font-size="48">
+    <defs>
+        <clipPath id="clip">
+            <text x="16" y="60">A</text>
+            <text x="310" y="60">B</text>
+            <text x="200" y="140">C</text>
+        </clipPath>
+    </defs>
+    <rect width="400" height="180" fill="green" clip-path="url(#clip)" />
+</svg>
+<svg width="400" height="160" font-size="48">
+    <defs>
+        <clipPath id="visibility">
+            <text x="16" y="60">A</text>
+            <text x="310" y="60">B</text>
+            <text x="16" y="120">C</text>
+        </clipPath>
+    </defs>
+    <rect width="400" height="160" fill="green" clip-path="url(#visibility)" />
+</svg>
+<svg width="400" height="100" font-size="36">
+    <clipPath id="transformed">
+        <text x="10" y="40" transform="matrix(2 0 0 2 110 0)">A</text>
+        <text x="100" y="40" transform="matrix(2 0 0 2 110 0)">B</text>
+    </clipPath>
+    <rect width="400" height="100" fill="green" clip-path="url(#transformed)" />
+</svg>
+<svg width="400" height="85" style="display: block" font-family="Ahem" font-size="40" fill="green">
+    <rect x="16" y="5" width="30" height="20" />
+    <rect x="125" y="30" width="10" height="20" />
+    <text x="16" y="75">A</text>
+    <text x="310" y="75">B</text>
+</svg>
