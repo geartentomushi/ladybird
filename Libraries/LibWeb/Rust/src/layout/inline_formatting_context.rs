@@ -3131,11 +3131,25 @@ impl<'context> InlineFormattingContext<'context> {
         )
     }
 
-    pub(crate) fn content_sizes_from_items(
-        &self,
-        items: &[inline_level_iterator::Item],
-        prepared: &prepared_inline_content::PreparedInlineContent,
-    ) -> sizing_context::ContentInlineSizes {
+    pub(super) fn intrinsic_inline_sizes(&mut self) -> sizing_context::ContentInlineSizes {
+        use inline_level_iterator::{AtomicInlineSizing, InlineLevelIterator};
+        let ordinary = InlineLevelIterator::for_intrinsic_inline_size(self);
+        let style = self.style(self.containing_block);
+        let optimizes_wrapping = style.text_wrap_mode() == text_wrap_mode::WRAP
+            && matches!(
+                style.text_wrap_style(),
+                text_wrap_style::BALANCE | text_wrap_style::PRETTY
+            );
+        let first_line_font = if optimizes_wrapping || self.facts(self.containing_block).lays_out_in_columns() {
+            None
+        } else {
+            self.first_line_font(&ordinary)
+        };
+        let iterator = first_line_font.map_or(ordinary, |font| {
+            InlineLevelIterator::for_first_line(self, font, AtomicInlineSizing::Contributions)
+        });
+        let items = iterator.items();
+        let prepared = iterator.prepared_content();
         let text_indentation = self.text_indentation();
         let mut max_content_lines =
             ContentSizingLines::new(LinesWithoutLineBoxes::indented_by(false, text_indentation));
@@ -4784,6 +4798,32 @@ impl<'context> InlineFormattingContext<'context> {
             .insert(item.node, insets.used_insets.unwrap_or_default());
     }
 
+    fn first_line_font(
+        &self,
+        iterator: &inline_level_iterator::InlineLevelIterator,
+    ) -> Option<crate::css::computed_value_views::ComputedValuesView<'context>> {
+        if self.parent.has_line_clamp()
+            || self.parent.floating_box_count() != 0
+            || !iterator.entered_inline_boxes().is_empty()
+        {
+            return None;
+        }
+        self.pass
+            .arena()
+            .first_line_style(self.containing_block)
+            .filter(|pseudo| {
+                pseudo.font() != self.style(self.containing_block).font()
+                    && iterator.items().iter().all(|item| {
+                        use inline_level_iterator::ItemType;
+                        match item.type_ {
+                            ItemType::Text => self.parent_node(item.node) == self.containing_block,
+                            ItemType::ForcedBreak => true,
+                            _ => false,
+                        }
+                    })
+            })
+    }
+
     pub(crate) fn generate_line_boxes(&mut self, mut iterator: inline_level_iterator::InlineLevelIterator) {
         self.fragmented_inlines_in_pre_order = iterator.fragmented_inlines_in_pre_order(self);
         self.line_root_has_continuation.set(false);
@@ -4818,26 +4858,16 @@ impl<'context> InlineFormattingContext<'context> {
                 .and_then(|state| state.interrupting_child.clone()),
         );
         let optimizes_line_breaks = self.can_optimize_line_breaks(&iterator, fragmentation.as_ref());
-        let first_line_font = (!optimizes_line_breaks
-            && fragmentation.is_none()
-            && !self.parent.has_line_clamp()
-            && self.parent.floating_box_count() == 0)
-            .then(|| self.pass.arena().first_line_style(self.containing_block))
-            .flatten()
-            .filter(|pseudo| {
-                pseudo.font() != self.style(self.containing_block).font()
-                    && iterator.entered_inline_boxes().is_empty()
-                    && iterator.items().iter().all(|item| {
-                        use inline_level_iterator::ItemType;
-                        match item.type_ {
-                            ItemType::Text => self.parent_node(item.node) == self.containing_block,
-                            ItemType::ForcedBreak => true,
-                            _ => false,
-                        }
-                    })
-            });
-        let first_line_items =
-            first_line_font.map(|font| inline_level_iterator::InlineLevelIterator::for_first_line(self, font));
+        let first_line_font = (!optimizes_line_breaks && fragmentation.is_none())
+            .then(|| self.first_line_font(&iterator))
+            .flatten();
+        let first_line_items = first_line_font.map(|font| {
+            inline_level_iterator::InlineLevelIterator::for_first_line(
+                self,
+                font,
+                inline_level_iterator::AtomicInlineSizing::Layout,
+            )
+        });
         // NB: A reused first line box keeps the outside marker it was laid out with, and a reused line keeps how
         //     text-box-trim trimmed it.
         let (reused_lines, reused_item_count) = if self.parent.has_line_clamp()

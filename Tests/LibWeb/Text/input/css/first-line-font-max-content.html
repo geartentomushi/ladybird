@@ -1,0 +1,24 @@
+<!doctype html>
+<link rel="stylesheet" href="../../../Ref/input/wpt-import/fonts/ahem.css">
+<style>
+    div { font: 20px/1 Ahem; width: max-content; }
+    .large::first-line { font-size: 40px; }
+    .small::first-line { font-size: 10px; }
+    #min { width: min-content; }
+</style>
+<div id="larger">AAAA BBBB<br>CCCC</div>
+<div id="smaller">AAAA BBBB<br>CCCCCC</div>
+<div id="min" class="large">AAAA BBBBBBBB</div>
+<script src="../include.js"></script>
+<script>
+    asyncTest(async done => {
+        await document.fonts.load("20px Ahem");
+        println(`Ordinary max-content width: ${larger.offsetWidth}px`);
+        larger.classList.add("large");
+        smaller.classList.add("small");
+        println(`Larger first line: ${larger.offsetWidth}x${larger.offsetHeight}px`);
+        println(`Smaller first-line font max-content width: ${smaller.offsetWidth}px`);
+        println(`Larger first-line font min-content width: ${min.offsetWidth}px`);
+        done();
+    });
+</script>

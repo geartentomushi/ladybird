@@ -130,8 +130,7 @@ pub(super) fn content_sizes_of_inline_content(
                 run.pass,
                 &parent,
             );
-            let iterator = inline_level_iterator::InlineLevelIterator::for_intrinsic_inline_size(&mut context);
-            context.content_sizes_from_items(iterator.items(), iterator.prepared_content())
+            context.intrinsic_inline_sizes()
         };
         if !facts.lays_out_in_columns() {
             return sizes;

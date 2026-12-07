@@ -1,0 +1,4 @@
+Ordinary max-content width: 180px
+Larger first line: 360x60px
+Smaller first-line font max-content width: 90px
+Larger first-line font min-content width: 320px

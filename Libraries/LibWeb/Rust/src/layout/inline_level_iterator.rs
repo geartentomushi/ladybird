@@ -2994,11 +2994,12 @@ impl InlineLevelIterator {
     pub(super) fn for_first_line<'context>(
         context: &mut inline_formatting_context::InlineFormattingContext<'context>,
         style: ComputedValuesView<'context>,
+        atomic_sizing: AtomicInlineSizing,
     ) -> Self {
         let inline_basis = context.input.containing_block_constraints.inline_basis();
         let prepared =
             InlineContentPreparer::prepare(context.pass, context.containing_block, inline_basis, Some(style));
-        std::sync::Arc::new(prepared).resolve_items_for_run(context, AtomicInlineSizing::Layout)
+        std::sync::Arc::new(prepared).resolve_items_for_run(context, atomic_sizing)
     }
 
     pub(crate) fn new(context: &mut inline_formatting_context::InlineFormattingContext<'_>) -> Self {
