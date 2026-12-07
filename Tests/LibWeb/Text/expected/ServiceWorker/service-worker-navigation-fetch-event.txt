@@ -22,4 +22,6 @@ worker declined POST
 network POST body: message=unhandled, requests: 1
 POST network fallback: controller activated
 worker found POST client: true
+out of scope: controller null
+worker found redirected client: true
 delayed navigation: controller activated, navigate manual iframe, clientId empty, resultingClientId set | access delayed.html

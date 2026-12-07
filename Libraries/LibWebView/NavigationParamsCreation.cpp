@@ -435,7 +435,7 @@ void NavigationParamsCreation::dispatch_service_worker_fetch(WebContentClient& e
                 return;
             }
             if (!result.has_value()) {
-                self->m_service_worker_declined_client_id = self->m_reserved_client_id;
+                self->m_service_worker_resulting_client_id = self->m_reserved_client_id;
                 complete(nullptr);
                 return;
             }
@@ -458,6 +458,7 @@ void NavigationParamsCreation::dispatch_service_worker_fetch(WebContentClient& e
             }
             self->m_verified_service_worker_origin = origin;
             self->m_verified_service_worker_host = weak_client;
+            self->m_service_worker_resulting_client_id = self->m_reserved_client_id;
             auto response = Response::create();
             response->set_url_list(move(result->url_list));
             response->set_status(result->status);
@@ -910,7 +911,7 @@ void NavigationParamsCreation::finish()
             .top_level_origin = reserved_client.environment.top_level_origin,
             .is_secure_context = reserved_client.is_secure_context == Web::Fetch::Infrastructure::ReservedClientContext::IsSecureContext::Yes,
         },
-        .service_worker_declined_reserved_client = m_service_worker_declined_client_id == m_reserved_client_id,
+        .service_worker_used_reserved_client = m_service_worker_resulting_client_id == m_reserved_client_id,
         .origin = *m_response_origin,
         .policy_container = move(result_policy_container),
         .final_sandboxing_flag_set = m_final_sandbox_flags,

@@ -119,7 +119,7 @@ private:
     RefPtr<Web::Fetch::Infrastructure::Response const> m_response;
     Web::Fetch::Engine::LocalBodyPresentation m_response_body { Web::Fetch::Engine::NullBody {} };
     Optional<Web::HTML::EnvironmentId> m_reserved_client_id;
-    Optional<Web::HTML::EnvironmentId> m_service_worker_declined_client_id;
+    Optional<Web::HTML::EnvironmentId> m_service_worker_resulting_client_id;
     Optional<Web::HTML::OpenerPolicyEnforcementResult> m_coop_enforcement_result;
     RefPtr<Web::HTML::PolicyContainer const> m_response_policy_container;
     Web::HTML::SandboxingFlagSet m_final_sandbox_flags {};

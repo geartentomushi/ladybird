@@ -596,7 +596,7 @@ CanonicalNavigable::InitializedDocument CanonicalNavigable::create_and_initializ
 
     bool adopts_reserved_environment = initialization.window.has<Web::HTML::ReusedWindow>()
         && navigation_params.reserved_environment.has_value()
-        && (navigation_params.response->is_service_worker_response() || navigation_params.service_worker_declined_reserved_client);
+        && navigation_params.service_worker_used_reserved_client;
     if (adopts_reserved_environment)
         initialization.environment_id = navigation_params.reserved_environment->id;
 

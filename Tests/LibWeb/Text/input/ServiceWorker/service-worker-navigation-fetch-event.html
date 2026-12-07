@@ -23,6 +23,7 @@
             let forwardedNavigations = 0;
             let declinedMethod;
             let declinedClientId;
+            let redirectedClientId;
             let releaseDelayedNavigation;
             let delayedNavigationStarted = false;
             self.addEventListener("message", event => {
@@ -33,6 +34,10 @@
                 else if (event.data === "declined client")
                     event.waitUntil(self.clients.get(declinedClientId).then(client => {
                         event.source.postMessage("worker found POST client: " + (client?.url.endsWith("/network-post.html") ?? false));
+                    }));
+                else if (event.data === "redirected client")
+                    event.waitUntil(self.clients.get(redirectedClientId).then(client => {
+                        event.source.postMessage("worker found redirected client: " + (client?.url.endsWith("/out-of-scope.html") ?? false));
                     }));
                 else if (event.data === "delayed navigation started")
                     event.source.postMessage(delayedNavigationStarted);
@@ -77,8 +82,10 @@
                 }
                 if (url.pathname.endsWith("/other-file.html"))
                     event.respondWith(fetch("fetched.html"));
-                if (url.pathname.endsWith("/redirect-out.html"))
+                if (url.pathname.endsWith("/redirect-out.html")) {
+                    redirectedClientId = event.resultingClientId;
                     event.respondWith(Response.redirect(new URL("../out-of-scope.html", url).href, 302));
+                }
                 if (url.pathname.endsWith("/network-redirect-out.html") || url.pathname.endsWith("/no-location.html"))
                     event.respondWith(fetch(new Request(event.request.url, { redirect: "manual" })));
                 if (url.pathname.endsWith("/request-redirect-out.html"))
@@ -198,6 +205,15 @@
         }));
         println(await askWorker("declined client"));
         freshIframe.remove();
+
+        const redirectIframe = document.createElement("iframe");
+        println(await new Promise(resolve => {
+            window.addEventListener("message", event => resolve(event.data), { once: true });
+            redirectIframe.src = new URL("redirect-out.html", scope).href;
+            document.body.appendChild(redirectIframe);
+        }));
+        println(await askWorker("redirected client"));
+        redirectIframe.remove();
 
         const popup = window.open("about:blank");
         const popupDocument = popup.document;
