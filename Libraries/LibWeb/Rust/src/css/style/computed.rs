@@ -424,6 +424,14 @@ impl<'a> StyleRecordView<'a> {
         ViewLonghands::of_record(self.record)
     }
 
+    pub(super) fn inherits_text_color(&self) -> bool {
+        let color = crate::css::property_metadata::property_id::COLOR;
+        self.longhands().is_inherited(color)
+            && !self
+                .animated_overlay
+                .is_some_and(|overlay| overlay.get(color).is_some())
+    }
+
     /// The base record, held, for reading its longhands beyond the view.
     pub(super) fn retained_record(&self) -> std::sync::Arc<super::pipeline::Record> {
         self.record.clone()

@@ -1340,6 +1340,10 @@ fn record_move_damage(
         && old_record.animated_overlay.is_none()
         && new_record.animated_overlay.is_none();
     let mut result = StyleInvalidation::default();
+    if old_record.inherits_text_color() != new_record.inherits_text_color() {
+        result.any_computed_value_changed = true;
+        result.ensure_level(INVALIDATION_REPAINT);
+    }
     if !font_lists_equal
         || ((old_values.continue_() != crate::css::css_enums::continue_value::AUTO
             || new_values.continue_() != crate::css::css_enums::continue_value::AUTO)

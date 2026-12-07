@@ -473,23 +473,13 @@ impl RetainedState {
             .filter_map(|node| {
                 let record = self.published_pseudo_record(node, pseudo_kind::FIRST_LINE)?;
                 let view = self.style_record_view(record.raw())?;
-                let color = crate::css::property_metadata::property_id::COLOR;
-                (!computed::ViewLonghands::of_record(view.record).is_inherited(color)
-                    || view
-                        .animated_overlay
-                        .is_some_and(|overlay| overlay.get(color).is_some()))
-                .then(|| (node, view.computed_values().current_color()))
+                (!view.inherits_text_color()).then(|| (node, view.computed_values().current_color()))
             })
     }
 
     pub(crate) fn style_inherits_color(&self, record: u64) -> bool {
-        self.style_record_view(record).is_some_and(|view| {
-            let color = crate::css::property_metadata::property_id::COLOR;
-            computed::ViewLonghands::of_record(view.record).is_inherited(color)
-                && !view
-                    .animated_overlay
-                    .is_some_and(|overlay| overlay.get(color).is_some())
-        })
+        self.style_record_view(record)
+            .is_some_and(|view| view.inherits_text_color())
     }
 
     /// Whether publishing sampled custom properties requires another style computation.
