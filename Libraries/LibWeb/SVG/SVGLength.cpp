@@ -333,10 +333,8 @@ SVGLength::InternalValue SVGLength::internal_value() const
             VERIFY(m_element);
 
             if (source.type == ReflectedAttributeType::AnimatedValue && source.name == AttributeNames::startOffset) {
-                if (auto const* text_path = as_if<SVGTextPathElement>(m_element.ptr()); text_path && text_path->animated_start_offset().has_value()) {
-                    auto offset = *text_path->animated_start_offset();
-                    return offset.is_percentage() ? SVGLengthValue::percentage(offset.value() * 100.) : SVGLengthValue::number(offset.value());
-                }
+                if (auto const* text_path = as_if<SVGTextPathElement>(m_element.ptr()); text_path && text_path->animated_start_offset().has_value())
+                    return *text_path->animated_start_offset();
             }
             // FIXME: Respect source.type for other SMIL animated lengths.
             // FIXME: Respect attribute namespaces

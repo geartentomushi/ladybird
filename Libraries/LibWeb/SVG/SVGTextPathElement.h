@@ -6,7 +6,6 @@
 
 #pragma once
 
-#include <LibWeb/SVG/AttributeParsing.h>
 #include <LibWeb/SVG/SVGTextContentElement.h>
 #include <LibWeb/SVG/SVGURIReference.h>
 
@@ -22,9 +21,9 @@ public:
     // The `href`/`xlink:href` this element names a shape with, and the parsed `startOffset`, as the element publishes
     // them to layout.
     Optional<Utf16String> href_attribute_value() const;
-    Optional<NumberPercentage> const& base_start_offset() const { return m_start_offset; }
-    Optional<NumberPercentage> const& animated_start_offset() const { return m_animated_start_offset; }
-    Optional<NumberPercentage> const& parsed_start_offset() const { return m_animated_start_offset.has_value() ? m_animated_start_offset : m_start_offset; }
+    Optional<SVGLengthValue> const& base_start_offset() const { return m_start_offset; }
+    Optional<SVGLengthValue> const& animated_start_offset() const { return m_animated_start_offset; }
+    Optional<SVGLengthValue> const& parsed_start_offset() const { return m_animated_start_offset.has_value() ? m_animated_start_offset : m_start_offset; }
     Utf16String effective_path_data() const;
     void refresh_animated_attributes();
 
@@ -48,8 +47,8 @@ protected:
     virtual void attribute_changed(Utf16FlyString const& name, Optional<Utf16String> const& old_value, Optional<Utf16String> const& value, Optional<Utf16FlyString> const& namespace_) override;
 
 private:
-    Optional<NumberPercentage> m_start_offset;
-    Optional<NumberPercentage> m_animated_start_offset;
+    Optional<SVGLengthValue> m_start_offset;
+    Optional<SVGLengthValue> m_animated_start_offset;
     Optional<Utf16String> m_animated_path;
 };
 

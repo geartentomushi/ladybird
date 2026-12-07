@@ -1,4 +1,5 @@
 Before path animation: 100
+Length offset position and animated value: 80, 60
 Halfway through path animation: 150
 Between startOffset keyframes: 100
 startOffset base and animated values: 0, 80

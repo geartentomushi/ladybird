@@ -460,7 +460,7 @@ Optional<SVGTextPathAttributeValue> SVGAnimationElement::sample_text_path_attrib
             return *from.value;
         if (animation.name == AttributeNames::path)
             return parse_path_data(target.get_attribute_value(AttributeNames::path));
-        return target.base_start_offset().value_or(NumberPercentage::create_number(0));
+        return target.base_start_offset().value_or(SVGLengthValue::number(0));
     }();
     if (index + 1 == frames.size() || progress.value == from.offset)
         return from_value;
@@ -480,12 +480,24 @@ Optional<SVGTextPathAttributeValue> SVGAnimationElement::sample_text_path_attrib
         if (auto path = from_value.get<Path>().interpolate(to_value.get<Path>(), static_cast<float>(fraction)); path.has_value())
             return SVGTextPathAttributeValue { path.release_value() };
     } else {
-        auto from_offset = from_value.get<NumberPercentage>();
-        auto to_offset = to_value.get<NumberPercentage>();
-        if (from_offset.is_percentage() == to_offset.is_percentage()) {
-            auto offset = from_offset.value() + (static_cast<double>(to_offset.value()) - from_offset.value()) * fraction;
-            return SVGTextPathAttributeValue { NumberPercentage { static_cast<float>(from_offset.is_percentage() ? offset * 100 : offset), from_offset.is_percentage() } };
-        }
+        auto from_offset = from_value.get<SVGLengthValue>();
+        auto to_offset = to_value.get<SVGLengthValue>();
+        auto interpolate = [fraction](double start, double end) { return start + (end - start) * fraction; };
+        if (from_offset.kind() == SVGLengthValue::Kind::Length && to_offset.kind() == SVGLengthValue::Kind::Length && from_offset.unit() == to_offset.unit())
+            return SVGTextPathAttributeValue { SVGLengthValue::length(interpolate(from_offset.value(), to_offset.value()), from_offset.unit()) };
+        if (from_offset.kind() == SVGLengthValue::Kind::Percentage && to_offset.kind() == SVGLengthValue::Kind::Percentage)
+            return SVGTextPathAttributeValue { SVGLengthValue::percentage(interpolate(from_offset.value(), to_offset.value())) };
+        auto absolute_value = [](SVGLengthValue offset) -> Optional<double> {
+            if (offset.kind() == SVGLengthValue::Kind::Number)
+                return offset.value();
+            if (offset.kind() == SVGLengthValue::Kind::Length && offset.to_length().is_absolute())
+                return offset.to_length().absolute_length_to_px_without_rounding();
+            return {};
+        };
+        auto from_absolute = absolute_value(from_offset);
+        auto to_absolute = absolute_value(to_offset);
+        if (from_absolute.has_value() && to_absolute.has_value())
+            return SVGTextPathAttributeValue { SVGLengthValue::number(interpolate(*from_absolute, *to_absolute)) };
     }
     return fraction < 0.5 ? from_value : to_value;
 }

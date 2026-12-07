@@ -8,6 +8,7 @@
 #include <LibURL/URL.h>
 #include <LibWeb/SVG/AttributeNames.h>
 #include <LibWeb/SVG/SVGAnimateElement.h>
+#include <LibWeb/SVG/SVGLength.h>
 #include <LibWeb/SVG/SVGTextPathElement.h>
 
 namespace Web::SVG {
@@ -22,7 +23,7 @@ void SVGTextPathElement::attribute_changed(Utf16FlyString const& name, Optional<
     Base::attribute_changed(name, old_value, value, namespace_);
 
     if (!namespace_.has_value() && name == AttributeNames::startOffset)
-        m_start_offset = parse_number_percentage(value.value_or({}));
+        m_start_offset = SVGLength::parse_scalar_value(value.value_or({}));
 
     if (!namespace_.has_value() && old_value != value && name.is_one_of(AttributeNames::path, AttributeNames::startOffset))
         refresh_animated_attributes();
@@ -43,7 +44,7 @@ Utf16String SVGTextPathElement::effective_path_data() const
 void SVGTextPathElement::refresh_animated_attributes()
 {
     Optional<Path> path;
-    Optional<NumberPercentage> start_offset;
+    Optional<SVGLengthValue> start_offset;
     Optional<double> path_begin;
     Optional<double> offset_begin;
     for (auto* node = first_child(); node; node = node->next_sibling()) {
@@ -66,20 +67,13 @@ void SVGTextPathElement::refresh_animated_attributes()
         if (auto* sampled_path = sample->get_pointer<Path>())
             path = move(*sampled_path);
         else
-            start_offset = sample->get<NumberPercentage>();
+            start_offset = sample->get<SVGLengthValue>();
     }
 
     Optional<Utf16String> path_data;
     if (path.has_value())
         path_data = Utf16String::from_utf8(path->serialize());
-    auto offset_changed = [&] {
-        if (start_offset.has_value() != m_animated_start_offset.has_value())
-            return true;
-        return start_offset.has_value()
-            && (start_offset->value() != m_animated_start_offset->value()
-                || start_offset->is_percentage() != m_animated_start_offset->is_percentage());
-    }();
-    if (path_data == m_animated_path && !offset_changed)
+    if (path_data == m_animated_path && start_offset == m_animated_start_offset)
         return;
 
     m_animated_path = move(path_data);

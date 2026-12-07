@@ -8,6 +8,7 @@
 #include <LibWeb/SVG/AttributeNames.h>
 #include <LibWeb/SVG/AttributeParsing.h>
 #include <LibWeb/SVG/SVGAnimateElement.h>
+#include <LibWeb/SVG/SVGLength.h>
 #include <LibWeb/SVG/SVGTextPathElement.h>
 
 namespace Web::SVG {
@@ -271,7 +272,7 @@ Optional<SVGTextPathAttributeAnimation> SVGAnimateElement::text_path_attribute_k
         if (is_path) {
             if (auto path = Path::parse_animation_value(value); path.has_value())
                 return SVGTextPathAttributeValue { path.release_value() };
-        } else if (auto offset = parse_number_percentage(value); offset.has_value()) {
+        } else if (auto offset = SVGLength::parse_scalar_value(value); offset.has_value()) {
             return SVGTextPathAttributeValue { offset.release_value() };
         }
         return {}; }, [](auto const& value) { return value.has_value(); });

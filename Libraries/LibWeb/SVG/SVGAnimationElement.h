@@ -12,9 +12,9 @@
 #include <LibWeb/CSS/PropertyNameAndID.h>
 #include <LibWeb/CSS/StyleValues/StyleValue.h>
 #include <LibWeb/Export.h>
-#include <LibWeb/SVG/AttributeParsing.h>
 #include <LibWeb/SVG/Path.h>
 #include <LibWeb/SVG/SVGElement.h>
+#include <LibWeb/SVG/SVGLengthValue.h>
 
 namespace Web::SVG {
 
@@ -27,7 +27,7 @@ struct SVGKeyframe {
     HashMap<CSS::PropertyNameAndID, CSS::RustStyleValueHandle> properties;
 };
 
-using SVGTextPathAttributeValue = Variant<Path, NumberPercentage>;
+using SVGTextPathAttributeValue = Variant<Path, SVGLengthValue>;
 
 struct SVGTextPathAttributeKeyframe {
     double offset;
