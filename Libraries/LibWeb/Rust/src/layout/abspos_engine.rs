@@ -671,6 +671,12 @@ fn resumes_inside(mut token: &fragmentation::BlockBreakToken, node: Node) -> boo
         token = match &token.resume {
             fragmentation::BlockResume::InsideChild(child)
             | fragmentation::BlockResume::AtLine { child: Some(child), .. } => child,
+            fragmentation::BlockResume::InColumnFlex { lines, .. } => {
+                return lines
+                    .iter()
+                    .flat_map(|line| &line.child_breaks)
+                    .any(|item| resumes_inside(&item.token, node));
+            }
             _ => return false,
         };
     }
