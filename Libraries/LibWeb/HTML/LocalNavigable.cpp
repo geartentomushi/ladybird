@@ -6371,13 +6371,18 @@ bool LocalNavigable::scroll_viewport_by_delta(CSSPixelPoint delta, Bindings::Scr
     return in_flight_aware_page_position() != page_position;
 }
 
+bool LocalNavigable::has_ongoing_smooth_scroll(Web::AsyncScrollNodeStableID stable_node_id) const
+{
+    return in_flight_scroll_for(stable_node_id).has_value();
+}
+
 // https://drafts.csswg.org/cssom-view/#viewport-perform-a-scroll
 bool LocalNavigable::viewport_has_ongoing_smooth_scroll() const
 {
     auto document = active_document();
     if (!document)
         return false;
-    return in_flight_scroll_for(Web::AsyncScrollNodeStableID { .node_id = document->unique_id(), .kind = Web::AsyncScrollNodeKind::Viewport }).has_value();
+    return has_ongoing_smooth_scroll({ .node_id = document->unique_id(), .kind = Web::AsyncScrollNodeKind::Viewport });
 }
 
 GC::Ref<WebIDL::Promise> LocalNavigable::perform_a_scroll_of_the_viewport(CSSPixelPoint position, Bindings::ScrollBehavior behavior, ScrollTrigger trigger, Optional<CSSPixelPoint> relative_displacement, Painting::ScrollKind scroll_kind, Compositing::ScrollAnimationKind animation_kind)
