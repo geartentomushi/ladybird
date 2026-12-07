@@ -1749,7 +1749,11 @@ fn emphasis_glyphs<O: Observer>(
         }
     };
     if run.is_upright {
-        place_marks(&run.upright_emphasis_geometry(style.letter_spacing().to_float()));
+        let geometry = recorder
+            .upright_emphasis_geometry
+            .entry((block, span.fragment_index))
+            .or_insert_with(|| run.upright_emphasis_geometry(style.letter_spacing().to_float()));
+        place_marks(geometry);
     } else {
         run.with_cluster_geometry(place_marks);
     }
