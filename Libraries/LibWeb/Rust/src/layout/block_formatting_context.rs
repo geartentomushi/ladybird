@@ -5529,7 +5529,7 @@ impl<'pass> BlockFormattingContext<'pass> {
         };
         if self.keeps_column_box_layouts()
             && self.run.fragmentainer.is_some_and(|space| space.supports_column_abspos)
-            && Self::establishes_column_abspos_containing_block(facts)
+            && abspos_engine::establishes_column_containing_block(facts)
             && self.nested_multicol_can_break_inside(node)
         {
             self.column_abspos_multicols_seen
@@ -5811,7 +5811,7 @@ impl<'pass> BlockFormattingContext<'pass> {
                 }
             }
             inside_layout_input.sizing.defer_own_column_abspos = multicol
-                && Self::establishes_column_abspos_containing_block(self.facts(node))
+                && abspos_engine::establishes_column_containing_block(self.facts(node))
                 && run.fragmentainer.is_some_and(|space| space.column_abspos.is_some());
             let layout = self.layout_inside(run, sized_child, block_container, inside_layout_input, true);
             assert!(
