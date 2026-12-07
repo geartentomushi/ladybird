@@ -332,11 +332,18 @@ pub(crate) struct FloatLaidOutAheadOfItsPosition {
     pub(crate) fragment_arrival: Option<fragment_tree::RunRootFragment>,
 }
 
-/// A float's exclusion and layout, before its fragment is placed in the column that keeps it.
+/// A float's exclusion and layout, before its fragment is placed.
 pub(crate) struct PositionedFloat {
     pub(crate) laid_out_float: FloatLaidOutAheadOfItsPosition,
     floating_box: FloatingBox,
     content_block_offset: CssPixels,
+}
+
+impl PositionedFloat {
+    pub(super) fn shift_block_offset(&mut self, shift: CssPixels) {
+        self.floating_box.shift_block_offset(shift);
+        self.content_block_offset += shift;
+    }
 }
 
 /// A box a block formatting context sizes, in cells the call laying the box out owns: the cells the context lays the
@@ -1231,6 +1238,14 @@ pub(crate) struct FloatingBox {
 }
 
 impl FloatingBox {
+    fn shift_block_offset(&mut self, shift: CssPixels) {
+        self.margin_box_rect_in_root_coordinate_space.y += shift;
+        self.bottom_margin_edge += shift;
+        if let Some(shape) = &mut self.line_wrap_shape_in_root_coordinate_space {
+            *shape = shape.translated(CssPixels::default(), shift);
+        }
+    }
+
     pub(super) fn shape_heap_size(&self, sizer: &mut crate::heap_size::HeapSizer) -> usize {
         self.line_wrap_shape_in_root_coordinate_space
             .as_ref()
@@ -10391,6 +10406,26 @@ impl<'pass> BlockFormattingContext<'pass> {
         containing_block_position_in_root: FfiCssPixelPoint,
         line_builder: &mut line_builder::LineBuilder<'_, '_>,
     ) -> (PositionedFloat, bool) {
+        let positioned = self.position_inline_float(
+            laid_out_float,
+            block_container,
+            input,
+            containing_block_position_in_root,
+            line_builder,
+        );
+        let deferred = self.defer_float_past_column(&positioned.floating_box, true);
+        line_builder.recalculate_available_space();
+        (positioned, deferred)
+    }
+
+    pub(super) fn position_inline_float(
+        &self,
+        laid_out_float: FloatLaidOutAheadOfItsPosition,
+        block_container: BlockContainer,
+        input: LayoutInput,
+        containing_block_position_in_root: FfiCssPixelPoint,
+        line_builder: &mut line_builder::LineBuilder<'_, '_>,
+    ) -> PositionedFloat {
         let node = laid_out_float.node;
         let side = self
             .float_side(node, block_container.node)
@@ -10405,16 +10440,24 @@ impl<'pass> BlockFormattingContext<'pass> {
             CssPixels::default(),
             Some(&mut *line_builder),
         );
-        let deferred = self.defer_float_past_column(&floating_box, true);
-        line_builder.recalculate_available_space();
-        (
-            PositionedFloat {
-                laid_out_float,
-                floating_box,
-                content_block_offset,
-            },
-            deferred,
-        )
+        PositionedFloat {
+            laid_out_float,
+            floating_box,
+            content_block_offset,
+        }
+    }
+
+    pub(super) fn shift_recent_inline_floats(&self, first: usize, shift: CssPixels) {
+        if shift == CssPixels::default() {
+            return;
+        }
+        for float in &mut self.floats.borrow_mut()[first..] {
+            float.shift_block_offset(shift);
+        }
+        self.active_gradient_shapes
+            .borrow_mut()
+            .retain(|&(_, index), _| index < first);
+        self.rebuild_float_bands();
     }
 
     // https://drafts.csswg.org/css-break-3/#parallel-flows

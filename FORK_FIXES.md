@@ -482,6 +482,11 @@ Status tags:
 - **Why it existed**: Ladybird rounded the font's x-height to a layout pixel increment before multiplying it by the CSS length, which magnified small rounding errors.
 - **Fix**: Keep the font's x-height unrounded when resolving `ex` and `rex` lengths.
 
+### Keep inline floats aligned with trimmed line edges *(Active; PR pending)*
+- **Issue**: The first and last lines lost their leading, but a float could stay at the untrimmed edge and enlarge an auto-height formatting context.
+- **Fix**: Fit floats against the untrimmed first line, then shift their placement and exclusion area by the start trim. Place floats after the last line at its trimmed end. The trim metrics come from [upstream Ladybird PR #16986](https://github.com/LadybirdBrowser/ladybird/pull/16986).
+- **Scope**: Horizontal, unfragmented, unclamped inline layout.
+
 ### Preserve trimmed line height for list items *(Active; PR pending)*
 - **Issue**: An outside marker's full line height could enlarge a list item after its line was trimmed, leaving excess space between items.
 - **Fix**: Port the marker sizing check from [upstream Ladybird PR #16986](https://github.com/LadybirdBrowser/ladybird/pull/16986). When trimming reaches a list item, keep its trimmed size instead of flooring it to the marker's untrimmed line height again.
