@@ -176,6 +176,11 @@ Status tags:
 
 ## Layout & Rendering
 
+### [PR #252](https://github.com/geartentomushi/ladybird/pull/252) — Paint collapsed table borders on the correct axes in vertical writing modes *(Active)*
+- **Issue**: In vertical tables, collapsed borders could run along the wrong cell edges or outside the table.
+- **Why it existed**: Layout resolved the borders in the table's writing mode, but painting treated the resulting grid as horizontal.
+- **Fix**: Convert the border grid and its offsets to physical coordinates before painting.
+
 ### [PR #241](https://github.com/geartentomushi/ladybird/pull/241) — Include table captions in table size measurements *(Active)*
 - **Issue**: For a table with a caption, scripts reading `clientWidth`/`clientHeight` or `scrollWidth`/`scrollHeight` got the size of the table grid alone, without the caption. A table that holds only a caption also came out 2px too big in every measurement, including `offsetWidth`/`offsetHeight`.
 - **Why it existed**: Those properties measured the inner table box instead of the outer box that holds both the table and its captions (the box `offsetWidth` already used). Separately, table layout added the gap between cells (`border-spacing`) even when the table had no columns.

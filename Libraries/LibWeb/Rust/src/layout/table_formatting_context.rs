@@ -129,6 +129,8 @@ pub(crate) struct OwnedCollapsedTableBorders {
     pub(crate) column_offsets: Vec<CssPixels>,
     pub(crate) horizontal_edges: Vec<CollapsedBorderEdge>,
     pub(crate) vertical_edges: Vec<CollapsedBorderEdge>,
+    pub(crate) reverse_x: bool,
+    pub(crate) reverse_y: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -296,11 +298,32 @@ impl CollapsedBorderGrid {
         self.horizontal_lines.iter().flatten().any(paints) || self.vertical_lines.iter().flatten().any(paints)
     }
 
-    pub(crate) fn take_edges(self) -> (Vec<CollapsedBorderEdge>, Vec<CollapsedBorderEdge>) {
-        (
-            self.horizontal_lines.iter().flatten().copied().collect(),
-            self.vertical_lines.iter().flatten().copied().collect(),
-        )
+    fn take_physical_edges(self, frame: geometry::Frame) -> (Vec<CollapsedBorderEdge>, Vec<CollapsedBorderEdge>) {
+        fn flatten(
+            mut lines: Vec<Vec<CollapsedBorderEdge>>,
+            reverse_lines: bool,
+            reverse_segments: bool,
+        ) -> Vec<CollapsedBorderEdge> {
+            if reverse_lines {
+                lines.reverse();
+            }
+            if reverse_segments {
+                for line in &mut lines {
+                    line.reverse();
+                }
+            }
+            lines.into_iter().flatten().collect()
+        }
+
+        let reverse_inline = frame.horizontal_axis_is_reversed();
+        let reverse_block = frame.vertical_axis_is_reversed();
+        let horizontal = flatten(self.horizontal_lines, reverse_block, reverse_inline);
+        let vertical = flatten(self.vertical_lines, reverse_inline, reverse_block);
+        if frame.is_transposed() {
+            (vertical, horizontal)
+        } else {
+            (horizontal, vertical)
+        }
     }
 
     fn most_specific(line: &[CollapsedBorderEdge], start: usize, end: usize) -> CollapsedBorderEdge {
@@ -1694,20 +1717,44 @@ impl<'pass> TableFormattingContext<'pass> {
             return;
         }
         // NB: The collapsing border model has no border spacing, so the columns are next to each other.
-        let column_offsets = std::mem::take(&mut self.column_offsets);
-        let row_offsets = grid_line_offsets(self.rows.iter().map(|row| {
+        let mut column_offsets = std::mem::take(&mut self.column_offsets);
+        let mut row_offsets = grid_line_offsets(self.rows.iter().map(|row| {
             if row.is_collapsed {
                 CssPixels::default()
             } else {
                 row.final_block_size
             }
         }));
-        let (horizontal_edges, vertical_edges) = grid.take_edges();
+        let frame = self.run.pass.frame;
+        let reverse_offsets = |offsets: &mut [CssPixels]| {
+            let extent = offsets.last().copied().unwrap_or_default();
+            offsets.reverse();
+            for offset in offsets {
+                *offset = extent - *offset;
+            }
+        };
+        let reverse_inline = frame.horizontal_axis_is_reversed();
+        let reverse_block = frame.vertical_axis_is_reversed();
+        if reverse_inline {
+            reverse_offsets(&mut column_offsets);
+        }
+        if reverse_block {
+            reverse_offsets(&mut row_offsets);
+        }
+        let (reverse_x, reverse_y) = if frame.is_transposed() {
+            std::mem::swap(&mut column_offsets, &mut row_offsets);
+            (reverse_block, reverse_inline)
+        } else {
+            (reverse_inline, reverse_block)
+        };
+        let (horizontal_edges, vertical_edges) = grid.take_physical_edges(frame);
         self.collapsed_table_borders = Some(std::sync::Arc::new(OwnedCollapsedTableBorders {
             row_offsets,
             column_offsets,
             horizontal_edges,
             vertical_edges,
+            reverse_x,
+            reverse_y,
         }));
     }
 
