@@ -1,0 +1,2 @@
+First run at the pseudo font size: true
+Ordinary continuation: 80x20px, below first: true
