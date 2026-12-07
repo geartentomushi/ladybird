@@ -49,6 +49,7 @@ fn resource_kind_name(kind: ResourceKind) -> &'static str {
         ResourceKind::ImageFrame => "image",
         ResourceKind::VideoSink => "video",
         ResourceKind::VectorImage => "svg",
+        ResourceKind::PatternTile => "pattern",
         ResourceKind::Canvas => "canvas",
         ResourceKind::CompositorContext => "context",
     }
@@ -148,7 +149,7 @@ fn is_time_of_this_process(name: &str) -> bool {
 }
 
 fn is_span_of_nested_records(name: &str) -> bool {
-    matches!(name, "content" | "mask" | "tile" | "records" | "pattern_tile")
+    matches!(name, "content" | "mask" | "tile" | "records")
 }
 
 pub(crate) fn dumped_record_field(
@@ -158,6 +159,9 @@ pub(crate) fn dumped_record_field(
 ) -> Option<(&'static str, DumpValue)> {
     let value = match value {
         RecordFieldValue::Bool(value) => DumpValue::Bool(value),
+        RecordFieldValue::Integer(value) if matches!(name, "pattern_tile_id" | "tile_id") => {
+            DumpValue::Resource(ResourceKind::PatternTile, value as u64)
+        }
         RecordFieldValue::Integer(value) if is_time_of_this_process(name) => DumpValue::TimeOfThisProcess(value),
         RecordFieldValue::Integer(value) => DumpValue::Integer(value),
         RecordFieldValue::Float(value) => DumpValue::Float(value),

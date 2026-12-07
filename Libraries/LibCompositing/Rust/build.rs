@@ -561,6 +561,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         "PaintScrollBar",
         "DrawCompositedContext",
         "DeclareMaskContent",
+        "DeclarePatternTile",
         "DrawIsolatedGroup",
         "PaintVectorImage",
     ];

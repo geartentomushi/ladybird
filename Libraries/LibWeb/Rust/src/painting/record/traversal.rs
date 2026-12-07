@@ -60,6 +60,83 @@ fn tape_of(chunks: &[Arc<RecordedChunk>]) -> Arc<RecordedDisplayList> {
     ))
 }
 
+fn append_pattern_tiles(chunks: &mut Vec<Arc<RecordedChunk>>) {
+    let mut seen = std::collections::HashSet::new();
+    let mut index = 0;
+    while let Some(chunk) = chunks.get(index) {
+        let mut tiles: Vec<_> = chunk.pattern_tiles.iter().filter(|&(id, _)| seen.insert(*id)).collect();
+        tiles.sort_unstable_by_key(|&(&id, _)| id);
+        let tiles: Vec<_> = tiles.into_iter().map(|(_, tile)| tile.clone()).collect();
+        chunks.extend(tiles);
+        index += 1;
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn a_reused_chunk_supplies_its_pattern_tile_to_the_next_tape() {
+    use crate::painting::display_list::builder::DisplayListBuilder;
+    use crate::painting::display_list::commands::{
+        DeclarePatternTile, DisplayListDataSpan, DisplayListPaintStyle, DisplayListPaintStyleType, FillPath,
+        PathPaintKind,
+    };
+    use libcompositing_rust::display_list::storage::DisplayListStorage;
+    use libcompositing_rust::visual_context::VisualContextTree;
+    use libgfx_rust::{Color, CompositingAndBlendingOperator, FloatRect, ShouldAntiAlias, WindingRule};
+
+    let tile_id = 1;
+    let rect = FloatRect::new(0.0, 0.0, 10.0, 10.0);
+    let mut builder = DisplayListBuilder::default();
+    builder.append(
+        &DeclarePatternTile {
+            tile_id,
+            records: DisplayListDataSpan {
+                offset: size_of::<DeclarePatternTile>() as u32,
+                size: 0,
+            },
+        },
+        &[],
+        ContextRef::default(),
+    );
+    let declaration = RecordedChunk::with_pattern_tiles(builder.take_chunk(), false, Default::default());
+    builder.append(
+        &FillPath {
+            path_bounding_rect: rect,
+            path_data: DisplayListDataSpan::default(),
+            opacity: 1.0,
+            paint_kind: PathPaintKind::PaintStyle,
+            color: Color::TRANSPARENT,
+            paint_style: DisplayListPaintStyle {
+                paint_style_type: DisplayListPaintStyleType::Pattern,
+                pattern_tile_id: tile_id,
+                pattern_tile_rect: rect,
+                ..Default::default()
+            },
+            winding_rule: WindingRule::Nonzero,
+            should_anti_alias: ShouldAntiAlias::Yes,
+            compositing_and_blending_operator: CompositingAndBlendingOperator::Normal,
+        },
+        &[],
+        ContextRef::default(),
+    );
+    let draw = RecordedChunk::with_pattern_tiles(
+        builder.take_chunk(),
+        false,
+        [(tile_id, Arc::clone(&declaration))].into_iter().collect(),
+    );
+    let mut previous = vec![draw];
+    append_pattern_tiles(&mut previous);
+    let mut next = vec![Arc::clone(&previous[0])];
+    drop(previous);
+    append_pattern_tiles(&mut next);
+
+    assert_eq!(next.len(), 2);
+    assert!(Arc::ptr_eq(&next[1], &declaration));
+    let tape = tape_of(&next);
+    let list = DisplayListStorage::recorded(&tape, Arc::new(VisualContextTree::create_identity()));
+    assert_eq!(list.records_of_pattern_tile(tile_id), Some([].as_slice()));
+}
+
 fn record_display_list_impl<O: Observer>(
     source: &PaintSource<'_>,
     scratch: &mut RecordingScratch,
@@ -136,6 +213,8 @@ fn record_display_list_impl<O: Observer>(
         ink_bounds_audit: super::ink_bounds::InkBoundsAudit::new(),
         source_recording,
         run_draws_vector_image_placeholders: false,
+        run_pattern_tiles: Default::default(),
+        pattern_tiles_by_records: Default::default(),
         live_producer: false,
         producer_reads_window_focus: std::cell::Cell::new(false),
         producer_reads_accumulated_scale: std::cell::Cell::new(false),
@@ -220,7 +299,9 @@ fn record_display_list_impl<O: Observer>(
                     recorder.record_svg_image_document(viewport);
                 }
             });
-            let chunks: Arc<[Arc<RecordedChunk>]> = prologue.into_iter().chain(recorder.take_run_chunk()).collect();
+            let mut chunks: Vec<_> = prologue.into_iter().chain(recorder.take_run_chunk()).collect();
+            append_pattern_tiles(&mut chunks);
+            let chunks: Arc<[_]> = chunks.into();
             let display_list = tape_of(&chunks);
             (chunks, display_list, None)
         }
@@ -246,6 +327,7 @@ fn record_display_list_impl<O: Observer>(
                 );
                 chunks.extend(recorder.take_run_chunk());
             }
+            append_pattern_tiles(&mut chunks);
             let chunks: Arc<[Arc<RecordedChunk>]> = chunks.into();
             let display_list = tape_of(&chunks);
             (chunks, display_list, Some(recorded_root))
@@ -295,6 +377,7 @@ fn record_display_list_impl<O: Observer>(
     };
     let resources = recorder.resources;
     let mut record_from_scratch = |window: Option<Arc<RecordedWindow>>| {
+        scratch.pattern_tile_records.clear();
         record_display_list_impl::<super::trace::NoTrace>(source, scratch, viewport, inputs, None, window).output
     };
     let verifies_reused_output = reuses_from_published_recording && reused_output_is_verified();
@@ -362,14 +445,23 @@ fn require_only_what_misses_the_window_is_left_out(
     use crate::painting::display_list::builder::{bounding_rect_computed_from_payload, for_each_command};
     use crate::painting::display_list::chunks::chunks_of;
     let (windowed, whole) = (&of_window.display_list, &of_whole_document.display_list);
-    let mut chunks_of_window = chunks_of(&windowed.bytes, &windowed.command_runs, &windowed.chunks).peekable();
-    for (chunk, bytes, runs) in chunks_of(&whole.bytes, &whole.command_runs, &whole.chunks) {
+    let windowed_normalized = normalized_paint_tape(windowed);
+    let whole_normalized = normalized_paint_tape(whole);
+    let mut chunks_of_window = chunks_of(
+        &windowed_normalized.bytes,
+        &windowed_normalized.command_runs,
+        &windowed_normalized.chunks,
+    )
+    .peekable();
+    for (chunk, bytes, runs) in chunks_of(
+        &whole_normalized.bytes,
+        &whole_normalized.command_runs,
+        &whole_normalized.chunks,
+    ) {
         let is_the_same_chunk = chunks_of_window
             .next_if(|(kept, kept_bytes, kept_runs)| {
                 kept.id == chunk.id
-                    || (kept_bytes.len() == bytes.len()
-                        && kept_runs.len() == runs.len()
-                        && without_vector_image_ids(kept_bytes) == without_vector_image_ids(bytes))
+                    || (kept_bytes.len() == bytes.len() && kept_runs.len() == runs.len() && *kept_bytes == bytes)
             })
             .is_some();
         if is_the_same_chunk {
@@ -402,27 +494,75 @@ fn require_only_what_misses_the_window_is_left_out(
     );
 }
 
-/// The bytes of a tape without the ids of the SVG image records it draws. A command that paints an SVG image is
-/// recorded with a placeholder for the image's records, which publication replaces with the id of the records the host
-/// rendered, and the placeholder follows how many images the recording met before. A reused command names the records
-/// already.
-fn without_vector_image_ids(bytes: &[u8]) -> Vec<u8> {
-    use crate::painting::display_list::commands::{DisplayListCommandType, PaintVectorImage};
+/// Drops SVG image IDs (which may be placeholders) and compares pattern tiles by what they draw rather than their IDs.
+fn normalize_resource_ids(bytes: &[u8], pattern_hashes: &crate::fast_hash::FastMap<u64, u64>) -> Vec<u8> {
+    use crate::painting::display_list::commands::{
+        DisplayListCommandType, DisplayListPaintStyle, FillPath, PaintVectorImage, StrokePath,
+    };
+    use crate::painting::display_list::nested_records::referenced_pattern_tile;
+    use std::mem::offset_of;
     let mut bytes = bytes.to_vec();
-    let id_field = std::mem::offset_of!(PaintVectorImage, vector_image_id);
-    let mut id_offsets = Vec::new();
+    let mut patches = Vec::new();
     crate::painting::display_list::nested_records::for_each_command_including_nested(
         &bytes,
-        &mut |command_type, payload_offset, _| {
+        &mut |command_type, payload_offset, payload| {
             if command_type == DisplayListCommandType::PaintVectorImage {
-                id_offsets.push(payload_offset + id_field);
+                patches.push((payload_offset + offset_of!(PaintVectorImage, vector_image_id), 0u64));
+            } else if let Some(id) = referenced_pattern_tile(command_type, payload) {
+                let style_offset = match command_type {
+                    DisplayListCommandType::FillPath => offset_of!(FillPath, paint_style),
+                    DisplayListCommandType::StrokePath => offset_of!(StrokePath, paint_style),
+                    _ => unreachable!(),
+                };
+                patches.push((
+                    payload_offset + style_offset + offset_of!(DisplayListPaintStyle, pattern_tile_id),
+                    pattern_hashes[&id],
+                ));
             }
         },
     );
-    for offset in id_offsets {
-        bytes[offset..offset + std::mem::size_of::<u64>()].fill(0);
+    for (offset, value) in patches {
+        bytes[offset..offset + std::mem::size_of::<u64>()].copy_from_slice(&value.to_ne_bytes());
     }
     bytes
+}
+
+fn normalized_paint_tape(list: &RecordedDisplayList) -> RecordedDisplayList {
+    use crate::painting::display_list::builder::{HEADER_SIZE, read_command, read_header};
+    use crate::painting::display_list::chunks::{Chunk, chunks_of};
+    use crate::painting::display_list::commands::{DeclarePatternTile, DisplayListCommandType};
+    use crate::painting::display_list::nested_records::span_bytes;
+    use std::hash::Hasher;
+    let mut paint_chunks = Vec::new();
+    let mut tiles = Vec::new();
+    for (chunk, bytes, runs) in chunks_of(&list.bytes, &list.command_runs, &list.chunks) {
+        if read_header(bytes).command_type == DisplayListCommandType::DeclarePatternTile {
+            let payload = &bytes[HEADER_SIZE..];
+            let tile = read_command::<DeclarePatternTile>(payload);
+            tiles.push((tile.tile_id, span_bytes(payload, tile.records)));
+        } else {
+            paint_chunks.push((chunk.byte_end - bytes.len() as u32, bytes, runs));
+        }
+    }
+    // Nested tiles get their IDs before the enclosing tile finishes recording.
+    tiles.sort_unstable_by_key(|&(id, _)| id);
+    let mut pattern_hashes = crate::fast_hash::FastMap::default();
+    for (id, records) in tiles {
+        let mut hasher = crate::fast_hash::fast_hasher();
+        hasher.write(&normalize_resource_ids(records, &pattern_hashes));
+        pattern_hashes.insert(id, hasher.finish());
+    }
+    let chunks: Vec<_> = paint_chunks
+        .into_iter()
+        .map(|(start, bytes, runs)| {
+            let mut runs = runs.to_vec();
+            for run in &mut runs {
+                run.offset -= start;
+            }
+            Chunk::named(normalize_resource_ids(bytes, &pattern_hashes), runs)
+        })
+        .collect();
+    RecordedDisplayList::of_chunks(&chunks)
 }
 
 /// A digest of the scale that each space of the tree accumulates, or none without a tree.
@@ -453,12 +593,14 @@ fn require_same_recording(assembled: &RecordingOutput, from_scratch: &RecordingO
     use crate::painting::display_list::builder::{bounding_rect_computed_from_payload, for_each_command};
     use crate::painting::display_list::chunks::{chunk_id, chunks_of};
     let (assembled_list, scratch_list) = (&assembled.display_list, &from_scratch.display_list);
-    let assembled_bytes = without_vector_image_ids(&assembled_list.bytes);
-    let scratch_bytes = without_vector_image_ids(&scratch_list.bytes);
+    let normalized_assembled = normalized_paint_tape(assembled_list);
+    let normalized_scratch = normalized_paint_tape(scratch_list);
+    let assembled_bytes = &normalized_assembled.bytes;
+    let scratch_bytes = &normalized_scratch.bytes;
     if assembled_bytes != scratch_bytes {
         let first_differing_byte = assembled_bytes
             .iter()
-            .zip(&scratch_bytes)
+            .zip(scratch_bytes)
             .position(|(copied, recorded)| copied != recorded)
             .unwrap_or(assembled_bytes.len().min(scratch_bytes.len()));
         let command_at = |bytes: &[u8]| {
@@ -478,12 +620,12 @@ fn require_same_recording(assembled: &RecordingOutput, from_scratch: &RecordingO
             "A recording reused output that recording from scratch replaces: {} bytes against {}, differing from byte {first_differing_byte}, in {:?} where recording from scratch has {:?}",
             assembled_list.bytes.len(),
             scratch_list.bytes.len(),
-            command_at(&assembled_list.bytes),
-            command_at(&scratch_list.bytes)
+            command_at(assembled_bytes),
+            command_at(scratch_bytes)
         );
     }
     assert!(
-        assembled_list.command_runs == scratch_list.command_runs,
+        normalized_assembled.command_runs == normalized_scratch.command_runs,
         "A recording reused command runs that recording from scratch replaces"
     );
     let chunk_ends = |list: &RecordedDisplayList| -> Vec<(u32, u32)> {
@@ -493,7 +635,7 @@ fn require_same_recording(assembled: &RecordingOutput, from_scratch: &RecordingO
             .collect()
     };
     assert!(
-        chunk_ends(assembled_list) == chunk_ends(scratch_list),
+        chunk_ends(&normalized_assembled) == chunk_ends(&normalized_scratch),
         "A recording cut its tape into other chunks than recording from scratch does"
     );
     for (chunk, bytes, runs) in chunks_of(

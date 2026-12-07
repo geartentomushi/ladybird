@@ -15,12 +15,12 @@ use super::chunks::{
     top_level_records_reaching_outside_run_context,
 };
 use super::commands::{
-    ContextRef, DeclareMaskContent, DisplayListCommandHeader, DisplayListCommandRun, DisplayListCommandType,
-    EffectNodeIndex,
+    ContextRef, DeclareMaskContent, DeclarePatternTile, DisplayListCommandHeader, DisplayListCommandRun,
+    DisplayListCommandType, EffectNodeIndex,
 };
 use super::effect_clip_plan::EffectClipPlan;
 use super::ffi_bytes::FfiBytes;
-use super::nested_records::span_bytes;
+use super::nested_records::{for_each_command_including_nested, span_bytes};
 use super::placement::RunGroups;
 use super::summary::{DisplayListSummary, summarize, summary_of_pieces};
 use super::tile_keys::{ChunkPlacedInRasterSpace, ContentHash, RecordTable};
@@ -266,6 +266,7 @@ pub struct DisplayListStorage {
     cached_run_groups: Mutex<Option<(u64, Arc<RunGroups>)>>,
     summary: OnceLock<DisplayListSummary>,
     declaration_of_mask_content_by_mask_effect: OnceLock<HashMap<EffectNodeIndex, ListPosition>>,
+    pattern_tiles: OnceLock<HashMap<u64, ListPosition>>,
 }
 
 impl DisplayListStorage {
@@ -288,6 +289,7 @@ impl DisplayListStorage {
             cached_run_groups: Mutex::new(None),
             summary: OnceLock::new(),
             declaration_of_mask_content_by_mask_effect: OnceLock::new(),
+            pattern_tiles: OnceLock::new(),
         })
     }
 
@@ -476,6 +478,33 @@ impl DisplayListStorage {
     pub fn records_of_mask_content(&self, mask_effect: EffectNodeIndex) -> Option<&[u8]> {
         let (_, payload) = self.record_at(self.declaration_of_mask_content(mask_effect)?);
         Some(span_bytes(payload, read_command::<DeclareMaskContent>(payload).content))
+    }
+
+    fn pattern_tiles(&self) -> &HashMap<u64, ListPosition> {
+        self.pattern_tiles.get_or_init(|| {
+            let mut tiles = HashMap::new();
+            for (index, chunk) in self.chunks_in_paint_order.iter().enumerate() {
+                for_each_command_including_nested(chunk.records(), &mut |kind, offset, payload| {
+                    if kind == DisplayListCommandType::DeclarePatternTile {
+                        let tile = read_command::<DeclarePatternTile>(payload);
+                        tiles.entry(tile.tile_id).or_insert(ListPosition::new(
+                            ChunkIndexInList(index as u32),
+                            (offset - HEADER_SIZE) as u32,
+                        ));
+                    }
+                });
+            }
+            tiles
+        })
+    }
+
+    pub fn records_of_pattern_tile(&self, id: u64) -> Option<&[u8]> {
+        let (_, payload) = self.record_at(*self.pattern_tiles().get(&id)?);
+        Some(span_bytes(payload, read_command::<DeclarePatternTile>(payload).records))
+    }
+
+    pub(super) fn pattern_tile_ids(&self) -> impl Iterator<Item = u64> + '_ {
+        self.pattern_tiles().keys().copied()
     }
 
     pub fn effect_clip_plan(&self, tree: &VisualContextTree) -> &EffectClipPlan {

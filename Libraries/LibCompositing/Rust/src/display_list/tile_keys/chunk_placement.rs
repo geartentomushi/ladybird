@@ -7,7 +7,7 @@
 //! The records of a chunk with what placing them and hashing tile content read of each, and how the records of a chunk
 //! are placed in a raster space: the record ranges they are binned into tiles as, with the reach of each.
 
-use super::{ContentHash, ContentHasher, EffectHashScope, TileKeyingOfRasterSpace};
+use super::{ContentHash, ContentHasher, EffectHashScope, TileKeyingOfRasterSpace, hash_bytes_without_pattern_ids};
 use crate::display_list::builder::{
     HEADER_SIZE, bounding_rect_computed_from_payload, for_each_command, has_inline_clip_in_its_own_space, read_command,
 };
@@ -16,7 +16,8 @@ use crate::display_list::commands::{
     FillRoundedRectRing,
 };
 use crate::display_list::nested_records::{
-    NestedRecordsRole, for_each_command_including_nested, for_each_nested_record_span, span_bytes,
+    NestedRecordsRole, for_each_command_including_nested, for_each_nested_record_span, referenced_pattern_tile,
+    span_bytes,
 };
 use crate::display_list::reach::Reach;
 use crate::display_list::storage::{ChunkIndexInList, ListChunk, RunIndexInChunk};
@@ -31,6 +32,7 @@ use std::sync::Arc;
 pub(super) const FRAME_STATE_LIVE_CONTENT: u8 = 1 << 0;
 pub(super) const FRAME_STATE_SPACES_OF_INLINE_CLIPS: u8 = 1 << 1;
 pub(super) const FRAME_STATE_SAMPLED_BACKGROUND_COLOR: u8 = 1 << 2;
+pub(super) const FRAME_STATE_PATTERN_TILE: u8 = 1 << 3;
 
 /// A top-level record of a chunk, with what placing it and hashing tile content read of it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -48,7 +50,7 @@ pub(crate) struct ChunkRecord {
 
 impl ChunkRecord {
     pub(super) fn reads_frame_state_hashed_for_the_list(&self) -> bool {
-        self.frame_state_read_flags & FRAME_STATE_LIVE_CONTENT != 0
+        self.frame_state_read_flags & (FRAME_STATE_LIVE_CONTENT | FRAME_STATE_PATTERN_TILE) != 0
     }
 }
 
@@ -74,6 +76,9 @@ fn frame_state_read_flags_of_record(
         flags |= FRAME_STATE_SPACES_OF_INLINE_CLIPS;
     }
     for_each_command_including_nested(record_bytes, &mut |command_type, _, payload| {
+        if referenced_pattern_tile(command_type, payload).is_some() {
+            flags |= FRAME_STATE_PATTERN_TILE;
+        }
         if live_content_of(command_type, payload).is_some() {
             flags |= FRAME_STATE_LIVE_CONTENT;
         }
@@ -127,8 +132,14 @@ impl RecordTable {
                 let offset = run.offset + offset_in_run as u32;
                 let end_offset = offset + (HEADER_SIZE + payload.len()) as u32;
                 let record_bytes = &records_of_chunk[offset as usize..end_offset as usize];
-                let mut hasher = ContentHasher::new();
-                hasher.write_bytes(record_bytes);
+                let frame_state_read_flags = frame_state_read_flags_of_record(header, payload, record_bytes);
+                let content_hash_of_bytes = if frame_state_read_flags & FRAME_STATE_PATTERN_TILE != 0 {
+                    hash_bytes_without_pattern_ids(record_bytes)
+                } else {
+                    let mut hasher = ContentHasher::new();
+                    hasher.write_bytes(record_bytes);
+                    hasher.finish()
+                };
                 let bounding_rect = bounding_rect_computed_from_payload(header, payload);
                 records.push(ChunkRecord {
                     offset,
@@ -137,9 +148,9 @@ impl RecordTable {
                     bounding_rect: bounding_rect.unwrap_or_default(),
                     draws_something: !header.command_type.is_compositor_metadata()
                         && bounding_rect.is_some_and(|rect| !rect.is_empty()),
-                    frame_state_read_flags: frame_state_read_flags_of_record(header, payload, record_bytes),
+                    frame_state_read_flags,
                     can_lower_destination_alpha: record_can_lower_destination_alpha(header.command_type, payload),
-                    content_hash_of_bytes: hasher.finish(),
+                    content_hash_of_bytes,
                 });
             });
             run_reads_frame_state_hashed_for_the_list_by_run_index.push(

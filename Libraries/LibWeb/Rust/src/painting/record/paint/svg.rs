@@ -525,7 +525,7 @@ fn pattern_paint_style<O: Observer>(
         (tile_rect.height * content_scale.height).ceil(),
     );
     Some(PaintStyle::Pattern {
-        tile_records: recorder.pattern_tile_records(pattern_box, tile_content_transform, tile_surface_rect),
+        tile_id: recorder.pattern_tile_id(pattern_box, tile_content_transform, tile_surface_rect),
         tile_rect,
         content_scale,
         pattern_transform,
@@ -883,6 +883,9 @@ fn paint_path_parts<O: Observer>(
                         }
                     }
                     let stroke_thickness = facts.stroke_width * stroke_scale;
+                    if stroke_thickness == 0.0 {
+                        continue;
+                    }
                     let stroke_dasharray: Vec<f32> = dash_array.iter().map(|value| value * stroke_scale).collect();
                     let stroke_dashoffset = facts.stroke_dashoffset * stroke_scale;
                     let stroke_opacity = facts.stroke_opacity;

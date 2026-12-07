@@ -226,12 +226,7 @@ fn validate_optional_at(payload: Payload, offset: usize, has_value_offset: usize
     payload.bool_at(offset + has_value_offset)
 }
 
-fn validate_paint_style(
-    payload: Payload,
-    offset: usize,
-    paint_kind_offset: usize,
-    nested: &mut NestedSpans,
-) -> Result<(), ValidationError> {
+fn validate_paint_style(payload: Payload, offset: usize, paint_kind_offset: usize) -> Result<(), ValidationError> {
     payload.enum_at::<PathPaintKind>(paint_kind_offset)?;
     let style_type_offset = offset + offset_of!(DisplayListPaintStyle, paint_style_type);
     payload.enum_at::<DisplayListPaintStyleType>(style_type_offset)?;
@@ -254,15 +249,7 @@ fn validate_paint_style(
         payload,
         offset + offset_of!(DisplayListPaintStyle, pattern_transform),
         offset_of!(OptionalAffineTransform, has_value),
-    )?;
-    let pattern_tile = offset + offset_of!(DisplayListPaintStyle, pattern_tile);
-    let paints_pattern = payload.u8_at(paint_kind_offset) == PathPaintKind::PaintStyle as u8
-        && payload.u8_at(style_type_offset) == DisplayListPaintStyleType::Pattern as u8;
-    if paints_pattern {
-        nested.add(pattern_tile)
-    } else {
-        payload.span_at(pattern_tile).map(|_| ())
-    }
+    )
 }
 
 // The runs must split the glyphs exactly, since the player hands each run the glyphs that follow the previous run.
@@ -466,12 +453,7 @@ fn validate_command_fields(
         }
         T::FillPath => {
             p.span_at(offset_of!(FillPath, path_data))?;
-            validate_paint_style(
-                p,
-                offset_of!(FillPath, paint_style),
-                offset_of!(FillPath, paint_kind),
-                nested,
-            )?;
+            validate_paint_style(p, offset_of!(FillPath, paint_style), offset_of!(FillPath, paint_kind))?;
             p.enum_at::<WindingRule>(offset_of!(FillPath, winding_rule))?;
             p.enum_at::<ShouldAntiAlias>(offset_of!(FillPath, should_anti_alias))?;
             p.enum_at::<CompositingAndBlendingOperator>(offset_of!(FillPath, compositing_and_blending_operator))?;
@@ -485,7 +467,6 @@ fn validate_command_fields(
                 p,
                 offset_of!(StrokePath, paint_style),
                 offset_of!(StrokePath, paint_kind),
-                nested,
             )?;
             p.enum_at::<ShouldAntiAlias>(offset_of!(StrokePath, should_anti_alias))?;
         }
@@ -510,6 +491,7 @@ fn validate_command_fields(
             p.enum_at::<MaskKind>(offset_of!(DrawIsolatedGroup, mask_kind))?;
         }
         T::DeclareMaskContent => nested.add(offset_of!(DeclareMaskContent, content))?,
+        T::DeclarePatternTile => nested.add(offset_of!(DeclarePatternTile, records))?,
         T::PaintVectorImage => {
             nested.add(offset_of!(PaintVectorImage, records))?;
             p.bool_at(offset_of!(PaintVectorImage, requires_direct_replay))?;

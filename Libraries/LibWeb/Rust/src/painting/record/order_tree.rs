@@ -14,6 +14,7 @@
 //! those nodes with the recording it took them from.
 
 use crate::css::css_pixels::CssPixelPoint;
+use crate::fast_hash::FastMap;
 use crate::painting::display_list::chunks::Chunk;
 use crate::painting::paint_order_plan::{PaintOrderItem, PaintScope};
 use crate::painting::record::window::InkBound;
@@ -110,14 +111,20 @@ impl SegmentedPlan {
 pub(crate) struct RecordedChunk {
     recorded: Arc<Chunk>,
     draws_vector_image_placeholders: bool,
+    pub(crate) pattern_tiles: FastMap<u64, Arc<RecordedChunk>>,
     finished: OnceLock<Arc<Chunk>>,
 }
 
 impl RecordedChunk {
-    pub(crate) fn new(recorded: Chunk, draws_vector_image_placeholders: bool) -> Arc<Self> {
+    pub(crate) fn with_pattern_tiles(
+        recorded: Chunk,
+        draws_vector_image_placeholders: bool,
+        pattern_tiles: FastMap<u64, Arc<Self>>,
+    ) -> Arc<Self> {
         Arc::new(Self {
             recorded: Arc::new(recorded),
             draws_vector_image_placeholders,
+            pattern_tiles,
             finished: OnceLock::new(),
         })
     }

@@ -32,8 +32,8 @@ use crate::css::css_pixels::CssPixelRect;
 use crate::fast_hash::FastMap;
 use crate::layout::node_data::{NodeFlag, NodeSlotId};
 use crate::painting::border_radii::BorderRadii;
-use crate::painting::display_list::builder::{PendingInlineClip, RecordedDisplayList};
-use crate::painting::display_list::commands::{ContextRef, SpatialNodeIndex};
+use crate::painting::display_list::builder::{DisplayListBuilder, PendingInlineClip, RecordedDisplayList};
+use crate::painting::display_list::commands::{ContextRef, DeclarePatternTile, DisplayListDataSpan, SpatialNodeIndex};
 use crate::painting::display_list::device_pixels::DevicePixelConverter;
 use crate::painting::display_list::recorder::DisplayListRecorder;
 use crate::painting::paintable_data::{InlineBoxPieceRecord, PaintableData};
@@ -149,6 +149,8 @@ pub struct PaintRecorder<'a, O: Observer> {
     // Set while a run records a placeholder for the records of an SVG image, which its chunk holds until the
     // publication of the recording finishes it.
     run_draws_vector_image_placeholders: bool,
+    run_pattern_tiles: FastMap<u64, Arc<order_tree::RecordedChunk>>,
+    pattern_tiles_by_records: FastMap<Vec<u8>, (u64, Arc<order_tree::RecordedChunk>)>,
     // Set while a producer records output that must record again every frame.
     live_producer: bool,
     // Set while a producer records output that depends on whether the window is focused.
@@ -828,12 +830,12 @@ impl<O: Observer> PaintRecorder<'_, O> {
         self.accumulated_2d_scale_at(self.own_context(paintable).spatial)
     }
 
-    pub(crate) fn pattern_tile_records(
+    pub(crate) fn pattern_tile_id(
         &mut self,
         pattern: NodeSlotId,
         tile_content_transform: libgfx_rust::FloatMatrix4x4,
         tile_surface_rect: libgfx_rust::FloatRect,
-    ) -> Arc<Vec<u8>> {
+    ) -> u64 {
         let root_transform = tile_content_transform.extract_2d_affine();
         let key = PatternTileKey {
             pattern: pattern.index,
@@ -842,11 +844,12 @@ impl<O: Observer> PaintRecorder<'_, O> {
             force_dark: self.recorder.force_dark_settings().is_some(),
             record_first_local_masks_only: self.record_first_local_masks_only,
         };
-        if let Some((records, draws_vector_image_placeholders)) = self.scratch.pattern_tile_records.get(&key) {
-            self.run_draws_vector_image_placeholders |= *draws_vector_image_placeholders;
-            return records.clone();
+        if let Some((id, tile)) = self.scratch.pattern_tile_records.get(&key) {
+            self.run_pattern_tiles.entry(*id).or_insert_with(|| tile.clone());
+            return *id;
         }
         let run_draws_vector_image_placeholders = std::mem::take(&mut self.run_draws_vector_image_placeholders);
+        let outer_tiles = std::mem::take(&mut self.run_pattern_tiles);
         let detached = self.recorder.begin_detached_records();
         // Pattern tiles exclude the root's own transform: patternTransform reaches the replay-side
         // tile shader instead, so the tiling grid repeats under it rather than the content scaling
@@ -854,13 +857,37 @@ impl<O: Observer> PaintRecorder<'_, O> {
         self.trace_paint(Operation::Named(Some(pattern), "svg-pattern"), |this| {
             this.walk_svg_resource(pattern, root_transform, false, false, tile_surface_rect);
         });
-        let records = Arc::new(self.recorder.finish_detached_records(detached));
-        let tile_draws_vector_image_placeholders = self.run_draws_vector_image_placeholders;
-        self.run_draws_vector_image_placeholders |= run_draws_vector_image_placeholders;
-        self.scratch
-            .pattern_tile_records
-            .insert(key, (records.clone(), tile_draws_vector_image_placeholders));
-        records
+        let records = self.recorder.finish_detached_records(detached);
+        let placeholders = std::mem::replace(
+            &mut self.run_draws_vector_image_placeholders,
+            run_draws_vector_image_placeholders,
+        );
+        let tiles = std::mem::replace(&mut self.run_pattern_tiles, outer_tiles);
+        // The layout tree has a separate pattern subtree for each consumer. Share the resulting
+        // records, not the subtree identity, since the consumer can affect the tile's contents.
+        if let Some((id, tile)) = self.pattern_tiles_by_records.get(&records) {
+            self.run_pattern_tiles.entry(*id).or_insert_with(|| tile.clone());
+            self.scratch.pattern_tile_records.insert(key, (*id, tile.clone()));
+            return *id;
+        }
+        let id = crate::painting::display_list::ids::allocate_display_list_id();
+        let mut builder = DisplayListBuilder::default();
+        builder.append(
+            &DeclarePatternTile {
+                tile_id: id,
+                records: DisplayListDataSpan {
+                    offset: std::mem::size_of::<DeclarePatternTile>() as u32,
+                    size: u32::try_from(records.len()).expect("pattern tile exceeds u32"),
+                },
+            },
+            &records,
+            ContextRef::default(),
+        );
+        let tile = order_tree::RecordedChunk::with_pattern_tiles(builder.take_chunk(), placeholders, tiles);
+        self.run_pattern_tiles.insert(id, tile.clone());
+        self.scratch.pattern_tile_records.insert(key, (id, tile.clone()));
+        self.pattern_tiles_by_records.insert(records, (id, tile));
+        id
     }
 }
 
