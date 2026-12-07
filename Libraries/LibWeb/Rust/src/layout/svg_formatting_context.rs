@@ -713,7 +713,7 @@ pub struct FfiSvgAttributeFacts {
     pub before_clip_path_reference_atom: u32,
     pub after_clip_path_reference_atom: u32,
     /// The `startOffset` of a `<textPath>`, against the length of the path it follows.
-    pub text_path_start_offset: FfiSvgNumberPercentage,
+    pub text_path_start_offset: FfiSvgLengthValue,
     /// An `<svg>`'s `width` and `height` where they are a `<length>`, which its natural size is
     /// negotiated from.
     pub natural_width: FfiSvgLengthValue,
@@ -4558,10 +4558,13 @@ impl<'pass> SvgFormattingContext<'pass> {
         });
 
         // https://svgwg.org/svg2-draft/text.html#TextPathElementStartOffsetAttribute
-        let mut start_offset = self
-            .svg_attributes(text_path_box)
-            .text_path_start_offset
-            .resolve_relative_to(shape_path.length());
+        let offset = self.svg_attributes(text_path_box).text_path_start_offset;
+        let mut start_offset = match offset.kind {
+            SVG_LENGTH_KIND_NUMBER => offset.value as f32,
+            SVG_LENGTH_KIND_PERCENTAGE => shape_path.length() * (offset.value / 100.0) as f32,
+            SVG_LENGTH_KIND_LENGTH => resolve_svg_length_in_user_units(&self.run.pass, text_path_box, offset) as f32,
+            _ => 0.0,
+        };
         // FIXME: Take writing mode and text direction into account.
         if extent_start <= extent_end {
             let leading_dx = leading_dx.unwrap_or(0.0);

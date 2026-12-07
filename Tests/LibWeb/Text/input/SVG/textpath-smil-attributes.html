@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<svg id="stage" width="400" height="300">
+    <path id="fallback" d="M 20 40 L 380 40" fill="none"/>
+    <text><textPath id="animated" href="#fallback" path="M 20 100 L 380 100">Text<animate id="pathAnimation"
+        attributeName="path" begin="2s" dur="10s" fill="freeze" to="M 20 200 L 380 200"/></textPath></text>
+    <text><textPath id="offset" href="#fallback" startOffset="0">Text<animate
+        attributeName="startOffset" dur="10s" values="0; 100; 50" keyTimes="0; 0.5; 1"/></textPath></text>
+    <text><textPath id="lengthOffset" href="#fallback" startOffset="20px">Text<animate
+        attributeName="startOffset" dur="10s" from="20px" to="100px"/></textPath></text>
+    <text><textPath id="stackedOffset" href="#fallback" startOffset="0">Text<animate
+        attributeName="startOffset" begin="2s" dur="6s" to="180"/><animate
+        attributeName="startOffset" dur="10s" from="0" to="100"/></textPath></text>
+    <text><textPath id="trailingDotNumber" href="#fallback" startOffset="50.">Text</textPath></text>
+    <text><textPath id="trailingDotPercentage" href="#fallback" startOffset="50.%">Text</textPath></text>
+    <text><textPath id="livePath" href="#fallback">Text<animate
+        attributeName="path" dur="1s" fill="freeze" from="M 20 220 L 380 220" to="M 20 260 L 380 260"/></textPath></text>
+    <text><textPath id="repeatingPath" href="#fallback">Text<animate
+        attributeName="path" dur="1s" repeatCount="indefinite" from="M 20 220 L 380 220" to="M 20 260 L 380 260"/></textPath></text>
+    <text><textPath id="tiedOffset" href="#fallback">Text<animate
+        attributeName="startOffset" dur="10s" from="0" to="100"/><animate
+        attributeName="startOffset" dur="10s" to="180"/></textPath></text>
+    <text><textPath id="stackedPath" href="#fallback">Text<animate
+        attributeName="path" dur="10s" from="M 20 100 L 380 100" to="M 20 200 L 380 200"/><animate
+        attributeName="path" dur="10s" to="M 20 250 L 200 250 L 380 250"/></textPath></text>
+</svg>
+<script>
+promiseTest(async () => {
+    const nextFrame = () => new Promise(resolve => requestAnimationFrame(resolve));
+    let phase = stage.getCurrentTime() % 1;
+    while (phase < 0.1 || phase > 0.9) {
+        await nextFrame();
+        phase = stage.getCurrentTime() % 1;
+    }
+    const point = (element, coordinate) => Math.round(element.getStartPositionOfChar(0)[coordinate]);
+    const liveY = point(repeatingPath, "y");
+    println(`Running path matches an intermediate clock sample: ${Math.abs(liveY - (220 + phase * 40)) <= 1}`);
+    while (stage.getCurrentTime() < 1.05)
+        await nextFrame();
+    println(`Path after the clock runs without a seek: ${point(livePath, "y")}`);
+    stage.pauseAnimations();
+
+    for (const textPath of [trailingDotNumber, trailingDotPercentage]) {
+        println(`Trailing decimal offset (position, base, animated): ${point(textPath, "x")}, ${textPath.startOffset.baseVal.valueInSpecifiedUnits}, ${textPath.startOffset.animVal.valueInSpecifiedUnits}`);
+    }
+    stage.setCurrentTime(0);
+    println(`Before path animation: ${point(animated, "y")}`);
+    stage.setCurrentTime(2.5);
+    println(`Incompatible to-path keeps the lower-priority sample before its switch: ${point(stackedPath, "y")}`);
+    stage.setCurrentTime(5);
+    println(`Length offset position and animated value: ${point(lengthOffset, "x")}, ${lengthOffset.startOffset.animVal.value}`);
+    println(`To-animation uses the running lower-priority offset: ${point(stackedOffset, "x")}`);
+    println(`Equal begin times use sibling order: ${point(tiedOffset, "x")}`);
+    println(`Incompatible to-path takes over at its switch: ${point(stackedPath, "y")}`);
+    stage.setCurrentTime(7);
+    println(`Halfway through path animation: ${point(animated, "y")}`);
+    println(`Between startOffset keyframes: ${point(offset, "x")}`);
+    println(`startOffset base and animated values: ${offset.startOffset.baseVal.value}, ${offset.startOffset.animVal.value}`);
+    println(`Unchanged path attribute: ${animated.getAttribute("path")}`);
+
+    stage.setCurrentTime(13);
+    println(`Frozen path: ${point(animated, "y")}`);
+    println(`Restored startOffset: ${point(offset, "x")}`);
+    stage.setCurrentTime(7);
+    animated.setAttribute("path", "M 20 120 L 380 120");
+    println(`To-animation uses the new base path: ${point(animated, "y")}`);
+    pathAnimation.remove();
+    println(`Restored base path: ${point(animated, "y")}`);
+});
+</script>

@@ -1,0 +1,18 @@
+Running path matches an intermediate clock sample: true
+Path after the clock runs without a seek: 260
+Trailing decimal offset (position, base, animated): 70, 50, 50
+Trailing decimal offset (position, base, animated): 200, 50, 50
+Before path animation: 100
+Incompatible to-path keeps the lower-priority sample before its switch: 125
+Length offset position and animated value: 80, 60
+To-animation uses the running lower-priority offset: 135
+Equal begin times use sibling order: 135
+Incompatible to-path takes over at its switch: 250
+Halfway through path animation: 150
+Between startOffset keyframes: 100
+startOffset base and animated values: 0, 80
+Unchanged path attribute: M 20 100 L 380 100
+Frozen path: 200
+Restored startOffset: 20
+To-animation uses the new base path: 160
+Restored base path: 120

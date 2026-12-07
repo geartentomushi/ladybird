@@ -19,6 +19,7 @@ private:
     virtual void attribute_changed(Utf16FlyString const& name, Optional<Utf16String> const& old_value, Optional<Utf16String> const& value, Optional<Utf16FlyString> const& namespace_) override;
 
     virtual Vector<SVGKeyframe> keyframes(SVGElement const& target, CSS::PropertyID) const override;
+    virtual Optional<SVGTextPathAttributeAnimation> text_path_attribute_keyframes(SVGElement const&) const override;
 };
 
 }

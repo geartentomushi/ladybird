@@ -22,6 +22,7 @@
 #include <LibWeb/SVG/AttributeParsing.h>
 #include <LibWeb/SVG/SMILTimeContainer.h>
 #include <LibWeb/SVG/SVGSVGElement.h>
+#include <LibWeb/SVG/SVGTextPathElement.h>
 #include <LibWeb/SVG/TimeEvent.h>
 #include <LibWeb/WebIDL/DOMException.h>
 
@@ -102,8 +103,6 @@ Optional<CSS::PropertyID> SVGAnimationElement::target_property() const
     if (!property_id.has_value() || property_id == CSS::PropertyID::Custom || !CSS::is_animatable_property(*property_id))
         return {};
 
-    // FIXME: If no matching property is found, the implementation must search for a matching attribute on the target
-    //        element.
     return property_id;
 }
 
@@ -319,6 +318,13 @@ static Animations::KeyframeSetHandle keyframe_set_of(Vector<SVGKeyframe> const& 
 void SVGAnimationElement::update_animation()
 {
     if (auto animation = exchange(m_animation, {}); animation.has_value()) {
+        if (m_text_path_attribute_animation.has_value()) {
+            m_text_path_attribute_animation.clear();
+            if (auto effect = animation->effect(); effect.has_value()) {
+                if (auto* target = as_if<SVGTextPathElement>(effect->target()))
+                    target->refresh_animated_attributes();
+            }
+        }
         exchange(m_animation_time_container, nullptr)->remove_animation(*animation);
         // NB: Canceling an animation that is not idle runs in an execution context, as an Animation's does.
         Optional<HTML::TemporaryExecutionContext> execution_context;
@@ -338,13 +344,19 @@ void SVGAnimationElement::update_animation()
     if (!target)
         return;
     auto property_id = target_property();
-    if (!property_id.has_value())
-        return;
-    if (auto size_property = target->svg_viewport_size_property(CSS::string_from_property_id(*property_id)); size_property.has_value() && !CSS::svg_element_has_css_layout_box(*target))
-        property_id = size_property;
-    auto keyframes = this->keyframes(*target, *property_id);
-    if (keyframes.is_empty())
-        return;
+    Vector<SVGKeyframe> keyframes;
+    Optional<SVGTextPathAttributeAnimation> attribute_animation;
+    if (property_id.has_value()) {
+        if (auto size_property = target->svg_viewport_size_property(CSS::string_from_property_id(*property_id)); size_property.has_value() && !CSS::svg_element_has_css_layout_box(*target))
+            property_id = size_property;
+        keyframes = this->keyframes(*target, *property_id);
+        if (keyframes.is_empty())
+            return;
+    } else {
+        attribute_animation = text_path_attribute_keyframes(*target);
+        if (!attribute_animation.has_value())
+            return;
+    }
     auto begin_time = interval_begin_time();
     if (!begin_time.has_value())
         return;
@@ -405,13 +417,102 @@ void SVGAnimationElement::update_animation()
         .accumulates_motion_path_translation = accumulates_motion_path_translation(),
     };
     m_animation = Animations::AnimationRef::adopt(*Animations::RustFFI::animations_smil_animation_create(&description, Animations::web_animation_perform_host_effect));
-    CSS::record_attr_names_read_by_keyframes(*target, keyframe_set);
+    if (attribute_animation.has_value())
+        m_text_path_attribute_animation = attribute_animation.release_value();
+    else
+        CSS::record_attr_names_read_by_keyframes(*target, keyframe_set);
     m_animation_time_container = time_container;
     time_container->add_animation(*m_animation);
+    if (auto* text_path = text_path_attribute_target(); text_path && time_container->has_begun())
+        text_path->refresh_animated_attributes();
 
     // NB: Time events are raised for intervals that begin from now on.
     if (!m_time_events_last_checked_time.has_value())
         m_time_events_last_checked_time = current_presentation_time();
+}
+
+SVGTextPathElement* SVGAnimationElement::text_path_attribute_target() const
+{
+    if (!m_text_path_attribute_animation.has_value())
+        return nullptr;
+    if (auto effect = m_animation->effect(); effect.has_value())
+        return as_if<SVGTextPathElement>(effect->target());
+    return nullptr;
+}
+
+Optional<SVGTextPathAttributeValue> SVGAnimationElement::sample_text_path_attribute(SVGTextPathElement const& target, Optional<SVGTextPathAttributeValue> const& underlying) const
+{
+    if (!m_text_path_attribute_animation.has_value() || !m_animation_time_container->has_begun())
+        return {};
+    auto const& animation = *m_text_path_attribute_animation;
+    auto progress = Animations::RustFFI::animations_smil_attribute_progress(&m_animation->record(), m_animation_time_container->current_time_in_milliseconds());
+    if (!progress.has_value)
+        return {};
+
+    auto const& frames = animation.keyframes;
+    size_t index = 0;
+    while (index + 1 < frames.size() && frames[index + 1].offset <= progress.value)
+        ++index;
+
+    auto const& from = frames[index];
+    Optional<SVGTextPathAttributeValue> base;
+    auto const* from_value = from.value.ptr();
+    if (!from_value)
+        from_value = underlying.ptr();
+    if (!from_value) {
+        if (animation.name == AttributeNames::path)
+            base = SVGTextPathAttributeValue { parse_path_data(target.get_attribute_value(AttributeNames::path)) };
+        else
+            base = SVGTextPathAttributeValue { target.base_start_offset().value_or(SVGLengthValue::number(0)) };
+        from_value = base.ptr();
+    }
+    auto select_from = [&]() -> Optional<SVGTextPathAttributeValue> {
+        if (from_value == underlying.ptr())
+            return {};
+        if (base.has_value())
+            return base.release_value();
+        return *from_value;
+    };
+    if (index + 1 == frames.size() || progress.value == from.offset)
+        return select_from();
+
+    auto const& to = frames[index + 1];
+    auto fraction = (progress.value - from.offset) / (to.offset - from.offset);
+    if (from.easing.has_value()) {
+        auto easing = from.easing->descriptor();
+        fraction = Animations::RustFFI::animations_smil_attribute_ease(&easing, fraction);
+    }
+    auto const& to_value = *to.value;
+    if (fraction == 0)
+        return select_from();
+    if (fraction == 1)
+        return to_value;
+    if (animation.name == AttributeNames::path) {
+        if (auto path = from_value->get<Path>().interpolate(to_value.get<Path>(), static_cast<float>(fraction)); path.has_value())
+            return SVGTextPathAttributeValue { path.release_value() };
+    } else {
+        auto from_offset = from_value->get<SVGLengthValue>();
+        auto to_offset = to_value.get<SVGLengthValue>();
+        auto interpolate = [fraction](double start, double end) { return start + (end - start) * fraction; };
+        if (from_offset.kind() == SVGLengthValue::Kind::Length && to_offset.kind() == SVGLengthValue::Kind::Length && from_offset.unit() == to_offset.unit())
+            return SVGTextPathAttributeValue { SVGLengthValue::length(interpolate(from_offset.value(), to_offset.value()), from_offset.unit()) };
+        if (from_offset.kind() == SVGLengthValue::Kind::Percentage && to_offset.kind() == SVGLengthValue::Kind::Percentage)
+            return SVGTextPathAttributeValue { SVGLengthValue::percentage(interpolate(from_offset.value(), to_offset.value())) };
+        auto absolute_value = [](SVGLengthValue offset) -> Optional<double> {
+            if (offset.kind() == SVGLengthValue::Kind::Number)
+                return offset.value();
+            if (offset.kind() == SVGLengthValue::Kind::Length && offset.to_length().is_absolute())
+                return offset.to_length().absolute_length_to_px_without_rounding();
+            return {};
+        };
+        auto from_absolute = absolute_value(from_offset);
+        auto to_absolute = absolute_value(to_offset);
+        if (from_absolute.has_value() && to_absolute.has_value())
+            return SVGTextPathAttributeValue { SVGLengthValue::number(interpolate(*from_absolute, *to_absolute)) };
+    }
+    if (fraction < 0.5)
+        return select_from();
+    return to_value;
 }
 
 // https://svgwg.org/specs/animations/#__svg__SVGAnimationElement__onbegin

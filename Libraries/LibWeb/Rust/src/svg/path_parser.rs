@@ -1332,14 +1332,29 @@ pub(crate) fn parse_svg_path_data(input: ak::Utf16StringUnits<'_>) -> Option<Par
 
 /// The path `input` describes, as a new path C++ owns, or null where it describes none.
 #[unsafe(no_mangle)]
-pub extern "C" fn rust_parse_svg_path_data(input: FfiUtf16View<'_>) -> *mut ParsedPath {
+pub extern "C" fn rust_parse_svg_path_data(input: FfiUtf16View<'_>, allow_error_recovery: bool) -> *mut ParsedPath {
     let Some(input) = svg_input(input) else {
         return std::ptr::null_mut();
     };
-    let Some(instructions) = Parser::new(input).parse(true) else {
+    let Some(instructions) = Parser::new(input).parse(allow_error_recovery) else {
         return std::ptr::null_mut();
     };
     Box::into_raw(Box::new(ParsedPath { instructions }))
+}
+
+/// A new path C++ owns, or null when the commands cannot interpolate.
+#[unsafe(no_mangle)]
+pub extern "C" fn rust_svg_path_interpolate(from: &ParsedPath, to: &ParsedPath, progress: f32) -> *mut ParsedPath {
+    if from.instructions.len() != to.instructions.len() {
+        return std::ptr::null_mut();
+    }
+    let from_absolute = from.to_absolute();
+    let to_absolute = to.to_absolute();
+    from_absolute
+        .as_ref()
+        .unwrap_or(from)
+        .interpolate(to_absolute.as_ref().unwrap_or(to), progress)
+        .map_or(std::ptr::null_mut(), |path| Box::into_raw(Box::new(path)))
 }
 
 /// A copy of `path`, as a new path C++ owns.

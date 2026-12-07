@@ -910,6 +910,11 @@ Status tags:
 - **Fix**: Prefer inline path data when it has valid segments, relayout when it changes, and report the character positions along the chosen path.
 - **Out of scope**: SMIL animation of `path` and `startOffset` remains unsupported; three assertions in `textpath-path-attr-smil.tentative.html` remain for follow-up.
 
+### [PR #268](https://github.com/geartentomushi/ladybird/pull/268) — Animate inline SVG text paths with SMIL *(Active)*
+- **Issue**: SVG text stayed on the original path and at the original offset when an animation tried to move it.
+- **Why it existed**: SMIL looked up CSS properties, but `path` and `startOffset` on `<textPath>` are SVG attributes.
+- **Fix**: Sample the attributes on the SVG animation clock and lay out the text with the sampled values without changing the original attributes.
+
 ---
 
 ## CSSOM & Style Performance

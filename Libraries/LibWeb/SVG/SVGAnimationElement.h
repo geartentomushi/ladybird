@@ -12,15 +12,32 @@
 #include <LibWeb/CSS/PropertyNameAndID.h>
 #include <LibWeb/CSS/StyleValues/StyleValue.h>
 #include <LibWeb/Export.h>
+#include <LibWeb/SVG/Path.h>
 #include <LibWeb/SVG/SVGElement.h>
+#include <LibWeb/SVG/SVGLengthValue.h>
 
 namespace Web::SVG {
+
+class SVGTextPathElement;
 
 // A keyframe of the animation of an SVG animation element, whose offset is always specified.
 struct SVGKeyframe {
     double offset { 0 };
     Optional<CSS::EasingFunction> easing;
     HashMap<CSS::PropertyNameAndID, CSS::RustStyleValueHandle> properties;
+};
+
+using SVGTextPathAttributeValue = Variant<Path, SVGLengthValue>;
+
+struct SVGTextPathAttributeKeyframe {
+    double offset;
+    Optional<CSS::EasingFunction> easing;
+    Optional<SVGTextPathAttributeValue> value;
+};
+
+struct SVGTextPathAttributeAnimation {
+    Utf16FlyString name;
+    Vector<SVGTextPathAttributeKeyframe> keyframes;
 };
 
 class SVGAnimationElement : public SVGElement {
@@ -49,6 +66,10 @@ public:
 
     void queue_time_events_if_necessary();
     void dispatch_pending_time_event(Animations::RustFFI::FfiPendingAnimationEvent const&);
+    SVGTextPathElement* text_path_attribute_target() const;
+    Optional<SVGTextPathAttributeValue> sample_text_path_attribute(SVGTextPathElement const&, Optional<SVGTextPathAttributeValue> const& underlying) const;
+    SVGTextPathAttributeAnimation const* text_path_attribute_animation() const { return m_text_path_attribute_animation.ptr(); }
+    Optional<double> interval_begin_time() const;
 
 protected:
     explicit SVGAnimationElement(DOM::RustMadePrefix);
@@ -62,6 +83,7 @@ protected:
 
     virtual Optional<CSS::PropertyID> target_property() const;
     virtual Vector<SVGKeyframe> keyframes(SVGElement const& target, CSS::PropertyID) const = 0;
+    virtual Optional<SVGTextPathAttributeAnimation> text_path_attribute_keyframes(SVGElement const&) const { return {}; }
     virtual bool accumulates_motion_path_translation() const { return false; }
     static SVGKeyframe keyframe(double offset, CSS::PropertyID, CSS::StyleValue const&);
     static void set_keyframe_property(SVGKeyframe&, CSS::PropertyID, CSS::StyleValue const&);
@@ -85,7 +107,6 @@ private:
 
     double current_presentation_time();
     Optional<double> begin_time_from_begin_attribute() const;
-    Optional<double> interval_begin_time() const;
     Optional<double> interval_end_time() const;
     bool is_active_at(double time) const;
     void queue_time_event(Animations::RustFFI::TimeEventType, i32 detail = 0);
@@ -94,6 +115,7 @@ private:
     //     timeline it plays on.
     Optional<Animations::AnimationRef> m_animation;
     GC::Ptr<SMILTimeContainer> m_animation_time_container;
+    Optional<SVGTextPathAttributeAnimation> m_text_path_attribute_animation;
 
     // NB: The latest instance times that the DOM methods created, in milliseconds on the timeline of the SVG document
     //     fragment.
