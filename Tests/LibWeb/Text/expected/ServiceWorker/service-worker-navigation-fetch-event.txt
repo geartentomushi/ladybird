@@ -20,3 +20,5 @@ intercepted navigation: controller activated, navigate manual iframe, clientId e
 POST network fallback: controller activated
 worker declined POST
 network POST body: message=unhandled, requests: 1
+POST network fallback: controller activated
+worker found POST client: true

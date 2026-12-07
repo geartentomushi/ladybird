@@ -447,6 +447,7 @@ void NavigationParamsCreation::try_service_worker_fetch(Vector<NonnullRefPtr<Web
                 return;
             }
             if (!result.has_value()) {
+                self->m_service_worker_declined_client_id = self->m_reserved_client_id;
                 complete(nullptr);
                 return;
             }
@@ -922,6 +923,7 @@ void NavigationParamsCreation::finish()
             .top_level_origin = reserved_client.environment.top_level_origin,
             .is_secure_context = reserved_client.is_secure_context == Web::Fetch::Infrastructure::ReservedClientContext::IsSecureContext::Yes,
         },
+        .service_worker_declined_reserved_client = m_service_worker_declined_client_id == m_reserved_client_id,
         .origin = *m_response_origin,
         .policy_container = move(result_policy_container),
         .final_sandboxing_flag_set = m_final_sandbox_flags,

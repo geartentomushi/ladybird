@@ -22,19 +22,26 @@
             let streamedRedirectBody = "not cancelled";
             let forwardedNavigations = 0;
             let declinedMethod;
+            let declinedClientId;
             self.addEventListener("message", event => {
                 if (event.data === "forwarded")
                     event.source.postMessage("worker forwarded " + forwardedNavigations + " navigation(s)");
                 else if (event.data === "declined")
                     event.source.postMessage("worker declined " + declinedMethod);
+                else if (event.data === "declined client")
+                    event.waitUntil(self.clients.get(declinedClientId).then(client => {
+                        event.source.postMessage("worker found POST client: " + (client?.url.endsWith("/network-post.html") ?? false));
+                    }));
                 else
                     event.source.postMessage("streamed redirect body " + streamedRedirectBody);
             });
 
             self.addEventListener("fetch", event => {
                 const url = new URL(event.request.url);
-                if (url.pathname.endsWith("/network-post.html"))
+                if (url.pathname.endsWith("/network-post.html")) {
                     declinedMethod = event.request.method;
+                    declinedClientId = event.resultingClientId;
+                }
                 if (url.pathname.endsWith("/streamed-redirect.html")) {
                     const chunk = new Uint8Array(64 * 1024);
                     const body = new ReadableStream({
@@ -169,6 +176,16 @@
         const count = await fetch(server.recordedRequestCountURL(networkPostURL));
         println(`network POST body: ${await body.text()}, requests: ${await count.json()}`);
 
+        const freshIframe = document.createElement("iframe");
+        freshIframe.name = `fresh-post-target-${runId}`;
+        document.body.appendChild(freshIframe);
+        form.target = freshIframe.name;
+        println(await new Promise(resolve => {
+            window.addEventListener("message", event => resolve(event.data), { once: true });
+            form.submit();
+        }));
+        println(await askWorker("declined client"));
+        freshIframe.remove();
         iframe.remove();
         await registration.unregister();
     });

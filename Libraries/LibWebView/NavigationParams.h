@@ -24,6 +24,7 @@ struct NavigationParams {
     RefPtr<Web::Fetch::Infrastructure::FetchTimingInfo const> fetch_timing_info;
     Web::HTML::OpenerPolicyEnforcementResult coop_enforcement_result;
     Optional<Web::HTML::NavigationEnvironmentDescriptor> reserved_environment;
+    bool service_worker_declined_reserved_client { false };
     URL::Origin origin;
     NonnullRefPtr<Web::HTML::PolicyContainer const> policy_container;
     Web::HTML::SandboxingFlagSet final_sandboxing_flag_set {};
