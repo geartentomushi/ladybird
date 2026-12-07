@@ -3272,6 +3272,14 @@ impl InlineLevelIterator {
         self.items().iter().find(|item| !sits_between_line_content(item))
     }
 
+    pub(super) fn has_remaining_formatted_line_content(&self) -> bool {
+        self.items().iter().any(|item| match item.type_ {
+            ItemType::AbsolutelyPositionedElement | ItemType::FloatingElement => false,
+            ItemType::Text if item.is_collapsible_whitespace => item.carries_inline_box_edges(),
+            _ => true,
+        })
+    }
+
     pub(crate) fn next_line_content_node(&self) -> Option<Node> {
         self.next_line_content_item().map(|item| item.node)
     }

@@ -4532,7 +4532,7 @@ impl<'context> InlineFormattingContext<'context> {
                         &item,
                         item_index,
                         line_builder,
-                        self.text_box_trim_sides.end && iterator.next_line_content_item().is_none(),
+                        self.text_box_trim_sides.end && !iterator.has_remaining_formatted_line_content(),
                         iterator.next_unbreakable_run_inline_size(self).unwrap_or_default(),
                         fragment_facts,
                     );
