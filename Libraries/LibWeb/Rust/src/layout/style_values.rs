@@ -35,6 +35,29 @@ pub(super) fn classic_scrollbar_gutters(
         (style.overflow_x(), style.overflow_y(), auto.horizontal, auto.vertical)
     };
     let gutter = style.misc_interaction().scrollbar_gutter;
+    if data.kind.get() == NodeKind::Viewport {
+        let mut sides = geometry::Sides::default();
+        let vertical_scrollbar =
+            style.overflow_y() == overflow::SCROLL || (style.overflow_y() == overflow::AUTO && auto.vertical);
+        let horizontal_scrollbar =
+            style.overflow_x() == overflow::SCROLL || (style.overflow_x() == overflow::AUTO && auto.horizontal);
+        let inline_edge_gutter = gutter != 0 && matches!(overflow_block, overflow::AUTO | overflow::HIDDEN);
+        let both_inline_edges =
+            gutter == 2 && matches!(overflow_block, overflow::AUTO | overflow::HIDDEN | overflow::SCROLL);
+        if vertical_scrollbar || (!frame.is_transposed() && inline_edge_gutter) {
+            sides.right = thickness;
+        }
+        if !frame.is_transposed() && both_inline_edges {
+            sides.left = thickness;
+        }
+        if horizontal_scrollbar || (frame.is_transposed() && inline_edge_gutter) {
+            sides.bottom = thickness;
+        }
+        if frame.is_transposed() && both_inline_edges {
+            sides.top = thickness;
+        }
+        return sides;
+    }
     let inline_edge_gutter = overflow_block == overflow::SCROLL
         || (overflow_block == overflow::AUTO && auto_block)
         || (gutter != 0 && matches!(overflow_block, overflow::AUTO | overflow::HIDDEN));

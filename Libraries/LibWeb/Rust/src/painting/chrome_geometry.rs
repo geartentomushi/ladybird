@@ -80,6 +80,9 @@ fn axis_view(rect: &mut CssPixelRect, direction: ScrollDirection) -> AxisView<'_
 }
 
 pub(crate) fn is_chrome_mirrored(arena: &impl PaintRead, slot: NodeSlotId) -> bool {
+    if arena.node_kind_if_live(slot) == Some(NodeKind::Viewport) {
+        return false;
+    }
     arena.node_style_if_live(slot).is_some_and(|style| {
         let writing_mode = style.writing_mode();
         (writing_mode == css_enums::writing_mode::HORIZONTAL_TB && style.direction() == css_enums::direction::RTL)
@@ -371,13 +374,15 @@ impl<'a, Arena: PaintRead> ChromeGeometry<'a, Arena> {
         if !axes.along(direction) && !(has_reserved_gutter && forced) {
             return None;
         }
+        let is_viewport = self.arena.node_kind_if_live(slot) == Some(NodeKind::Viewport);
         if has_reserved_gutter {
             match direction {
                 ScrollDirection::Horizontal => {
                     rect.x += gutters.left;
                     rect.width = (rect.width - gutters.left - gutters.right).max(zero);
-                    let on_top =
-                        gutters.top != zero && (gutters.bottom == zero || frame.horizontal_axis_is_reversed() != rtl);
+                    let on_top = !is_viewport
+                        && gutters.top != zero
+                        && (gutters.bottom == zero || frame.horizontal_axis_is_reversed() != rtl);
                     let rect_thickness = rect_thickness.min(if on_top { gutters.top } else { gutters.bottom });
                     if !on_top {
                         rect.y = rect.bottom() - rect_thickness;
