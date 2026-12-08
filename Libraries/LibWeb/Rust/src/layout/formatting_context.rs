@@ -4869,6 +4869,35 @@ impl LayoutStageJob {
                 prepare_layout_stage(state, kind);
                 output = self.compute(state);
             }
+            if state.arena().data(root).kind.get() == NodeKind::Viewport
+                && let Some(reserved) = state.arena().classic_auto_scrollbars.get(&root).copied()
+                && let Some(viewport) = output
+                    .fragments
+                    .roots
+                    .iter()
+                    .map(|link| &link.fragment)
+                    .find(|fragment| fragment.node == root)
+            {
+                let overflow = viewport.scrollable_overflow.rect_relative_to_padding_box;
+                let padding = viewport.padding_without_gutters();
+                let final_axes = PhysicalAxes {
+                    horizontal: overflow.width > viewport.sides.content_size.width + padding.left + padding.right,
+                    vertical: overflow.height > viewport.sides.content_size.height + padding.top + padding.bottom,
+                };
+                if (reserved.horizontal && !final_axes.horizontal) || (reserved.vertical && !final_axes.vertical) {
+                    // Keep the layout reservation to avoid oscillating back to overflow. Fixed top-layer boxes
+                    // do not contribute to viewport overflow and can use just the scrollbars that will be painted.
+                    let (arena, scratch) = state.arena_mut_and_layout_scratch();
+                    scratch.layout_trace.hand_back_to(&mut arena.layout_trace);
+                    arena.leave_active_layout_pass();
+                    arena.viewport_auto_scrollbars_in_final_overflow = Some(final_axes);
+                    arena.invalidate_fragments_and_intrinsic_sizes_of_self_and_ancestors(root);
+                    scratch.end_layout_pass(arena);
+                    prepare_layout_stage(state, kind);
+                    output = self.compute(state);
+                    state.arena_mut().viewport_auto_scrollbars_in_final_overflow = None;
+                }
+            }
         }
         let mut notifications = commit::commit_replacing(root, state.arena_mut(), &output.fragments);
         let super::run_state::HostFindings {

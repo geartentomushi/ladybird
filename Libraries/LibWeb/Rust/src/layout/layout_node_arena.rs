@@ -1337,6 +1337,7 @@ pub(crate) struct LayoutNodeArena {
     pub(crate) classic_scrollbar_thickness: CssPixels,
     pub(crate) classic_scrollbar_min_track_length: CssPixels,
     pub(super) classic_auto_scrollbars: HashMap<NodeSlotId, crate::painting::chrome_geometry::PhysicalAxes>,
+    pub(super) viewport_auto_scrollbars_in_final_overflow: Option<crate::painting::chrome_geometry::PhysicalAxes>,
     /// Whether the document is an SVG file decoded as an image, which is fixed for its lifetime.
     document_is_decoded_svg: bool,
     decoded_svg_mask: Option<(StyleNodeID, crate::painting::host::FfiSvgMaskImageGeometry)>,
@@ -1576,6 +1577,7 @@ impl LayoutNodeArena {
             classic_scrollbar_thickness: CssPixels::default(),
             classic_scrollbar_min_track_length: CssPixels::default(),
             classic_auto_scrollbars: HashMap::default(),
+            viewport_auto_scrollbars_in_final_overflow: None,
             document_is_decoded_svg: (false),
             decoded_svg_mask: None,
             active_layout_pass_depth: 0,

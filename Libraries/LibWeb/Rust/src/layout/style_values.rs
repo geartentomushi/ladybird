@@ -22,7 +22,8 @@ pub(super) fn classic_scrollbar_gutters(
     style: ComputedValuesView<'_>,
     data: &NodeData,
 ) -> geometry::Sides {
-    classic_scrollbar_gutters_with_stability(arena, node, style, data, style.misc_interaction().scrollbar_gutter)
+    let auto = arena.classic_auto_scrollbars.get(&node).copied().unwrap_or_default();
+    classic_scrollbar_gutters_with_stability(arena, style, data, style.misc_interaction().scrollbar_gutter, auto)
 }
 
 pub(super) fn classic_scrollbar_only_gutters(
@@ -31,15 +32,20 @@ pub(super) fn classic_scrollbar_only_gutters(
     style: ComputedValuesView<'_>,
     data: &NodeData,
 ) -> geometry::Sides {
-    classic_scrollbar_gutters_with_stability(arena, node, style, data, 0)
+    let mut auto = arena.classic_auto_scrollbars.get(&node).copied().unwrap_or_default();
+    if let Some(final_axes) = arena.viewport_auto_scrollbars_in_final_overflow {
+        auto.horizontal &= final_axes.horizontal;
+        auto.vertical &= final_axes.vertical;
+    }
+    classic_scrollbar_gutters_with_stability(arena, style, data, 0, auto)
 }
 
 fn classic_scrollbar_gutters_with_stability(
     arena: &LayoutNodeArena,
-    node: Node,
     style: ComputedValuesView<'_>,
     data: &NodeData,
     gutter: u8,
+    auto: crate::painting::chrome_geometry::PhysicalAxes,
 ) -> geometry::Sides {
     let thickness = arena.classic_scrollbar_thickness;
     if thickness == CssPixels::default() || !can_reserve_classic_scrollbar_gutters(style, data) {
@@ -47,7 +53,6 @@ fn classic_scrollbar_gutters_with_stability(
     }
 
     let frame = geometry::Frame::of(style.writing_mode());
-    let auto = arena.classic_auto_scrollbars.get(&node).copied().unwrap_or_default();
     let (overflow_inline, overflow_block, auto_inline, auto_block) = if frame.is_transposed() {
         (style.overflow_y(), style.overflow_x(), auto.vertical, auto.horizontal)
     } else {

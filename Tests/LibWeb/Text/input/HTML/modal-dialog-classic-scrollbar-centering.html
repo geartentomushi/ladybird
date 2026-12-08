@@ -30,5 +30,11 @@
         report("With a scrollbar in a stable gutter", false, true);
         document.body.style.height = "";
         report("With an empty stable gutter", false, false);
+        root.style.scrollbarGutter = "";
+        const probe = document.createElement("div");
+        probe.style.cssText = `position: absolute; top: 0; left: 0; height: 100%; aspect-ratio: ${(innerWidth + 4) / innerHeight}`;
+        document.body.appendChild(probe);
+        println(`Layout reserved scrollbar space: ${(probe.offsetHeight < innerHeight) === classic}`);
+        report("With a reservation that eliminates overflow", false, false);
     });
 </script>
