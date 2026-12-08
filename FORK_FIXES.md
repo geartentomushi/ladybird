@@ -331,6 +331,11 @@ Status tags:
 - **Why it existed**: Only classic element scrollports reserved layout space.
 - **Fix**: Apply the root's gutter to the viewport, size the initial containing block inside it, and exclude only actual scrollbars from the viewport's CSSOM client dimensions.
 
+### [PR #294](https://github.com/geartentomushi/ladybird/pull/294) — Center modal dialogs above classic scrollbars *(Active)*
+- **Issue**: A modal dialog was too low when a classic horizontal scrollbar took up space in the viewport.
+- **Why it existed**: Fixed top-layer boxes ignored all viewport gutters, including space occupied by a scrollbar.
+- **Fix**: Exclude space occupied by a classic scrollbar from fixed top-layer placement while keeping empty gutters unchanged.
+
 ### [PR #200](https://github.com/geartentomushi/ladybird/pull/200) — Relayout after scrollbar gutter changes *(Active)*
 - **Issue**: Changing `scrollbar-gutter` or `scrollbar-width` could leave classic scrollports at their old sizes.
 - **Why it existed**: Style invalidation did not treat either property as a layout change.
