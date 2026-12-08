@@ -232,8 +232,7 @@ void register_geometry_host(Layout::NodeArena& arena)
             auto navigable = layout_node->document().navigable();
             auto stable_node_id = async_scroll_node_stable_id(*layout_node);
             if (navigable && stable_node_id.has_value() && !navigable->has_ongoing_smooth_scroll(*stable_node_id))
-                (void)set_scroll_offset(*layout_node, offset, CompositorScrollRequest::ProgrammaticJump);
-        },
+                (void)set_scroll_offset(*layout_node, offset, CompositorScrollRequest::ProgrammaticJump); },
         .schedule_scroll_anchor_adjustments = [](void* context) {
             if (auto* document = static_cast<Layout::NodeArena*>(context)->document())
                 document->schedule_scroll_anchor_adjustments(); },
