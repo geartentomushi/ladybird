@@ -181,7 +181,7 @@ Status tags:
 
 ## Layout & Rendering
 
-### Keep classic viewport scrollbars on the right and bottom in vertical writing modes *(Active)*
+### [PR #293](https://github.com/geartentomushi/ladybird/pull/293) — Keep classic viewport scrollbars on the right and bottom in vertical writing modes *(Active)*
 - **Issue**: Pages with `writing-mode: vertical-rl` on the root element and classic scrollbars shifted content 15px to the right, breaking orthogonal writing-mode sizing tests (`sizing-orthog-vrl-in-htb-*`).
 - **Why it existed**: Classic scrollbar gutter computation and chrome mirroring treated the viewport like a regular element, placing the vertical scrollbar gutter on the physical left in `vertical-rl` instead of keeping it on the physical right.
 - **Fix**: Keep the viewport's classic vertical scrollbar on the right and horizontal scrollbar on the bottom across writing modes and directions (matching Chrome and Firefox), while leaving `scrollbar-gutter: both-edges` symmetric and non-viewport scroll containers unchanged.
