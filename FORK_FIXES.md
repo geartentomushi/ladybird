@@ -1208,6 +1208,11 @@ Status tags:
 
 ## Loading, Compatibility & Web APIs
 
+### [PR #292](https://github.com/geartentomushi/ladybird/pull/292) — Exclude scrollbars from IntersectionObserver root bounds *(Active)*
+- **Issue**: With classic (space-taking) scrollbars, IntersectionObserver reported root bounds 15px too wide or tall, so 12 WPT files in `/intersection-observer/` failed in the nightly.
+- **Why it existed**: The viewport root used the full window size including the scrollbar, and an element root always used its border box instead of the padding area inside its scrollbars.
+- **Fix**: Use the visible area without scrollbars for the viewport root, and the padding area minus scrollbars for element roots that clip their content; tables with `overflow: scroll` keep their border box, as the CSS tables spec says.
+
 ### [PR #250](https://github.com/geartentomushi/ladybird/pull/250) — Expose mutable `ViewTransition.types` (`ViewTransitionTypeSet`) *(Active)*
 - **Issue**: Scripts using View Transitions Level 2 could not read or mutate `transition.types` because `ViewTransitionTypeSet` and `ViewTransition.types` were missing, and calling `document.startViewTransition()` on an idle or detached document could hang without settling.
 - **Why it existed**: `ViewTransition` did not expose a `types` `setlike<DOMString>` object, and `Document::start_view_transition()` neither requested a rendering update for pending transition operations nor skipped transitions on non-fully-active documents.

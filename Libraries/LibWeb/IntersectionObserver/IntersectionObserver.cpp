@@ -19,6 +19,7 @@
 #include <LibWeb/HTML/Scripting/Environments.h>
 #include <LibWeb/HTML/Window.h>
 #include <LibWeb/IntersectionObserver/IntersectionObserver.h>
+#include <LibWeb/Layout/LayoutRustBridge.h>
 #include <LibWeb/Layout/Viewport.h>
 #include <LibWeb/Page/Page.h>
 #include <LibWeb/Page/RenderingStats.h>
@@ -377,20 +378,48 @@ CSSPixelRect IntersectionObserver::root_intersection_rectangle(Layout::BegunRead
                 return {};
             rect = *intersection;
         }
+
+        // NOTE: The viewport excludes the space classic scrollbars take, as the root element's clientWidth and
+        //       clientHeight do.
+        if (Layout::classic_scrollbars_enabled(*document)) {
+            if (auto const* viewport = document->layout_node(read); viewport && Painting::has_committed_box(*viewport)) {
+                auto viewport_size = document->viewport_rect().size();
+                auto scrollbar_size = Painting::viewport_scrollbar_size(*viewport);
+                rect.intersect(CSSPixelRect {
+                    CSSPixelPoint { 0, 0 },
+                    CSSPixelSize { max(CSSPixels {}, viewport_size.width() - scrollbar_size.width()), max(CSSPixels {}, viewport_size.height() - scrollbar_size.height()) },
+                });
+            }
+        }
         intersection_root_is_scrollable = true;
     } else {
         VERIFY(intersection_root.has<GC::Ref<DOM::Element>>());
         auto element = intersection_root.get<GC::Ref<DOM::Element>>();
 
-        // FIXME: Otherwise, if the intersection root has a content clip,
-        //          it’s the element’s content area.
+        auto const* layout_node = element->layout_node(read);
+        bool has_committed_box = layout_node && Painting::has_committed_box(*layout_node);
 
-        // Otherwise,
-        //    it’s the result of getting the bounding box for the intersection root.
-        rect = visual_animation_sample_time.has_value()
-            ? element->bounding_client_rect_assuming_layout_clean(read, *visual_animation_sample_time)
-            : element->bounding_client_rect_assuming_layout_clean();
-        if (auto const* layout_node = element->layout_node(read); layout_node && Painting::has_committed_box(*layout_node))
+        // Otherwise, if the intersection root has a content clip,
+        //    it’s the element’s padding area.
+        // NOTE: The padding area excludes the scrollbar gutters, as the element's clientWidth and clientHeight do.
+        Optional<CSSPixelRect> content_clip_rect;
+        if (has_committed_box) {
+            auto viewport_mapping = visual_animation_sample_time.has_value()
+                ? Painting::viewport_mapping_with_visual_animations_sampled_at(element->document(), *visual_animation_sample_time)
+                : Painting::viewport_mapping(element->document());
+            content_clip_rect = Painting::intersection_observer_root_content_clip_rect(*layout_node, viewport_mapping);
+        }
+
+        if (content_clip_rect.has_value()) {
+            rect = *content_clip_rect;
+        } else {
+            // Otherwise,
+            //    it’s the result of getting the bounding box for the intersection root.
+            rect = visual_animation_sample_time.has_value()
+                ? element->bounding_client_rect_assuming_layout_clean(read, *visual_animation_sample_time)
+                : element->bounding_client_rect_assuming_layout_clean();
+        }
+        if (has_committed_box)
             intersection_root_is_scrollable = layout_node->is_scroll_container();
     }
 
