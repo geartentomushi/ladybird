@@ -1077,6 +1077,27 @@ impl<'pass> NodeFacts<'pass> {
             let last_remembered = self.pass.arena().element_last_remembered_size(self.node);
             let skips_contents = self.pass.arena().node_skips_its_contents(self.node, style);
             apply_inline_size_containment(&mut facts, style, last_remembered, skips_contents);
+        } else if self.data().kind.get() == NodeKind::TextAreaBox
+            && self.pass.arena().classic_scrollbar_thickness != CssPixels::default()
+            && !self.node_has_size_containment()
+            && let Some(style) = node_style_view(self.data())
+        {
+            let size = &mut facts.auto_content_size;
+            let inline_size = if geometry::Frame::of(style.writing_mode()).is_transposed() {
+                &mut size.height
+            } else {
+                &mut size.width
+            };
+            if let Some(inline_size) = inline_size {
+                *inline_size = (*inline_size
+                    + style_values::textarea_classic_scrollbar_inline_adjustment(
+                        self.pass.arena(),
+                        self.node,
+                        style,
+                        self.data(),
+                    ))
+                .max(CssPixels::default());
+            }
         }
         facts
     }

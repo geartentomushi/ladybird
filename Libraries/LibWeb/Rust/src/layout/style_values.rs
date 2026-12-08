@@ -110,6 +110,32 @@ pub(super) fn classic_scrollbar_gutters(
     sides
 }
 
+pub(super) fn textarea_classic_scrollbar_inline_adjustment(
+    arena: &LayoutNodeArena,
+    node: Node,
+    style: ComputedValuesView<'_>,
+    data: &NodeData,
+) -> CssPixels {
+    if !can_reserve_classic_scrollbar_gutters(style, data) {
+        return CssPixels::default();
+    }
+    let frame = geometry::Frame::of(style.writing_mode());
+    let overflow_block = if frame.is_transposed() {
+        style.overflow_x()
+    } else {
+        style.overflow_y()
+    };
+    // The textarea effective width includes one scrollbar even if auto overflow does not need one.
+    // Layout already counts any actual gutters as padding, so adjust only by the difference.
+    let allowance = if matches!(overflow_block, overflow::AUTO | overflow::SCROLL) {
+        arena.classic_scrollbar_thickness
+    } else {
+        CssPixels::default()
+    };
+    let gutters = classic_scrollbar_gutters(arena, node, style, data).in_frame(geometry::Frame::PHYSICAL, frame);
+    allowance - gutters.left - gutters.right
+}
+
 /// A resolved px-or-auto inset produced by anchor resolution. It takes
 /// precedence over every style read and reports
 /// contains_anchor_function() == false.
