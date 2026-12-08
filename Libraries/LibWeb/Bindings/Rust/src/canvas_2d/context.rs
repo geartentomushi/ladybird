@@ -27,6 +27,7 @@ use super::host::CompositorTransport;
 use crate::bindings::interface::Wrappable;
 use crate::html::canvas_rendering_context2d::CanvasDirection;
 use crate::html::canvas_rendering_context2d_settings::CanvasRenderingContext2DSettings;
+use crate::html::canvas_text_drawing_styles::CanvasFontVariantCaps;
 use crate::html::predefined_color_space::PredefinedColorSpace;
 
 pub(crate) type CanvasRecorder = Recorder<CompositorTransport>;
@@ -635,6 +636,16 @@ impl ContextState {
         let font_selection = FontSelection::of(&self.drawing_state());
         if let Some(font) = self.canvas.resolve_font(font, font_selection) {
             self.drawing_state_mut(vm).font = Some(font);
+        }
+    }
+
+    pub(crate) fn set_font_from_attribute(&self, vm: &Vm, font: &Utf16String) {
+        let mut selection = FontSelection::of(&self.drawing_state());
+        selection.font_variant_caps = CanvasFontVariantCaps::Normal;
+        if let Some(font) = self.canvas.resolve_font(font, selection) {
+            let mut state = self.drawing_state_mut(vm);
+            state.font_variant_caps = CanvasFontVariantCaps::Normal;
+            state.font = Some(font);
         }
     }
 

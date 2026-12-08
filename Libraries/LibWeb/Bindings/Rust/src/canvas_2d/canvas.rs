@@ -160,7 +160,7 @@ struct ResolvedFontAbi {
 pub(crate) struct FontSelection {
     font_kerning: CanvasFontKerning,
     font_stretch: CanvasFontStretch,
-    font_variant_caps: CanvasFontVariantCaps,
+    pub(crate) font_variant_caps: CanvasFontVariantCaps,
     text_rendering: CanvasTextRendering,
 }
 

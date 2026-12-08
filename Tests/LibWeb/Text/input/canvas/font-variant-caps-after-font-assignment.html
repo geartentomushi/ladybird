@@ -1,0 +1,18 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<script>
+    test(() => {
+        for (const canvas of [document.createElement("canvas"), new OffscreenCanvas(300, 150)]) {
+            const context = canvas.getContext("2d");
+            context.font = "31px serif";
+            const width = context.measureText("Hello World").width;
+            context.font = "32px serif";
+            context.fontVariantCaps = "small-caps";
+            context.font = "inherit";
+            println(context.fontVariantCaps);
+            context.font = "31px serif";
+            println(context.fontVariantCaps);
+            println(context.measureText("Hello World").width === width);
+        }
+    });
+</script>
