@@ -437,18 +437,19 @@ void ConnectionFromClient::handle_navigation_service_worker_fetch(u64 request_id
         }
         auto type = to_underlying(response->type());
         auto internal = response->unsafe_response();
+        auto const& navigation_response = response->type() == Response::Type::CORS ? *response : *internal;
         Web::HTML::NavigationResponseDescriptor descriptor {
             .url_list = internal->url_list(),
             .status = internal->status(),
             .status_message = internal->status_message(),
-            .headers = internal->header_list()->headers(),
+            .headers = navigation_response.header_list()->headers(),
             .cache_state = internal->cache_state(),
             .redirect_taint = internal->redirect_taint(),
             .body = {},
             .webdriver_bidi_network_response = {},
         };
         if (auto body = internal->body(); body.has_value()) {
-            auto location = internal->location_url({});
+            auto location = navigation_response.location_url({});
             if (Web::Fetch::Infrastructure::is_redirect_status(internal->status()) && !location.is_error() && location.value().has_value()) {
                 if (auto* channel = body->bytes().get_pointer<NonnullRefPtr<Web::Fetch::Engine::FetchByteChannel>>())
                     (void)(*channel)->cancel();

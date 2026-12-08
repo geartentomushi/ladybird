@@ -472,6 +472,8 @@ void NavigationParamsCreation::dispatch_service_worker_fetch(WebContentClient& e
                 complete(BasicFilteredResponse::create(move(response)));
                 break;
             case Response::Type::CORS:
+                // WebContent sends the header list that CORS already exposed to the worker.
+                response->set_cors_exposed_header_name_list(response->header_list()->unique_names());
                 complete(CORSFilteredResponse::create(move(response)));
                 break;
             case Response::Type::Opaque:
