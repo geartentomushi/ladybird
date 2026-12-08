@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<script src="include.js"></script>
+<body>
+<script>
+    promiseTest(async () => {
+        for (const openDocument of [false, true]) {
+            const iframe = document.createElement("iframe");
+            const loaded = new Promise(resolve => iframe.addEventListener("load", resolve, { once: true }));
+            iframe.src = "wpt-import/common/blank.html";
+            document.body.append(iframe);
+            iframe.contentWindow.marker = "initial window";
+            if (openDocument) {
+                iframe.contentDocument.open();
+                iframe.src = "wpt-import/common/blank.html";
+            }
+            await loaded;
+            println(iframe.contentDocument.URL === iframe.src);
+            println(iframe.contentWindow.marker);
+            iframe.remove();
+        }
+    });
+</script>

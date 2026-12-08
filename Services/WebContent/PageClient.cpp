@@ -502,6 +502,11 @@ void PageClient::page_did_change_hosted_navigable_state(Web::HTML::CrossProcessI
     client().async_did_change_hosted_navigable_state(m_id, navigable_id, state);
 }
 
+void PageClient::page_did_open_initial_about_blank(Web::HTML::CrossProcessId navigable_id, Web::HTML::CrossProcessId document_id)
+{
+    client().async_did_open_initial_about_blank(m_id, navigable_id, document_id);
+}
+
 void PageClient::page_did_set_opener_browsing_context(Web::HTML::CrossProcessId navigable_id, Optional<Web::HTML::CrossProcessId> opener_navigable_id)
 {
     client().async_did_set_opener_browsing_context(m_id, navigable_id, opener_navigable_id);

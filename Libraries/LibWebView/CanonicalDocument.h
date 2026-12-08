@@ -65,6 +65,7 @@ public:
 
     // https://html.spec.whatwg.org/multipage/dom.html#is-initial-about:blank
     bool is_initial_about_blank() const { return m_is_initial_about_blank == IsInitialAboutBlank::Yes; }
+    void clear_initial_about_blank() { m_is_initial_about_blank = IsInitialAboutBlank::No; }
 
     // https://html.spec.whatwg.org/multipage/dom.html#concept-document-coop
     Web::HTML::OpenerPolicy const& opener_policy() const { return m_opener_policy; }
