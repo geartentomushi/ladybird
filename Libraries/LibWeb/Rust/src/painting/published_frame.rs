@@ -546,7 +546,9 @@ fn first_line_background_rect(
     use crate::layout::line_builder::font_metric_in_whole_pixels;
 
     let line = &side.lines()[line_index];
-    if line.fragment_count == 0 {
+    // https://w3c.github.io/mathml-core/#new-display-math-value
+    // Boxes with display: math do not contribute a first formatted line to their ancestors.
+    if line.fragment_count == 0 || line.has_only_math_fragments {
         return None;
     }
     let frame = Frame::of(line.writing_mode);

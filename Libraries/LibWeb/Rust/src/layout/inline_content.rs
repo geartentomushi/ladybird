@@ -197,6 +197,8 @@ pub struct LineRecord {
     pub rect: used_values::FfiCssPixelRect,
     pub first_fragment: u32,
     pub fragment_count: u32,
+    /// Considers original content, including fragments hidden by overflow.
+    pub(crate) has_only_math_fragments: bool,
     pub(crate) is_empty: bool,
     pub(crate) horizontal_extent: CssPixels,
     pub(crate) reusable_atomic_prefix: bool,
@@ -752,6 +754,16 @@ impl InlineContent {
                 rect: inline_formatting_context::line_rect(line, content_inline_size),
                 first_fragment: (fragment_count - visible_fragment_count) as u32,
                 fragment_count: visible_fragment_count as u32,
+                has_only_math_fragments: line
+                    .fragments
+                    .iter()
+                    .filter(|fragment| !fragment.is_text_overflow_ellipsis && !fragment.is_block_ellipsis)
+                    .all(|fragment| {
+                        fragment.is_atomic_inline
+                            && arena
+                                .style_view(fragment.layout_node)
+                                .is_some_and(|style| style.display().is_math_inside())
+                    }),
                 reusable_atomic_prefix: !line.fragments.is_empty()
                     && !line.has_block_level_box
                     && line.static_position_markers.is_empty()
