@@ -32,11 +32,10 @@ pub(super) fn classic_scrollbar_only_gutters(
     style: ComputedValuesView<'_>,
     data: &NodeData,
 ) -> geometry::Sides {
-    let mut auto = arena.classic_auto_scrollbars.get(&node).copied().unwrap_or_default();
-    if let Some(final_axes) = arena.viewport_auto_scrollbars_in_final_overflow {
-        auto.horizontal &= final_axes.horizontal;
-        auto.vertical &= final_axes.vertical;
-    }
+    let auto = arena
+        .viewport_auto_scrollbars_in_final_overflow
+        .or_else(|| arena.classic_auto_scrollbars.get(&node).copied())
+        .unwrap_or_default();
     classic_scrollbar_gutters_with_stability(arena, style, data, 0, auto)
 }
 

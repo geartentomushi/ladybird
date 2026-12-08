@@ -4780,32 +4780,15 @@ fn auto_scrollbars_needed(
         // Only add a scrollbar induced by the opposite scrollbar if its track has room for thumb travel.
         let reserved = arena.classic_auto_scrollbars.get(&node).copied().unwrap_or_default();
         let min_track_length = arena.classic_scrollbar_min_track_length;
-        let is_viewport = data.kind.get() == NodeKind::Viewport;
-        let can_add_scrollbar = |reserved: bool, start, end, opposite_reserved: bool, track_length| {
-            if start != zero || end != zero {
-                // Fixed top-layer boxes need to know when a stable viewport gutter is occupied.
-                is_viewport && !reserved
-            } else {
-                !opposite_reserved || track_length >= min_track_length
-            }
-        };
         let horizontal = style.overflow_x() == overflow::AUTO
-            && can_add_scrollbar(
-                reserved.horizontal,
-                gutters.top,
-                gutters.bottom,
-                reserved.vertical,
-                scrollport_width,
-            )
+            && gutters.top == zero
+            && gutters.bottom == zero
+            && (!reserved.vertical || scrollport_width >= min_track_length)
             && overflow_rect.width > scrollport_width;
         let vertical = style.overflow_y() == overflow::AUTO
-            && can_add_scrollbar(
-                reserved.vertical,
-                gutters.left,
-                gutters.right,
-                reserved.horizontal,
-                scrollport_height,
-            )
+            && gutters.left == zero
+            && gutters.right == zero
+            && (!reserved.horizontal || scrollport_height >= min_track_length)
             && overflow_rect.height > scrollport_height;
         if horizontal || vertical {
             let axes = needed.entry(node).or_default();
@@ -4870,7 +4853,9 @@ impl LayoutStageJob {
                 output = self.compute(state);
             }
             if state.arena().data(root).kind.get() == NodeKind::Viewport
-                && let Some(reserved) = state.arena().classic_auto_scrollbars.get(&root).copied()
+                && state.arena().has_style_engine()
+                && state.arena().top_layer_element(0).is_some()
+                && let Some(style) = node_facts::node_style_view(state.arena().data(root))
                 && let Some(viewport) = output
                     .fragments
                     .roots
@@ -4878,15 +4863,27 @@ impl LayoutStageJob {
                     .map(|link| &link.fragment)
                     .find(|fragment| fragment.node == root)
             {
+                let reserved = state
+                    .arena()
+                    .classic_auto_scrollbars
+                    .get(&root)
+                    .copied()
+                    .unwrap_or_default();
+                let gutters = viewport.scrollbar_gutters();
+                let zero = CssPixels::default();
                 let overflow = viewport.scrollable_overflow.rect_relative_to_padding_box;
                 let padding = viewport.padding_without_gutters();
                 let final_axes = PhysicalAxes {
-                    horizontal: overflow.width > viewport.sides.content_size.width + padding.left + padding.right,
-                    vertical: overflow.height > viewport.sides.content_size.height + padding.top + padding.bottom,
+                    horizontal: style.overflow_x() == overflow::AUTO
+                        && (gutters.top > zero || gutters.bottom > zero)
+                        && overflow.width > viewport.sides.content_size.width + padding.left + padding.right,
+                    vertical: style.overflow_y() == overflow::AUTO
+                        && (gutters.left > zero || gutters.right > zero)
+                        && overflow.height > viewport.sides.content_size.height + padding.top + padding.bottom,
                 };
-                if (reserved.horizontal && !final_axes.horizontal) || (reserved.vertical && !final_axes.vertical) {
-                    // Keep the layout reservation to avoid oscillating back to overflow. Fixed top-layer boxes
-                    // do not contribute to viewport overflow and can use just the scrollbars that will be painted.
+                if reserved.horizontal != final_axes.horizontal || reserved.vertical != final_axes.vertical {
+                    // Fixed top-layer boxes do not contribute to viewport overflow. Update their insets
+                    // without changing the space reserved by viewport layout.
                     let (arena, scratch) = state.arena_mut_and_layout_scratch();
                     scratch.layout_trace.hand_back_to(&mut arena.layout_trace);
                     arena.leave_active_layout_pass();
