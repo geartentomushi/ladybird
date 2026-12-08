@@ -42,5 +42,22 @@
         println("viewport with only a horizontal scrollbar: " + (root.clientWidth === innerWidth
             && root.clientHeight === innerHeight - gutter));
         println("viewport scroll height: " + (root.scrollHeight === root.clientHeight));
+        root.style.scrollbarGutter = "auto";
+        root.style.writingMode = "vertical-rl";
+        root.style.direction = "ltr";
+        root.style.overflow = "hidden scroll";
+        const vrlProbe = document.createElement("div");
+        vrlProbe.style.cssText = "position: absolute; left: 8px; top: 0; width: 10px; height: 10px";
+        document.body.append(vrlProbe);
+        const vrlRect = vrlProbe.getBoundingClientRect();
+        println("vertical-rl viewport vertical scrollbar on right: " + (vrlRect.left === 8
+            && root.clientLeft === 0 && root.clientWidth === innerWidth - gutter));
+        root.style.direction = "rtl";
+        root.style.overflow = "scroll";
+        const vrlRtlRect = vrlProbe.getBoundingClientRect();
+        println("vertical-rl rtl viewport scrollbars on right and bottom: " + (vrlRtlRect.left === 8
+            && vrlRtlRect.top === 0 && root.clientWidth === innerWidth - gutter
+            && root.clientHeight === innerHeight - gutter));
+        vrlProbe.remove();
     });
 </script>

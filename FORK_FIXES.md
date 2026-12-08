@@ -181,6 +181,11 @@ Status tags:
 
 ## Layout & Rendering
 
+### Keep classic viewport scrollbars on the right and bottom in vertical writing modes *(Active)*
+- **Issue**: Pages with `writing-mode: vertical-rl` on the root element and classic scrollbars shifted content 15px to the right, breaking orthogonal writing-mode sizing tests (`sizing-orthog-vrl-in-htb-*`).
+- **Why it existed**: Classic scrollbar gutter computation and chrome mirroring treated the viewport like a regular element, placing the vertical scrollbar gutter on the physical left in `vertical-rl` instead of keeping it on the physical right.
+- **Fix**: Keep the viewport's classic vertical scrollbar on the right and horizontal scrollbar on the bottom across writing modes and directions (matching Chrome and Firefox), while leaving `scrollbar-gutter: both-edges` symmetric and non-viewport scroll containers unchanged.
+
 ### [PR #242](https://github.com/geartentomushi/ladybird/pull/242) — Match author-styled dropdowns to `appearance: menulist-button` *(Active)*
 - **Issue**: Drop-down selects with `appearance: menulist-button` could still show a rounded native frame, unlike drop-down selects styled with an author background or border.
 - **Why it existed**: Painting treated `menulist-button` like `auto` even though HTML defines it to use the drop-down's non-native appearance.
