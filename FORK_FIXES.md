@@ -491,10 +491,10 @@ Status tags:
 - **Issue**: An outside marker's full line height could enlarge a list item after its line was trimmed, leaving excess space between items.
 - **Fix**: Port the marker sizing check from [upstream Ladybird PR #16986](https://github.com/LadybirdBrowser/ladybird/pull/16986). When trimming reaches a list item, keep its trimmed size instead of flooring it to the marker's untrimmed line height again.
 
-### Don't paint first-line backgrounds behind a line containing only MathML *(Active; PR pending)*
+### Skip first-line backgrounds on lines containing only MathML *(Active; PR pending)*
 - **Issue**: A `::first-line` background appeared behind a standalone inline formula.
 - **Why it existed**: The background painter counted inline math boxes as first-line content even when they were the only content.
-- **Fix**: Suppress the background when the first line contains only inline math boxes; don't move it to later lines.
+- **Fix**: Suppress the background when the first line contains only inline math boxes rather than moving it to a later line.
 - **PR**: [#295](https://github.com/geartentomushi/ladybird/pull/295)
 
 ### Paint the `::first-line` background color *(Active; PR pending)*
