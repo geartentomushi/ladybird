@@ -495,7 +495,7 @@ Status tags:
 - **Issue**: A `::first-line` background appeared behind a standalone inline formula.
 - **Why it existed**: The background painter counted inline math boxes as first-line content even when they were the only content.
 - **Fix**: Suppress the background when the first line contains only inline math boxes; don't move it to later lines.
-- **PR**: TBD
+- **PR**: [#295](https://github.com/geartentomushi/ladybird/pull/295)
 
 ### Paint the `::first-line` background color *(Active; PR pending)*
 - **Issue**: The first-line background color computed correctly but was not painted, so `text-box-trim-first-line-pseudo-003` did not match its reference.
