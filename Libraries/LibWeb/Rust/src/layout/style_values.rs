@@ -22,6 +22,25 @@ pub(super) fn classic_scrollbar_gutters(
     style: ComputedValuesView<'_>,
     data: &NodeData,
 ) -> geometry::Sides {
+    classic_scrollbar_gutters_with_stability(arena, node, style, data, style.misc_interaction().scrollbar_gutter)
+}
+
+pub(super) fn classic_scrollbar_only_gutters(
+    arena: &LayoutNodeArena,
+    node: Node,
+    style: ComputedValuesView<'_>,
+    data: &NodeData,
+) -> geometry::Sides {
+    classic_scrollbar_gutters_with_stability(arena, node, style, data, 0)
+}
+
+fn classic_scrollbar_gutters_with_stability(
+    arena: &LayoutNodeArena,
+    node: Node,
+    style: ComputedValuesView<'_>,
+    data: &NodeData,
+    gutter: u8,
+) -> geometry::Sides {
     let thickness = arena.classic_scrollbar_thickness;
     if thickness == CssPixels::default() || !can_reserve_classic_scrollbar_gutters(style, data) {
         return geometry::Sides::default();
@@ -34,7 +53,6 @@ pub(super) fn classic_scrollbar_gutters(
     } else {
         (style.overflow_x(), style.overflow_y(), auto.horizontal, auto.vertical)
     };
-    let gutter = style.misc_interaction().scrollbar_gutter;
     if data.kind.get() == NodeKind::Viewport {
         let mut sides = geometry::Sides::default();
         let vertical_scrollbar =

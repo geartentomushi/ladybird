@@ -1,0 +1,29 @@
+<!doctype html>
+<meta name="variant" content="?classic">
+<meta name="variant" content="?overlay">
+<style>
+    body { margin: 0; }
+    dialog { width: 100px; height: 100px; padding: 0; border: 0; }
+</style>
+<script src="../include.js"></script>
+<dialog></dialog>
+<script>
+    test(() => {
+        const root = document.documentElement;
+        const dialog = document.querySelector("dialog");
+        const classic = new URLSearchParams(location.search).has("classic");
+        const report = (label, scrollbarX, scrollbarY) => {
+            const rect = dialog.getBoundingClientRect();
+            println(`${label}: ${((innerHeight > root.clientHeight) === (classic && scrollbarX))
+                && ((innerWidth > root.clientWidth) === (classic && scrollbarY))
+                && rect.top === (root.clientHeight - rect.height) / 2
+                && rect.left === (root.clientWidth - rect.width) / 2}`);
+        };
+        dialog.showModal();
+        report("Without overflow", false, false);
+        document.body.style.width = "200vw";
+        report("With horizontal overflow", true, false);
+        document.body.style.height = "200vh";
+        report("With overflow in both axes", true, true);
+    });
+</script>
