@@ -169,6 +169,11 @@ Status tags:
 
 ## HTML Forms & Controls
 
+### [PR #291](https://github.com/geartentomushi/ladybird/pull/291) — Include classic scrollbar thickness in textarea column sizing *(Active)*
+- **Issue**: With classic scrollbars enabled, an auto-sized textarea was narrower than one with a forced scrollbar, even with the same `cols`, in both horizontal and vertical writing modes.
+- **Why it existed**: The column-size calculation measured only the characters; generic layout added scrollbar space only when it actually reserved a gutter.
+- **Fix**: Include one block-direction scrollbar in the preferred inline size when overflow can show it, without counting already reserved gutters twice. Overlay scrollbars still take no space.
+
 ### List box sizing during synchronous layout reads *(Active)*
 - **Issue**: Reading the width of a list box immediately after parsing or changing its options could measure the old rows, or just the border of an empty control.
 - **Why it existed**: List boxes rebuilt their option rows in a later task, so a synchronous layout read could run before the options were assigned to the control's internal slot.

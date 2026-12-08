@@ -1,0 +1,15 @@
+scrollbar mode: true
+horizontal
+columns: true
+rows: true
+no scrollbar: true
+stable gutters: true
+specified inline size: true
+auto scrollbar relayout: true
+vertical
+columns: true
+rows: true
+no scrollbar: true
+stable gutters: true
+specified inline size: true
+auto scrollbar relayout: true
