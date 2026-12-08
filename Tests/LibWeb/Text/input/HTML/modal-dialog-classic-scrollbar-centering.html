@@ -25,5 +25,10 @@
         report("With horizontal overflow", true, false);
         document.body.style.height = "200vh";
         report("With overflow in both axes", true, true);
+        document.body.style.width = "";
+        root.style.scrollbarGutter = "stable";
+        report("With a scrollbar in a stable gutter", false, true);
+        document.body.style.height = "";
+        report("With an empty stable gutter", false, false);
     });
 </script>

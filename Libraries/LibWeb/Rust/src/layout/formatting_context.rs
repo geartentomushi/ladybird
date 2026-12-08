@@ -4780,15 +4780,32 @@ fn auto_scrollbars_needed(
         // Only add a scrollbar induced by the opposite scrollbar if its track has room for thumb travel.
         let reserved = arena.classic_auto_scrollbars.get(&node).copied().unwrap_or_default();
         let min_track_length = arena.classic_scrollbar_min_track_length;
+        let is_viewport = data.kind.get() == NodeKind::Viewport;
+        let can_add_scrollbar = |reserved: bool, start, end, opposite_reserved: bool, track_length| {
+            if start != zero || end != zero {
+                // Fixed top-layer boxes need to know when a stable viewport gutter is occupied.
+                is_viewport && !reserved
+            } else {
+                !opposite_reserved || track_length >= min_track_length
+            }
+        };
         let horizontal = style.overflow_x() == overflow::AUTO
-            && gutters.top == zero
-            && gutters.bottom == zero
-            && (!reserved.vertical || scrollport_width >= min_track_length)
+            && can_add_scrollbar(
+                reserved.horizontal,
+                gutters.top,
+                gutters.bottom,
+                reserved.vertical,
+                scrollport_width,
+            )
             && overflow_rect.width > scrollport_width;
         let vertical = style.overflow_y() == overflow::AUTO
-            && gutters.left == zero
-            && gutters.right == zero
-            && (!reserved.horizontal || scrollport_height >= min_track_length)
+            && can_add_scrollbar(
+                reserved.vertical,
+                gutters.left,
+                gutters.right,
+                reserved.horizontal,
+                scrollport_height,
+            )
             && overflow_rect.height > scrollport_height;
         if horizontal || vertical {
             let axes = needed.entry(node).or_default();

@@ -1,3 +1,5 @@
 Without overflow: true
 With horizontal overflow: true
 With overflow in both axes: true
+With a scrollbar in a stable gutter: true
+With an empty stable gutter: true
