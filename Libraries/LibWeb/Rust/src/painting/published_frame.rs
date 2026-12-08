@@ -526,7 +526,7 @@ impl LayoutNodeArena {
                     let style = engine.first_line_style(element)?;
                     let side = rows.committed_side_data(block);
                     let size = crate::painting::paintable_geometry::committed_content_size(rows, block);
-                    let rect = first_line_background_rect(&side, index, style, size)?;
+                    let rect = first_line_background_rect(rows, &side, index, style, size)?;
                     Some((block, (index, rect, color)))
                 })
                 .collect();
@@ -536,6 +536,7 @@ impl LayoutNodeArena {
 }
 
 fn first_line_background_rect(
+    rows: &impl GeometryRead,
     side: &CommittedSideData,
     line_index: usize,
     style: crate::css::computed_value_views::ComputedValuesView<'_>,
@@ -546,7 +547,17 @@ fn first_line_background_rect(
     use crate::layout::line_builder::font_metric_in_whole_pixels;
 
     let line = &side.lines()[line_index];
-    if line.fragment_count == 0 {
+    // https://w3c.github.io/mathml-core/#new-display-math-value
+    // Boxes with display: math do not contribute a first formatted line to their ancestors.
+    let fragments =
+        &side.fragments()[line.first_fragment as usize..(line.first_fragment + line.fragment_count) as usize];
+    if fragments.iter().all(|fragment| {
+        fragment.is_atomic_inline
+            && rows
+                .node(fragment.layout_node)
+                .and_then(PaintRow::style)
+                .is_some_and(|style| style.display().is_math_inside())
+    }) {
         return None;
     }
     let frame = Frame::of(line.writing_mode);
