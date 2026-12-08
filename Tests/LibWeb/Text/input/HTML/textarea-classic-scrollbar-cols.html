@@ -41,6 +41,25 @@
             println("no scrollbar: " + (clip === hidden && none === hidden));
             println("stable gutters: " + (stable === auto && both === wide && hiddenBoth === wideHidden));
             println("specified inline size: " + (fixed === fixedForced));
+
+            const box = document.createElement("textarea");
+            box.cols = 3;
+            box.rows = 1;
+            box.style.writingMode = vertical ? "vertical-lr" : "horizontal-tb";
+            document.body.append(box);
+            const inlineSize = () => vertical ? box.offsetHeight : box.offsetWidth;
+            const clientInlineSize = () => vertical ? box.clientHeight : box.clientWidth;
+            const initialInline = inlineSize();
+            const initialClient = clientInlineSize();
+            box.value = "a\nb\nc\nd";
+            const overflowingInline = inlineSize();
+            const overflowingClient = clientInlineSize();
+            const overflowing = vertical ? box.scrollWidth > box.clientWidth : box.scrollHeight > box.clientHeight;
+            box.value = "";
+            println("auto scrollbar relayout: " + (overflowing
+                && overflowingInline === initialInline && overflowingClient === initialClient - thickness
+                && inlineSize() === initialInline && clientInlineSize() === initialClient));
+            box.remove();
         }
     });
 </script>
