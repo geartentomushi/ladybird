@@ -7,7 +7,11 @@
         const html = { "Content-Type": "text/html", "Cache-Control": "no-store" };
         const corsURL = new URL(await server.createEcho("GET", `${directory}/cors.html`, {
             status: 200,
-            headers: { ...html, "Access-Control-Allow-Origin": "*" },
+            headers: {
+                ...html,
+                "Access-Control-Allow-Origin": "*",
+                "Refresh": "0; url=refreshed.html",
+            },
             body: "<title>Cross-origin CORS response</title>",
         }));
         corsURL.hostname = uniqueLocalhostHostname("cors");
@@ -38,6 +42,7 @@
                     frame.src = ${JSON.stringify(target)};
                     document.body.appendChild(frame);
                     await loaded;
+                    await new Promise(resolve => setTimeout(resolve, 100));
                     const documentLoaded = frame.contentDocument;
                     parent.postMessage([
                         "activated",
