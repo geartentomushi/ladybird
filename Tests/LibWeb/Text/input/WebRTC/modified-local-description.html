@@ -13,6 +13,24 @@ asyncTest(async done => {
         println(`signaling state: ${connection.signalingState}`);
         println(`local description is what was set: ${connection.localDescription.sdp === sdp}`);
         println(`transceiver mids: ${connection.getTransceivers().map(transceiver => transceiver.mid).join(", ")}`);
+
+        const foreignConnection = new RTCPeerConnection();
+        const foreignOffer = await foreignConnection.setLocalDescription(offer).then(
+            () => "accepted",
+            error => error.name
+        );
+        println(`foreign offer: ${foreignOffer}`);
+        await foreignConnection.setRemoteDescription(offer);
+        const answer = await foreignConnection.createAnswer();
+        const anotherConnection = new RTCPeerConnection();
+        await anotherConnection.setRemoteDescription(offer);
+        const foreignAnswer = await anotherConnection.setLocalDescription(answer).then(
+            () => "accepted",
+            error => error.name
+        );
+        println(`foreign answer: ${foreignAnswer}`);
+        anotherConnection.close();
+        foreignConnection.close();
         connection.close();
 
         const other = new RTCPeerConnection();

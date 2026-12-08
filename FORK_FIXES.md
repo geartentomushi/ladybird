@@ -1181,6 +1181,10 @@ Status tags:
 
 ## Loading, Compatibility & Web APIs
 
+### Reject local WebRTC SDP without a generated description
+- **Issue**: Setting a foreign offer or answer before generating one on the connection returned a backend `OperationError` instead of `InvalidModificationError`.
+- **Fix**: Reject nonempty local SDP when there is no generated description of that type to apply. This keeps upstream's support for modifications to a generated description.
+
 ### Clear the Hub's initial about:blank state on `document.open()`
 - **Issue**: A same-origin navigation could reuse the initial window after `document.open()` reset its document.
 - **Fix**: Notify the Hub when the active initial document is opened, so subsequent navigation uses the updated state when deciding whether to reuse the window.

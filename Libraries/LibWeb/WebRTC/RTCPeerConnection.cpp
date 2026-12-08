@@ -467,13 +467,16 @@ static void report_modifications_of_local_description(Bindings::RTCSdpType type,
 GC::Ref<WebIDL::Promise> RTCPeerConnection::set_a_local_description(Bindings::RTCSdpType type, Utf16String const& sdp)
 {
     auto& settings_object = relevant_settings_object();
+    auto const& last_created = type == Bindings::RTCSdpType::Offer ? m_last_created_offer : m_last_created_answer;
+    if (type != Bindings::RTCSdpType::Rollback && !sdp.is_empty() && last_created.is_empty())
+        return WebIDL::create_rejected_promise_for(settings_object, WebIDL::InvalidModificationError::create("No local description of this type has been created"_utf16));
+
     auto p = WebIDL::create_promise_for(settings_object);
     auto& agent = WebRTCAgent::the();
     auto request_id = agent.next_request_id();
     m_pending_void_requests.set(request_id, p);
     m_pending_description_payloads.set(request_id, PendingDescription { type, sdp, true });
     // The backend requires its last created description, so it only checks that a modified one is well-formed.
-    auto const& last_created = type == Bindings::RTCSdpType::Offer ? m_last_created_offer : m_last_created_answer;
     auto is_modified = type != Bindings::RTCSdpType::Rollback && sdp != last_created;
     if (is_modified)
         report_modifications_of_local_description(type, last_created, sdp);
