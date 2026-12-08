@@ -1709,11 +1709,16 @@ WebIDL::ExceptionOr<Document*> Document::open(Optional<Utf16String> const&, Opti
 
     // AD-HOC: Record that this document was an initial about:blank before document.open() cleared the flag, so the
     //         Navigation API can keep entries and events disabled.
-    if (is_initial_about_blank())
+    auto was_initial_about_blank = is_initial_about_blank();
+    if (was_initial_about_blank)
         HTML::relevant_window(*this).navigation()->set_was_initial_about_blank_opened();
 
     // 14. Set document's is initial about:blank to false.
     set_is_initial_about_blank(false);
+    if (was_initial_about_blank) {
+        if (auto navigable = this->navigable(); navigable && navigable->active_document().ptr() == this)
+            page().client().page_did_open_initial_about_blank(navigable->id(), id());
+    }
 
     // 15. If document's iframe load in progress flag is set, then set document's mute iframe load flag.
     // AD-HOC: Other engines only skip the load of a document opened during its iframe load, so opening it again

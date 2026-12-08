@@ -3599,6 +3599,14 @@ void WebContentPage::did_change_hosted_navigable_state(Web::HTML::CrossProcessId
     navigable->update_hosted_state(move(state));
 }
 
+void WebContentPage::did_open_initial_about_blank(Web::HTML::CrossProcessId navigable_id, Web::HTML::CrossProcessId document_id)
+{
+    auto navigable = hosted_navigable(navigable_id);
+    if (!navigable.has_value() || !hosts_active_document_of(*navigable) || navigable->active_document().id() != document_id)
+        return;
+    navigable->active_document().clear_initial_about_blank();
+}
+
 void WebContentPage::did_set_opener_browsing_context(Web::HTML::CrossProcessId navigable_id, Optional<Web::HTML::CrossProcessId> opener_navigable_id)
 {
     // Only the process hosting a navigable's active document speaks for its browsing context.

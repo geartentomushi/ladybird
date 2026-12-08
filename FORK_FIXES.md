@@ -1181,6 +1181,10 @@ Status tags:
 
 ## Loading, Compatibility & Web APIs
 
+### Clear the Hub's initial about:blank state on `document.open()`
+- **Issue**: A same-origin navigation could reuse the initial window after `document.open()` reset its document.
+- **Fix**: Notify the Hub when the active initial document is opened, so subsequent navigation uses the updated state when deciding whether to reuse the window.
+
 ### [PR #250](https://github.com/geartentomushi/ladybird/pull/250) — Expose mutable `ViewTransition.types` (`ViewTransitionTypeSet`) *(Active)*
 - **Issue**: Scripts using View Transitions Level 2 could not read or mutate `transition.types` because `ViewTransitionTypeSet` and `ViewTransition.types` were missing, and calling `document.startViewTransition()` on an idle or detached document could hang without settling.
 - **Why it existed**: `ViewTransition` did not expose a `types` `setlike<DOMString>` object, and `Document::start_view_transition()` neither requested a rendering update for pending transition operations nor skipped transitions on non-fully-active documents.
