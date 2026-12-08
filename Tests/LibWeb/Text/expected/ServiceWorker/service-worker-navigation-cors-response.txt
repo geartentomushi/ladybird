@@ -3,3 +3,4 @@ Cross-origin CORS response
 Original URL: true
 Original origin: true
 Controller: true
+Refresh requests: 0

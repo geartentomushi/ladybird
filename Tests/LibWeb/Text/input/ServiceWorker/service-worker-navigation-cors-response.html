@@ -20,6 +20,12 @@
             headers: html,
             body: "<title>Original network response</title>",
         });
+        const refreshTarget = await server.createEcho("GET", `${directory}/refreshed.html`, {
+            status: 200,
+            headers: html,
+            delay_ms: 1500,
+            body: "<title>Refreshed</title>",
+        });
         const scriptURL = await server.createEcho("GET", `${directory}/worker.js`, {
             status: 200,
             headers: { "Content-Type": "text/javascript", "Cache-Control": "no-store" },
@@ -42,7 +48,6 @@
                     frame.src = ${JSON.stringify(target)};
                     document.body.appendChild(frame);
                     await loaded;
-                    await new Promise(resolve => setTimeout(resolve, 100));
                     const documentLoaded = frame.contentDocument;
                     parent.postMessage([
                         "activated",
@@ -66,5 +71,8 @@
             document.body.appendChild(frame);
         });
         println(Array.isArray(result) ? result.join("\n") : result);
+        await new Promise(resolve => setTimeout(resolve, 1000));
+        const requests = await fetch(server.recordedRequestCountURL(refreshTarget));
+        println(`Refresh requests: ${await requests.json()}`);
     });
 </script>
