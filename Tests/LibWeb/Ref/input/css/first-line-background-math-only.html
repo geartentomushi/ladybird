@@ -5,3 +5,9 @@
 </style>
 <div><math><mtext>Hello<br>World</mtext></math></div>
 <div><math><mi>x</mi></math><math><mi>y</mi></math><br>Not the first line</div>
+<style>
+    .clipped { width: 80px; overflow: hidden; text-overflow: ""; white-space: nowrap; }
+    .clipped span { display: inline-block; width: 100px; }
+    .clipped::first-line { background: lime; }
+</style>
+<div class="clipped"><math><mi>x</mi></math><span></span></div>
