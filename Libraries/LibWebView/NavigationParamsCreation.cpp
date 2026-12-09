@@ -184,7 +184,7 @@ HTTP::Cookie::SameSiteContext NavigationParamsCreation::same_site_context() cons
 RefPtr<WebContentClient> NavigationParamsCreation::verified_service_worker_response_host() const
 {
     auto host = m_verified_service_worker_host.strong_ref();
-    if (!host || !host->is_open() || !m_response || !m_response->is_service_worker_response() || !m_verified_service_worker_origin.has_value()
+    if (!host || !host->is_open() || !m_response || !m_response->unsafe_response()->is_service_worker_response() || !m_verified_service_worker_origin.has_value()
         || !m_response->url().has_value() || !m_response->url()->origin().is_same_origin(*m_verified_service_worker_origin)
         || host->site_of_hosted_documents() != URL::Site::serialize_for_partitioning(*m_verified_service_worker_origin))
         return {};
@@ -778,7 +778,10 @@ void NavigationParamsCreation::process_response(NonnullRefPtr<Web::Fetch::Infras
     // 21.5. processResponse:
     // 1. Set response to fetchedResponse.
     auto internal_response = response->unsafe_response();
-    m_response = internal_response->is_service_worker_response() ? move(internal_response) : response;
+    // Preserve CORS filtering for the document; policy container creation uses the internal response.
+    m_response = internal_response->is_service_worker_response() && response->type() != Web::Fetch::Infrastructure::Response::Type::CORS
+        ? move(internal_response)
+        : response;
     m_response_body = move(body);
 
     // NB: The response satisfies the wait in step 21.7.

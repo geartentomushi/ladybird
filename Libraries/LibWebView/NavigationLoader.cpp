@@ -262,7 +262,7 @@ void NavigationLoader::did_create_navigation_params(NavigationPopulationResult r
 
     // Ordinary HTTP responses are fetched in the Hub. A renderer reply can supply a body only for a verified
     // service worker response; it cannot claim a RequestServer transfer lease.
-    if (auto const* params = m_result->navigation_params.get_pointer<NavigationParams>(); params && params->response->is_service_worker_response()) {
+    if (auto const* params = m_result->navigation_params.get_pointer<NavigationParams>(); params && params->response->unsafe_response()->is_service_worker_response()) {
         auto host = creation->verified_service_worker_response_host();
         if (!host || response_body_handle()) {
             complete_population(nullptr);
@@ -506,7 +506,7 @@ void NavigationLoader::populate_document(Web::HTML::NavigationDocumentContent co
     }
     m_document_state = m_entry->document_state;
     auto document_to_place = choose_the_document(move(content), is_navigation_failure);
-    if (!document_to_place.is_navigation_error && m_result->navigation_params.get<NavigationParams>().response->is_service_worker_response()
+    if (!document_to_place.is_navigation_error && m_result->navigation_params.get<NavigationParams>().response->unsafe_response()->is_service_worker_response()
         && !document_to_place.required_host) {
         complete_population(nullptr);
         return;
@@ -850,14 +850,12 @@ static Web::HTML::NavigationResponseDescriptor take_response_for_document(Naviga
         .status = response.status(),
         .status_message = response.status_message(),
         .headers = response.header_list()->headers(),
-        .internal_headers = response.type() == Web::Fetch::Infrastructure::Response::Type::CORS
-            ? Optional<Vector<HTTP::Header>>(response.unsafe_response()->header_list()->headers())
-            : Optional<Vector<HTTP::Header>> {},
+        .internal_headers = {},
         .timing_allow_passed = response.timing_allow_passed(),
         .cache_state = response.cache_state(),
         .redirect_taint = response.redirect_taint(),
         .body = move(params.response_body),
-        .handled_by_service_worker = response.is_service_worker_response(),
+        .handled_by_service_worker = response.unsafe_response()->is_service_worker_response(),
         .encoded_body_size = holds_body ? response.body_info().encoded_size : 0,
         .decoded_body_size = holds_body ? response.body_info().decoded_size : 0,
         .webdriver_bidi_network_response = move(params.webdriver_bidi_network_response),
