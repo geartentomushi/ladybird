@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<link rel="stylesheet" href="../../../Ref/input/wpt-import/fonts/ahem.css">
+<style>
+    .box {
+        display: flow-root;
+        width: 100px;
+        font: 20px/80px Ahem;
+    }
+    .both { text-box-trim: trim-both; }
+    .start { text-box-trim: trim-start; }
+    .end { text-box-trim: trim-end; }
+    .float { width: 20px; height: 20px; }
+    .left { float: left; margin-top: 30px; }
+    .right { float: right; margin-top: -20px; }
+    .edge { border-left: 5px solid; }
+    .scope { display: flow-root; width: 100px; }
+    .clear { clear: left; }
+    .sibling { height: 20px; }
+</style>
+<div class="box both"><div class="float left"></div><span>xxxx</span><br><span>xxxx</span><br><div class="float right"></div></div>
+<div class="box start"><div class="float left"></div><span>xxxx</span><br><span>xxxx</span><br><div class="float right"></div></div>
+<div class="box end"><div class="float left"></div><span>xxxx</span><br><span>xxxx</span><br><div class="float right"></div></div>
+<div class="box"><div class="float left"></div><span>xxxx</span><br><span>xxxx</span><br><div class="float right"></div></div>
+<div class="box both"><div class="float left"></div><span>xxxx</span><br><div class="float right"></div><span>xxxx</span></div>
+<div class="box both"><div class="float left"></div></div>
+<div class="box both"><span>xxxx</span><br><div class="float right"></div><span class="edge"></span></div>
+<div class="box both"><span>xxxx</span><br><div class="float right"></div> </div>
+<div class="box both"><span>xxxx</span><br><div class="float" style="float: right"></div> <div class="float" style="float: right"></div> <div class="float" style="float: right"></div></div>
+<div class="scope"><div class="float" style="float: left; height: 55px"></div><div class="both" style="font: 20px/80px Ahem"><div class="float clear" style="float: left"></div><span>xxx</span></div></div>
+<div class="box both"><div class="float" style="float: left; height: 95px"></div><span>xxx</span><br class="clear"><div class="float" style="float: right"></div></div>
+<div class="box both"><div class="float" style="float: left; height: 95px"></div><span>xxx</span><br><div class="float" style="float: right"></div></div>
+<div class="scope"><div class="both" style="font: 20px/80px Ahem"><div class="float" style="float: left; height: 95px"></div><span>xxx</span></div><div class="sibling clear"></div></div>
+<div class="scope"><div class="both" style="font: 20px/80px Ahem"><div class="float" style="float: left; height: 95px"></div><span>xxx</span></div><div class="sibling"></div></div>
+<script src="../include.js"></script>
+<script>
+    promiseTest(async () => {
+        await document.fonts.ready;
+        for (const box of document.querySelectorAll(".box, .scope")) {
+            const origin = box.getBoundingClientRect();
+            const positions = Array.from(box.querySelectorAll(".float, span, .sibling"), item => {
+                const rect = item.getBoundingClientRect();
+                return `(${rect.x - origin.x}, ${rect.y - origin.y})`;
+            });
+            println(`height ${origin.height}: ${positions.join(" ")}`);
+        }
+    });
+</script>

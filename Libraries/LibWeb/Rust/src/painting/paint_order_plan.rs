@@ -222,6 +222,7 @@ fn enclosing_stacking_context(
 pub(crate) enum PaintProducer {
     BoxPhase(PaintPhase),
     ForegroundHitTest,
+    FirstLineBackground,
     ForegroundCommands,
     InlinePiece(u32),
     TextFragment(u32),
@@ -566,6 +567,10 @@ impl<R: PaintRead, LeavesOut: PlanLeavesOut> PaintOrderBuilder<'_, R, LeavesOut>
         if root.is_invalid() || !arena.paintable_row_is_populated(root) {
             self.append_box_phase(PaintPhase::Foreground);
             return;
+        }
+        if root == paintable && arena.first_line_background(root).is_some() {
+            self.items
+                .push(PaintOrderItem::Producer(PaintProducer::FirstLineBackground));
         }
         if !text_fragments_are_producers(arena, root) {
             self.append_box_phase(PaintPhase::Foreground);

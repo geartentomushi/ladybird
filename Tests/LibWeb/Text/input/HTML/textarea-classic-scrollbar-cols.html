@@ -1,0 +1,65 @@
+<!doctype html>
+<meta name="variant" content="?classic">
+<meta name="variant" content="?overlay">
+<script src="../include.js"></script>
+<div id="scrollbar" style="overflow: scroll"></div>
+<script>
+    test(() => {
+        const thickness = document.getElementById("scrollbar").offsetHeight;
+        const classic = new URLSearchParams(location.search).has("classic");
+        println("scrollbar mode: " + (classic ? thickness > 0 : thickness === 0));
+        for (const vertical of [false, true]) {
+            const blockOverflow = vertical ? "overflow-x" : "overflow-y";
+            const inlineOverflow = vertical ? "overflow-y" : "overflow-x";
+            function measure(style, cols = 3) {
+                const box = document.createElement("textarea");
+                box.cols = cols;
+                box.rows = 2;
+                box.style = `writing-mode: ${vertical ? "vertical-lr" : "horizontal-tb"}; ${style}`;
+                document.body.append(box);
+                const sizes = vertical ? [box.offsetHeight, box.offsetWidth] : [box.offsetWidth, box.offsetHeight];
+                box.remove();
+                return sizes;
+            }
+            const [hidden, rows] = measure(`${blockOverflow}: hidden`);
+            const [auto, autoRows] = measure("");
+            const [forced, forcedRows] = measure(`${blockOverflow}: scroll`);
+            const [forcedInline, forcedInlineRows] = measure(`${inlineOverflow}: scroll`);
+            const [clip] = measure("overflow: clip");
+            const [none] = measure("scrollbar-width: none");
+            const [stable] = measure("scrollbar-gutter: stable");
+            const [both] = measure("scrollbar-gutter: stable both-edges", 8);
+            const [wide] = measure("", 8);
+            const [hiddenBoth] = measure(`${blockOverflow}: hidden; scrollbar-gutter: stable both-edges`, 8);
+            const [wideHidden] = measure(`${blockOverflow}: hidden`, 8);
+            const [fixed] = measure("inline-size: 150px");
+            const [fixedForced] = measure(`inline-size: 150px; ${blockOverflow}: scroll`);
+            println(vertical ? "vertical" : "horizontal");
+            println("columns: " + (auto === hidden + thickness && forced === auto));
+            println("rows: " + (autoRows === rows && forcedRows === rows
+                && forcedInline === auto && forcedInlineRows === rows + thickness));
+            println("no scrollbar: " + (clip === hidden && none === hidden));
+            println("stable gutters: " + (stable === auto && both === wide && hiddenBoth === wideHidden));
+            println("specified inline size: " + (fixed === fixedForced));
+
+            const box = document.createElement("textarea");
+            box.cols = 3;
+            box.rows = 1;
+            box.style.writingMode = vertical ? "vertical-lr" : "horizontal-tb";
+            document.body.append(box);
+            const inlineSize = () => vertical ? box.offsetHeight : box.offsetWidth;
+            const clientInlineSize = () => vertical ? box.clientHeight : box.clientWidth;
+            const initialInline = inlineSize();
+            const initialClient = clientInlineSize();
+            box.value = "a\nb\nc\nd";
+            const overflowingInline = inlineSize();
+            const overflowingClient = clientInlineSize();
+            const overflowing = vertical ? box.scrollWidth > box.clientWidth : box.scrollHeight > box.clientHeight;
+            box.value = "";
+            println("auto scrollbar relayout: " + (overflowing
+                && overflowingInline === initialInline && overflowingClient === initialClient - thickness
+                && inlineSize() === initialInline && clientInlineSize() === initialClient));
+            box.remove();
+        }
+    });
+</script>

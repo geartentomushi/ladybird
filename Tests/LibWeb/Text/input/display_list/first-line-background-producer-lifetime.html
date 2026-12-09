@@ -1,0 +1,40 @@
+<!doctype html>
+<script src="../include.js"></script>
+<style>
+    #target { color: transparent; }
+    #target::first-line { background-color: transparent; }
+    #target.opaque::first-line { background-color: blue; }
+</style>
+<div id="target">first line<br>second line</div>
+<script>
+promiseTest(async () => {
+    if (document.readyState !== "complete")
+        await new Promise(resolve => window.addEventListener("load", resolve, { once: true }));
+    __outputElement.style.display = "none";
+    const target = document.getElementById("target");
+    const record = mutate => {
+        internals.beginDisplayListTrace();
+        mutate?.();
+        internals.recordDisplayListForTesting(false, false, true);
+        return internals.takeDisplayListTrace();
+    };
+    const producer = "#target/first-line-background";
+
+    const initiallyHasProducer = record().includes(producer);
+    const initialList = internals.dumpDisplayList();
+    const opaqueTrace = record(() => target.classList.add("opaque"));
+    const opaqueBackgroundRecorded = opaqueTrace.includes("#target.opaque/first-line-background RECORD");
+    const opaqueList = internals.dumpDisplayList();
+    const transparentAgainHasProducer = record(() => target.classList.remove("opaque")).includes(producer);
+    const finalList = internals.dumpDisplayList();
+    __outputElement.style.display = "";
+
+    println("Initially has producer: " + initiallyHasProducer);
+    println("Opaque background recorded: " + opaqueBackgroundRecorded);
+    println("Opaque background changes the display list: " + (opaqueList !== initialList));
+    println("Transparent again has producer: " + transparentAgainHasProducer);
+    println("Original display list restored: " + (finalList === initialList));
+    if (!opaqueBackgroundRecorded)
+        println(opaqueTrace);
+});
+</script>

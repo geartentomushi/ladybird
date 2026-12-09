@@ -22,19 +22,64 @@ pub(super) fn classic_scrollbar_gutters(
     style: ComputedValuesView<'_>,
     data: &NodeData,
 ) -> geometry::Sides {
+    let auto = arena.classic_auto_scrollbars.get(&node).copied().unwrap_or_default();
+    classic_scrollbar_gutters_with_stability(arena, style, data, style.misc_interaction().scrollbar_gutter, auto)
+}
+
+pub(super) fn classic_scrollbar_only_gutters(
+    arena: &LayoutNodeArena,
+    node: Node,
+    style: ComputedValuesView<'_>,
+    data: &NodeData,
+) -> geometry::Sides {
+    let auto = arena
+        .viewport_auto_scrollbars_in_final_overflow
+        .or_else(|| arena.classic_auto_scrollbars.get(&node).copied())
+        .unwrap_or_default();
+    classic_scrollbar_gutters_with_stability(arena, style, data, 0, auto)
+}
+
+fn classic_scrollbar_gutters_with_stability(
+    arena: &LayoutNodeArena,
+    style: ComputedValuesView<'_>,
+    data: &NodeData,
+    gutter: u8,
+    auto: crate::painting::chrome_geometry::PhysicalAxes,
+) -> geometry::Sides {
     let thickness = arena.classic_scrollbar_thickness;
     if thickness == CssPixels::default() || !can_reserve_classic_scrollbar_gutters(style, data) {
         return geometry::Sides::default();
     }
 
     let frame = geometry::Frame::of(style.writing_mode());
-    let auto = arena.classic_auto_scrollbars.get(&node).copied().unwrap_or_default();
     let (overflow_inline, overflow_block, auto_inline, auto_block) = if frame.is_transposed() {
         (style.overflow_y(), style.overflow_x(), auto.vertical, auto.horizontal)
     } else {
         (style.overflow_x(), style.overflow_y(), auto.horizontal, auto.vertical)
     };
-    let gutter = style.misc_interaction().scrollbar_gutter;
+    if data.kind.get() == NodeKind::Viewport {
+        let mut sides = geometry::Sides::default();
+        let vertical_scrollbar =
+            style.overflow_y() == overflow::SCROLL || (style.overflow_y() == overflow::AUTO && auto.vertical);
+        let horizontal_scrollbar =
+            style.overflow_x() == overflow::SCROLL || (style.overflow_x() == overflow::AUTO && auto.horizontal);
+        let inline_edge_gutter = gutter != 0 && matches!(overflow_block, overflow::AUTO | overflow::HIDDEN);
+        let both_inline_edges =
+            gutter == 2 && matches!(overflow_block, overflow::AUTO | overflow::HIDDEN | overflow::SCROLL);
+        if vertical_scrollbar || (!frame.is_transposed() && inline_edge_gutter) {
+            sides.right = thickness;
+        }
+        if !frame.is_transposed() && both_inline_edges {
+            sides.left = thickness;
+        }
+        if horizontal_scrollbar || (frame.is_transposed() && inline_edge_gutter) {
+            sides.bottom = thickness;
+        }
+        if frame.is_transposed() && both_inline_edges {
+            sides.top = thickness;
+        }
+        return sides;
+    }
     let inline_edge_gutter = overflow_block == overflow::SCROLL
         || (overflow_block == overflow::AUTO && auto_block)
         || (gutter != 0 && matches!(overflow_block, overflow::AUTO | overflow::HIDDEN));
@@ -108,6 +153,32 @@ pub(super) fn classic_scrollbar_gutters(
         values.padding_bottom(),
     );
     sides
+}
+
+pub(super) fn textarea_classic_scrollbar_inline_adjustment(
+    arena: &LayoutNodeArena,
+    node: Node,
+    style: ComputedValuesView<'_>,
+    data: &NodeData,
+) -> CssPixels {
+    if !can_reserve_classic_scrollbar_gutters(style, data) {
+        return CssPixels::default();
+    }
+    let frame = geometry::Frame::of(style.writing_mode());
+    let overflow_block = if frame.is_transposed() {
+        style.overflow_x()
+    } else {
+        style.overflow_y()
+    };
+    // The textarea effective width includes one scrollbar even if auto overflow does not need one.
+    // Layout already counts any actual gutters as padding, so adjust only by the difference.
+    let allowance = if matches!(overflow_block, overflow::AUTO | overflow::SCROLL) {
+        arena.classic_scrollbar_thickness
+    } else {
+        CssPixels::default()
+    };
+    let gutters = classic_scrollbar_gutters(arena, node, style, data).in_frame(geometry::Frame::PHYSICAL, frame);
+    allowance - gutters.left - gutters.right
 }
 
 /// A resolved px-or-auto inset produced by anchor resolution. It takes

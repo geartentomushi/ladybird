@@ -1,0 +1,19 @@
+<!doctype html>
+<html class="reftest-wait">
+<link rel="match" href="../../expected/css/first-line-background-color.html">
+<style>
+    @font-face { font-family: Ahem; src: url("../../data/fonts/Ahem.ttf"); }
+    div { width: 100px; font: 20px/40px Ahem; color: transparent; }
+    div::first-line { background-color: red; }
+    .ready div::first-line { background-color: green; }
+    span { background-color: blue; }
+</style>
+<div>XX<span>X</span><br>XXXX</div>
+<script>
+    document.fonts.ready.then(() => requestAnimationFrame(() => requestAnimationFrame(() => {
+        document.documentElement.classList.add("ready");
+        requestAnimationFrame(() => requestAnimationFrame(() => {
+            document.documentElement.classList.remove("reftest-wait");
+        }));
+    })));
+</script>

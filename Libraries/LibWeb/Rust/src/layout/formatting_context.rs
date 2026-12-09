@@ -4982,6 +4982,49 @@ impl LayoutStageJob {
                 prepare_layout_stage(state, kind);
                 output = self.compute(state);
             }
+            if state.arena().data(root).kind.get() == NodeKind::Viewport
+                && state.arena().has_style_engine()
+                && state.arena().top_layer_element(0).is_some()
+                && let Some(style) = node_facts::node_style_view(state.arena().data(root))
+                && let Some(viewport) = output
+                    .fragments
+                    .roots
+                    .iter()
+                    .map(|link| &link.fragment)
+                    .find(|fragment| fragment.node == root)
+            {
+                let reserved = state
+                    .arena()
+                    .classic_auto_scrollbars
+                    .get(&root)
+                    .copied()
+                    .unwrap_or_default();
+                let gutters = viewport.scrollbar_gutters();
+                let zero = CssPixels::default();
+                let overflow = viewport.scrollable_overflow.rect_relative_to_padding_box;
+                let padding = viewport.padding_without_gutters();
+                let final_axes = PhysicalAxes {
+                    horizontal: style.overflow_x() == overflow::AUTO
+                        && (gutters.top > zero || gutters.bottom > zero)
+                        && overflow.width > viewport.sides.content_size.width + padding.left + padding.right,
+                    vertical: style.overflow_y() == overflow::AUTO
+                        && (gutters.left > zero || gutters.right > zero)
+                        && overflow.height > viewport.sides.content_size.height + padding.top + padding.bottom,
+                };
+                if reserved.horizontal != final_axes.horizontal || reserved.vertical != final_axes.vertical {
+                    // Fixed top-layer boxes do not contribute to viewport overflow. Update their insets
+                    // without changing the space reserved by viewport layout.
+                    let (arena, scratch) = state.arena_mut_and_layout_scratch();
+                    scratch.layout_trace.hand_back_to(&mut arena.layout_trace);
+                    arena.leave_active_layout_pass();
+                    arena.viewport_auto_scrollbars_in_final_overflow = Some(final_axes);
+                    arena.invalidate_fragments_and_intrinsic_sizes_of_self_and_ancestors(root);
+                    scratch.end_layout_pass(arena);
+                    prepare_layout_stage(state, kind);
+                    output = self.compute(state);
+                    state.arena_mut().viewport_auto_scrollbars_in_final_overflow = None;
+                }
+            }
         }
         let mut notifications = commit::commit_replacing(root, state.arena_mut(), &output.fragments);
         let super::run_state::HostFindings {

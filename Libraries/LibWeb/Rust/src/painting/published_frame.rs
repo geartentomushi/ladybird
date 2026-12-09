@@ -13,7 +13,7 @@
 //! live columns (copying a chunk a frame still shares) while it is read.
 
 use crate::cow_column::ColumnSnapshot;
-use crate::css::css_pixels::CssPixelPoint;
+use crate::css::css_pixels::{CssPixelPoint, CssPixelRect};
 use crate::css::style::tree::StyleNodeID;
 use crate::css::style::{HoverFrameLease, RetainedState, StyleRecordLease};
 use crate::fast_hash::FastMap;
@@ -22,14 +22,14 @@ use crate::layout::PublishedTextSlot;
 use crate::layout::SLOTS_PER_CHUNK;
 use crate::layout::fragment_tree::FragmentLink;
 use crate::layout::node_data::{NodeFlag, NodeKind, NodeSlotId, PaintNode};
-use crate::layout::node_facts;
+use crate::layout::node_facts::{self, NodeShape};
 use crate::layout::tree_shape::PUBLISHED_ROWS_PER_CHUNK;
 use crate::painting::layer_image_paint_facts::LayerImagePaintFactsTable;
-use crate::painting::paint_read::PaintRow;
+use crate::painting::paint_read::{GeometryRead, PaintRow};
 use crate::painting::paint_state::{CustomHighlightPseudoStyles, PaintState, SelectionPseudoStyles};
 use crate::painting::paintable_data::{CommittedSideData, PaintableData};
 use crate::painting::paintable_rows::{CommittedFragmentLinkSlot, PAINTABLE_SLOTS_PER_CHUNK};
-use crate::painting::record::change_ticks::{PaintChangeStamps, PaintGeneration};
+use crate::painting::record::change_ticks::{PaintChangeStamps, PaintGeneration, RowPaintChange};
 use crate::painting::replaced_paint_facts::ReplacedPaintFactsTable;
 use crate::painting::selection::{
     CustomHighlights, HighlightPseudoElement, SearchTextHighlights, SelectionRange, SpellingErrorHighlights,
@@ -55,6 +55,7 @@ pub(crate) struct PublishedPaintFacts {
 /// columns read beside them.
 #[derive(Clone)]
 pub(crate) struct PublishedRows {
+    pub(super) first_line_backgrounds: Arc<FirstLineBackgrounds>,
     /// The epoch of the geometry the rows were published with, which the absolute rects a
     /// recording computes from them are stamped with.
     pub(super) geometry_epoch: u64,
@@ -284,6 +285,8 @@ pub(crate) struct PublishedFrame {
 }
 
 type FirstLineColors = FastMap<NodeSlotId, FastMap<u32, u32>>;
+pub(crate) type FirstLineBackground = (usize, CssPixelRect, u32);
+pub(crate) type FirstLineBackgrounds = FastMap<NodeSlotId, FirstLineBackground>;
 
 enum FrameStyleRecords {
     Every(#[expect(dead_code, reason = "held for the payloads it keeps")] StyleRecordLease),
@@ -363,9 +366,11 @@ const _: () = {
 impl LayoutNodeArena {
     /// What the next recording reads of the document, as it is now.
     pub(crate) fn freeze_frame(&mut self) -> PublishedFrame {
+        let rows = self.paintable_rows();
+        let (first_line_colors, backgrounds) = self.first_line_paint(&rows);
+        self.update_first_line_backgrounds(backgrounds);
         self.settle_ink_overflow();
         let rows = self.publish_rows();
-        let first_line_colors = self.first_line_colors(&rows);
         PublishedFrame {
             rows,
             paint_generation: self.take_paint_generation(),
@@ -376,13 +381,34 @@ impl LayoutNodeArena {
         }
     }
 
-    fn first_line_colors(&self, rows: &PublishedRows) -> FirstLineColors {
+    fn update_first_line_backgrounds(&mut self, backgrounds: FirstLineBackgrounds) {
+        let previous = &self.paintable_rows.first_line_backgrounds;
+        if **previous == backgrounds {
+            return;
+        }
+        let changes: Vec<_> = previous
+            .keys()
+            .chain(backgrounds.keys().filter(|block| !previous.contains_key(block)))
+            .filter_map(|&block| match (previous.get(&block), backgrounds.get(&block)) {
+                (Some(old), Some(new)) if old == new => None,
+                (Some(_), Some(_)) => Some((block, RowPaintChange::DRAWING)),
+                _ => Some((block, RowPaintChange::ORDER)),
+            })
+            .collect();
+        self.paintable_rows.first_line_backgrounds = Arc::new(backgrounds);
+        for (block, change) in changes {
+            self.note_paint_change(block, change);
+        }
+    }
+
+    fn first_line_paint(&self, rows: &impl GeometryRead) -> (FirstLineColors, FirstLineBackgrounds) {
         self.with_style_store(|engine| {
             let mut colors = FirstLineColors::default();
             let mut line_owners = FastMap::default();
             let mut origins = FastMap::default();
+            let mut background_origins = FastMap::default();
             let mut path_to_owner = Vec::new();
-            for (element, color) in engine.first_line_colors() {
+            for (element, foreground, background) in engine.first_line_paint_colors() {
                 let block = self.bound_row(element);
                 let mut current = block;
                 let mut owner = loop {
@@ -412,10 +438,10 @@ impl LayoutNodeArena {
                     {
                         break Some((current, index, 0usize));
                     }
-                    if node_facts::has_flag(row, NodeFlag::ChildrenAreInline) {
+                    if node_facts::has_flag(&row, NodeFlag::ChildrenAreInline) {
                         break None;
                     }
-                    let Some(child) = first_in_flow_child(rows, row) else {
+                    let Some(child) = first_in_flow_child(rows, row.first_child()) else {
                         break None;
                     };
                     path_to_owner.push(current);
@@ -427,13 +453,17 @@ impl LayoutNodeArena {
                     line_owners.insert(ancestor, owner);
                 }
                 if let Some((owner, index, distance)) = owner {
-                    let origin = origins.entry(owner).or_insert((index, distance, color));
-                    if distance < origin.1 {
-                        *origin = (index, distance, color);
+                    for (color, map) in [(foreground, &mut origins), (background, &mut background_origins)] {
+                        if let Some(color) = color {
+                            let origin = map.entry(owner).or_insert((index, distance, color, element));
+                            if distance < origin.1 {
+                                *origin = (index, distance, color, element);
+                            }
+                        }
                     }
                 }
             }
-            for (block, (line_index, _, color)) in origins {
+            for (block, (line_index, _, color, _)) in origins {
                 let side = rows.committed_side_data(block);
                 let line = &side.lines()[line_index];
                 let mut inherits = FastMap::default();
@@ -441,8 +471,8 @@ impl LayoutNodeArena {
                 let mut path = Vec::new();
                 let mut inherits_through_contents = FastMap::default();
                 let mut contents_path = Vec::new();
-                let owner_element =
-                    std::iter::successors(rows.node(block), |row| rows.node(row.parent)).find_map(|row| row.style_node);
+                let owner_element = std::iter::successors(rows.node(block), |row| rows.node(row.parent()))
+                    .find_map(PaintRow::style_node);
                 for index in line.first_fragment..line.first_fragment + line.fragment_count {
                     let fragment = &side.fragments()[index as usize];
                     if fragment.glyph_run.is_none()
@@ -461,12 +491,12 @@ impl LayoutNodeArena {
                         let Some(row) = rows.node(source) else {
                             break false;
                         };
-                        if !engine.style_inherits_color(row.style_record) {
+                        if !engine.style_inherits_color(self.node_style_record(source)) {
                             inherits.insert(source, false);
                             break false;
                         }
                         path.push(source);
-                        source = row.parent;
+                        source = row.parent();
                     };
                     for source in path.drain(..) {
                         inherits.insert(source, inherited);
@@ -474,7 +504,7 @@ impl LayoutNodeArena {
                     if inherited
                         && rows
                             .node(fragment.layout_node)
-                            .and_then(|row| row.style_node)
+                            .and_then(PaintRow::style_node)
                             .filter(|node| node.text_index().is_some())
                             .is_none_or(|text| {
                                 inherits_color_through_contents(
@@ -490,9 +520,60 @@ impl LayoutNodeArena {
                     }
                 }
             }
-            colors
+            let backgrounds = background_origins
+                .into_iter()
+                .filter_map(|(block, (index, _, color, element))| {
+                    let style = engine.first_line_style(element)?;
+                    let side = rows.committed_side_data(block);
+                    let size = crate::painting::paintable_geometry::committed_content_size(rows, block);
+                    let rect = first_line_background_rect(&side, index, style, size)?;
+                    Some((block, (index, rect, color)))
+                })
+                .collect();
+            (colors, backgrounds)
         })
     }
+}
+
+fn first_line_background_rect(
+    side: &CommittedSideData,
+    line_index: usize,
+    style: crate::css::computed_value_views::ComputedValuesView<'_>,
+    size: crate::layout::used_values::FfiCssPixelSize,
+) -> Option<CssPixelRect> {
+    use crate::css::css_enums::writing_mode;
+    use crate::layout::geometry::Frame;
+    use crate::layout::line_builder::font_metric_in_whole_pixels;
+
+    let line = &side.lines()[line_index];
+    // https://w3c.github.io/mathml-core/#new-display-math-value
+    // Boxes with display: math do not contribute a first formatted line to their ancestors.
+    if line.fragment_count == 0 || line.has_only_math_fragments {
+        return None;
+    }
+    let frame = Frame::of(line.writing_mode);
+    let line_rect = frame.rect_from_physical(line.rect.into(), size);
+    let mut inline_start = line_rect.x;
+    let mut inline_end = line_rect.x + line_rect.width;
+    for piece in side
+        .inline_box_pieces()
+        .iter()
+        .filter(|piece| piece.line_index as usize == line_index && !piece.is_geometry_only_placeholder)
+    {
+        let rect = frame.rect_from_physical(piece.border_box_rect.into(), size);
+        inline_start = inline_start.min(rect.x);
+        inline_end = inline_end.max(rect.x + rect.width);
+    }
+    let ascent = font_metric_in_whole_pixels(style.font_ascent());
+    let height = ascent + font_metric_in_whole_pixels(style.font_descent());
+    let top = line.block_start + line.baseline - ascent;
+    let top = if line.writing_mode == writing_mode::VERTICAL_LR {
+        line.mirrored_block_offset(top, height)
+    } else {
+        top
+    };
+    let rect = CssPixelRect::new(inline_start, top, inline_end - inline_start, height);
+    (!rect.is_empty()).then(|| frame.rect_to_physical(rect, size))
 }
 
 fn is_formatted_line(line: &crate::layout::inline_content::LineRecord) -> bool {
@@ -531,13 +612,12 @@ fn inherits_color_through_contents(
     inherits
 }
 
-fn first_in_flow_child(rows: &PublishedRows, parent: &PaintNode) -> Option<NodeSlotId> {
-    let mut child = parent.first_child;
+fn first_in_flow_child(rows: &impl GeometryRead, mut child: NodeSlotId) -> Option<NodeSlotId> {
     while let Some(row) = rows.node(child) {
-        if row.kind != NodeKind::ListItemMarkerBox && !node_facts::node_is_out_of_flow(row, row.style()) {
+        if row.kind() != NodeKind::ListItemMarkerBox && !row.is_out_of_flow() {
             return Some(child);
         }
-        child = row.next_sibling;
+        child = row.next_sibling();
     }
     None
 }

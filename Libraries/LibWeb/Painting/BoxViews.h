@@ -124,6 +124,8 @@ WEB_API void repaint_after_style_change(Layout::Node const&, CSS::RequiredInvali
 WEB_API Vector<CSSPixelRect> client_rects(Layout::Node const&, Layout::RustFFI::FfiViewportMapping const&);
 WEB_API CSSPixelRect bounding_client_rect(Layout::Node const&, Layout::RustFFI::FfiViewportMapping const&);
 WEB_API CSSPixelRect content_visibility_proximity_rect(Layout::Node const&, Layout::RustFFI::FfiViewportMapping const&);
+// The padding area of a box with a content clip, less its scrollbar gutters, in the layout viewport.
+Optional<CSSPixelRect> intersection_observer_root_content_clip_rect(Layout::Node const&, Layout::RustFFI::FfiViewportMapping const&);
 WEB_API bool clip_to_ancestor_overflow(Layout::Node const&, Layout::Node const& ancestor, Layout::RustFFI::FfiViewportMapping const&, CSSPixelRect&);
 WEB_API bool has_sticky_positioned_inclusive_ancestor(Layout::Node const&);
 WEB_API CSSPixelPoint accumulated_sticky_offset(Layout::Node const&);
