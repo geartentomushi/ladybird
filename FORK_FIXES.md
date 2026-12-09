@@ -393,6 +393,7 @@ Status tags:
 - **Issue**: A page could lose a scripted `scrollBy()` after a same-frame scroll anchor adjustment.
 - **Why it existed**: The compositor used the new scroller's final offset from the frame, but then replaced it with the preceding adjustment.
 - **Fix**: Keep the frame's final offset when it already includes both a jump and a subsequent relative scroll.
+- **Sync follow-up**: Flush anchor adjustments queued by fallback layout before returning client rects; otherwise the caller can compute a relative scroll from geometry measured before the adjustment.
 
 ### [PR #188](https://github.com/geartentomushi/ladybird/pull/188) — Keep visible positioned content anchored in multicolumn layout *(Active)*
 - **Issue**: Visible text inside an absolutely positioned box in a multicolumn layout could jump when content above it grew.
