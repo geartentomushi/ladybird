@@ -6892,7 +6892,8 @@ impl<'pass> GridFormattingContext<'pass> {
                 _ => alignment.container_start,
             }
         };
-        // NB: A safe alignment falls back to the start of the grid area where the child overflows it.
+        // INTEROP: Keep last-baseline abspos children self-end aligned even when they overflow the grid.
+        //          Only an explicit safe alignment falls back to the start here.
         let static_position_safe_fallback = |child: Node, axis: Axis| {
             let alignment = self.item_alignment_of(child, axis);
             (alignment.safety == OverflowSafety::Safe).then_some(alignment.container_start)

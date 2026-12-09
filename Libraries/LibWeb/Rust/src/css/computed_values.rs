@@ -6852,7 +6852,9 @@ fn alignment_overflow(data: &RetainedStyleValueData) -> u8 {
             crate::css::computed_value_types::OVERFLOW_ALIGNMENT_UNSAFE
         }
         // NB: Last baseline computes to its fallback alignment, which is safe.
-        Some(StyleValueData::Keyword { keyword: k::LAST }) => crate::css::computed_value_types::OVERFLOW_ALIGNMENT_SAFE,
+        Some(StyleValueData::Keyword { keyword: k::LAST }) => {
+            crate::css::computed_value_types::OVERFLOW_ALIGNMENT_BASELINE_FALLBACK
+        }
         _ => crate::css::computed_value_types::OVERFLOW_ALIGNMENT_DEFAULT,
     }
 }

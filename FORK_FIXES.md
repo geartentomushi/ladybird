@@ -850,6 +850,7 @@ Status tags:
 - **Issue**: CSS Grid items using `last baseline` alignment were positioned using first baselines or start edges.
 - **Why it existed**: Grid layout lacked last-baseline collection and alignment support.
 - **Fix**: Added last-baseline alignment support to CSS Grid layout.
+- **Sync follow-up**: Keep absolutely positioned grid children with `last baseline` self-end aligned even when they overflow, without changing explicit `safe` alignment.
 
 ### [PR #21](https://github.com/geartentomushi/ladybird/pull/21) — Scroller item baselines & vertical central baselines *(Active)*
 - **Issue**: Scrollable flex/grid items aligned to the wrong baseline, and vertical writing modes misaligned central-baseline items.

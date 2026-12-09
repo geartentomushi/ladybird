@@ -4187,7 +4187,7 @@ impl<'pass> AbsposEngine<'pass> {
                 // https://drafts.csswg.org/css-align-3/#overflow-values
                 // safe: If the size of the alignment subject overflows the alignment container, the alignment subject
                 // is instead aligned as if the alignment mode were start.
-                if alignment.safety == OverflowSafety::Safe {
+                if alignment.safety.is_safe(OverflowSafety::Unsafe) {
                     return if start_is_low_side {
                         start_inset
                     } else {
