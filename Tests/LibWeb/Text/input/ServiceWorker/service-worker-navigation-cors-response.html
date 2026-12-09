@@ -5,22 +5,27 @@
         const server = httpTestServer();
         const directory = `/service-worker-navigation-cors-response-${uniqueID()}`;
         const html = { "Content-Type": "text/html", "Cache-Control": "no-store" };
-        const corsURL = new URL(await server.createEcho("GET", `${directory}/cors.html`, {
-            status: 200,
-            headers: {
-                ...html,
-                "Access-Control-Allow-Origin": "*",
-                "Refresh": "0; url=refreshed.html",
-                "Content-Security-Policy": "sandbox allow-scripts",
-            },
-            body: "<title>Cross-origin CORS response</title><script>parent.postMessage([document.title, self.origin, location.href, navigator.serviceWorker.controller?.scriptURL], '*')<\/script>",
-        }));
-        corsURL.hostname = uniqueLocalhostHostname("cors");
-        const target = await server.createEcho("GET", `${directory}/target.html`, {
-            status: 200,
-            headers: html,
-            body: "<title>Original network response</title>",
-        });
+        const navigations = [];
+        for (const sandboxed of [false, true]) {
+            const name = sandboxed ? "sandboxed" : "unsandboxed";
+            const corsURL = new URL(await server.createEcho("GET", `${directory}/cors-${name}.html`, {
+                status: 200,
+                headers: {
+                    ...html,
+                    "Access-Control-Allow-Origin": "*",
+                    "Refresh": "0; url=refreshed.html",
+                    ...(sandboxed ? { "Content-Security-Policy": "sandbox allow-scripts" } : {}),
+                },
+                body: "<title>Cross-origin CORS response</title><script>parent.postMessage([document.title, self.origin, location.href, navigator.serviceWorker.controller?.scriptURL], '*')<\/script>",
+            }));
+            corsURL.hostname = uniqueLocalhostHostname("cors");
+            const target = await server.createEcho("GET", `${directory}/target-${name}.html`, {
+                status: 200,
+                headers: html,
+                body: "<title>Original network response</title>",
+            });
+            navigations.push({ name, sandboxed, source: corsURL.href, target });
+        }
         const refreshTarget = await server.createEcho("GET", `${directory}/refreshed.html`, {
             status: 200,
             headers: html,
@@ -30,9 +35,10 @@
         const scriptURL = await server.createEcho("GET", `${directory}/worker.js`, {
             status: 200,
             headers: { "Content-Type": "text/javascript", "Cache-Control": "no-store" },
-            body: `self.addEventListener("fetch", event => {
-                if (event.request.mode === "navigate" && event.request.url === ${JSON.stringify(target)})
-                    event.respondWith(fetch(${JSON.stringify(corsURL.href)}));
+            body: `const sources = new Map(${JSON.stringify(navigations.map(({ target, source }) => [target, source]))});
+            self.addEventListener("fetch", event => {
+                if (event.request.mode === "navigate" && sources.has(event.request.url))
+                    event.respondWith(fetch(sources.get(event.request.url)));
             });`,
         });
         const setupURL = await server.createEcho("GET", `${directory}/setup.html`, {
@@ -44,24 +50,33 @@
                     const worker = registration.installing ?? registration.waiting ?? registration.active;
                     if (worker.state !== "activated")
                         await new Promise(resolve => worker.addEventListener("statechange", () => worker.state === "activated" && resolve()));
-                    const frame = document.createElement("iframe");
-                    const loaded = new Promise(resolve => frame.onload = resolve);
-                    const sandboxed = new Promise(resolve => window.addEventListener("message", event => {
-                        if (event.source === frame.contentWindow)
+                    const results = ["activated"];
+                    for (const { name, sandboxed, target } of ${JSON.stringify(navigations)}) {
+                        const frame = document.createElement("iframe");
+                        const loaded = new Promise(resolve => frame.onload = resolve);
+                        const message = new Promise(resolve => window.addEventListener("message", function onMessage(event) {
+                            if (event.source !== frame.contentWindow)
+                                return;
+                            window.removeEventListener("message", onMessage);
                             resolve(event.data);
-                    }, { once: true }));
-                    frame.src = ${JSON.stringify(target)};
-                    document.body.appendChild(frame);
-                    await loaded;
-                    const sandboxedResult = await sandboxed;
-                    parent.postMessage([
-                        "activated",
-                        sandboxedResult[0],
-                        "Sandboxed origin: " + sandboxedResult[1],
-                        "Original URL: " + (sandboxedResult[2] === ${JSON.stringify(target)}),
-                        "Original origin: " + (sandboxedResult[1] === "null"),
-                        "Controller: " + (sandboxedResult[3] !== undefined),
-                    ], "*");
+                        }));
+                        frame.src = target;
+                        document.body.appendChild(frame);
+                        await loaded;
+                        const [title, origin, url, controller] = await message;
+                        if (sandboxed) {
+                            results.push(title, "Sandboxed origin: " + origin,
+                                "Original URL: " + (url === target),
+                                "Original origin: " + (origin === "null"),
+                                "Controller: " + (controller !== undefined));
+                        } else {
+                            results.push(title,
+                                "Unsandboxed original URL: " + (url === target),
+                                "Unsandboxed original origin: " + (origin === location.origin),
+                                "Unsandboxed worker controller: " + (controller === worker.scriptURL));
+                        }
+                    }
+                    parent.postMessage(results, "*");
                 })().catch(error => parent.postMessage(String(error), "*"));
             <\/script>`,
         });

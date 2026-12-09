@@ -1,5 +1,9 @@
 activated
 Cross-origin CORS response
+Unsandboxed original URL: true
+Unsandboxed original origin: true
+Unsandboxed worker controller: true
+Cross-origin CORS response
 Sandboxed origin: null
 Original URL: true
 Original origin: true
