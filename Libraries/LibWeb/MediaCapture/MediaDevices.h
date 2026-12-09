@@ -12,6 +12,7 @@
 #include <AK/Utf16FlyString.h>
 #include <AK/Utf16String.h>
 #include <AK/Vector.h>
+#include <LibCamera/Forward.h>
 #include <LibCamera/StreamRequest.h>
 #include <LibGC/Forward.h>
 #include <LibGC/Root.h>
@@ -124,6 +125,7 @@ private:
     // Resolves the promise with the stream, once it has the track of a camera if one was asked for.
     void finish_get_user_media(GC::Ref<WebIDL::Promise>, GC::Ref<MediaStream>, Optional<VideoRequest>);
     void acquire_video_track(GC::Ref<WebIDL::Promise>, GC::Ref<MediaStream>, VideoRequest);
+    void try_video_candidates(GC::Ref<WebIDL::Promise>, GC::Ref<MediaStream>, VideoRequest, Vector<Camera::DeviceInfo>, Optional<StringView> failed_constraint);
     // Rejects the promise and stops any tracks acquired before the failure.
     void fail_get_user_media(WebIDL::Promise&, MediaStream&, GC::Ref<WebIDL::DOMException>);
     void process_pending_enumerate_devices_requests();

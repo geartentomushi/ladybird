@@ -16,6 +16,19 @@
                 println(`${kind} ${key} group matches: ${!!selected.groupId && device?.groupId === selected.groupId && track.getSettings().groupId === selected.groupId}`);
                 track.stop();
             }
+            if (kind === "video") {
+                try {
+                    const stream = await navigator.mediaDevices.getUserMedia({
+                        video: { groupId: { ideal: selected.groupId }, frameRate: { min: 45 } },
+                    });
+                    const [track] = stream.getVideoTracks();
+                    const settings = track.getSettings();
+                    println(`video ideal group falls back for required frame rate: ${settings.groupId !== selected.groupId && settings.frameRate >= 45}`);
+                    track.stop();
+                } catch (error) {
+                    println(`video ideal group fallback rejected: ${error.name}`);
+                }
+            }
             try {
                 const stream = await navigator.mediaDevices.getUserMedia({ [kind]: { groupId: { exact: "unknown" } } });
                 stream.getTracks().forEach(track => track.stop());

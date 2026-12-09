@@ -1047,7 +1047,7 @@ void MediaDevices::acquire_video_track(GC::Ref<WebIDL::Promise> promise, GC::Ref
                     media_devices->fail_get_user_media(*promise, *stream, OverconstrainedError::create("groupId"_utf16));
                     return;
                 }
-                if (auto const& device_id_constraint = video_request.device_id_constraint; device_id_constraint.has_value()) {
+                if (auto const& device_id_constraint = video_request.device_id_constraint; device_id_constraint.has_value() && device_id_constraint->is_required) {
                     auto salt = media_devices->device_id_salt();
                     auto matching_devices = final_set;
                     matching_devices.remove_all_matching([&](auto const& device) {
@@ -1055,120 +1055,123 @@ void MediaDevices::acquire_video_track(GC::Ref<WebIDL::Promise> promise, GC::Ref
                     });
                     if (!matching_devices.is_empty()) {
                         final_set = move(matching_devices);
-                    } else if (device_id_constraint->is_required) {
+                    } else {
                         // FIXME: Reject with an OverconstrainedError for the deviceId constraint.
                         media_devices->fail_get_user_media(promise, stream, WebIDL::NotFoundError::create("Requested camera not found"_utf16));
                         return;
                     }
                 }
 
-                prefer_ideal_group(final_set, media_devices->m_group_id_salt, video_request.group_id_constraint);
-
                 // 11.8 Set the device information exposure on mediaDevices with requestedMediaTypes and true.
                 media_devices->set_device_information_exposure(false, true, true);
-
-                // 11.9.1 Let finalCandidate be the provided media, which MUST be precisely one candidate of type kind
-                //        from finalSet.
-                Optional<Camera::DeviceInfo> final_candidate;
-                for (auto const& device : final_set) {
-                    if (!final_candidate.has_value() || device.is_default)
-                        final_candidate = device;
-                    if (device.is_default)
-                        break;
-                }
-                // NB: A camera with no id is one this process may not open, as before the permission.
-                if (!final_candidate.has_value() || final_candidate->dom_device_id.is_empty()) {
-                    media_devices->fail_get_user_media(promise, stream, WebIDL::NotReadableError::create("No readable cameras available"_utf16));
-                    return;
-                }
-
-                // 11.9.2 The result of the request is "granted". If a hardware error such as an OS/program/webpage lock
-                //        prevents access, remove the corresponding candidate from finalSet. If finalSet has no
-                //        candidates of type kind, reject p with a new DOMException object whose name attribute has the
-                //        value "NotReadableError" and abort these steps. Otherwise, restart these sub steps with the
-                //        updated finalSet.
-                // AD-HOC: The camera is opened through the source of the track it feeds, so the source is created
-                //         first, and the page sees a track of it only once access succeeds.
-                // FIXME: Restart these sub steps with the rest of finalSet when the camera fails.
-                auto source = CameraVideoSource::create();
-                // NB: The callback takes the candidate with it, so the id is copied out first.
-                auto device_id_to_open = final_candidate->dom_device_id;
-                source->open(media_devices->m_window->page(), device_id_to_open, video_request.stream_request,
-                    [media_devices = GC::Root(media_devices), promise = GC::Root(promise), stream = GC::Root(stream), source, device = final_candidate.release_value(), video_request](ErrorOr<void> access) {
-                        if (access.is_error()) {
-                            // AD-HOC: The Browser refuses a capture only once the permission is gone, which is a
-                            //         failure of permission rather than of the camera.
-                            if (access.error().is_errno() && access.error().code() == EPERM)
-                                media_devices->fail_get_user_media(*promise, *stream, WebIDL::NotAllowedError::create("Permission denied"_utf16));
-                            else
-                                media_devices->fail_get_user_media(*promise, *stream, WebIDL::NotReadableError::create("The camera could not be opened"_utf16));
-                            return;
-                        }
-
-                        // AD-HOC: The user may have left the document while the camera opened, or taken the permission
-                        //         away; the source closes the camera as it goes, having no track.
-                        auto& settings_object = HTML::relevant_settings_object(*media_devices->m_window);
-                        if (!media_devices->m_window->associated_document().is_fully_active()) {
-                            media_devices->fail_get_user_media(*promise, *stream, WebIDL::InvalidStateError::create("Document is not fully active"_utf16));
-                            return;
-                        }
-                        if (PermissionsAPI::permission_state(Web::Permissions::PermissionName::Camera, settings_object) != PermissionsAPI::PermissionState::Granted) {
-                            media_devices->fail_get_user_media(*promise, *stream, WebIDL::NotAllowedError::create("Permission denied"_utf16));
-                            return;
-                        }
-
-                        auto& realm = WebIDL::promise_relevant_settings_object(*promise).realm();
-                        HTML::TemporaryExecutionContext execution_context { realm, HTML::TemporaryExecutionContext::CallbacksEnabled::Yes };
-
-                        // 11.9.3 Let grantedDevice be finalCandidate's source device.
-                        // 11.9.4 Using grantedDevice's deviceId, deviceId, set mediaDevices.[[devicesLiveMap]][deviceId]
-                        //        to true, if it isn't already true, and set
-                        //        mediaDevices.[[devicesAccessibleMap]][deviceId] to true, if it isn't already true.
-                        auto granted_device_id = Utf16String::from_utf8_with_replacement_character(device.dom_device_id.view());
-                        media_devices->m_devices_live_map.set(granted_device_id, true);
-                        media_devices->m_devices_accessible_map.set(granted_device_id, true);
-
-                        // 11.9.5 Let track be the result of creating a MediaStreamTrack with grantedDevice and
-                        //        mediaDevices. The source of the MediaStreamTrack MUST NOT change.
-                        auto track = MediaStreamTrack::create(MediaStreamTrackKind::Video, Utf16String::from_utf8_with_replacement_character(device.label.view()));
-                        // NB: Use the CameraServer's output settings after cropping and scaling to the request.
-                        MediaTrackSettings settings;
-                        settings.device_id = salted_identifier(media_devices->device_id_salt(), granted_device_id);
-                        settings.group_id = exposed_group_id(media_devices->m_group_id_salt, Utf16String::from_utf8_with_replacement_character(device.group_id.view()), granted_device_id);
-                        settings.width = source->width();
-                        settings.height = source->height();
-                        settings.frame_rate = source->frame_rate();
-                        if (source->height() != 0)
-                            settings.aspect_ratio = static_cast<double>(source->width()) / source->height();
-                        track->set_settings(move(settings));
-                        track->set_media_devices({}, *media_devices, granted_device_id);
-                        track->set_video_picture_source(source);
-
-                        // 11.9.6 Add track to stream's track set.
-                        stream->add_track(track);
-
-                        // NB: The camera gives the closest it does to what was asked for, which a required constraint
-                        //     may still rule out.
-                        if (auto constraint = unsatisfied_required_video_constraint(video_request, source->width(), source->height(), source->frame_rate()); constraint.has_value()) {
-                            // FIXME: Reject with an OverconstrainedError object, whose constraint attribute names the constraint.
-                            media_devices->fail_get_user_media(*promise, *stream, WebIDL::DOMException::create("OverconstrainedError"_utf16_fly_string, Utf16String::formatted("The camera can't satisfy the {} constraint", *constraint)));
-                            return;
-                        }
-
-                        // FIXME: 11.10 Run the ApplyConstraints algorithm on all tracks in stream with the appropriate
-                        //        constraints.
-
-                        // 11.11 For each track in stream, tie track source to MediaDevices with track.[[Source]] and
-                        //       mediaDevices.
-                        media_devices->m_media_stream_track_sources.append(track);
-
-                        // 11.12 Resolve p with stream and abort these steps.
-                        resolve_media_stream_promise(*promise, *stream);
-                    });
+                media_devices->try_video_candidates(promise, stream, video_request, move(final_set), {});
             }));
         });
         PermissionsAPI::request_permission_with_user_prompt(camera_permission, settings_object, on_camera_permission_decided, device_is_named);
     }));
+}
+
+void MediaDevices::try_video_candidates(GC::Ref<WebIDL::Promise> promise, GC::Ref<MediaStream> stream, VideoRequest video_request, Vector<Camera::DeviceInfo> candidates, Optional<StringView> failed_constraint)
+{
+    // 11.9.1 Select a candidate, preferring the ideal device, ideal group, then the default device.
+    Optional<size_t> best_index;
+    unsigned best_score = 0;
+    auto salt = device_id_salt();
+    for (size_t i = 0; i < candidates.size(); ++i) {
+        auto const& device = candidates[i];
+        if (device.dom_device_id.is_empty())
+            continue;
+        unsigned score = (group_matches(device, m_group_id_salt, video_request.group_id_constraint.ideal) ? 2 : 0) + device.is_default;
+        if (auto const& constraint = video_request.device_id_constraint; constraint.has_value() && !constraint->is_required
+            && constraint->device_ids.contains_slow(salted_identifier(salt, Utf16String::from_utf8_with_replacement_character(device.dom_device_id.view()))))
+            score += 4;
+        if (!best_index.has_value() || score > best_score) {
+            best_index = i;
+            best_score = score;
+        }
+    }
+    if (!best_index.has_value()) {
+        if (failed_constraint.has_value()) {
+            // FIXME: Reject with an OverconstrainedError object, whose constraint attribute names the constraint.
+            fail_get_user_media(promise, stream, WebIDL::DOMException::create("OverconstrainedError"_utf16_fly_string, Utf16String::formatted("The camera can't satisfy the {} constraint", *failed_constraint)));
+        } else {
+            fail_get_user_media(promise, stream, WebIDL::NotReadableError::create("No readable cameras available"_utf16));
+        }
+        return;
+    }
+
+    // 11.9.2 Try the remaining candidates if opening this camera fails or its settings do not meet the required constraints.
+    auto device = candidates.take(*best_index);
+    auto device_id = device.dom_device_id;
+    RefPtr<CameraVideoSource> source = CameraVideoSource::create();
+    source->open(m_window->page(), device_id, video_request.stream_request,
+        [media_devices = GC::Root(GC::Ref(*this)), promise = GC::Root(promise), stream = GC::Root(stream), source, device = move(device), video_request, candidates = move(candidates), failed_constraint](ErrorOr<void> access) mutable {
+            if (access.is_error()) {
+                if (access.error().is_errno() && access.error().code() == EPERM)
+                    media_devices->fail_get_user_media(*promise, *stream, WebIDL::NotAllowedError::create("Permission denied"_utf16));
+                else
+                    media_devices->try_video_candidates(*promise, *stream, video_request, move(candidates), failed_constraint);
+                return;
+            }
+
+            // AD-HOC: The user may have left the document while the camera opened, or taken the permission
+            //         away; the source closes the camera as it goes, having no track.
+            auto& settings_object = HTML::relevant_settings_object(*media_devices->m_window);
+            if (!media_devices->m_window->associated_document().is_fully_active()) {
+                media_devices->fail_get_user_media(*promise, *stream, WebIDL::InvalidStateError::create("Document is not fully active"_utf16));
+                return;
+            }
+            if (PermissionsAPI::permission_state(Web::Permissions::PermissionName::Camera, settings_object) != PermissionsAPI::PermissionState::Granted) {
+                media_devices->fail_get_user_media(*promise, *stream, WebIDL::NotAllowedError::create("Permission denied"_utf16));
+                return;
+            }
+
+            if (auto constraint = unsatisfied_required_video_constraint(video_request, source->width(), source->height(), source->frame_rate()); constraint.has_value()) {
+                source = nullptr;
+                media_devices->try_video_candidates(*promise, *stream, video_request, move(candidates), constraint);
+                return;
+            }
+
+            auto& realm = WebIDL::promise_relevant_settings_object(*promise).realm();
+            HTML::TemporaryExecutionContext execution_context { realm, HTML::TemporaryExecutionContext::CallbacksEnabled::Yes };
+
+            // 11.9.3 Let grantedDevice be finalCandidate's source device.
+            // 11.9.4 Using grantedDevice's deviceId, deviceId, set mediaDevices.[[devicesLiveMap]][deviceId]
+            //        to true, if it isn't already true, and set
+            //        mediaDevices.[[devicesAccessibleMap]][deviceId] to true, if it isn't already true.
+            auto granted_device_id = Utf16String::from_utf8_with_replacement_character(device.dom_device_id.view());
+            media_devices->m_devices_live_map.set(granted_device_id, true);
+            media_devices->m_devices_accessible_map.set(granted_device_id, true);
+
+            // 11.9.5 Let track be the result of creating a MediaStreamTrack with grantedDevice and
+            //        mediaDevices. The source of the MediaStreamTrack MUST NOT change.
+            auto track = MediaStreamTrack::create(MediaStreamTrackKind::Video, Utf16String::from_utf8_with_replacement_character(device.label.view()));
+            // NB: Use the CameraServer's output settings after cropping and scaling to the request.
+            MediaTrackSettings settings;
+            settings.device_id = salted_identifier(media_devices->device_id_salt(), granted_device_id);
+            settings.group_id = exposed_group_id(media_devices->m_group_id_salt, Utf16String::from_utf8_with_replacement_character(device.group_id.view()), granted_device_id);
+            settings.width = source->width();
+            settings.height = source->height();
+            settings.frame_rate = source->frame_rate();
+            if (source->height() != 0)
+                settings.aspect_ratio = static_cast<double>(source->width()) / source->height();
+            track->set_settings(move(settings));
+            track->set_media_devices({}, *media_devices, granted_device_id);
+            track->set_video_picture_source(source.release_nonnull());
+
+            // 11.9.6 Add track to stream's track set.
+            stream->add_track(track);
+
+            // FIXME: 11.10 Run the ApplyConstraints algorithm on all tracks in stream with the appropriate
+            //        constraints.
+
+            // 11.11 For each track in stream, tie track source to MediaDevices with track.[[Source]] and
+            //       mediaDevices.
+            media_devices->m_media_stream_track_sources.append(track);
+
+            // 11.12 Resolve p with stream and abort these steps.
+            resolve_media_stream_promise(*promise, *stream);
+        });
 }
 
 Vector<MediaDevices::StoredDevice> MediaDevices::current_device_snapshot()
