@@ -1903,7 +1903,7 @@ void WebContentPage::did_request_permission(u64 request_id, Web::HTML::CrossProc
         return;
     }
 
-    auto deny = [&] { async_permission_request_completed(request_id, Web::Permissions::EffectiveState::Denied); };
+    auto deny = [&] { async_permission_request_completed(request_id, Web::Permissions::EffectiveState::Denied, {}); };
 
     view().did_request_permission({}, *permission_name);
 
@@ -1946,7 +1946,7 @@ void WebContentPage::did_request_permission(u64 request_id, Web::HTML::CrossProc
     auto& manager = *view().session().permission_manager;
     if (!is_file) {
         if (auto state = manager.effective_state(*permission_name, *top_level_origin); state != Web::Permissions::EffectiveState::Prompt) {
-            async_permission_request_completed(request_id, state);
+            async_permission_request_completed(request_id, state, {});
             return;
         }
     } else if (manager.global_default(*permission_name) == Web::Permissions::EffectiveState::Denied) {
@@ -1967,7 +1967,7 @@ void WebContentPage::did_request_permission(u64 request_id, Web::HTML::CrossProc
     auto capture_device = capture_device_of(*permission_name);
     if (capture_device.has_value() && view().capture_authorization(*capture_device) == CaptureAuthorization::Denied) {
         view().show_capture_denied_notice(*capture_device);
-        async_permission_request_completed(request_id, Web::Permissions::EffectiveState::Prompt);
+        async_permission_request_completed(request_id, Web::Permissions::EffectiveState::Prompt, {});
         return;
     }
 
@@ -1994,7 +1994,7 @@ void WebContentPage::did_request_permission(u64 request_id, Web::HTML::CrossProc
         }
     }
 
-    view().request_permission_prompt(move(request), [page = NonnullRefPtr(*this), request_id, document_id, permission_name = *permission_name, top_level_origin = *top_level_origin, is_file, generation_when_asked](Web::Permissions::PromptOutcome outcome) {
+    view().request_permission_prompt(move(request), [page = NonnullRefPtr(*this), request_id, document_id, permission_name = *permission_name, top_level_origin = *top_level_origin, is_file, generation_when_asked](Web::Permissions::PromptOutcome outcome, ByteString const& picked_device_id) {
         if (!page->is_open())
             return;
 
@@ -2034,18 +2034,18 @@ void WebContentPage::did_request_permission(u64 request_id, Web::HTML::CrossProc
 
         auto capture_device = capture_device_of(permission_name);
         if (!capture_device.has_value() || state != Web::Permissions::EffectiveState::Granted) {
-            page->async_permission_request_completed(request_id, state);
+            page->async_permission_request_completed(request_id, state, {});
             return;
         }
 
         // The system may only now ask the user for the device. If it keeps it from the browser, the site keeps the user's
         // answer for when it relents, but this request gets nothing.
-        page->view().ensure_capture_authorization(*capture_device, [page, request_id, document_id, permission_name](bool authorized) {
+        page->view().ensure_capture_authorization(*capture_device, [page, request_id, document_id, permission_name, picked_device_id](bool authorized) {
             if (!page->is_open())
                 return;
             // The user may have taken the permission away while the system asked.
             auto granted = authorized && page->document_may_use(document_id, permission_name);
-            page->async_permission_request_completed(request_id, granted ? Web::Permissions::EffectiveState::Granted : Web::Permissions::EffectiveState::Prompt);
+            page->async_permission_request_completed(request_id, granted ? Web::Permissions::EffectiveState::Granted : Web::Permissions::EffectiveState::Prompt, granted ? picked_device_id : ByteString {});
         });
     });
 }

@@ -2792,7 +2792,7 @@ WebIDL::ExceptionOr<GC::Ref<WebIDL::Promise>> Internals::request_permission(Utf1
     auto& realm = window().principal_realm();
     auto promise = WebIDL::create_promise_for(window());
     auto& settings = window().associated_document().relevant_settings_object();
-    PermissionsAPI::request_permission_with_user_prompt(*permission_name, settings, GC::create_function(realm.heap(), GC::captures(realm, promise), [](auto& realm, auto& promise, PermissionsAPI::PermissionState state) {
+    PermissionsAPI::request_permission_with_user_prompt(*permission_name, settings, GC::create_function(realm.heap(), GC::captures(realm, promise), [](auto& realm, auto& promise, PermissionsAPI::PermissionState state, ByteString const&) {
         HTML::TemporaryExecutionContext execution_context { realm };
         WebIDL::resolve_promise(promise, Bindings::idl_enum_to_string(state));
     }));

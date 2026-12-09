@@ -1,0 +1,3 @@
+Picked camera opened despite another ideal group: true
+Picked camera's incompatible group: OverconstrainedError, groupId
+Picked camera's unsupported frame rate: true, frameRate

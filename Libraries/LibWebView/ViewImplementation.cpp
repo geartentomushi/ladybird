@@ -269,7 +269,7 @@ void ViewImplementation::did_update_url()
     update_displayed_url();
 }
 
-void ViewImplementation::request_permission_prompt(PermissionPromptRequest request, PermissionPromptCallback on_outcome)
+void ViewImplementation::request_permission_prompt(PermissionPromptRequest request, PermissionPromptResultCallback on_outcome)
 {
     for (auto& pending : m_pending_permission_prompts) {
         if (pending.request.is_same_request_as(request)) {
@@ -279,7 +279,7 @@ void ViewImplementation::request_permission_prompt(PermissionPromptRequest reque
         }
     }
 
-    Vector<PermissionPromptCallback> waiters;
+    Vector<PermissionPromptResultCallback> waiters;
     waiters.append(move(on_outcome));
     m_pending_permission_prompts.append({ request, move(waiters) });
 
@@ -318,9 +318,18 @@ void ViewImplementation::settle_permission_prompt(PermissionPromptRequest const&
     if (!index.has_value())
         return;
 
+    auto allowed = outcome == Web::Permissions::PromptOutcome::AllowAlways || outcome == Web::Permissions::PromptOutcome::AllowOnce;
+    if (allowed && Application::web_content_options().is_test_mode == IsTestMode::Yes && request.devices.size() > 1) {
+        auto device = request.devices.find_if([](auto const& device) { return device.is_default; });
+        if (device == request.devices.end())
+            device = request.devices.begin();
+        did_choose_permission_prompt_device(request, device->id);
+    }
+
     auto pending = m_pending_permission_prompts.take(*index);
+    auto picked_device_id = allowed ? move(pending.picked_device_id) : ByteString {};
     for (auto& waiter : pending.waiters)
-        waiter(outcome);
+        waiter(outcome, picked_device_id);
 }
 
 void ViewImplementation::ignore_pending_permission_prompts()
@@ -332,7 +341,7 @@ void ViewImplementation::ignore_pending_permission_prompts()
         if (on_cancel_permission_prompt)
             on_cancel_permission_prompt(pending.request);
         for (auto& waiter : pending.waiters)
-            waiter(Web::Permissions::PromptOutcome::Ignored);
+            waiter(Web::Permissions::PromptOutcome::Ignored, {});
     }
 }
 
@@ -429,7 +438,7 @@ void ViewImplementation::reset_permission_prompts_for_testing()
     auto pending_prompts = move(m_pending_permission_prompts);
     for (auto& pending : pending_prompts) {
         for (auto& waiter : pending.waiters)
-            waiter(Web::Permissions::PromptOutcome::Cancelled);
+            waiter(Web::Permissions::PromptOutcome::Cancelled, {});
     }
 }
 
@@ -5676,7 +5685,7 @@ void ViewImplementation::show_capture_denied_notice(CaptureDevice device)
 
     auto is_file = top_level_origin.is_opaque() && url().scheme() == "file"sv;
     PermissionPromptRequest request { permission_name_of(device), move(top_level_origin), is_file, false, PermissionPromptKind::SystemDeniedNotice };
-    request_permission_prompt(move(request), [](Web::Permissions::PromptOutcome) { });
+    request_permission_prompt(move(request), [](Web::Permissions::PromptOutcome, ByteString const&) { });
 }
 
 void ViewImplementation::did_choose_permission_prompt_device(PermissionPromptRequest const& request, ByteString const& device_id)
@@ -5687,8 +5696,10 @@ void ViewImplementation::did_choose_permission_prompt_device(PermissionPromptReq
         return;
     if (!any_of(pending->request.devices, [&](auto const& device) { return device.id == device_id; }))
         return;
-    if (pending->request.name == Web::Permissions::PermissionName::Camera)
+    if (pending->request.name == Web::Permissions::PermissionName::Camera) {
+        pending->picked_device_id = device_id;
         WebContentClient::set_preferred_camera(device_id);
+    }
 }
 
 void ViewImplementation::did_show_permission_prompt(PermissionPromptRequest const& request)

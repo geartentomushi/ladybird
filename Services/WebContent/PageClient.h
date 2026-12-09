@@ -114,7 +114,7 @@ public:
 
     void set_geolocation_emulated_position(WebView::GeolocationPositionData const&, Optional<u16> error_code);
     void geolocation_position_response(u64 request_id, WebView::GeolocationPositionData const&, Optional<u16> error_code);
-    void permission_request_completed(u64 request_id, Web::Permissions::EffectiveState);
+    void permission_request_completed(u64 request_id, Web::Permissions::EffectiveState, ByteString const& picked_device_id);
     Optional<URL::URL> generate_text_fragment_url(u64 generation_id);
 
     void alert_closed();

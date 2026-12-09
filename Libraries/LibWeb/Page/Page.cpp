@@ -1849,10 +1849,10 @@ void Page::request_permission(HTML::CrossProcessId requesting_document_id, Utf16
     client().page_did_request_permission(request_id, requesting_document_id, name, names_device);
 }
 
-void Page::permission_request_completed(u64 request_id, Web::Permissions::EffectiveState state)
+void Page::permission_request_completed(u64 request_id, Web::Permissions::EffectiveState state, ByteString const& picked_device_id)
 {
     if (auto callback = m_pending_permission_requests.take(request_id); callback.has_value())
-        callback.value()->function()(state);
+        callback.value()->function()(state, picked_device_id);
 }
 
 void Page::add_unloading_canceled_check(Badge<HTML::CheckUnloadingCanceledState>, GC::Ref<HTML::CheckUnloadingCanceledState> check)

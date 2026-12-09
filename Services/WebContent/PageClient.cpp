@@ -1610,9 +1610,9 @@ Optional<Web::Permissions::PermissionSnapshot> PageClient::page_did_advance_perm
     return response->take_snapshot();
 }
 
-void PageClient::permission_request_completed(u64 request_id, Web::Permissions::EffectiveState state)
+void PageClient::permission_request_completed(u64 request_id, Web::Permissions::EffectiveState state, ByteString const& picked_device_id)
 {
-    page().permission_request_completed(request_id, state);
+    page().permission_request_completed(request_id, state, picked_device_id);
 }
 
 void PageClient::page_did_cancel_geolocation_position_request(u64 request_id)

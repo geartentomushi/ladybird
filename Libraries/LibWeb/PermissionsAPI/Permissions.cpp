@@ -82,7 +82,7 @@ void request_permission_with_user_prompt(Web::Permissions::PermissionName name, 
 
     // 2. If current state is not "prompt", return current state and abort these steps.
     if (current_state != PermissionState::Prompt) {
-        on_decided->function()(current_state);
+        on_decided->function()(current_state, {});
         return;
     }
 
@@ -90,11 +90,11 @@ void request_permission_with_user_prompt(Web::Permissions::PermissionName name, 
     // NB: Only windows have a page to ask through; a worker's request is denied.
     auto* window = HTML::window_from_global_object(settings.global_object());
     if (!window) {
-        on_decided->function()(PermissionState::Denied);
+        on_decided->function()(PermissionState::Denied, {});
         return;
     }
 
-    auto settle = GC::create_function(GC::Heap::the(), GC::captures(name, GC::Ref(settings), on_decided), [](auto& name, auto& settings, auto& on_decided, Web::Permissions::EffectiveState answer) {
+    auto settle = GC::create_function(GC::Heap::the(), GC::captures(name, GC::Ref(settings), on_decided), [](auto& name, auto& settings, auto& on_decided, Web::Permissions::EffectiveState answer, ByteString const& picked_device_id) {
         // 4. If the user gives express permission to use the powerful feature, set current state to "granted"; otherwise to "denied".
         //    The user's interaction may provide new information about the user's intent for the origin.
         // AD-HOC: A prompt the user dismisses or ignores leaves the permission at "prompt", rather than storing "denied";
@@ -112,7 +112,7 @@ void request_permission_with_user_prompt(Web::Permissions::PermissionName name, 
             store_permission_decision(name, settings, current_state);
 
         // 8. Return current state.
-        on_decided->function()(current_state);
+        on_decided->function()(current_state, picked_device_id);
     });
 
     window->page().request_permission(window->associated_document().id(), Utf16String::from_utf8(Web::Permissions::to_string(name)), device_is_named == DeviceIsNamed::Yes, settle);
@@ -184,7 +184,7 @@ u8 web_permissions_api_permission_state(HTML::EnvironmentSettingsObject* setting
 
 void web_permissions_api_request_permission_to_use(HTML::EnvironmentSettingsObject* settings, u8 name, GC::Cell* cell, void (*steps)(void*, u8))
 {
-    request_permission_with_user_prompt(static_cast<Web::Permissions::PermissionName>(name), *settings, GC::create_function(GC::Heap::the(), GC::captures(GC::Ref { *cell }, steps), [](auto& cell, auto& steps, PermissionState state) {
+    request_permission_with_user_prompt(static_cast<Web::Permissions::PermissionName>(name), *settings, GC::create_function(GC::Heap::the(), GC::captures(GC::Ref { *cell }, steps), [](auto& cell, auto& steps, PermissionState state, ByteString const&) {
         steps(cell.ptr(), to_underlying(state));
     }));
 }

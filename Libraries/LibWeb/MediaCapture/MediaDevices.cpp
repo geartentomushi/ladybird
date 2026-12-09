@@ -580,7 +580,7 @@ void MediaDevices::queue_get_user_media_task(GC::Ref<WebIDL::Promise> promise, A
         // 11.5 For each media type kind in requestedMediaTypes, run the following sub steps, preferably at the same time.
         // 11.5.1 Request permission to use a PermissionDescriptor with its name member set to the permission name associated with kind.
         auto& settings_object = HTML::relevant_settings_object(*media_devices->m_window);
-        PermissionsAPI::request_permission_with_user_prompt(microphone_permission, settings_object, GC::create_function(GC::Heap::the(), GC::captures(promise, media_devices, audio_request, stream, video_request), [](auto& promise, auto& media_devices, auto& audio_request, auto& stream, auto& video_request, PermissionsAPI::PermissionState microphone_permission_result) {
+        PermissionsAPI::request_permission_with_user_prompt(microphone_permission, settings_object, GC::create_function(GC::Heap::the(), GC::captures(promise, media_devices, audio_request, stream, video_request), [](auto& promise, auto& media_devices, auto& audio_request, auto& stream, auto& video_request, PermissionsAPI::PermissionState microphone_permission_result, ByteString const&) {
             auto& realm = WebIDL::promise_relevant_settings_object(*promise).realm();
             HTML::TemporaryExecutionContext execution_context { realm, HTML::TemporaryExecutionContext::CallbacksEnabled::Yes };
 
@@ -1011,10 +1011,9 @@ void MediaDevices::acquire_video_track(GC::Ref<WebIDL::Promise> promise, GC::Ref
 
         // 11.5.1 Request permission to use a PermissionDescriptor with its name member set to the permission name
         //        associated with kind.
-        // AD-HOC: A page that names no camera leaves the choice of one to the user, who is offered it with the prompt; the
-        //         camera chosen is the default one of the list fetched once the permission is granted.
+        // AD-HOC: A page that names no camera leaves the choice of one to the user, who is offered it with the prompt.
         auto device_is_named = device_id_constraint.has_value() ? PermissionsAPI::DeviceIsNamed::Yes : PermissionsAPI::DeviceIsNamed::No;
-        auto on_camera_permission_decided = GC::create_function(GC::Heap::the(), GC::captures(media_devices, promise, stream, video_request), [](auto& media_devices, auto& promise, auto& stream, auto& video_request, PermissionsAPI::PermissionState camera_permission_result) {
+        auto on_camera_permission_decided = GC::create_function(GC::Heap::the(), GC::captures(media_devices, promise, stream, video_request), [](auto& media_devices, auto& promise, auto& stream, auto& video_request, PermissionsAPI::PermissionState camera_permission_result, ByteString const& picked_device_id) {
             // AD-HOC: The prompt may outlive the document, and capture must not start for one the user has left.
             if (!media_devices->m_window->associated_document().is_fully_active()) {
                 media_devices->fail_get_user_media(promise, stream, WebIDL::InvalidStateError::create("Document is not fully active"_utf16));
@@ -1031,7 +1030,7 @@ void MediaDevices::acquire_video_track(GC::Ref<WebIDL::Promise> promise, GC::Ref
 
             // AD-HOC: The cameras' names and ids reach this process only once the Browser has told its CameraServer of
             //         the grant, so finalSet is gathered from a list fetched after it.
-            media_devices->run_with_camera_device_list(DeviceListAge::Fresh, GC::create_function(GC::Heap::the(), GC::captures(media_devices, promise, stream, video_request), [](auto& media_devices, auto& promise, auto& stream, auto& video_request) {
+            media_devices->run_with_camera_device_list(DeviceListAge::Fresh, GC::create_function(GC::Heap::the(), GC::captures(media_devices, promise, stream, video_request, picked_device_id), [](auto& media_devices, auto& promise, auto& stream, auto& video_request, auto& picked_device_id) {
                 // AD-HOC: The user may have taken the permission away while the list was fetched, and no track is
                 //         created for a document that may no longer capture.
                 auto& document = media_devices->m_window->associated_document();
@@ -1043,6 +1042,14 @@ void MediaDevices::acquire_video_track(GC::Ref<WebIDL::Promise> promise, GC::Ref
 
                 // 11.3.8 Add all candidates from candidateSet to finalSet.
                 auto final_set = Camera::Devices::the().devices();
+                if (!picked_device_id.is_empty()) {
+                    auto picked_device = final_set.find_first_index_if([&](auto const& device) { return device.dom_device_id == picked_device_id; });
+                    if (!picked_device.has_value()) {
+                        media_devices->fail_get_user_media(promise, stream, WebIDL::NotReadableError::create("The selected camera is no longer available"_utf16));
+                        return;
+                    }
+                    final_set = { final_set.take(*picked_device) };
+                }
                 if (!restrict_to_required_group(final_set, media_devices->m_group_id_salt, video_request.group_id_constraint)) {
                     media_devices->fail_get_user_media(*promise, *stream, OverconstrainedError::create("groupId"_utf16));
                     return;
@@ -1056,8 +1063,10 @@ void MediaDevices::acquire_video_track(GC::Ref<WebIDL::Promise> promise, GC::Ref
                     if (!matching_devices.is_empty()) {
                         final_set = move(matching_devices);
                     } else {
-                        // FIXME: Reject with an OverconstrainedError for the deviceId constraint.
-                        media_devices->fail_get_user_media(promise, stream, WebIDL::NotFoundError::create("Requested camera not found"_utf16));
+                        if (picked_device_id.is_empty())
+                            media_devices->fail_get_user_media(promise, stream, WebIDL::NotFoundError::create("Requested camera not found"_utf16));
+                        else
+                            media_devices->fail_get_user_media(promise, stream, OverconstrainedError::create("deviceId"_utf16));
                         return;
                     }
                 }
@@ -1092,8 +1101,7 @@ void MediaDevices::try_video_candidates(GC::Ref<WebIDL::Promise> promise, GC::Re
     }
     if (!best_index.has_value()) {
         if (failed_constraint.has_value()) {
-            // FIXME: Reject with an OverconstrainedError object, whose constraint attribute names the constraint.
-            fail_get_user_media(promise, stream, WebIDL::DOMException::create("OverconstrainedError"_utf16_fly_string, Utf16String::formatted("The camera can't satisfy the {} constraint", *failed_constraint)));
+            fail_get_user_media(promise, stream, OverconstrainedError::create(Utf16String::from_utf8(*failed_constraint), Utf16String::formatted("The camera can't satisfy the {} constraint", *failed_constraint)));
         } else {
             fail_get_user_media(promise, stream, WebIDL::NotReadableError::create("No readable cameras available"_utf16));
         }

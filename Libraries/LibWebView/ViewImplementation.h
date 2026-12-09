@@ -134,6 +134,7 @@ struct PermissionPromptRequest {
 };
 
 using PermissionPromptCallback = Function<void(Web::Permissions::PromptOutcome)>;
+using PermissionPromptResultCallback = Function<void(Web::Permissions::PromptOutcome, ByteString const& picked_device_id)>;
 using PasskeyChoiceCallback = Function<void(Optional<u32>)>;
 
 // One permission as the site information panel shows it for the site a view shows.
@@ -161,7 +162,7 @@ public:
     BrowsingSession& session() const { return *m_session; }
 
     // Asks the user, unless an identical prompt is already up, in which case its answer goes to every request for it.
-    void request_permission_prompt(PermissionPromptRequest, PermissionPromptCallback);
+    void request_permission_prompt(PermissionPromptRequest, PermissionPromptResultCallback);
     void set_next_permission_prompt_outcome_for_testing(Web::Permissions::PermissionName, Web::Permissions::PromptOutcome, bool held);
     // Answers the held prompt once this many requests wait on it, since the requests arrive over another connection.
     void release_held_permission_prompt_for_testing(u32 waiters);
@@ -1361,7 +1362,8 @@ protected:
 
     struct PendingPermissionPrompt {
         PermissionPromptRequest request;
-        Vector<PermissionPromptCallback> waiters;
+        Vector<PermissionPromptResultCallback> waiters;
+        ByteString picked_device_id {};
         bool shown { false };
     };
     Vector<PendingPermissionPrompt> m_pending_permission_prompts;

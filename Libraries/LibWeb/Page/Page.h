@@ -434,11 +434,11 @@ public:
     void receive_geolocation_position(u64 request_id, GeolocationPositionResult);
 
     // The browser-process bridge for the Permissions spec's "ask the user for express permission" step.
-    using PermissionPromptCallback = GC::Ref<GC::Function<void(Web::Permissions::EffectiveState)>>;
+    using PermissionPromptCallback = GC::Ref<GC::Function<void(Web::Permissions::EffectiveState, ByteString const& picked_device_id)>>;
     // The requester names the device where it has said which camera (e.g.) it wants, which leaves the user no choice of one
     // to be offered.
     void request_permission(HTML::CrossProcessId requesting_document_id, Utf16String const& name, bool names_device, PermissionPromptCallback);
-    void permission_request_completed(u64 request_id, Web::Permissions::EffectiveState);
+    void permission_request_completed(u64 request_id, Web::Permissions::EffectiveState, ByteString const& picked_device_id);
 
     // The list of notifications (https://notifications.spec.whatwg.org/#list-of-notifications) this page has asked
     // the UI process to show, by the id that names each one across the bridge.

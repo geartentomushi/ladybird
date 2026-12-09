@@ -1,0 +1,36 @@
+<!doctype html>
+<script src="../include.js"></script>
+<script>
+    promiseTest(async () => {
+        await internals.setPermission("camera", "granted");
+        const cameras = (await navigator.mediaDevices.enumerateDevices()).filter(device => device.kind === "videoinput");
+        const picked = cameras[0];
+        const other = cameras[1];
+
+        async function promptForCamera(video) {
+            await internals.setPermission("camera", "prompt");
+            internals.setNextPermissionPromptOutcome("camera", "allow");
+            return (await navigator.mediaDevices.getUserMedia({ video })).getVideoTracks()[0];
+        }
+
+        const track = await promptForCamera({ groupId: { ideal: other.groupId } });
+        println(`Picked camera opened despite another ideal group: ${track.getSettings().deviceId === picked.deviceId}`);
+        track.stop();
+
+        try {
+            const track = await promptForCamera({ groupId: { exact: other.groupId } });
+            println(`Exact group opened another camera: ${track.getSettings().deviceId === other.deviceId}`);
+            track.stop();
+        } catch (error) {
+            println(`Picked camera's incompatible group: ${error.name}, ${error.constraint}`);
+        }
+
+        try {
+            const track = await promptForCamera({ frameRate: { min: 61 } });
+            println("Picked camera accepted an unsupported frame rate");
+            track.stop();
+        } catch (error) {
+            println(`Picked camera's unsupported frame rate: ${error instanceof OverconstrainedError}, ${error.constraint}`);
+        }
+    });
+</script>

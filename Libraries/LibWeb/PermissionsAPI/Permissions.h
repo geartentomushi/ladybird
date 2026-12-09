@@ -27,7 +27,7 @@ Optional<Web::Permissions::PermissionName> permission_name_from(Utf16View);
 PermissionState permission_state(Web::Permissions::PermissionName, Optional<HTML::EnvironmentSettingsObject&> settings = {});
 
 // Asks the user when the state is "prompt"; the callback runs once a state other than "prompt" is known.
-using PermissionDecisionCallback = GC::Ref<GC::Function<void(PermissionState)>>;
+using PermissionDecisionCallback = GC::Ref<GC::Function<void(PermissionState, ByteString const& picked_device_id)>>;
 // Whether the requester has said which device it wants, where the feature has devices: the user is offered a choice of
 // them otherwise.
 enum class DeviceIsNamed : u8 {

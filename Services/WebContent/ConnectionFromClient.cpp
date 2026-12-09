@@ -3602,10 +3602,10 @@ void ConnectionFromClient::geolocation_position_response(Web::PageId page_id, u6
         page->geolocation_position_response(request_id, position, error_code);
 }
 
-void ConnectionFromClient::permission_request_completed(Web::PageId page_id, u64 request_id, Web::Permissions::EffectiveState state)
+void ConnectionFromClient::permission_request_completed(Web::PageId page_id, u64 request_id, Web::Permissions::EffectiveState state, ByteString picked_device_id)
 {
     if (auto page = this->page(page_id); page.has_value())
-        page->permission_request_completed(request_id, state);
+        page->permission_request_completed(request_id, state, picked_device_id);
 }
 
 void ConnectionFromClient::notification_shown(Web::PageId page_id, u64 notification_id)
