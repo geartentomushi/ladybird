@@ -1,0 +1,2 @@
+Document referrer uses the latest history URL: true
+Referer header uses the latest history URL: true

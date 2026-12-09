@@ -1,0 +1,35 @@
+<!doctype html>
+<script src="../include.js"></script>
+<body>
+<script>
+    promiseTest(async () => {
+        const server = httpTestServer();
+        const target = await server.createEcho("GET", "/navigation-referrer-target", {
+            status: 200,
+            headers: { "Content-Type": "text/html" },
+            body: `<script>parent.postMessage(document.referrer, "*");<\/script>`,
+        });
+        const source = await server.createEcho("GET", "/navigation-referrer-source", {
+            status: 200,
+            headers: { "Content-Type": "text/html" },
+            body: `<script>
+                history.pushState(null, "", "?pushed");
+                history.replaceState(null, "", "?replaced");
+                location.href = ${JSON.stringify(target)};
+            <\/script>`,
+        });
+        const iframe = document.createElement("iframe");
+        const referrer = new Promise(resolve => {
+            window.addEventListener("message", event => {
+                if (event.source === iframe.contentWindow)
+                    resolve(event.data);
+            });
+        });
+        iframe.src = source;
+        document.body.appendChild(iframe);
+        const expected = source + "?replaced";
+        println(`Document referrer uses the latest history URL: ${await referrer === expected}`);
+        const headers = await fetch(server.recordedRequestHeadersURL(target)).then(response => response.json());
+        println(`Referer header uses the latest history URL: ${headers.Referer?.[0] === expected}`);
+    });
+</script>

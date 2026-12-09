@@ -14,6 +14,7 @@
 #include <LibWebView/CanonicalDocument.h>
 #include <LibWebView/CanonicalEnvironmentSettingsObject.h>
 #include <LibWebView/CanonicalNavigable.h>
+#include <LibWebView/CanonicalSessionHistoryEntry.h>
 #include <LibWebView/CanonicalTraversable.h>
 #include <LibWebView/CanonicalWindow.h>
 #include <LibWebView/NavigationRequest.h>
@@ -102,7 +103,13 @@ NonnullRefPtr<Web::Fetch::Infrastructure::ClientContextSnapshot const> navigatio
     // https://w3c.github.io/webappsec-referrer-policy/#determine-requests-referrer
     // 2.2. If document's origin is an opaque origin, return no referrer.
     // 2.4. Let referrerSource be document's URL.
-    auto referrer_source = document.origin().is_opaque() ? Optional<URL::URL> {} : source_navigable.active_document_url();
+    auto const* document_url = &source_navigable.active_document_url();
+    auto pending_entries = source_navigable.top_level_traversable().queued_same_document_session_history_entries(source_navigable);
+    for (auto const& entry : pending_entries) {
+        if (entry->document_state->document.ptr() == &document)
+            document_url = &entry->url;
+    }
+    auto referrer_source = document.origin().is_opaque() ? Optional<URL::URL> {} : *document_url;
 
     return make_ref_counted<Web::Fetch::Infrastructure::ClientContextSnapshot>(Web::Fetch::Infrastructure::ClientContext {
         .origin = document.origin(),
