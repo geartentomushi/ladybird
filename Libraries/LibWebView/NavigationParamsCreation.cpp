@@ -765,7 +765,8 @@ NonnullRefPtr<Web::HTML::PolicyContainer> NavigationParamsCreation::create_a_pol
     RefPtr<Web::HTML::PolicyContainer const> blob_url_entry_environment_policy_container;
     if (auto const& entry = m_fetch_controller->blob_url_entry(); entry.has_value())
         blob_url_entry_environment_policy_container = Web::HTML::create_a_policy_container_from_serialized_policy_container(entry->environment_policy_container);
-    return Web::HTML::create_a_policy_container_from_a_fetch_response(*response.unsafe_response(), blob_url_entry_environment_policy_container, environment_is_a_non_secure_context);
+    auto const* exposed_headers = response.type() == Web::Fetch::Infrastructure::Response::Type::CORS ? response.header_list().ptr() : nullptr;
+    return Web::HTML::create_a_policy_container_from_a_fetch_response(*response.unsafe_response(), blob_url_entry_environment_policy_container, environment_is_a_non_secure_context, exposed_headers);
 }
 
 // https://html.spec.whatwg.org/multipage/browsing-the-web.html#create-navigation-params-by-fetching

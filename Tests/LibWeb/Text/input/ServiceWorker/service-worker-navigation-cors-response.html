@@ -6,17 +6,26 @@
         const directory = `/service-worker-navigation-cors-response-${uniqueID()}`;
         const html = { "Content-Type": "text/html", "Cache-Control": "no-store" };
         const navigations = [];
-        for (const sandboxed of [false, true]) {
-            const name = sandboxed ? "sandboxed" : "unsandboxed";
+        for (const name of ["unsandboxed", "sandboxed", "exposed"]) {
+            const hasPolicy = name !== "unsandboxed";
             const corsURL = new URL(await server.createEcho("GET", `${directory}/cors-${name}.html`, {
                 status: 200,
                 headers: {
                     ...html,
                     "Access-Control-Allow-Origin": "*",
                     "Refresh": "0; url=refreshed.html",
-                    ...(sandboxed ? { "Content-Security-Policy": "sandbox allow-scripts" } : {}),
+                    ...(hasPolicy ? { "Content-Security-Policy": "sandbox allow-scripts; img-src 'none'" } : {}),
+                    ...(name === "exposed" ? { "Access-Control-Expose-Headers": "Content-Security-Policy" } : {}),
                 },
-                body: "<title>Cross-origin CORS response</title><script>parent.postMessage([document.title, self.origin, location.href, navigator.serviceWorker.controller?.scriptURL], '*')<\/script>",
+                body: `<title>Cross-origin CORS response</title><script>
+                    const send = policy => parent.postMessage([document.title, self.origin, location.href, navigator.serviceWorker.controller?.scriptURL, policy], "*");
+                    if (${hasPolicy}) {
+                        addEventListener("securitypolicyviolation", event => send(event.originalPolicy), { once: true });
+                        new Image().src = "data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'/%3E";
+                    } else {
+                        send(null);
+                    }
+                <\/script>`,
             }));
             corsURL.hostname = uniqueLocalhostHostname("cors");
             const target = await server.createEcho("GET", `${directory}/target-${name}.html`, {
@@ -24,7 +33,7 @@
                 headers: html,
                 body: "<title>Original network response</title>",
             });
-            navigations.push({ name, sandboxed, source: corsURL.href, target });
+            navigations.push({ name, source: corsURL.href, target });
         }
         const refreshTarget = await server.createEcho("GET", `${directory}/refreshed.html`, {
             status: 200,
@@ -51,7 +60,7 @@
                     if (worker.state !== "activated")
                         await new Promise(resolve => worker.addEventListener("statechange", () => worker.state === "activated" && resolve()));
                     const results = ["activated"];
-                    for (const { name, sandboxed, target } of ${JSON.stringify(navigations)}) {
+                    for (const { name, target } of ${JSON.stringify(navigations)}) {
                         const frame = document.createElement("iframe");
                         const loaded = new Promise(resolve => frame.onload = resolve);
                         const message = new Promise(resolve => window.addEventListener("message", function onMessage(event) {
@@ -63,12 +72,15 @@
                         frame.src = target;
                         document.body.appendChild(frame);
                         await loaded;
-                        const [title, origin, url, controller] = await message;
-                        if (sandboxed) {
+                        const [title, origin, url, controller, policy] = await message;
+                        if (name === "sandboxed") {
                             results.push(title, "Sandboxed origin: " + origin,
                                 "Original URL: " + (url === target),
                                 "Original origin: " + (origin === "null"),
-                                "Controller: " + (controller !== undefined));
+                                "Controller: " + (controller !== undefined),
+                                "Hidden policy is redacted: " + (policy === ""));
+                        } else if (name === "exposed") {
+                            results.push("Exposed policy is reported: " + (policy === "sandbox allow-scripts; img-src 'none'"));
                         } else {
                             results.push(title,
                                 "Unsandboxed original URL: " + (url === target),

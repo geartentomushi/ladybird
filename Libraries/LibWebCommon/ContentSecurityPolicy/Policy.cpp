@@ -7,6 +7,7 @@
 #include <AK/GenericLexer.h>
 #include <AK/String.h>
 #include <LibTextCodec/Decoder.h>
+#include <LibWebCommon/ContentSecurityPolicy/Directives/Names.h>
 #include <LibWebCommon/ContentSecurityPolicy/Directives/SerializedDirective.h>
 #include <LibWebCommon/ContentSecurityPolicy/Policy.h>
 #include <LibWebCommon/ContentSecurityPolicy/SerializedPolicy.h>
@@ -149,6 +150,13 @@ void Policy::remove_directive(Utf16FlyString const& name)
 void Policy::set_self_origin(URL::Origin const& origin)
 {
     m_self_origin = origin;
+}
+
+void Policy::redact_reporting_details()
+{
+    m_pre_parsed_policy_string = {};
+    remove_directive(Directives::Names::ReportUri);
+    remove_directive(Directives::Names::ReportTo);
 }
 
 }

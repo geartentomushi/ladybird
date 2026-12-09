@@ -8,4 +8,6 @@ Sandboxed origin: null
 Original URL: true
 Original origin: true
 Controller: false
+Hidden policy is redacted: true
+Exposed policy is reported: true
 Refresh requests: 0

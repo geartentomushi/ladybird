@@ -16,7 +16,7 @@
 namespace Web::HTML {
 
 // https://html.spec.whatwg.org/multipage/browsers.html#creating-a-policy-container-from-a-fetch-response
-NonnullRefPtr<PolicyContainer> create_a_policy_container_from_a_fetch_response(Fetch::Infrastructure::Response const& response, RefPtr<PolicyContainer const> blob_url_entry_environment_policy_container, Optional<bool> environment_is_a_non_secure_context)
+NonnullRefPtr<PolicyContainer> create_a_policy_container_from_a_fetch_response(Fetch::Infrastructure::Response const& response, RefPtr<PolicyContainer const> blob_url_entry_environment_policy_container, Optional<bool> environment_is_a_non_secure_context, HTTP::HeaderList const* exposed_headers)
 {
     // 1. If response's URL's scheme is "blob", then return a clone of response's URL's blob URL entry's environment's
     //    policy container.
@@ -27,7 +27,7 @@ NonnullRefPtr<PolicyContainer> create_a_policy_container_from_a_fetch_response(F
     auto result = PolicyContainer::create();
 
     // 3. Set result's CSP list to the result of parsing a response's Content Security Policies given response.
-    result->csp_list = ContentSecurityPolicy::parse_a_responses_content_security_policies(response);
+    result->csp_list = ContentSecurityPolicy::parse_a_responses_content_security_policies(response, exposed_headers);
 
     // 4. If environment is non-null, then set result's embedder policy to the result of obtaining an embedder policy
     //    given response and environment. Otherwise, set it to "unsafe-none".
