@@ -61,9 +61,28 @@ def run_test(webdriver_binary):
         restarted = [("mousedown", 1), ("mouseup", 1), ("mousedown", 1), ("mouseup", 1)]
         assert events == restarted, events
 
+        perform(
+            port,
+            session_id,
+            [
+                {"type": "pointerDown", "button": 0},
+                {"type": "pointerUp", "button": 0},
+                {"type": "pointerDown", "button": 0},
+            ],
+        )
+        perform(port, session_id, [{"type": "pointerUp", "button": 0}])
+        status, payload, response = webdriver.request(
+            port, "POST", f"/session/{session_id}/execute/sync", {"script": "return log;", "args": []}
+        )
+        assert status == 200, response
+        events = [(entry["type"], entry["detail"]) for entry in payload["value"]]
+        held_press = [("mousedown", 1), ("mouseup", 1), ("mousedown", 2), ("mouseup", 2), ("dblclick", 2)]
+        assert events == restarted + held_press, events
+
         status, _payload, response = webdriver.request(port, "DELETE", f"/session/{session_id}")
         assert status == 200, response
         print("PASS: Separate WebDriver commands start fresh click sequences")
+        print("PASS: Releasing a held second press preserves its click detail")
     finally:
         process.terminate()
         try:
