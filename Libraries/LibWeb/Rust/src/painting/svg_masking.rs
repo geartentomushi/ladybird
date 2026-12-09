@@ -247,13 +247,17 @@ pub(crate) fn css_box_clip_path_content_transform(
     target: NodeSlotId,
     clip_box: NodeSlotId,
 ) -> AffineTransform {
-    if paintable_geometry::committed_svg_resource_content_units_are_object_bounding_box(arena, clip_box) {
-        return object_bounding_box_content_units_transform(arena, clip_box);
-    }
     let zoom = arena
         .node_style_if_live(target)
         .map_or(1.0, |style| style.effective_zoom());
-    AffineTransform::identity().scaled(zoom, zoom)
+    let user_space_to_css_box = AffineTransform::identity().scaled(zoom, zoom);
+    if paintable_geometry::committed_svg_resource_content_units_are_object_bounding_box(arena, clip_box) {
+        return multiply_affine(
+            user_space_to_css_box,
+            object_bounding_box_content_units_transform(arena, clip_box),
+        );
+    }
+    user_space_to_css_box
 }
 
 fn lone_shape_of_clip_path(arena: &impl PaintRead, clip_box: NodeSlotId) -> Option<NodeSlotId> {

@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<link rel="match" href="../expected/clip-path-url-zoomed-percent-and-nested-bbox-ref.html">
+<style>
+    svg { position: absolute; }
+    .target { position: absolute; left: 4px; width: 100px; height: 100px; zoom: 2; background: green; }
+    #percent { top: 4px; clip-path: url(#half); }
+    #nested { top: 114px; clip-path: url(#outer); }
+</style>
+<svg width="100" height="100">
+    <clipPath id="half"><rect width="50%" height="100%"/></clipPath>
+    <clipPath id="outer" clip-path="url(#inner)">
+        <rect width="100" height="50"/>
+        <rect y="50" width="100" height="50"/>
+    </clipPath>
+    <clipPath id="inner" clipPathUnits="objectBoundingBox">
+        <rect width=".5" height="1"/>
+    </clipPath>
+</svg>
+<div class="target" id="percent"></div>
+<div class="target" id="nested"></div>

@@ -5973,8 +5973,7 @@ pub(crate) fn lay_out_svg_resources_of_css_box(
     target: Node,
     border_box_size: FfiCssPixelSize,
 ) {
-    // A CSS box's border box is both its local viewport and its object bounding box.
-    lay_out_svg_resources_in_user_space(
+    lay_out_svg_resources(
         run,
         target,
         border_box_size,
@@ -5984,6 +5983,7 @@ pub(crate) fn lay_out_svg_resources_of_css_box(
             border_box_size.width.to_float(),
             border_box_size.height.to_float(),
         ),
+        StyleValues::for_node(&run.pass, target).effective_zoom().recip(),
     );
 }
 
@@ -5992,6 +5992,16 @@ pub(crate) fn lay_out_svg_resources_in_user_space(
     target: Node,
     viewport_size: FfiCssPixelSize,
     object_bounding_box: FloatRect,
+) {
+    lay_out_svg_resources(run, target, viewport_size, object_bounding_box, 1.0);
+}
+
+fn lay_out_svg_resources(
+    run: &FormattingContextRun<'_>,
+    target: Node,
+    viewport_size: FfiCssPixelSize,
+    object_bounding_box: FloatRect,
+    clip_user_space_scale: f32,
 ) {
     // The box of the clip path is planned after every other child of the box.
     let pass = &run.pass;
@@ -6004,7 +6014,6 @@ pub(crate) fn lay_out_svg_resources_in_user_space(
     {
         return;
     }
-    // FIXME: Scale the user space by the zoom of the box.
     let (width, height) = (viewport_size.width, viewport_size.height);
     let run = &run.in_frame_of(geometry::Frame::PHYSICAL);
     let mut context = SvgFormattingContext::new_nested(run, target, false);
@@ -6017,7 +6026,19 @@ pub(crate) fn lay_out_svg_resources_in_user_space(
     });
     context.layout_mask_resources(run, target, object_bounding_box);
     if pass.node_data(last).kind.get() == NodeKind::SVGClipBox {
-        context.layout_svg_resource(run, last, object_bounding_box);
+        // Lay out the whole clip chain in the same user space, including its percentage viewport and bounding box.
+        context.viewport_width = width.scaled(f64::from(clip_user_space_scale));
+        context.viewport_height = height.scaled(f64::from(clip_user_space_scale));
+        context.layout_svg_resource(
+            run,
+            last,
+            FloatRect::new(
+                object_bounding_box.x * clip_user_space_scale,
+                object_bounding_box.y * clip_user_space_scale,
+                object_bounding_box.width * clip_user_space_scale,
+                object_bounding_box.height * clip_user_space_scale,
+            ),
+        );
     }
 }
 

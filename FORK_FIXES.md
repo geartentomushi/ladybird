@@ -587,7 +587,7 @@ Status tags:
 
 ### Honor CSS zoom in nested SVG clip paths on CSS boxes *(Active)*
 - **Issue**: A nested SVG clip path clipped a zoomed CSS box to its unzoomed geometry.
-- **Fix**: Apply the CSS box's zoom when mapping explicit SVG user-space clip coordinates to layout pixels. Object-bounding-box clip coordinates already use the zoomed box dimensions.
+- **Fix**: Resolve clip percentages and object bounding boxes in unzoomed user space, then apply the CSS box's zoom once to paint the clip chain.
 
 ### Report computed margins and padding on SVG graphics *(Active)*
 - **Issue**: `getComputedStyle()` returned zero for margins and padding on SVG graphics even when nonzero values were specified.
