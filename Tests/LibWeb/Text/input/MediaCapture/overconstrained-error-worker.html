@@ -1,0 +1,20 @@
+<!doctype html>
+<script src="../include.js"></script>
+<script>
+    promiseTest(async () => {
+        const url = URL.createObjectURL(new Blob([`
+            try {
+                const error = new OverconstrainedError("groupId", "No matching group");
+                postMessage(error instanceof DOMException && error.name === "OverconstrainedError"
+                    && error.constraint === "groupId" && error.message === "No matching group");
+            } catch (error) {
+                postMessage(error.name);
+            }
+        `], {type: "text/javascript"}));
+        const worker = new Worker(url);
+        const result = await new Promise(resolve => worker.onmessage = event => resolve(event.data));
+        println(`Dedicated worker can construct OverconstrainedError: ${result}`);
+        worker.terminate();
+        URL.revokeObjectURL(url);
+    });
+</script>
