@@ -22,6 +22,16 @@ asyncTest(async done => {
         println(`foreign offer: ${foreignOffer}`);
         await foreignConnection.setRemoteDescription(offer);
         const answer = await foreignConnection.createAnswer();
+        const answerConnection = new RTCPeerConnection();
+        await answerConnection.setRemoteDescription(offer);
+        const generatedAnswer = await answerConnection.createAnswer();
+        const modifiedAnswer = generatedAnswer.sdp + "a=extmap-allow-mixed\r\n";
+        const modifiedAnswerOutcome = await answerConnection.setLocalDescription({ type: "answer", sdp: modifiedAnswer }).then(
+            () => "accepted",
+            error => error.name
+        );
+        println(`modified answer: ${modifiedAnswerOutcome}`);
+        answerConnection.close();
         const anotherConnection = new RTCPeerConnection();
         await anotherConnection.setRemoteDescription(offer);
         const foreignAnswer = await anotherConnection.setLocalDescription(answer).then(
