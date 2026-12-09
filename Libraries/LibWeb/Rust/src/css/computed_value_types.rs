@@ -115,6 +115,8 @@ pub const OVERFLOW_ALIGNMENT_DEFAULT: u8 = 0;
 pub const OVERFLOW_ALIGNMENT_SAFE: u8 = 1;
 /// The 'unsafe' overflow alignment.
 pub const OVERFLOW_ALIGNMENT_UNSAFE: u8 = 2;
+/// The implicit safe overflow alignment of 'last baseline'.
+pub const OVERFLOW_ALIGNMENT_BASELINE_FALLBACK: u8 = 3;
 
 /// A computed length-percentage-or-auto value.
 #[repr(C)]
