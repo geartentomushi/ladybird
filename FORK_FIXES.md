@@ -11,6 +11,11 @@ Status tags:
 - **Why it existed**: Block layout recurses once per nesting level; the Render thread reaches its stack guard during the existing 8,000-level tests.
 - **Fix**: Reserve a 128 MiB stack for rendering-stage threads. The stack is reserved rather than committed, so this increases address-space headroom without preallocating the memory.
 
+### Fork sync follow-up — Keep layout jobs on the rendering stack *(Active)*
+- **Issue**: Upstream's caller-thread optimization could run layout writes and reclaimed layout frames on the main thread's 8 MiB stack.
+- **Why it existed**: `DocumentHost::run` and frame landing used the caller-thread fast path even for jobs that recurse through the layout tree.
+- **Fix**: Force state-writing jobs and reclaimed layout frames through the 128 MiB Render thread while retaining the caller-thread optimization for non-layout state reads.
+
 ---
 
 ## WebCodecs & Video Playback
