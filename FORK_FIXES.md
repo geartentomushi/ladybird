@@ -141,6 +141,7 @@ Status tags:
 - **Sync follow-up**: A null response body becomes an empty byte stream when the response is loaded as a document. Responses that do not create a document (such as HTTP 204) are unchanged.
 - **Sync follow-up**: Navigation fetch IPC preserves the history-navigation flag alongside the reload flag so the worker sees whether the request came from a history traversal.
 - **Sync follow-up**: CORS navigation responses carry only the headers visible to the worker. The document cannot act on an unexposed header, and the renderer and body provenance checks still apply.
+- **Sync follow-up**: A provenance-verified worker response can sandbox its iframe with CSP. The Hub passes the verified bytes to the renderer selected by normal sandbox isolation; the iframe has an opaque origin and does not become a controlled client.
 
 ### [PR #120](https://github.com/geartentomushi/ladybird/pull/120) — Find and message service worker clients *(Active)*
 - **Issue**: Service workers could not list or look up the pages and workers they serve or reply to a specific client. Clearing site data could leave an unregistered worker running, and changing `updateViaCache` could replace a worker even when its scripts hadn't changed.

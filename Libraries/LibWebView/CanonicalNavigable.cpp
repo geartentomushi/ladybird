@@ -1231,9 +1231,17 @@ ErrorOr<CanonicalNavigable::PlacedDocument> CanonicalNavigable::place_document(C
     }
 
     auto document = move(initialized.document);
+    auto const requires_isolated_sandbox_host = to_place.required_host && parent()
+        && Application::the().tab_processes() != TabProcesses::PerTabWithoutSiteIsolation
+        && document->creation_url().scheme().is_one_of("http"sv, "https"sv)
+        && origin_of_sandboxed_document(*this, *document).has_value()
+        && has_flag(to_place.navigation_params.policy_container->csp_list.csp_derived_sandboxing_flags(), Web::HTML::SandboxingFlagSet::SandboxedOrigin);
     if (to_place.required_host) {
         document->determine_whether_it_is_local_file_content(blob_url_store(), to_place.resource_origin);
-        if (!to_place.required_host->is_open() || process_to_host(*document, to_place.initiator_origin) != to_place.required_host)
+        // The Hub already verified the response and owns its bytes. A CSP-sandboxed iframe must
+        // use the normal isolated placement for its opaque origin, not the response's renderer.
+        if (!to_place.required_host->is_open()
+            || (!requires_isolated_sandbox_host && process_to_host(*document, to_place.initiator_origin) != to_place.required_host))
             return Error::from_string_literal("The service worker navigation response cannot be used in this renderer");
     }
     populate_document(document_state, document, to_place.resource_origin);
@@ -1252,7 +1260,7 @@ ErrorOr<CanonicalNavigable::PlacedDocument> CanonicalNavigable::place_document(C
         if (document_state->populated_document != document)
             return Error::from_string_literal("The populated document was abandoned");
     }
-    if (to_place.required_host && (!host->is_open() || &host->client() != to_place.required_host.ptr())) {
+    if (to_place.required_host && (!host->is_open() || (!requires_isolated_sandbox_host && &host->client() != to_place.required_host.ptr()))) {
         abandon_populated_document(document_state, *document);
         return Error::from_string_literal("The service worker navigation response cannot be used in this renderer");
     }
