@@ -71,6 +71,8 @@
                     event.respondWith(page("intercepted navigation", event));
                 if (url.pathname.endsWith("/history.html"))
                     event.respondWith(page("history navigation " + event.request.isHistoryNavigation, event));
+                if (url.pathname.endsWith("/cache-mode.html"))
+                    event.respondWith(page("navigation cache mode " + event.request.cache, event));
                 if (url.pathname.endsWith("/empty.html"))
                     event.respondWith(new Response(null, { headers: { "Content-Type": "text/html" } }));
                 if (url.pathname.endsWith("/redirect.html"))
@@ -189,6 +191,11 @@
         println(await new Promise(resolve => {
             window.addEventListener("message", event => resolve(event.data), { once: true });
             iframe.contentWindow.history.back();
+        }));
+        println(await navigate(new URL("cache-mode.html", scope).href));
+        println(await new Promise(resolve => {
+            window.addEventListener("message", event => resolve(event.data), { once: true });
+            iframe.contentWindow.location.reload();
         }));
 
         const form = document.createElement("form");

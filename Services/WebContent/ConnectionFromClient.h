@@ -18,6 +18,7 @@
 #include <LibCore/AnonymousBuffer.h>
 #include <LibFetch/Fetch/Engine/FetchByteChannel.h>
 #include <LibGC/Root.h>
+#include <LibHTTP/Cache/CacheMode.h>
 #include <LibIPC/ConnectionFromClient.h>
 #include <LibJS/Forward.h>
 #include <LibWeb/Bindings/Navigation.h>
@@ -148,7 +149,7 @@ private:
     virtual void report_navigation_response_violation(Web::PageId page_id, Web::HTML::CrossProcessId navigable_id, Web::ContentSecurityPolicy::SerializedPolicy policy, Utf16String directive, URL::URL resource) override;
     virtual void take_text_directive_user_activation(Web::PageId page_id, Web::HTML::CrossProcessId navigable_id, u64 request_id) override;
     virtual void abort_navigation_service_worker_fetch(u64 request_id) override;
-    virtual void handle_navigation_service_worker_fetch(u64 request_id, URL::URL scope, Web::HTML::WorkerAgentOwnerToken owner_token, Vector<URL::URL> urls, ByteString method, Optional<ByteBuffer> body, Vector<HTTP::Header> headers, Web::Fetch::Infrastructure::RequestDestination destination, Web::Fetch::Infrastructure::RequestReferrerType referrer, Web::ReferrerPolicy::ReferrerPolicy referrer_policy, URL::Origin origin, URL::URL creation_url, Optional<URL::URL> top_level_creation_url, Optional<URL::Origin> top_level_origin, Web::HTML::EnvironmentId resulting_client_id, bool is_reload_navigation, bool is_history_navigation) override;
+    virtual void handle_navigation_service_worker_fetch(u64 request_id, URL::URL scope, Web::HTML::WorkerAgentOwnerToken owner_token, Vector<URL::URL> urls, ByteString method, Optional<ByteBuffer> body, Vector<HTTP::Header> headers, Web::Fetch::Infrastructure::RequestDestination destination, Web::Fetch::Infrastructure::RequestReferrerType referrer, Web::ReferrerPolicy::ReferrerPolicy referrer_policy, URL::Origin origin, URL::URL creation_url, Optional<URL::URL> top_level_creation_url, Optional<URL::Origin> top_level_origin, Web::HTML::EnvironmentId resulting_client_id, HTTP::CacheMode cache_mode, bool is_reload_navigation, bool is_history_navigation) override;
     virtual void close_traversable_from_script(Web::PageId page_id, Web::HTML::CrossProcessId navigable_id) override;
     virtual void run_focusing_steps_for_navigable(Web::PageId page_id, Web::HTML::CrossProcessId navigable_id, Web::HTML::FocusTrigger) override;
     virtual void focus_window_of_navigable(Web::PageId page_id, Web::HTML::CrossProcessId navigable_id) override;

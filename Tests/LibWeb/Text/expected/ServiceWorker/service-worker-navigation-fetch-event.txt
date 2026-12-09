@@ -21,6 +21,8 @@ intercepted navigation: controller activated, navigate manual iframe, clientId e
 history navigation false: controller activated, navigate manual iframe, clientId empty, resultingClientId set | access history.html
 network fallback: controller activated | access network.html
 history navigation true: controller activated, navigate manual iframe, clientId empty, resultingClientId set
+navigation cache mode default: controller activated, navigate manual iframe, clientId empty, resultingClientId set | access cache-mode.html
+navigation cache mode no-cache: controller activated, navigate manual iframe, clientId empty, resultingClientId set
 POST network fallback: controller activated
 worker declined POST
 network POST body: message=unhandled, requests: 1
