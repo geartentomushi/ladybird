@@ -2355,6 +2355,8 @@ static QueryResult query_client_rects_after_layout_update(Element const& element
         return result;
     }
 
+    const_cast<Document&>(document).flush_scroll_anchor_adjustments();
+
     // 1. If the element on which it was invoked does not have an associated layout box return an empty DOMRectList
     //    object and stop this algorithm.
     // INTEROP: For a table, the spec lists the table box and its caption boxes separately. Chrome reports the table
