@@ -390,11 +390,13 @@ GC::Ref<WebIDL::Promise> RTCPeerConnection::set_local_description_impl(RTCLocalS
         type = Bindings::RTCSdpType::Answer;
     }
     // 4.2. If type is "offer", and sdp is not the empty string and not equal to connection.[[LastCreatedOffer]], then return a promise rejected with a newly created InvalidModificationError and abort these steps.
+    if (type == Bindings::RTCSdpType::Offer && !sdp.is_empty() && sdp != m_last_created_offer)
+        return WebIDL::create_rejected_promise_for(relevant_settings_object(), WebIDL::InvalidModificationError::create("Local description SDP does not match last created offer"_utf16));
+
     // 4.3. If type is "answer" or "pranswer", and sdp is not the empty string and not equal to connection.[[LastCreatedAnswer]], then return a promise rejected with a newly created InvalidModificationError and abort these steps.
-    // AD-HOC: Like other engines, accept and expose modified local descriptions. Google Meet relies on this
-    //         to add simulcast streams and header extensions.
-    // FIXME: The modifications have no effect on what is sent and received, since the backend only applies the
-    //        description that it created.
+    if ((type == Bindings::RTCSdpType::Answer || type == Bindings::RTCSdpType::Pranswer) && !sdp.is_empty() && sdp != m_last_created_answer)
+        return WebIDL::create_rejected_promise_for(relevant_settings_object(), WebIDL::InvalidModificationError::create("Local description SDP does not match last created answer"_utf16));
+
     if (sdp.is_empty() && type != Bindings::RTCSdpType::Rollback) {
         auto generated = type == Bindings::RTCSdpType::Offer ? create_an_offer() : create_an_answer();
         return WebIDL::react_to_promise(generated, GC::create_function(heap(), GC::captures(*this, type), [](auto& self, auto& type, JS::Value value) -> WebIDL::ExceptionOr<JS::Value> {
