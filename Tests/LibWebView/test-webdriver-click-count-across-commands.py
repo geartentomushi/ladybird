@@ -7,7 +7,6 @@
 import argparse
 import importlib
 import subprocess
-import time
 import urllib.parse
 
 webdriver = importlib.import_module("test-webdriver-delete-session")
@@ -41,7 +40,7 @@ def run_test(webdriver_binary):
         status, _payload, response = webdriver.request(port, "POST", f"/session/{session_id}/url", {"url": url})
         assert status == 200, response
 
-        # Each command restores the input state the last one left, so a click sequence, and a press's count, carry over.
+        # The press carries over to its release, but the next command starts a fresh click sequence.
         perform(
             port,
             session_id,
@@ -50,10 +49,8 @@ def run_test(webdriver_binary):
                 {"type": "pointerDown", "button": 0},
             ],
         )
-        start = time.monotonic()
         perform(port, session_id, [{"type": "pointerUp", "button": 0}])
         perform(port, session_id, [{"type": "pointerDown", "button": 0}])
-        elapsed = time.monotonic() - start
         perform(port, session_id, [{"type": "pointerUp", "button": 0}])
 
         status, payload, response = webdriver.request(
@@ -61,18 +58,12 @@ def run_test(webdriver_binary):
         )
         assert status == 200, response
         events = [(entry["type"], entry["detail"]) for entry in payload["value"]]
-        continued = [("mousedown", 1), ("mouseup", 1), ("mousedown", 2), ("mouseup", 2), ("dblclick", 2)]
         restarted = [("mousedown", 1), ("mouseup", 1), ("mousedown", 1), ("mouseup", 1)]
-        # On a loaded machine, the release and the next press can be more than 500ms apart, which rightly starts a new
-        # click sequence. Either way, each release carries its press's count.
-        if elapsed < 0.4:
-            assert events == continued, events
-        else:
-            assert events in (continued, restarted), events
+        assert events == restarted, events
 
         status, _payload, response = webdriver.request(port, "DELETE", f"/session/{session_id}")
         assert status == 200, response
-        print("PASS: Click sequences carry over between WebDriver commands")
+        print("PASS: Separate WebDriver commands start fresh click sequences")
     finally:
         process.terminate()
         try:
