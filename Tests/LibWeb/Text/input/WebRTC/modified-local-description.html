@@ -1,7 +1,6 @@
 <!DOCTYPE html>
 <script src="../include.js"></script>
 <script>
-// Pages modify offers to describe simulcast streams.
 asyncTest(async done => {
     try {
         const connection = new RTCPeerConnection();
@@ -9,9 +8,14 @@ asyncTest(async done => {
         connection.addTransceiver("video");
         const offer = await connection.createOffer();
         const sdp = offer.sdp + "a=ssrc-group:SIM 1001 1002 1003\r\n";
-        await connection.setLocalDescription({ type: "offer", sdp });
+        const modifiedOffer = await connection.setLocalDescription({ type: "offer", sdp }).then(
+            () => "accepted",
+            error => error.name
+        );
+        println(`modified offer: ${modifiedOffer}`);
+        await connection.setLocalDescription(offer);
         println(`signaling state: ${connection.signalingState}`);
-        println(`local description is what was set: ${connection.localDescription.sdp === sdp}`);
+        println(`local description is what was set: ${connection.localDescription.sdp === offer.sdp}`);
         println(`transceiver mids: ${connection.getTransceivers().map(transceiver => transceiver.mid).join(", ")}`);
 
         const foreignConnection = new RTCPeerConnection();
@@ -22,6 +26,14 @@ asyncTest(async done => {
         println(`foreign offer: ${foreignOffer}`);
         await foreignConnection.setRemoteDescription(offer);
         const answer = await foreignConnection.createAnswer();
+        const modifiedAnswer = await foreignConnection.setLocalDescription({
+            type: "answer",
+            sdp: answer.sdp + "a=modified-answer\r\n",
+        }).then(
+            () => "accepted",
+            error => error.name
+        );
+        println(`modified answer: ${modifiedAnswer}`);
         const anotherConnection = new RTCPeerConnection();
         await anotherConnection.setRemoteDescription(offer);
         const foreignAnswer = await anotherConnection.setLocalDescription(answer).then(
@@ -35,7 +47,14 @@ asyncTest(async done => {
 
         const other = new RTCPeerConnection();
         other.addTransceiver("audio");
+        const previousOffer = await other.createOffer();
+        other.addTransceiver("video");
         await other.createOffer();
+        const staleOffer = await other.setLocalDescription(previousOffer).then(
+            () => "accepted",
+            error => error.name
+        );
+        println(`previous offer: ${staleOffer}`);
         const outcome = await other.setLocalDescription({ type: "offer", sdp: "not SDP\r\n" }).then(
             () => "accepted",
             error => `rejected with ${error.name}`
