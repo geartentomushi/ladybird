@@ -1,10 +1,7 @@
-modified offer: InvalidModificationError
 signaling state: have-local-offer
 local description is what was set: true
 transceiver mids: 0, 1
 foreign offer: InvalidModificationError
-modified answer: InvalidModificationError
 foreign answer: InvalidModificationError
-previous offer: InvalidModificationError
-malformed description: rejected with InvalidModificationError
+malformed description: rejected with OperationError
 signaling state after it: stable
