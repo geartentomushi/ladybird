@@ -48,7 +48,6 @@
 #include <LibWeb/Geolocation/GeolocationCoordinates.h>
 #include <LibWeb/HTML/BrowsingContext.h>
 #include <LibWeb/HTML/EventLoop/EventLoop.h>
-#include <LibWeb/HTML/HTMLIFrameElement.h>
 #include <LibWeb/HTML/LocalNavigable.h>
 #include <LibWeb/HTML/LocalTraversableNavigable.h>
 #include <LibWeb/HTML/NavigableContainer.h>
@@ -438,18 +437,6 @@ void PageClient::navigation_params_creation_started(Web::HTML::CrossProcessId na
 {
     if (auto* navigable = as_if<Web::HTML::LocalNavigable>(page().navigable_with_id(navigable_id).ptr()))
         navigable->navigation_params_creation_started(navigation_id);
-}
-
-// https://html.spec.whatwg.org/multipage/browsing-the-web.html#create-navigation-params-by-fetching
-// Step 26, for a navigation that the UI process fetched.
-void PageClient::clear_pending_resource_timing_start_time_of_container(Web::HTML::CrossProcessId navigable_id, Utf16String const& navigation_id)
-{
-    auto navigable = page().navigable_with_id(navigable_id);
-    if (!navigable)
-        return;
-    auto* iframe_element = as_if<Web::HTML::HTMLIFrameElement>(navigable->container().ptr());
-    if (iframe_element && iframe_element->pending_resource_timing_navigation_id() == navigation_id)
-        iframe_element->set_pending_resource_start_time({});
 }
 
 void PageClient::set_ongoing_navigation(Web::HTML::CrossProcessId navigable_id, Utf16String navigation_id)

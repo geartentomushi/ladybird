@@ -357,12 +357,6 @@ void ConnectionFromClient::navigation_params_creation_started(Web::PageId page_i
         page->navigation_params_creation_started(navigable_id, navigation_id);
 }
 
-void ConnectionFromClient::clear_pending_resource_timing_start_time_of_container(Web::PageId page_id, Web::HTML::CrossProcessId navigable_id, Utf16String navigation_id)
-{
-    if (auto page = this->page(page_id); page.has_value())
-        page->clear_pending_resource_timing_start_time_of_container(navigable_id, navigation_id);
-}
-
 void ConnectionFromClient::deliver_posted_message(Web::PageId page_id, Web::HTML::CrossProcessId navigable_id, Web::HTML::MessageDescriptor message)
 {
     if (auto page = this->page(page_id); page.has_value())

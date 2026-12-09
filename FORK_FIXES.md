@@ -16,6 +16,11 @@ Status tags:
 - **Why it existed**: `DocumentHost::run` and frame landing used the caller-thread fast path even for jobs that recurse through the layout tree.
 - **Fix**: Force state-writing jobs and reclaimed layout frames through the 128 MiB Render thread while retaining the caller-thread optimization for non-layout state reads.
 
+### Fork sync follow-up — Keep resource timing entries for iframe navigations *(Active)*
+- **Issue**: An iframe's resource timing entry could be missing when the response passed the timing-allow check.
+- **Why it existed**: Navigation fetches moved to the UI process, which cleared the iframe fallback without reporting an entry to the parent document.
+- **Fix**: Keep the fallback until UI-process navigation fetches can report their own resource timing.
+
 ---
 
 ## WebCodecs & Video Playback

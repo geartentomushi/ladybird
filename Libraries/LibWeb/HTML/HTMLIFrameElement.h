@@ -40,8 +40,6 @@ public:
     void set_pending_resource_timing_url(Optional<URL::URL> url) { m_pending_resource_timing_url = url; }
 
     // The navigation whose response the pending resource timing is for.
-    Optional<Utf16String> const& pending_resource_timing_navigation_id() const { return m_pending_resource_timing_navigation_id; }
-    void set_pending_resource_timing_navigation_id(Optional<Utf16String> navigation_id) { m_pending_resource_timing_navigation_id = move(navigation_id); }
 
     SandboxingFlagSet iframe_sandboxing_flag_set() const { return m_iframe_sandboxing_flag_set; }
 
@@ -78,7 +76,6 @@ private:
 
     // https://html.spec.whatwg.org/multipage/iframe-embed-object.html#iframe-pending-resource-timing-url
     Optional<URL::URL> m_pending_resource_timing_url {};
-    Optional<Utf16String> m_pending_resource_timing_navigation_id {};
 
     // https://html.spec.whatwg.org/multipage/browsers.html#iframe-sandboxing-flag-set
     SandboxingFlagSet m_iframe_sandboxing_flag_set {};

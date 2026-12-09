@@ -172,7 +172,6 @@ public:
     void take_text_directive_user_activation(Web::HTML::CrossProcessId navigable_id, u64 request_id);
     void navigation_ended(Web::HTML::CrossProcessId navigable_id, Utf16String const& navigation_id);
     void navigation_params_creation_started(Web::HTML::CrossProcessId navigable_id, Utf16String const& navigation_id);
-    void clear_pending_resource_timing_start_time_of_container(Web::HTML::CrossProcessId navigable_id, Utf16String const& navigation_id);
     void populate_navigation(Web::HTML::NavigationPopulation);
     void clear_pending_dom_mutations();
     void did_delete_all_cookies(u64 request_id);

@@ -3398,11 +3398,6 @@ RefPtr<NavigationParamsCreation> WebContentPage::start_creating_navigation_param
             auto const& environment_id = container_document->relevant_global_object().relevant_settings_object().id();
             host->async_report_violation_of_environment(environment_id, policy_index, directive, url);
         };
-        other_process_steps.clear_container_pending_resource_timing_start_time = [container_document, navigable_id = navigable.id()](Utf16String const& navigation_id) {
-            auto const& host = container_document->host();
-            if (host && host->is_open())
-                host->async_clear_pending_resource_timing_start_time_of_container(navigable_id, navigation_id);
-        };
     }
     if (RefPtr host = navigable.active_document().host()) {
         other_process_steps.take_text_directive_user_activation = [host, navigable_id = navigable.id()](Function<void(bool)> steps) {

@@ -881,12 +881,8 @@ void NavigationParamsCreation::finish()
 
     // 26. If navigable's container is an iframe, and response's timing allow passed flag is set, then set navigable's
     //     container's pending resource-timing start time to null.
-    // NB: The container is in the process of the container document.
-    auto const& hosted_state = m_navigable.hosted_state();
-    if (m_navigable.parent() && hosted_state.has_value() && hosted_state->container.local_name.has_value() && *hosted_state->container.local_name == "iframe"sv && m_response->timing_allow_passed()) {
-        if (m_other_process_steps.clear_container_pending_resource_timing_start_time && m_population_request.navigation_id.has_value())
-            m_other_process_steps.clear_container_pending_resource_timing_start_time(*m_population_request.navigation_id);
-    }
+    // FIXME: UI-process fetches do not report resource timing to the container document yet.
+    // Keep the fallback entry until the fetch can report its own entry there.
 
     // 27. Return a new navigation params, with
     //     id: navigationId

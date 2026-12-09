@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<script>
+    promiseTest(async () => {
+        const server = httpTestServer();
+        const target = await server.createEcho("GET", "/iframe-network-fallback-resource-timing", {
+            status: 200,
+            headers: { "Content-Type": "text/html", "Timing-Allow-Origin": "*" },
+            body: "<!DOCTYPE html><title>Timing target</title>",
+        });
+        const iframe = document.createElement("iframe");
+        const loaded = new Promise(resolve => iframe.addEventListener("load", resolve, { once: true }));
+        iframe.src = target;
+        document.body.append(iframe);
+        await loaded;
+
+        const entries = performance.getEntriesByName(target, "resource").filter(entry => entry.initiatorType === "iframe");
+        println(`Iframe timing entries before load completes: ${entries.length}`);
+    });
+</script>
