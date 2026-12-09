@@ -703,7 +703,7 @@ impl DocumentHost {
                 crate::painting::recording_slot::release_held_recording_for_testing();
             }
             let landing = match reclaimed {
-                Some(job) => super::on_render_side(self.away_tree_depth.get(), move || {
+                Some(job) => super::on_render_side(self.away_tree_depth.get(), false, move || {
                     job(&crate::stage_thread::StopWord::said())
                 }),
                 None => flight.join(read),
@@ -981,7 +981,9 @@ impl DocumentHost {
                 });
                 None
             }
-            None => Some(on_render_side(0, move || super::clock::take_lanes_in(&ticks, update))),
+            None => Some(on_render_side(0, false, move || {
+                super::clock::take_lanes_in(&ticks, update)
+            })),
         };
         self.keep_what_lanes_did(report, outer_input_event)
     }
@@ -994,7 +996,7 @@ impl DocumentHost {
         // NB: Lanes an update took in did nothing since, and wait for its plan.
         let report = (!self.lanes_wait_for_the_update()).then(|| {
             let ticks = Arc::clone(&self.ticks);
-            on_render_side(0, move || super::clock::take_lane_report(&ticks))
+            on_render_side(0, false, move || super::clock::take_lane_report(&ticks))
         });
         self.keep_what_lanes_did(report, outer_input_event)
     }
@@ -1272,7 +1274,7 @@ impl DocumentHost {
                     .iter()
                     .any(|change| !change.keeps_the_presented_frame());
             let tree_depth = self.tree_depth_bound(changes.as_slice());
-            let answer = on_render_side(tree_depth, move || {
+            let answer = on_render_side(tree_depth, writes, move || {
                 if moves_state {
                     super::clock::note_host_write(document);
                 }

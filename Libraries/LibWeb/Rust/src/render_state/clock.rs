@@ -2020,7 +2020,7 @@ pub extern "C" fn document_host_take_clock_lanes_in(host: &DocumentHost, update:
 pub extern "C" fn document_host_forget_pointer_for_testing(host: &DocumentHost) {
     let ticks = Arc::clone(host.clock_ticks());
     // Wait for a tick already running before discarding its report and the pointer it could hover again.
-    super::on_render_side(0, move || {
+    super::on_render_side(0, false, move || {
         ticks.pointer_state().forget();
         let _ = take_lane_report(&ticks);
     });
@@ -2220,7 +2220,7 @@ pub extern "C" fn document_host_selection_for_testing(
     push: extern "C" fn(*mut std::ffi::c_void, u32, u8, usize, usize, u32, u32),
 ) {
     let document = host.clock_ticks().document;
-    let rows = super::on_render_side(0, move || {
+    let rows = super::on_render_side(0, false, move || {
         presented
             .then(|| lane::selection_shown_for_testing(document))
             .flatten()
