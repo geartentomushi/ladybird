@@ -3733,8 +3733,16 @@ impl<'pass> FlexFormattingContext<'pass> {
             (cross_alignment, main_alignment)
         };
         // NB: A safe alignment falls back to the container's start edge where the child overflows the container.
+        // The flex box only supplies the abspos containing block when it establishes one itself. Otherwise the static
+        // position is measured in the flex box but the child is aligned in its outer containing block, so applying the
+        // flex box's overflow fallback here would incorrectly turn a valid outer-CB alignment into start alignment.
+        let establishes_containing_block = node_facts::has_flag(
+            self.run.pass.node_data(self.run.box_),
+            node_facts::containing_block_establishment_flag(self.facts(node).is_fixed_position()),
+        );
         let cross_safe_fallback =
-            (alignment.safety == OverflowSafety::Safe && !is_last_baseline).then_some(alignment.container_start);
+            (establishes_containing_block && alignment.safety == OverflowSafety::Safe && !is_last_baseline)
+                .then_some(alignment.container_start);
         let (inline_safe_fallback, block_safe_fallback) = if self.is_row_layout() {
             (None, cross_safe_fallback)
         } else {

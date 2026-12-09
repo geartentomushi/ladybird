@@ -1183,6 +1183,11 @@ Status tags:
 - **Why it existed**: Layout settled the container geometry, but the CSSOM read did not refresh the target's inheritance chain when its own layout node stayed valid.
 - **Fix**: Refresh the target style after layout settles container-query inputs, including the normal targeted-style path.
 
+### Flex absolutely positioned safe alignment with an outer containing block *(Active; sync follow-up)*
+- **Issue**: A safe-aligned absolutely positioned flex child was forced to the flex container's start edge even when its containing block was an outer positioned ancestor.
+- **Why it existed**: The static-position overflow fallback was applied against the flex box before the abspos alignment used the outer containing block.
+- **Fix**: Apply the flex static-position fallback only when the flex box itself establishes the child's containing block.
+
 ### [PR #59](https://github.com/geartentomushi/ladybird/pull/59) — Honor CSS zoom in container size queries *(Active)*
 - **Issue**: A width or height condition could stop matching when CSS zoom magnified the container.
 - **Why it existed**: The browser compared a zoomed layout measurement against an unzoomed query length.
