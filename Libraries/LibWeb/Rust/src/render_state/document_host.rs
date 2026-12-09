@@ -703,7 +703,7 @@ impl DocumentHost {
                 crate::painting::recording_slot::release_held_recording_for_testing();
             }
             let landing = match reclaimed {
-                Some(job) => super::on_render_side(self.away_tree_depth.get(), false, move || {
+                Some(job) => super::on_render_side(self.away_tree_depth.get(), true, move || {
                     job(&crate::stage_thread::StopWord::said())
                 }),
                 None => flight.join(read),
