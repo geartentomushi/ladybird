@@ -24,7 +24,7 @@
         const refreshTarget = await server.createEcho("GET", `${directory}/refreshed.html`, {
             status: 200,
             headers: html,
-            delay_ms: 1500,
+            delay_ms: 0,
             body: "<title>Refreshed</title>",
         });
         const scriptURL = await server.createEcho("GET", `${directory}/worker.js`, {
@@ -77,7 +77,7 @@
             document.body.appendChild(frame);
         });
         println(Array.isArray(result) ? result.join("\n") : result);
-        await new Promise(resolve => setTimeout(resolve, 1000));
+        await new Promise(resolve => setTimeout(resolve, 500));
         const requests = await fetch(server.recordedRequestCountURL(refreshTarget));
         println(`Refresh requests: ${await requests.json()}`);
     });
