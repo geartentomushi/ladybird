@@ -285,19 +285,16 @@ void ViewImplementation::request_permission_prompt(PermissionPromptRequest reque
 
     // Tests have no user to ask: They get the answer a test set up, and "Allow while visiting the site" otherwise.
     if (Application::web_content_options().is_test_mode == IsTestMode::Yes) {
-        auto outcome = Web::Permissions::PromptOutcome::AllowAlways;
-        if (auto next = m_next_permission_prompt_outcomes_for_testing.take(request.name); next.has_value()) {
-            if (next->held) {
-                m_held_permission_prompt_for_testing = request;
-                m_held_permission_prompt_outcome_for_testing = next->outcome;
-                release_held_permission_prompt_if_ready_for_testing();
-                return;
-            }
-            outcome = next->outcome;
+        auto answer = m_next_permission_prompt_outcomes_for_testing.take(request.name).value_or(PermissionPromptOutcomeForTesting { Web::Permissions::PromptOutcome::AllowAlways });
+        if (answer.held) {
+            m_held_permission_prompt_for_testing = request;
+            m_held_permission_prompt_outcome_for_testing = answer;
+            release_held_permission_prompt_if_ready_for_testing();
+            return;
         }
         // A prompt a test answers counts as having come up on screen.
         did_show_permission_prompt(request);
-        settle_permission_prompt(request, outcome);
+        settle_permission_prompt(request, answer.outcome, answer.camera_index);
         return;
     }
 
@@ -312,7 +309,7 @@ void ViewImplementation::request_permission_prompt(PermissionPromptRequest reque
     });
 }
 
-void ViewImplementation::settle_permission_prompt(PermissionPromptRequest const& request, Web::Permissions::PromptOutcome outcome)
+void ViewImplementation::settle_permission_prompt(PermissionPromptRequest const& request, Web::Permissions::PromptOutcome outcome, Optional<u32> camera_index_for_testing)
 {
     auto index = m_pending_permission_prompts.find_first_index_if([&](auto const& pending) { return pending.request.is_same_request_as(request); });
     if (!index.has_value())
@@ -320,10 +317,14 @@ void ViewImplementation::settle_permission_prompt(PermissionPromptRequest const&
 
     auto allowed = outcome == Web::Permissions::PromptOutcome::AllowAlways || outcome == Web::Permissions::PromptOutcome::AllowOnce;
     if (allowed && Application::web_content_options().is_test_mode == IsTestMode::Yes && request.devices.size() > 1) {
-        auto device = request.devices.find_if([](auto const& device) { return device.is_default; });
-        if (device == request.devices.end())
-            device = request.devices.begin();
-        did_choose_permission_prompt_device(request, device->id);
+        if (camera_index_for_testing.has_value() && *camera_index_for_testing < request.devices.size()) {
+            did_choose_permission_prompt_device(request, request.devices[*camera_index_for_testing].id);
+        } else {
+            auto device = request.devices.find_if([](auto const& device) { return device.is_default; });
+            if (device == request.devices.end())
+                device = request.devices.begin();
+            did_choose_permission_prompt_device(request, device->id);
+        }
     }
 
     auto pending = m_pending_permission_prompts.take(*index);
@@ -422,9 +423,9 @@ void ViewImplementation::answer_paste_confirmation_if_ready_for_testing()
     settle_paste_confirmation(m_pending_paste_confirmation->id, answer.paste);
 }
 
-void ViewImplementation::set_next_permission_prompt_outcome_for_testing(Web::Permissions::PermissionName name, Web::Permissions::PromptOutcome outcome, bool held)
+void ViewImplementation::set_next_permission_prompt_outcome_for_testing(Web::Permissions::PermissionName name, Web::Permissions::PromptOutcome outcome, bool held, Optional<u32> camera_index)
 {
-    m_next_permission_prompt_outcomes_for_testing.set(name, { outcome, held });
+    m_next_permission_prompt_outcomes_for_testing.set(name, { outcome, held, camera_index });
 }
 
 void ViewImplementation::reset_permission_prompts_for_testing()
@@ -461,7 +462,8 @@ void ViewImplementation::release_held_permission_prompt_if_ready_for_testing()
     m_held_permission_prompt_release_waiters_for_testing.clear();
     auto held_request = m_held_permission_prompt_for_testing.release_value();
     did_show_permission_prompt(held_request);
-    settle_permission_prompt(held_request, m_held_permission_prompt_outcome_for_testing);
+    auto answer = m_held_permission_prompt_outcome_for_testing;
+    settle_permission_prompt(held_request, answer.outcome, answer.camera_index);
 }
 
 Optional<URL::URL const&> ViewImplementation::browser_ui_load_url() const
@@ -5698,7 +5700,8 @@ void ViewImplementation::did_choose_permission_prompt_device(PermissionPromptReq
         return;
     if (pending->request.name == Web::Permissions::PermissionName::Camera) {
         pending->picked_device_id = device_id;
-        WebContentClient::set_preferred_camera(device_id);
+        if (Application::web_content_options().is_test_mode == IsTestMode::No)
+            WebContentClient::set_preferred_camera(device_id);
     }
 }
 

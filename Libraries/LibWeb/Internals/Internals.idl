@@ -362,7 +362,7 @@ interface Internals {
 
     Promise<DOMString> requestPermission(DOMString name);
     Promise<undefined> setPermission(DOMString name, DOMString state);
-    undefined setNextPermissionPromptOutcome(DOMString name, DOMString outcome, optional boolean held = false);
+    undefined setNextPermissionPromptOutcome(DOMString name, DOMString outcome, optional boolean held = false, optional unsigned long cameraIndex);
     undefined setPastePopupAnswer(DOMString answer, optional unsigned long reads = 1);
     undefined setSystemMicrophoneAuthorization(DOMString authorization, optional DOMString answer = "authorized", optional boolean held = false);
     undefined releaseSystemMicrophoneAnswer();

@@ -163,7 +163,7 @@ public:
 
     // Asks the user, unless an identical prompt is already up, in which case its answer goes to every request for it.
     void request_permission_prompt(PermissionPromptRequest, PermissionPromptResultCallback);
-    void set_next_permission_prompt_outcome_for_testing(Web::Permissions::PermissionName, Web::Permissions::PromptOutcome, bool held);
+    void set_next_permission_prompt_outcome_for_testing(Web::Permissions::PermissionName, Web::Permissions::PromptOutcome, bool held, Optional<u32> camera_index);
     // Answers the held prompt once this many requests wait on it, since the requests arrive over another connection.
     void release_held_permission_prompt_for_testing(u32 waiters);
     void reset_permission_prompts_for_testing();
@@ -928,7 +928,7 @@ protected:
     void set_owner_view(ViewImplementation& owner_view);
 
     void did_update_url();
-    void settle_permission_prompt(PermissionPromptRequest const&, Web::Permissions::PromptOutcome);
+    void settle_permission_prompt(PermissionPromptRequest const&, Web::Permissions::PromptOutcome, Optional<u32> camera_index_for_testing = {});
     void report_permission_presence();
     void update_location_in_use();
     void ignore_pending_permission_prompts();
@@ -1384,10 +1384,11 @@ protected:
     struct PermissionPromptOutcomeForTesting {
         Web::Permissions::PromptOutcome outcome;
         bool held { false };
+        Optional<u32> camera_index {};
     };
     HashMap<Web::Permissions::PermissionName, PermissionPromptOutcomeForTesting> m_next_permission_prompt_outcomes_for_testing;
     Optional<PermissionPromptRequest> m_held_permission_prompt_for_testing;
-    Web::Permissions::PromptOutcome m_held_permission_prompt_outcome_for_testing { Web::Permissions::PromptOutcome::Cancelled };
+    PermissionPromptOutcomeForTesting m_held_permission_prompt_outcome_for_testing { Web::Permissions::PromptOutcome::Cancelled };
     Optional<u32> m_held_permission_prompt_release_waiters_for_testing;
     void release_held_permission_prompt_if_ready_for_testing();
 

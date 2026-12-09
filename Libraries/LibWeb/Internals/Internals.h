@@ -310,7 +310,7 @@ public:
 
     WebIDL::ExceptionOr<GC::Ref<WebIDL::Promise>> request_permission(Utf16String const& name);
     GC::Ref<WebIDL::Promise> set_permission(Utf16String const& name, Utf16String const& state);
-    void set_next_permission_prompt_outcome(Utf16String const& name, Utf16String const& outcome, bool held);
+    void set_next_permission_prompt_outcome(Utf16String const& name, Utf16String const& outcome, bool held, Optional<WebIDL::UnsignedLong> camera_index);
     void set_paste_popup_answer(Utf16String const& answer, u32 reads);
     void set_system_microphone_authorization(Utf16String const& authorization, Utf16String const& answer, bool held);
     void release_system_microphone_answer();

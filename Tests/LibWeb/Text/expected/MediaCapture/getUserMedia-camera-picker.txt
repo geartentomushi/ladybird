@@ -3,3 +3,4 @@ Picker request opened its camera: true
 Joined exact deviceId request opened its camera: true
 Joined exact groupId request opened its camera: true
 Picked camera's unsupported frame rate: true, frameRate
+Non-default picker choice opened despite the default camera's ideal group: true

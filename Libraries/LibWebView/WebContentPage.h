@@ -171,7 +171,7 @@ public:
     bool hosts_a_local_file_document_that_may_use(Web::Permissions::PermissionName) const;
 
     Web::Permissions::PermissionSnapshot set_permission_for_testing(Web::HTML::CrossProcessId document_id, String const& name, String const& state);
-    void set_next_permission_prompt_outcome_for_testing(String const& name, String const& outcome, bool held);
+    void set_next_permission_prompt_outcome_for_testing(String const& name, String const& outcome, bool held, Optional<u32> camera_index);
     void set_paste_confirmation_answer_for_testing(String const& answer, u32 reads);
     void set_system_microphone_authorization_for_testing(String const& authorization, String const& answer, bool held);
     void release_system_microphone_answer_for_testing();

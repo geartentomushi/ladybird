@@ -2073,7 +2073,7 @@ Web::Permissions::PermissionSnapshot WebContentPage::set_permission_for_testing(
     return manager.snapshot_for(client().permission_origins());
 }
 
-void WebContentPage::set_next_permission_prompt_outcome_for_testing(String const& name, String const& outcome, bool held)
+void WebContentPage::set_next_permission_prompt_outcome_for_testing(String const& name, String const& outcome, bool held, Optional<u32> camera_index)
 {
     auto permission_name = Web::Permissions::permission_name_from_string(name);
     if (!permission_name.has_value())
@@ -2091,7 +2091,7 @@ void WebContentPage::set_next_permission_prompt_outcome_for_testing(String const
     else if (outcome == "ignore"sv)
         prompt_outcome = Web::Permissions::PromptOutcome::Ignored;
     if (prompt_outcome.has_value())
-        view().set_next_permission_prompt_outcome_for_testing(*permission_name, *prompt_outcome, held);
+        view().set_next_permission_prompt_outcome_for_testing(*permission_name, *prompt_outcome, held, camera_index);
 }
 
 void WebContentPage::set_paste_confirmation_answer_for_testing(String const& answer, u32 reads)

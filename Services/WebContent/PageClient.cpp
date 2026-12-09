@@ -1543,10 +1543,10 @@ Optional<Web::Permissions::PermissionSnapshot> PageClient::page_did_set_permissi
     return response->take_snapshot();
 }
 
-void PageClient::page_did_set_next_permission_prompt_outcome_for_testing(String const& name, String const& outcome, bool held)
+void PageClient::page_did_set_next_permission_prompt_outcome_for_testing(String const& name, String const& outcome, bool held, Optional<u32> camera_index)
 {
     if (auto* test_connection = client().test_connection())
-        (void)test_connection->send_sync_but_allow_failure<Messages::WebContentTestClient::SetNextPermissionPromptOutcomeForTesting>(m_id, name, outcome, held);
+        (void)test_connection->send_sync_but_allow_failure<Messages::WebContentTestClient::SetNextPermissionPromptOutcomeForTesting>(m_id, name, outcome, held, camera_index);
 }
 
 void PageClient::page_did_set_paste_confirmation_answer_for_testing(String const& answer, u32 reads)

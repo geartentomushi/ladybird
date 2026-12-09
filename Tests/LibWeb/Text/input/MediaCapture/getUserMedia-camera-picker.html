@@ -38,5 +38,12 @@
         } catch (error) {
             println(`Picked camera's unsupported frame rate: ${error instanceof OverconstrainedError}, ${error.constraint}`);
         }
+
+        await internals.setPermission("camera", "prompt");
+        internals.setNextPermissionPromptOutcome("camera", "allow", false, 1);
+        const nonDefault = await navigator.mediaDevices.getUserMedia({ video: { groupId: { ideal: picked.groupId } } });
+        const [nonDefaultTrack] = nonDefault.getVideoTracks();
+        println(`Non-default picker choice opened despite the default camera's ideal group: ${nonDefaultTrack.getSettings().deviceId === other.deviceId}`);
+        nonDefaultTrack.stop();
     });
 </script>

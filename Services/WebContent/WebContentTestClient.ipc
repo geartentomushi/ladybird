@@ -21,7 +21,7 @@ endpoint WebContentTestClient routed by Web::PageId page_id
     did_simulate_worker_request_server_connection_loss(Web::PageId page_id) => ()
 
     [NotRouted] set_permission_for_testing(Web::PageId page_id, Web::HTML::CrossProcessId document_id, String name, String state) => (Web::Permissions::PermissionSnapshot snapshot)
-    [NotRouted] set_next_permission_prompt_outcome_for_testing(Web::PageId page_id, String name, String outcome, bool held) => ()
+    [NotRouted] set_next_permission_prompt_outcome_for_testing(Web::PageId page_id, String name, String outcome, bool held, Optional<u32> camera_index) => ()
     [NotRouted] set_paste_confirmation_answer_for_testing(Web::PageId page_id, String answer, u32 reads) => ()
     [NotRouted] set_system_microphone_authorization_for_testing(Web::PageId page_id, String authorization, String answer, bool held) => ()
     [NotRouted] release_system_microphone_answer_for_testing(Web::PageId page_id) => ()

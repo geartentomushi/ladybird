@@ -2820,9 +2820,9 @@ GC::Ref<WebIDL::Promise> Internals::set_permission(Utf16String const& name, Utf1
     return apply_snapshot_then_resolve(window(), move(snapshot));
 }
 
-void Internals::set_next_permission_prompt_outcome(Utf16String const& name, Utf16String const& outcome, bool held)
+void Internals::set_next_permission_prompt_outcome(Utf16String const& name, Utf16String const& outcome, bool held, Optional<WebIDL::UnsignedLong> camera_index)
 {
-    page().client().page_did_set_next_permission_prompt_outcome_for_testing(name.to_utf8(), outcome.to_utf8(), held);
+    page().client().page_did_set_next_permission_prompt_outcome_for_testing(name.to_utf8(), outcome.to_utf8(), held, camera_index);
 }
 
 void Internals::set_paste_popup_answer(Utf16String const& answer, u32 reads)
