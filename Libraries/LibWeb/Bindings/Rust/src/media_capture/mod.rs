@@ -11,3 +11,4 @@ pub(crate) mod media_device_info;
 pub(crate) mod media_stream;
 pub(crate) mod media_stream_track;
 pub(crate) mod media_stream_track_event;
+pub(crate) mod overconstrained_error;

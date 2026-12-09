@@ -27,4 +27,11 @@ GC::Ref<OverconstrainedError> OverconstrainedError::construct_impl(JS::Realm&, U
     return create(move(constraint), move(message));
 }
 
+extern "C" FlatPtr web_media_capture_overconstrained_error_constraint(OverconstrainedError const*);
+
+FlatPtr web_media_capture_overconstrained_error_constraint(OverconstrainedError const* error)
+{
+    return Utf16String { error->constraint() }.into_raw();
+}
+
 }

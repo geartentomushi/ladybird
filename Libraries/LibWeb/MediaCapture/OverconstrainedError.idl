@@ -2,5 +2,5 @@
 [Exposed=Window, SecureContext]
 interface OverconstrainedError : DOMException {
     constructor(DOMString constraint, optional DOMString message = "");
-    readonly attribute DOMString constraint;
+    [ImplementedIn=Rust] readonly attribute DOMString constraint;
 };
