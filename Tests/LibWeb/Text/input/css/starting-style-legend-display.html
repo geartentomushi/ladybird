@@ -1,0 +1,20 @@
+<!doctype html>
+<style>
+    legend { transition: display 10s step-end allow-discrete; }
+    div { opacity: 1; transition: opacity 10s; }
+    @starting-style {
+        legend { display: inline; }
+        div { opacity: 0; }
+    }
+</style>
+<legend id="legend">Legend</legend>
+<div id="control">Control</div>
+<script src="../include.js"></script>
+<script>
+    promiseTest(async () => {
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        println(`Legend display: ${getComputedStyle(legend).display}`);
+        println(`Legend transitions: ${legend.getAnimations().length}`);
+        println(`Control transitions: ${control.getAnimations().length}`);
+    });
+</script>

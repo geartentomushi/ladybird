@@ -638,8 +638,10 @@ pub const LAST_ELEMENT_REFERENCE_PSEUDO_ELEMENT_KIND: u8 = 19;
 /// adjustments read. C++ `ElementStyleAdjustmentFact` mirrors those it publishes, and
 /// `dom::element_kind_facts` holds those an element's class decides.
 pub mod element_adjustment_fact {
-    pub const IS_BR: u32 = 1 << 0;
-    pub const IS_WBR: u32 = 1 << 1;
+    pub const SPECIAL_DISPLAY_ELEMENT_MASK: u32 = 0b11;
+    pub const IS_BR: u32 = 0b01;
+    pub const IS_WBR: u32 = 0b10;
+    pub const IS_LEGEND: u32 = 0b11;
     pub const DISALLOW_DISPLAY_CONTENTS: u32 = 1 << 2;
     pub const REWRITE_INLINE_FLOW: u32 = 1 << 3;
     pub const IS_BUTTON: u32 = 1 << 4;

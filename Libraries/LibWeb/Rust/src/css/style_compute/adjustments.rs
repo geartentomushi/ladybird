@@ -20,6 +20,7 @@ pub struct FfiBoxTypeTransformationInput {
     pub position: u16,
     pub float_value: u16,
     pub is_br_element: bool,
+    pub is_legend_element: bool,
     pub is_document_element: bool,
     pub is_mathml_element: bool,
     pub is_mathml_mtable: bool,
@@ -72,11 +73,13 @@ pub(crate) fn rust_box_type_transformation_input(
 
     let has = |bit| facts & bit != 0;
     let adjust_element = target == StyleAdjustmentTarget::Element;
+    let special_display_element = facts & fact::SPECIAL_DISPLAY_ELEMENT_MASK;
     FfiBoxTypeTransformationInput {
         display: crate::css::display::FfiDisplay::inline(),
         position: keyword::STATIC,
         float_value: keyword::NONE,
-        is_br_element: adjust_element && has(fact::IS_BR),
+        is_br_element: adjust_element && special_display_element == fact::IS_BR,
+        is_legend_element: adjust_element && special_display_element == fact::IS_LEGEND,
         is_document_element: adjust_element && has(fact::IS_DOCUMENT_ELEMENT),
         is_mathml_element: has(fact::IS_MATHML),
         is_mathml_mtable: has(fact::IS_MATHML_MTABLE),
@@ -89,7 +92,7 @@ pub(crate) fn rust_box_type_transformation_input(
         parent_writing_mode,
         is_svg_element: has(fact::IS_SVG_ELEMENT),
         has_svg_css_box: adjust_element && has(fact::IS_SVG_CONTAINER) && !has(fact::FORCE_POSITION_STATIC),
-        is_wbr_element: adjust_element && has(fact::IS_WBR),
+        is_wbr_element: adjust_element && special_display_element == fact::IS_WBR,
         disallow_display_contents: adjust_element && has(fact::DISALLOW_DISPLAY_CONTENTS),
         rewrite_inline_flow: adjust_element && has(fact::REWRITE_INLINE_FLOW),
         is_button_element: adjust_element && has(fact::IS_BUTTON),
@@ -277,6 +280,10 @@ pub(super) fn required_box_type_transformation(input: &FfiBoxTypeTransformationI
     //       Spec issue: https://github.com/whatwg/html/issues/2291
     if input.is_br_element {
         return BoxTypeTransformation::None;
+    }
+
+    if input.is_legend_element {
+        return BoxTypeTransformation::Blockify;
     }
 
     // Absolute positioning or floating an element blockifies the box's display type. [CSS2]
