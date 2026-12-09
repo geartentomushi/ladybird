@@ -6,6 +6,7 @@
 
 #include <AK/AnyOf.h>
 #include <LibFetch/ContentSecurityPolicy/HTMLIntegration.h>
+#include <LibFetch/Fetch/Infrastructure/HTTP/Responses.h>
 #include <LibHTTP/ContentDisposition.h>
 #include <LibHTTP/HeaderList.h>
 #include <LibRequests/Request.h>
@@ -849,6 +850,9 @@ static Web::HTML::NavigationResponseDescriptor take_response_for_document(Naviga
         .status = response.status(),
         .status_message = response.status_message(),
         .headers = response.header_list()->headers(),
+        .internal_headers = response.type() == Web::Fetch::Infrastructure::Response::Type::CORS
+            ? Optional<Vector<HTTP::Header>>(response.unsafe_response()->header_list()->headers())
+            : Optional<Vector<HTTP::Header>> {},
         .timing_allow_passed = response.timing_allow_passed(),
         .cache_state = response.cache_state(),
         .redirect_taint = response.redirect_taint(),

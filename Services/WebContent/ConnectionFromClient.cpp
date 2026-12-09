@@ -443,7 +443,9 @@ void ConnectionFromClient::handle_navigation_service_worker_fetch(u64 request_id
             .status = internal->status(),
             .status_message = internal->status_message(),
             .headers = navigation_response.header_list()->headers(),
-            .internal_headers = response->type() == Response::Type::CORS ? Optional(internal->header_list()->headers()) : Optional<Vector<HTTP::Header>> {},
+            .internal_headers = response->type() == Response::Type::CORS
+                ? Optional<Vector<HTTP::Header>>(internal->header_list()->headers())
+                : Optional<Vector<HTTP::Header>> {},
             .cache_state = internal->cache_state(),
             .redirect_taint = internal->redirect_taint(),
             .body = {},
@@ -466,10 +468,10 @@ void ConnectionFromClient::handle_navigation_service_worker_fetch(u64 request_id
                 }
                 pending->body_channel = *channel;
             }
-            Web::Fetch::Engine::read_whole_body(*body, [send, type, descriptor = move(descriptor)](auto result) mutable {
+            Web::Fetch::Engine::read_whole_body(*body, [send, type, response_descriptor = move(descriptor)](auto result) mutable {
                 if (auto* bytes = result.template get_pointer<ByteBuffer>()) {
-                    descriptor.body = move(*bytes);
-                    send(type, move(descriptor));
+                    response_descriptor.body = move(*bytes);
+                    send(type, move(response_descriptor));
                 } else {
                     send(to_underlying(Response::Type::Error), Web::HTML::NavigationResponseDescriptor {});
                 }
