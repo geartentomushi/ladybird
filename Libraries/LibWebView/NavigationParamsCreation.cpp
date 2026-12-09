@@ -463,7 +463,12 @@ void NavigationParamsCreation::dispatch_service_worker_fetch(WebContentClient& e
             response->set_url_list(move(result->url_list));
             response->set_status(result->status);
             response->set_status_message(move(result->status_message));
-            response->set_header_list(HTTP::HeaderList::create(move(result->headers)));
+            auto exposed_headers = move(result->headers);
+            Vector<ByteString> exposed_header_names;
+            exposed_header_names.ensure_capacity(exposed_headers.size());
+            for (auto const& header : exposed_headers)
+                exposed_header_names.append(header.name);
+            response->set_header_list(HTTP::HeaderList::create(result->internal_headers.has_value() ? move(*result->internal_headers) : move(exposed_headers)));
             response->set_redirect_taint(result->redirect_taint);
             if (auto* body = result->body.get_pointer<ByteBuffer>())
                 response->set_body(ResponseBody::from_bytes(Core::ImmutableBytes::adopt(move(*body))));
@@ -473,7 +478,7 @@ void NavigationParamsCreation::dispatch_service_worker_fetch(WebContentClient& e
                 break;
             case Response::Type::CORS:
                 // WebContent sends the header list that CORS already exposed to the worker.
-                response->set_cors_exposed_header_name_list(response->header_list()->unique_names());
+                response->set_cors_exposed_header_name_list(move(exposed_header_names));
                 complete(CORSFilteredResponse::create(move(response)));
                 break;
             case Response::Type::Opaque:
@@ -760,7 +765,7 @@ NonnullRefPtr<Web::HTML::PolicyContainer> NavigationParamsCreation::create_a_pol
     RefPtr<Web::HTML::PolicyContainer const> blob_url_entry_environment_policy_container;
     if (auto const& entry = m_fetch_controller->blob_url_entry(); entry.has_value())
         blob_url_entry_environment_policy_container = Web::HTML::create_a_policy_container_from_serialized_policy_container(entry->environment_policy_container);
-    return Web::HTML::create_a_policy_container_from_a_fetch_response(response, blob_url_entry_environment_policy_container, environment_is_a_non_secure_context);
+    return Web::HTML::create_a_policy_container_from_a_fetch_response(*response.unsafe_response(), blob_url_entry_environment_policy_container, environment_is_a_non_secure_context);
 }
 
 // https://html.spec.whatwg.org/multipage/browsing-the-web.html#create-navigation-params-by-fetching

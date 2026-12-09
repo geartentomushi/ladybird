@@ -93,6 +93,7 @@ struct NavigationResponseDescriptor {
     u16 status { 200 };
     ByteString status_message;
     Vector<HTTP::Header> headers;
+    Optional<Vector<HTTP::Header>> internal_headers;
     bool timing_allow_passed { false };
 
     // https://fetch.spec.whatwg.org/#concept-response-cache-state

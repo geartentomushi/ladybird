@@ -8,6 +8,7 @@ struct Web::HTML::NavigationResponseDescriptor {
     u16 status;
     ByteString status_message;
     Vector<HTTP::Header> headers;
+    Optional<Vector<HTTP::Header>> internal_headers;
     bool timing_allow_passed;
     Optional<Web::Fetch::Infrastructure::ResponseCacheState> cache_state;
     Web::Fetch::Infrastructure::RedirectTaint redirect_taint;

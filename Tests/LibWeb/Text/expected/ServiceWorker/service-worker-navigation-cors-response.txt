@@ -1,5 +1,6 @@
 activated
 Cross-origin CORS response
+Sandboxed origin: null
 Original URL: true
 Original origin: true
 Controller: true

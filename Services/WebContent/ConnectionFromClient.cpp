@@ -443,6 +443,7 @@ void ConnectionFromClient::handle_navigation_service_worker_fetch(u64 request_id
             .status = internal->status(),
             .status_message = internal->status_message(),
             .headers = navigation_response.header_list()->headers(),
+            .internal_headers = response->type() == Response::Type::CORS ? Optional(internal->header_list()->headers()) : Optional<Vector<HTTP::Header>> {},
             .cache_state = internal->cache_state(),
             .redirect_taint = internal->redirect_taint(),
             .body = {},

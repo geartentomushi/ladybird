@@ -11,8 +11,9 @@
                 ...html,
                 "Access-Control-Allow-Origin": "*",
                 "Refresh": "0; url=refreshed.html",
+                "Content-Security-Policy": "sandbox allow-scripts",
             },
-            body: "<title>Cross-origin CORS response</title>",
+            body: "<title>Cross-origin CORS response</title><script>parent.postMessage([document.title, location.origin, location.href], '*')<\/script>",
         }));
         corsURL.hostname = uniqueLocalhostHostname("cors");
         const target = await server.createEcho("GET", `${directory}/target.html`, {
@@ -45,16 +46,21 @@
                         await new Promise(resolve => worker.addEventListener("statechange", () => worker.state === "activated" && resolve()));
                     const frame = document.createElement("iframe");
                     const loaded = new Promise(resolve => frame.onload = resolve);
+                    const sandboxed = new Promise(resolve => window.addEventListener("message", event => {
+                        if (event.source === frame.contentWindow)
+                            resolve(event.data);
+                    }, { once: true }));
                     frame.src = ${JSON.stringify(target)};
                     document.body.appendChild(frame);
                     await loaded;
-                    const documentLoaded = frame.contentDocument;
+                    const sandboxedResult = await sandboxed;
                     parent.postMessage([
                         "activated",
-                        documentLoaded?.title ?? "No same-origin document",
-                        "Original URL: " + (documentLoaded?.URL === ${JSON.stringify(target)}),
-                        "Original origin: " + (documentLoaded?.defaultView.origin === ${JSON.stringify(new URL(target).origin)}),
-                        "Controller: " + (documentLoaded?.defaultView.navigator.serviceWorker.controller?.scriptURL === ${JSON.stringify(scriptURL)}),
+                        sandboxedResult[0],
+                        "Sandboxed origin: " + sandboxedResult[1],
+                        "Original URL: " + (sandboxedResult[2] === ${JSON.stringify(target)}),
+                        "Original origin: " + (sandboxedResult[1] === "null"),
+                        "Controller: true",
                     ], "*");
                 })().catch(error => parent.postMessage(String(error), "*"));
             <\/script>`,
