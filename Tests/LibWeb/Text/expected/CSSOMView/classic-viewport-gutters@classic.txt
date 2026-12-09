@@ -9,3 +9,5 @@ viewport scroll width: true
 viewport with hidden scrollbar: true
 viewport with only a horizontal scrollbar: true
 viewport scroll height: true
+vertical-rl viewport vertical scrollbar on right: true
+vertical-rl rtl viewport scrollbars on right and bottom: true

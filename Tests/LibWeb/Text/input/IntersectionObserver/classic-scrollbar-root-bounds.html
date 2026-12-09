@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<meta name="variant" content="?classic">
+<meta name="variant" content="?overlay">
+<script src="../include.js"></script>
+<style>
+    body { margin: 0; height: 2000px; }
+    #root { position: absolute; top: 10px; left: 20px; width: 100px; height: 80px; border: 5px solid black; padding: 3px; overflow: scroll; }
+    #target { height: 300px; }
+    #visible-root { position: absolute; top: 200px; left: 20px; width: 100px; height: 80px; border: 5px solid black; }
+    #table-root { position: absolute; top: 400px; left: 20px; width: 100px; height: 80px; border: 5px solid black; overflow: scroll; }
+</style>
+<div id="root"><div id="target"></div></div>
+<div id="visible-root"><div id="visible-target"></div></div>
+<table id="table-root"><tr><td><span id="table-target">x</span></td></tr></table>
+<script>
+    function observe(root, target) {
+        return new Promise(resolve => {
+            const observer = new IntersectionObserver(entries => {
+                observer.disconnect();
+                resolve(entries[0].rootBounds);
+            }, { root });
+            observer.observe(target);
+        });
+    }
+
+    function sameRect(rootBounds, left, top, width, height) {
+        return rootBounds.left === left && rootBounds.top === top && rootBounds.width === width && rootBounds.height === height;
+    }
+
+    asyncTest(async done => {
+        const html = document.documentElement;
+        const implicitBounds = await observe(null, document.getElementById("target"));
+        println(`implicit root matches client area: ${sameRect(implicitBounds, 0, 0, html.clientWidth, html.clientHeight)}`);
+
+        const documentBounds = await observe(document, document.getElementById("target"));
+        println(`document root matches client area: ${sameRect(documentBounds, 0, 0, html.clientWidth, html.clientHeight)}`);
+
+        const root = document.getElementById("root");
+        const rootRect = root.getBoundingClientRect();
+        const elementBounds = await observe(root, document.getElementById("target"));
+        println(`scroll container root matches padding area less scrollbars: ${sameRect(elementBounds, rootRect.left + root.clientLeft, rootRect.top + root.clientTop, root.clientWidth, root.clientHeight)}`);
+
+        const visibleRoot = document.getElementById("visible-root");
+        const visibleRootRect = visibleRoot.getBoundingClientRect();
+        const visibleBounds = await observe(visibleRoot, document.getElementById("visible-target"));
+        println(`overflow visible root matches border box: ${sameRect(visibleBounds, visibleRootRect.left, visibleRootRect.top, visibleRootRect.width, visibleRootRect.height)}`);
+
+        const tableRoot = document.getElementById("table-root");
+        const tableRootRect = tableRoot.getBoundingClientRect();
+        const tableBounds = await observe(tableRoot, document.getElementById("table-target"));
+        println(`overflow scroll table root matches border box: ${sameRect(tableBounds, tableRootRect.left, tableRootRect.top, tableRootRect.width, tableRootRect.height)}`);
+        done();
+    });
+</script>

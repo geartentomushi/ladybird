@@ -1372,7 +1372,7 @@ impl<'pass> AbsposEngine<'pass> {
             ContainingBlockGeometry::from_box_metrics(&containing_block_cells, content_origin_in_entry_space);
         let (row, style) = self.pass.row_and_style(containing_block);
         if let Some(style) = style {
-            let gutters = StyleValues::for_layout_box(&self.pass, containing_block, row, style).scrollbar_gutters();
+            let mut gutters = StyleValues::for_layout_box(&self.pass, containing_block, row, style).scrollbar_gutters();
             if gutters != geometry::Sides::default() && row.kind.get() == NodeKind::Viewport {
                 let arena = self.pass.arena();
                 let child = entry.child_box;
@@ -1381,7 +1381,9 @@ impl<'pass> AbsposEngine<'pass> {
                         || arena.element_adjustment_facts(arena.dom_node_style_node(child)) & RENDERED_IN_TOP_LAYER
                             != 0)
                 {
-                    return geometry;
+                    // The top layer is not inset by empty viewport gutters, but scrollbars reduce its usable area.
+                    gutters = style_values::classic_scrollbar_only_gutters(arena, containing_block, style, row)
+                        .in_frame(geometry::Frame::PHYSICAL, self.pass.frame);
                 }
             }
             geometry.padding_left -= gutters.left;

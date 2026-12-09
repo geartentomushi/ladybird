@@ -704,6 +704,14 @@ CSSPixelRect bounding_client_rect(Layout::Node const& node, Layout::RustFFI::Ffi
     return rect;
 }
 
+Optional<CSSPixelRect> intersection_observer_root_content_clip_rect(Layout::Node const& node, Layout::RustFFI::FfiViewportMapping const& viewport_mapping)
+{
+    CSSPixelRect rect;
+    if (!Layout::RustFFI::layout_script_intersection_observer_root_content_clip_rect(node.document_host(), committed_row_slot(node), viewport_mapping, &rect))
+        return {};
+    return rect;
+}
+
 CSSPixelRect content_visibility_proximity_rect(Layout::Node const& node, Layout::RustFFI::FfiViewportMapping const& viewport_mapping)
 {
     CSSPixelRect rect;

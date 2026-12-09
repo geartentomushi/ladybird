@@ -1,0 +1,31 @@
+<!doctype html>
+<meta name="variant" content="?classic">
+<style>
+    html { scrollbar-gutter: stable; }
+    body { margin: 0; }
+    iframe { display: block; border: 0; width: 46px; height: 160px; }
+</style>
+<script src="../include.js"></script>
+<div id="content"></div>
+<script>
+    asyncTest(done => {
+        const frame = document.createElement("iframe");
+        frame.src = "../../../Assets/stable-viewport-gutter-frame.html?classic";
+        window.addEventListener("message", event => {
+            if (event.source !== frame.contentWindow)
+                return;
+            println(`Nested scrollbar causes horizontal overflow: ${event.data.horizontalOverflow}`);
+            println(`Narrow viewport has a horizontal scrollbar: ${event.data.horizontalScrollbar}`);
+
+            const root = document.documentElement;
+            const before = root.clientWidth;
+            internals.beginLayoutTrace();
+            document.querySelector("#content").style.height = "200vh";
+            println(`Stable gutter gains a scrollbar: ${root.clientWidth < before}`);
+            const passes = internals.takeLayoutTrace().split("\n").filter(line => line.startsWith("layout"));
+            println(`Layout passes without a top layer: ${passes.length}`);
+            done();
+        });
+        document.body.appendChild(frame);
+    });
+</script>

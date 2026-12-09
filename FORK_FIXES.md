@@ -167,6 +167,11 @@ Status tags:
 
 ## HTML Forms & Controls
 
+### [PR #291](https://github.com/geartentomushi/ladybird/pull/291) — Include classic scrollbar thickness in textarea column sizing *(Active)*
+- **Issue**: With classic scrollbars enabled, an auto-sized textarea was narrower than one with a forced scrollbar, even with the same `cols`, in both horizontal and vertical writing modes.
+- **Why it existed**: The column-size calculation measured only the characters; generic layout added scrollbar space only when it actually reserved a gutter.
+- **Fix**: Include one block-direction scrollbar in the preferred inline size when overflow can show it, without counting already reserved gutters twice. Overlay scrollbars still take no space.
+
 ### List box sizing during synchronous layout reads *(Active)*
 - **Issue**: Reading the width of a list box immediately after parsing or changing its options could measure the old rows, or just the border of an empty control.
 - **Why it existed**: List boxes rebuilt their option rows in a later task, so a synchronous layout read could run before the options were assigned to the control's internal slot.
@@ -177,6 +182,11 @@ Status tags:
 ### Reset canvas caps on font assignment
 - **Issue**: After upstream added small-caps synthesis, a previous `fontVariantCaps` setting visibly survived assignment of a new canvas font.
 - **Fix**: Reset the caps setting on successful `font` assignment, not when re-resolving a font or ignoring an invalid assignment.
+
+### [PR #293](https://github.com/geartentomushi/ladybird/pull/293) — Keep classic viewport scrollbars on the right and bottom in vertical writing modes *(Active)*
+- **Issue**: Pages with `writing-mode: vertical-rl` on the root element and classic scrollbars shifted content 15px to the right, breaking orthogonal writing-mode sizing tests (`sizing-orthog-vrl-in-htb-*`).
+- **Why it existed**: Classic scrollbar gutter computation and chrome mirroring treated the viewport like a regular element, placing the vertical scrollbar gutter on the physical left in `vertical-rl` instead of keeping it on the physical right.
+- **Fix**: Keep the viewport's classic vertical scrollbar on the right and horizontal scrollbar on the bottom across writing modes and directions (matching Chrome and Firefox), while leaving `scrollbar-gutter: both-edges` symmetric and non-viewport scroll containers unchanged.
 
 ### [PR #242](https://github.com/geartentomushi/ladybird/pull/242) — Match author-styled dropdowns to `appearance: menulist-button` *(Active)*
 - **Issue**: Drop-down selects with `appearance: menulist-button` could still show a rounded native frame, unlike drop-down selects styled with an author background or border.
@@ -317,6 +327,11 @@ Status tags:
 - **Issue**: A root element's `scrollbar-gutter` did not reserve space in the viewport.
 - **Why it existed**: Only classic element scrollports reserved layout space.
 - **Fix**: Apply the root's gutter to the viewport, size the initial containing block inside it, and exclude only actual scrollbars from the viewport's CSSOM client dimensions.
+
+### [PR #294](https://github.com/geartentomushi/ladybird/pull/294) — Center modal dialogs above classic scrollbars *(Active)*
+- **Issue**: A modal dialog was too low when a classic horizontal scrollbar took up space in the viewport.
+- **Why it existed**: Fixed top-layer boxes ignored all viewport gutters, including space occupied by a scrollbar.
+- **Fix**: Exclude space occupied by a classic scrollbar from fixed top-layer placement while keeping empty gutters unchanged.
 
 ### [PR #200](https://github.com/geartentomushi/ladybird/pull/200) — Relayout after scrollbar gutter changes *(Active)*
 - **Issue**: Changing `scrollbar-gutter` or `scrollbar-width` could leave classic scrollports at their old sizes.
@@ -483,6 +498,25 @@ Status tags:
 - **Issue**: Shapes sized or positioned in `ex` units could be slightly too small or offset.
 - **Why it existed**: Ladybird rounded the font's x-height to a layout pixel increment before multiplying it by the CSS length, which magnified small rounding errors.
 - **Fix**: Keep the font's x-height unrounded when resolving `ex` and `rex` lengths.
+
+### [PR #290](https://github.com/geartentomushi/ladybird/pull/290) — Keep inline floats aligned with trimmed line edges *(Active)*
+- **Issue**: The first and last lines lost their leading, but a float could stay at the untrimmed edge and enlarge an auto-height formatting context.
+- **Fix**: Fit floats against the untrimmed first line, then shift their placement and exclusion area by the start trim. Place floats after the last line at its trimmed end. The trim metrics come from [upstream Ladybird PR #16986](https://github.com/LadybirdBrowser/ladybird/pull/16986).
+- **Scope**: Horizontal, unfragmented, unclamped inline layout.
+
+### [PR #289](https://github.com/geartentomushi/ladybird/pull/289) — Preserve trimmed line height for list items *(Active)*
+- **Issue**: An outside marker's full line height could enlarge a list item after its line was trimmed, leaving excess space between items.
+- **Fix**: Port the marker sizing check from [upstream Ladybird PR #16986](https://github.com/LadybirdBrowser/ladybird/pull/16986). When trimming reaches a list item, keep its trimmed size instead of flooring it to the marker's untrimmed line height again.
+
+### [PR #295](https://github.com/geartentomushi/ladybird/pull/295) — Skip first-line backgrounds on lines containing only MathML *(Active)*
+- **Issue**: A `::first-line` background appeared behind a standalone inline formula.
+- **Why it existed**: The background painter counted inline math boxes as first-line content even when they were the only content.
+- **Fix**: Suppress the background when the first line contains only inline math boxes rather than moving it to a later line.
+
+### [PR #287](https://github.com/geartentomushi/ladybird/pull/287) — Paint the `::first-line` background color *(Active)*
+- **Issue**: The first-line background color computed correctly but was not painted, so `text-box-trim-first-line-pseudo-003` did not match its reference.
+- **Fix**: Paint the solid background behind the first formatted line using its inline extent and the pseudo font's ascent and descent, aligned to the baseline positioned by the existing trim metrics from [upstream Ladybird PR #16986](https://github.com/LadybirdBrowser/ladybird/pull/16986).
+- **Scope**: Background images and other box decorations are unchanged.
 
 ### [PR #282](https://github.com/geartentomushi/ladybird/pull/282) — Use the `::first-line` font for shaping and text-box trimming *(Active)*
 - **Issue**: First-line font size and family computed correctly but did not affect glyphs, wrapping, or the root inline box's trim metrics.
@@ -1188,6 +1222,11 @@ Status tags:
 ### Clear the Hub's initial about:blank state on `document.open()`
 - **Issue**: A same-origin navigation could reuse the initial window after `document.open()` reset its document.
 - **Fix**: Notify the Hub when the active initial document is opened, so subsequent navigation uses the updated state when deciding whether to reuse the window.
+
+### [PR #292](https://github.com/geartentomushi/ladybird/pull/292) — Exclude scrollbars from IntersectionObserver root bounds *(Active)*
+- **Issue**: With classic (space-taking) scrollbars, IntersectionObserver reported root bounds 15px too wide or tall, so 12 WPT files in `/intersection-observer/` failed in the nightly.
+- **Why it existed**: The viewport root used the full window size including the scrollbar, and an element root always used its border box instead of the padding area inside its scrollbars.
+- **Fix**: Use the visible area without scrollbars for the viewport root, and the padding area minus scrollbars for element roots that clip their content; tables with `overflow: scroll` keep their border box, as the CSS tables spec says.
 
 ### [PR #250](https://github.com/geartentomushi/ladybird/pull/250) — Expose mutable `ViewTransition.types` (`ViewTransitionTypeSet`) *(Active)*
 - **Issue**: Scripts using View Transitions Level 2 could not read or mutate `transition.types` because `ViewTransitionTypeSet` and `ViewTransition.types` were missing, and calling `document.startViewTransition()` on an idle or detached document could hang without settling.

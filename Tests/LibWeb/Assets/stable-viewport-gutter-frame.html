@@ -1,0 +1,17 @@
+<!doctype html>
+<style>
+    html { scrollbar-gutter: stable; }
+    body { margin: 0; }
+    #nested { display: inline-block; height: 60px; overflow: auto; }
+    #nested > div { width: 30px; height: 100px; }
+    #tall { width: 1px; height: 200px; }
+</style>
+<div id="nested"><div></div></div>
+<div id="tall"></div>
+<script>
+    const root = document.documentElement;
+    parent.postMessage({
+        horizontalOverflow: root.scrollWidth > root.clientWidth,
+        horizontalScrollbar: root.clientHeight < innerHeight,
+    }, "*");
+</script>

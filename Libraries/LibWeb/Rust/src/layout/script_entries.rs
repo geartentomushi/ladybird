@@ -155,6 +155,50 @@ pub unsafe extern "C" fn layout_script_transform_subtree_is_clipped_outside(
     })
 }
 
+/// The padding area of an intersection root with a content clip, less its scrollbar gutters, mapped into the layout
+/// viewport. Answers false for a root without a content clip.
+#[unsafe(no_mangle)]
+pub extern "C" fn layout_script_intersection_observer_root_content_clip_rect(
+    host: &DocumentHost,
+    layout_node: NodeSlotId,
+    viewport_mapping: FfiViewportMapping<'_>,
+    out: &mut FfiCssPixelRect,
+) -> bool {
+    let viewport_mapping = viewport_mapping.resolve();
+    let rect = read_rows(host, |arena| {
+        if !arena.paintable_row_is_populated(layout_node) {
+            return None;
+        }
+        crate::painting::visual_context::node_values::overflow_clip_ranges(arena, layout_node)?;
+        // https://drafts.csswg.org/css-tables-3/#global-style-overrides
+        // The overflow property on the table-root and table-wrapper box, when its value is not either visible, clip or
+        // hidden, is ignored and treated as if its value was visible.
+        if is_table_root_or_wrapper(arena, layout_node) {
+            use crate::css::css_enums::overflow;
+            let style = arena.node_style_if_live(layout_node)?;
+            let (overflow_x, overflow_y) =
+                crate::painting::visual_context::node_values::used_overflow(arena, layout_node, style);
+            let clips = |value| value == overflow::HIDDEN || value == overflow::CLIP;
+            if !clips(overflow_x) && !clips(overflow_y) {
+                return None;
+            }
+        }
+        let scrollport = crate::painting::paintable_geometry::absolute_scrollport_rect(arena, layout_node);
+        Some(
+            viewport_mapping
+                .mapping()
+                .rect_to_viewport(arena, layout_node, scrollport, ViewportSpace::LayoutViewport),
+        )
+    });
+    *out = rect.unwrap_or_default().into();
+    rect.is_some()
+}
+
+fn is_table_root_or_wrapper(arena: &impl PaintRead, layout_node: NodeSlotId) -> bool {
+    arena.node_kind_if_live(layout_node) == Some(super::node_data::NodeKind::TableWrapper)
+        || crate::painting::style_queries::display(arena, layout_node).is_table_inside()
+}
+
 /// # Safety
 ///
 /// The callback must be sound to call with `context`.

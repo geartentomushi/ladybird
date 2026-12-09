@@ -165,8 +165,25 @@ impl<O: Observer> PaintRecorder<'_, O> {
         self.recorder.set_accumulated_visual_context(ContextRef::default());
     }
 
+    fn record_first_line_background(&mut self, owner: NodeSlotId) {
+        let Some((index, rect, color)) = self.source.first_line_background(owner) else {
+            return;
+        };
+        let root = paintable_geometry::absolute_line_root_position(self.source, owner, index);
+        self.recorder
+            .set_accumulated_visual_context(self.for_descendants_context(owner));
+        self.recorder.fill_rect(
+            self.converter.rounded_device_rect(rect.translated_by(root)),
+            Color(color),
+            ForceDarkRole::Background,
+        );
+        self.recorder.set_accumulated_visual_context(ContextRef::default());
+    }
+
     fn producer_is_skipped(&mut self, owner: NodeSlotId, kind: ProducerKind) -> bool {
         draw_phase(kind).is_some_and(|phase| self.base_paint_facts(owner).paint_phase_mask & phase.bit() == 0)
+            || (kind == ProducerKind::FirstLineBackground
+                && (self.source.first_line_background(owner).is_none() || !self.is_visible(owner)))
             || (kind != ProducerKind::Svg
                 && !self.is_recording_svg_resource_content()
                 && self.inputs.isolated_subtree.is_some()
@@ -269,6 +286,7 @@ impl<O: Observer> AssemblyHost for PaintRecorder<'_, O> {
             ProducerKind::ScopePreamble => self.record_scope_preamble(owner),
             ProducerKind::ScrollMetadata => self.record_scroll_metadata(owner),
             ProducerKind::Svg => self.record_svg_box_foreground(owner),
+            ProducerKind::FirstLineBackground => self.record_first_line_background(owner),
             ProducerKind::InlinePiece(index) | ProducerKind::TextFragment(index) => {
                 let root = if crate::painting::node_painting::has_lines(self.source, owner) {
                     owner

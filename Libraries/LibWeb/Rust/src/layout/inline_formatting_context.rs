@@ -2125,6 +2125,12 @@ pub(crate) struct InlineFormattingContext<'context> {
     lines_are_unbreakable: Cell<bool>,
     fragments_lines: Cell<bool>,
     positioned_floats: RefCell<Vec<(usize, block_formatting_context::PositionedFloat)>>,
+    floats_pending_start_trim: RefCell<
+        Vec<(
+            block_formatting_context::PositionedFloat,
+            run_state::FragmentFactsDecidedByParent,
+        )>,
+    >,
     deferred_float_items: RefCell<Vec<(usize, Node)>>,
     /// Whether margins collapse through each block-level box this context interrupted its lines for, as the layout of
     /// the box found.
@@ -2405,6 +2411,7 @@ impl<'context> InlineFormattingContext<'context> {
             lines_are_unbreakable: Cell::new(false),
             fragments_lines: Cell::new(false),
             positioned_floats: RefCell::new(Vec::new()),
+            floats_pending_start_trim: RefCell::new(Vec::new()),
             deferred_float_items: RefCell::new(Vec::new()),
             margins_collapse_through_interrupting_blocks: RefCell::new(HashMap::default()),
             entered_inline_boxes: RefCell::new(HashMap::default()),
@@ -2494,6 +2501,27 @@ impl<'context> InlineFormattingContext<'context> {
             return None;
         }
         Some((last_formatted_line, lines[last_formatted_line].text_box_trim_end()?))
+    }
+
+    pub(super) fn trailing_float_end_trim(&self) -> CssPixels {
+        if !self.text_box_trim_sides.end {
+            return CssPixels::default();
+        }
+        self.last_formatted_line_end_trim(&self.line_data().line_boxes)
+            .map_or_else(CssPixels::default, |(_, trim)| trim)
+    }
+
+    pub(super) fn place_trimmed_start_floats(&self, shift: CssPixels) {
+        for (mut positioned, fragment_facts) in self.floats_pending_start_trim.take() {
+            let node = positioned.laid_out_float.node;
+            positioned.shift_block_offset(shift);
+            let (insets, _, _) =
+                self.parent
+                    .place_positioned_float(self.run, positioned, self.block_container, fragment_facts);
+            self.used_insets_of_floats
+                .borrow_mut()
+                .insert(node, insets.used_insets.unwrap_or_default());
+        }
     }
 
     fn trim_block_end_of_last_formatted_line(&mut self) {
@@ -4348,6 +4376,7 @@ impl<'context> InlineFormattingContext<'context> {
         let mut interrupting_blocks = Vec::new();
         let mut interrupted_at = None;
         let mut needs_float_fitting = !float_fit_trial;
+        let mut trailing_items_without_formatted_line_content = None;
         loop {
             if float_fit_trial && line_builder.float_refit().is_some() {
                 break;
@@ -4775,10 +4804,15 @@ impl<'context> InlineFormattingContext<'context> {
                     if state_at_clamp_point.is_some() {
                         fragment_facts.show.hide_after_clamp_point();
                     }
+                    let after_last_formatted_line = self.text_box_trim_sides.end
+                        && iterator.items().len()
+                            <= *trailing_items_without_formatted_line_content
+                                .get_or_insert_with(|| iterator.trailing_items_without_formatted_line_content());
                     self.lay_out_float_on_line(
                         &item,
                         item_index,
                         line_builder,
+                        after_last_formatted_line,
                         iterator.next_unbreakable_run_inline_size(self).unwrap_or_default(),
                         fragment_facts,
                     );
@@ -5016,12 +5050,17 @@ impl<'context> InlineFormattingContext<'context> {
         item: &inline_level_iterator::Item,
         item_index: usize,
         line_builder: &mut line_builder::LineBuilder<'_, '_>,
+        after_last_formatted_line: bool,
         next_unbreakable_run: CssPixels,
         fragment_facts: run_state::FragmentFactsDecidedByParent,
     ) {
         line_builder.commit_pending_margin_before_float();
         self.clear_floating_boxes(item.node);
         line_builder.set_unbreakable_run_inline_size_interrupted_by_float(next_unbreakable_run);
+        let holds_float_for_start_trim = self.run.fragmentainer.is_none()
+            && !self.parent.has_line_clamp()
+            && self.style(self.containing_block).writing_mode() == crate::css::css_enums::writing_mode::HORIZONTAL_TB
+            && line_builder.note_inline_float(after_last_formatted_line);
         if line_builder.only_finds_line_breaks() {
             if !self.floats_laid_out_ahead_of_lines.borrow().contains_key(&item.node) {
                 let laid_out_float = self.lay_out_float_ahead_of_its_position(item.node);
@@ -5048,6 +5087,20 @@ impl<'context> InlineFormattingContext<'context> {
         }
         let laid_out_ahead = self.floats_laid_out_ahead_of_lines.borrow_mut().remove(&item.node);
         let laid_out_float = laid_out_ahead.unwrap_or_else(|| self.lay_out_float_ahead_of_its_position(item.node));
+        if holds_float_for_start_trim {
+            let positioned = self.parent.position_inline_float(
+                laid_out_float,
+                self.block_container,
+                self.input.clone(),
+                self.containing_block_position_in_bfc_root,
+                line_builder,
+            );
+            self.floats_pending_start_trim
+                .borrow_mut()
+                .push((positioned, fragment_facts));
+            line_builder.recalculate_available_space();
+            return;
+        }
         if self.fragments_lines.get() {
             let (positioned, deferred) = self.parent.position_inline_float_in_column(
                 laid_out_float,
@@ -5285,6 +5338,7 @@ impl<'context> InlineFormattingContext<'context> {
                 &item,
                 index,
                 &mut line_builder,
+                false,
                 CssPixels::default(),
                 Default::default(),
             );
@@ -5485,6 +5539,7 @@ impl<'context> InlineFormattingContext<'context> {
         if !self.parent.has_line_clamp() {
             line_builder.update_last_line(false);
         }
+        self.place_trimmed_start_floats(CssPixels::default());
         let containing_style = self.style(self.containing_block);
         if line_builder::may_justify_lines(containing_style) {
             let line_count = self.line_data().line_boxes.len();
