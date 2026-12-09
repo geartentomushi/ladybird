@@ -1,0 +1,6 @@
+// https://w3c.github.io/mediacapture-main/#overconstrainederror
+[Exposed=Window, SecureContext]
+interface OverconstrainedError : DOMException {
+    constructor(DOMString constraint, optional DOMString message = "");
+    readonly attribute DOMString constraint;
+};

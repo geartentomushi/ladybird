@@ -28,6 +28,7 @@
 #include <LibWeb/MediaCapture/MediaDevices.h>
 #include <LibWeb/MediaCapture/MediaStream.h>
 #include <LibWeb/MediaCapture/MediaStreamTrack.h>
+#include <LibWeb/MediaCapture/OverconstrainedError.h>
 #include <LibWeb/Page/Page.h>
 #include <LibWeb/PermissionsAPI/Permissions.h>
 #include <LibWeb/Platform/EventLoopPlugin.h>
@@ -54,6 +55,7 @@ static Utf16FlyString const& VIDEO_INPUT_KIND = *new Utf16FlyString("videoinput"
 using ConstrainDOMString = Variant<Utf16String, Vector<Utf16String>, ConstrainDOMStringParameters>;
 
 static Optional<DeviceIdConstraint> extract_device_id_constraint(Optional<ConstrainDOMString> const& device_id_value);
+static GroupIdConstraint extract_group_id_constraint(Optional<ConstrainDOMString> const&);
 static Camera::StreamRequest stream_request_from(MediaTrackConstraints const&);
 static Optional<StringView> unsatisfied_required_video_constraint(VideoRequest const&, u32 width, u32 height, double frame_rate);
 
@@ -315,6 +317,34 @@ ByteString MediaDevices::device_id_salt()
     return m_fallback_device_id_salt;
 }
 
+static Utf16String exposed_group_id(ByteString const& salt, Utf16String const& group_id, Utf16String const& device_id)
+{
+    if (device_id.is_empty())
+        return {};
+    return salted_identifier(salt, group_id.is_empty() ? device_id : group_id);
+}
+
+static bool group_matches(auto const& device, ByteString const& salt, Vector<Utf16String> const& groups)
+{
+    auto group_id = Utf16String::from_utf8_with_replacement_character(device.group_id.view());
+    auto device_id = Utf16String::from_utf8_with_replacement_character(device.dom_device_id.view());
+    return groups.contains_slow(exposed_group_id(salt, group_id, device_id));
+}
+
+static bool restrict_to_required_group(auto& devices, ByteString const& salt, GroupIdConstraint const& constraint)
+{
+    if (!constraint.exact.has_value() || constraint.exact->is_empty())
+        return true;
+    devices.remove_all_matching([&](auto const& device) { return !group_matches(device, salt, *constraint.exact); });
+    return !devices.is_empty();
+}
+
+static void prefer_ideal_group(auto& devices, ByteString const& salt, GroupIdConstraint const& constraint)
+{
+    if (!constraint.ideal.is_empty() && any_of(devices, [&](auto const& device) { return group_matches(device, salt, constraint.ideal); }))
+        devices.remove_all_matching([&](auto const& device) { return !group_matches(device, salt, constraint.ideal); });
+}
+
 // https://w3c.github.io/mediacapture-main/#dom-mediadevices-enumeratedevices
 GC::RootVector<GC::Ref<MediaDeviceInfo>> MediaDevices::create_list_of_device_info_objects(Vector<StoredDevice> const& device_list)
 {
@@ -359,7 +389,7 @@ GC::RootVector<GC::Ref<MediaDeviceInfo>> MediaDevices::create_list_of_device_inf
             group_id = {};
         }
 
-        auto exposed_group = device_id.is_empty() ? Utf16String {} : salted_identifier(m_group_id_salt, group_id.is_empty() ? device_id : group_id);
+        auto exposed_group = exposed_group_id(m_group_id_salt, group_id, device_id);
         if (!device_id.is_empty() && device_salt.is_empty())
             device_salt = device_id_salt();
         return MediaDeviceInfo::create(salted_identifier(device_salt, device_id), *kind, move(label), move(exposed_group));
@@ -471,7 +501,7 @@ static GC::Ref<WebIDL::DOMException> device_access_failure(Error const& error)
 }
 
 // https://w3c.github.io/mediacapture-main/#dom-mediadevices-getusermedia
-void MediaDevices::queue_get_user_media_task(GC::Ref<WebIDL::Promise> promise, Optional<DeviceIdConstraint> device_id_constraint, Optional<VideoRequest> video_request)
+void MediaDevices::queue_get_user_media_task(GC::Ref<WebIDL::Promise> promise, AudioRequest audio_request, Optional<VideoRequest> video_request)
 {
     GC::Ref<MediaDevices> media_devices = *this;
 
@@ -479,7 +509,8 @@ void MediaDevices::queue_get_user_media_task(GC::Ref<WebIDL::Promise> promise, O
     //     to the stream made here.
     auto audio_input_devices = Audio::AudioDevices::the().input_devices();
 
-    Platform::EventLoopPlugin::the().deferred_invoke(GC::create_function(GC::Heap::the(), GC::captures(GC::Root(promise), media_devices, move(device_id_constraint), move(audio_input_devices), move(video_request)), [](auto& promise, auto& media_devices, auto& device_id_constraint, auto& audio_input_devices, auto& video_request) {
+    Platform::EventLoopPlugin::the().deferred_invoke(GC::create_function(GC::Heap::the(), GC::captures(GC::Root(promise), media_devices, move(audio_request), move(audio_input_devices), move(video_request)), [](auto& promise, auto& media_devices, auto& audio_request, auto& audio_input_devices, auto& video_request) {
+        auto const& device_id_constraint = audio_request.device_id_constraint;
         auto& realm = WebIDL::promise_relevant_settings_object(*promise).realm();
         HTML::TemporaryExecutionContext execution_context { realm, HTML::TemporaryExecutionContext::CallbacksEnabled::Yes };
 
@@ -549,7 +580,7 @@ void MediaDevices::queue_get_user_media_task(GC::Ref<WebIDL::Promise> promise, O
         // 11.5 For each media type kind in requestedMediaTypes, run the following sub steps, preferably at the same time.
         // 11.5.1 Request permission to use a PermissionDescriptor with its name member set to the permission name associated with kind.
         auto& settings_object = HTML::relevant_settings_object(*media_devices->m_window);
-        PermissionsAPI::request_permission_with_user_prompt(microphone_permission, settings_object, GC::create_function(GC::Heap::the(), GC::captures(promise, media_devices, device_id_constraint, stream, video_request), [](auto& promise, auto& media_devices, auto& device_id_constraint, auto& stream, auto& video_request, PermissionsAPI::PermissionState microphone_permission_result) {
+        PermissionsAPI::request_permission_with_user_prompt(microphone_permission, settings_object, GC::create_function(GC::Heap::the(), GC::captures(promise, media_devices, audio_request, stream, video_request), [](auto& promise, auto& media_devices, auto& audio_request, auto& stream, auto& video_request, PermissionsAPI::PermissionState microphone_permission_result) {
             auto& realm = WebIDL::promise_relevant_settings_object(*promise).realm();
             HTML::TemporaryExecutionContext execution_context { realm, HTML::TemporaryExecutionContext::CallbacksEnabled::Yes };
 
@@ -568,7 +599,7 @@ void MediaDevices::queue_get_user_media_task(GC::Ref<WebIDL::Promise> promise, O
 
             // AD-HOC: The input devices' names and ids reach this process only once the Browser has told its AudioServer
             // of the grant, so finalSet is gathered again from a list fetched after it.
-            media_devices->run_with_fresh_audio_device_list(GC::create_function(GC::Heap::the(), GC::captures(promise, media_devices, device_id_constraint, stream, video_request), [](auto& promise, auto& media_devices, auto& device_id_constraint, auto& stream, auto& video_request) {
+            media_devices->run_with_fresh_audio_device_list(GC::create_function(GC::Heap::the(), GC::captures(promise, media_devices, audio_request, stream, video_request), [](auto& promise, auto& media_devices, auto& audio_request, auto& stream, auto& video_request) {
                 auto& realm = WebIDL::promise_relevant_settings_object(*promise).realm();
                 HTML::TemporaryExecutionContext execution_context { realm, HTML::TemporaryExecutionContext::CallbacksEnabled::Yes };
 
@@ -581,7 +612,11 @@ void MediaDevices::queue_get_user_media_task(GC::Ref<WebIDL::Promise> promise, O
                 }
 
                 auto final_set = Audio::AudioDevices::the().input_devices();
-                if (device_id_constraint.has_value()) {
+                if (!restrict_to_required_group(final_set, media_devices->m_group_id_salt, audio_request.group_id_constraint)) {
+                    WebIDL::reject_promise(*promise, OverconstrainedError::create("groupId"_utf16));
+                    return;
+                }
+                if (auto const& device_id_constraint = audio_request.device_id_constraint; device_id_constraint.has_value()) {
                     auto salt = media_devices->device_id_salt();
                     auto matching_devices = final_set;
                     matching_devices.remove_all_matching([&](auto const& device) {
@@ -595,6 +630,8 @@ void MediaDevices::queue_get_user_media_task(GC::Ref<WebIDL::Promise> promise, O
                         return;
                     }
                 }
+
+                prefer_ideal_group(final_set, media_devices->m_group_id_salt, audio_request.group_id_constraint);
 
                 // 11.8 Set the device information exposure on mediaDevices with requestedMediaTypes and true.
                 media_devices->set_device_information_exposure(true, false, true);
@@ -635,6 +672,7 @@ void MediaDevices::queue_get_user_media_task(GC::Ref<WebIDL::Promise> promise, O
 
                 MediaTrackSettings settings;
                 settings.device_id = salted_identifier(media_devices->device_id_salt(), granted_device_id);
+                settings.group_id = exposed_group_id(media_devices->m_group_id_salt, Utf16String::from_utf8_with_replacement_character(granted_device.group_id.view()), granted_device_id);
                 settings.sample_rate = granted_device.sample_rate_hz;
                 settings.channel_count = granted_device.channel_count;
                 track->set_settings(move(settings));
@@ -744,7 +782,7 @@ void MediaDevices::process_pending_get_user_media_requests()
     for (auto const& request : ready_requests)
         promises.append(request.promise);
     for (auto& request : ready_requests)
-        start_get_user_media(request.promise, request.audio_requested, move(request.device_id_constraint), move(request.video_request));
+        start_get_user_media(request.promise, request.audio_requested, move(request.audio_request), move(request.video_request));
 }
 
 // https://w3c.github.io/mediacapture-main/#dfn-device-change-notification-steps
@@ -801,7 +839,7 @@ void MediaDevices::get_user_media(Optional<MediaStreamConstraints> const& constr
 {
     bool audio_requested = false;
     bool video_requested = false;
-    Optional<DeviceIdConstraint> device_id_constraint;
+    AudioRequest audio_request;
     Optional<VideoRequest> video_request;
 
     // 1. Let constraints be the method's first argument.
@@ -818,7 +856,8 @@ void MediaDevices::get_user_media(Optional<MediaStreamConstraints> const& constr
     } else {
         audio_requested = true;
         auto const& audio_constraints = audio_value.get<MediaTrackConstraints>();
-        device_id_constraint = extract_device_id_constraint(audio_constraints.device_id);
+        audio_request.device_id_constraint = extract_device_id_constraint(audio_constraints.device_id);
+        audio_request.group_id_constraint = extract_group_id_constraint(audio_constraints.group_id);
     }
 
     auto const& video_value = constraints_value.video;
@@ -831,6 +870,7 @@ void MediaDevices::get_user_media(Optional<MediaStreamConstraints> const& constr
         auto const& video_constraints = video_value.get<MediaTrackConstraints>();
         video_request = VideoRequest {
             .device_id_constraint = extract_device_id_constraint(video_constraints.device_id),
+            .group_id_constraint = extract_group_id_constraint(video_constraints.group_id),
             .stream_request = stream_request_from(video_constraints),
             .width = video_constraints.width,
             .height = video_constraints.height,
@@ -876,20 +916,20 @@ void MediaDevices::get_user_media(Optional<MediaStreamConstraints> const& constr
     if (!get_user_media_can_proceed() || (audio_requested && !Audio::AudioDevices::the().has_device_list())) {
         m_pending_get_user_media_requests.append({
             .promise = promise,
-            .device_id_constraint = move(device_id_constraint),
+            .audio_request = move(audio_request),
             .audio_requested = audio_requested,
             .video_request = move(video_request),
         });
         return;
     }
 
-    start_get_user_media(promise, audio_requested, move(device_id_constraint), move(video_request));
+    start_get_user_media(promise, audio_requested, move(audio_request), move(video_request));
 }
 
-void MediaDevices::start_get_user_media(GC::Ref<WebIDL::Promise> promise, bool audio_requested, Optional<DeviceIdConstraint> device_id_constraint, Optional<VideoRequest> video_request)
+void MediaDevices::start_get_user_media(GC::Ref<WebIDL::Promise> promise, bool audio_requested, AudioRequest audio_request, Optional<VideoRequest> video_request)
 {
     if (audio_requested) {
-        queue_get_user_media_task(promise, move(device_id_constraint), move(video_request));
+        queue_get_user_media_task(promise, move(audio_request), move(video_request));
         return;
     }
 
@@ -1003,6 +1043,10 @@ void MediaDevices::acquire_video_track(GC::Ref<WebIDL::Promise> promise, GC::Ref
 
                 // 11.3.8 Add all candidates from candidateSet to finalSet.
                 auto final_set = Camera::Devices::the().devices();
+                if (!restrict_to_required_group(final_set, media_devices->m_group_id_salt, video_request.group_id_constraint)) {
+                    media_devices->fail_get_user_media(*promise, *stream, OverconstrainedError::create("groupId"_utf16));
+                    return;
+                }
                 if (auto const& device_id_constraint = video_request.device_id_constraint; device_id_constraint.has_value()) {
                     auto salt = media_devices->device_id_salt();
                     auto matching_devices = final_set;
@@ -1017,6 +1061,8 @@ void MediaDevices::acquire_video_track(GC::Ref<WebIDL::Promise> promise, GC::Ref
                         return;
                     }
                 }
+
+                prefer_ideal_group(final_set, media_devices->m_group_id_salt, video_request.group_id_constraint);
 
                 // 11.8 Set the device information exposure on mediaDevices with requestedMediaTypes and true.
                 media_devices->set_device_information_exposure(false, true, true);
@@ -1088,6 +1134,7 @@ void MediaDevices::acquire_video_track(GC::Ref<WebIDL::Promise> promise, GC::Ref
                         // NB: Use the CameraServer's output settings after cropping and scaling to the request.
                         MediaTrackSettings settings;
                         settings.device_id = salted_identifier(media_devices->device_id_salt(), granted_device_id);
+                        settings.group_id = exposed_group_id(media_devices->m_group_id_salt, Utf16String::from_utf8_with_replacement_character(device.group_id.view()), granted_device_id);
                         settings.width = source->width();
                         settings.height = source->height();
                         settings.frame_rate = source->frame_rate();
@@ -1433,6 +1480,28 @@ static Optional<DeviceIdConstraint> extract_device_id_constraint(Optional<Constr
     if (device_ids.is_empty() && !is_required)
         return {};
     return DeviceIdConstraint { .device_ids = move(device_ids), .is_required = is_required };
+}
+
+static GroupIdConstraint extract_group_id_constraint(Optional<ConstrainDOMString> const& value)
+{
+    if (!value.has_value())
+        return {};
+    GroupIdConstraint result;
+    if (value->has<ConstrainDOMStringParameters>()) {
+        auto const& parameters = value->get<ConstrainDOMStringParameters>();
+        if (parameters.exact.has_value()) {
+            auto const& exact = *parameters.exact;
+            if (exact.has<Utf16String>())
+                result.exact = Vector<Utf16String> { exact.get<Utf16String>() };
+            else
+                result.exact = exact.get<Vector<Utf16String>>();
+        }
+        if (parameters.ideal.has_value())
+            result.ideal = dom_string_values_from_variant(*parameters.ideal).value_or({});
+    } else {
+        result.ideal = extract_dom_string_constraint_values(*value).value_or({});
+    }
+    return result;
 }
 
 }

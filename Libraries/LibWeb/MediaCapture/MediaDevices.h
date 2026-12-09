@@ -37,9 +37,20 @@ struct DeviceIdConstraint final {
     bool is_required { false };
 };
 
+struct GroupIdConstraint final {
+    Optional<Vector<Utf16String>> exact;
+    Vector<Utf16String> ideal;
+};
+
+struct AudioRequest final {
+    Optional<DeviceIdConstraint> device_id_constraint;
+    GroupIdConstraint group_id_constraint;
+};
+
 // What a getUserMedia() call wants of its "video": which camera, and what to ask it for.
 struct VideoRequest final {
     Optional<DeviceIdConstraint> device_id_constraint;
+    GroupIdConstraint group_id_constraint;
     Camera::StreamRequest stream_request;
     // What the constraints require of the track's settings, which the camera is only asked to come close to.
     decltype(MediaTrackConstraints::width) width;
@@ -81,7 +92,7 @@ private:
 
     struct PendingGetUserMediaRequest final {
         GC::Ref<WebIDL::Promise> promise;
-        Optional<DeviceIdConstraint> device_id_constraint;
+        AudioRequest audio_request;
         bool audio_requested { true };
         Optional<VideoRequest> video_request;
 
@@ -108,8 +119,8 @@ private:
     bool has_live_device_of_kind(Utf16FlyString const& kind) const;
     void set_device_information_exposure(bool audio_requested, bool video_requested, bool value);
     void queue_enumerate_devices_task(GC::Ref<WebIDL::Promise>);
-    void queue_get_user_media_task(GC::Ref<WebIDL::Promise>, Optional<DeviceIdConstraint>, Optional<VideoRequest>);
-    void start_get_user_media(GC::Ref<WebIDL::Promise>, bool audio_requested, Optional<DeviceIdConstraint>, Optional<VideoRequest>);
+    void queue_get_user_media_task(GC::Ref<WebIDL::Promise>, AudioRequest, Optional<VideoRequest>);
+    void start_get_user_media(GC::Ref<WebIDL::Promise>, bool audio_requested, AudioRequest, Optional<VideoRequest>);
     // Resolves the promise with the stream, once it has the track of a camera if one was asked for.
     void finish_get_user_media(GC::Ref<WebIDL::Promise>, GC::Ref<MediaStream>, Optional<VideoRequest>);
     void acquire_video_track(GC::Ref<WebIDL::Promise>, GC::Ref<MediaStream>, VideoRequest);
