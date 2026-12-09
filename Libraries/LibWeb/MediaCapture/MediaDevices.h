@@ -181,5 +181,5 @@ private:
 
 }
 
-GC_UNTRACED_CAPTURE(Web::MediaCapture::DeviceIdConstraint);
+GC_UNTRACED_CAPTURE(Web::MediaCapture::AudioRequest);
 GC_UNTRACED_CAPTURE(Web::MediaCapture::VideoRequest);
