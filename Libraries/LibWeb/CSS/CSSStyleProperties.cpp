@@ -815,8 +815,7 @@ static Optional<Layout::NodeWithStyle*> prepare_computed_style_and_layout_for_pr
         ancestor = ancestor->element_to_inherit_style_from()) {
         style_or_inheritance_ancestor_depends_on_size_container_query = ancestor->element().style_depends_on_size_container_query();
     }
-    bool const needs_layout_for_container_queries = style_or_inheritance_ancestor_depends_on_size_container_query
-        && !abstract_element.document().layout_is_up_to_date();
+    bool const needs_layout_for_container_queries = style_or_inheritance_ancestor_depends_on_size_container_query;
     if (needs_layout_for_container_queries) {
         abstract_element.document().update_layout_if_needed_for_node(abstract_element.element(), DOM::UpdateLayoutReason::ResolvedCSSStyleDeclarationProperty);
         layout_node = abstract_element.layout_node(read);
