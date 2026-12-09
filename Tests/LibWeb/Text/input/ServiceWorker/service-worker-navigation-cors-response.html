@@ -13,7 +13,7 @@
                 "Refresh": "0; url=refreshed.html",
                 "Content-Security-Policy": "sandbox allow-scripts",
             },
-            body: "<title>Cross-origin CORS response</title><script>parent.postMessage([document.title, location.origin, location.href], '*')<\/script>",
+            body: "<title>Cross-origin CORS response</title><script>parent.postMessage([document.title, location.origin, location.href, navigator.serviceWorker.controller?.scriptURL], '*')<\/script>",
         }));
         corsURL.hostname = uniqueLocalhostHostname("cors");
         const target = await server.createEcho("GET", `${directory}/target.html`, {
@@ -60,7 +60,7 @@
                         "Sandboxed origin: " + sandboxedResult[1],
                         "Original URL: " + (sandboxedResult[2] === ${JSON.stringify(target)}),
                         "Original origin: " + (sandboxedResult[1] === "null"),
-                        "Controller: true",
+                        "Controller: " + (sandboxedResult[3] === ${JSON.stringify(scriptURL)}),
                     ], "*");
                 })().catch(error => parent.postMessage(String(error), "*"));
             <\/script>`,
