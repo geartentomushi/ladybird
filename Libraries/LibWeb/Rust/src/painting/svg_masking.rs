@@ -235,14 +235,25 @@ fn css_box_clip_path_box(arena: &impl PaintRead, target: NodeSlotId) -> Option<(
         return None;
     }
     let clip_box = first_child_paintable_of_kind(arena, target, NodeKind::SVGClipBox)?;
-    let mut clip_path_transform = committed_local_transform(arena, clip_box);
-    if paintable_geometry::committed_svg_resource_content_units_are_object_bounding_box(arena, clip_box) {
-        clip_path_transform = multiply_affine(
-            object_bounding_box_content_units_transform(arena, clip_box),
-            clip_path_transform,
-        );
-    }
+    let clip_path_transform = multiply_affine(
+        css_box_clip_path_content_transform(arena, target, clip_box),
+        committed_local_transform(arena, clip_box),
+    );
     Some((clip_box, clip_path_transform))
+}
+
+pub(crate) fn css_box_clip_path_content_transform(
+    arena: &impl PaintRead,
+    target: NodeSlotId,
+    clip_box: NodeSlotId,
+) -> AffineTransform {
+    if paintable_geometry::committed_svg_resource_content_units_are_object_bounding_box(arena, clip_box) {
+        return object_bounding_box_content_units_transform(arena, clip_box);
+    }
+    let zoom = arena
+        .node_style_if_live(target)
+        .map_or(1.0, |style| style.effective_zoom());
+    AffineTransform::identity().scaled(zoom, zoom)
 }
 
 fn lone_shape_of_clip_path(arena: &impl PaintRead, clip_box: NodeSlotId) -> Option<NodeSlotId> {

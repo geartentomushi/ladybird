@@ -338,7 +338,13 @@ impl<O: Observer> PaintRecorder<'_, O> {
                 self.source,
                 resource_box,
             );
-        let mut content_units_transform_in_recorded_space = if content_units_object_bbox {
+        let target_is_css_box = self
+            .source
+            .node_kind_if_live(target)
+            .is_some_and(|kind| !crate::painting::style_queries::kind_is_svg_element_box(kind));
+        let mut content_units_transform_in_recorded_space = if target_is_css_box && draws_clip_path_geometry {
+            crate::painting::svg_masking::css_box_clip_path_content_transform(self.source, target, resource_box)
+        } else if content_units_object_bbox {
             crate::painting::svg_masking::object_bounding_box_content_units_transform(self.source, resource_box)
         } else {
             AffineTransform::identity()
@@ -347,11 +353,7 @@ impl<O: Observer> PaintRecorder<'_, O> {
         content_units_transform_in_recorded_space =
             scale_affine_for_device_pixels(content_units_transform_in_recorded_space, device_scale);
         let mut target_to_enclosing_space = target_to_enclosing_space;
-        if self
-            .source
-            .node_kind_if_live(target)
-            .is_some_and(|kind| !crate::painting::style_queries::kind_is_svg_element_box(kind))
-        {
+        if target_is_css_box {
             // A CSS box records in absolute layout pixels.
             let origin = crate::painting::paintable_geometry::absolute_border_box_rect(self.source, target).location();
             target_to_enclosing_space = multiply_affine(
