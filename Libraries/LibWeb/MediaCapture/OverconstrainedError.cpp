@@ -22,9 +22,11 @@ GC::Ref<OverconstrainedError> OverconstrainedError::create(Utf16String constrain
     return GC::Heap::the().allocate<OverconstrainedError>(move(constraint), move(message));
 }
 
-GC::Ref<OverconstrainedError> OverconstrainedError::construct_impl(JS::Realm&, Utf16String constraint, Utf16String message)
+extern "C" OverconstrainedError* web_media_capture_overconstrained_error_create(FlatPtr constraint, FlatPtr message);
+
+OverconstrainedError* web_media_capture_overconstrained_error_create(FlatPtr constraint, FlatPtr message)
 {
-    return create(move(constraint), move(message));
+    return OverconstrainedError::create(Utf16String::from_raw(constraint), Utf16String::from_raw(message)).ptr();
 }
 
 extern "C" FlatPtr web_media_capture_overconstrained_error_constraint(OverconstrainedError const*);

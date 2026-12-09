@@ -17,7 +17,6 @@ class OverconstrainedError final : public WebIDL::DOMException {
 
 public:
     static GC::Ref<OverconstrainedError> create(Utf16String constraint, Utf16String message = {});
-    static GC::Ref<OverconstrainedError> construct_impl(JS::Realm&, Utf16String constraint, Utf16String message);
     Utf16String const& constraint() const { return m_constraint; }
 
 private:

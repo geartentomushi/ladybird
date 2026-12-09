@@ -4,5 +4,7 @@
     test(() => {
         println(`served from a .test name: ${location.protocol === "http:" && location.hostname.endsWith(".test")}`);
         println(`secure context: ${isSecureContext}`);
+        const error = new OverconstrainedError("groupId");
+        println(`OverconstrainedError is exposed: ${error.name === "OverconstrainedError" && error.constraint === "groupId"}`);
     });
 </script>
