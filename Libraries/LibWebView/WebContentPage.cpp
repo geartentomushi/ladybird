@@ -1994,7 +1994,7 @@ void WebContentPage::did_request_permission(u64 request_id, Web::HTML::CrossProc
         }
     }
 
-    view().request_permission_prompt(move(request), [page = NonnullRefPtr(*this), request_id, document_id, permission_name = *permission_name, top_level_origin = *top_level_origin, is_file, generation_when_asked](Web::Permissions::PromptOutcome outcome, ByteString const& picked_device_id) {
+    view().request_permission_prompt(move(request), [page = NonnullRefPtr(*this), request_id, document_id, permission_name = *permission_name, top_level_origin = *top_level_origin, is_file, names_device, generation_when_asked](Web::Permissions::PromptOutcome outcome, ByteString const& picked_device_id) {
         if (!page->is_open())
             return;
 
@@ -2040,7 +2040,7 @@ void WebContentPage::did_request_permission(u64 request_id, Web::HTML::CrossProc
 
         // The system may only now ask the user for the device. If it keeps it from the browser, the site keeps the user's
         // answer for when it relents, but this request gets nothing.
-        page->view().ensure_capture_authorization(*capture_device, [page, request_id, document_id, permission_name, picked_device_id](bool authorized) {
+        page->view().ensure_capture_authorization(*capture_device, [page, request_id, document_id, permission_name, picked_device_id = names_device ? ByteString {} : picked_device_id](bool authorized) {
             if (!page->is_open())
                 return;
             // The user may have taken the permission away while the system asked.

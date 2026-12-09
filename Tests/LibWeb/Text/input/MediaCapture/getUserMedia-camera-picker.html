@@ -17,12 +17,18 @@
         println(`Picked camera opened despite another ideal group: ${track.getSettings().deviceId === picked.deviceId}`);
         track.stop();
 
-        try {
-            const track = await promptForCamera({ groupId: { exact: other.groupId } });
-            println(`Exact group opened another camera: ${track.getSettings().deviceId === other.deviceId}`);
+        await internals.setPermission("camera", "prompt");
+        internals.setNextPermissionPromptOutcome("camera", "allow", true);
+        const requests = [
+            [navigator.mediaDevices.getUserMedia({ video: true }), picked, "Picker request"],
+            [navigator.mediaDevices.getUserMedia({ video: { deviceId: { exact: other.deviceId } } }), other, "Joined exact deviceId request"],
+            [navigator.mediaDevices.getUserMedia({ video: { groupId: { exact: other.groupId } } }), other, "Joined exact groupId request"],
+        ];
+        internals.releaseHeldPermissionPrompt(3);
+        for (const [promise, expected, label] of requests) {
+            const [track] = (await promise).getVideoTracks();
+            println(`${label} opened its camera: ${track.getSettings().deviceId === expected.deviceId}`);
             track.stop();
-        } catch (error) {
-            println(`Picked camera's incompatible group: ${error.name}, ${error.constraint}`);
         }
 
         try {

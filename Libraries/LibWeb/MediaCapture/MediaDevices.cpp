@@ -1012,7 +1012,7 @@ void MediaDevices::acquire_video_track(GC::Ref<WebIDL::Promise> promise, GC::Ref
         // 11.5.1 Request permission to use a PermissionDescriptor with its name member set to the permission name
         //        associated with kind.
         // AD-HOC: A page that names no camera leaves the choice of one to the user, who is offered it with the prompt.
-        auto device_is_named = device_id_constraint.has_value() ? PermissionsAPI::DeviceIsNamed::Yes : PermissionsAPI::DeviceIsNamed::No;
+        auto device_is_named = device_id_constraint.has_value() || video_request.group_id_constraint.exact.has_value() ? PermissionsAPI::DeviceIsNamed::Yes : PermissionsAPI::DeviceIsNamed::No;
         auto on_camera_permission_decided = GC::create_function(GC::Heap::the(), GC::captures(media_devices, promise, stream, video_request), [](auto& media_devices, auto& promise, auto& stream, auto& video_request, PermissionsAPI::PermissionState camera_permission_result, ByteString const& picked_device_id) {
             // AD-HOC: The prompt may outlive the document, and capture must not start for one the user has left.
             if (!media_devices->m_window->associated_document().is_fully_active()) {

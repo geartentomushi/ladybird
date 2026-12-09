@@ -1,3 +1,5 @@
 Picked camera opened despite another ideal group: true
-Picked camera's incompatible group: OverconstrainedError, groupId
+Picker request opened its camera: true
+Joined exact deviceId request opened its camera: true
+Joined exact groupId request opened its camera: true
 Picked camera's unsupported frame rate: true, frameRate
