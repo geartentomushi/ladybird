@@ -143,7 +143,10 @@ const LISTED_CLASSES: &[(NodeClassId, ClassFacts)] = &[
         NodeClassId::HTMLInputElement,
         ClassFacts::construction(construction::IS_HTML_INPUT_ELEMENT),
     ),
-    (NodeClassId::HTMLLegendElement, ClassFacts::adjustment(adjustment::IS_LEGEND)),
+    (
+        NodeClassId::HTMLLegendElement,
+        ClassFacts::adjustment(adjustment::IS_LEGEND),
+    ),
     (
         NodeClassId::HTMLMediaElement,
         ClassFacts::adjustment(DISALLOW_DISPLAY_CONTENTS | adjustment::REWRITE_INLINE_FLOW),

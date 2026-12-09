@@ -21,6 +21,18 @@ Status tags:
 - **Why it existed**: Navigation fetches moved to the UI process, which cleared the iframe fallback without reporting an entry to the parent document.
 - **Fix**: Keep the fallback until UI-process navigation fetches can report their own resource timing.
 
+### Fork sync follow-up — Blockify legend display before transitions *(Active)*
+- **Issue**: A standalone legend started a transition from inline to block display when first rendered.
+- **Fix**: Blockify the legend's starting and normal display through the same style adjustment, keeping starting-style transitions for other elements.
+
+### Fork sync follow-up — Select capture devices by group ID *(Active)*
+- **Issue**: Audio and video capture ignored exact and ideal group IDs exposed by device enumeration.
+- **Fix**: Select devices by the document's salted group IDs. An unsatisfied exact group rejects with `OverconstrainedError` and identifies `groupId`; an unsatisfied ideal group allows fallback.
+
+### Fork sync follow-up — Scope WebDriver click sequences to one command *(Active)*
+- **Issue**: Separate WebDriver actions commands could be combined into a double click.
+- **Fix**: Do not persist completed click sequences across commands. A pressed button still retains its count until release.
+
 ---
 
 ## WebCodecs & Video Playback
