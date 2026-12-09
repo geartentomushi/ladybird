@@ -1178,6 +1178,11 @@ Status tags:
 - **Why it existed**: The focus check could read styles based on the previous container size.
 - **Fix**: Bring stale layout up to date before deciding focusability when the element or an ancestor depends on a size container query.
 
+### CSSOM inherited container-query values after sibling layout *(Active; sync follow-up)*
+- **Issue**: A retained `getComputedStyle()` object could return an inherited custom property from before a sibling resize changed its size container.
+- **Why it existed**: Layout settled the container geometry, but the CSSOM read did not refresh the target's inheritance chain when its own layout node stayed valid.
+- **Fix**: Refresh the target style after layout settles container-query inputs, including the normal targeted-style path.
+
 ### [PR #59](https://github.com/geartentomushi/ladybird/pull/59) — Honor CSS zoom in container size queries *(Active)*
 - **Issue**: A width or height condition could stop matching when CSS zoom magnified the container.
 - **Why it existed**: The browser compared a zoomed layout measurement against an unzoomed query length.

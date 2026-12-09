@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<style>
+    .row { display: flex; width: 30px; }
+    .container { container-type: size; flex: 1; }
+    .sibling { width: 10px; }
+    @container (width: 20px) { .affected { --value: 20; } }
+    @container (width: 10px) { .affected { --value: 10; } }
+</style>
+<div class="row">
+    <div class="container"><div><div class="affected"><div><div id="target"></div></div></div></div></div>
+    <div class="sibling" id="sibling"></div>
+</div>
+<script>
+    test(() => {
+        const style = getComputedStyle(target);
+        println(`before: ${style.getPropertyValue("--value")}`);
+        sibling.style.width = "20px";
+        println(`after: ${style.getPropertyValue("--value")}`);
+    });
+</script>

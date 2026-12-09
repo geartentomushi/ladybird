@@ -819,10 +819,13 @@ static Optional<Layout::NodeWithStyle*> prepare_computed_style_and_layout_for_pr
     if (needs_layout_for_container_queries) {
         abstract_element.document().update_layout_if_needed_for_node(abstract_element.element(), DOM::UpdateLayoutReason::ResolvedCSSStyleDeclarationProperty);
         layout_node = abstract_element.layout_node(read);
-        // NB: The style update of the layout skips display:none subtrees, so a style read below one is answered
-        //     again against the container sizes the layout settled.
-        if (!layout_node && needs_display_none_style_update(layout_node))
+        // A layout can change a container query's answer without changing the queried element's own layout node.
+        // Re-read the inheritance chain after that post-layout style update so inherited custom properties do not
+        // retain the pre-layout value.
+        if (needs_display_none_style_update(layout_node))
             abstract_element.document().update_style_for_element(abstract_element);
+        else
+            abstract_element.document().update_style_for_element(abstract_element, DOM::Document::StyleUpdateMode::OnlyIfNeeded);
         // A synthetic pseudo which is not rendered is not part of the layout-driven pseudo
         // recomputation above. Refresh its CSSOM-only style against the settled container size.
         ensure_pseudo_element_style_for_cssom(read, abstract_element);
