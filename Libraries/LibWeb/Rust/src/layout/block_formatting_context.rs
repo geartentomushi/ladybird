@@ -7034,16 +7034,11 @@ impl<'pass> BlockFormattingContext<'pass> {
             laid_out_box_handed_back_by_its_run,
             own_top_margin_group_of_contents,
             depends_on_percentage_block_size,
-            // OPTIMIZATION: Only a float asks where the box starts (see `Self::a_float_ends_past`), and the answer
-            //               takes a walk over the pending margins. Most flows have no float. A float that comes later
-            //               finds no answer here, and then counts as one that ends past the box.
-            border_box_block_start_in_root: pending_position.filter(|_| !self.floats.borrow().is_empty()).map(
-                |position| {
-                    containing_block_position_in_root.y
-                        + self.block_offset_adjustment_from_pending_ancestor_block_start_margins(node)
-                        + position.y
-                        - self.metrics_of(sized_child).border_box_top(false)
-                },
+            border_box_block_start_in_root: self.border_box_block_start_in_root(
+                containing_block_position_in_root,
+                node,
+                sized_child,
+                pending_position,
             ),
             has_unbreakable_lines,
             has_breakable_column_flex_items,
@@ -7052,6 +7047,27 @@ impl<'pass> BlockFormattingContext<'pass> {
             introduced_clearance,
             margins_after_clearance,
         }
+    }
+
+    // Keep this calculation out of the recursive block-layout frame. Only a float asks where the box starts (see
+    // `Self::a_float_ends_past`), and the answer takes a walk over the pending margins.
+    #[inline(never)]
+    fn border_box_block_start_in_root(
+        &self,
+        containing_block_position_in_root: FfiCssPixelPoint,
+        node: Node,
+        sized_child: ChildSizedHere<'_>,
+        pending_position: Option<FfiCssPixelPoint>,
+    ) -> Option<CssPixels> {
+        if self.floats.borrow().is_empty() {
+            return None;
+        }
+        pending_position.map(|position| {
+            containing_block_position_in_root.y
+                + self.block_offset_adjustment_from_pending_ancestor_block_start_margins(node)
+                + position.y
+                - self.metrics_of(sized_child).border_box_top(false)
+        })
     }
 
     /// Places `unplaced`, the layout of `sized_child`, and moves the flow past it.
